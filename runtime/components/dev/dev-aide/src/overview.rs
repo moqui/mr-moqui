@@ -19,8 +19,9 @@
 //! answers the joins to what is built ([`Joins`]): whether a design's `implements`, `prototype` or `spec` link names an
 //! artifact that is there, and how many entities, services, data files and specs the component has. For a site component
 //! the counts follow its stories' `detail` links into other components, upstream ones included, with the split shown
-//! ("41 activities, 12 upstream"); for any other component they are its own. A component with no analysis counts every
-//! activity of it as a gap (§3.6, §7.1). It writes nothing.
+//! ("41 activities, 12 upstream"); for any other component they are its own. What an activity's analysis, design,
+//! implementation and review make it is the derived state ([`crate::hemp::state`], §3.6), the rule a story's rows show,
+//! so the overlap and gap cards and the counts by state agree with them. It writes nothing.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use serde::Serialize;
 
+use crate::hemp::state::{State, States};
 use crate::settings::Settings;
 use crate::tier::{self, Tier};
 use crate::workspace::{json_value, text};
@@ -74,10 +76,13 @@ pub(crate) struct Story {
 /// A design or requirement item with the activities it links to and what was made for it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Item {
-    /// The activities it names (`designs`, `objective`, `requires`, `incorporates`, `experience`, `analysed`, `tests`).
+    /// The activities it names (`designs`, `objective`, `requires`, `incorporates`, `experience`, `analysed`, `tests`,
+    /// `reviews`).
     pub activities: Vec<String>,
     /// The index ids its `implements` links name.
     pub implements: Vec<String>,
+    /// The index ids an overlap's `existing` links name: the upstream screens and services that support it.
+    pub existing: Vec<String>,
     /// Its fields (an interface's) and how many of them have a `maps` link.
     pub fields: usize,
     pub mapped: usize,
@@ -99,7 +104,8 @@ pub(crate) struct Outline {
     pub sketch: bool,
 }
 
-/// An analysis item: an overlap (full or partial) or a gap (or no system interaction), with its activities.
+/// An analysis item: an overlap (full or partial) or a gap (or no system interaction), with its activities. Which one
+/// an activity named by several takes is the derived state's rule ([`crate::hemp::state`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Analysed {
     Overlap,
@@ -108,16 +114,13 @@ pub(crate) enum Analysed {
     NoSystem,
 }
 
-impl Analysed {
-    /// Which of two items naming one activity it takes: the higher.
-    fn precedence(self) -> u8 {
-        match self {
-            Self::Partial => 3,
-            Self::Gap => 2,
-            Self::Overlap => 1,
-            Self::NoSystem => 0,
-        }
-    }
+/// An Implementation Review item: the activities it reviews, the Business Analyst's mark (`supported`,
+/// `not-supported`, `not-applicable`, or empty) and the Expert User's acceptance.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Review {
+    pub activities: Vec<String>,
+    pub support: String,
+    pub accepted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,6 +151,8 @@ pub(crate) struct HempSet {
     pub processes: Vec<Item>,
     pub interfaces: Vec<Item>,
     pub scenarios: Vec<Scenario>,
+    /// The items of its review files in file order (rounds in order): a later item of an activity is its newer mark.
+    pub reviews: Vec<Review>,
 }
 
 /// The `.xml` files of a directory under `hemp/`, by name.
@@ -199,10 +204,11 @@ fn qualified(text: &str, component: &str) -> Option<String> {
 }
 
 /// What the `<link>` children of `node` name: the HEMP refs of the activity-pointing types, and the index ids of
-/// `implements`, `prototype` and `spec`.
+/// `implements`, `existing`, `prototype` and `spec`.
 struct Links {
     activities: Vec<String>,
     implements: Vec<String>,
+    existing: Vec<String>,
     prototypes: Vec<String>,
     specs: Vec<String>,
     maps: usize,
@@ -213,6 +219,7 @@ fn links(node: &MNode, component: &str) -> Links {
     let mut out = Links {
         activities: Vec::new(),
         implements: Vec::new(),
+        existing: Vec::new(),
         prototypes: Vec::new(),
         specs: Vec::new(),
         maps: 0,
@@ -222,12 +229,13 @@ fn links(node: &MNode, component: &str) -> Links {
         let kind = link.attribute("type").unwrap_or_default();
         let artifact = link.attribute("artifact").map(|id| id.trim().to_string());
         match kind.as_str() {
-            "objective" | "requires" | "incorporates" | "experience" | "analysed" | "designs" | "tests" => {
+            "objective" | "requires" | "incorporates" | "experience" | "analysed" | "designs" | "tests" | "reviews" => {
                 if let Some(reference) = link.attribute("ref").and_then(|text| qualified(&text, component)) {
                     out.activities.push(reference);
                 }
             }
             "implements" => out.implements.extend(artifact),
+            "existing" => out.existing.extend(artifact),
             "prototype" => out.prototypes.extend(artifact),
             "spec" => out.specs.extend(artifact),
             "maps" => out.maps += 1,
@@ -297,6 +305,7 @@ fn item_of(node: &MNode, component: &str) -> Item {
     Item {
         activities: found.activities,
         implements: found.implements,
+        existing: found.existing,
         fields,
         mapped,
     }
@@ -416,6 +425,11 @@ pub(crate) fn read_set(component: &str, dir: &Path) -> HempSet {
                         .unwrap_or_default(),
                     specs: links(&root, component).specs,
                 }),
+                "review" => set.reviews.extend(items(&root, "item").iter().map(|node| Review {
+                    activities: links(node, component).activities,
+                    support: node.attribute("support").unwrap_or_default(),
+                    accepted: node.attribute_is("accepted", "true"),
+                })),
                 _ => {}
             }
         }
@@ -445,8 +459,8 @@ pub(crate) struct Built {
 }
 
 /// The joins of a running server: its index's rows, when they were built (the Overview never waits on a build).
-struct IndexJoins<'a> {
-    factory: &'a ExecutionContextFactory,
+pub(crate) struct IndexJoins<'a> {
+    pub factory: &'a ExecutionContextFactory,
 }
 
 impl IndexJoins<'_> {
@@ -578,6 +592,19 @@ pub(crate) struct Overview {
     pub activities: usize,
     pub upstream_activities: usize,
     pub cards: Vec<Card>,
+    /// The counted activities by their derived state (§3.6, the story rows' `state`), least advanced first, only the
+    /// states some activity has; and the same in words ("5 gap, 2 overlap").
+    pub states: Vec<StateCount>,
+    pub states_text: String,
+}
+
+/// How many counted activities have a derived state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StateCount {
+    pub state: String,
+    pub state_text: String,
+    pub count: usize,
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -761,17 +788,25 @@ fn index_card(name: &str, value: Option<i64>, one: &str, many: &str) -> Card {
 }
 
 /// Counts the map's cards for `main` (read with [`read_set`]). With `follow` (a site component) the `detail` links are
-/// followed into other components, which `load` reads; `sites` are the site components, the others upstream.
+/// followed into other components, which `load` reads; `sites` are the site components, the others upstream. `others`
+/// are the other loaded components with a `hemp/` set: the derived state reads every set loaded, as a story's rows do
+/// (an item of any of them may name a counted activity), while the cards count only the sets reached.
 pub(crate) fn count(
     main: HempSet,
     follow: bool,
     sites: &[String],
+    others: &[String],
     load: &dyn Fn(&str) -> Option<HempSet>,
     joins: &dyn Joins,
 ) -> Overview {
     let own = main.component.clone();
     let has_hemp = main.present;
     let counted = reach(main, follow, load);
+    let unreached: Vec<HempSet> = others
+        .iter()
+        .filter(|name| !counted.sets.iter().any(|set| &set.component == *name))
+        .filter_map(|name| load(name))
+        .collect();
     let scope = Scope { own: &own, sites };
     let activities = &counted.activities;
     let names = |links: &[String]| links.iter().any(|reference| activities.contains(reference));
@@ -791,7 +826,9 @@ pub(crate) fn count(
             ids.extend(scenario.specs.iter().cloned());
         }
     }
+    ids.extend(States::ids(counted.sets.iter().chain(&unreached)));
     let existing = joins.existing(&ids);
+    let states = States::new(counted.sets.iter().chain(&unreached), existing.as_ref());
     // without the index a link cannot be verified: it counts as written
     let found = |id: &String| existing.as_ref().is_none_or(|found| found.contains(id));
     let made = |links: &[String]| links.iter().any(found);
@@ -910,35 +947,19 @@ pub(crate) fn count(
         None,
     ));
 
-    // the overlaps and gaps; a component no analysis names has every activity a gap (§3.6, §7.1). An activity that
-    // several items name takes the one that says most of what is left to build: a partial overlap (an overlap with its
-    // gap described), then a gap, then an overlap, then no system interaction.
-    let mut analysed: BTreeMap<&str, Analysed> = BTreeMap::new();
-    for set in &counted.sets {
-        for (kind, item) in set.analysis.iter().filter(|(_, item)| counts(set, &item.activities)) {
-            for reference in &item.activities {
-                let entry = analysed.entry(reference.as_str()).or_insert(*kind);
-                if kind.precedence() > entry.precedence() {
-                    *entry = *kind;
-                }
-            }
-        }
-    }
-    let with_analysis: BTreeSet<&str> = analysed.keys().map(|reference| component_of(reference)).collect();
+    // the overlaps and gaps: each activity's own analysis, by the derived state's rule (a component no analysis names
+    // has every activity a gap; of several items naming one, the partial overlap, then the gap, then the overlap)
     let mut overlaps = Tally::default();
     let mut partial = 0;
     let mut gaps = Tally::default();
     let mut no_system = 0;
     let mut not_analysed = 0;
     let mut gap_activities: BTreeSet<&str> = BTreeSet::new();
+    let mut by_state: BTreeMap<State, usize> = BTreeMap::new();
     for reference in activities {
         let component = component_of(reference);
-        let state = match analysed.get(reference.as_str()) {
-            Some(kind) => Some(*kind),
-            None if !with_analysis.contains(component) => Some(Analysed::Gap),
-            None => None,
-        };
-        match state {
+        *by_state.entry(states.of(reference)).or_insert(0) += 1;
+        match states.analysis(reference).map(|(kind, _)| kind) {
             Some(Analysed::Overlap) => overlaps.add(component, 1),
             Some(Analysed::Partial) => {
                 overlaps.add(component, 1);
@@ -1200,6 +1221,19 @@ pub(crate) fn count(
         activities: total,
         upstream_activities: scope.upstream_count(&acts),
         cards,
+        states_text: by_state
+            .iter()
+            .map(|(state, count)| format!("{count} {}", state.text()))
+            .collect::<Vec<_>>()
+            .join(", "),
+        states: by_state
+            .into_iter()
+            .map(|(state, count)| StateCount {
+                state: state.key().to_string(),
+                state_text: state.text().to_string(),
+                count,
+            })
+            .collect(),
     }
 }
 
@@ -1254,7 +1288,14 @@ fn get_hemp_overview(
     };
     let site = settings.site_components.contains(&name);
     let load = |component: &str| location(component).map(|dir| read_set(component, &dir));
-    let overview = count(main, site, &settings.site_components, &load, &IndexJoins { factory });
+    let overview = count(
+        main,
+        site,
+        &settings.site_components,
+        &with_hemp,
+        &load,
+        &IndexJoins { factory },
+    );
     // the picker: the components with a hemp/ set, and the one shown when it has none
     let mut offered = with_hemp;
     if !name.is_empty() && !offered.contains(&name) {

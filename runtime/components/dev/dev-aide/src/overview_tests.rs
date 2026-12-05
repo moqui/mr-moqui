@@ -59,6 +59,7 @@ fn site_overview(joins: &FakeJoins) -> Overview {
         read_set("my-site", &fixture("my-site")),
         true,
         &["my-site".to_string()],
+        &[],
         &load,
         joins,
     )
@@ -153,6 +154,13 @@ fn a_component_with_no_analysis_has_every_activity_a_gap() {
         (outlines.count, outlines.coverage, outlines.coverage_of),
         (Some(2), Some(2), Some(6))
     );
+    // the derived states of the story rows (§3.6): the two outlined gaps designed (a prototype and a screen that is
+    // gone build neither), the high-level activities the least of their detailed stories': the one into a component
+    // not loaded is unknown, and so are the upstream partial overlap, whose detail loops back to the summary, and the
+    // summary's activity that details its story; then the upstream overlap and the one not analysed
+    assert_eq!(overview.states_text, "3 unknown, 1 not analysed, 3 designed, 1 overlap");
+    assert_eq!(overview.states.iter().map(|state| state.count).sum::<usize>(), 8);
+    assert_eq!(overview.states[0].state, "unknown");
 }
 
 #[test]
@@ -195,7 +203,7 @@ fn the_joins_to_what_is_built_count_only_what_the_index_has() {
 fn the_example_set_is_counted_as_its_own_component() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../example");
     let load = |_: &str| -> Option<HempSet> { panic!("a component that is not a site follows no detail link") };
-    let overview = count(read_set("example", &dir), false, &[], &load, &indexed());
+    let overview = count(read_set("example", &dir), false, &[], &[], &load, &indexed());
     assert_eq!(overview.reached, ["example"]);
     assert_eq!(card(&overview, "Process Story").count_text, "2 stories, 11 activities");
     assert!(card(&overview, "Process Story").split.is_empty());
@@ -224,6 +232,7 @@ fn a_component_with_no_hemp_set_counts_zeros_and_offers_the_first_story() {
         read_set("bare", &fixture("bare")),
         true,
         &["bare".to_string()],
+        &[],
         &load,
         &indexed(),
     );

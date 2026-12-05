@@ -16,13 +16,15 @@ What is here:
 - `src/`: the crate: the workspace files and their confinement (`confine.rs`), the git layer (`git.rs`, `vcs.rs`), the
   views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`), the
   dev agent's tools (`agent/`), and the HEMP services (`hemp/`, `HempServices.xml`: reading a component's `hemp/` set,
-  the story editor's operations, the activity clipboard, links, Rename and Move; plans/Dev-HEMP.md §5).
+  the story editor's operations, the activity clipboard, links, Rename and Move, the Existing System's overlaps and
+  gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share;
+  plans/Dev-HEMP.md §3.6, §5, §7.1).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
   ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements
   (Business Case, Process Story, Actor Definition, Requirement Statement, Experience Story: `screen/DevAide/Requirements/`
   over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
-  `service/org/moqui/devaide/HempScreens.js`), Existing System, User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
+  `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
   API, ECA Rule, Customization), Review and Boards, then Workspace, Repositories, Artifacts, Tasks and Settings, then
   Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
   Overview is the book's artifact diagram (`Overview.qvue`, with the list twin `OverviewList.xml`), counted by

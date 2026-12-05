@@ -4,8 +4,10 @@
 // links and tags that name it in both components, renames its analysis with it and leaves an alias; an activity moved
 // to another component's story keeps its id and links and records where it was; a pasted copy has a new id and no
 // links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
-// read at is refused once the story changed. The features run in order on the same files. The last renders the story
-// editor once, in the terminal's mode.
+// read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and filters by it;
+// an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited, refused at a
+// stale hash and deleted to its tombstone. The features run in order on the same files. The story editor's feature
+// renders it once, in the terminal's mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -220,6 +222,78 @@ feature("a delete leaves a tombstone with its content, and Restore drops the mar
             '<activity id="a3col" actors="Carrier" detail="hops-base:story/Returns"><action>collects the shipment</action></activity>'
         )
         !story.includes("removed")
+    }
+})
+
+// The derived state (plans/Dev-HEMP.md 3.6) on the files as the features above left them: hops-site's activities are
+// gaps while no analysis names one of them; a3col details hops-base's Returns, whose least is a7k2x, not analysed since
+// hops-base has an analysis (the gap of a2pck, which Refund's outline designs).
+const stateOf = (rows, id) => (rows.find(row => row.id == id) || {}).state
+feature("a story's rows carry each activity's derived state, and filter by it", {
+    expect() {
+        const fulfilment = site("get#HempStory", {story: "Fulfilment"}).rows
+        stateOf(fulfilment, "a1ord") == "gap"
+        stateOf(fulfilment, "a3col") == "not-analysed"
+        fulfilment.find(row => row.id == "a1ord").stateText == "gap"
+        const returns = base("get#HempStory", {story: "Returns"}).rows
+        stateOf(returns, "a2pck") == "designed"
+        stateOf(returns, "a7k2x") == "not-analysed"
+        base("get#HempStory", {story: "Returns", state: "designed"}).rows.map(row => row.id) == ["a2pck"]
+        base("get#HempStory", {story: "Returns", state: "designed, not analysed"}).rows.length == 3
+        refusal("get#HempStory", {component: "hops-base", rootId: ROOT, story: "Returns", state: "nearly"}).includes(
+            "nearly is no state"
+        )
+        // the high-level activity of the summary: the least of Fulfilment's
+        stateOf(site("get#HempStory", {story: "Summary"}).rows, "as0mm") == "not-analysed"
+    }
+})
+
+feature("an overlap described for a run of activities is edited, refused at a stale hash, and deleted to its tombstone", {
+    expect() {
+        const read0 = site("get#HempAnalysis", {story: "Fulfilment"})
+        read0.exists == true
+        read0.rows.map(row => row.state) == ["gap", "gap", "not-analysed"]
+        const added = read0.rows[1].id
+        const created = site("create#HempAnalysisItem", {
+            hash: read0.hash,
+            story: "Fulfilment",
+            kind: "overlap",
+            text: "Open Orders and place it there.",
+            activityIds: ["a1ord", added]
+        })
+        created.id.startsWith("n")
+        const analysis = read(SITE + "analysis/Fulfilment.xml")
+        analysis.includes(`<overlap id="${created.id}">`)
+        analysis.includes(`<link type="analysed" ref="story/Fulfilment#${added}"/>`)
+        // the component has an analysis now: what no description names is not analysed
+        const read1 = site("get#HempAnalysis", {story: "Fulfilment"})
+        read1.rows.map(row => row.state) == ["overlap", "overlap", "not-analysed"]
+        read1.rows[0].itemIds == [created.id]
+        read1.items.find(item => item.id == created.id).activityNumbers == "1, 2"
+        site("update#HempAnalysisItem", {hash: read1.hash, story: "Fulfilment", itemId: created.id, kind: "partial"})
+        stateOf(site("get#HempStory", {story: "Fulfilment"}).rows, "a1ord") == "partial-overlap"
+        // read1 is stale now; an activity the story does not have is refused
+        refusal("update#HempAnalysisItem", {
+            component: "hops-site",
+            rootId: ROOT,
+            hash: read1.hash,
+            story: "Fulfilment",
+            itemId: created.id,
+            text: "late"
+        }).includes("hops-site:analysis/Fulfilment changed since it was read; reload")
+        refusal("create#HempAnalysisItem", {
+            component: "hops-site",
+            rootId: ROOT,
+            story: "Fulfilment",
+            kind: "gap",
+            activityIds: ["azzzz"]
+        }).includes("no activity azzzz in story/Fulfilment")
+        const read2 = site("get#HempAnalysis", {story: "Fulfilment"})
+        site("delete#HempItem", {hash: read2.hash, reference: "analysis/Fulfilment#" + created.id}).saved.length == 1
+        read(SITE + "analysis/Fulfilment.xml").includes(`<overlap id="${created.id}" extent="partial" removed="true">`)
+        const read3 = site("get#HempAnalysis", {story: "Fulfilment"})
+        read3.rows.map(row => row.state) == ["gap", "gap", "not-analysed"]
+        read3.items.find(item => item.id == created.id).removed == true
     }
 })
 

@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Overlaps and Gaps" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Existing System › Overlaps and Gaps (plans/Dev-HEMP.md §7.1, H11, H34): a story's activities in order,
+        each with its Overlap and Gap Descriptions and its derived state (§3.6), and the descriptions of the story, kept
+        in hemp/analysis/(Story).xml. The existing system is the upstream components. Its phase page is the Phase page
+        outline.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem/Analysis.xml"/>
+    <link type="code" file="src/hemp/analysis.rs"/>
+    <link type="code" file="src/hemp/state.rs"/>
+    <section id="s3wqa" title="Head">
+        <element id="ek7d2" kind="form" label="Component and story">
+            <shows>the component, the site component unless another is picked, and one of its process stories, the
+                first unless another is picked</shows>
+            <interaction>a component or a story picked and Show</interaction>
+            <response>the page shows that story's activities and descriptions</response>
+            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb"/>
+        </element>
+        <element id="eu2nv" kind="link" label="About Overlap and Gap Descriptions">
+            <shows>the help link named for the screen's artifacts</shows>
+            <interaction>clicked</interaction>
+            <response>the Book opens at chapter 4, Building on Existing Systems</response>
+            <link type="target" ref="outline/Book"/>
+        </element>
+        <element id="e0ffy" kind="label" label="File">
+            <shows>the story's analysis file under hemp/, that the first description makes it, and why it is read only
+                for an upstream component</shows>
+        </element>
+    </section>
+    <section id="s6pzj" title="Activities">
+        <element id="e8bct" kind="table" label="Activities of the story">
+            <shows>each live activity of the story in order, numbered, with its sentence, its state and the descriptions
+                that name it with their upstream screens and services</shows>
+            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a7phl"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#axnw5"/>
+            <field id="f2hqm" label="#"><description>the activity's place in the story</description></field>
+            <field id="fx5rk" label="Activity"><description>its sentence</description></field>
+            <field id="fdw3c" label="State"><description>its derived state: not analysed, overlap, partial overlap, gap or
+                no system interaction, then designed, implemented, and the review's marks; a high-level activity the least
+                of its detailed story's</description></field>
+            <field id="fq8ub" label="Overlap or gap"><description>the kind and text of each description naming it</description></field>
+            <field id="fm4ze" label="Upstream"><description>the upstream screens and services those name</description></field>
+        </element>
+        <element id="eya7s" kind="form" label="Describe the selected">
+            <shows>the kind (overlap, partial overlap, gap, no system interaction) and the description of the selected
+                activities</shows>
+            <interaction>activities selected, a kind and a text given and saved</interaction>
+            <response>a description for the run of activities, linked to each, and their states shown again</response>
+            <link type="designs" ref="story/AnalyseExistingSystem#ak3he"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#atszm"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#aqq70"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#adf23"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1h2n"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#a0kjb"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#ah2lq"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#axacs"/>
+        </element>
+    </section>
+    <section id="sb9tg" title="Descriptions">
+        <element id="ej3rw" kind="table" label="Overlap and Gap Descriptions">
+            <shows>each description of the story in file order, a deleted one marked: the numbers of its activities, its
+                kind, its text and its upstream screens and services</shows>
+            <link type="designs" ref="story/AnalyseExistingSystem#ax2sz"/>
+            <field id="fu6np" label="Activities"><description>the numbers of the activities it covers</description></field>
+            <field id="f9cka" label="Kind"><description>overlap, partial overlap, gap or no system interaction</description></field>
+            <field id="fhz0e" label="Description"><description>an overlap's instructions for an end user, what a gap
+                misses, or why no system is involved</description></field>
+            <field id="fs1vd" label="Upstream screens and services"><description>the index ids its existing links name</description></field>
+        </element>
+        <element id="et5mh" kind="form" label="Edit">
+            <shows>the description's kind, text and activities</shows>
+            <interaction>changed and saved</interaction>
+            <response>the description changed; an overlap made a gap drops its upstream screens and services</response>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1p1m"/>
+            <link type="designs" ref="story/AnalyseExistingSystem#azu6t"/>
+        </element>
+        <element id="eg2xo" kind="form" label="Upstream">
+            <shows>a search of the artifact index for an upstream screen or service, and those named now</shows>
+            <interaction>one picked and added, or one named removed</interaction>
+            <response>the overlap's existing link added or removed, by the artifact's exact id</response>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1h2n"/>
+        </element>
+        <element id="ev8ld" kind="button" label="Delete and Restore">
+            <shows>Delete for a description, Restore for a deleted one</shows>
+            <interaction>clicked, a delete confirmed</interaction>
+            <response>the description marked deleted and kept in the file, or the mark taken off</response>
+            <link type="designs" ref="story/AnalyseExistingSystem#a1p1m"/>
+        </element>
+    </section>
+</screen-outline>

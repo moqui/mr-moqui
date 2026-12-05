@@ -125,6 +125,9 @@ pub(crate) struct Row {
     pub after: String,
     /// 0 in the primary flow, 1 in an alternate flow.
     pub depth: u8,
+    /// A live activity's derived state (§3.6, [`super::state::State::key`]) and its words; empty for any other row.
+    pub state: String,
+    pub state_text: String,
 }
 
 /// The key of a row without an id.
@@ -240,7 +243,48 @@ fn activity_row(
         period: period.into(),
         after: after.into(),
         depth,
+        ..Row::default()
     }
+}
+
+/// `rows` of the story `path` of `component` with each live activity's derived state set from `states`.
+pub(crate) fn with_states(rows: &mut [Row], component: &str, path: &str, states: &super::state::States<'_>) {
+    let story = super::file_ref(path);
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.kind == "activity" && !row.removed && !row.id.is_empty())
+    {
+        let state = states.of(&format!("{component}:{story}#{}", row.id));
+        row.state = state.key().to_string();
+        row.state_text = state.text().to_string();
+    }
+}
+
+/// The states of the parameter `state` (keys or words, a list or separated by commas), none for no filter.
+///
+/// # Errors
+///
+/// Returns an error naming a value that is no state.
+pub(crate) fn state_filter(parameters: &Parameters) -> Result<Vec<super::state::State>, LibError> {
+    let raw = match parameters.get("state") {
+        Some(Value::List(_)) => super::list(parameters, "state"),
+        _ => text(parameters, "state")
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect(),
+    };
+    raw.iter()
+        .map(|value| {
+            super::state::State::parse(value).ok_or_else(|| {
+                LibError::new(format!(
+                    "{value} is no state: {}",
+                    super::state::State::ALL.map(super::state::State::key).join(", ")
+                ))
+            })
+        })
+        .collect()
 }
 
 /// Whether `row` passes the filters: an actor id (a token naming it, with or without a component) and a text (in its
@@ -450,7 +494,7 @@ fn link_rows(catalog: &Catalog<'_>, node: &OutlineNode, component: &str) -> Vec<
 // The services.
 
 /// The answer's common part: the set's component, root and whether it is read only, and why.
-fn header(context: &Context, set: &Set, out: &mut Parameters) {
+pub(crate) fn header(context: &Context, set: &Set, out: &mut Parameters) {
     let reason = read_only_reason(context, set);
     out.insert("component".into(), Value::string(&set.component));
     out.insert("rootId".into(), Value::string(&set.root_id));
@@ -601,8 +645,9 @@ fn get_story_tree(
 
 /// `get#HempStory`: a story's rows in file order (§5, H34): each activity's id, actors, condition, action, phase,
 /// detailed story, tombstone and earlier references, its sentence ("*condition,* **Actor** action."), the period of a
-/// time flow and the activity an alternate flow follows; breaks, periods and supporting documents as rows of their
-/// own. `actor` and `text` filter the activities (and leave the other rows out); tombstones are in `removedRows`, and
+/// time flow and the activity an alternate flow follows, and its derived state (§3.6, [`super::state`]); breaks,
+/// periods and supporting documents as rows of their own. `actor`, `text` and `state` filter the activities (and leave
+/// the other rows out); tombstones are in `removedRows`, and
 /// in `rows` too with `showRemoved`. Also the story's title and kind, its periods, the actors to filter by, and the
 /// file's root, path and hash.
 fn get_story(
@@ -618,10 +663,14 @@ fn get_story(
     if outline.name != "process-story" {
         return Err(LibError::new(format!("{path} is no process story")));
     }
+    let wanted = state_filter(parameters)?;
     let catalog = Catalog::new(&context, &set);
-    let all = story_rows(&outline, &set.component, &|token| {
+    let mut all = story_rows(&outline, &set.component, &|token| {
         catalog.actor_name(&set.component, token)
     });
+    let (loaded_sets, existing) = super::state::load(&context, &catalog.sets);
+    let states = super::state::States::new(&loaded_sets, existing.as_ref());
+    with_states(&mut all, &set.component, &path, &states);
     let actor = text(parameters, "actor");
     let filter = text(parameters, "text");
     let show_removed = flag(parameters, "showRemoved");
@@ -629,6 +678,9 @@ fn get_story(
         .iter()
         .filter(|row| show_removed || !row.removed)
         .filter(|row| passes(row, &actor, &filter))
+        .filter(|row| {
+            wanted.is_empty() || (row.kind == "activity" && wanted.iter().any(|state| state.key() == row.state))
+        })
         .collect();
     let removed: Vec<&Row> = all.iter().filter(|row| row.removed).collect();
     let periods: Vec<&str> = all

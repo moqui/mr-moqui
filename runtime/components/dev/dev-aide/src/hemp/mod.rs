@@ -14,7 +14,9 @@
 
 //! `org.moqui.devaide.HempServices`: the requirements work of plans/Dev-HEMP.md (P2, §5) over a component's `hemp/`
 //! set. Reading a set ([`read`]), ids ([`ids`], §3.2), the story editor's operations ([`story`], H4, H34), the other
-//! files' ([`items`]), links ([`links`], §3.3), the activity clipboard ([`clipboard`]) and Rename and Move ([`rename`]).
+//! files' ([`items`]), links ([`links`], §3.3), the activity clipboard ([`clipboard`]), Rename and Move ([`rename`]),
+//! the derived state of an activity ([`state`], §3.6, P3) and the Existing System's overlaps and gaps ([`analysis`],
+//! §7.1, P3).
 //!
 //! Every service asks the tier first (§5): reading needs View; writing needs Extend for a site component, and the
 //! Full tier with upstream editing on for any other ([`Context::may_write`]). A write is one operation per submit: the
@@ -24,6 +26,7 @@
 //! and a failure midway puts back the files written before it. The files are read directly (a worktree root is never
 //! indexed); the index is used only for what it alone knows, the tags in implementation files.
 
+mod analysis;
 mod changes;
 mod clipboard;
 mod ids;
@@ -31,6 +34,7 @@ mod items;
 mod links;
 mod read;
 mod rename;
+pub(crate) mod state;
 mod story;
 
 use std::collections::HashSet;
@@ -52,7 +56,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     items::register(registry)?;
     links::register(registry)?;
     clipboard::register(registry)?;
-    rename::register(registry)
+    rename::register(registry)?;
+    analysis::register(registry)
 }
 
 /// A component's HEMP set: the component, the root it is in and its directory there.

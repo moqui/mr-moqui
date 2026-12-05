@@ -36,6 +36,9 @@ to those screens and the reference the dev agent's skills will cite.
 - Chapter 3 says, after each artifact's section, how it is done in Dev AIDE's Requirements screens: the screen, the file
   under `hemp/`, the links to write, the checks a save runs and what the Overview counts; and, after "Writing and
   reviewing: the how", the order of that work on the screens.
+- Chapter 4 says how the overlaps and gaps are recorded in Existing System: the analysis file of a story, its links to
+  the activities and to the upstream screens and services, the state derived for each activity, and what the checks and
+  the Overview show.
 
 ## Contents
 
@@ -73,8 +76,8 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | Process Story | [Business process story](Gathering-Requirements.md#business-process-story), [Writing and reviewing: the how](Gathering-Requirements.md#writing-and-reviewing-the-how) | [Requirements](/qapps/dev/Requirements) › [Process Story](/qapps/dev/Requirements/Stories) | |
 | Actor Definition | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › [Actor Definition](/qapps/dev/Requirements/Actors) | |
 | Experience Story | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › [Experience Story](/qapps/dev/Requirements/Experience) | |
-| Overlap Description | [Overlap description](Building-on-Existing-Systems.md#overlap-description) | [Existing System](/qapps/dev/ExistingSystem) | planned |
-| Gap Description | [Gap description](Building-on-Existing-Systems.md#gap-description) | [Existing System](/qapps/dev/ExistingSystem) | planned |
+| Overlap Description | [Overlap description](Building-on-Existing-Systems.md#overlap-description) | [Existing System](/qapps/dev/ExistingSystem) › [Overlaps and Gaps](/qapps/dev/ExistingSystem/Analysis) | |
+| Gap Description | [Gap description](Building-on-Existing-Systems.md#gap-description) | [Existing System](/qapps/dev/ExistingSystem) › [Overlaps and Gaps](/qapps/dev/ExistingSystem/Analysis) | |
 | Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
 | Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
 | Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | [User Interface Design](/qapps/dev/UiDesign) › Screen Flow Diagram | planned |

@@ -58,13 +58,16 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="get" noun="HempStory" type="rust" location="dev_aide::hemp::read::get_story" allow-remote="false" read-only="true">
-        <description>A story's rows in file order, with the filters on actor and text; its tombstones in removedRows
-            (and in rows too with showRemoved).</description>
+        <description>A story's rows in file order, each activity with its derived state (plans/Dev-HEMP.md 3.6), with
+            the filters on actor, text and state; its tombstones in removedRows (and in rows too with showRemoved).</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="story" required="true"/>
             <parameter name="actor"><description>An actor id: only the activities naming it.</description></parameter>
             <parameter name="text"><description>Only the activities whose sentence has it, any case.</description></parameter>
+            <parameter name="state" type="Object"><description>Only the activities of these derived states: keys
+                (not-analysed, gap, designed) or their words, a list or separated by commas. A value that is no state is
+                refused, naming the keys.</description></parameter>
             <parameter name="showRemoved" type="Boolean"/>
         </in-parameters>
         <out-parameters>
@@ -77,7 +80,11 @@ along with this software (see the LICENSE.md file). If not, see
                 id, actors (ids as written), actorNames, condition, action, phase, detail (as written),
                 detailReference (with its component), removed, was, sentence (Markdown: *condition,* **Actor** action.),
                 text (the same plain), period (the time flow's period it is under), after (the activity an alternate
-                flow it is in follows), depth (0 primary, 1 alternate).</description></parameter>
+                flow it is in follows), depth (0 primary, 1 alternate), state and stateText (a live activity's derived
+                state, least advanced first: unknown, not-analysed, overlap-broken, not-supported, gap, partial-overlap,
+                designed, implemented, overlap, no-system-interaction, not-applicable, supported, accepted; and its words:
+                "not analysed", "overlap, broken", "functionally supported"; a high-level activity's the least of its
+                detailed story's; empty for any other row).</description></parameter>
             <parameter name="removedRows" type="List"/>
             <parameter name="periods" type="List"/>
             <parameter name="actors" type="List"><description>Maps: id, name; the component's actors and any other
@@ -587,6 +594,75 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+
+    <!-- ===== Existing System (plans/Dev-HEMP.md 7.1): Overlap and Gap Descriptions in analysis/(Story).xml. A delete is
+        delete#HempItem's tombstone (reference analysis/Story#n...), its undoing restore#HempItem; one upstream screen or
+        service more or less is add#HempLink and remove#HempLink of the type existing. ===== -->
+
+    <service verb="get" noun="HempAnalysis" type="rust" location="dev_aide::hemp::analysis::get_analysis" allow-remote="false" read-only="true">
+        <description>The Existing System of a story: its live activities in order, each with its derived state and the
+            descriptions naming it; the story's analysis file's descriptions; the component's stories. With no story,
+            the component's first.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="story"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="stories" type="List"><description>Maps: name, title.</description></parameter>
+            <parameter name="story"/><parameter name="storyReference"/><parameter name="title"/>
+            <parameter name="storyHash"/>
+            <parameter name="path"><description>The analysis file's path in its root.</description></parameter>
+            <parameter name="exists" type="Boolean"><description>Whether the analysis file is there yet.</description></parameter>
+            <parameter name="hash"><description>The analysis file's hash, empty before its first description: the
+                hash the writes take.</description></parameter>
+            <parameter name="rows" type="List"><description>Maps: number (1 up), id, reference, sentence, text,
+                actorNames, detail, depth, state, stateText, itemIds (the live descriptions naming it), analysisText
+                (each "kind: text"), existing (their upstream artifacts).</description></parameter>
+            <parameter name="items" type="List"><description>Maps: id, reference, kind (overlap, partial, gap,
+                no-system-interaction), kindText, text, removed, overlaps (may name upstream artifacts), activityIds,
+                activities (maps: reference, id, number, sentence), activityNumbers, existing (index ids).</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempAnalysisItem" type="rust" location="dev_aide::hemp::analysis::create_analysis_item" allow-remote="false">
+        <description>An Overlap or Gap Description for one activity of the story or a run of them, at the end of
+            analysis/(Story).xml, which is made with the story it is named for when it is not there.</description>
+        <in-parameters>
+            <parameter name="hash"><description>The analysis file's, as read (none before its first description).</description></parameter>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="story" required="true"/>
+            <parameter name="kind" required="true"><description>overlap, partial (a partial overlap: designed and built
+                for what is missing, as a gap is), gap, or no-system-interaction (the reason in text).</description></parameter>
+            <parameter name="text" allow-html="any"><description>An overlap's instructions for an end user, a gap's
+                description of what is missing, or why no system is involved.</description></parameter>
+            <parameter name="activityIds" type="Object" required="true"><description>Ids of the story's live activities:
+                a list, or text separated by commas or spaces.</description></parameter>
+            <parameter name="existing" type="Object"><description>An overlap's upstream screens and services, by their
+                exact index ids (screen:component://..., service:...): checked against the index when it is built.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempAnalysisItem" type="rust" location="dev_aide::hemp::analysis::update_analysis_item" allow-remote="false">
+        <description>An Overlap or Gap Description changed by what is given: its kind (an overlap made a gap loses its
+            upstream artifacts), its text, and the activities it is for, exactly activityIds.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="story" required="true"/>
+            <parameter name="itemId" required="true"/>
+            <parameter name="kind"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="activityIds" type="Object"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
     </service>
 
     <!-- ===== Links ===== -->
