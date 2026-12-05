@@ -130,3 +130,9 @@ little motivation and perspective.
 
 The book is designed to be consumable in a couple of hours and to be easily referenced later on when you need a reminder
 of how to do particular things and what to keep in mind as you do.
+
+This edition is a re-release of revision 1.0 (2013) by its author, under the terms of the MR Moqui repository it is
+kept in (CC0 1.0). It is released with MR Moqui, as part of Dev AIDE, and its release is MR Moqui's version. It is
+corrected and improved as the work shows the need, and adapted so that each chapter says how its step is done in Dev
+AIDE: the screen, the file under a component's `hemp/` directory and the links to write. The printed edition remains as
+it was; what has changed since is listed in the [README](README.md).
