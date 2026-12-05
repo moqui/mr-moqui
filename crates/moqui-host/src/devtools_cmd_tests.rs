@@ -55,3 +55,36 @@ fn the_token_goes_only_to_a_configured_server_the_remote_is_on() {
     }
     assert!(agreement_server(None, "http://127.0.0.1.evil.example/git/a.git").is_err());
 }
+
+/// `moqui refs --hemp` takes `--toward` and `--limit`, and refuses the flags of one step with it (and its own without it).
+#[test]
+fn refs_hemp_takes_its_own_flags() {
+    use super::{parse_refs, Toward, DEFAULT_LIMIT};
+    let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>();
+    let parsed = parse_refs(&args(&[
+        "example:story/S#a1bc",
+        "--hemp",
+        "--toward",
+        "req",
+        "--limit=20",
+        "--json",
+    ]))
+    .unwrap();
+    assert!(parsed.hemp && parsed.json);
+    assert_eq!(parsed.name, "example:story/S#a1bc");
+    assert_eq!(parsed.toward, Some(Toward::Requirements));
+    assert_eq!(parsed.limit, 20);
+    let plain = parse_refs(&args(&["OrderHeader", "--type", "hemp-"])).unwrap();
+    assert!(!plain.hemp);
+    assert_eq!((plain.limit, plain.ref_type.as_str()), (DEFAULT_LIMIT, "hemp-"));
+    for refused in [
+        &["x", "--hemp", "--type", "hemp-designs"][..],
+        &["x", "--hemp", "--out"],
+        &["x", "--hemp", "--toward", "sideways"],
+        &["x", "--hemp", "--limit", "0"],
+        &["x", "--toward", "implementation"],
+        &["x", "--type", "hemp_"],
+    ] {
+        assert!(parse_refs(&args(refused)).is_err(), "{refused:?}");
+    }
+}

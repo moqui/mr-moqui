@@ -43,7 +43,7 @@ Check
   types            [--out dir]                              TypeScript declarations from the loaded definitions
   check-js-module  <file>                                    Initialize a component library in standalone QuickJS
   check            [paths] [--extensions] [--json]          Check Moqui XML files: schema, references, expressions
-  refs             <name> [--in|--out] [--kind k] [--json]  What uses an artifact, or what it uses
+  refs             <name> [--in|--out] [--kind k] [--hemp] [--json]  What uses an artifact, or what it uses
   autodoc          [--out dir] [--kinds k,...] [options]    Markdown docs of the artifacts, with diagrams
   lsp              [--server URL]                           A language server for editors and coding agents
   dev-cert         [--shared] [--replace] [--rotate]        Prepare the localhost development certificate
@@ -343,7 +343,8 @@ AUTHORS.md (the signature itself); a server that cannot be asked or does not dec
 
 const REFS: &str = "\
 moqui refs <name> [--in | --out] [--kind k] [--type t] [--json] [--server URL] [--project DIR | --java DIR]
-    What uses an artifact, or what it uses.
+moqui refs <name> --hemp [--toward requirements|implementation] [--limit n] [--json] [--server URL] [--project DIR]
+    What uses an artifact, or what it uses; with --hemp, its trace through the HEMP links.
 
 name is an artifact id (entity:moqui.example.Example, service:a.B.run#Thing, screen:component://...,
 form:component://...#Name), a full or short name (OrderHeader, place#Order), or a file. --in (the
@@ -355,6 +356,17 @@ transition, form, anchor, seca, eeca, script, data ...). --type keeps those of a
 for every HEMP link). Each prints as path:line: how artifact;
 --json prints one JSON object per line. This does not open a database. --server URL asks a running dev
 instance's artifact index instead (its MCP artifact tool).
+--hemp traces the name through the HEMP links and tags (plans/Dev-HEMP.md 3.5): from code to the
+designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
+story, a design) to the screens, forms, services and tagged files built for it, with file:line. The
+name is looked up exactly: an artifact id, a HEMP reference with its component
+(example:story/GroupManagerReviewsGroupTasks#a3wcn), or a file or component:// location, which starts
+from every artifact it defines; any other name prints candidates and fails. It goes toward
+implementation from a HEMP item or file and toward requirements from anything else; --toward says
+which. The trace prints grouped by step (requirements, stories and activities, designs,
+implementation, tagged files), then the removed items, the links through an earlier reference (was),
+and the broken and not verifiable links; --json prints the trace as one JSON object. It holds at most
+--limit artifacts (500), and says when it was truncated.
 --project DIR reads another Moqui project, its layout told from marker paths (no walk of the tree):
 Java Moqui when DIR has framework/src/main/java or framework/src/main/groovy (or framework/build.gradle
 with .java or .groovy files under framework/src) beside runtime/; else MR Moqui when DIR has
@@ -369,6 +381,8 @@ directory on the server's machine, read there into memory on first use and kept 
   moqui refs moqui.example.Example
   moqui refs org.moqui.impl.UserServices.create#UserAccount --out
   moqui refs component://example/screen/Gallery/ExampleDetail.xml
+  moqui refs component://example/screen/Gallery/GroupTasksByMilestone.xml --hemp
+  moqui refs example:story/GroupManagerReviewsGroupTasks#a3wcn --hemp
   moqui refs --project ~/src/moqui 'update#mantle.order.OrderHeader'
   moqui refs --server https://localhost:8443 --project ~/src/moqui --out \
       ~/src/moqui/runtime/components/addon/my-site/screen/MySite/Order.xml
