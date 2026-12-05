@@ -168,6 +168,16 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="deleteStory">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('delete#HempStory', {component, rootId, story, hash})
+            deleted = !ec.message.hasError()
+            ]]></script></actions>
+        <conditional-response url="../Find" condition="deleted"/>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="renameStory">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -310,6 +320,9 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <link url="paste" text="Paste at the end" link-type="hidden-form" condition="hasClipboard" parameter-map="editParams" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}"/>
+                    <link url="deleteStory" text="Delete the story" link-type="hidden-form" btn-type="danger" parameter-map="editParams"
+                            disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}"
+                            confirmation="Delete the story ${storyRead.title || storyName} with its analysis, scenario and review? It is refused while another story, a design or a board links to it; git keeps its history."/>
                 </button-menu>
             </container>
             <label type="p" text="${storyRead.description}" style="m-muted" condition="storyRead.description"/>

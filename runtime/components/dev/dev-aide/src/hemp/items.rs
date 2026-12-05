@@ -53,6 +53,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
         moqui_core::service_location!(create_experience_story),
         create_experience_story,
     )?;
+    registry.service_function(
+        moqui_core::service_location!(update_experience_story),
+        update_experience_story,
+    )?;
+    registry.service_function(
+        moqui_core::service_location!(delete_experience_story),
+        delete_experience_story,
+    )?;
     registry.service_function(moqui_core::service_location!(create_paragraph), create_paragraph)?;
     registry.service_function(moqui_core::service_location!(update_paragraph), update_paragraph)?;
     registry.service_function(moqui_core::service_location!(delete_item), delete_item)?;
@@ -123,7 +131,7 @@ pub(crate) fn set_child_text(
 }
 
 /// `text` with the attribute `name` of the element at `path` set, or removed for an empty value.
-fn set_attribute(text: &str, path: &[usize], name: &str, value: &str) -> Result<String, LibError> {
+pub(crate) fn set_attribute(text: &str, path: &[usize], name: &str, value: &str) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = at_path(&outline, path).ok_or_else(|| LibError::new(format!("no element at {path:?}")))?;
     let value = value.trim();
@@ -206,7 +214,7 @@ pub(crate) fn item_xml(element: &str, id: &str, attributes: &[(&str, &str)], bod
 }
 
 /// The live item `id` of a file's outline.
-fn live_item<'a>(outline: &'a OutlineNode, id: &str) -> Result<&'a OutlineNode, LibError> {
+pub(crate) fn live_item<'a>(outline: &'a OutlineNode, id: &str) -> Result<&'a OutlineNode, LibError> {
     let node = find_id(outline, id).ok_or_else(|| LibError::new(format!("there is no item {id} in the file")))?;
     if node.attr("removed") == Some("true") {
         return Err(LibError::new(format!("{id} is removed: restore it first")));
@@ -415,14 +423,16 @@ pub(crate) fn added_actors(
 // The services.
 
 /// A file of the set to change: its text (`None` when it is not there yet) and how to save it.
-struct Edit {
-    set: Set,
-    path: String,
-    loaded: Option<super::Loaded>,
+pub(crate) struct Edit {
+    pub set: Set,
+    pub path: String,
+    pub loaded: Option<super::Loaded>,
 }
 
 impl Edit {
-    fn of(context: &Context, parameters: &Parameters, path: &str) -> Result<Self, LibError> {
+    /// The file `path` under the `hemp/` of the parameters' set, refused when the parameter `hash` is given and it
+    /// changed since.
+    pub(crate) fn of(context: &Context, parameters: &Parameters, path: &str) -> Result<Self, LibError> {
         let set = set_of(context, parameters)?;
         let loaded = read_file(context, &set, path)?;
         if let Some(loaded) = &loaded {
@@ -440,11 +450,11 @@ impl Edit {
         })
     }
 
-    fn text(&self) -> Option<&str> {
+    pub(crate) fn text(&self) -> Option<&str> {
         self.loaded.as_ref().map(|loaded| loaded.text.as_str())
     }
 
-    fn require(&self) -> Result<&str, LibError> {
+    pub(crate) fn require(&self) -> Result<&str, LibError> {
         self.text().ok_or_else(|| {
             LibError::new(format!(
                 "{}:{} is not there",
@@ -454,7 +464,7 @@ impl Edit {
         })
     }
 
-    fn save(&self, context: &Context, text: String) -> Result<Parameters, LibError> {
+    pub(crate) fn save(&self, context: &Context, text: String) -> Result<Parameters, LibError> {
         let relative = self.set.relative(&self.path);
         let change = match &self.loaded {
             Some(loaded) => FileChange::update(&self.set.root_id, &relative, &loaded.hash, text),
@@ -464,7 +474,7 @@ impl Edit {
     }
 
     /// A new id of the letter `prefix`, free in the file.
-    fn new_id(&self, context: &Context, prefix: char) -> Result<String, LibError> {
+    pub(crate) fn new_id(&self, context: &Context, prefix: char) -> Result<String, LibError> {
         let taken = match self.text() {
             Some(text) => super::taken_ids(context, &self.set, &self.path, &outline_of(text)?),
             None => Default::default(),
@@ -474,7 +484,7 @@ impl Edit {
 }
 
 /// An optional text parameter: `Some` when it was given.
-fn opt(parameters: &Parameters, name: &str) -> Option<String> {
+pub(crate) fn opt(parameters: &Parameters, name: &str) -> Option<String> {
     given(parameters, name).then(|| text(parameters, name))
 }
 
@@ -647,12 +657,13 @@ fn update_business_case(
     edit.save(&context, current)
 }
 
-/// `text`, a business case, with the narrative `title`'s text set to `body` (and its title to `new_title` when given):
-/// a narrative of that title made after the others when there is none.
+/// `text`, a business case, with the narrative `title`'s text set to `body` when given (left as it is when `None`, so a
+/// rename alone keeps it) and its title to `new_title` when given: a narrative of that title made after the others when
+/// there is none (empty when no body is given).
 pub(crate) fn set_narrative_text(
     text: &str,
     title: &str,
-    body: &str,
+    body: Option<&str>,
     new_title: Option<&str>,
 ) -> Result<String, LibError> {
     let outline = outline_of(text)?;
@@ -665,18 +676,19 @@ pub(crate) fn set_narrative_text(
         .filter(|node| node.name == "narrative")
         .collect();
     let mut current = match narratives.iter().find(|node| node.attr("title") == Some(title.trim())) {
+        Some(_) if body.is_none() => text.to_string(),
         Some(node) => apply(
             text,
             &[Op::SetText {
                 at: Locator::Path(node.path.clone()),
-                text: body.trim().to_string(),
+                text: body.unwrap_or_default().trim().to_string(),
             }],
         )?,
         None => {
             let xml = format!(
                 "<narrative title=\"{}\">{}</narrative>",
                 attr(title.trim()),
-                esc(body.trim())
+                esc(body.unwrap_or_default().trim())
             );
             let (at, position) = match (narratives.last(), child(&outline, "description")) {
                 (Some(last), _) => (last.path.clone(), Position::After),
@@ -716,7 +728,8 @@ pub(crate) fn set_narrative_text(
 }
 
 /// `set#HempNarrative`: a narrative section of the business case (an origin story, the mission, the vision), by its
-/// title: its text set (Markdown), made when there is none, and retitled to `newTitle` when given.
+/// title: its text set (Markdown) when `text` is given, made when there is none, and retitled to `newTitle` when given;
+/// a rename alone leaves the text as it is.
 fn set_narrative(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -731,7 +744,7 @@ fn set_narrative(
     let new = set_narrative_text(
         &current,
         &text(parameters, "title"),
-        &text(parameters, "text"),
+        opt(parameters, "text").as_deref(),
         opt(parameters, "newTitle").as_deref(),
     )?;
     edit.save(&context, new)
@@ -844,6 +857,73 @@ fn create_experience_story(
         Value::string(format!("{}:experience/{actor}", edit.set.component)),
     );
     Ok(out)
+}
+
+/// `update#HempExperienceStory`: an experience story's title; its name, its actor's id, stays (it is renamed with the
+/// actor).
+fn update_experience_story(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::Extend)?;
+    let _authz = ec.disable_authz();
+    let edit = experience_edit(&context, parameters)?;
+    let new = set_attribute(edit.require()?, &[], "title", &text(parameters, "title"))?;
+    if new == edit.require()? {
+        let mut out = Parameters::new();
+        out.insert("saved".into(), Value::List(Vec::new()));
+        out.insert("problems".into(), Value::List(Vec::new()));
+        return Ok(out);
+    }
+    edit.save(&context, new)
+}
+
+/// `delete#HempExperienceStory`: an actor's whole experience story removed; refused while a live link of another file
+/// or a tag names it or one of its paragraphs, naming where (the story's own links, to activities, go with it).
+fn delete_experience_story(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::Extend)?;
+    let _authz = ec.disable_authz();
+    let edit = experience_edit(&context, parameters)?;
+    let loaded = edit
+        .loaded
+        .as_ref()
+        .ok_or_else(|| LibError::new("the experience story is not there"))?;
+    let file = hemp::Reference {
+        component: Some(edit.set.component.clone()),
+        path: super::file_ref(&edit.path).to_string(),
+        id: None,
+    };
+    let catalog = Catalog::new(&context, &edit.set);
+    let path = edit.path.clone();
+    let component = edit.set.component.clone();
+    let naming = super::read::incoming_links(
+        &context,
+        &catalog,
+        &|reference| reference.file() == file,
+        &|owner, other| owner == component && other == path,
+    )?;
+    let mut ids = vec![file.index_id("experience", &edit.set.component)];
+    ids.extend(
+        super::ids_of(&outline_of(&loaded.text)?)
+            .into_iter()
+            .map(|id| format!("paragraph:{file}#{id}")),
+    );
+    let tags = super::read::tags_naming(&context, &edit.set, &ids);
+    super::story::refuse_named(&file.to_string(), &naming, &tags)?;
+    changes::commit(
+        &context,
+        vec![FileChange::remove(
+            &edit.set.root_id,
+            &edit.set.relative(&edit.path),
+            &loaded.hash,
+            None,
+        )],
+    )
 }
 
 /// The experience story of the parameters' `actor`.

@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="setObjectives">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-            lib.write('set#HempActivityObjectives', {component, rootId, activity, objectiveIds: lib.ids(objectiveIds)})
+            lib.write('set#HempActivityObjectives', {component, rootId, hash: caseHash || '', activity, objectiveIds: lib.ids(objectiveIds)})
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>
@@ -43,6 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
             readError = found.error
             activityText = found.activityText || activity
             objectiveIds = (found.linkedIds || []).join(',')
+            caseHash = found.hash || ''
             objectiveChoices = (found.objectives || []).map(objective => ({value: objective.id,
                 label: (objective.depth ? ' '.repeat(objective.depth) + '↳ ' : '') + objective.text + (objective.priority ? ' (' + objective.priority + ')' : '')}))
             mayWrite = !found.error && !found.readOnly
@@ -65,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="findText"><default-field><hidden/></default-field></field>
             <field name="findState"><default-field><hidden/></default-field></field>
             <field name="activity"><default-field><hidden/></default-field></field>
+            <field name="caseHash"><default-field><hidden/></default-field></field>
             <field name="objectiveIds"><default-field title="Objectives it serves"><check>
                 <list-options list="objectiveChoices" key="${value}" text="${label}"/></check></default-field></field>
             <field name="submitButton"><conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>

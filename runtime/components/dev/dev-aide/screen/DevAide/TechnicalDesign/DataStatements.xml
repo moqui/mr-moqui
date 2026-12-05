@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Data Statements (plans/Dev-HEMP.md 7.3): a component's data concepts, hemp/data-statement/(Concept).xml, and their
+    statements, each a sentence of two data concepts and a verb (get#HempDataStatements). By story flow: every activity of
+    the component's stories in the order they tell it, with the statements written for it, and Add a statement on its row
+    (the statement designs that activity); by data concept: a concept's statements edited in their rows, their activities
+    in the Activities dialog (DataStatements/Links.xml), what was made for them in the Built dialog (DataStatements/Built.xml:
+    Add to data model, which makes the entity, field or extension and writes the implements link with its tag, then opens
+    the entity modeler), deleted (a tombstone) and restored. Every write is one operation of HempServices given the
+    concept's hash as read; an upstream set is read only, its actions shown disabled with why. XML form-lists and dialogs,
+    so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/DataStatements -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Data Statement" default-menu-index="1">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="concept"/>
+    <parameter name="view"/>
+
+    <transition name="createConcept">
+        <actions><script><![CDATA[
+            const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempDataConcept', {component, rootId, title: title || '', name: name || '', description: description || ''})
+            madeConcept = ec.message.hasError() ? '' : (made.concept || '')
+            ]]></script></actions>
+        <conditional-response url="." condition="madeConcept"><parameter name="concept" from="madeConcept"/><parameter name="view" value="concept"/></conditional-response>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateConcept">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempDataConcept', {component, rootId, hash: hash || '', concept, title: title || '', description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createStatement">
+        <actions><script><![CDATA[
+            if (!String(text || '').trim()) ec.message.addError('Write the statement: two data concepts and a verb')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempDataStatement', {component, rootId, hash: hash || '', concept, text, after: after || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a statement written for an activity of the flow: the concept chosen with its hash as the page read it (name|hash) -->
+    <transition name="createForActivity">
+        <actions><script><![CDATA[
+            const choice = String(conceptChoice || '')
+            const cut = choice.lastIndexOf('|')
+            const name = cut < 0 ? choice : choice.slice(0, cut)
+            if (!name) ec.message.addError('Pick the data concept, or make one first (New data concept)')
+            else if (!String(text || '').trim()) ec.message.addError('Write the statement: two data concepts and a verb')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempDataStatement', {component, rootId, concept: name, hash: cut < 0 ? '' : choice.slice(cut + 1), text, activities: activity})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/DataStatements#e6efs -->
+    <transition name="updateStatement">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempDataStatement', {component, rootId, hash: hash || '', concept, statementId, text: text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            conceptName = String(concept || '')
+            found = lib.read('get#HempDataStatements', {component: pick.component, rootId: pick.rootId, concept: conceptName})
+            hempHead = lib.head(pick, found, 'data-statement/', 'Data Statement')
+            mayWrite = !found.error && !found.readOnly
+            byConcept = view == 'concept' || !!conceptName
+            const concepts = found.concepts || []
+            conceptOptions = concepts.filter(item => !item.error).map(item => ({value: item.name, label: item.title + ' (' + item.statementCount + ')'}))
+            conceptChoices = concepts.filter(item => !item.error).map(item => ({value: item.name + '|' + (item.hash || ''), label: item.title}))
+            brokenConcepts = concepts.filter(item => item.error).map(item => item.name + ': ' + item.error).join('; ')
+            flowRows = (found.flow || []).map(row => Object.assign({}, row, {
+                sentenceText: (row.depth ? ' '.repeat(row.depth) + '↳ ' : '') + row.sentence,
+                statementsText: (row.statements || []).map(statement => statement.text + ' (' + statement.conceptTitle + ')').join('; ') || '',
+                domId: String(row.number)}))
+            unplacedRows = found.unplaced || []
+            conceptInfo = found.conceptInfo || {}
+            conceptHash = conceptInfo.hash || ''
+            statementRows = (found.conceptStatements || []).map(statement => Object.assign({}, statement, {
+                statementId: statement.id, briefText: lib.brief(statement.text),
+                activitiesText: statement.activitiesText || 'none yet', implementsText: statement.implementsText || 'nothing yet',
+                domId: String(statement.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+            removedStatements = found.removedStatements || []
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, concept: conceptName, view: byConcept ? 'concept' : ''}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs" id="DataStatementsHead">
+            <label text="Data Statements of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <link url="." text="By story flow" link-type="anchor" icon="sym_o_format_list_numbered" condition="byConcept"
+                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, view: '', concept: ''}"/>
+            <link url="." text="By data concept" link-type="anchor" icon="sym_o_category" condition="!byConcept"
+                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, view: 'concept'}"/>
+            <container-dialog id="NewConceptDialog" button-text="New data concept" type="primary" disable-condition="!mayWrite"
+                    disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <!-- hemp: dev-aide:outline/DataStatements#epism -->
+                <form-single name="NewConcept" transition="createConcept" focus-field="title">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="title"><default-field title="Data concept" tooltip="What the statements are about: Party, Contact Mechanism, Shipment"><text-line size="40"/></default-field></field>
+                    <field name="name"><default-field title="File name" tooltip="data-statement/(name).xml; from the title when empty"><text-line size="30"/></default-field></field>
+                    <field name="description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
+                    <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" text="Not read: ${brokenConcepts}" style="text-negative" condition="brokenConcepts" id="DataStatementsBroken"/>
+
+        <section name="ByFlow" condition="!byConcept &amp;&amp; !hempHead.error"><widgets>
+            <label type="p" style="m-muted" id="DataStatementsFlowHint"
+                    text="The activities of ${hempHead.component}'s stories in the order they tell them, each with the data statements written for the data its actors record or review."/>
+            <label type="p" style="m-muted" condition="!flowRows.length" id="DataStatementsNoFlow"
+                    text="No activities yet: write the process stories under Requirements first."/>
+            <!-- hemp: dev-aide:outline/DataStatements#e06es -->
+            <form-list name="FlowRows" list="flowRows" skip-form="true" paginate="false">
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="sentenceText"><default-field title="Activity"><display/></default-field></field>
+                <field name="storyTitle"><default-field title="Story"><display/></default-field></field>
+                <field name="statementsText"><default-field title="Data statements"><display/></default-field></field>
+                <field name="addStatement" align="right"><default-field title="">
+                    <container-dialog id="AddStatement_${domId}" button-text="Add a statement" title="A data statement for this activity"
+                            disable-condition="!mayWrite || !conceptChoices.length"
+                            disable-message="${!mayWrite ? (hempHead.readOnlyReason || 'This component cannot be written here') : 'Make a data concept first (New data concept)'}">
+                        <form-single name="AddStatement" transition="createForActivity">
+                            <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="activity" from="reference"><default-field><hidden/></default-field></field>
+                            <field name="sentence" from="sentence"><default-field title="Activity"><display/></default-field></field>
+                            <field name="conceptChoice"><default-field title="Data concept"><drop-down>
+                                <list-options list="conceptChoices" key="${value}" text="${label}"/></drop-down></default-field></field>
+                            <field name="text"><default-field title="Statement" tooltip="Two data concepts and a verb: Party has zero to many Contact Mechanisms."><text-area rows="2" cols="60"/></default-field></field>
+                            <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="sentenceText"/></column>
+                    <column><field-ref name="statementsText"/><field-ref name="addStatement"/></column>
+                </columns>
+            </form-list>
+            <section name="Unplaced" condition="unplacedRows.length"><widgets>
+                <container-box><box-header title="Statements for no activity of these stories"/><box-body>
+                    <form-list name="UnplacedRows" list="unplacedRows" skip-form="true" paginate="false">
+                        <field name="text"><default-field title="Statement"><display/></default-field></field>
+                        <field name="conceptTitle"><default-field title="Data concept"><link url="." text="${conceptTitle}" link-type="anchor"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, view: 'concept', concept: concept}"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="text"/></column>
+                            <column><field-ref name="conceptTitle"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+
+        <section name="ByConcept" condition="byConcept &amp;&amp; !hempHead.error"><widgets>
+            <label type="p" style="m-muted" condition="!conceptOptions.length" id="DataStatementsNoConcept"
+                    text="No data concepts yet. A data concept holds the statements about one kind of thing; make one with New data concept."/>
+            <section name="PickConcept" condition="conceptOptions.length"><widgets>
+                <form-single name="PickConcept" transition=".">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="view" from="'concept'"><default-field><hidden/></default-field></field>
+                    <field name="concept" from="conceptName"><default-field title="Data concept"><drop-down allow-empty="true">
+                        <list-options list="conceptOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+                    <field-layout><field-row-big><field-ref name="concept"/><field-ref name="submitButton"/></field-row-big></field-layout>
+                </form-single>
+            </widgets></section>
+            <section name="ConceptShown" condition="conceptName &amp;&amp; conceptInfo.name"><widgets>
+                <container style="row items-center q-mx-sm q-mb-xs" id="ConceptHeader">
+                    <container style="col">
+                        <label text="${conceptInfo.title}" type="h6" style="q-my-none"/>
+                        <label text="${conceptInfo.path}" style="text-caption m-muted m-dev-mono"/>
+                    </container>
+                    <container-dialog id="EditConceptDialog" button-text="Title and description" type="default" disable-condition="!mayWrite"
+                            disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                        <form-single name="EditConcept" transition="updateConcept">
+                            <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="concept" from="conceptName"><default-field><hidden/></default-field></field>
+                            <field name="view" from="'concept'"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="conceptHash"><default-field><hidden/></default-field></field>
+                            <field name="title" from="conceptInfo.title"><default-field title="Title"><text-line size="40"/></default-field></field>
+                            <field name="description" from="conceptInfo.description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                </container>
+                <label type="p" text="${conceptInfo.description}" style="m-muted" condition="conceptInfo.description"/>
+                <label type="p" style="m-muted" condition="!statementRows.length" text="No statements in this concept yet."/>
+                <!-- hemp: dev-aide:outline/DataStatements#e6efs -->
+                <form-list name="StatementRows" list="statementRows" transition="updateStatement" paginate="false">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                        <parameter name="concept" from="conceptName"/><parameter name="view" value="concept"/><parameter name="hash" from="conceptHash"/></hidden-parameters>
+                    <field name="statementId"><default-field><hidden/></default-field></field>
+                    <field name="text">
+                        <conditional-field condition="mayWrite" title="Statement"><text-area rows="2" cols="60"/></conditional-field>
+                        <default-field title="Statement"><display/></default-field></field>
+                    <field name="activitiesText"><default-field title="Activities"><display/></default-field></field>
+                    <field name="implementsText"><default-field title="Made for it"><display/></default-field></field>
+                    <field name="submitButton">
+                        <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                        <default-field title=""><display text=""/></default-field></field>
+                    <field name="rowActions" align="right"><default-field title="">
+                        <container style="row no-wrap justify-end items-center">
+                            <dynamic-dialog id="Links_${domId}" button-text="Activities" title="The activities of this statement" transition="Links"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, concept: conceptName, view: 'concept', reference: reference, linkType: 'designs'}"/>
+                            <dynamic-dialog id="Built_${domId}" button-text="Data model" title="What was made for this statement in the data model" transition="Built"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, concept: conceptName, view: 'concept', reference: reference, statementId: id, builtHash: conceptHash}"/>
+                            <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                    confirmation="Delete the statement “${briefText}”? It is kept, marked deleted, and can be restored."
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, concept: conceptName, view: 'concept', hash: conceptHash, reference: reference}"/>
+                        </container>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="text"/><field-ref name="activitiesText"/></column>
+                        <column><field-ref name="implementsText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    </columns>
+                </form-list>
+                <section name="NewStatement" condition="mayWrite"><widgets>
+                    <form-single name="NewStatement" transition="createStatement">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="concept" from="conceptName"><default-field><hidden/></default-field></field>
+                        <field name="view" from="'concept'"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="conceptHash"><default-field><hidden/></default-field></field>
+                        <field name="text"><default-field title="New statement" tooltip="Two data concepts and a verb: Party has zero to many Contact Mechanisms."><text-area rows="2" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </widgets></section>
+                <section name="RemovedStatements" condition="removedStatements.length"><widgets>
+                    <container-box><box-header title="Deleted statements"/><box-body>
+                        <form-list name="RemovedStatementRows" list="removedStatements" skip-form="true" paginate="false">
+                            <field name="text"><default-field title="Statement"><display/></default-field></field>
+                            <field name="restore" align="right"><default-field title="">
+                                <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, concept: conceptName, view: 'concept', hash: conceptHash, reference: reference}"/></default-field></field>
+                            <columns type="mobile">
+                                <column><field-ref name="text"/></column>
+                                <column><field-ref name="restore"/></column>
+                            </columns>
+                        </form-list>
+                    </box-body></container-box>
+                </widgets></section>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

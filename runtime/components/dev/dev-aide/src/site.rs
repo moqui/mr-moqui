@@ -66,10 +66,33 @@ pub(crate) fn site_file(
     mentions: Option<&str>,
 ) -> Option<SiteFile> {
     let (root, component) = site_component(context)?;
-    let base = if component.path.is_empty() {
+    Some(file_in(
+        root,
+        &component.path,
+        &component.name,
+        dir,
+        default_name,
+        suffix,
+        mentions,
+    ))
+}
+
+/// [`site_file`]'s choice in the component whose directory in `root` is `component_path`: the HEMP services' Add to
+/// data model (plans/Dev-HEMP.md §7.3) picks the entities file of the design's own component, a worktree's included, by
+/// the entity modeler's rule.
+pub(crate) fn file_in(
+    root: &Root,
+    component_path: &str,
+    component_name: &str,
+    dir: &str,
+    default_name: &str,
+    suffix: &str,
+    mentions: Option<&str>,
+) -> SiteFile {
+    let base = if component_path.is_empty() {
         dir.to_string()
     } else {
-        format!("{}/{dir}", component.path)
+        format!("{component_path}/{dir}")
     };
     let absolute = root.path.join(&base);
     let mut names: Vec<String> = std::fs::read_dir(&absolute)
@@ -96,12 +119,12 @@ pub(crate) fn site_file(
         Some(name) => (name, true),
         None => (default_name.to_string(), false),
     };
-    Some(SiteFile {
+    SiteFile {
         root_id: root.id.clone(),
         path: format!("{base}/{name}"),
-        component: component.name.clone(),
+        component: component_name.to_string(),
         exists,
-    })
+    }
 }
 
 /// The site's file at `relative` in the component (`screen-extend/example/screen/Gallery/ExampleDetail.xml`).

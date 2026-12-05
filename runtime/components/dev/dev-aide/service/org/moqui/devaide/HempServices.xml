@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The requirements work of plans/Dev-HEMP.md (P2, §5) over a component's hemp/ set, in Rust (src/hemp/). Reading needs
+<!-- The HEMP work of plans/Dev-HEMP.md (P2 to P4) over a component's hemp/ set, in Rust (src/hemp/). Reading needs
     the view tier; writing needs the extend tier for a site component, and the full tier with upstream editing on for any
     other (D17). Every write is one operation per submit, through the save pipeline (the audit, the lock, the problems,
     the reload log); one over several files (a move, a split, a rename) is one change set, all or none.
@@ -98,6 +98,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="path"/><parameter name="hash"><description>The file's hash as read (empty when it is
+                not there yet): given back with a write, a file changed since is refused.</description></parameter>
             <parameter name="actors" type="List"><description>Maps: id, name, nature, description, removed, was,
                 reference, activityCount, activities (maps: reference, component, story, storyTitle, id,
                 sentence).</description></parameter>
@@ -109,6 +111,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="path"/><parameter name="hash"><description>The file's hash as read (empty when it is
+                not there yet): given back with a write, a file changed since is refused.</description></parameter>
             <parameter name="requirements" type="List"><description>Maps: id, kind (requirement, idea), text, status
                 (an idea's: open, incorporated), removed, was, reference, links (maps: type, attribute, target,
                 reference, summary).</description></parameter>
@@ -121,6 +125,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="path"/><parameter name="hash"><description>The file's hash as read (empty when it is
+                not there yet): given back with a write, a file changed since is refused.</description></parameter>
             <parameter name="exists" type="Boolean"/><parameter name="title"/><parameter name="description"/>
             <parameter name="narratives" type="List"><description>Maps: title, text (Markdown).</description></parameter>
             <parameter name="objectives" type="List"><description>Maps: id, text, priority, removed, was, depth,
@@ -138,6 +144,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="path"/><parameter name="hash"><description>The file's hash as read (empty when it is
+                not there yet): given back with a write, a file changed since is refused.</description></parameter>
             <parameter name="activity"/><parameter name="activityText"/>
             <parameter name="linkedIds" type="List"/>
             <parameter name="objectives" type="List"><description>Maps: id, text, priority, depth, parentId,
@@ -154,11 +162,32 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
-            <parameter name="stories" type="List"><description>Maps: name, actor, actorName, title,
+            <parameter name="stories" type="List"><description>Maps: name, actor, actorName, hash, path, title,
                 paragraphCount.</description></parameter>
-            <parameter name="actor"/><parameter name="title"/><parameter name="path"/>
+            <parameter name="actor"/><parameter name="title"/><parameter name="path"/><parameter name="hash"/>
             <parameter name="paragraphs" type="List"><description>Maps: id, text, removed, reference,
                 links.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempActivities" type="rust" location="dev_aide::hemp::read::get_activities" allow-remote="false" read-only="true">
+        <description>The activities a link from the component may name (the activity pickers): the live activities of
+            the stories of every set in scope, the component's own first, those whose story title or sentence has term
+            (any case), bounded by limit; from the artifact index for the indexed sets when it is built (one query) and
+            from the files for a worktree's sets and when it is not. With reference, that one activity (a picker's current
+            value), none when it is not there.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="term"/>
+            <parameter name="limit" type="Integer" default="30"><description>At most 200.</description></parameter>
+            <parameter name="reference"><description>An activity's reference (story/Name#id, or with its component), for
+                an exact lookup.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="activities" type="List"><description>Maps: reference (with its component), component, story,
+                storyTitle, id, sentence, and value and label for a drop-down (Story title: sentence).</description></parameter>
+            <parameter name="truncated" type="Boolean"><description>More activities matched than limit.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="HempLinks" type="rust" location="dev_aide::hemp::read::get_links" allow-remote="false" read-only="true">
@@ -203,6 +232,17 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="delete" noun="HempStory" type="rust" location="dev_aide::hemp::story::delete_story" allow-remote="false">
+        <description>A whole story removed with the files named for it (its analysis, scenario and review), in one
+            change set; refused while a live link of another file (another story's detail, a design's designs, a
+            requirement, a board) or an implementation file's tag names the story or one of its activities, the refusal
+            naming where. Its history is git's.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
@@ -505,7 +545,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="set" noun="HempNarrative" type="rust" location="dev_aide::hemp::items::set_narrative" allow-remote="false">
         <description>A narrative section of the business case (an origin story, the mission, the vision) by its title:
-            its text set (Markdown), made when there is none, retitled to newTitle when given.</description>
+            its text set (Markdown) when text is given, made when there is none, retitled to newTitle when given; a rename
+            alone (no text) leaves the text as it is.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/>
@@ -554,6 +595,24 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
             <parameter name="reference"/>
         </out-parameters>
+    </service>
+    <service verb="update" noun="HempExperienceStory" type="rust" location="dev_aide::hemp::items::update_experience_story" allow-remote="false">
+        <description>An experience story's title; its name, its actor's id, stays.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="actor" required="true"/><parameter name="title"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="delete" noun="HempExperienceStory" type="rust" location="dev_aide::hemp::items::delete_experience_story" allow-remote="false">
+        <description>An actor's whole experience story removed; refused while a live link of another file or a tag names
+            it or one of its paragraphs, naming where (its own links, to activities, go with it).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="actor" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="create" noun="HempParagraph" type="rust" location="dev_aide::hemp::items::create_paragraph" allow-remote="false">
         <description>A paragraph of an actor's experience story, below the paragraph after or at the end.</description>
@@ -701,6 +760,303 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="activity" required="true"/>
             <parameter name="objectiveIds" type="Object"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+
+    <!-- ===== Technical Design (plans/Dev-HEMP.md 7.3, 7.4): Data Statements in data-statement/(Concept).xml, Process
+        Outlines in process/(Name).xml, System Interfaces in interface/(Name).xml. A delete is delete#HempItem's tombstone
+        (reference data-statement/Party#d..., process/Reserve#t..., interface/Notice#f...); a designs link (a statement,
+        an outline or an interface to an activity) and a maps link (an interface field to an entity field) are
+        add#HempLink and remove#HempLink; what was built for a design is link#HempBuilt, which writes its tag too. ===== -->
+
+    <service verb="get" noun="HempDataStatements" type="rust" location="dev_aide::hemp::statements::get_data_statements" allow-remote="false" read-only="true">
+        <description>The Data Statements of a component: its data concepts, every statement with its activities and what
+            was made for it, the statements by story flow (each activity of the component's stories in order, from its
+            summary stories through the detailed ones, with the statements that design it, each statement under its first
+            activity; then unplaced, those that design none of them), and with concept that concept's statements and its
+            removed ones.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="concept"><description>A concept's name (Party) or data-statement/Party.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="path"><description>The concepts' directory.</description></parameter>
+            <parameter name="concepts" type="List"><description>Maps: name, title, description, path, hash, reference,
+                statementCount; error for one that does not read.</description></parameter>
+            <parameter name="statements" type="List"><description>Maps: concept, conceptTitle, hash (its concept's), id,
+                reference, text, removed, activities (maps: reference, sentence, number in the flow), activitiesText,
+                implements (index ids), code (files), implementsText.</description></parameter>
+            <parameter name="flow" type="List"><description>Maps: number, reference, sentence, storyTitle, depth,
+                statements.</description></parameter>
+            <parameter name="unplaced" type="List"/>
+            <parameter name="concept"/><parameter name="conceptInfo" type="Map"/>
+            <parameter name="conceptStatements" type="List"/><parameter name="removedStatements" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempDataConcept" type="rust" location="dev_aide::hemp::statements::create_data_concept" allow-remote="false">
+        <description>A data concept, data-statement/(name).xml, its name from the title when none is given.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="title" required="true"/><parameter name="name"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="reference"/><parameter name="concept"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempDataConcept" type="rust" location="dev_aide::hemp::statements::update_data_concept" allow-remote="false">
+        <description>A data concept's title and description, those given; its name stays (Rename is move#HempFile).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="concept" required="true"/>
+            <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempDataStatement" type="rust" location="dev_aide::hemp::statements::create_data_statement" allow-remote="false">
+        <description>A Data Statement (two data concepts and a verb) in a concept, below the statement after or at the
+            end, with a designs link to each of activities.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="concept" required="true"/>
+            <parameter name="text" required="true" allow-html="any"/><parameter name="after"/>
+            <parameter name="activities" type="Object"><description>Activity references: a list, or text separated by
+                commas or spaces.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempDataStatement" type="rust" location="dev_aide::hemp::statements::update_data_statement" allow-remote="false">
+        <description>A statement's text.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="concept" required="true"/>
+            <parameter name="statementId" required="true"/><parameter name="text" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="add" noun="HempDataModel" type="rust" location="dev_aide::hemp::statements::add_data_model" allow-remote="false">
+        <description>Add to data model: for a statement, the entity (a new one by its full name, or one the model has)
+            and the optional field (made with fieldType, text-medium when none, when it is not there) made in the design's
+            own component, in its entities file by the entity modeler's rule (an upstream entity in an extend-entity
+            there, made or extended, D17), and the statement's implements link with its tag, in one change set. The link
+            names the field when one is given, else the entity, or an upstream entity's extend-entity. An upstream
+            entity's own field is refused: nothing is built for it there.</description>
+        <in-parameters>
+            <parameter name="hash"><description>The concept's, as read.</description></parameter>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="concept" required="true"/>
+            <parameter name="statementId" required="true"/>
+            <parameter name="entity" required="true"/><parameter name="field"/><parameter name="fieldType"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="url"><description>The entity modeler on the entity
+                (/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity:...).</description></parameter>
+            <parameter name="target"><description>What the link names (an index id).</description></parameter>
+            <parameter name="targetPath"/><parameter name="targetRootId"/>
+            <parameter name="made"><description>What was made, empty when only a link was written.</description></parameter>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="HempDataMapping" type="rust" location="dev_aide::hemp::mapping::get_data_mapping" allow-remote="false" read-only="true">
+        <description>Data Mapping by entity: every screen outline field and system interface field of the sets in scope
+            (the component's first) that maps to a field of an entity, read from the HEMP files (a worktree's too), with
+            whether the field is in the model (from the artifact index for an indexed set when it is built); bounded by
+            limit.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="entity"><description>Only this entity's: a full name, or a short one.</description></parameter>
+            <parameter name="limit" type="Integer" default="500"><description>At most 2000.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/>
+            <parameter name="entity"/>
+            <parameter name="mappings" type="List"><description>Maps, by entity and field: entity, field, artifact, from
+                (the outline or interface field, with its component), label, element (an outline field's element label),
+                kind (outline, interface), kindText, title (the file's), name, component, rootId, path, line, exists (true,
+                false, or null when not known).</description></parameter>
+            <parameter name="entities" type="List"><description>Maps: entity, mappingCount, fieldCount.</description></parameter>
+            <parameter name="truncated" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="HempProcessOutlines" type="rust" location="dev_aide::hemp::process::get_process_outlines" allow-remote="false" read-only="true">
+        <description>The Process Outlines of a component, each with its trigger, step count, the activities it designs
+            and what it became; with outline, that outline's steps in order and its removed ones.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="outline"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
+            <parameter name="files" type="List"><description>Maps: name, title, description, trigger, reference, path,
+                hash, itemCount, activities (maps: reference, sentence), activitiesText, implements, code,
+                implementsText; error for one that does not read.</description></parameter>
+            <parameter name="outline"/><parameter name="file" type="Map"/>
+            <parameter name="items" type="List"><description>The steps: number, id, reference, text, removed, code.</description></parameter>
+            <parameter name="removedItems" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempProcessOutline" type="rust" location="dev_aide::hemp::process::create_process_outline" allow-remote="false">
+        <description>A Process Outline, process/(name).xml named from the title when none is given, with its trigger,
+            description and the activities it designs.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="title" required="true"/><parameter name="name"/>
+            <parameter name="trigger" allow-html="any"/><parameter name="description" allow-html="any"/>
+            <parameter name="activities" type="Object"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="reference"/><parameter name="outline"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempProcessOutline" type="rust" location="dev_aide::hemp::process::update_process_outline" allow-remote="false">
+        <description>A Process Outline's title, description and trigger, those given; an empty one is cleared (the
+            title is required).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="outline" required="true"/>
+            <parameter name="title"/><parameter name="trigger" allow-html="any"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempProcessStep" type="rust" location="dev_aide::hemp::process::create_process_step" allow-remote="false">
+        <description>A step of a Process Outline in pseudo code, below the step after or at the end.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="outline" required="true"/>
+            <parameter name="text" required="true" allow-html="any"/><parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempProcessStep" type="rust" location="dev_aide::hemp::process::update_process_step" allow-remote="false">
+        <description>A step's text.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="outline" required="true"/>
+            <parameter name="stepId" required="true"/><parameter name="text" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="move" noun="HempProcessStep" type="rust" location="dev_aide::hemp::process::move_process_step" allow-remote="false">
+        <description>A step one place up or down.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="outline" required="true"/>
+            <parameter name="stepId" required="true"/><parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="HempSystemInterfaces" type="rust" location="dev_aide::hemp::process::get_system_interfaces" allow-remote="false" read-only="true">
+        <description>The System Interfaces of a component, each with its format, transport, field count, the activities
+            it designs and what it became; with interface, its fields in order with their mappings, and its removed ones.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="interface"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
+            <parameter name="files" type="List"><description>Maps: name, title, description, format, transport, reference,
+                path, hash, itemCount, activities, activitiesText, implements, code, implementsText.</description></parameter>
+            <parameter name="interface"/><parameter name="file" type="Map"/>
+            <parameter name="items" type="List"><description>The fields: number, id, reference, label, description,
+                removed, maps (index ids of entity fields), mapsText, code.</description></parameter>
+            <parameter name="removedItems" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempSystemInterface" type="rust" location="dev_aide::hemp::process::create_system_interface" allow-remote="false">
+        <description>A System Interface, interface/(name).xml named from the title when none is given, with its format,
+            transport, description and the activities it designs.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="title" required="true"/><parameter name="name"/>
+            <parameter name="format"/><parameter name="transport" allow-html="any"/><parameter name="description" allow-html="any"/>
+            <parameter name="activities" type="Object"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="reference"/><parameter name="interface"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempSystemInterface" type="rust" location="dev_aide::hemp::process::update_system_interface" allow-remote="false">
+        <description>A System Interface's title, description, format and transport, those given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="interface" required="true"/>
+            <parameter name="title"/><parameter name="format"/><parameter name="transport" allow-html="any"/>
+            <parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="create" noun="HempInterfaceField" type="rust" location="dev_aide::hemp::process::create_interface_field" allow-remote="false">
+        <description>A field of a System Interface, labelled, with its description, below the field after or at the end.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="interface" required="true"/>
+            <parameter name="label" required="true"/><parameter name="description" allow-html="any"/><parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempInterfaceField" type="rust" location="dev_aide::hemp::process::update_interface_field" allow-remote="false">
+        <description>A field's label and description, those given.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="interface" required="true"/>
+            <parameter name="fieldId" required="true"/><parameter name="label"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="move" noun="HempInterfaceField" type="rust" location="dev_aide::hemp::process::move_interface_field" allow-remote="false">
+        <description>A field one place up or down.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="interface" required="true"/>
+            <parameter name="fieldId" required="true"/><parameter name="direction" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
+    </service>
+
+    <!-- ===== Built-for links (plans/Dev-HEMP.md 3.4, H30): a design's link to what was built from it, and its tag
+        there, in one change set (src/hemp/built.rs) ===== -->
+
+    <service verb="link" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::link_built" allow-remote="false">
+        <description>A built-for link of type (implements, prototype, spec, code) from the design item reference to
+            artifact (an exact index id) or file (a Rust, .qvue or client JavaScript file of the component), and its tag
+            in the target (before the artifact's element, or a line above line in a code file), in one change set: both
+            or neither. Refused: a type or target the registry does not allow, a usage link (maps, existing: add#HempLink
+            writes those, with no tag), an ECA rule with no id, a row (a job: name its service), and a target in a file
+            this user may not write (an upstream one). A link there already is kept and its tag only ensured.</description>
+        <in-parameters>
+            <parameter name="hash"><description>The HEMP file's, as read.</description></parameter>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
+            <parameter name="type" required="true"/>
+            <parameter name="artifact"/><parameter name="file"/>
+            <parameter name="line" type="Integer"><description>For a code file: the line (1-based) the tag goes above;
+                after the file's head when none.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="targetPath"/><parameter name="targetRootId"/>
+        </out-parameters>
+    </service>
+    <service verb="unlink" noun="HempBuilt" type="rust" location="dev_aide::hemp::built::unlink_built" allow-remote="false">
+        <description>A built-for link taken out with its tag (the tag left when its file is gone or this user may not
+            write it), in one change set.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="reference" required="true"/>
+            <parameter name="type" required="true"/>
+            <parameter name="artifact"/><parameter name="file"/>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>

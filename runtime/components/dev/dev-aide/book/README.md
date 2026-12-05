@@ -44,6 +44,10 @@ to those screens and the reference the dev agent's skills will cite.
 - Chapter 4 says how the overlaps and gaps are recorded in Existing System: the analysis file of a story, its links to
   the activities and to the upstream screens and services, the state derived for each activity, and what the checks and
   the Overview show.
+- Chapter 6 says, after each artifact's section, how it is done in Dev AIDE's Technical Design screens: the data
+  statements by story flow and by data concept, Add to data model and the extension of an upstream entity, the data
+  mapping on an outline's or an interface's fields and the view of it by entity, the process outlines and system
+  interfaces, and the link to what was built with its tag in the code.
 
 ## Contents
 
@@ -87,12 +91,12 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | Functional Wireframe | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |
 | Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | [User Interface Design](/qapps/dev/UiDesign) › Screen Flow Diagram | planned |
 | Graphic Design | [Graphic design](User-Interface-Design.md#graphic-design) | none | later |
-| Data Statement | [Data statement](Technical-Design.md#data-statement) | [Technical Design](/qapps/dev/TechnicalDesign) › Data Statement | planned |
+| Data Statement | [Data statement](Technical-Design.md#data-statement) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Statement](/qapps/dev/TechnicalDesign/DataStatements) | |
 | Data Model | [Data model](Technical-Design.md#data-model) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Model](/qapps/dev/TechnicalDesign/DataModel) | |
-| Data Mapping | [Data mapping](Technical-Design.md#data-mapping) | [Technical Design](/qapps/dev/TechnicalDesign) › Data Mapping | planned |
+| Data Mapping | [Data mapping](Technical-Design.md#data-mapping) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Mapping](/qapps/dev/TechnicalDesign/DataMapping) | |
 | Initial Data | [Initial and test data](Technical-Design.md#initial-and-test-data) | [Technical Design](/qapps/dev/TechnicalDesign) › [Initial Data](/qapps/dev/TechnicalDesign/InitialData) | |
-| Process Outline | [Automated process outline](Technical-Design.md#automated-process-outline) | [Technical Design](/qapps/dev/TechnicalDesign) › Process Outline | planned |
-| System Interface | [System interface design](Technical-Design.md#system-interface-design) | [Technical Design](/qapps/dev/TechnicalDesign) › System Interface | planned |
+| Process Outline | [Automated process outline](Technical-Design.md#automated-process-outline) | [Technical Design](/qapps/dev/TechnicalDesign) › [Process Outline](/qapps/dev/TechnicalDesign/ProcessOutlines) | |
+| System Interface | [System interface design](Technical-Design.md#system-interface-design) | [Technical Design](/qapps/dev/TechnicalDesign) › [System Interface](/qapps/dev/TechnicalDesign/SystemInterfaces) | |
 | Screen | [Software development](Implementation.md#software-development) | [Implementation](/qapps/dev/Implementation) › [Screen](/qapps/dev/Implementation/Screens) | |
 | Service & API | [Software development](Implementation.md#software-development) | [Implementation](/qapps/dev/Implementation) › [Service & API](/qapps/dev/Implementation/Services) | |
 | High Level Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | [Review](/qapps/dev/Review) › Test Scenario | planned |

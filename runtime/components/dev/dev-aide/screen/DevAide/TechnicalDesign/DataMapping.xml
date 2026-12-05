@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Data Mapping (plans/Dev-HEMP.md 7.3): a read view by entity of every screen outline field and system interface field
+    that maps to one of its fields (get#HempDataMapping, bounded), with the entities and their counts, an entity to
+    narrow it to, each mapping's outline or interface opened where it is written (an interface on System Interfaces, an
+    outline's file in the Workspace), and a field the model no longer has marked. A mapping is written on the outline's or
+    the interface's field, not here. XML form-lists, so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/DataMapping -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Data Mapping" default-menu-index="3">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="entity"/>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            const found = lib.read('get#HempDataMapping', {component: pick.component, rootId: pick.rootId, entity: entity || ''})
+            hempHead = lib.head(pick, found, '', 'Data Mapping')
+            entityName = String(entity || '')
+            entityRows = found.entities || []
+            mappingRows = (found.mappings || []).map(row => Object.assign({}, row, {
+                fromText: row.kindText + ': ' + (row.title || row.name) + (row.element ? ' › ' + row.element : '') + ' › ' + (row.label || row.from),
+                fieldText: row.entity + '.' + row.field + (row.exists === false ? ' (not in the model)' : ''),
+                openUrl: row.kind == 'interface'
+                    ? '/qapps/dev/TechnicalDesign/SystemInterfaces?component=' + encodeURIComponent(row.component) + '&interface=' + encodeURIComponent(row.name)
+                    : lib.workspaceUrl(row.rootId, row.path)}))
+            truncatedText = found.truncated ? 'Only the first ' + mappingRows.length + ' mappings are shown: narrow them to an entity.' : ''
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs" id="DataMappingHead">
+            <label text="Data Mapping of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <link url="." text="All entities" link-type="anchor" condition="entityName"
+                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, entity: ''}"/>
+        </container>
+        <label type="p" style="m-muted" id="DataMappingHint"
+                text="Each field of a Screen Outline or a System Interface names the entity field it shows or carries; here they are by entity. Map a field on its outline or interface."/>
+        <label type="p" text="${truncatedText}" style="text-warning" condition="truncatedText"/>
+        <label type="p" style="m-muted" condition="!mappingRows.length &amp;&amp; !hempHead.error" id="DataMappingEmpty"
+                text="${entityName ? 'No field maps to ' + entityName + ' yet.' : 'No outline or interface field maps to an entity field yet.'}"/>
+        <section name="Entities" condition="!entityName &amp;&amp; entityRows.length"><widgets>
+            <form-list name="MappedEntities" list="entityRows" skip-form="true" paginate="false">
+                <field name="entity"><default-field title="Entity"><link url="." text="${entity}" link-type="anchor"
+                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, entity: entity}"/></default-field></field>
+                <field name="fieldCount"><default-field title="Fields mapped"><display/></default-field></field>
+                <field name="mappingCount"><default-field title="Mappings"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="entity"/></column>
+                    <column><field-ref name="fieldCount"/><field-ref name="mappingCount"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+        <!-- hemp: dev-aide:outline/DataMapping#emk8q -->
+        <form-list name="Mappings" list="mappingRows" skip-form="true" paginate="false">
+            <field name="fieldText"><default-field title="Entity field"><display/></default-field></field>
+            <field name="fromText"><default-field title="Mapped from"><link url="${openUrl}" url-type="plain" text="${fromText}" link-type="anchor"/></default-field></field>
+            <field name="component"><default-field title="Component"><display/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="fieldText"/></column>
+                <column><field-ref name="fromText"/></column>
+            </columns>
+        </form-list>
+    </widgets>
+</screen>

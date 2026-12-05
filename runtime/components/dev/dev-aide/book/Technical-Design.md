@@ -33,6 +33,20 @@ The HEMP technical design artifacts include:
 The artifacts in this chapter are designed to represent the most important information for a consistent and high quality
 implementation without excessive busywork or redundancy (which is the foundation of inconsistency).
 
+**In Dev AIDE.** Each artifact has its screen under [Technical Design](/qapps/dev/TechnicalDesign): [Data
+Statement](/qapps/dev/TechnicalDesign/DataStatements), [Data Model](/qapps/dev/TechnicalDesign/DataModel) (the entity
+modeler), [Data Mapping](/qapps/dev/TechnicalDesign/DataMapping), [Initial Data](/qapps/dev/TechnicalDesign/InitialData),
+[Process Outline](/qapps/dev/TechnicalDesign/ProcessOutlines) and [System
+Interface](/qapps/dev/TechnicalDesign/SystemInterfaces). The designs are files of the component's `hemp/` set, in git with
+the code: `hemp/data-statement/<Concept>.xml`, `hemp/process/<Name>.xml` and `hemp/interface/<Name>.xml`. Every item in
+them has its own id, and each design names the activities it is based on with a link of the type `designs`, so the
+story does not have to be edited to point at it. What is built from a design is named on the design with a link of the
+type `implements`, and carries a tag naming the design, `<!-- hemp: my-site:process/ReserveInventory -->` before the
+service or ECA rule, written together with the link in one change: from the code, `moqui refs <file> --hemp` finds the
+design and the activities it came from, and `moqui check --hemp` reports a link without its tag or a tag without its
+link. A design that is not built yet has no `implements` link; the Overview counts it as not built, which is not an
+error.
+
 ## Data mapping and modeling
 
 Whatever happens during the day at the end of the day all that matters is data and what that data means. On a larger
@@ -111,6 +125,36 @@ interface designs, automated process outlines, and system interface designs. All
 process stories and other requirements, so differences should be limited to minor details and not high level data
 concepts. Either way, data mappings for each of these artifacts need to be done and all details will be fleshed out.
 
+**In Dev AIDE.** Data statements are kept by data concept, a file each (`hemp/data-statement/Party.xml`, titled "Party";
+New data concept makes one), each statement a sentence with its own id (`d` and four characters). [Data
+Statement](/qapps/dev/TechnicalDesign/DataStatements) shows them both ways the book works with them: **by story flow**,
+every activity of the component's stories in the order they tell it, from the summary story through the detailed ones,
+with the statements written for it, and Add a statement on the activity's row, which records the statement in the
+concept chosen with a `designs` link to that activity; and **by data concept**, a concept's statements edited in their
+rows, the activities of each in its Activities dialog, deleted (kept, marked deleted, so a link to it still resolves)
+and restored. A statement that designs no activity of the stories is listed after the flow, so none is lost.
+
+What was made for a statement in the model is its `implements` link to the entity, field, relationship or data file, by
+its exact name in the artifact index (`field:mantle.party.Party.nickname`). **Add to data model** in a statement's Data
+model dialog does the work: pick an entity of the model, or name a new one with its package, and optionally a field (a
+new one, or one the entity has in this component). It is made in the component's entities file, the one the entity
+modeler writes to: a new entity, a new field on the component's own entity, or for an entity of an upstream component
+an `extend-entity` there (made, or the one there extended) with the new field, since an upstream file is never edited.
+The link and the tag in the entities file are written in one change, and the entity modeler opens on the entity to
+finish it. A field the upstream entity has already is refused: nothing is built for the statement there, and its use is
+a data mapping. A statement alone never counts an activity as designed: the activity is designed by its screen outline,
+process outline or system interface.
+
+```xml
+<data-concept title="Party">
+    <statement id="d4kq2">
+        <text>Party has a nickname.</text>
+        <link type="designs" ref="story/FulfilOrder#a2xp"/>
+        <link type="implements" artifact="field:mantle.party.Party.nickname"/>
+    </statement>
+</data-concept>
+```
+
 ### Data model
 
 The logical or conceptual aspects of a data model are best documented using data statements. The physical data model may
@@ -124,6 +168,10 @@ logical and conceptual data models represented by more easily understandable dat
 The artifacts used to represent data models depend on the tools you will be using to implement the system. This may
 include XML entity definitions, SQL create table statements (DDL), class or interface code, XML schemas, or whatever
 your tools dictate.
+
+**In Dev AIDE.** The physical data model is the component's entity definitions, edited in the entity modeler under
+[Data Model](/qapps/dev/TechnicalDesign/DataModel): a site component's entities, and its `extend-entity` of an upstream
+entity's fields. The data statements are its logical model; Add to data model goes from one to the other.
 
 ### Data mapping
 
@@ -157,6 +205,14 @@ submitted to the system to validate that the right data gets to the right place,
 matches what is persisted. System architects and senior developers, whether they worked on the data mapping, can review
 code and the behavior of the system against it.
 
+**In Dev AIDE.** The mapping is written on the design's field: a field of a screen outline element, or of a system
+interface, has a link of the type `maps` to the entity field it shows or carries (`field:mantle.order.OrderItem.quantity`).
+It is a link of usage, written in the design's file only and never tagged, so an upstream entity's field is named as
+freely as the component's own. [Data Mapping](/qapps/dev/TechnicalDesign/DataMapping) is the table of the book turned
+around: by entity, every outline and interface field that maps to one of its fields, each opening the outline or
+interface it is on, with a field the model no longer has marked. Joins and queries a mapping needs are described in the
+outline's or the interface's text.
+
 ### Initial and test data
 
 Initial data includes seed data that code relies on and is maintained with code, and configuration data that may change
@@ -173,6 +229,10 @@ The system will eventually run on migrated data, but during system design and im
 demonstrate the intended model and use for testing. The manually created initial and test data establishes patterns that
 will be used for migrated data.
 
+**In Dev AIDE.** Initial and test data are the component's data files (`data/`), listed, checked and loaded under
+[Initial Data](/qapps/dev/TechnicalDesign/InitialData). A data file made for a data statement may be linked from it as
+what was built for it, with its tag before the file's root element.
+
 ## Automated process outline
 
 Automated processes are based on activities in the business process story that the organization needs to handle
@@ -182,6 +242,23 @@ described along with the process outline.
 The outline itself is simply pseudo code describing what the system does. Make it as elaborate as you want, keeping in
 mind that if you go into too much detail you might as well write the code itself. Get the general idea and details
 important to the business documented, and let the developer do the rest.
+
+**In Dev AIDE.** A process outline is a file of `hemp/process/` made by New process outline on [Process
+Outline](/qapps/dev/TechnicalDesign/ProcessOutlines): its trigger (a time, a user's action, a data change) and its steps
+in pseudo code, each step with its own id (`t` and four characters), edited in its row, moved up or down, deleted and
+restored. Its Activities dialog names the activities it designs. Once built, Built as names what it became, written with
+the tag in the same change: a service, or an ECA rule that has an `id` (an unnamed rule is named by its target and an
+ordinal, which moves to its neighbour when a rule before it is removed, so it is refused). A process a scheduled job
+runs names the job's service: a job is a row of the database, not a file's definition.
+
+```xml
+<process-outline title="Reserve Inventory">
+    <link type="designs" ref="story/FulfilOrder#a5hd"/>
+    <link type="implements" artifact="service:my.site.InventoryServices.reserve#Order"/>
+    <trigger>An order is placed</trigger>
+    <step id="t3pq8"><text>for each item of the order, reserve the quantity at the order's facility</text></step>
+</process-outline>
+```
 
 ## System interface design
 
@@ -199,3 +276,11 @@ For new system interfaces this document will be used by developers working on th
 other system(s). Make it sufficiently detailed and clear that a developer can build to it with minimal support. This is
 especially true if the system interface is offered to a number of partners or customers; more effort in documentation
 now will save effort in support and issue resolution later.
+
+**In Dev AIDE.** A system interface is a file of `hemp/interface/` made by New system interface on [System
+Interface](/qapps/dev/TechnicalDesign/SystemInterfaces): its format (JSON, XML, CSV, EDI X12 856) and its transport (a
+REST call, an SFTP file, a message queue, and who starts it), then its fields, each with its own id (`f` and four
+characters), its label and description, and in its Maps to dialog the entity fields it carries, the interface's data
+mapping. A specification the other system dictates is kept beside it (`hemp/supporting/`) and described in its text.
+Like a process outline it names the activities it designs, and once built the service or REST path it became
+(`rest:/my-site/notices:post`), with the tag in the same change.

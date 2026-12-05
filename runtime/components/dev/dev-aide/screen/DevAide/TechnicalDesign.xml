@@ -12,15 +12,19 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Technical Design (plans/Dev-HEMP.md 4, H6): its page (Summary, template/HempParts.xml), the Data Model (the entity
-    modeler) and Initial Data (the data files). Data Statements, Data Mapping, Process Outlines and System Interfaces
-    are P4's. -->
+<!-- Technical Design (plans/Dev-HEMP.md 4, H6, 7.3, 7.4): its page (Summary, template/HempParts.xml), the Data
+    Statements (with Add to data model), the Data Model (the entity modeler), the Data Mapping (by entity), Initial Data
+    (the data files), the Process Outlines and the System Interfaces. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Technical Design" default-menu-index="5" menu-image="sym_o_architecture" menu-image-type="icon">
     <subscreens default-item="Summary">
         <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/TechnicalDesign/Summary.xml"/>
-        <subscreens-item name="DataModel" menu-title="Data Model" menu-index="2" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataModel.xml"/>
-        <subscreens-item name="InitialData" menu-title="Initial Data" menu-index="3" location="component://dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml"/>
+        <subscreens-item name="DataStatements" menu-title="Data Statement" menu-index="2" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml"/>
+        <subscreens-item name="DataModel" menu-title="Data Model" menu-index="3" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataModel.xml"/>
+        <subscreens-item name="DataMapping" menu-title="Data Mapping" menu-index="4" location="component://dev-aide/screen/DevAide/TechnicalDesign/DataMapping.xml"/>
+        <subscreens-item name="InitialData" menu-title="Initial Data" menu-index="5" location="component://dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml"/>
+        <subscreens-item name="ProcessOutlines" menu-title="Process Outline" menu-index="6" location="component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml"/>
+        <subscreens-item name="SystemInterfaces" menu-title="System Interface" menu-index="7" location="component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml"/>
     </subscreens>
     <widgets>
         <subscreens-panel id="dev-aide-technical-design" type="popup"/>

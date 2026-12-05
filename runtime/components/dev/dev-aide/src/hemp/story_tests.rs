@@ -267,3 +267,41 @@ fn a_file_name_is_made_from_its_title() {
     let text = new_story_text("Fulfil & Ship", false, "");
     assert_eq!(outline_of(&text).unwrap().attr("title"), Some("Fulfil & Ship"));
 }
+
+#[test]
+fn a_story_named_by_a_live_link_is_not_deleted() {
+    assert!(refuse_named("site:story/Fulfil", &[], &[]).is_ok());
+    let naming = vec![
+        serde_json::json!({"type": "detail", "from": "site:story/Summary#a1aaa"}),
+        serde_json::json!({"type": "designs", "from": "site:outline/Pack#e1aaa"}),
+    ];
+    let err = refuse_named("site:story/Fulfil", &naming, &["/r/site/src/pack.rs:12".to_string()])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("site:story/Fulfil is not deleted: 3 links name it")
+            && err.contains("site:story/Summary")
+            && err.contains("site:outline/Pack")
+            && err.contains("/r/site/src/pack.rs:12"),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_activity_choice_matches_its_story_title_sentence_or_reference() {
+    let choice = crate::hemp::read::ActivityChoice {
+        reference: "site:story/Fulfil#a1aaa".into(),
+        component: "site".into(),
+        story: "story/Fulfil".into(),
+        story_title: "Fulfil Order".into(),
+        id: "a1aaa".into(),
+        sentence: "Packer packs the shipment.".into(),
+    };
+    let matches = crate::hemp::read::activity_matches;
+    assert!(matches(&choice, ""));
+    assert!(matches(&choice, "packs"));
+    assert!(matches(&choice, "fulfil order"));
+    assert!(matches(&choice, "site:story/fulfil#a1aaa"));
+    assert!(!matches(&choice, "site:story/fulfil#a1aa"));
+    assert!(!matches(&choice, "carrier"));
+}

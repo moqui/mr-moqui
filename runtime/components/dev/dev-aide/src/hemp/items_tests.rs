@@ -104,13 +104,31 @@ fn requirements_ideas_and_objectives_are_items_with_tombstones() {
 #[test]
 fn a_narrative_is_set_by_its_title() {
     let case = new_file_text("business-case", &[("title", "Why")]);
-    let case = set_narrative_text(&case, "Mission", "We ship.", None).unwrap();
-    let case = set_narrative_text(&case, "Vision", "Everyone ships.", None).unwrap();
-    let case = set_narrative_text(&case, "Mission", "We ship fast.", Some("Our mission")).unwrap();
+    let case = set_narrative_text(&case, "Mission", Some("We ship."), None).unwrap();
+    let case = set_narrative_text(&case, "Vision", Some("Everyone ships."), None).unwrap();
+    let case = set_narrative_text(&case, "Mission", Some("We ship fast."), Some("Our mission")).unwrap();
     assert!(
         case.contains(r#"<narrative title="Our mission">We ship fast.</narrative>"#),
         "{case}"
     );
     assert!(case.find("Our mission") < case.find("Vision"));
-    assert!(set_narrative_text(&case, "Vision", "x", Some("Our mission")).is_err());
+    assert!(set_narrative_text(&case, "Vision", Some("x"), Some("Our mission")).is_err());
+}
+
+#[test]
+fn a_narrative_renamed_alone_keeps_its_text() {
+    let case = new_file_text("business-case", &[("title", "Why")]);
+    let case = set_narrative_text(&case, "Mission", Some("We ship & pack."), None).unwrap();
+    let renamed = set_narrative_text(&case, "Mission", None, Some("Our mission")).unwrap();
+    assert!(
+        renamed.contains(r#"<narrative title="Our mission">We ship &amp; pack.</narrative>"#),
+        "{renamed}"
+    );
+    // no text and no new title: nothing changes; a new narrative with no text is made empty
+    assert_eq!(
+        set_narrative_text(&renamed, "Our mission", None, None).unwrap(),
+        renamed
+    );
+    let made = set_narrative_text(&renamed, "Vision", None, None).unwrap();
+    assert!(made.contains(r#"<narrative title="Vision"></narrative>"#), "{made}");
 }

@@ -1,0 +1,230 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Data Mapping (plans/Dev-HEMP.md §7.3, §3.3): a read view by entity of every screen outline field and system interface
+//! field that maps (`maps`, `hemp-maps`) to one of its fields. The links are read from the HEMP files of the sets in
+//! scope (a worktree's too, which the index never reads); the artifact index, when it is built, says for an indexed set
+//! whether each field is still in the model. Bounded: at most `limit` mappings, with `truncated`.
+
+use std::collections::{BTreeMap, HashMap};
+
+use moqui_core::context::{Error, ExecutionContext};
+use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::{registry, Reference};
+use moqui_lib::error::Error as LibError;
+use moqui_lib::object::Value;
+use moqui_lib::xml_edit::OutlineNode;
+use serde_json::{json, Value as Json};
+
+use super::read::{header, Catalog};
+use super::{child_text, set_of};
+use crate::tier::Tier;
+use crate::workspace::{json_value, text, Context};
+
+pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
+    registry.service_function(moqui_core::service_location!(get_data_mapping), get_data_mapping)
+}
+
+/// The most mappings an answer holds.
+const MAX_MAPPINGS: usize = 2_000;
+
+/// One field's mapping to an entity field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Mapping {
+    /// The entity's full name and the field's name, from the link's `field:<entity>.<field>`.
+    pub entity: String,
+    pub field: String,
+    pub artifact: String,
+    /// The outline or interface field it is from, with its component, and its label.
+    pub from: String,
+    pub label: String,
+    /// The element of an outline it is under (its label), empty for an interface's.
+    pub element: String,
+    /// `outline` or `interface`, the file's title, and the field's line.
+    pub kind: String,
+    pub title: String,
+    pub line: usize,
+}
+
+/// The mappings of a HEMP file's outline (`path` under `hemp/` of `component`): each live field of an outline or an
+/// interface with a `maps` link to an entity field. A tombstone, and a field under one, maps nothing.
+pub(crate) fn mappings_of(outline: &OutlineNode, component: &str, path: &str) -> Vec<Mapping> {
+    let Some(file) = registry::file_of_root(&outline.name) else {
+        return Vec::new();
+    };
+    if registry::item_of_element(&outline.name, "field").is_none() {
+        return Vec::new();
+    }
+    let title = outline.attr("title").unwrap_or_default().to_string();
+    let mut found = Vec::new();
+    // (node, the label of the element it is under)
+    let mut stack: Vec<(&OutlineNode, String)> = vec![(outline, String::new())];
+    while let Some((node, element)) = stack.pop() {
+        if node.attr("removed") == Some("true") {
+            continue;
+        }
+        if node.name == "field" {
+            let id = node.attr("id").unwrap_or_default();
+            let from = Reference {
+                component: Some(component.to_string()),
+                path: super::file_ref(path).to_string(),
+                id: Some(id.to_string()),
+            };
+            for link in node
+                .children
+                .iter()
+                .filter(|link| link.name == "link" && link.attr("type") == Some("maps"))
+            {
+                let Some(artifact) = link.attr("artifact").map(str::trim) else {
+                    continue;
+                };
+                let Some((entity, field)) = artifact.strip_prefix("field:").and_then(|rest| rest.rsplit_once('.'))
+                else {
+                    continue;
+                };
+                found.push(Mapping {
+                    entity: entity.to_string(),
+                    field: field.to_string(),
+                    artifact: artifact.to_string(),
+                    from: from.to_string(),
+                    label: node
+                        .attr("label")
+                        .map(str::to_string)
+                        .unwrap_or_else(|| child_text(node, "description")),
+                    element: element.clone(),
+                    kind: if file.kind == "outline" { "outline" } else { "interface" }.to_string(),
+                    title: title.clone(),
+                    line: link.line,
+                });
+            }
+            continue;
+        }
+        let label = if node.name == "element" {
+            node.attr("label").unwrap_or_default().to_string()
+        } else {
+            element.clone()
+        };
+        for child in node.children.iter().rev() {
+            stack.push((child, label.clone()));
+        }
+    }
+    found
+}
+
+/// Whether `mapping`'s entity is the one asked for: its full name, or its short name when the asked has no package.
+fn entity_matches(mapping: &Mapping, asked: &str) -> bool {
+    asked.is_empty()
+        || mapping.entity == asked
+        || (!asked.contains('.') && mapping.entity.rsplit('.').next() == Some(asked))
+}
+
+// hemp: dev-aide:outline/DataMapping
+/// `get#HempDataMapping`: Data Mapping by entity (§7.3): every outline and interface field of the sets in scope (the
+/// component's first) that maps to a field of an entity, `entity` narrowing it (a full name, or a short one), at most
+/// `limit` (500 by default) with `truncated`; each with the entity field, the HEMP field it is from (its label, its
+/// element's, its file's title and kind), where it is written, and whether the field is in the model (`exists`, from
+/// the index for an indexed set when it is built; null when not known); and the entities with their counts.
+fn get_data_mapping(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::View)?;
+    let set = set_of(&context, parameters)?;
+    let catalog = Catalog::new(&context, &set);
+    let asked = text(parameters, "entity").trim().to_string();
+    let limit = text(parameters, "limit")
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(500)
+        .clamp(1, MAX_MAPPINGS);
+    let mut sets: Vec<&super::Set> = catalog.sets.iter().collect();
+    sets.sort_by_key(|other| other.component != set.component);
+    let mut rows: Vec<(Mapping, &super::Set, String)> = Vec::new();
+    let mut truncated = false;
+    'sets: for other in sets {
+        for path in super::hemp_files(other) {
+            if !(path.starts_with("outline/") || path.starts_with("interface/")) || !path.ends_with(".xml") {
+                continue;
+            }
+            let Some(outline) = catalog.outline(&other.component, &path) else {
+                continue;
+            };
+            for mapping in mappings_of(&outline, &other.component, &path) {
+                if !entity_matches(&mapping, &asked) {
+                    continue;
+                }
+                if rows.len() >= limit {
+                    truncated = true;
+                    break 'sets;
+                }
+                rows.push((mapping, other, path.clone()));
+            }
+        }
+    }
+    rows.sort_by(|a, b| (&a.0.entity, &a.0.field, &a.0.from).cmp(&(&b.0.entity, &b.0.field, &b.0.from)));
+    // whether each field is in the model: the index's, once a field, for an indexed set
+    let mut exists: HashMap<String, Option<bool>> = HashMap::new();
+    let built = moqui_devkit::index::is_built(&context.factory);
+    for (mapping, other, _) in &rows {
+        if exists.contains_key(&mapping.artifact) {
+            continue;
+        }
+        let known = if built && other.indexed {
+            match moqui_devkit::index::describe(&context.factory, &mapping.artifact) {
+                Ok(row) => Some(row.is_some()),
+                Err(err) => {
+                    tracing::error!("HEMP data mapping: {} was not looked up: {err}", mapping.artifact);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        exists.insert(mapping.artifact.clone(), known);
+    }
+    let mut entities: BTreeMap<String, (usize, std::collections::BTreeSet<String>)> = BTreeMap::new();
+    let mapped: Vec<Json> = rows
+        .iter()
+        .map(|(mapping, other, path)| {
+            let entry = entities.entry(mapping.entity.clone()).or_default();
+            entry.0 += 1;
+            entry.1.insert(mapping.field.clone());
+            let name = super::file_ref(path).rsplit('/').next().unwrap_or_default().to_string();
+            json!({
+                "entity": mapping.entity, "field": mapping.field, "artifact": mapping.artifact,
+                "from": mapping.from, "label": mapping.label, "element": mapping.element, "kind": mapping.kind,
+                "kindText": if mapping.kind == "outline" { "Screen Outline" } else { "System Interface" },
+                "title": mapping.title, "name": name, "component": other.component, "rootId": other.root_id,
+                "path": other.relative(path), "line": mapping.line,
+                "exists": exists.get(&mapping.artifact).copied().flatten(),
+            })
+        })
+        .collect();
+    let entity_rows: Vec<Json> = entities
+        .into_iter()
+        .map(|(entity, (count, fields))| json!({"entity": entity, "mappingCount": count, "fieldCount": fields.len()}))
+        .collect();
+    let mut out = Parameters::new();
+    header(&context, &set, &mut out);
+    out.insert("entity".into(), Value::string(&asked));
+    out.insert("mappings".into(), json_value(&mapped));
+    out.insert("entities".into(), json_value(&entity_rows));
+    out.insert("truncated".into(), Value::Bool(truncated));
+    Ok(out)
+}
+
+#[cfg(test)]
+#[path = "mapping_tests.rs"]
+mod tests;

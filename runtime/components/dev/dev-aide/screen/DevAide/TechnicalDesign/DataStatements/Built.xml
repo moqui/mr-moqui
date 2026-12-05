@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Data model dialog of a Data Statement (plans/Dev-HEMP.md 7.3): what was made for it in the data model (its
+    implements links, template/HempTechnical.xml HempBuilt), and Add to data model: an entity picked from the model or
+    named new, and a field (new, or one its own entity or extension has), made in the component's entities file by the
+    entity modeler's rule (an upstream entity in an extend-entity, D17), the link and its tag written in one change set
+    (add#HempDataModel); then the entity modeler opens on the entity. -->
+<!-- hemp: dev-aide:outline/DataStatements -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="reference" required="true"/>
+    <parameter name="statementId"/>
+    <parameter name="builtHash"/>
+    <parameter name="concept"/>
+    <parameter name="view"/>
+
+    <transition-include name="builtChoices" location="component://dev-aide/template/HempTechnical.xml"/>
+    <transition-include name="linkBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
+    <transition-include name="unlinkBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
+    <!-- the entities of the model, from the index's search: any component's, since an upstream one is extended -->
+    <transition name="entityChoices" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
+                .parameters({text: String(term || ''), kinds: 'entity', limit: 20}).call() || {}
+            const options = (found.artifacts || []).map((row) => ({value: String(row.name), label: String(row.name)}))
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse(options)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- hemp: dev-aide:outline/DataStatements#eujqd -->
+    <transition name="addDataModel">
+        <actions><script><![CDATA[
+            const entity = String(newEntity || '').trim() || String(entityName || '').trim()
+            modelerArtifact = ''
+            if (!entity) ec.message.addError('Pick the entity, or name a new one with its package (my.site.Pack)')
+            else {
+                const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                    .write('add#HempDataModel', {component, rootId, hash: builtHash || '', concept, statementId, entity,
+                        field: String(field || '').trim(), fieldType: fieldType || ''})
+                if (!ec.message.hasError()) {
+                    ec.message.addMessage((out.made ? 'Made ' + out.made + ', and linked' : 'Linked') + ' with its tag in ' + (out.targetPath || 'the entities file'), 'success')
+                    modelerArtifact = String(out.url || '').replace(/^.*[?&]artifact=/, '')
+                    modelerArtifact = modelerArtifact ? decodeURIComponent(modelerArtifact) : ''
+                }
+            }
+            ]]></script></actions>
+        <conditional-response url="../../DataModel/Edit" condition="modelerArtifact"><parameter name="artifact" from="modelerArtifact"/></conditional-response>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <set field="builtKinds" value="entity,field,relationship,data"/>
+        <set field="builtKindsText" value="An entity, a field, a relationship or a data file of a component you may write"/>
+        <set field="builtCarry" from="{concept: concept, view: view}"/>
+        <script><![CDATA[
+            const set = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .read('get#HempComponents', {}).components || []
+            const entry = set.find(item => item.component == component && (!rootId || item.rootId == rootId)) || {}
+            addMayWrite = !!entry.component && !entry.readOnly
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
+        <section name="AddDataModel" condition="addMayWrite"><widgets>
+            <label type="h6" text="Add to data model"/>
+            <label type="p" style="m-muted" text="Makes what the statement names in this component's entities file: a new entity, a new field, or for an upstream entity an extension with the field. Then the entity modeler opens on it."/>
+            <!-- hemp: dev-aide:outline/DataStatements#eujqd -->
+            <form-single name="AddDataModel" transition="addDataModel">
+                <field name="component"><default-field><hidden/></default-field></field>
+                <field name="rootId"><default-field><hidden/></default-field></field>
+                <field name="reference"><default-field><hidden/></default-field></field>
+                <field name="builtHash"><default-field><hidden/></default-field></field>
+                <field name="statementId"><default-field><hidden/></default-field></field>
+                <field name="concept"><default-field><hidden/></default-field></field>
+                <field name="view"><default-field><hidden/></default-field></field>
+                <field name="entityName"><default-field title="Entity" tooltip="An entity of the data model; an upstream one is extended in this component"><drop-down allow-empty="true">
+                    <dynamic-options transition="entityChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
+                <field name="newEntity"><default-field title="or a new entity" tooltip="Its full name with its package: my.site.Pack"><text-line size="40"/></default-field></field>
+                <field name="field"><default-field title="Field" tooltip="A new field, or one the entity has in this component; empty for the entity itself"><text-line size="30"/></default-field></field>
+                <field name="fieldType"><default-field title="Type of a new field"><drop-down no-current-selected-key="text-medium">
+                    <option key="id" text="id"/><option key="text-short" text="text-short"/><option key="text-medium" text="text-medium"/>
+                    <option key="text-long" text="text-long"/><option key="number-integer" text="number-integer"/><option key="number-decimal" text="number-decimal"/>
+                    <option key="currency-amount" text="currency-amount"/><option key="date" text="date"/><option key="date-time" text="date-time"/>
+                    <option key="text-indicator" text="text-indicator"/></drop-down></default-field></field>
+                <field name="submitButton"><default-field title="Add to data model"><submit/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

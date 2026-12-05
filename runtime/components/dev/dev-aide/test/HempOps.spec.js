@@ -6,8 +6,13 @@
 // links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the story was
 // read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and filters by it;
 // an overlap described for a run of activities (Existing System, §7.1) changes their state, is edited, refused at a
-// stale hash and deleted to its tombstone. The features run in order on the same files. The story editor's feature
-// renders it once, in the terminal's mode.
+// stale hash and deleted to its tombstone. Technical Design (P4, §7.3, §7.4): data statements by story flow and Add to
+// data model (a new entity's field, an upstream entity's extension, an upstream field refused), each writing the link and
+// its tag together; a process outline's steps and its built-for link with its tag (an unnamed ECA rule refused), taken
+// out with its tag; an interface field's mapping in Data Mapping. And the gaps the P2 screens found: get#HempActivities,
+// a story deleted only while nothing links to it, an experience story retitled and deleted, a non-story write refused at
+// a stale hash, a narrative renamed keeping its text. The features run in order on the same files. The story editor's
+// feature renders it once, and each Technical Design screen is rendered once, in the terminal's mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -53,6 +58,12 @@ const FILES = {
     <form-single name="PackForm"/>
 </screen>
 `,
+    "hops-site/service/hops/site/PackServices.xml": `${XML}<services>
+    <service verb="pack" noun="Shipment">
+        <actions/>
+    </service>
+</services>
+`,
     [BASE + "actors.xml"]: `${XML}<actors>
     <actor name="Clerk"/>
 </actors>
@@ -70,7 +81,18 @@ const FILES = {
 `
 }
 // what the operations make, taken away with the fixture
-const MADE = [SITE + "story/Fulfilment.xml", SITE + "analysis/Fulfilment.xml"]
+const MADE = [
+    SITE + "story/Fulfilment.xml",
+    SITE + "analysis/Fulfilment.xml",
+    SITE + "data-statement/Shipment.xml",
+    SITE + "process/ReserveInventory.xml",
+    SITE + "interface/ShipNotice.xml",
+    SITE + "story/Scratch.xml",
+    SITE + "story/ScratchSummary.xml",
+    SITE + "experience/Customer.xml",
+    SITE + "business-case.xml",
+    "hops-site/entity/HopsSiteEntities.xml"
+]
 
 const read = path => fixture().read(ROOT, path)
 const site = (noun, parameters) => call(S + noun, Object.assign({component: "hops-site", rootId: ROOT}, parameters))
@@ -344,5 +366,242 @@ feature("each picker answers a selected value, and Copy to and Move to stay in t
             {toComponent: "hops-site", toRootId: ROOT, after: "a3col", toHash: hash}
         lib.target("hops-site", ROOT, "hops-base", "") == {toComponent: "hops-base", toRootId: "", after: "", toHash: ""}
         lib.target("hops-site", ROOT, "hops-base@" + ROOT, "|" + hash).toRootId == ROOT
+    }
+})
+
+// Technical Design's screens (TechnicalDesign/*.xml), each rendered once in the terminal's mode with what its features
+// left: no error, and what its actions computed.
+function renderTui(path, parameters) {
+    const page = ec.screen
+        .makeTest()
+        .rootScreen("component://dev-aide/screen/DevAide.xml")
+        .renderMode("tui")
+        .render(path, Object.assign({component: "hops-site", rootId: ROOT}, parameters), null)
+    const out = String(page.output)
+    return {ok: page.status == 200 && page.errorMessages.length == 0 && !out.includes("Error rendering"), out}
+}
+
+// Data Statements (§7.3) by story flow, and Add to data model: a new entity's field made in the component's entities
+// file, an upstream entity extended there, an upstream entity's own field refused; each link written with its tag.
+feature("data statements are written by story flow, and Add to data model writes the model, the link and the tag together", {
+    expect() {
+        const made = site("create#HempDataConcept", {title: "Shipment"})
+        made.concept == "Shipment" && made.reference == "hops-site:data-statement/Shipment"
+        const read0 = site("get#HempDataStatements", {concept: "Shipment"})
+        // the summary story first, then the story its activity details, in file order
+        read0.flow[0].reference == "hops-site:story/Summary#as0mm"
+        read0.flow[1].reference.startsWith("hops-site:story/Fulfilment#")
+        read0.flow.some(row => row.reference == "hops-site:story/Fulfilment#a3col")
+        const statement = site("create#HempDataStatement", {
+            hash: read0.conceptInfo.hash,
+            concept: "Shipment",
+            text: "Shipment has a packed date.",
+            activities: ["story/Fulfilment#a3col"]
+        })
+        statement.id.startsWith("d")
+        const read1 = site("get#HempDataStatements", {concept: "Shipment"})
+        read1.flow.find(row => row.reference == "hops-site:story/Fulfilment#a3col").statements.map(row => row.id) ==
+            [statement.id]
+        read1.unplaced.length == 0
+        // read0 is stale: the concept changed since
+        refusal("update#HempDataStatement", {
+            component: "hops-site",
+            rootId: ROOT,
+            hash: read0.conceptInfo.hash,
+            concept: "Shipment",
+            statementId: statement.id,
+            text: "late"
+        }).includes("hops-site:data-statement/Shipment changed since it was read; reload")
+        const added = site("add#HempDataModel", {
+            hash: read1.conceptInfo.hash,
+            concept: "Shipment",
+            statementId: statement.id,
+            entity: "hops.site.Pack",
+            field: "packedDate",
+            fieldType: "date-time"
+        })
+        added.target == "field:hops.site.Pack.packedDate"
+        added.url == "/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity:hops.site.Pack"
+        added.targetPath == "hops-site/entity/HopsSiteEntities.xml"
+        added.saved.length == 2
+        const entities = read("hops-site/entity/HopsSiteEntities.xml")
+        entities.includes(
+            `<entity entity-name="Pack" package="hops.site">\n        <!-- ${TAG} hops-site:data-statement/Shipment#${statement.id} -->\n        <field name="packedDate" type="date-time"/>`
+        )
+        read(SITE + "data-statement/Shipment.xml").includes(
+            '<link type="implements" artifact="field:hops.site.Pack.packedDate"/>'
+        )
+        // an upstream entity: its extension in the same file, linked by the extend-entity; its own field refused
+        const read2 = site("get#HempDataStatements", {concept: "Shipment"})
+        const other = site("create#HempDataStatement", {
+            hash: read2.conceptInfo.hash,
+            concept: "Shipment",
+            text: "Shipment has a status."
+        })
+        const read3 = site("get#HempDataStatements", {concept: "Shipment"})
+        const extended = site("add#HempDataModel", {
+            hash: read3.conceptInfo.hash,
+            concept: "Shipment",
+            statementId: other.id,
+            entity: "moqui.basic.Enumeration"
+        })
+        extended.target == "extend-entity:component://hops-site/entity/HopsSiteEntities.xml#moqui.basic.Enumeration"
+        read("hops-site/entity/HopsSiteEntities.xml").includes('<extend-entity entity-name="Enumeration" package="moqui.basic"/>')
+        refusal("add#HempDataModel", {
+            component: "hops-site",
+            rootId: ROOT,
+            concept: "Shipment",
+            statementId: other.id,
+            entity: "moqui.basic.Enumeration",
+            field: "description"
+        }).includes("is a field of the upstream entity moqui.basic.Enumeration")
+        const flow = renderTui("TechnicalDesign/DataStatements", {})
+        flow.ok &&
+            flow.out.includes("Shipment has a packed date. (Shipment)") &&
+            flow.out.includes('"button":"About Data Statements"')
+    }
+})
+
+// Process Outlines (§7.4): steps added and moved; the built-for link to a service with its tag in the service file, in
+// one change set; an unnamed ECA rule refused; the link taken out with its tag.
+feature("a process outline's steps are moved, and its built-for link goes with its tag", {
+    expect() {
+        const made = site("create#HempProcessOutline", {
+            title: "Reserve Inventory",
+            trigger: "An order is placed",
+            activities: ["story/Fulfilment#a3col"]
+        })
+        made.outline == "ReserveInventory"
+        const first = site("create#HempProcessStep", {outline: "ReserveInventory", text: "find the order's items"})
+        const second = site("create#HempProcessStep", {outline: "ReserveInventory", text: "reserve each item"})
+        const read0 = site("get#HempProcessOutlines", {outline: "ReserveInventory"})
+        read0.items.map(item => item.id) == [first.id, second.id]
+        site("move#HempProcessStep", {hash: read0.file.hash, outline: "ReserveInventory", stepId: second.id, direction: "up"})
+        site("get#HempProcessOutlines", {outline: "ReserveInventory"}).items.map(item => item.id) == [second.id, first.id]
+        read0.file.activities.map(activity => activity.reference) == ["hops-site:story/Fulfilment#a3col"]
+        read0.file.trigger == "An order is placed"
+        const service = "service:hops.site.PackServices.pack#Shipment"
+        const linked = site("link#HempBuilt", {reference: "process/ReserveInventory", type: "implements", artifact: service})
+        linked.targetPath == "hops-site/service/hops/site/PackServices.xml"
+        read("hops-site/service/hops/site/PackServices.xml").includes(
+            `<services>\n    <!-- ${TAG} hops-site:process/ReserveInventory -->\n    <service verb="pack" noun="Shipment">`
+        )
+        read(SITE + "process/ReserveInventory.xml").includes(`<link type="implements" artifact="${service}"/>`)
+        refusal("link#HempBuilt", {
+            component: "hops-site",
+            rootId: ROOT,
+            reference: "process/ReserveInventory",
+            type: "implements",
+            artifact: "seca:component://hops-site/service/HopsSite.secas.xml#hops.site.PackServices.pack#Shipment:post-service"
+        }).includes("an ECA rule with no id")
+        refusal("link#HempBuilt", {
+            component: "hops-site",
+            rootId: ROOT,
+            reference: "process/ReserveInventory",
+            type: "maps",
+            artifact: "field:moqui.basic.Enumeration.description"
+        }).includes("may not be written from process-outline")
+        site("unlink#HempBuilt", {reference: "process/ReserveInventory", type: "implements", artifact: service})
+        read("hops-site/service/hops/site/PackServices.xml") == FILES["hops-site/service/hops/site/PackServices.xml"]
+        !read(SITE + "process/ReserveInventory.xml").includes('type="implements"')
+        renderTui("TechnicalDesign/ProcessOutlines", {outline: "ReserveInventory"}).out.includes("reserve each item")
+    }
+})
+
+// System Interfaces (§7.4) and Data Mapping (§7.3): a field mapped to an entity field (usage: no tag) is listed by entity.
+feature("an interface field's mapping is listed by entity in Data Mapping", {
+    expect() {
+        site("create#HempSystemInterface", {title: "Ship Notice", format: "JSON", transport: "REST call from the carrier"})
+            .interface == "ShipNotice"
+        const field = site("create#HempInterfaceField", {
+            interface: "ShipNotice",
+            label: "Status",
+            description: "the shipment's status"
+        })
+        field.id.startsWith("f")
+        site("add#HempLink", {
+            reference: "interface/ShipNotice#" + field.id,
+            type: "maps",
+            artifact: "field:moqui.basic.Enumeration.enumCode"
+        })
+        // the component's own first; another loaded set's mappings may follow
+        const mapping = site("get#HempDataMapping", {entity: "Enumeration"})
+        mapping.mappings.filter(row => row.field == "enumCode").map(row => [row.from, row.kind, row.component]) ==
+            [["hops-site:interface/ShipNotice#" + field.id, "interface", "hops-site"]]
+        mapping.entities.map(row => row.entity) == ["moqui.basic.Enumeration"]
+        site("get#HempDataMapping", {entity: "moqui.basic.StatusItem"}).mappings.every(
+            row => row.entity == "moqui.basic.StatusItem"
+        )
+        site("get#HempSystemInterfaces", {interface: "ShipNotice"}).items[0].maps == ["field:moqui.basic.Enumeration.enumCode"]
+        const page = renderTui("TechnicalDesign/DataMapping", {entity: "Enumeration"})
+        page.ok && page.out.includes("moqui.basic.Enumeration.enumCode")
+        renderTui("TechnicalDesign/SystemInterfaces", {interface: "ShipNotice"}).out.includes("REST call from the carrier")
+    }
+})
+
+// The activity pickers' one read (get#HempActivities), bounded, by text and by reference.
+feature("get#HempActivities finds activities by their sentence and by reference, bounded", {
+    expect() {
+        const found = site("get#HempActivities", {term: "COLLECTS"})
+        found.activities.map(row => row.reference).includes("hops-site:story/Fulfilment#a3col")
+        found.activities.find(row => row.reference == "hops-site:story/Fulfilment#a3col").label ==
+            "Fulfil Order: Carrier collects the shipment."
+        const one = site("get#HempActivities", {limit: 1})
+        one.activities.length == 1 && one.truncated == true
+        site("get#HempActivities", {reference: "story/Fulfilment#a3col"}).activities.map(row => row.id) == ["a3col"]
+        site("get#HempActivities", {reference: "story/Fulfilment#azzzz"}).activities.length == 0
+    }
+})
+
+// A whole story deleted only while no other file links to it; an experience story retitled and deleted.
+feature("a story is deleted only while nothing links to it, and an experience story is retitled and deleted", {
+    expect() {
+        site("create#HempStory", {title: "Scratch"})
+        site("create#HempStory", {title: "Scratch Summary"})
+        const added = site("add#HempActivity", {story: "ScratchSummary", actors: "Customer", action: "scratches"})
+        site("set#HempActivityDetail", {story: "ScratchSummary", activityId: added.id, detail: "story/Scratch"})
+        refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes(
+            "hops-site:story/Scratch is not deleted: 1 link names it or what is in it, from hops-site:story/ScratchSummary"
+        )
+        site("delete#HempStory", {story: "ScratchSummary"}).saved.length == 1
+        read(SITE + "story/ScratchSummary.xml") == null
+        site("delete#HempStory", {story: "Scratch"}).saved.length == 1
+        read(SITE + "story/Scratch.xml") == null
+        site("create#HempExperienceStory", {actor: "Customer", title: "Buying"})
+        const read0 = site("get#HempExperience", {actor: "Customer"})
+        read0.hash.length > 0
+        site("update#HempExperienceStory", {hash: read0.hash, actor: "Customer", title: "Buying online"})
+        site("get#HempExperience", {actor: "Customer"}).title == "Buying online"
+        refusal("delete#HempExperienceStory", {
+            component: "hops-site",
+            rootId: ROOT,
+            hash: read0.hash,
+            actor: "Customer"
+        }).includes("changed since it was read")
+        site("delete#HempExperienceStory", {actor: "Customer"}).saved.length == 1
+        read(SITE + "experience/Customer.xml") == null
+    }
+})
+
+// The hashes of the non-story reads, given back with a write: a file changed since is refused; a narrative renamed with
+// no text keeps its text.
+feature("a write at a stale hash of actors.xml is refused, and a narrative renamed alone keeps its text", {
+    expect() {
+        const read0 = site("get#HempActors", {})
+        read0.hash.length > 0 && read0.path == "hops-site/hemp/actors.xml"
+        site("update#HempActor", {hash: read0.hash, actorId: "Packer", description: "packs the orders"})
+        refusal("update#HempActor", {
+            component: "hops-site",
+            rootId: ROOT,
+            hash: read0.hash,
+            actorId: "Packer",
+            description: "late"
+        }).includes("hops-site:actors changed since it was read; reload")
+        site("get#HempBusinessCase", {}).hash == ""
+        site("set#HempNarrative", {title: "Mission", text: "We ship & pack."})
+        const read1 = site("get#HempBusinessCase", {})
+        site("set#HempNarrative", {hash: read1.hash, title: "Mission", newTitle: "Our mission"})
+        site("get#HempBusinessCase", {}).narratives == [{title: "Our mission", text: "We ship & pack."}]
+        site("get#HempActivityObjectives", {activity: "story/Fulfilment#a3col"}).hash == site("get#HempBusinessCase", {}).hash
     }
 })

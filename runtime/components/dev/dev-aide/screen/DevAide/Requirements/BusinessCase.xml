@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="updateCase">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('update#HempBusinessCase', {component, rootId, title: caseTitle || '', description: caseDescription || ''})
+                .write('update#HempBusinessCase', {component, rootId, hash: hash || '', title: caseTitle || '', description: caseDescription || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="setNarrative">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('set#HempNarrative', {component, rootId, title, text: text || ''})
+                .write('set#HempNarrative', {component, rootId, hash: hash || '', title, text: text || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -53,32 +53,25 @@ along with this software (see the LICENSE.md file). If not, see
             else if (read.error) ec.message.addError(read.error)
             else if ((read.narratives || []).some(narrative => narrative.title == wanted))
                 ec.message.addError('The business case has a section ' + wanted + ' already: change its text in its row, or give this one another title')
-            else lib.write('set#HempNarrative', {component, rootId, title: wanted, text: text || ''})
+            else lib.write('set#HempNarrative', {component, rootId, hash: hash || '', title: wanted, text: text || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <!-- a section's title changed: set#HempNarrative sets the text too, so the text is the section's as it is now, read
-        just before the write, never the copy a dialog was rendered with -->
+    <!-- a section's title changed: set#HempNarrative given no text leaves the section's text as it is -->
     <transition name="renameNarrative">
         <actions><script><![CDATA[
-            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const wanted = String(newTitle || '').trim()
-            const read = lib.read('get#HempBusinessCase', {component, rootId})
-            const section = (read.narratives || []).find(narrative => narrative.title == title)
-            const taken = (read.narratives || []).some(narrative => narrative.title == wanted && wanted != title)
-            if (read.error) ec.message.addError(read.error)
-            else if (!section) ec.message.addError('The business case has no section ' + title + ' now: reload')
-            else if (!wanted) ec.message.addError('Give the section a title')
-            else if (taken) ec.message.addError('The business case has a section ' + wanted + ' already')
-            else lib.write('set#HempNarrative', {component, rootId, title, newTitle: wanted, text: section.text || ''})
+            if (!wanted) ec.message.addError('Give the section a title')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('set#HempNarrative', {component, rootId, hash: hash || '', title, newTitle: wanted})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <transition name="removeNarrative">
         <actions><script><![CDATA[
-            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('remove#HempNarrative', {component, rootId, title})
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('remove#HempNarrative', {component, rootId, hash: hash || '', title})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -87,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             if (!String(text || '').trim()) ec.message.addError('Write the objective')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('create#HempObjective', {component, rootId, parentId: parentId || '', text, priority: priority || ''})
+                .write('create#HempObjective', {component, rootId, hash: hash || '', parentId: parentId || '', text, priority: priority || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -96,21 +89,21 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="updateObjective">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('update#HempObjective', {component, rootId, itemId, text: text || '', priority: priority || ''})
+                .write('update#HempObjective', {component, rootId, hash: hash || '', itemId, text: text || '', priority: priority || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <transition name="deleteItem">
         <actions><script><![CDATA[
-            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, reference})
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <transition name="restoreItem">
         <actions><script><![CDATA[
-            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, reference})
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -121,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const pick = lib.picker(component, rootId)
             caseRead = lib.read('get#HempBusinessCase', {component: pick.component, rootId: pick.rootId, showRemoved: true})
+            fileHash = caseRead.hash || ''
             hempHead = lib.head(pick, caseRead, 'business-case.xml', 'Business Case')
             mayWrite = !caseRead.error && !caseRead.readOnly
             readView = view == 'read'
@@ -150,6 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="EditCase" transition="updateCase">
                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                     <field name="view" from="pageParams.view"><default-field><hidden/></default-field></field>
                     <field name="caseTitle" from="caseRead.title"><default-field title="Title"><text-line size="50"/></default-field></field>
                     <field name="caseDescription" from="caseRead.description"><default-field title="Description"><text-area rows="4" cols="60"/></default-field></field>
@@ -173,6 +168,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="AddNarrative" transition="addNarrative" focus-field="title">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                         <field name="title"><default-field title="Title" tooltip="Origin Story, Mission, Vision, or a title of your own"><text-line size="30"/></default-field></field>
                         <field name="text"><default-field title="Text"><text-area rows="8" cols="70" editor-type="md"/></default-field></field>
                         <field name="submitButton"><default-field title="Add section"><submit/></default-field></field>
@@ -183,7 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
                         condition="!narrativeRows.length"/>
                 <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
                 <form-list name="NarrativeRows" list="narrativeRows" transition="setNarrative" paginate="false">
-                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/></hidden-parameters>
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
                     <field name="title"><default-field title="Section"><display style="text-weight-bold" also-hidden="true"/></default-field></field>
                     <field name="text">
                         <conditional-field condition="mayWrite" title="Text"><text-area rows="4" cols="70" editor-type="md"/></conditional-field>
@@ -197,6 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <form-single name="RenameNarrative" transition="renameNarrative">
                                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                                     <field name="title"><default-field><hidden/></default-field></field>
                                     <field name="newTitle" from="title"><default-field title="Title"><text-line size="30"/></default-field></field>
                                     <field name="submitButton"><default-field title="Rename"><submit/></default-field></field>
@@ -204,7 +201,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </container-dialog>
                             <link url="removeNarrative" text="Remove" btn-type="danger" link-type="hidden-form"
                                     confirmation="Remove the section ${title} and its text?"
-                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, title: title}"/>
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, title: title}"/>
                         </button-menu>
                     </default-field></field>
                     <columns type="mobile">
@@ -221,6 +218,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <form-single name="AddObjective" transition="createObjective" focus-field="text">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                         <field name="text"><default-field title="General objective"><text-area rows="3" cols="60"/></default-field></field>
                         <field name="priority"><default-field title="Priority" tooltip="high, medium, low or a number: a value of its own, not the order"><text-line size="10"/></default-field></field>
                         <field name="submitButton"><default-field title="Add objective"><submit/></default-field></field>
@@ -230,7 +228,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="No objectives yet." style="m-muted" condition="!objectiveRows.length"/>
                 <!-- hemp: dev-aide:outline/BusinessCase#ejf91 -->
                 <form-list name="ObjectiveRows" list="objectiveRows" transition="updateObjective" paginate="false">
-                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/></hidden-parameters>
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
                     <field name="itemId" from="id"><default-field><hidden/></default-field></field>
                     <field name="levelText"><default-field title="Objective"><display/></default-field></field>
                     <field name="text">
@@ -246,12 +244,13 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="rowActions" align="right"><default-field title="">
                         <container style="row no-wrap justify-end items-center">
                             <dynamic-dialog id="Links_${domId}" button-text="Activities" title="The activities that serve this objective" transition="Links"
-                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, view: pageParams.view, reference: reference, linkType: 'objective'}"/>
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, view: pageParams.view, reference: reference, linkType: 'objective'}"/>
                             <button-menu text="" icon="more_horiz" condition="mayWrite">
                                 <container-dialog id="AddDetailed_${domId}" button-text="Add a detailed objective" type="default" title="A detailed objective under this one">
                                     <form-single name="AddDetailed" transition="createObjective">
                                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                        <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                                         <field name="parentId" from="id"><default-field><hidden/></default-field></field>
                                         <field name="text" from="''"><default-field title="Detailed objective"><text-area rows="3" cols="60"/></default-field></field>
                                         <field name="priority" from="''"><default-field title="Priority" tooltip="high, medium, low or a number"><text-line size="10"/></default-field></field>
@@ -260,7 +259,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container-dialog>
                                 <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form"
                                         confirmation="Delete the objective “${briefText}”? It is kept, marked deleted, and can be restored; one with detailed objectives under it is refused."
-                                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/>
+                                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, reference: reference}"/>
                             </button-menu>
                         </container>
                     </default-field></field>
@@ -276,7 +275,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="text"><default-field title="Objective"><display/></default-field></field>
                         <field name="restore" align="right"><default-field title="">
                             <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
-                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/></default-field></field>
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, reference: reference}"/></default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="text"/></column>
                             <column><field-ref name="restore"/></column>

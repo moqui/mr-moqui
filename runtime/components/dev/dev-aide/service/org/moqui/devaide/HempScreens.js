@@ -519,25 +519,47 @@ function readableStories(component, rootId) {
     })
 }
 
-// The activities of the stories a component reaches, as {value: their reference with its component, label: the
-// story's title and the sentence}, those whose label has the term (or whose reference it is).
+// The activities a link from a component may name, as {value: their reference with its component, label: the story's
+// title and the sentence}, those whose label has the term, or the one whose reference it is: get#HempActivities, one
+// bounded read (the artifact index for the indexed sets), never a walk of every story per keystroke.
 function activityChoices(component, rootId, term) {
-    const needle = String(term || "")
-        .trim()
-        .toLowerCase()
-    const out = []
-    for (const story of readableStories(component, rootId)) {
-        const answer = read("get#HempStory", {component: story.component, rootId: story.rootId, story: story.name})
-        for (const row of answer.rows || []) {
-            if (row.kind !== "activity" || !row.id) continue
-            const value = story.component + ":" + story.path + "#" + row.id
-            const text = (answer.title || story.name) + ": " + row.text
-            if (needle && value.toLowerCase() !== needle && !text.toLowerCase().includes(needle)) continue
-            out.push({value, label: text})
-            if (out.length >= MAX_CHOICES) return out
-        }
-    }
-    return out
+    const text = String(term || "").trim()
+    const exact = /^[^\s:]+:[^\s#]+#[a-z0-9]+$/.test(text) || /^[^\s:#]+\/[^\s#]+#[a-z0-9]+$/.test(text)
+    const found = read(
+        "get#HempActivities",
+        exact ? {component, rootId, reference: text} : {component, rootId, term: text, limit: MAX_CHOICES}
+    )
+    return (found.activities || []).map(activity => ({value: activity.value, label: activity.label}))
+}
+
+// The directory of a component's set in its root (the set's hemp/ path without hemp), "" when it has no set here.
+function componentPath(component, rootId) {
+    const found = read("get#HempComponents", {})
+    const entry =
+        (found.components || []).find(item => item.component === component && rootId && item.rootId === rootId) ||
+        (found.components || []).find(item => item.component === component && item.indexed) ||
+        (found.components || []).find(item => item.component === component)
+    return entry ? String(entry.path || "").replace(/\/?hemp$/, "") : ""
+}
+
+// Where a built-for link's target opens (template/HempTechnical.xml): an entity, a field, a relationship or an
+// extend-entity in the entity modeler on its entity, a service in the service writer, another artifact in the Artifact
+// Browser; a code file in the Workspace at its path in the component (componentPath, the component's directory in
+// rootId), "" when that is not known.
+function builtUrl(attribute, target, rootId, componentPath) {
+    const value = String(target || "")
+    if (attribute === "file") return componentPath ? workspaceUrl(rootId, componentPath + "/" + value) : ""
+    const cut = value.indexOf(":")
+    const kind = cut > 0 ? value.slice(0, cut) : ""
+    const rest = cut > 0 ? value.slice(cut + 1) : value
+    let entity = ""
+    if (kind === "entity") entity = rest
+    else if (kind === "field") entity = rest.slice(0, rest.lastIndexOf("."))
+    else if (kind === "relationship") entity = rest.split("@")[0]
+    else if (kind === "extend-entity") entity = rest.slice(rest.lastIndexOf("#") + 1)
+    if (entity) return DEV + "TechnicalDesign/DataModel/Edit?artifact=" + encodeURIComponent("entity:" + entity)
+    if (kind === "service") return DEV + "Implementation/Services/Edit?artifact=" + encodeURIComponent(value)
+    return value ? DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent(value) : ""
 }
 
 // The stories of a component, as {value, label}: the value the story's name, or with qualified its reference with
@@ -614,6 +636,8 @@ function after(value) {
     businessCaseMarkdown,
     experienceMarkdown,
     activityChoices,
+    builtUrl,
+    componentPath,
     storyChoices,
     rowChoices,
     after,

@@ -48,6 +48,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
         get_activity_objectives,
     )?;
     registry.service_function(moqui_core::service_location!(get_experience), get_experience)?;
+    registry.service_function(moqui_core::service_location!(get_activities), get_activities)?;
     registry.service_function(moqui_core::service_location!(get_links), get_links)
 }
 
@@ -502,6 +503,25 @@ pub(crate) fn header(context: &Context, set: &Set, out: &mut Parameters) {
     out.insert("readOnlyReason".into(), Value::string(reason.unwrap_or_default()));
 }
 
+/// The hash of the set's file `path` under `hemp/` as read now, "" when it is not there or cannot be read: what a
+/// screen gives back with a write, so a file changed since is refused (`check_hash`).
+pub(crate) fn hash_of(context: &Context, set: &Set, path: &str) -> String {
+    match read_file(context, set, path) {
+        Ok(Some(loaded)) => loaded.hash,
+        Ok(None) => String::new(),
+        Err(err) => {
+            tracing::error!("HEMP: {}:{path} was not read for its hash: {err}", set.component);
+            String::new()
+        }
+    }
+}
+
+/// The answer's `path` and `hash` of the set's file `path` under `hemp/`.
+fn file_parts(context: &Context, set: &Set, path: &str, out: &mut Parameters) {
+    out.insert("path".into(), Value::string(set.relative(path)));
+    out.insert("hash".into(), Value::string(hash_of(context, set, path)));
+}
+
 /// `get#HempComponents`: the component picker's list (§4, D17): every component with a `hemp/` set and every site
 /// component, the site components first, each with its root, whether it has a set, and whether it is read only (an
 /// upstream component, for one who may not edit upstream) and why.
@@ -799,6 +819,7 @@ fn get_actors(
         .collect();
     let mut out = Parameters::new();
     header(&context, &set, &mut out);
+    file_parts(&context, &set, "actors.xml", &mut out);
     out.insert("actors".into(), json_value(&rows));
     Ok(out)
 }
@@ -838,6 +859,7 @@ fn get_requirements(
         .unwrap_or_default();
     let mut out = Parameters::new();
     header(&context, &set, &mut out);
+    file_parts(&context, &set, "requirements.xml", &mut out);
     out.insert("requirements".into(), json_value(&rows));
     Ok(out)
 }
@@ -869,6 +891,7 @@ fn get_business_case(
     let show_removed = flag(parameters, "showRemoved");
     let mut out = Parameters::new();
     header(&context, &set, &mut out);
+    file_parts(&context, &set, "business-case.xml", &mut out);
     let outline = catalog.outline(&set.component, "business-case.xml");
     out.insert("exists".into(), Value::Bool(outline.is_some()));
     let Some(outline) = outline else {
@@ -944,6 +967,7 @@ fn get_activity_objectives(
         .collect();
     let mut out = Parameters::new();
     header(&context, &set, &mut out);
+    file_parts(&context, &set, "business-case.xml", &mut out);
     out.insert("activity".into(), Value::string(activity.to_string()));
     out.insert(
         "activityText".into(),
@@ -984,6 +1008,7 @@ fn get_experience(
                 .unwrap_or_else(|| name.clone());
             json!({
                 "name": name, "actor": actor, "actorName": catalog.actor_name(&set.component, &actor),
+                "hash": hash_of(&context, &set, &path), "path": set.relative(&path),
                 "title": outline.as_ref().and_then(|o| o.attr("title").map(str::to_string)).unwrap_or_default(),
                 "paragraphCount": outline.as_ref().map_or(0, |o| o.children.iter()
                     .filter(|p| p.name == "paragraph" && p.attr("removed") != Some("true")).count()),
@@ -1017,8 +1042,240 @@ fn get_experience(
         out.insert("actor".into(), Value::string(&actor));
         out.insert("title".into(), Value::string(outline.attr("title").unwrap_or_default()));
         out.insert("path".into(), Value::string(set.relative(&path)));
+        out.insert("hash".into(), Value::string(hash_of(&context, &set, &path)));
         out.insert("paragraphs".into(), json_value(&paragraphs));
     }
+    Ok(out)
+}
+
+/// The most activities `get#HempActivities` answers.
+const MAX_ACTIVITIES: usize = 200;
+
+/// An activity as a choice: its reference with its component, its story's title and its sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActivityChoice {
+    pub reference: String,
+    pub component: String,
+    pub story: String,
+    pub story_title: String,
+    pub id: String,
+    pub sentence: String,
+}
+
+impl ActivityChoice {
+    fn json(&self) -> Json {
+        json!({
+            "reference": self.reference, "component": self.component, "story": self.story,
+            "storyTitle": self.story_title, "id": self.id, "sentence": self.sentence,
+            "value": self.reference, "label": format!("{}: {}", self.story_title, self.sentence),
+        })
+    }
+}
+
+/// Whether an activity passes the search `needle` (lower case): in its story's title and sentence, or its reference
+/// exactly.
+pub(crate) fn activity_matches(choice: &ActivityChoice, needle: &str) -> bool {
+    needle.is_empty()
+        || choice.reference.to_lowercase() == needle
+        || format!("{}: {}", choice.story_title, choice.sentence)
+            .to_lowercase()
+            .contains(needle)
+}
+
+/// The live activities of the stories of `set`, read from its files, in story and file order, those passing `needle`,
+/// at most `limit` (`truncated` set when there were more).
+fn activities_in_files(
+    catalog: &Catalog<'_>,
+    set: &Set,
+    needle: &str,
+    limit: usize,
+    into: &mut Vec<ActivityChoice>,
+    truncated: &mut bool,
+) {
+    for path in catalog.stories(&set.component) {
+        let story = super::file_ref(&path).to_string();
+        let title = catalog.title(&set.component, &path);
+        for row in catalog.rows(&set.component, &path) {
+            if row.kind != "activity" || row.removed || row.id.is_empty() {
+                continue;
+            }
+            let choice = ActivityChoice {
+                reference: format!("{}:{story}#{}", set.component, row.id),
+                component: set.component.clone(),
+                story: story.clone(),
+                story_title: title.clone(),
+                id: row.id.clone(),
+                sentence: row.text.clone(),
+            };
+            if !activity_matches(&choice, needle) {
+                continue;
+            }
+            if into.len() >= limit {
+                *truncated = true;
+                return;
+            }
+            into.push(choice);
+        }
+    }
+}
+
+/// The live activities of the indexed `components` from the artifact index whose sentence has `term` (any case), at
+/// most `limit` and one more to tell it was cut, each with its sentence as the files show it; `None` when the index
+/// cannot answer (not built, a query refused).
+fn activities_in_index(
+    context: &Context,
+    catalog: &Catalog<'_>,
+    components: &[String],
+    term: &str,
+    limit: usize,
+) -> Option<Vec<ActivityChoice>> {
+    use moqui_core::entity::Condition;
+    if components.is_empty() || !moqui_devkit::index::is_built(&context.factory) {
+        return None;
+    }
+    let mut conditions = vec![
+        Condition::equals("artifactKind", Value::string("activity")),
+        Condition::is_in(
+            "component",
+            components
+                .iter()
+                .map(|component| Value::string(component.as_str()))
+                .collect(),
+        ),
+        Condition::not_equals("summary", Value::string(moqui_devkit::index::hemp::REMOVED_MARK)),
+    ];
+    // a `_` of the term matches any character here: the rows are matched exactly below
+    let plain = term.trim().replace('%', "");
+    if !plain.is_empty() {
+        conditions.push(Condition::ignore_case(Condition::like(
+            "summary",
+            Value::string(format!("%{plain}%")),
+        )));
+    }
+    let rows = context.facade.find("moqui.devtools.DevArtifact").and_then(|find| {
+        find.disable_authz()
+            .condition(Condition::and(conditions))
+            .order_by("component", false)
+            .order_by("filePath", false)
+            .order_by("sequenceNum", false)
+            .limit(i64::try_from(limit + 1).unwrap_or(i64::MAX))
+            .list()
+    });
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!("HEMP activities: the index was not read: {err}");
+            return None;
+        }
+    };
+    let needle = term.trim().to_lowercase();
+    Some(
+        rows.iter()
+            .filter_map(|row| {
+                let field = |name: &str| {
+                    row.get(name)
+                        .map(moqui_lib::object::to_plain_string)
+                        .unwrap_or_default()
+                };
+                let reference = Reference::parse(&field("artifactName"))?;
+                let component = reference.component.clone()?;
+                let story = reference.file();
+                Some(ActivityChoice {
+                    reference: reference.to_string(),
+                    story_title: catalog.title(&component, &format!("{}.xml", story.path)),
+                    component,
+                    story: story.path.clone(),
+                    id: reference.id.clone().unwrap_or_default(),
+                    // the sentence as the files show it (actors by name), the index's when the file does not read
+                    sentence: catalog.activity_text(&reference).unwrap_or_else(|| field("summary")),
+                })
+            })
+            .filter(|choice| choice.sentence.to_lowercase().contains(&needle) || activity_matches(choice, &needle))
+            .collect(),
+    )
+}
+
+/// `get#HempActivities`: the activities a link from a component may name (the activity pickers of §5 and §7): the live
+/// activities of the stories of every set in scope (the component's own first), those whose story title or sentence has
+/// `term` (any case), at most `limit` (30 by default, 200 at most) with `truncated` when there were more; from the
+/// artifact index for the indexed sets when it is built (one query), and from the files for a worktree's sets and when
+/// it is not. With `reference`, that one activity (the label of a picker's current value), none when it is not there.
+fn get_activities(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::View)?;
+    let set = set_of(&context, parameters)?;
+    let catalog = Catalog::new(&context, &set);
+    let limit = text(parameters, "limit")
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(30)
+        .clamp(1, MAX_ACTIVITIES);
+    let mut found: Vec<ActivityChoice> = Vec::new();
+    let mut truncated = false;
+    let asked = text(parameters, "reference");
+    if !asked.trim().is_empty() {
+        if let Some(reference) = qualified(&asked, &set.component).filter(|reference| reference.id.is_some()) {
+            let component = reference.component.clone().unwrap_or_default();
+            let path = format!("{}.xml", reference.path);
+            if let Some(row) = catalog
+                .rows(&component, &path)
+                .into_iter()
+                .find(|row| row.kind == "activity" && !row.removed && Some(&row.id) == reference.id.as_ref())
+            {
+                found.push(ActivityChoice {
+                    reference: reference.to_string(),
+                    component: component.clone(),
+                    story: reference.path.clone(),
+                    story_title: catalog.title(&component, &path),
+                    id: row.id,
+                    sentence: row.text,
+                });
+            }
+        }
+    } else {
+        let term = text(parameters, "term");
+        let needle = term.trim().to_lowercase();
+        // the component's own set first, then the others in scope
+        let mut sets: Vec<&Set> = catalog.sets.iter().collect();
+        sets.sort_by_key(|other| other.component != set.component);
+        let indexed: Vec<String> = sets
+            .iter()
+            .filter(|other| other.indexed)
+            .map(|other| other.component.clone())
+            .collect();
+        let from_index = activities_in_index(&context, &catalog, &indexed, &term, limit);
+        for other in sets {
+            if found.len() >= limit {
+                truncated = true;
+                break;
+            }
+            match (&from_index, other.indexed) {
+                (Some(rows), true) => {
+                    for choice in rows.iter().filter(|choice| choice.component == other.component) {
+                        if found.len() >= limit {
+                            truncated = true;
+                            break;
+                        }
+                        found.push(choice.clone());
+                    }
+                }
+                _ => activities_in_files(&catalog, other, &needle, limit, &mut found, &mut truncated),
+            }
+        }
+        if from_index.as_ref().is_some_and(|rows| rows.len() > limit) {
+            truncated = true;
+        }
+    }
+    let mut out = Parameters::new();
+    header(&context, &set, &mut out);
+    out.insert(
+        "activities".into(),
+        json_value(&found.iter().map(ActivityChoice::json).collect::<Vec<_>>()),
+    );
+    out.insert("truncated".into(), Value::Bool(truncated));
     Ok(out)
 }
 
@@ -1035,6 +1292,127 @@ fn owner_id(outline: &OutlineNode, path: &[usize]) -> Option<String> {
         }
     }
     None
+}
+
+/// The `hemp:` links of a board's text (Excalidraw JSON), each reference as written there (with its component).
+fn board_references(text: &str) -> Vec<Reference> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("\"hemp:") {
+        rest = &rest[at + "\"hemp:".len()..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        if let Some(reference) = Reference::parse(&rest[..end]).filter(|reference| reference.component.is_some()) {
+            found.push(reference);
+        }
+        rest = &rest[end..];
+    }
+    found
+}
+
+/// Every live link in the HEMP files and boards of the sets in scope that names a reference `matches` takes (with its
+/// component): a `<link ref>`, an activity's `detail` and `actors`, a board's `hemp:` link; but in the files `skip`
+/// takes (by component and path under `hemp/`). Each as type, from (the item or file it is under), its summary,
+/// component, path and line. A tombstone's links are not counted: they are not its item's any more.
+///
+/// # Errors
+///
+/// Returns an error when a board cannot be read.
+pub(crate) fn incoming_links(
+    context: &Context,
+    catalog: &Catalog<'_>,
+    matches: &dyn Fn(&Reference) -> bool,
+    skip: &dyn Fn(&str, &str) -> bool,
+) -> Result<Vec<Json>, LibError> {
+    let mut incoming: Vec<Json> = Vec::new();
+    for other in &catalog.sets {
+        for file in super::hemp_files(other) {
+            if skip(&other.component, &file) {
+                continue;
+            }
+            if file.ends_with(".excalidraw") {
+                let Some(loaded) = read_file(context, other, &file)? else {
+                    continue;
+                };
+                if board_references(&loaded.text).iter().any(matches) {
+                    incoming.push(json!({
+                        "type": "drawn", "from": format!("{}:{}", other.component, super::file_ref(&file)),
+                        "summary": "", "component": other.component, "path": other.relative(&file),
+                    }));
+                }
+                continue;
+            }
+            let Some(outline) = catalog.outline(&other.component, &file) else {
+                continue;
+            };
+            let mut stack = vec![&*outline];
+            while let Some(node) = stack.pop() {
+                // a tombstone keeps its content, hidden: its links are not the item's links any more
+                if node.attr("removed") == Some("true") {
+                    continue;
+                }
+                stack.extend(node.children.iter());
+                let mut named: Vec<(&str, Option<Reference>)> = Vec::new();
+                if node.name == "link" {
+                    named.push((
+                        node.attr("type").unwrap_or_default(),
+                        node.attr("ref").and_then(|value| qualified(value, &other.component)),
+                    ));
+                } else if node.name == "activity" {
+                    named.push((
+                        "detail",
+                        node.attr("detail").and_then(|value| qualified(value, &other.component)),
+                    ));
+                    for token in node.attr("actors").unwrap_or_default().split_whitespace() {
+                        let (owner, name) = token.split_once(':').unwrap_or((&other.component, token));
+                        named.push((
+                            "actors",
+                            Some(Reference {
+                                component: Some(owner.to_string()),
+                                path: "actors".into(),
+                                id: Some(hemp::actor_id(name)),
+                            }),
+                        ));
+                    }
+                }
+                for (kind, reference) in named {
+                    if !reference.as_ref().is_some_and(matches) {
+                        continue;
+                    }
+                    let from = Reference {
+                        component: Some(other.component.clone()),
+                        path: super::file_ref(&file).to_string(),
+                        id: owner_id(&outline, &node.path),
+                    };
+                    incoming.push(json!({
+                        "type": kind, "from": from.to_string(), "summary": catalog.summary(&from),
+                        "component": other.component, "path": other.relative(&file), "line": node.line,
+                    }));
+                }
+            }
+        }
+    }
+    Ok(incoming)
+}
+
+/// The implementation files whose tags name one of the HEMP items `index_ids` (their index ids), as `path:line`, from
+/// the index for an indexed set when it is built; none otherwise (a worktree's tags are the check's to report).
+pub(crate) fn tags_naming(context: &Context, set: &Set, index_ids: &[String]) -> Vec<String> {
+    if !set.indexed || index_ids.is_empty() || !moqui_devkit::index::is_built(&context.factory) {
+        return Vec::new();
+    }
+    use moqui_devkit::autodoc::source::{DbSource, DocIndex};
+    let source = DbSource::new(std::sync::Arc::clone(&context.factory));
+    let ids: Vec<&str> = index_ids.iter().map(String::as_str).collect();
+    match source.refs_of_type_ids(&ids, moqui_devkit::index::Direction::In, "hemp-tag") {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|entry| format!("{}:{}", entry.path, entry.line))
+            .collect(),
+        Err(err) => {
+            tracing::error!("HEMP: the tags naming {} were not read: {err}", set.component);
+            Vec::new()
+        }
+    }
 }
 
 /// `get#HempLinks`: the links of a HEMP item or file `reference` both ways (§3.3): `outgoing`, its own (an activity's
@@ -1081,71 +1459,7 @@ fn get_links(
             outgoing.extend(link_rows(&catalog, node, &set.component));
         }
     }
-    let mut incoming: Vec<Json> = Vec::new();
-    for other in &catalog.sets {
-        for file in super::hemp_files(other) {
-            if file.ends_with(".excalidraw") {
-                let Some(loaded) = read_file(&context, other, &file)? else {
-                    continue;
-                };
-                if loaded.text.contains(&format!("\"hemp:{target}\"")) {
-                    incoming.push(json!({
-                        "type": "drawn", "from": format!("{}:{}", other.component, super::file_ref(&file)),
-                        "summary": "", "component": other.component, "path": other.relative(&file),
-                    }));
-                }
-                continue;
-            }
-            let Some(outline) = catalog.outline(&other.component, &file) else {
-                continue;
-            };
-            let mut stack = vec![&*outline];
-            while let Some(node) = stack.pop() {
-                // a tombstone keeps its content, hidden: its links are not the item's links any more
-                if node.attr("removed") == Some("true") {
-                    continue;
-                }
-                stack.extend(node.children.iter());
-                let mut named: Vec<(&str, Option<Reference>)> = Vec::new();
-                if node.name == "link" {
-                    named.push((
-                        node.attr("type").unwrap_or_default(),
-                        node.attr("ref").and_then(|value| qualified(value, &other.component)),
-                    ));
-                } else if node.name == "activity" {
-                    named.push((
-                        "detail",
-                        node.attr("detail").and_then(|value| qualified(value, &other.component)),
-                    ));
-                    for token in node.attr("actors").unwrap_or_default().split_whitespace() {
-                        let (owner, name) = token.split_once(':').unwrap_or((&other.component, token));
-                        named.push((
-                            "actors",
-                            Some(Reference {
-                                component: Some(owner.to_string()),
-                                path: "actors".into(),
-                                id: Some(hemp::actor_id(name)),
-                            }),
-                        ));
-                    }
-                }
-                for (kind, reference) in named {
-                    if reference.as_ref() != Some(&target) {
-                        continue;
-                    }
-                    let from = Reference {
-                        component: Some(other.component.clone()),
-                        path: super::file_ref(&file).to_string(),
-                        id: owner_id(&outline, &node.path),
-                    };
-                    incoming.push(json!({
-                        "type": kind, "from": from.to_string(), "summary": catalog.summary(&from),
-                        "component": other.component, "path": other.relative(&file), "line": node.line,
-                    }));
-                }
-            }
-        }
-    }
+    let incoming = incoming_links(&context, &catalog, &|reference| reference == &target, &|_, _| false)?;
     let mut tags: Vec<Json> = Vec::new();
     if set.indexed && moqui_devkit::index::is_built(&context.factory) {
         use moqui_devkit::autodoc::source::{DbSource, DocIndex};
