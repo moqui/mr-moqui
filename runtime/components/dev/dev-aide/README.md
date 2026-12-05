@@ -38,7 +38,9 @@ What is here:
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
 - `hemp/`: Dev AIDE's own HEMP set ([plans/Dev-HEMP.md H22](../../../../plans/Dev-HEMP.md#0-decisions)): the book's
   chapter 2 as its summary story (`story/HempProcess.xml`) with a detailed story for each high-level activity, the
-  roles, the business case, and the outlines of the HEMP screens built so far, which carry `hemp:` tags. Check it with
+  roles, the business case, an outline of each HEMP screen and of the menu, and process outlines of the services more
+  than one screen uses (`process/`); the screens, those services and the Rust modules of `src/hemp/` carry `hemp:`
+  tags. Check it with
   `moqui check --hemp runtime/components/dev/dev-aide`.
 - `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).

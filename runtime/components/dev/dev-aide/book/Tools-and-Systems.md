@@ -51,25 +51,26 @@ them:
 - **Threaded comments and notification** come from a group server, the instance a team's dev instances share. It hosts
   the repositories, and its merge requests carry review threads on the lines of the changed files, requirements and
   designs as well as code, with their notifications ([Settings](/qapps/dev/Settings) connects one).
-- **Easy online editing and immediate availability**: the files are edited in the Workspace's editor, and Dev AIDE will
-  have a screen for each kind of artifact as well; each save is checked at once. A push makes
+- **Easy online editing and immediate availability**: the files are edited in the Workspace's editor, and in the
+  screens Dev AIDE has for the artifacts of each phase; each save is checked at once. A push makes
   them available to everyone working from the repository, and a team on one shared dev server sees each save as it is
   made.
 - **Multiple client platforms**: Dev AIDE runs in a browser, and its screens also run in a terminal.
 
-The links are to be shown both ways. A link is written once, in the artifact it is from, and the artifact index will
-answer the other direction: the [Artifact Browser](/qapps/dev/Artifacts/Browse) and References, which show what links
-to a screen, service or entity today, will show the HEMP links to an artifact as well as what it links to. Its trace
-will follow the links along the process in one direction: from a screen, service or entity back through the designs it
-was built from to the activities and requirements it serves, or from an activity forward through its overlaps, gaps and
-designs to what was built. The same trace will be on the command line with no server running, `moqui refs <artifact or
-file> --hemp`. Whatever is built from a design will also carry a tag naming the design, a comment such as
-`<!-- hemp: my-site:outline/Pack -->`, so a file read with no tool at hand still says what it was built for, and
-`moqui check --hemp` will report a link or a tag to something that is gone, a link without its tag and a tag without its
+The links are to be shown both ways. A link is written once, in the artifact it is from, and the artifact index answers
+the other direction: [References](/qapps/dev/Artifacts/Refs) shows the HEMP links to an artifact as well as what it
+links to, and the entity, service and screen editors list the designs that name what they edit (Designed by). The trace
+follows the links along the process in one direction: from a screen, service or entity back through the designs it was
+built from to the activities and requirements it serves, or from an activity forward through its overlaps, gaps and
+designs to what was built. It is on the command line with no server running, `moqui refs <artifact or file> --hemp`,
+and the dev agent's `artifact` tool asks it; the [Artifact Browser](/qapps/dev/Artifacts/Browse) will draw it, grouped
+by the direction of the process. Whatever is built from a design also carries a tag naming the design, a comment such
+as `<!-- hemp: my-site:outline/Pack -->`, so a file read with no tool at hand still says what it was built for, and
+`moqui check --hemp` reports a link or a tag to something that is gone, a link without its tag and a tag without its
 link.
 
 While HEMP minimizes the use of diagrams, some diagrams are still useful including wireframes, which are a specialized
-type of diagram. In Dev AIDE a functional wireframe will be a prototype: a draft screen made from its screen outline in
+type of diagram. In Dev AIDE a functional wireframe is a prototype: a draft screen made from its screen outline in
 the screen builder, with sample data, walked through before it is finished. A layout still being worked out, or the
 notes of an interview, is drawn on a board in [Boards](/qapps/dev/Boards/List): a drawing kept in `hemp/` with its
 shapes linked to what they show, saved and committed like any file, and one person's at a time, so a Save after someone

@@ -289,7 +289,7 @@ assurance.
 **In Dev AIDE.** The one diagram kept for the whole process is the book's artifact diagram, and the
 [Overview](/qapps/dev/Overview) is that diagram, drawn from the component's files with each artifact's count and how
 far the work on it has gone, so it needs no upkeep of its own; each card opens the screen where the artifact is made.
-The screen flow diagram will be made from the screen outlines rather
+The [screen flow diagram](/qapps/dev/UiDesign/Flow) is made from the screen outlines rather
 than drawn. A drawing that helps a conversation, such as a layout still being worked out or the notes of an interview,
 goes on a board in `hemp/`, its shapes linked to the artifacts they show, so the text stays the record and a broken
 link says when the drawing has fallen behind it.
