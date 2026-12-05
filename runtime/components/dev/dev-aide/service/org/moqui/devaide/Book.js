@@ -1,8 +1,8 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 // The HEMP book in book/ (plans/Dev-HEMP.md §9) for the Book screen and its spec: the chapters in the book's order, a
-// chapter's text, the headings of a text with the ids markdown-view gives them, the search of the chapters' text, and
-// where a figure is. It reads the component's own files and writes nothing.
+// chapter's text and the section a heading's anchor names, the headings of a text with the ids markdown-view gives them,
+// the search of the chapters' text, and where a figure is. It reads the component's own files and writes nothing.
 
 const BOOK = "component://dev-aide/book/"
 
@@ -71,6 +71,38 @@ function headings(text) {
     return out
 }
 
+// The section of a chapter a link's anchor names (business-case or md-business-case), from its heading to the next heading
+// of the same or a higher level, as markdown: the help of a HEMP screen (plans/Dev-HEMP.md §9). The whole chapter with
+// no anchor; null for a file that is no chapter or an anchor that is no heading of it.
+function section(file, anchor) {
+    const found = chapter(file)
+    if (!found) return null
+    const wanted = String(anchor || "").replace(/^#/, "")
+    if (!wanted) return found.text
+    const id = wanted.startsWith(HEADING_PREFIX) ? wanted : HEADING_PREFIX + slug(decodeURIComponent(wanted))
+    const lines = found.text.split("\n")
+    const used = new Set()
+    let fence = false
+    let start = -1
+    let level = 0
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]
+        if (/^ {0,3}(```|~~~)/.test(line)) fence = !fence
+        if (fence) continue
+        const match = line.match(/^(#{1,6}) +(.*?) *#*$/)
+        if (!match) continue
+        if (start >= 0 && match[1].length <= level) return lines.slice(start, index).join("\n").trim()
+        let headingId = HEADING_PREFIX + slug(match[2])
+        while (used.has(headingId)) headingId += "-1"
+        used.add(headingId)
+        if (start < 0 && headingId === id) {
+            start = index
+            level = match[1].length
+        }
+    }
+    return start >= 0 ? lines.slice(start).join("\n").trim() : null
+}
+
 // The lines of the chapters that hold the text, case ignored: {file, title, heading, label, line}, at most limit of them,
 // the heading the one the line is under and the label the chapter and the heading. A line is the paragraph's line as the file has it, without its markup.
 function search(query, limit) {
@@ -107,4 +139,4 @@ function figureLocation(name) {
     return ec.resource.getLocationReference(location).getExists() ? location : null
 }
 
-;({BOOK, CHAPTERS, HEADING_PREFIX, chapter, slug, headings, search, figureLocation})
+;({BOOK, CHAPTERS, HEADING_PREFIX, chapter, section, slug, headings, search, figureLocation})

@@ -242,11 +242,12 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         out.includes('href="/qapps/dev/TechnicalDesign/DataModel"')
         out.includes('href="/qapps/dev/Implementation/Services"')
         out.includes("Business Implementation")
-        // an artifact with no screen yet is named, not linked
-        out.includes("Process Story")
-        !out.includes(">Process Story</a>")
+        // an artifact with a screen links it; one with no screen yet is named, not linked
+        out.includes('href="/qapps/dev/Requirements/Stories"')
+        out.includes("Screen Outline")
+        !out.includes(">Screen Outline</a>")
         out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
-        out.includes("Process Story (no screen yet)")
+        out.includes("Screen Outline (no screen yet)")
         out.includes('href="/qapps/dev/Book/Gathering-Requirements.md#business-process-story"')
         // its counts and coverage, and the picker
         out.includes("2 stories, 11 activities")
@@ -259,7 +260,7 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         phasePage.errorMessages.length == 0
         phaseOut.includes("Business Analyst and Expert User gather and document requirements.")
         phaseOut.includes("HempPhaseWho")
-        phaseOut.includes("Business Case (no screen yet)")
+        phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase"')
         phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
         phaseOut.includes("About Requirements")
     }

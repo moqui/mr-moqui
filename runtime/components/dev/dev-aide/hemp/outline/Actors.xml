@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Actor Definitions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Actor Definition (plans/Dev-HEMP.md §5): a component's actors.xml, edited in rows, and
+        read as the glossary with each actor's activities.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Actors.xml"/>
+    <section id="s2wfh" title="Head">
+        <element id="ecz4t" kind="button" label="New actor">
+            <interaction>a name, a nature and a description recorded, and Add actor clicked</interaction>
+            <response>the actor defined in actors.xml</response>
+            <link type="designs" ref="story/GatherRequirements#acowv"/>
+        </element>
+        <element id="eq8le" kind="link" label="Read as a glossary">
+            <interaction>clicked</interaction>
+            <response>the glossary of the actors, then each actor's activities, each linking its story</response>
+            <link type="designs" ref="story/GatherRequirements#acowv"/>
+            <link type="designs" ref="story/GatherRequirements#aweol"/>
+        </element>
+    </section>
+    <section id="sm6yu" title="Actors">
+        <element id="e4pbi" kind="table" label="Actors">
+            <shows>each actor's name, nature, description and the number of activities that name it</shows>
+            <interaction>the nature or description changed and Save clicked; Rename or Delete in More</interaction>
+            <response>actors.xml saved; a rename rewrites every activity, link and tag that names the actor and renames
+                its experience story; a delete is refused while an activity names the actor, with the stories named</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Actors.xml#ActorRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Actors.xml#updateActor:any"/>
+            <link type="designs" ref="story/GatherRequirements#acowv"/>
+            <link type="designs" ref="story/GatherRequirements#a0hor"/>
+            <link type="designs" ref="story/GatherRequirements#alsgp"/>
+            <field id="fj3ns" label="Nature"><description>a person, an organization or another system; never the system
+                being built</description></field>
+            <field id="fv7ia" label="Description"><description>its primary roles and responsibilities</description></field>
+        </element>
+        <element id="eg1zb" kind="table" label="Deleted actors">
+            <interaction>Restore</interaction>
+            <response>the actor defined again</response>
+            <link type="designs" ref="story/GatherRequirements#a0hor"/>
+        </element>
+    </section>
+</screen-outline>

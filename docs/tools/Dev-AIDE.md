@@ -53,7 +53,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | Menu | Path (`/qapps/dev/...`) | What |
 | --- | --- | --- |
 | **Overview** (the default) | `Overview` | The book's artifact diagram for one component, a card per artifact type with its count and coverage line, each opening its screen (or its book section); in its header the component picker, Publish of each root's unpublished site changes and the restart a change waits for. The list twin, `OverviewList`, is the terminal's and a phone's |
-| **Requirements** | `Requirements` | The phase's page |
+| **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
 | **Existing System** | `ExistingSystem` | The phase's page |
 | **User Interface Design** | `UiDesign` | The phase's page |
 | **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Model (`TechnicalDesign/DataModel`, the entity modeler) and Initial Data (`TechnicalDesign/InitialData`, the data files) |
@@ -112,6 +112,42 @@ Process Story". While the index is being built, the designs' links count as writ
 | Service & API | the component's services (index) | |
 | High Level Test Scenario | scenarios | stories with one |
 | Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | specs a scenario names |
+
+### Requirements
+
+The Requirements screens ([Dev-HEMP §5](../../plans/Dev-HEMP.md#5-coarchys-screens-in-dev-aide); how each is used is
+chapter 3 of [the book](../../runtime/components/dev/dev-aide/book/Gathering-Requirements.md)) are XML screens, form-lists
+and dialogs, the same in the browser and the terminal, over `HempServices` (`src/hemp/`): one operation a submit, each
+through the save pipeline, so a write has the audit, the lock, the problems and the reload log every save has. Each has
+the component picker (the site component by default; `get#HempComponents`), the file it edits with Text (the Workspace
+at that file), read only and why for an upstream set the user may not write, and one help link named for its artifact
+that opens its section of the book in a dialog with Open in Book (`template/HempParts.xml` HempHead and HempLinks,
+`template/HempTransitions.xml` for the pickers and the link writes, `service/org/moqui/devaide/HempScreens.js` for what
+the screens make of the answers).
+
+- **Process Story › Find**: the tree of the component's summary and detailed stories to any depth, across components
+  (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
+  flow).
+- **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
+  phase edited in its row and saved with no dialog, a new one in the last row; Move up and down; in a row's More, Add
+  below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
+  story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
+  (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
+  component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
+  activities with Restore; filters on actor and text (and the state, where the rows have one); a time flow's period
+  column, Add period and Remove period. Every write passes the story's hash as read, so a story saved by another first
+  is refused ("changed since it was read; reload") and the page shows it again.
+- **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
+  stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); Print is the screen in
+  `html-print`.
+- **Actor Definition**: `actors.xml` edited in rows (nature, description), New actor, Rename (`rename#HempActor`),
+  Delete (refused while an activity names the actor) and Restore; Read as a glossary, then each actor's activities.
+- **Requirement Statement**: `requirements.xml`, statements and ideas (open or incorporated) edited in rows, New, Delete,
+  Restore, and each item's Activities (`requires`, `incorporates`) linked by a picker of the stories' activities.
+- **Business Case**: `business-case.xml`, its title and description, the narratives (any titled section, Markdown), the
+  objectives general and detailed with their priority, each objective's Activities, and Read.
+- **Experience Story**: the actors' experience stories, New experience story, and an actor's paragraphs edited in rows,
+  added in the last row or below one, each with its Activities (`experience`); Read.
 
 ## The guided tools and the Workspace
 

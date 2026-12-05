@@ -49,9 +49,13 @@ else that comes to mind while reading the document. Business Analyst revises the
 User is satisfied that everything relevant is represented and Business Analyst is satisfied that the story is
 understandable and actionable.
 
-**In Dev AIDE.** This is [Requirements](/qapps/dev/Requirements). The process stories, actor definitions, requirement
-statements and ideas to incorporate, experience stories and the business case will each have a screen there; until
-then they are files under `hemp/` (`story/`, `actors.xml`, `experience/` and the others), opened in the Workspace.
+**In Dev AIDE.** This is [Requirements](/qapps/dev/Requirements): a screen for each of its artifacts, the
+[Business Case](/qapps/dev/Requirements/BusinessCase), the [Process Story](/qapps/dev/Requirements/Stories) (the tree
+of stories, the story editor and the story read as prose or as an outline), the
+[Actor Definition](/qapps/dev/Requirements/Actors), the [Requirement Statement](/qapps/dev/Requirements/Statements)
+with the ideas to incorporate, and the [Experience Story](/qapps/dev/Requirements/Experience), each over its file under
+`hemp/` (`business-case.xml`, `story/`, `actors.xml`, `requirements.xml`, `experience/`). Chapter 3 says how each is
+done there.
 
 **Business Analyst documents overlaps and gaps with an existing system.** If there is an existing system that will be
 modified or extended, Business Analyst reviews each activity in the business process story and documents it as

@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Business Case (plans/Dev-HEMP.md 5; Coarchy's Vision, ValueStatements and ViewValueStatements): a component's
+    business-case.xml (get#HempBusinessCase): its title and description; its narratives (an Origin Story, the Mission,
+    the Vision, or any titled section, in Markdown), each edited in its row, renamed or removed; and its objectives,
+    general ones with the detailed under them, each with a priority of its own, edited in its row, a detailed one added
+    under it, deleted (left as its tombstone) and restored. Each objective's activities are linked in its Activities
+    dialog (BusinessCase/Links.xml), and from the activity in the story editor's Objectives dialog. The read view is the
+    case as prose, each objective with the activities that serve it. -->
+<!-- hemp: dev-aide:outline/BusinessCase -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Business Case" default-menu-index="2">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="view"/>
+
+    <transition name="updateCase">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempBusinessCase', {component, rootId, title: caseTitle || '', description: caseDescription || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
+    <transition name="setNarrative">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('set#HempNarrative', {component, rootId, title, text: text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a new section: a title the case has already is refused, where set#HempNarrative would replace that section's text -->
+    <transition name="addNarrative">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const wanted = String(title || '').trim()
+            const read = lib.read('get#HempBusinessCase', {component, rootId})
+            if (!wanted) ec.message.addError('Give the section a title: Origin Story, Mission, Vision, or one of your own')
+            else if (read.error) ec.message.addError(read.error)
+            else if ((read.narratives || []).some(narrative => narrative.title == wanted))
+                ec.message.addError('The business case has a section ' + wanted + ' already: change its text in its row, or give this one another title')
+            else lib.write('set#HempNarrative', {component, rootId, title: wanted, text: text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a section's title changed: set#HempNarrative sets the text too, so the text is the section's as it is now, read
+        just before the write, never the copy a dialog was rendered with -->
+    <transition name="renameNarrative">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const wanted = String(newTitle || '').trim()
+            const read = lib.read('get#HempBusinessCase', {component, rootId})
+            const section = (read.narratives || []).find(narrative => narrative.title == title)
+            const taken = (read.narratives || []).some(narrative => narrative.title == wanted && wanted != title)
+            if (read.error) ec.message.addError(read.error)
+            else if (!section) ec.message.addError('The business case has no section ' + title + ' now: reload')
+            else if (!wanted) ec.message.addError('Give the section a title')
+            else if (taken) ec.message.addError('The business case has a section ' + wanted + ' already')
+            else lib.write('set#HempNarrative', {component, rootId, title, newTitle: wanted, text: section.text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="removeNarrative">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('remove#HempNarrative', {component, rootId, title})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createObjective">
+        <actions><script><![CDATA[
+            if (!String(text || '').trim()) ec.message.addError('Write the objective')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempObjective', {component, rootId, parentId: parentId || '', text, priority: priority || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/BusinessCase#ejf91 -->
+    <transition name="updateObjective">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempObjective', {component, rootId, itemId, text: text || '', priority: priority || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            caseRead = lib.read('get#HempBusinessCase', {component: pick.component, rootId: pick.rootId, showRemoved: true})
+            hempHead = lib.head(pick, caseRead, 'business-case.xml', 'Business Case')
+            mayWrite = !caseRead.error && !caseRead.readOnly
+            readView = view == 'read'
+            narrativeRows = (caseRead.narratives || []).map((narrative, index) => Object.assign({}, narrative, {domId: 'n' + index}))
+            const objectives = caseRead.objectives || []
+            objectiveRows = objectives.filter(objective => !objective.removed).map(objective => Object.assign({}, objective, {
+                levelText: objective.depth ? ' '.repeat(objective.depth) + '↳ Detailed' : 'General',
+                linksText: lib.linksText(objective.links, 'objective') || 'none yet',
+                briefText: lib.brief(objective.text), domId: String(objective.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+            removedObjectives = objectives.filter(objective => objective.removed)
+            caseMarkdown = readView ? lib.businessCaseMarkdown(caseRead) : ''
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, view: view || ''}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs">
+            <container style="col">
+                <label text="${caseRead.title || 'Business Case'}" type="h5" style="q-my-none"/>
+                <label text="${hempHead.component}" style="text-caption m-muted"/>
+            </container>
+            <link url="." text="Read" link-type="anchor" icon="sym_o_article" condition="!readView"
+                    parameter-map="Object.assign({}, pageParams, {view: 'read'})"/>
+            <link url="." text="Edit" link-type="anchor" icon="sym_o_edit" condition="readView"
+                    parameter-map="Object.assign({}, pageParams, {view: ''})"/>
+            <container-dialog id="EditCaseDialog" button-text="Title and description" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <form-single name="EditCase" transition="updateCase">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="view" from="pageParams.view"><default-field><hidden/></default-field></field>
+                    <field name="caseTitle" from="caseRead.title"><default-field title="Title"><text-line size="50"/></default-field></field>
+                    <field name="caseDescription" from="caseRead.description"><default-field title="Description"><text-area rows="4" cols="60"/></default-field></field>
+                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" text="${caseRead.description}" style="m-muted" condition="caseRead.description &amp;&amp; !readView"/>
+
+        <section name="CaseRead" condition="readView"><widgets>
+            <markdown-view id="CaseText" text="${caseMarkdown}"/>
+        </widgets></section>
+
+        <section name="CaseEdit" condition="!readView"><widgets>
+            <label type="p" style="m-muted" condition="!caseRead.exists &amp;&amp; !hempHead.error" id="CaseEmpty"
+                    text="No Business Case yet: the organization's objectives, general ones with detailed ones under them, which the story's activities are reviewed against. Its first section or objective makes the file."/>
+
+            <!-- the narratives: sections of prose, an Origin Story, the Mission, the Vision -->
+            <container-box><box-header title="Narratives"/><box-toolbar>
+                <container-dialog id="AddNarrativeDialog" button-text="Add section" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="AddNarrative" transition="addNarrative" focus-field="title">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="Title" tooltip="Origin Story, Mission, Vision, or a title of your own"><text-line size="30"/></default-field></field>
+                        <field name="text"><default-field title="Text"><text-area rows="8" cols="70" editor-type="md"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add section"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </box-toolbar><box-body>
+                <label type="p" text="No sections yet: an Origin Story, the Mission and the Vision say why the organization does what its stories tell." style="m-muted"
+                        condition="!narrativeRows.length"/>
+                <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
+                <form-list name="NarrativeRows" list="narrativeRows" transition="setNarrative" paginate="false">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/></hidden-parameters>
+                    <field name="title"><default-field title="Section"><display style="text-weight-bold" also-hidden="true"/></default-field></field>
+                    <field name="text">
+                        <conditional-field condition="mayWrite" title="Text"><text-area rows="4" cols="70" editor-type="md"/></conditional-field>
+                        <default-field title="Text"><display/></default-field></field>
+                    <field name="submitButton">
+                        <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                        <default-field title=""><display text=""/></default-field></field>
+                    <field name="rowActions" align="right"><default-field title="">
+                        <button-menu text="" icon="more_horiz" condition="mayWrite">
+                            <container-dialog id="RenameNarrative_${domId}" button-text="Rename" type="default" title="Rename ${title}">
+                                <form-single name="RenameNarrative" transition="renameNarrative">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="title"><default-field><hidden/></default-field></field>
+                                    <field name="newTitle" from="title"><default-field title="Title"><text-line size="30"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Rename"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <link url="removeNarrative" text="Remove" btn-type="danger" link-type="hidden-form"
+                                    confirmation="Remove the section ${title} and its text?"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, title: title}"/>
+                        </button-menu>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="title"/><field-ref name="text"/></column>
+                        <column><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    </columns>
+                </form-list>
+            </box-body></container-box>
+
+            <!-- the objectives: general ones, the detailed under them, each with its priority and its activities -->
+            <container-box><box-header title="Objectives"/><box-toolbar>
+                <container-dialog id="AddObjectiveDialog" button-text="Add objective" type="primary"
+                        disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="AddObjective" transition="createObjective" focus-field="text">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="text"><default-field title="General objective"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="priority"><default-field title="Priority" tooltip="high, medium, low or a number: a value of its own, not the order"><text-line size="10"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add objective"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </box-toolbar><box-body>
+                <label type="p" text="No objectives yet." style="m-muted" condition="!objectiveRows.length"/>
+                <!-- hemp: dev-aide:outline/BusinessCase#ejf91 -->
+                <form-list name="ObjectiveRows" list="objectiveRows" transition="updateObjective" paginate="false">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/></hidden-parameters>
+                    <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                    <field name="levelText"><default-field title="Objective"><display/></default-field></field>
+                    <field name="text">
+                        <conditional-field condition="mayWrite" title="Text"><text-area rows="2" cols="50"/></conditional-field>
+                        <default-field title="Text"><display/></default-field></field>
+                    <field name="priority">
+                        <conditional-field condition="mayWrite" title="Priority"><text-line size="8"/></conditional-field>
+                        <default-field title="Priority"><display/></default-field></field>
+                    <field name="linksText"><default-field title="Served by"><display/></default-field></field>
+                    <field name="submitButton">
+                        <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                        <default-field title=""><display text=""/></default-field></field>
+                    <field name="rowActions" align="right"><default-field title="">
+                        <container style="row no-wrap justify-end items-center">
+                            <dynamic-dialog id="Links_${domId}" button-text="Activities" title="The activities that serve this objective" transition="Links"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, view: pageParams.view, reference: reference, linkType: 'objective'}"/>
+                            <button-menu text="" icon="more_horiz" condition="mayWrite">
+                                <container-dialog id="AddDetailed_${domId}" button-text="Add a detailed objective" type="default" title="A detailed objective under this one">
+                                    <form-single name="AddDetailed" transition="createObjective">
+                                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                        <field name="parentId" from="id"><default-field><hidden/></default-field></field>
+                                        <field name="text" from="''"><default-field title="Detailed objective"><text-area rows="3" cols="60"/></default-field></field>
+                                        <field name="priority" from="''"><default-field title="Priority" tooltip="high, medium, low or a number"><text-line size="10"/></default-field></field>
+                                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                                    </form-single>
+                                </container-dialog>
+                                <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form"
+                                        confirmation="Delete the objective “${briefText}”? It is kept, marked deleted, and can be restored; one with detailed objectives under it is refused."
+                                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/>
+                            </button-menu>
+                        </container>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="levelText"/><field-ref name="text"/></column>
+                        <column><field-ref name="priority"/><field-ref name="linksText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    </columns>
+                </form-list>
+            </box-body></container-box>
+            <section name="RemovedObjectives" condition="removedObjectives.length"><widgets>
+                <container-box><box-header title="Deleted objectives"/><box-body>
+                    <form-list name="RemovedObjectiveRows" list="removedObjectives" skip-form="true" paginate="false">
+                        <field name="text"><default-field title="Objective"><display/></default-field></field>
+                        <field name="restore" align="right"><default-field title="">
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="text"/></column>
+                            <column><field-ref name="restore"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -19,8 +19,10 @@ What is here:
   the story editor's operations, the activity clipboard, links, Rename and Move; plans/Dev-HEMP.md §5).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
-  ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements,
-  Existing System, User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
+  ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements
+  (Business Case, Process Story, Actor Definition, Requirement Statement, Experience Story: `screen/DevAide/Requirements/`
+  over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
+  `service/org/moqui/devaide/HempScreens.js`), Existing System, User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
   API, ECA Rule, Customization), Review and Boards, then Workspace, Repositories, Artifacts, Tasks and Settings, then
   Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
   Overview is the book's artifact diagram (`Overview.qvue`, with the list twin `OverviewList.xml`), counted by
@@ -45,7 +47,7 @@ What is here:
 See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regression suite:
 
 - `./moq test dev-aide`: the screens, the Workspace's terminal form on a scratch root, the docs, the terminal's guided
-  editors against a throw-away root, the HEMP operations on a throw-away root (`HempOps`), the three-way data load, a hosted root on a scratch repository, Replace, the
+  editors against a throw-away root, the HEMP operations on a throw-away root and one render of the story editor (`HempOps`), the three-way data load, a hosted root on a scratch repository, Replace, the
   editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links and the
   Book screen.
 - `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections, the edit buffers, the data load, the

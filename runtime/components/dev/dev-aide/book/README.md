@@ -33,6 +33,9 @@ to those screens and the reference the dev agent's skills will cite.
 - Chapter 1 says where Dev AIDE keeps the artifacts and the tools, and how the Overview takes the place of a diagram.
 - Chapter 2 says, after each high-level activity, which menu item of Dev AIDE it is and how its step is done there;
   its introduction describes the menu and the Overview.
+- Chapter 3 says, after each artifact's section, how it is done in Dev AIDE's Requirements screens: the screen, the file
+  under `hemp/`, the links to write, the checks a save runs and what the Overview counts; and, after "Writing and
+  reviewing: the how", the order of that work on the screens.
 
 ## Contents
 
@@ -65,11 +68,11 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | Artifact | In the book | Dev AIDE screen | |
 | --- | --- | --- | --- |
 | The process and its artifacts | [2. The Story of HEMP](The-Story-of-HEMP.md) | [Overview](/qapps/dev/Overview) | |
-| Business Case | [Business case](Gathering-Requirements.md#business-case) | [Requirements](/qapps/dev/Requirements) › Business Case | planned |
-| Requirement Statement, Idea to Incorporate | [Requirement statement and idea to incorporate](Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate) | [Requirements](/qapps/dev/Requirements) › Requirement Statement | planned |
-| Process Story | [Business process story](Gathering-Requirements.md#business-process-story), [Writing and reviewing: the how](Gathering-Requirements.md#writing-and-reviewing-the-how) | [Requirements](/qapps/dev/Requirements) › Process Story | planned |
-| Actor Definition | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › Actor Definition | planned |
-| Experience Story | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › Experience Story | planned |
+| Business Case | [Business case](Gathering-Requirements.md#business-case) | [Requirements](/qapps/dev/Requirements) › [Business Case](/qapps/dev/Requirements/BusinessCase) | |
+| Requirement Statement, Idea to Incorporate | [Requirement statement and idea to incorporate](Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate) | [Requirements](/qapps/dev/Requirements) › [Requirement Statement](/qapps/dev/Requirements/Statements) | |
+| Process Story | [Business process story](Gathering-Requirements.md#business-process-story), [Writing and reviewing: the how](Gathering-Requirements.md#writing-and-reviewing-the-how) | [Requirements](/qapps/dev/Requirements) › [Process Story](/qapps/dev/Requirements/Stories) | |
+| Actor Definition | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › [Actor Definition](/qapps/dev/Requirements/Actors) | |
+| Experience Story | [Actor definition and experience story](Gathering-Requirements.md#actor-definition-and-experience-story) | [Requirements](/qapps/dev/Requirements) › [Experience Story](/qapps/dev/Requirements/Experience) | |
 | Overlap Description | [Overlap description](Building-on-Existing-Systems.md#overlap-description) | [Existing System](/qapps/dev/ExistingSystem) | planned |
 | Gap Description | [Gap description](Building-on-Existing-Systems.md#gap-description) | [Existing System](/qapps/dev/ExistingSystem) | planned |
 | Screen Outline | [Screen outline](User-Interface-Design.md#screen-outline) | [User Interface Design](/qapps/dev/UiDesign) › Screen Outline | planned |

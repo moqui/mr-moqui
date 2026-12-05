@@ -12,16 +12,20 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Requirements (plans/Dev-HEMP.md 4), the first phase of HEMP: its page (template/HempParts.xml), the high-level
-    activity, who does it, its artifacts and its chapter. The artifacts' own screens (Business Case, Stories, Actors,
-    Statements, Experience) are P2's. -->
-<!-- hemp: dev-aide:outline/PhasePage -->
+<!-- Requirements (plans/Dev-HEMP.md 4, 5), the first phase of HEMP: its page (Summary, template/HempParts.xml) and the
+    screens of its artifacts over a component's hemp/ set, each an XML screen over HempServices (src/hemp/), in the
+    order of the menu of plans/Dev-HEMP.md 4. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Requirements" default-menu-index="2" menu-image="sym_o_assignment" menu-image-type="icon">
-    <actions>
-        <set field="phaseKey" value="Requirements"/>
-    </actions>
+    <subscreens default-item="Summary">
+        <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/Requirements/Summary.xml"/>
+        <subscreens-item name="BusinessCase" menu-title="Business Case" menu-index="2" location="component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml"/>
+        <subscreens-item name="Stories" menu-title="Process Story" menu-index="3" location="component://dev-aide/screen/DevAide/Requirements/Stories.xml"/>
+        <subscreens-item name="Actors" menu-title="Actor Definition" menu-index="4" location="component://dev-aide/screen/DevAide/Requirements/Actors.xml"/>
+        <subscreens-item name="Statements" menu-title="Requirement Statement" menu-index="5" location="component://dev-aide/screen/DevAide/Requirements/Statements.xml"/>
+        <subscreens-item name="Experience" menu-title="Experience Story" menu-index="6" location="component://dev-aide/screen/DevAide/Requirements/Experience.xml"/>
+    </subscreens>
     <widgets>
-        <section-include name="HempPhase" location="component://dev-aide/template/HempParts.xml"/>
+        <subscreens-panel id="dev-aide-requirements" type="popup"/>
     </widgets>
 </screen>

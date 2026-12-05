@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The story editor's Objectives of an activity dialog (plans/Dev-HEMP.md 5; Coarchy's ManageValues): every objective
+    of the component's business case, general ones with the detailed under them, those that link to the activity
+    checked (get#HempActivityObjectives); Save makes the business case link exactly the objectives checked
+    (set#HempActivityObjectives), in business-case.xml. -->
+<!-- hemp: dev-aide:outline/StoryEditor -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="story"/>
+    <parameter name="findActor"/>
+    <parameter name="findText"/>
+    <parameter name="findState"/>
+    <parameter name="activity" required="true"/>
+
+    <transition name="setObjectives">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            lib.write('set#HempActivityObjectives', {component, rootId, activity, objectiveIds: lib.ids(objectiveIds)})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const found = lib.read('get#HempActivityObjectives', {component, rootId, activity})
+            readError = found.error
+            activityText = found.activityText || activity
+            objectiveIds = (found.linkedIds || []).join(',')
+            objectiveChoices = (found.objectives || []).map(objective => ({value: objective.id,
+                label: (objective.depth ? ' '.repeat(objective.depth) + '↳ ' : '') + objective.text + (objective.priority ? ' (' + objective.priority + ')' : '')}))
+            mayWrite = !found.error && !found.readOnly
+            businessCaseUrl = '/qapps/dev/Requirements/BusinessCase?component=' + encodeURIComponent(found.component || component || '') +
+                (found.rootId || rootId ? '&rootId=' + encodeURIComponent(found.rootId || rootId) : '')
+            ]]></script>
+    </actions>
+    <widgets>
+        <label type="p" text="${activityText}" style="text-subtitle1"/>
+        <label type="p" text="${readError}" style="text-negative" condition="readError"/>
+        <section name="NoObjectives" condition="!readError &amp;&amp; !objectiveChoices.length"><widgets>
+            <label type="p" text="The business case has no objectives yet."/>
+            <link url="${businessCaseUrl}" url-type="plain" text="Open the Business Case" link-type="anchor"/>
+        </widgets></section>
+        <form-single name="ActivityObjectives" transition="setObjectives">
+            <field name="component"><default-field><hidden/></default-field></field>
+            <field name="rootId"><default-field><hidden/></default-field></field>
+            <field name="story"><default-field><hidden/></default-field></field>
+            <field name="findActor"><default-field><hidden/></default-field></field>
+            <field name="findText"><default-field><hidden/></default-field></field>
+            <field name="findState"><default-field><hidden/></default-field></field>
+            <field name="activity"><default-field><hidden/></default-field></field>
+            <field name="objectiveIds"><default-field title="Objectives it serves"><check>
+                <list-options list="objectiveChoices" key="${value}" text="${label}"/></check></default-field></field>
+            <field name="submitButton"><conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                <default-field title=""><display text=""/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

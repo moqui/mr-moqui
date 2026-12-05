@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Requirement Statements and Ideas to Incorporate (plans/Dev-HEMP.md 3, 4, 8): a component's requirements.xml
+    (get#HempRequirements), each statement's or idea's text, and an idea's status (open, incorporated), edited in its row;
+    New, Delete (left as its tombstone) and Restore; and the activities each links to, a statement to those that meet it
+    (requires) and an idea to those that incorporate it (incorporates), in the Activities dialog (Statements/Links.xml).
+    An idea marked incorporated that names no activity is a warning of the save. -->
+<!-- hemp: dev-aide:outline/Statements -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Requirement Statement" default-menu-index="5">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+
+    <transition name="createRequirement">
+        <actions><script><![CDATA[
+            if (!String(text || '').trim()) ec.message.addError('Write the statement or idea')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempRequirement', {component, rootId, kind: kind || 'requirement', text, status: kind == 'idea' ? (status || 'open') : ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/Statements#egtuk -->
+    <transition name="updateRequirement">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempRequirement', Object.assign({component, rootId, itemId, text: text || ''}, kind == 'idea' ? {status: status || 'open'} : {}))
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            const found = lib.read('get#HempRequirements', {component: pick.component, rootId: pick.rootId, showRemoved: true})
+            hempHead = lib.head(pick, found, 'requirements.xml', 'Requirement Statement')
+            mayWrite = !found.error && !found.readOnly
+            const all = found.requirements || []
+            statementRows = all.filter(item => !item.removed).map(item => Object.assign({}, item, {
+                kindText: item.kind == 'idea' ? 'Idea to Incorporate' : 'Requirement Statement',
+                linkType: item.kind == 'idea' ? 'incorporates' : 'requires',
+                briefText: lib.brief(item.text),
+                linksText: lib.linksText(item.links, item.kind == 'idea' ? 'incorporates' : 'requires') || 'none yet',
+                domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+            removedStatements = all.filter(item => item.removed)
+            const open = statementRows.filter(item => item.kind == 'idea' && item.status != 'incorporated').length
+            openText = open ? (open == 1 ? '1 idea is' : open + ' ideas are') + ' not incorporated yet.' : ''
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs">
+            <label text="Requirement Statements and Ideas to Incorporate of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <container-dialog id="NewStatementDialog" button-text="New statement or idea" type="primary"
+                    disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <form-single name="NewStatement" transition="createRequirement" focus-field="text">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="kind"><default-field title="Kind"><radio no-current-selected-key="requirement">
+                        <option key="requirement" text="Requirement Statement: a rule or objective no activity carries"/>
+                        <option key="idea" text="Idea to Incorporate: held until the activities it concerns carry it"/></radio></default-field></field>
+                    <field name="text"><default-field title="Text"><text-area rows="4" cols="60"/></default-field></field>
+                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" text="${openText}" style="m-muted" condition="openText" id="StatementsOpen"/>
+        <label type="p" style="m-muted" condition="!statementRows.length &amp;&amp; !hempHead.error" id="StatementsEmpty"
+                text="No statements or ideas yet. A requirement that is not an activity and cannot be carried by the story's activities is a Requirement Statement; a high-level idea is held as an Idea to Incorporate until the story carries it."/>
+        <!-- hemp: dev-aide:outline/Statements#egtuk -->
+        <form-list name="StatementRows" list="statementRows" transition="updateRequirement" paginate="false">
+            <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/></hidden-parameters>
+            <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+            <field name="kind"><default-field><hidden/></default-field></field>
+            <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+            <field name="text">
+                <conditional-field condition="mayWrite" title="Text"><text-area rows="2" cols="60"/></conditional-field>
+                <default-field title="Text"><display/></default-field></field>
+            <field name="status">
+                <conditional-field condition="kind == 'idea' &amp;&amp; mayWrite" title="Status"><drop-down>
+                    <option key="open" text="Open"/><option key="incorporated" text="Incorporated"/></drop-down></conditional-field>
+                <default-field title="Status"><display/></default-field></field>
+            <field name="linksText"><default-field title="Activities"><display/></default-field></field>
+            <field name="submitButton">
+                <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                <default-field title=""><display text=""/></default-field></field>
+            <field name="rowActions" align="right"><default-field title="">
+                <container style="row no-wrap justify-end items-center">
+                    <dynamic-dialog id="Links_${domId}" button-text="Activities" title="The activities of this ${kindText}" transition="Links"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference, linkType: linkType}"/>
+                    <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                            confirmation="Delete the ${kindText} “${briefText}”? It is kept, marked deleted, and can be restored."
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/>
+                </container>
+            </default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="kindText"/><field-ref name="text"/></column>
+                <column><field-ref name="status"/><field-ref name="linksText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+            </columns>
+        </form-list>
+        <section name="RemovedStatements" condition="removedStatements.length"><widgets>
+            <container-box><box-header title="Deleted statements and ideas"/><box-body>
+                <form-list name="RemovedStatementRows" list="removedStatements" skip-form="true" paginate="false">
+                    <field name="text"><default-field title="Text"><display/></default-field></field>
+                    <field name="restore" align="right"><default-field title="">
+                        <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="text"/></column>
+                        <column><field-ref name="restore"/></column>
+                    </columns>
+                </form-list>
+            </box-body></container-box>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Experience Stories" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Experience Story (plans/Dev-HEMP.md §3, §4): a component's experience stories, one per
+        actor, and an actor's story in paragraphs, each linking the activities it tells of.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Experience.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Experience/Links.xml"/>
+    <section id="sa3vd" title="Stories">
+        <element id="en7wf" kind="table" label="Experience stories">
+            <shows>each story's actor, title and number of paragraphs</shows>
+            <interaction>an actor clicked; New experience story for an actor that has none</interaction>
+            <response>the actor's story</response>
+            <link type="designs" ref="story/GatherRequirements#a6was"/>
+        </element>
+    </section>
+    <section id="sl1ue" title="Story">
+        <element id="euves" kind="table" label="Paragraphs">
+            <shows>each paragraph and the activities it tells of; a last, empty row</shows>
+            <interaction>a paragraph changed and Save clicked, or the last row written and Add clicked; Add below or Delete
+                in More; Activities</interaction>
+            <response>the story saved, or the Activities dialog</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Experience.xml#ParagraphRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Experience.xml#saveParagraph:any"/>
+            <link type="designs" ref="story/GatherRequirements#a6was"/>
+        </element>
+        <element id="effa2" kind="form" label="Activities of a paragraph">
+            <shows>the activities the paragraph tells of</shows>
+            <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
+            <response>the link written in the story, or taken out</response>
+            <link type="designs" ref="story/GatherRequirements#a2dax"/>
+        </element>
+        <element id="e0qkc" kind="link" label="Read">
+            <interaction>clicked</interaction>
+            <response>the story as prose, each paragraph with its activities</response>
+            <link type="designs" ref="story/GatherRequirements#a2dax"/>
+        </element>
+    </section>
+</screen-outline>

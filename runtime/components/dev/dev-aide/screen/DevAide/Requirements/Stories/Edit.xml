@@ -1,0 +1,528 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Stories › Edit, the story editor (plans/Dev-HEMP.md 5, H34, H17; Coarchy's EditProcessStoryV3 and Full Edit): a
+    story's rows (get#HempStory) in a form-list, each activity edited in its row (actors, condition, action, phase) and
+    saved with no dialog, a new activity added in the last row; on each row Move up and down and, in More, Add below,
+    Paragraph below, Paste below, an alternate flow, the detailed story (Edit/Detail.xml), the activity's objectives
+    (Edit/Objectives.xml) and Delete; rows selected to Cut, Copy, Copy to, Move to, make a detailed story of, or Delete; the
+    clipboard's contents; the deleted activities with Restore; filters on actor, text and the derived state where the
+    answer has one; a time flow's period column and its periods. Every write is one HempServices operation given the
+    story's hash as read, so a story changed since is refused ("changed since it was read; reload") and nothing is written;
+    a save's problems show as a warning. A story this user may not write (upstream) shows read only, and why. -->
+<!-- hemp: dev-aide:outline/StoryEditor -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Edit" default-menu-index="2">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="story"/>
+    <parameter name="findActor"/>
+    <parameter name="findText"/>
+    <parameter name="findState"/>
+
+    <transition-include name="storyNameChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+    <transition-include name="rowChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+
+    <!-- the row's own edit, or the new row's activity added at the end (of its period) -->
+    <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
+    <transition name="saveActivity">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: conditionText || '', action: actionText || '', phase: phase || ''}
+            if (key) lib.write('update#HempActivity', Object.assign({activityId: key}, values))
+            else if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
+            else lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveRow">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('move#HempRow', {component, rootId, story, hash, key, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="addBreak">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('add#HempBreak', {component, rootId, story, hash, after: after || '', period: period || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/StoryEditor#evjgx -->
+    <transition name="deleteRows">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const selected = lib.ids(keys)
+            if (!selected.length) ec.message.addError('Select the rows to delete')
+            else lib.write('delete#HempRows', {component, rootId, story, hash, keys: selected.join(',')})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreActivity">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('restore#HempActivity', {component, rootId, story, hash, activityId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- the clipboard (per user, in memory): Cut and Copy put the selected activities on it, Paste puts it below a row -->
+    <transition name="cutRows">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const selected = lib.activityIds(keys)
+            if (!selected.length) ec.message.addError('Select the activities to cut')
+            else {
+                const cut = lib.write('cut#HempActivities', {component, rootId, story, activityIds: selected})
+                if (!ec.message.hasError()) ec.message.addMessage(cut.count + ' cut: Paste below a row of this or another story moves them there', 'info')
+            }
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="copyRows">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const selected = lib.activityIds(keys)
+            if (!selected.length) ec.message.addError('Select the activities to copy')
+            else {
+                const copied = lib.write('copy#HempActivities', {component, rootId, story, activityIds: selected})
+                if (!ec.message.hasError()) ec.message.addMessage(copied.count + ' copied: Paste below a row of this or another story adds copies there', 'info')
+            }
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="paste">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('paste#HempActivities', {component, rootId, story, hash, after: after || '', period: period || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="clearClipboard">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('clear#HempClipboard', {})
+            ]]></script></actions>
+        <default-response url="."/>
+    </transition>
+    <transition name="copyTo">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const selected = lib.activityIds(keys)
+            if (!selected.length || !toStory) ec.message.addError('Select the activities and the story to copy them to')
+            else lib.write('copyTo#HempActivities', Object.assign({component, rootId, story, hash, activityIds: selected, toStory},
+                lib.target(component, rootId, toComponent, after)))
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveTo">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const selected = lib.activityIds(keys)
+            if (!selected.length || !toStory) ec.message.addError('Select the activities and the story to move them to')
+            else lib.write('moveTo#HempActivities', Object.assign({component, rootId, story, hash, activityIds: selected, toStory},
+                lib.target(component, rootId, toComponent, after)))
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="splitRows">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const selected = lib.activityIds(keys)
+            if (!selected.length) ec.message.addError('Select the activities of the detailed story')
+            else {
+                const made = lib.write('split#HempActivities', {component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''})
+                if (!ec.message.hasError()) ec.message.addMessage('The activities are now the detailed story ' + made.reference, 'success')
+            }
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- the story's own: its title and description, its name (Rename rewrites every link and tag to it), a time flow's
+        periods, and a new actor for its rows -->
+    <transition name="updateStory">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempStory', {component, rootId, story, hash, title: storyTitle || '', description: storyDescription || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="renameStory">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const moved = lib.write('move#HempFile', {component, rootId, hash, path: 'story/' + story, name: newName || ''})
+            renamed = ec.message.hasError() ? story : lib.storyOf(moved.reference, component).story
+            ]]></script></actions>
+        <default-response url="."><parameter name="story" from="renamed"/></default-response>
+        <error-response url="."/>
+    </transition>
+    <transition name="addPeriod">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('add#HempPeriod', {component, rootId, story, hash, name: periodName || '', after: afterPeriod || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="removePeriod">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('remove#HempPeriod', {component, rootId, story, hash, name: periodName || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createActor">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempActor', {component, rootId, name: actorName || '', nature: nature || '', description: actorDescription || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            storyName = String(story || '')
+            storyRead = storyName ? lib.read('get#HempStory', {component: pick.component, rootId: pick.rootId, story: storyName,
+                actor: findActor || '', text: findText || '', state: findState || ''}) : {}
+            hempHead = lib.head(pick, storyRead, '', 'Process Story')
+            hasStory = !!storyName && !storyRead.error
+            mayWrite = hasStory && !storyRead.readOnly
+            timeFlow = storyRead.kind === 'time-flow'
+            filtered = !!(findActor || findText || findState)
+            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered) : []
+            storyHash = storyRead.hash || ''
+            showState = editRows.some(row => row.state)
+            stateChoices = lib.stateOptions(editRows, findState)
+            actorChoices = (storyRead.actors || []).map(actor => ({value: actor.id, label: actor.name}))
+            periodChoices = (storyRead.periods || []).map(period => ({value: period, label: period}))
+            removedRows = storyRead.removedRows || []
+            const clipboard = lib.read('get#HempClipboard', {})
+            clipboardItems = clipboard.items || []
+            clipboardText = clipboard.mode ? clipboardItems.length + (clipboard.mode === 'cut' ? ' cut from ' : ' copied from ') +
+                clipboard.component + ':story/' + clipboard.story + (clipboard.mode === 'cut' ? ': Paste moves them' : ': Paste adds copies') : ''
+            hasClipboard = !!clipboard.mode && clipboardItems.length > 0
+            editParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, hash: storyHash,
+                findActor: findActor || '', findText: findText || '', findState: findState || ''}
+            componentOptions = pick.options
+            viewUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'View') : ''
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+
+        <section name="StoryPick" condition="!storyName"><widgets>
+            <label type="p" text="Pick the story to edit, or find it in the tree of stories (Find)."/>
+            <form-single name="PickStory" transition=".">
+                <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
+                <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
+                <field name="story"><default-field title="Story" tooltip="Search the stories by title or name"><drop-down>
+                    <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
+                            parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/></drop-down></default-field></field>
+                <field name="submitButton"><default-field title="Edit"><submit/></default-field></field>
+                <field-layout><field-row-big><field-ref name="story"/><field-ref name="submitButton"/></field-row-big></field-layout>
+            </form-single>
+            <link url="../Find" text="Find a story" link-type="anchor" parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/>
+        </widgets></section>
+        <section name="StoryMissing" condition="storyName &amp;&amp; !hasStory"><widgets>
+            <label type="p" text="The story ${storyName} is not available in ${hempHead.component}."/>
+            <link url="../Find" text="Back to the stories" link-type="anchor" parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/>
+        </widgets></section>
+
+        <section name="StoryEdit" condition="hasStory"><widgets>
+            <!-- the story's header: its title and kind, View, and its own actions in More -->
+            <container style="row items-center q-mx-sm q-mb-xs" id="StoryHeader">
+                <container style="col">
+                    <label text="${storyRead.title || storyName}" type="h5" style="q-my-none"/>
+                    <label text="${timeFlow ? 'Time flow: activities by period' : 'Process Story'} · ${storyRead.reference}" style="text-caption m-muted"/>
+                </container>
+                <link url="${viewUrl}" url-type="plain" text="View" icon="sym_o_article" link-type="anchor"/>
+                <button-menu text="More" icon="more_horiz">
+                    <container-dialog id="EditStoryDialog" button-text="Title and description" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                        <form-single name="EditStory" transition="updateStory">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                            <field name="storyTitle" from="storyRead.title"><default-field title="Title"><text-line size="50"/></default-field></field>
+                            <field name="storyDescription" from="storyRead.description"><default-field title="Description"><text-area rows="4" cols="60"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <container-dialog id="RenameStoryDialog" button-text="Rename" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                        <form-single name="RenameStory" transition="renameStory">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                            <field name="newName" from="storyName"><default-field title="File name"
+                                    tooltip="story/(name).xml: every link and tag to the story is rewritten, and its old name kept as an alias"><text-line size="40"/></default-field></field>
+                            <field name="submitButton"><default-field title="Rename"><submit confirmation="Rename the story's file and rewrite every link and tag to it?"/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <container-dialog id="NewActorDialog" button-text="New actor" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                        <form-single name="NewActor" transition="createActor" focus-field="actorName">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="actorName"><default-field title="Name"><text-line size="30"/></default-field></field>
+                            <field name="nature"><default-field title="Nature"><drop-down no-current-selected-key="person">
+                                <option key="person" text="Person"/><option key="organization" text="Organization"/><option key="system" text="Another system"/></drop-down></default-field></field>
+                            <field name="actorDescription"><default-field title="Description"><text-area rows="3" cols="50"/></default-field></field>
+                            <field name="submitButton"><default-field title="Add actor"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <container-dialog id="AddPeriodDialog" button-text="Add period" type="default" condition="timeFlow" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                        <form-single name="AddPeriod" transition="addPeriod">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                            <field name="periodName"><default-field title="Period"
+                                    tooltip="daily, weekly, monthly, quarterly or yearly sort in that order; a name of your own (Fiscal period close) goes after the period you pick"><text-line size="30"/></default-field></field>
+                            <field name="afterPeriod"><default-field title="After"><drop-down allow-empty="true">
+                                <list-options list="periodChoices" key="${value}" text="${label}"/></drop-down></default-field></field>
+                            <field name="submitButton"><default-field title="Add period"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <link url="paste" text="Paste at the end" link-type="hidden-form" condition="hasClipboard" parameter-map="editParams" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}"/>
+                </button-menu>
+            </container>
+            <label type="p" text="${storyRead.description}" style="m-muted" condition="storyRead.description"/>
+
+            <!-- the filters: an actor, a text in the sentence, and the derived state where the rows have one -->
+            <!-- hemp: dev-aide:outline/StoryEditor#eir2g -->
+            <form-single name="StoryFilter" transition=".">
+                <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                <field name="findActor"><default-field title="Actor"><drop-down allow-empty="true">
+                    <list-options list="actorChoices" key="${value}" text="${label}"/></drop-down></default-field></field>
+                <field name="findText"><default-field title="Text"><text-line size="25"/></default-field></field>
+                <field name="findState"><conditional-field condition="showState || findState" title="State"><drop-down allow-empty="true">
+                    <list-options list="stateChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
+                    <default-field><hidden/></default-field></field>
+                <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
+                <field-layout><field-row-big><field-ref name="findActor"/><field-ref name="findText"/><field-ref name="findState"/><field-ref name="submitButton"/></field-row-big></field-layout>
+            </form-single>
+            <section name="Filtered" condition="filtered"><widgets>
+                <container style="row items-center q-gutter-sm">
+                    <label text="Only the activities that pass the filters: rows are added and pasted with no filter." style="m-muted"/>
+                    <link url="." text="Show every row" link-type="anchor" parameter-map="{component: editParams.component, rootId: editParams.rootId, story: storyName, findActor: '', findText: '', findState: ''}"/>
+                </container>
+            </widgets></section>
+
+            <!-- the clipboard's contents -->
+            <section name="Clipboard" condition="hasClipboard"><widgets>
+                <container-box><box-header title="Clipboard: ${clipboardText}"/><box-toolbar>
+                    <link url="paste" text="Paste at the end" link-type="hidden-form" parameter-map="editParams" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}"/>
+                    <link url="clearClipboard" text="Clear" link-type="hidden-form" parameter-map="editParams"/>
+                </box-toolbar><box-body>
+                    <!-- hemp: dev-aide:outline/StoryEditor#e4hsg -->
+                    <form-list name="ClipboardItems" list="clipboardItems" skip-form="true" paginate="false">
+                        <field name="sentence"><default-field title="Activity"><display/></default-field></field>
+                        <field name="reference"><default-field title="Reference"><display/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="sentence"/></column>
+                            <column><field-ref name="reference"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+
+            <label type="p" text="No activities yet: write the first in the last row (an actor, and what the actor does)." style="m-muted"
+                    condition="!(storyRead.rows || []).length" id="StoryEmpty"/>
+            <!-- the rows: an activity edited in its row and saved with Save, the last row adds one -->
+            <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
+            <form-list name="StoryRows" list="editRows" transition="saveActivity" paginate="false">
+                <hidden-parameters parameter-map="editParams"/>
+                <row-selection id-field="key" parameter="keys" list-mode="true" condition="mayWrite">
+                    <action><form-single name="CutRows" transition="cutRows">
+                        <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Cut"><submit/></default-field></field>
+                    </form-single></action>
+                    <action><form-single name="CopyRows" transition="copyRows">
+                        <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Copy"><submit/></default-field></field>
+                    </form-single></action>
+                    <action>
+                        <dialog button-text="Copy to" button-type="default" title="Copy the selected activities to a story"/>
+                        <form-single name="CopyRowsTo" transition="copyTo">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                            <field name="toComponent" from="hempHead.value"><default-field title="Component"><drop-down>
+                                <list-options list="componentOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+                            <field name="toStory"><default-field title="Story"><drop-down allow-empty="true">
+                                <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/></dynamic-options>
+                            </drop-down></default-field></field>
+                            <field name="after"><default-field title="Below the row" tooltip="At the end when empty"><drop-down allow-empty="true">
+                                <dynamic-options transition="rowChoices" min-length="0"
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
+                            </drop-down></default-field></field>
+                            <field name="submitButton"><default-field title="Copy"><submit/></default-field></field>
+                        </form-single>
+                    </action>
+                    <action>
+                        <dialog button-text="Move to" button-type="default" title="Move the selected activities to a story"/>
+                        <form-single name="MoveRowsTo" transition="moveTo">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                            <field name="toComponent" from="hempHead.value"><default-field title="Component"><drop-down>
+                                <list-options list="componentOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+                            <field name="toStory"><default-field title="Story"><drop-down allow-empty="true">
+                                <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/></dynamic-options>
+                            </drop-down></default-field></field>
+                            <field name="after"><default-field title="Below the row" tooltip="At the end when empty"><drop-down allow-empty="true">
+                                <dynamic-options transition="rowChoices" min-length="0"
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
+                            </drop-down></default-field></field>
+                            <field name="submitButton"><default-field title="Move"><submit
+                                    confirmation="Move the selected activities? They keep their ids, and every link and tag to them is rewritten."/></default-field></field>
+                        </form-single>
+                    </action>
+                    <action>
+                        <dialog button-text="Make a detailed story" button-type="default" title="Make the selected activities a detailed story"/>
+                        <form-single name="SplitRows" transition="splitRows">
+                            <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                            <field name="detailTitle"><default-field title="Title"
+                                    tooltip="The detailed story's title, which is also the high-level activity that takes the activities' place"><text-line size="50"/></default-field></field>
+                            <field name="detailName"><default-field title="File name" tooltip="Made from the title when empty"><text-line size="30"/></default-field></field>
+                            <field name="submitButton"><default-field title="Make detailed story"><submit/></default-field></field>
+                        </form-single>
+                    </action>
+                    <action><form-single name="DeleteRows" transition="deleteRows">
+                        <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="editParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Delete"><submit type="danger"
+                                confirmation="Delete the selected rows? A deleted activity is kept, marked deleted, and can be restored."/></default-field></field>
+                    </form-single></action>
+                </row-selection>
+
+                <field name="key"><default-field><hidden/></default-field></field>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="period" hide="!timeFlow">
+                    <conditional-field condition="rowKind == 'new'" title="Period"><drop-down allow-empty="true">
+                        <list-options list="periodChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
+                    <conditional-field condition="rowKind == 'period'" title="Period"><display style="text-weight-bold"/></conditional-field>
+                    <default-field title="Period"><display/></default-field></field>
+                <field name="actorIds">
+                    <conditional-field condition="editable" title="Actors"><drop-down allow-multiple="true" allow-empty="true">
+                        <list-options list="actorChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
+                    <default-field title="Actors"><display text="${actorNames || ''}"/></default-field></field>
+                <field name="conditionText" from="condition">
+                    <conditional-field condition="editable" title="Condition"><text-line size="25"/></conditional-field>
+                    <default-field title="Condition"><display/></default-field></field>
+                <field name="actionText" from="action">
+                    <conditional-field condition="editable" title="Action"><text-line size="45"/></conditional-field>
+                    <conditional-field condition="rowKind == 'break'" title="Action"><display text="(paragraph break)" style="m-muted"/></conditional-field>
+                    <conditional-field condition="rowKind == 'period'" title="Action"><display text="Period: ${period}" style="text-weight-bold"/></conditional-field>
+                    <conditional-field condition="rowKind == 'supporting'" title="Action"><display text="Supporting document: ${text}"/></conditional-field>
+                    <default-field title="Action"><display/></default-field></field>
+                <field name="phase">
+                    <conditional-field condition="editable" title="Phase"><text-line size="8"/></conditional-field>
+                    <default-field title="Phase"><display/></default-field></field>
+                <field name="stateLabel" hide="!showState"><default-field title="State"><display/></default-field></field>
+                <field name="detailText">
+                    <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
+                    <default-field title="Detailed story"><display text=""/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
+                    <conditional-field condition="editable" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <container style="row no-wrap justify-end items-center">
+                        <link url="moveRow" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" style="bg-transparent"
+                                condition="mayWrite &amp;&amp; rowKind != 'new'" parameter-map="Object.assign({key: key, direction: 'up'}, editParams)"/>
+                        <link url="moveRow" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" style="bg-transparent"
+                                condition="mayWrite &amp;&amp; rowKind != 'new'" parameter-map="Object.assign({key: key, direction: 'down'}, editParams)"/>
+                        <link url="addBreak" text="Paragraph" tooltip="A paragraph break at the end" link-type="hidden-form"
+                                condition="rowKind == 'new'" parameter-map="Object.assign({period: period}, editParams)"/>
+                        <link url="paste" text="Paste" tooltip="The clipboard at the end" link-type="hidden-form"
+                                condition="rowKind == 'new' &amp;&amp; hasClipboard" parameter-map="Object.assign({period: period}, editParams)"/>
+                        <button-menu text="" icon="more_horiz" condition="mayWrite &amp;&amp; rowKind != 'new'">
+                            <dynamic-dialog id="AddBelow_${domKey}" button-text="Add below" title="Add an activity below" transition="AddActivity"
+                                    parameter-map="Object.assign({after: key}, editParams)" condition="rowKind != 'period'"/>
+                            <link url="addBreak" text="Paragraph below" link-type="hidden-form" condition="rowKind != 'period'"
+                                    parameter-map="Object.assign({after: key}, editParams)"/>
+                            <link url="paste" text="Paste below" link-type="hidden-form" condition="hasClipboard &amp;&amp; rowKind != 'period'"
+                                    parameter-map="Object.assign({after: key}, editParams)"/>
+                            <dynamic-dialog id="Alternate_${domKey}" button-text="Alternate flow" title="Add an activity to the alternate flow after this one"
+                                    transition="AddActivity" condition="primary" parameter-map="Object.assign({after: key, alternate: 'Y'}, editParams)"/>
+                            <dynamic-dialog id="Detail_${domKey}" button-text="Detailed story" title="The detailed story of this activity" transition="Detail"
+                                    condition="rowKind == 'activity' &amp;&amp; !removed" parameter-map="Object.assign({activityId: key, detail: detailReference}, editParams)"/>
+                            <dynamic-dialog id="Objectives_${domKey}" button-text="Objectives" title="The objectives this activity serves" transition="Objectives"
+                                    condition="rowKind == 'activity' &amp;&amp; !removed" parameter-map="Object.assign({activity: activityReference}, editParams)"/>
+                            <link url="removePeriod" text="Remove period" link-type="hidden-form" condition="rowKind == 'period'"
+                                    confirmation="Remove the period ${period}? Only a period without activities can be removed."
+                                    parameter-map="Object.assign({periodName: period}, editParams)"/>
+                            <link url="deleteRows" text="Delete" btn-type="danger" link-type="hidden-form" condition="rowKind != 'period'"
+                                    confirmation="${rowKind == 'activity' ? 'Delete the activity \u201c' + briefText + '\u201d? It is kept, marked deleted, and can be restored.' : (rowKind == 'break' ? 'Delete the paragraph break?' : 'Delete the row?')}"
+                                    parameter-map="Object.assign({keys: key}, editParams)"/>
+                        </button-menu>
+                    </container>
+                </default-field></field>
+
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="actorIds"/><field-ref name="actionText"/></column>
+                    <column><field-ref name="conditionText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+
+            <!-- the deleted activities, each kept with its content (H28), and Restore -->
+            <section name="RemovedRows" condition="removedRows.length"><widgets>
+                <container-box><box-header title="Deleted activities"/><box-body>
+                    <!-- hemp: dev-aide:outline/StoryEditor#e63rh -->
+                    <form-list name="RemovedActivities" list="removedRows" skip-form="true" paginate="false">
+                        <field name="text"><default-field title="Activity"><display/></default-field></field>
+                        <field name="restore" align="right"><default-field title="">
+                            <link url="restoreActivity" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                    parameter-map="Object.assign({activityId: id}, editParams)"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="text"/></column>
+                            <column><field-ref name="restore"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>
