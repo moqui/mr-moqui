@@ -132,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const service = guided.serviceContext(artifact)
-            if (!service.secas) ec.message.addError(ec.l10n.localize('Create a site component on Home first: a SECA rule goes in its secas file'))
+            if (!service.secas) ec.message.addError(ec.l10n.localize('Create a site component in Repositories first: a SECA rule goes in its secas file'))
             else guided.apply(service.target, service.secas, service.ops.service.addRule((service.secasFile || {}).outline,
                 service.ops.service.secaXml(service.serviceName, when || 'post-service', condition, callService)))
         ]]></script></actions>
@@ -554,7 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                     </form-single>
                 </container-dialog>
-                <label text="Create a site component on Home to add SECA rules." type="p" style="m-muted" condition="!secasPath"/>
+                <label text="Create a site component in Repositories to add SECA rules." type="p" style="m-muted" condition="!secasPath"/>
                 <form-list name="SecaRules" list="secaRows" skip-form="true" paginate="false">
                     <field name="when"><default-field title="When"><display/></default-field></field>
                     <field name="priority"><default-field title="Priority"><display/></default-field></field>

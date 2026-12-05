@@ -376,7 +376,7 @@ fn list_services(
             let mut out = shown(&context, row);
             out["secaCount"] = json!(secas.get(&row.name).copied().unwrap_or(0));
             out["calls"] = calls.get(&row.name).map_or(Json::Null, |count| json!(count));
-            out["editUrl"] = json!(format!("/qapps/dev/Services/Edit?artifact={}", row.id));
+            out["editUrl"] = json!(format!("/qapps/dev/Implementation/Services/Edit?artifact={}", row.id));
             out
         })
         .collect();

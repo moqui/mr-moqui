@@ -73,13 +73,13 @@ Dev AIDE does not have yet; the repository's plan, `plans/Dev-HEMP.md` §4, desc
 | Screen Flow Diagram | [Screen flow and menu structure](User-Interface-Design.md#screen-flow-and-menu-structure) | User Interface Design › Screen Flow Diagram | planned |
 | Graphic Design | [Graphic design](User-Interface-Design.md#graphic-design) | none | later |
 | Data Statement | [Data statement](Technical-Design.md#data-statement) | Technical Design › Data Statement | planned |
-| Data Model | [Data model](Technical-Design.md#data-model) | Technical Design › Data Model, today [Entities](/qapps/dev/Entities) | planned |
+| Data Model | [Data model](Technical-Design.md#data-model) | Technical Design › Data Model, today [Entities](/qapps/dev/TechnicalDesign/DataModel) | planned |
 | Data Mapping | [Data mapping](Technical-Design.md#data-mapping) | Technical Design › Data Mapping | planned |
-| Initial Data | [Initial and test data](Technical-Design.md#initial-and-test-data) | Technical Design › Initial Data, today [Data](/qapps/dev/Data) | planned |
+| Initial Data | [Initial and test data](Technical-Design.md#initial-and-test-data) | Technical Design › Initial Data, today [Data](/qapps/dev/TechnicalDesign/InitialData) | planned |
 | Process Outline | [Automated process outline](Technical-Design.md#automated-process-outline) | Technical Design › Process Outline | planned |
 | System Interface | [System interface design](Technical-Design.md#system-interface-design) | Technical Design › System Interface | planned |
-| Screen | [Software development](Implementation.md#software-development) | Implementation › Screen, today [Screens](/qapps/dev/Screens) | planned |
-| Service & API | [Software development](Implementation.md#software-development) | Implementation › Service & API, today [Services](/qapps/dev/Services) | planned |
+| Screen | [Software development](Implementation.md#software-development) | Implementation › Screen, today [Screens](/qapps/dev/Implementation/Screens) | planned |
+| Service & API | [Software development](Implementation.md#software-development) | Implementation › Service & API, today [Services](/qapps/dev/Implementation/Services) | planned |
 | High Level Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | Review › Test Scenario | planned |
 | Low Level (Task) Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | Review › Test Scenario | planned |
 | Implementation Review | [2. The Story of HEMP](The-Story-of-HEMP.md), its sixth activity | Review › Implementation Review | planned |

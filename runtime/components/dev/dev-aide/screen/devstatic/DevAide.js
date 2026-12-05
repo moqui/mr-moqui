@@ -237,7 +237,7 @@
     devAide.openInBuilder = (ref) => {
         const other = (ref && ref.other) || ref || {};
         if (!other.rootId || !other.relativePath) return;
-        root.location.href = "/qapps/dev/Screens/Design?rootId=" + encodeURIComponent(other.rootId) + "&path=" + encodeURIComponent(other.relativePath);
+        root.location.href = "/qapps/dev/Implementation/Screens/Design?rootId=" + encodeURIComponent(other.rootId) + "&path=" + encodeURIComponent(other.relativePath);
     };
     // The views offered for a file: Text first (named by a view of its extension that says how), then each spec whose
     // roots take the file's root element.
@@ -302,7 +302,7 @@
         const path = text.slice(at + "/Artifacts/Doc/".length).split(/[?#]/)[0];
         return /\.md$/.test(path) ? decodeURIComponent(path) : null;
     };
-    // The Workspace's transitions from the path of a Dev AIDE page (/qapps/dev/Entities/Edit -> /qapps/dev/Workspace).
+    // The Workspace's transitions from the path of a Dev AIDE page (/qapps/dev/TechnicalDesign/DataModel/Edit -> /qapps/dev/Workspace).
     pure.workspaceBase = (path) => {
         const text = String(path || "");
         const at = text.lastIndexOf("/dev/");
@@ -1594,7 +1594,7 @@
                     // an upstream change that removed what the site extends: the upgrade checklist
                     if (answer.extensionsAffected) this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close",
                         message: "Extensions affected: " + answer.extensionsAffected, actions: [{ label: "Customizations", color: "white",
-                            handler: () => { window.location.href = "/qapps/dev/Artifacts/Customizations"; } }] });
+                            handler: () => { window.location.href = "/qapps/dev/Implementation/Customizations"; } }] });
                     this.refreshStatus(); this.treeKey++;
                     return answer;
                 }, (error) => {

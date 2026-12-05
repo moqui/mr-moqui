@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
             canEdit = !!(view && view.tier !== 'view' && screen.edit && !editFile.readOnly && base)
             screenName = view ? view.location.split('/').pop().replace(/\.xml$/, '') : ''
             headerText = view ? [view.location, view.urlPath || '', view.upstream ? 'upstream' : 'site'].filter((part) => part).join(' · ') : ''
-            editsGo = !view ? '' : !screen.edit ? ec.l10n.localize('This screen is upstream and there is no site component to extend it in: create one on Home')
+            editsGo = !view ? '' : !screen.edit ? ec.l10n.localize('This screen is upstream and there is no site component to extend it in: create one in Repositories')
                 : extension ? 'Extension mode: every edit goes to the site\'s ' + screen.edit.path : 'Edits go to ' + screen.edit.path
             readOnlyReason = view && screen.edit && editFile.readOnly ? editFile.readOnlyReason || '' : ''
             pendingText = guided.pendingText(screen.buffer)

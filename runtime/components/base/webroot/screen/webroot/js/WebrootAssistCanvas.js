@@ -1394,7 +1394,7 @@
                 openInBuilder() {
                     const text = String(this.program || "").replace(/<!--\s*screen-xml[^>]*-->\s*\n?/, "");
                     try { root.localStorage.setItem("moqui.devAide.draft:" + this.header.location, JSON.stringify({ text })); } catch (err) { return; }
-                    root.location.href = "/qapps/dev/Screens/Design?page=" + encodeURIComponent(this.header.path);
+                    root.location.href = "/qapps/dev/Implementation/Screens/Design?page=" + encodeURIComponent(this.header.path);
                 }
             },
             render() {

@@ -326,7 +326,7 @@ includes only the entities and fields relevant to this example.
 
 **In Dev AIDE.** The data model is not a HEMP file: it is the entities themselves, here those of Mantle
 (`mantle.party.Party`, `mantle.work.effort.WorkEffort` and the others above) and the framework's
-`moqui.security.UserAccount`, shown on [Entities](/qapps/dev/Entities), which will be Technical Design › Data Model.
+`moqui.security.UserAccount`, shown on Technical Design › [Data Model](/qapps/dev/TechnicalDesign/DataModel).
 
 ## Screen outline
 

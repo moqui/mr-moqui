@@ -32,7 +32,7 @@ fn answer(center_id: &str) -> Value {
         "center": {"id": center_id, "kind": "entity", "shortName": "Example", "name": "moqui.example.Example",
             "lines": ["moqui.example.Example", "example · ExampleEntities.xml:12"],
             "links": [{"key": "t", "label": "Text", "url": "/qapps/dev/Workspace?rootId=r&path=p&line=12"},
-                {"key": "d", "label": "Data", "url": "/qapps/dev/Entities/Edit?artifact=entity%3Amoqui.example.Example"},
+                {"key": "d", "label": "Data", "url": "/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity%3Amoqui.example.Example"},
                 {"key": "D", "label": "Doc", "url": "/qapps/dev/Artifacts/Doc?artifactId=entity%3Amoqui.example.Example"}]},
         "usedBy": [
             {"kind": "screen", "count": 2, "rows": [row("screen:A", "screen", "ExampleDetail"), row("screen:B", "screen", "FindExample")]},

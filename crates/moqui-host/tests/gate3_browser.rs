@@ -5291,9 +5291,11 @@ fn the_entity_modeler_extends_an_upstream_entity_in_chromium() {
     sign_in(&mut browser, &base);
 
     // Entities lists it; its view says where the edits go
-    browser.navigate(&format!("{base}/qapps/dev/Entities?filter=Widget"));
+    browser.navigate(&format!("{base}/qapps/dev/TechnicalDesign/DataModel?filter=Widget"));
     browser.wait_for("the entity list", "document.body.innerText.indexOf('upapp') >= 0", WAIT);
-    browser.navigate(&format!("{base}/qapps/dev/Entities/Edit?artifact=entity:upapp.Widget"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity:upapp.Widget"
+    ));
     browser.wait_for(
         "the entity view",
         "!!document.querySelector('#DevEntityView [data-field=widgetName]') \
@@ -5550,7 +5552,9 @@ fn the_screen_builder_extends_an_upstream_list_in_chromium() {
     let frame = "document.getElementById('DevCanvasFrame').contentDocument";
 
     // the app page in the builder: the canvas stamped with the sources
-    browser.navigate(&format!("{base}/qapps/dev/Screens/Design?page=%2Fqapps%2Fupapp"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/Implementation/Screens/Design?page=%2Fqapps%2Fupapp"
+    ));
     browser.wait_for(
         "the stamped canvas",
         &format!("!!document.getElementById('DevCanvasFrame') && !!{frame} && {frame}.body.innerText.indexOf('First widget') >= 0 \
@@ -5741,7 +5745,9 @@ fn the_screen_builder_extends_an_upstream_list_in_chromium() {
         "localStorage.setItem('moqui.devAide.draft:component://my-site/screen-extend/upstream-app/screen/UpApp.xml', \
          JSON.stringify({ text: '<screen-extend><widgets-extend name=\"Notes\" where=\"after\"><label text=\"From the proposal\"/></widgets-extend></screen-extend>' })); true",
     );
-    browser.navigate(&format!("{base}/qapps/dev/Screens/Design?page=%2Fqapps%2Fupapp"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/Implementation/Screens/Design?page=%2Fqapps%2Fupapp"
+    ));
     browser.wait_for(
         "the proposal on the canvas",
         &format!("!!document.getElementById('DevCanvasFrame') && !!{frame} && {frame}.body.innerText.indexOf('From the proposal') >= 0"),
@@ -5848,7 +5854,7 @@ fn the_service_writer_composes_tries_and_saves_a_spec_in_chromium() {
     let mut browser = Browser::launch();
     sign_in(&mut browser, &base);
     browser.navigate(&format!(
-        "{base}/qapps/dev/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
+        "{base}/qapps/dev/Implementation/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
     ));
     browser.wait_for(
         "the composer's blocks",
@@ -6007,7 +6013,9 @@ fn the_service_writer_composes_tries_and_saves_a_spec_in_chromium() {
         "(document.getElementById('DevConditionResult') || {innerText: ''}).innerText.indexOf('It holds') >= 0",
         WAIT,
     );
-    browser.navigate(&format!("{base}/qapps/dev/Eca?kind=seca&target=make%23Thing"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/Implementation/Rules?kind=seca&target=make%23Thing"
+    ));
     browser.wait_for("the ECA list", "document.body.innerText.indexOf('mysite.Things.make#Thing') >= 0 && document.body.innerText.indexOf('my-site · site') >= 0", WAIT);
     assert_clean(&mut browser, "the service writer");
     if let Some(dir) = std::env::var_os("MOQUI_DEV_SHOTS") {
@@ -6024,7 +6032,7 @@ fn the_service_writer_composes_tries_and_saves_a_spec_in_chromium() {
         };
         save(&mut browser, "eca-list-light");
         browser.navigate(&format!(
-            "{base}/qapps/dev/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
+            "{base}/qapps/dev/Implementation/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
         ));
         browser.wait_for(
             "the composer",
@@ -6144,7 +6152,7 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
     browser.wait_for(
         "Customize this screen",
         // with the screen builder's beside it: the header is right aligned, so the second moves the first
-        "!!document.querySelector('[data-assist-page-action=dev]') && !!document.querySelector('[data-assist-page-action=\"dev/Screens/Design\"]')",
+        "!!document.querySelector('[data-assist-page-action=dev]') && !!document.querySelector('[data-assist-page-action=\"dev/Implementation/Screens/Design\"]')",
         WAIT,
     );
     // the element's own click: the header settles as its buttons come, so a click by position may land beside it

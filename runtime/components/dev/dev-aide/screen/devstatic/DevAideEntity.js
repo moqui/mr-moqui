@@ -468,7 +468,7 @@
             seedBuffer() {
                 if (this.seed) return Promise.resolve(this.seed);
                 const file = this.view && this.view.seedFile;
-                if (!file) return Promise.reject(new Error(moqui.l10n.localize("No site component to write the seed data in: create one on Home")));
+                if (!file) return Promise.reject(new Error(moqui.l10n.localize("No site component to write the seed data in: create one in Repositories")));
                 return this.ctx.companion(file.rootId, file.path, SEED_TEXT).then((buffer) => { this.seed = buffer; return buffer; });
             },
             // Apply operations to the target element, made first when the site has no extend-entity of the entity yet.
@@ -865,7 +865,7 @@
           <template v-if="target && target.inTab && target.inPlace">Editing {{tab.path.split('/').pop()}}{{view.upstream ? ' in place: upstream editing is on' : ''}}</template>
           <template v-else-if="target && target.inTab">Extending in {{tab.path.split('/').pop()}}</template>
           <template v-else-if="target">Extending in {{view.site}}: {{target.buffer.path}}{{target.buffer.missing ? ' (made on Save)' : ''}}</template>
-          <template v-else-if="view.upstream">Upstream and read only: create a site component on Home to extend it</template>
+          <template v-else-if="view.upstream">Upstream and read only: create a site component in Repositories to extend it</template>
         </div>
       </div>
       <q-tabs dense align="left" no-caps v-model="section" class="m-dev-tabs">

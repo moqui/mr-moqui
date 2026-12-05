@@ -118,8 +118,8 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Home` | [Home.xml](../runtime/components/dev/dev-aide/screen/DevAide/Home.xml) | Inspect the route and its visible controls through the activity. | DEVW-01, DEVW-07 |
-| `/qapps/dev/Repositories` | [Repositories.xml](../runtime/components/dev/dev-aide/screen/DevAide/Repositories.xml) | Context: `loadName`. | DEVW-01, DEVW-07 |
+| `/qapps/dev/Overview` | [Overview.xml](../runtime/components/dev/dev-aide/screen/DevAide/Overview.xml) | The HEMP artifacts by group; Publish of each root's site changes, the restart banner with Rebuild and Restart (once Home's). | DEVW-01, DEVW-07 |
+| `/qapps/dev/Repositories` | [Repositories.xml](../runtime/components/dev/dev-aide/screen/DevAide/Repositories.xml) | Context: `loadName`, `addHosted`. Create site component and Create component (once Home's). | DEVW-01, DEVW-07 |
 | `/qapps/dev/Settings` | [Settings.xml](../runtime/components/dev/dev-aide/screen/DevAide/Settings.xml) | Context: `serverId`. | DEVW-01, DEVW-09, DEVW-13 |
 | `/qapps/dev/Tasks` | [Tasks.xml](../runtime/components/dev/dev-aide/screen/DevAide/Tasks.xml) | Inspect the route and its visible controls through the activity. | DEVW-08 |
 | `/qapps/dev/Workspace` | [Workspace.xml](../runtime/components/dev/dev-aide/screen/DevAide/Workspace.xml) | Companions: [Workspace.qvue](../runtime/components/dev/dev-aide/screen/DevAide/Workspace.qvue). Authored text: `qvue`, `tui`. Endpoint host also serves guided authoring: DEVA-04–13. Tabs/dialogs are inventoried separately. Context: `rootId`, `path`, `line`, `view`, `tab`, `query`, `regex`, `changePath`, `staged`, `commitId`, `commitPath`, `pageIndex`, `diff`. Declared modes: `qvue,tui`. | DEVW-02, DEVW-03, DEVW-04, DEVW-05, DEVW-06, DEVW-07, DEVW-10, DEVW-11, DEVW-12, DEVW-13 |
@@ -129,7 +129,7 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev` | [DevAide.xml](../runtime/components/dev/dev-aide/screen/DevAide.xml) | Default: `Home`. | DEVW-01, DEVW-13 |
+| `/qapps/dev` | [DevAide.xml](../runtime/components/dev/dev-aide/screen/DevAide.xml) | Default: `Overview`. | DEVW-01, DEVW-13 |
 | `/devstatic (supporting assets)` | [devstatic.xml](../runtime/components/dev/dev-aide/screen/devstatic.xml) | Static support route; no independent user workflow. Editors consume its modules. | DEVW-13 |
 
 ### Embedded surfaces, dialogs, outputs and reconciliation

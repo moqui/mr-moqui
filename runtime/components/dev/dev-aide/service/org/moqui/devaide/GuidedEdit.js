@@ -63,7 +63,7 @@ function open(target, files) {
 // Apply operations to one file of the buffer (its initial text when it is not there yet).
 function apply(target, file, ops, load) {
     if (!file) {
-        ec.message.addError(ec.l10n.localize("There is no file to make this edit in: create a site component on Home first"))
+        ec.message.addError(ec.l10n.localize("There is no file to make this edit in: create a site component in Repositories first"))
         return null
     }
     if (!ops || !ops.length) {
@@ -546,7 +546,7 @@ function screenIntent(screen, key, intent, values) {
                 "The screen's file does not read as XML: " + ((screen.baseFile && screen.baseFile.outlineError) || "not read")
         }
     if (!screen.edit)
-        return {refused: ec.l10n.localize("This screen is upstream and there is no site component to extend it in: create one on Home")}
+        return {refused: ec.l10n.localize("This screen is upstream and there is no site component to extend it in: create one in Repositories")}
     if (isExtendKey(key)) return extendIntent(screen, key, intent, values || {})
     const path = nodePath(key)
     const node = pure.outlineAt(base, path)

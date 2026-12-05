@@ -128,7 +128,7 @@ test("an outline is walked and read by path", () => {
     const seen = [];
     pure.walkOutline(outline, (node, depth) => seen.push(node.name + depth));
     assert.deepEqual(seen, ["entities0", "entity1", "field2"]);
-    assert.equal(pure.workspaceBase("/qapps/dev/Entities/Edit"), "/qapps/dev/Workspace");
+    assert.equal(pure.workspaceBase("/qapps/dev/TechnicalDesign/DataModel/Edit"), "/qapps/dev/Workspace");
     assert.equal(pure.workspaceBase("/qapps/dev/Workspace"), "/qapps/dev/Workspace");
 });
 

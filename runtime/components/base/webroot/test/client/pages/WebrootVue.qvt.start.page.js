@@ -84,7 +84,7 @@ test("startup sets the session token before mounting and history preserves fragm
         // The menu shows /qapps/dev at its default subscreen, so the screen's link URL is not the address bar: history
         // compares the bar with the bar as last pushed, and a fragment link there still keeps the form.
         history.pushState(null, "", "/qapps/dev/");
-        vm.currentLinkUrl = "/qapps/dev/Home";
+        vm.currentLinkUrl = "/qapps/dev/Overview";
         vm.historyUrl = "/qapps/dev";
         fixture.querySelector("a").href = "#history-end";
         await move(() => fixture.querySelector("a").click());

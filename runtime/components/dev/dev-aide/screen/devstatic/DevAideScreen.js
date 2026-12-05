@@ -686,7 +686,7 @@
   </div>
   <div class="text-caption q-px-sm" id="DevScreenTarget" v-if="view">
     <template v-if="extensionMode && edit">Extension mode: the edits go to {{view.site}}'s {{edit.path}}{{edit.missing ? ' (made on Save)' : ''}}</template>
-    <template v-else-if="extensionMode">Upstream and read only: create a site component on Home to extend it</template>
+    <template v-else-if="extensionMode">Upstream and read only: create a site component in Repositories to extend it</template>
     <template v-else>Editing {{edit ? edit.path : ''}}</template>
     <span class="m-muted"> · {{view.urlPath}}</span>
   </div>

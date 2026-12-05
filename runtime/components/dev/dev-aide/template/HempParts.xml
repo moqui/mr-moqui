@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <column><field-ref name="text"/></column>
                 </columns>
             </form-list>
-            <container style="q-mt-md">
+            <container id="HempPhaseFoot" style="q-mt-md">
                 <link url="${phase.bookUrl}" url-type="plain" text="About ${phase.title}" link-type="anchor" icon="sym_o_menu_book" id="HempPhaseAbout"/>
             </container>
         </widgets></section>

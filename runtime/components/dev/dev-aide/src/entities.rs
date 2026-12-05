@@ -313,7 +313,7 @@ fn list_entities(
             let mut out = shown(&context, row);
             out["extensions"] = json!(extended.get(&row.id).copied().unwrap_or(0));
             out["package"] = json!(row.name.rsplit_once('.').map_or("", |(package, _)| package));
-            out["editUrl"] = json!(format!("/qapps/dev/Entities/Edit?artifact={}", row.id));
+            out["editUrl"] = json!(format!("/qapps/dev/TechnicalDesign/DataModel/Edit?artifact={}", row.id));
             out
         })
         .collect();
