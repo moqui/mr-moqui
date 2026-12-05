@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Maps
 
+## December 5 follow-up
+
+Browse and Offline maps opened at both widths. With no configured basemap, Browse still drew country outlines and linked directly to Maps configuration. Opening **Layers** at each width identified the current basemap and explicitly said the profile had no layers over it. At phone width, the search label had 134 CSS px available for 253 px of text, beside the row of icon actions.
+
+MAP-UI-002 and MAP-UI-003 retain the December 4 estimate and archive-content evidence. This layout walk did not exercise browser download, installed-client reconnect, saved-place refusal or delivery to another share recipient. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 | Activity | Change | Browser action and evidence |

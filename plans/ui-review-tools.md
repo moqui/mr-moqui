@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Tools
 
+## December 5 follow-up
+
+**Included form control · Verified for the demo administrator.** Tools home includes the database picker from `DatabaseParts.xml`. At desktop width on `bc6d3275f`, **Choose database** was enabled, and pressing it issued `selectDatabase` with an HTTP 200 response. This exercises a real included form after `68c56ec03`.
+
+Home, Schema and Data → Browse rendered at both widths. At 390 px the Schema table held 544 CSS px of content in a 332 px container. The December 4 export-file inspection and filtered Monitor handoffs remain the evidence for TOOL-08 and TOOL-11/15. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 | Activity | Change | Browser action and evidence |

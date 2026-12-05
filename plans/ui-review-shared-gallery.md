@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Shared shell and Gallery
 
+## December 5 follow-up
+
+The current Material launcher exposed seven framework apps. At both widths the review opened the shared navigation and compared Gallery Landing, List and Report. At 390 px, the phone toolbar kept Menu, All applications and Search reachable, while the desktop app name and breadcrumb disappeared. The current-width observations are in the layout report. The December 4 filter, wiki version and theme persistence results retain their original scope.
+
+The Standard HTML System menu also contained eight `li.menu-group` captions, with no links or buttons inside them (`e2d02c309`, `04f513849`). System home rendered two populated number-card sparklines. These targeted checks cover the HTML changes separately from the Material layout walk. The included-form check is recorded under [Tools](ui-review-tools.md#december-5-follow-up). [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 The inventory comparison starts at `bc4a5dd57` and ends at `0c3481efd`. The November 29 System, AI and Maps receipts supersede the November 27 baseline on the branches they exercised. The ten area files name the new checks and affected retests. Use the [common review protocol](#common-review-protocol) and keep historical outcomes with their original builds.
