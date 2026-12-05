@@ -14,8 +14,9 @@ crate is linked into the builds with the `devtools` feature: Maximal (the defaul
 What is here:
 
 - `src/`: the crate: the workspace files and their confinement (`confine.rs`), the git layer (`git.rs`, `vcs.rs`), the
-  views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`) and the
-  dev agent's tools (`agent/`).
+  views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`), the
+  dev agent's tools (`agent/`), and the HEMP services (`hemp/`, `HempServices.xml`: reading a component's `hemp/` set,
+  the story editor's operations, the activity clipboard, links, Rename and Move; plans/Dev-HEMP.md §5).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
   ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements,
@@ -42,11 +43,11 @@ What is here:
 See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regression suite:
 
 - `./moq test dev-aide`: the screens, the Workspace's terminal form on a scratch root, the docs, the terminal's guided
-  editors against a throw-away root, the three-way data load, a hosted root on a scratch repository, Replace, the
+  editors against a throw-away root, the HEMP operations on a throw-away root (`HempOps`), the three-way data load, a hosted root on a scratch repository, Replace, the
   editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links and the
   Book screen.
 - `cargo test -p dev-aide`: confinement, the git parsers, the Browser's sections, the edit buffers, the data load, the
-  local runs and the worktrees. The opt-in real-engine run of Run locally needs Docker or Podman.
+  local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in real-engine run of Run locally needs Docker or Podman.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
   the visual views' operations, which the page tests make and the crate's tests apply
   (`MOQUI_REGENERATE_VECTORS=1 cargo test -p dev-aide` writes their outlines and texts again).
