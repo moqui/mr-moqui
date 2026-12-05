@@ -1,5 +1,11 @@
 # MR Moqui — UI review: System AI and integrations
 
+## December 5 follow-up
+
+System → LLM and Agents → Agents showed the three seeded agents at both widths. The desktop table included model and additional settings. The phone view grouped Agent with Name and Surfaces with Disabled. Selecting assist opened its detail at both widths. The System menu at phone width placed the AI group after the second Server group, a discoverability issue recorded in the layout review.
+
+AI-UI-007 retains its December 4 verification on the populated A2A task and linked run. Viewing the agent catalog adds no evidence about delegated feedback, a live presenter or a paired edge node. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 | Activity | Change | Browser action and evidence |

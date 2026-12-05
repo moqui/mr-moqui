@@ -1,5 +1,11 @@
 # MR Moqui — UI review: Dev AIDE artifact authoring
 
+## December 5 follow-up
+
+Dev AIDE → Find artifacts opened the authoring search at both widths. Name, Kind, Component and Find were visible. Searching for UserAccount returned both the framework entity and the Tools screen, distinguished by kind and component at both widths. At 390 px the local navigation strip had 568 px of tabs in 374 px of space. Search was visible first and the remaining authoring destinations continued horizontally.
+
+The December 4 DEVA-08 result remains the evidence for nested input and output parameters in service documentation and execution through Tools. The editor keymap fix is verified in the [Workspace review](ui-review-dev-aide-workspace.md#december-5-follow-up). [Desktop and phone layout review and build details](ui-review-high-level.md)
+
 ## December 4 browser review
 
 | Activity | Change | Browser action and evidence |
