@@ -689,6 +689,7 @@
     <template v-else-if="extensionMode">Upstream and read only: create a site component in Repositories to extend it</template>
     <template v-else>Editing {{edit ? edit.path : ''}}</template>
     <span class="m-muted"> · {{view.urlPath}}</span>
+    <m-dev-designed-by :base="ctx.base" :artifact-id="'screen:' + view.location"></m-dev-designed-by>
   </div>
   <div v-if="error" class="text-negative q-pa-sm">{{error}}</div>
   <div class="col row no-wrap m-dev-screen-body">

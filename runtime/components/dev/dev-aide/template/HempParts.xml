@@ -81,6 +81,36 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="${hempHead.error}" style="text-negative" condition="hempHead.error" id="HempError"/>
         </widgets></section>
 
+        <!-- Designed by (plans/Dev-HEMP.md 3.5, 6), on the entity, service and screen editors' terminal forms: the design
+            items that name the artifact designedArtifact (an index id the screen sets) or one of its parts, their links
+            to it and the tags in it (get#HempDesignedBy, two bounded queries of the index), each with how it names it
+            and Trace, the Artifact Browser on it. Nothing while no design names it. -->
+        <section name="HempDesignedBy"><actions>
+            <script><![CDATA[
+                const designed = designedArtifact ? ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                    .read('get#HempDesignedBy', {artifact: designedArtifact}) : {}
+                designerRows = (designed.designers || []).map(row => Object.assign({}, row, {
+                    kindText: String(row.kind || '').replace(/-/g, ' ')}))
+                designersMore = !!designed.truncated
+                ]]></script>
+        </actions><widgets>
+            <section name="HempDesignedByList" condition="designerRows.length"><widgets>
+                <label type="h6" text="Designed by" id="HempDesignedByTitle"/>
+                <form-list name="HempDesigners" list="designerRows" skip-form="true" paginate="false">
+                    <field name="reference"><default-field title="Design item"><display/></default-field></field>
+                    <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+                    <field name="how"><default-field title="Names it by" tooltip="Its link to it, or the tag in it"><display/></default-field></field>
+                    <field name="trace" align="right"><default-field title="">
+                        <link url="${traceUrl}" url-type="plain" text="Trace" link-type="anchor" tooltip="The Artifact Browser on the design item"/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="reference"/><field-ref name="how"/></column>
+                        <column><field-ref name="trace"/></column>
+                    </columns>
+                </form-list>
+                <label type="p" text="The first 50 are shown." style="m-muted" condition="designersMore"/>
+            </widgets></section>
+        </widgets></section>
+
         <!-- a Links dialog (Statements/Links, BusinessCase/Links, Experience/Links): the activities an item links to with
             linkType (requires, incorporates, objective, experience; get#HempLinks), each with Remove, and an activity
             picked to link (template/HempTransitions.xml addLink, removeLink). linkCarry holds the parameters of the screen
