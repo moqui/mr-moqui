@@ -22,8 +22,9 @@
 //! first kind forward and the second backward; toward implementation the other way round. Besides the links:
 //!
 //! - toward requirements, the start and every artifact or design reached by a link are walked with everything under
-//!   them (the index's own incoming query stops at direct children), an activity leads to its story, and an artifact
-//!   to the `screen-extend`s of it;
+//!   them (the index's own incoming query stops at direct children; below the start a part is shown only when a
+//!   followed link leaves from it), an activity leads to its story, a design item to the items and the file it is in
+//!   (for the activities they design), and an artifact to the `screen-extend`s of it;
 //! - toward implementation, the start and every item reached are walked with everything under them, except an
 //!   implementation artifact, where the walk ends; a design item leads to the items and the file it is in, for their
 //!   own implementations and tags, never to their other parts.
@@ -443,34 +444,44 @@ impl Walk<'_> {
                     }
                 }
             }
-            (Toward::Implementation, Role::Hemp) => {
-                // a design item's own file and the items it is in, for their implementations and tags
-                let mut child = artifact.id.clone();
-                let mut parent = artifact.parent.clone();
-                while let Some(at) = parent {
-                    let Some(found) = self.describe(&at)? else {
-                        break;
-                    };
-                    if role_of(&found.kind) != Role::Hemp {
-                        break;
-                    }
-                    self.parent_edge(&child, &found.id, depth)?;
-                    self.queue.push_back(Step {
-                        id: found.id.clone(),
-                        depth,
-                        mode: Mode::Links,
-                    });
-                    child = found.id;
-                    parent = found.parent;
-                }
-            }
+            // a design item's own file and the items it is in: toward implementation for their implementations and
+            // tags, toward requirements for the activities they design (a tag on an element reaches the designs link
+            // of its outline, a process step that of its process outline); a requirement's file leads nowhere further
+            (Toward::Implementation, Role::Hemp) => self.parents(artifact, depth)?,
+            (Toward::Requirements, Role::Hemp) if !requirement_side(&artifact.kind) => self.parents(artifact, depth)?,
             _ => {}
         }
         Ok(parts)
     }
 
-    /// Everything under `id`, recorded as its parts: those of the code (a screen's forms and their fields) shown only
-    /// when a link reaches them, HEMP items (a story's activities, an outline's elements) shown at once.
+    /// The HEMP items and the file `artifact` is in, each a node by a [`PARENT`] edge, their links read and never their
+    /// other parts.
+    fn parents(&mut self, artifact: &ArtifactRow, depth: usize) -> Result<(), Error> {
+        let mut child = artifact.id.clone();
+        let mut parent = artifact.parent.clone();
+        while let Some(at) = parent {
+            let Some(found) = self.describe(&at)? else {
+                break;
+            };
+            if role_of(&found.kind) != Role::Hemp {
+                break;
+            }
+            self.parent_edge(&child, &found.id, depth)?;
+            self.queue.push_back(Step {
+                id: found.id.clone(),
+                depth,
+                mode: Mode::Links,
+            });
+            child = found.id;
+            parent = found.parent;
+        }
+        Ok(())
+    }
+
+    /// Everything under `id`, recorded as its parts, whose links are read with it: those of the code (a screen's forms
+    /// and their fields) shown only when a link reaches them; HEMP items (a story's activities, an outline's elements)
+    /// shown at once under the start and toward implementation, and toward requirements below the start only when a
+    /// followed link leaves from one (so a tagged outline shows the elements that lead to an activity, not every field).
     ///
     /// Read a level at a time ([`DocIndex::children_of_ids`]: one query a level on a server), at most
     /// [`PARTS_PER_NODE`] for each node the trace may hold; past that the trace is truncated.
@@ -505,8 +516,10 @@ impl Walk<'_> {
             }
             level = next;
         }
-        for item in &items {
-            self.shown(item)?;
+        if depth == 0 || self.toward == Toward::Implementation {
+            for item in &items {
+                self.shown(item)?;
+            }
         }
         Ok(found)
     }
