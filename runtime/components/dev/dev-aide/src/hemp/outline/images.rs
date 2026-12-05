@@ -104,6 +104,34 @@ pub(crate) fn next_image_name(names: &[String], stem: &str, extension: &str) -> 
     format!("{stem}-{number}.{extension}")
 }
 
+/// `bytes` written to a new file at `path` (`relative`, its path in its root, for the messages), created exclusively:
+/// two uploads given the same name write one file and refuse the other, never one over the other. A file left half
+/// written by a failed write is taken away.
+///
+/// # Errors
+///
+/// Returns an error when a fence refuses the write, the file is there already, or it cannot be written.
+pub(crate) fn write_new(path: &Path, relative: &str, bytes: &[u8]) -> Result<(), LibError> {
+    use std::io::Write as _;
+    crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, relative)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+    }
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(LibError::new(format!("{relative} is there already")))
+        }
+        Err(err) => return Err(LibError::new(format!("{relative}: {err}"))),
+    };
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(LibError::new(format!("{relative}: {err}")));
+    }
+    Ok(())
+}
+
 /// The extension an uploaded image is kept with, from its file name, checked against its first bytes: PNG, JPEG, GIF
 /// and WebP by their signature, SVG as UTF-8 text with an `<svg` element.
 ///
@@ -203,8 +231,9 @@ fn upload_of(parameters: &Parameters) -> Result<(Vec<u8>, String), LibError> {
 
 /// `upload#HempOutlineImage`: an attached wireframe (H20), an image drawn elsewhere kept beside its outline as
 /// `outline/<Screen>.<ext>`, or `<Screen>-2.<ext>` and on for another state; PNG, JPEG, GIF, WebP or SVG, checked by its
-/// first bytes, at most the editor's size limit; written as a save is (the root's confinement, the upstream lock, the
-/// audit), never over another file.
+/// first bytes, at most the editor's size limit. Not through the save pipeline, which writes text: the root's
+/// confinement, the upstream lock and an audit row as a save has, and the file created exclusively ([`write_new`]),
+/// never over another; an image is not reloaded or checked, since nothing reads it.
 fn upload_outline_image(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -226,10 +255,7 @@ fn upload_outline_image(
     let root = context.root(&set.root_id)?;
     let resolved = context.resolve(root, &set.relative(&format!("outline/{name}")))?;
     context.may_write(root, &resolved.relative)?;
-    if resolved.path.exists() {
-        return Err(LibError::new(format!("{} is there already", resolved.relative)));
-    }
-    crate::workspace::write_atomic(&resolved.path, &bytes)?;
+    write_new(&resolved.path, &resolved.relative, &bytes)?;
     let hash = sha256(&bytes);
     audit::record(
         &context.facade,

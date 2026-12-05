@@ -206,8 +206,10 @@ link registry validates.
   screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
   element's reference added to (or taken from) that part's tag, in one change set.
 - **Attached wireframes**: `upload#HempOutlineImage` keeps a PNG, JPEG, GIF, WebP or SVG image beside the outline
-  (`<Screen>.png`, then `<Screen>-2.png`), checked by its first bytes and at most `dev-aide@max-edit-bytes`, never over a
-  file, written with the save pipeline's confinement, upstream lock and audit; `remove#HempOutlineImage` takes one away.
+  (`<Screen>.png`, then `<Screen>-2.png`), checked by its first bytes and at most `dev-aide@max-edit-bytes`. It is not
+  written through the save pipeline, which writes text: it has the root's confinement, the upstream lock and an audit
+  row as a save has, and the file is created exclusively, so two uploads never write one over the other; nothing
+  reloads or checks an image. `remove#HempOutlineImage` takes one away.
   The page's `image` transition sends one inline with `Content-Security-Policy: default-src 'none'; ...; sandbox` and
   `nosniff`, as the Book's figures.
 

@@ -38,3 +38,14 @@ fn an_attached_image_is_named_for_its_outline_and_checked_by_its_bytes() {
     assert!(image_extension("a.png", b"<svg/>").is_err());
     assert!(image_extension("a.html", b"<svg/>").is_err());
 }
+
+#[test]
+fn an_image_is_written_to_a_new_file_and_never_over_one() {
+    let dir = std::env::temp_dir().join(format!("dev-aide-outline-images-{}", std::process::id()));
+    let path = dir.join("outline").join("Pack.png");
+    write_new(&path, "outline/Pack.png", b"first").unwrap();
+    let again = write_new(&path, "outline/Pack.png", b"second").unwrap_err().to_string();
+    assert!(again.contains("outline/Pack.png is there already"), "{again}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
+    let _ = std::fs::remove_dir_all(&dir);
+}
