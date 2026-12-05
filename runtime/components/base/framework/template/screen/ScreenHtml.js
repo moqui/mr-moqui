@@ -266,6 +266,8 @@
             deps.forEach((dep) => { delete params[dep[1]]; });
             return {
                 "data-url": url.url,
+                // a transition declared method="get" answers GET alone, so moqui-html.js asks it with GET
+                "data-method": typeof url.getTransitionMethod === "function" && url.getTransitionMethod() === "get" ? "get" : null,
                 "data-params": json(params),
                 "data-depends": deps.length ? JSON.stringify(deps.map((dep) => [fidByName(dep[0]), dep[1]])) : null,
                 "data-optional": at(holder, "depends-optional") === "true" ? true : null

@@ -81,7 +81,11 @@ fn containers_links_and_labels() {
 
 #[test]
 fn form_single_with_every_field_type() {
-    check("fields", &[("_openDialog", "none")]);
+    let out = check("fields", &[("_openDialog", "none")]);
+    // a dynamic-options transition declared method="get" answers no POST, so moqui-html.js is told to ask with GET; the
+    // ac-transition of method any is posted as before
+    assert_eq!(out.matches(r#"data-method="get""#).count(), 1, "{out}");
+    assert!(out.contains(r#"data-url="/options" data-method="get""#), "{out}");
 }
 
 #[test]
