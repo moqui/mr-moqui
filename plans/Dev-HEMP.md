@@ -601,6 +601,11 @@ once. The state reads every loaded set, so an item of any component
 may name an activity; the Overview's overlap and gap cards count each activity's own analysis by the same rule, and its
 list adds the counts by state.
 
+Amended 2026-12-05, in P5: "newest" is not file order across files. A round of a high-level story's review has an item
+for each activity of its detailed stories, so one activity can have items in two review files, and the files are read
+by name. The newest item of an activity is the one of the round with the greatest `started` (ISO-8601, compared as
+text), and of two rounds that started together the later in file order.
+
 ---
 
 ## 4. The menu by process

@@ -23,8 +23,10 @@
 //! - **Design**: a gap or partial overlap is designed when an outline element, a process outline or an interface
 //!   designs it (a data statement alone does not), and implemented when each of those has an `implements` link to
 //!   something there (a prototype is not an implementation).
-//! - **Review**: the newest review item of the activity: functionally supported, not supported or not applicable, and
-//!   accepted when the Expert User accepted a supported or not applicable activity.
+//! - **Review**: the newest review item of the activity, the one of the round that started last (an activity may have
+//!   items in two review files, a summary story's and its detailed story's), the later in file order of two rounds that
+//!   started together: functionally supported, not supported or not applicable, and accepted when the Expert User
+//!   accepted a supported or not applicable activity.
 //! - **A high-level activity** has the least advanced state of its detailed story's activities, to any depth with a
 //!   visited set; unknown when that story's component is not loaded or the story is not there.
 //!
@@ -139,11 +141,12 @@ fn precedence(kind: Analysed) -> u8 {
     }
 }
 
-/// The newest review mark of an activity.
+/// The newest review mark of an activity, with when its round started.
 #[derive(Clone, Debug)]
-struct Mark {
+struct Mark<'a> {
     support: String,
     accepted: bool,
+    started: &'a str,
 }
 
 /// What the derived state reads of the sets loaded, by activity reference (with its component).
@@ -161,7 +164,7 @@ pub(crate) struct States<'a> {
     /// Each designed activity's designs (outlines, process outlines, interfaces), each with whether it is implemented.
     designs: HashMap<&'a str, Vec<bool>>,
     /// Each reviewed activity's newest mark.
-    marks: HashMap<&'a str, Mark>,
+    marks: HashMap<&'a str, Mark<'a>>,
     /// Each detailed story's least state once walked with no loop cutting it.
     memo: RefCell<HashMap<String, Option<State>>>,
 }
@@ -242,15 +245,25 @@ impl<'a> States<'a> {
                     states.designs.entry(reference.as_str()).or_default().push(implemented);
                 }
             }
+            // one activity may be reviewed in two files (a high-level story's round has items for its detailed
+            // stories' activities): the round that started last decides, then the later in file order (ISO-8601
+            // times compare as text)
             for review in &set.reviews {
                 for reference in &review.activities {
-                    states.marks.insert(
-                        reference.as_str(),
-                        Mark {
-                            support: review.support.clone(),
-                            accepted: review.accepted,
-                        },
-                    );
+                    let newer = states
+                        .marks
+                        .get(reference.as_str())
+                        .is_none_or(|kept| review.started.as_str() >= kept.started);
+                    if newer {
+                        states.marks.insert(
+                            reference.as_str(),
+                            Mark {
+                                support: review.support.clone(),
+                                accepted: review.accepted,
+                                started: review.started.as_str(),
+                            },
+                        );
+                    }
                 }
             }
         }
