@@ -202,6 +202,15 @@ fn an_element_is_linked_to_a_form_or_transition_with_its_tag_and_unlinked() {
         true
     )
     .is_err());
+    // a transition is its name and method: pack is a post
+    assert!(tag_part_text(
+        base,
+        LOCATION,
+        &format!("transition:{LOCATION}#pack:get"),
+        "site:outline/Pack",
+        true
+    )
+    .is_err());
     // the outline's side: the optional implements link, which the registry allows only to a form or transition
     let linked = add_link_text(
         &pack(),

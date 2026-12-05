@@ -539,13 +539,16 @@ fn part_path(screen: &OutlineNode, location: &str, part: &str) -> Option<Vec<usi
     if let Some(name) = part.strip_prefix(&format!("form:{location}#")) {
         return form_path(screen, name);
     }
+    // a transition by its name and method (`save:post` is not `save:get`), `any` when it names none
     let rest = part.strip_prefix(&format!("transition:{location}#"))?;
-    let name = rest.rsplit_once(':').map_or(rest, |(name, _)| name);
+    let (name, method) = rest.rsplit_once(':').unwrap_or((rest, "any"));
     screen
         .children
         .iter()
         .find(|item| {
-            matches!(item.name.as_str(), "transition" | "transition-include") && item.attr("name") == Some(name)
+            matches!(item.name.as_str(), "transition" | "transition-include")
+                && item.attr("name") == Some(name)
+                && item.attr("method").unwrap_or("any").eq_ignore_ascii_case(method)
         })
         .map(|item| item.path.clone())
 }
