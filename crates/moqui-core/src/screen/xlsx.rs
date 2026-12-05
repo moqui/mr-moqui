@@ -106,16 +106,22 @@ impl XlsxBook {
         } else if let [(value, _)] = values {
             typed_value(value)
         } else {
+            // a break before each value that is there, so a widget its condition left out (a label shown only when
+            // there is no link) adds none after the value before it (BOSS WH-UI-004)
             let mut text = String::new();
-            for (index, (value, format)) in values.iter().enumerate() {
-                match value {
-                    Value::Null => {}
-                    Value::String(found) => text.push_str(found),
-                    other => text.push_str(&l10n::format_value(other, Some(format.as_str()))?),
+            for (value, format) in values {
+                let part = match value {
+                    Value::Null => continue,
+                    Value::String(found) => found.clone(),
+                    other => l10n::format_value(other, Some(format.as_str()))?,
+                };
+                if part.is_empty() {
+                    continue;
                 }
-                if index + 1 < values.len() && !text.is_empty() && !text.ends_with('\n') {
+                if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }
+                text.push_str(&part);
             }
             CellValue::Text(text)
         };
@@ -399,6 +405,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(book.sheets[0].row[0].value, CellValue::Text("one\ntwo".to_string()));
+    }
+
+    /// BOSS WH-UI-004: a field with a link and a label shown only when there is no link (Warehouse OperationsHistory's
+    /// Document column): the widget its condition left out adds no line break after the one rendered, and two rendered
+    /// are one break apart.
+    #[test]
+    fn a_widget_left_out_adds_no_line_break() {
+        let mut book = XlsxBook::default();
+        book.start_sheet("A");
+        for values in [
+            [
+                (Value::string("Shipment 100"), String::new()),
+                (Value::Null, String::new()),
+            ],
+            [
+                (Value::string("Shipment 100"), String::new()),
+                (Value::string(""), String::new()),
+            ],
+            [
+                (Value::Null, String::new()),
+                (Value::string("No document"), String::new()),
+            ],
+            [
+                (Value::string("Shipment 100"), String::new()),
+                (Value::string("Return 7"), String::new()),
+            ],
+        ] {
+            book.cell(&values, CellHints::default()).unwrap();
+        }
+        let texts: Vec<CellValue> = book.sheets[0].row.iter().map(|cell| cell.value.clone()).collect();
+        assert_eq!(
+            texts,
+            [
+                CellValue::Text("Shipment 100".to_string()),
+                CellValue::Text("Shipment 100".to_string()),
+                CellValue::Text("No document".to_string()),
+                CellValue::Text("Shipment 100\nReturn 7".to_string()),
+            ]
+        );
     }
 
     #[test]
