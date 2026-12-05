@@ -207,13 +207,25 @@ module.exports = {
             window.moqui.notifyMessages(json.messageInfos, json.errors, json.validationErrors);
             return json;
         },
+        // the activities offered from what changed, all checked: the ones left checked go in the commit as Activity:
+        // trailers (plans/Dev-HEMP.md H21)
+        pickActivities(root, choices) {
+            const message = this.t('Commit and push the') + ' ' + root.siteChanges + ' ' + this.t('changed files of') + ' ' + root.label +
+                this.t('\'s site component?') + ' ' + choices.message;
+            const options = choices.items.length ? { type: 'checkbox', model: choices.model, items: choices.items } : undefined;
+            return new Promise((resolve) => this.$q.dialog({ title: this.t('Publish the site\'s changes'), message, options, cancel: true,
+                ok: { label: this.t('Publish') } }).onOk((picked) => resolve(Array.isArray(picked) ? picked : [])).onCancel(() => resolve(null)));
+        },
         async publish(root) {
-            const ok = await this.confirm(this.t('Publish the site\'s changes'),
-                this.t('Commit and push the') + ' ' + root.siteChanges + ' ' + this.t('changed files of') + ' ' + root.label + this.t('\'s site component?'));
-            if (!ok) return;
             this.busy = 'publish:' + root.rootId;
+            let activities;
             try {
-                const answer = await this.post('publish', { rootId: root.rootId });
+                const offer = await window.moqui.request(this.url('publishActivities'), { params: { rootId: root.rootId } });
+                activities = await this.pickActivities(root, this.pure().publishChoices(offer.json || {}));
+            } catch (err) { window.moqui.handleAjaxError(err); this.busy = ''; return; }
+            if (!activities) { this.busy = ''; return; }
+            try {
+                const answer = await this.post('publish', { rootId: root.rootId, activities: activities.join(',') });
                 window.moqui.notifyMessages([{ message: answer.message || this.t('Published'), type: answer.published ? 'success' : 'warning' }]);
                 await this.load();
             } catch (err) { window.moqui.handleAjaxError(err); } finally { this.busy = ''; }

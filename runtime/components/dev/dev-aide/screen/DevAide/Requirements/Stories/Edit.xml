@@ -18,7 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
     Paragraph below, Paste below, an alternate flow, the detailed story (Edit/Detail.xml), the activity's objectives
     (Edit/Objectives.xml) and Delete; rows selected to Cut, Copy, Copy to, Move to, make a detailed story of, or Delete; the
     clipboard's contents; the deleted activities with Restore; filters on actor, text and the derived state where the
-    answer has one; a time flow's period column and its periods. Every write is one HempServices operation given the
+    answer has one; a time flow's period column and its periods; the commits that name each activity in an Activity:
+    trailer, from every root's history (H21, VcsServices.get#ActivityCommits; Edit/Commits.xml). Every write is one HempServices operation given the
     story's hash as read, so a story changed since is refused ("changed since it was read; reload") and nothing is written;
     a save's problems show as a warning. A story this user may not write (upstream) shows read only, and why. -->
 <!-- hemp: dev-aide:outline/StoryEditor -->
@@ -224,7 +225,10 @@ along with this software (see the LICENSE.md file). If not, see
             mayWrite = hasStory && !storyRead.readOnly
             timeFlow = storyRead.kind === 'time-flow'
             filtered = !!(findActor || findText || findState)
-            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered) : []
+            // the commits naming each activity, from every root's history (H21): a list on the row, never a state
+            storyCommits = hasStory ? lib.commitsOf(storyRead.reference) : {commits: {}, truncated: false}
+            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits) : []
+            showCommits = editRows.some(row => row.commitCount)
             storyHash = storyRead.hash || ''
             showState = editRows.some(row => row.state)
             stateChoices = lib.stateOptions(editRows, findState)
@@ -478,6 +482,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="detailText">
                     <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
                     <default-field title="Detailed story"><display text=""/></default-field></field>
+                <!-- the commits whose message names the activity in an Activity: line (H21), listed in a dialog -->
+                <field name="commitsText" hide="!showCommits">
+                    <conditional-field condition="commitCount" title="Commits"><dynamic-dialog id="Commits_${domKey}" button-text="${commitsText}"
+                            title="The commits that deliver this activity" transition="Commits" type="default"
+                            parameter-map="Object.assign({activity: activityReference}, editParams)"/></conditional-field>
+                    <default-field title="Commits"><display text=""/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
                     <conditional-field condition="editable" title="Save"><submit/></conditional-field>

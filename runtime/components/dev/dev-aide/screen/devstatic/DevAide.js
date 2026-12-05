@@ -546,6 +546,22 @@
         if (last && last === trailer) lines.pop();
         return lines.join("\n").replace(/\n+$/, "");
     };
+    // Publish's activity picker (plans/Dev-HEMP.md H21) from get#PublishActivities: a checkbox for each activity
+    // offered, its reference and sentence with why it was offered (file:line → artifact), all checked; and the message
+    // with the files that gave no activity. The ones left checked go in the commit as Activity: trailers.
+    pure.publishChoices = (offer) => {
+        const activities = (offer && offer.activities) || [];
+        const items = activities.map((activity) => ({
+            value: activity.reference,
+            label: activity.reference + (activity.sentence ? " · " + activity.sentence : "") + (activity.whyText ? " (" + activity.whyText + ")" : ""),
+        }));
+        const unmatched = (offer && offer.unmatched) || [];
+        const shown = unmatched.slice(0, 5).join(", ") + (unmatched.length > 5 ? " and " + (unmatched.length - 5) + " more" : "");
+        const parts = [activities.length ? "The activities the commit delivers, as Activity: trailers:" : "No activity was found for the changes."];
+        if (unmatched.length) parts.push("No activity for " + unmatched.length + (unmatched.length === 1 ? " file: " : " files: ") + shown + ".");
+        if (offer && offer.truncated) parts.push("A large change: not every file or artifact was looked at.");
+        return { items, model: items.map((item) => item.value), message: parts.join(" ") };
+    };
     // The editor settings (get#EditorSettings, the DEV_AIDE_EDITOR preference, 5.1) as m-code-editor takes them
     // (moqui.codeEditor.setSettings): the keys of the commands a user rebound, over CodeMirror's.
     pure.editorSettingsOf = (answer) => {
@@ -1876,17 +1892,29 @@
                     }, (error) => { this.busy = ""; this.progress = null; this.fail(error); });
                 });
             },
+            // the activities offered from what changed first (H21): checked ones go in the commit as Activity: trailers
             publish() {
-                this.$q.dialog({ title: "Publish the site's changes", message: "Commit the site component's " + this.siteChanges +
-                    " changed files and push them. A summary (or leave it for one that names the files):",
-                    prompt: { model: "", type: "text" }, cancel: true, ok: { label: "Publish" } }).onOk((summary) => {
-                    this.busy = "publish";
-                    this.post("publish", { rootId: this.rootId, summary: summary || "", task: this.commitForm.task }).then((answer) => {
-                        this.busy = "";
-                        this.note(answer.message || "Published", answer.published ? "positive" : "warning");
-                        this.refreshStatus();
-                    }, this.fail);
-                });
+                this.busy = "publish";
+                this.get("publishActivities", { rootId: this.rootId }).then((offer) => {
+                    this.busy = "";
+                    const choices = pure.publishChoices(offer);
+                    const send = (summary, activities) => {
+                        this.busy = "publish";
+                        this.post("publish", { rootId: this.rootId, summary: summary || "", task: this.commitForm.task, activities: activities.join(",") }).then((answer) => {
+                            this.busy = "";
+                            this.note(answer.message || "Published", answer.published ? "positive" : "warning");
+                            this.refreshStatus();
+                        }, this.fail);
+                    };
+                    this.$q.dialog({ title: "Publish the site's changes", message: "Commit the site component's " + this.siteChanges +
+                        " changed files and push them. A summary (or leave it for one that names the files):",
+                        prompt: { model: "", type: "text" }, cancel: true, ok: { label: choices.items.length ? "Next" : "Publish" } }).onOk((summary) => {
+                        if (!choices.items.length) { if (offer.unmatchedCount) this.note(choices.message); send(summary, []); return; }
+                        this.$q.dialog({ title: "Activities delivered", message: choices.message,
+                            options: { type: "checkbox", model: choices.model, items: choices.items }, cancel: true, ok: { label: "Publish" } })
+                            .onOk((activities) => send(summary, activities || []));
+                    });
+                }, this.fail);
             },
             switchBranch(name) {
                 this.post("switchBranch", { rootId: this.rootId, branch: name }).then(() => {

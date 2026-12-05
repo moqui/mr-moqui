@@ -391,6 +391,19 @@ test("the Workspace closes the app drawer for its stay, and puts it back unless 
     moqui.devAide.closeAppDrawer(null)();
 });
 
+test("Publish offers each activity checked, with why, and names the files that gave none", () => {
+    const choices = pure.publishChoices({
+        activities: [{ reference: "my-site:story/FulfilOrder#a7k2", sentence: "Packer packs it.", whyText: "screen/Pack.xml:6 → form:x#PackForm" }],
+        unmatched: ["a.xml", "b.xml", "c.xml", "d.xml", "e.xml", "f.xml"],
+        truncated: true,
+    });
+    assert.deepEqual(choices.model, ["my-site:story/FulfilOrder#a7k2"]);
+    assert.equal(choices.items[0].label, "my-site:story/FulfilOrder#a7k2 · Packer packs it. (screen/Pack.xml:6 → form:x#PackForm)");
+    assert.ok(choices.message.includes("No activity for 6 files: a.xml, b.xml, c.xml, d.xml, e.xml and 1 more."), choices.message);
+    assert.ok(choices.message.includes("not every file"), choices.message);
+    assert.deepEqual(pure.publishChoices({}).items, []);
+});
+
 test("a commit names an issue by its number, else its key; Amend drops only that trailer", () => {
     assert.equal(pure.trailerOf("#12"), "Fixes #12");
     assert.equal(pure.trailerOf("PROJ-12"), "Task: PROJ-12");

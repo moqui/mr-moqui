@@ -42,7 +42,11 @@ along with this software (see the LICENSE.md file). If not, see
                     available: !!rebuild.available, state: rebuild.state || '', exitStatus: rebuild.exitStatus}})
         ]]></script>
     </actions><default-response type="none"/></transition>
-    <transition name="publish"><service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId}" web-send-json-response="true"/>
+    <transition name="publish"><parameter name="activities"/>
+        <service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId, activities: activities || ''}" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
+    <!-- the activities Publish offers from what changed, for its picker (plans/Dev-HEMP.md H21) -->
+    <transition name="publishActivities" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="{rootId: rootId}" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="restart"><service-call name="org.moqui.dev.DevToolsServices.restart#Server" web-send-json-response="true"/>
         <default-response type="none"/></transition>

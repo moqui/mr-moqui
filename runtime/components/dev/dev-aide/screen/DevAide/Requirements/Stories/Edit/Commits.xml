@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The story editor's Commits of an activity dialog (plans/Dev-HEMP.md 3.5, H21): the commits of every root's history
+    whose message has the line "Activity: <the activity>" (VcsServices.get#ActivityCommits, read by whole line), newest
+    first, whoever made them: Publish, an agent or a terminal. A list only: a commit is not walked by the trace and
+    changes no state. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="activity" required="true"/>
+
+    <actions>
+        <service-call name="org.moqui.devaide.VcsServices.get#ActivityCommits" in-map="{activity: activity}" out-map="found"/>
+        <set field="commitList" from="(found.commits || {})[activity] || []"/>
+    </actions>
+    <widgets>
+        <label type="p" text="${activity}" style="text-subtitle1"/>
+        <label type="p" text="No commit names this activity in an Activity: line." condition="!commitList.length" style="m-muted"/>
+        <label type="p" text="Only the latest commits of each repository were read." condition="found.truncated" style="m-muted"/>
+        <form-list name="ActivityCommits" list="commitList" skip-form="true" paginate="false">
+            <field name="shortId"><default-field title="Commit"><display/></default-field></field>
+            <field name="subject"><default-field title="Subject"><display/></default-field></field>
+            <field name="authorName"><default-field title="Author"><display/></default-field></field>
+            <field name="date"><default-field title="Date"><display text="${String(date || '').slice(0, 10)}"/></default-field></field>
+            <field name="root"><default-field title="Repository"><display/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="shortId"/><field-ref name="subject"/></column>
+                <column><field-ref name="authorName"/><field-ref name="date"/></column>
+            </columns>
+        </form-list>
+    </widgets>
+</screen>
