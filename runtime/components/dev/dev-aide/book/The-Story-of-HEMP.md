@@ -14,8 +14,9 @@ has one; it will also draw the diagram itself, with how many of each artifact th
 on it has gone. Then comes a menu item for each high-level activity of this story: Requirements, Existing System, User
 Interface Design, Technical Design, Implementation and Review. Each opens on a short page that quotes its high-level
 activity, says who does it, lists its artifacts and links the chapter of this book that tells how. After them come
-Boards, the tools (the Workspace, Repositories, Artifacts, Tasks and Settings) and this book. Each artifact is a file
-in the component's `hemp/` directory, so it is shared, reviewed and versioned with the code in git.
+Boards, the tools (the Workspace, Repositories, Artifacts, Tasks and Settings) and this book. Each requirement and
+design artifact is a file in the component's `hemp/` directory, so it is shared, reviewed and versioned with the code
+in git; the data model, the screens and the services are the component's entities and code themselves.
 
 **Business Analyst and Expert User gather and document requirements.** Expert User verbally describes business
 activities. Business Analyst documents activities in a business process story, asking questions as needed to clarify or
@@ -76,9 +77,9 @@ Expert User require business process changes Business Analyst updates relevant s
 according to updated requirements.
 
 **In Dev AIDE.** This is [User Interface Design](/qapps/dev/UiDesign). Screen outlines will be edited there, and the
-screen flow diagram will be made from them rather than drawn. A functional wireframe is a prototype: a draft screen
-made from its outline in the screen builder (Implementation › [Screen](/qapps/dev/Implementation/Screens)) with sample
-data, which is what the role playing walks through.
+screen flow diagram will be made from them rather than drawn. A functional wireframe will be a prototype: a draft
+screen made from its outline in the screen builder (Implementation › [Screen](/qapps/dev/Implementation/Screens)) with
+sample data, which is what the role playing walks through.
 
 **System Architect models data and defines system interfaces.** System Architect reviews each activity in business
 process stories and write data statements based on explicit or implied data to be recorded or reviewed by actors.
