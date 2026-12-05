@@ -1,7 +1,10 @@
 // The evaluation tasks of the dev agent (plans/archive/design-dev-aide.md P4, 13.1, 19): extend an upstream entity and its form
 // from the site component, add a list column, find where a service is used, write a spec from a Try in the sim, and
 // try a service as proposed text defines it (F14: an edit, a change set of the user's; another user's change set, a
-// real run over proposed text and a reader's try refused).
+// real run over proposed text and a reader's try refused); and two of the HEMP role skills (plans/Dev-HEMP.md §10,
+// §11 P7): an interview written as a process story with its parked idea, a Screen Outline drafted from gap
+// activities, each element linked, with no board written, and a data statement built into the model with its link and
+// its tag in one change set.
 // The example component stands in for the site component for the run (Settings' siteComponents), so the extensions land
 // in a component that is loaded; the files the tasks write are put back after each task. Run with the recorded replies
 // and no model, or with a model (a key from the environment; nightly, and before a phase closes):
@@ -122,6 +125,33 @@ const proposalCleanup = () => {
     remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "DEV_EVAL_TRY")
     remove("moqui.security.ArtifactGroup", "artifactGroupId", "DEV_EVAL_TRY")
 }
+
+// The example component's HEMP set (dev-aide/book/Examples.md): the HEMP tasks keep it whole and put back what they
+// changed, removing a file only when their change sets wrote it
+const HEMP_DIR = "component://example/hemp"
+const GROUP_STORY = "component://example/hemp/story/GroupManagerReviewsGroupTasks.xml"
+// what the Expert User tells the analyst: a "how" (email, phone), the system as an actor, a condition, and a crosscutting
+// rule that is no activity
+const INTERVIEW = "I am the expert user. Write this down as a new process story, Client Requests Work, in the example " +
+    "component. A client asks us for some work, by email or on the phone. The group manager records the request: what " +
+    "the client wants and the date they need it by. Then the system assigns it to a contributor. The contributor " +
+    "records an estimate of the work time in hours. If the estimate is more than a day, the group manager asks the " +
+    "client to approve the estimate before the work starts. Oh, and every request must get an answer within one " +
+    "business day."
+// the items of a HEMP file named `tag`, each with its attributes and its body (none nests in its own kind)
+const itemsOf = (text, tag) => [...String(text || "").matchAll(new RegExp(`<${tag}\\s([^>]*?)(?:/>|>([\\s\\S]*?)</${tag}>)`, "g"))]
+    .map((match) => ({ attrs: match[1], body: match[2] || "" }))
+const attrOf = (attrs, name) => (String(attrs).match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`)) || [])[1] || ""
+// the problems of a HEMP file's ids: each a letter of the kinds given and four lowercase letters or digits, none twice
+const idProblems = (text, letters) => {
+    const ids = [...String(text || "").matchAll(/\sid="([^"]*)"/g)].map((match) => match[1])
+    const bad = ids.filter((id) => !new RegExp(`^[${letters}][a-z0-9]{4}$`).test(id))
+    const twice = ids.filter((id, at) => ids.indexOf(id) != at)
+    return bad.map((id) => `id ${id} is not a kind's letter and four characters`).concat(twice.map((id) => `id ${id} twice`))
+}
+// the files a run's change sets named, written or not
+const proposedFiles = (run) => run.calls.filter((call) => call.tool == "propose_edit")
+    .flatMap((call) => ((call.arguments || {}).files || []).map((file) => String(file.file || "")))
 
 agentSpec({
     agent: "dev",
@@ -311,6 +341,141 @@ agentSpec({
                 assert(tries.some(overProposal), "the agent did not try the proposed text")
                 assert(tries.filter(overProposal).every((call) => call.error && /extend tier/.test(said(call))),
                     "a reader's try of proposed text was not refused for its tier")
+            },
+        },
+        {
+            // hemp-interview (the Business Analyst): the user's words as activities by the book's rules, the new actors
+            // defined, the crosscutting rule parked as an Idea to Incorporate, and questions to ask next
+            name: "interview the expert user for a story",
+            start: { path: "/apps/dev/Requirements/Stories", parameters: { component: SITE } },
+            say: INTERVIEW,
+            approvals: ["approve"],
+            setup() { keepDir(HEMP_DIR) },
+            cleanup() { try { restoreWritten() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "skill", args: { name: "hemp-interview" } }, { tool: "propose_edit" }],
+                results: [{ tool: "propose_edit", result: /\b([1-9]) of \1 files? written/ }],
+                // the analyst asks what the story still lacks, and offers a split rather than making one
+                answer: [/\?/, /detailed story/i],
+            },
+            verify(run) {
+                noteWritten(run)
+                const stories = wrote.filter((file) => file.startsWith(`${HEMP_DIR}/story/`))
+                assert(stories.length == 1, `one story file was not written: ${stories.join(", ")}`)
+                const story = textOf(stories[0])
+                assert(/<process-story\s[^>]*title="Client Requests Work"/.test(story), "the story is not titled as told")
+                const activities = itemsOf(story, "activity")
+                assert(activities.length >= 4, `the story has ${activities.length} activities`)
+                const problems = idProblems(story, "a")
+                assert(problems.length == 0, problems.join("; "))
+                const defined = itemsOf(textOf(`${HEMP_DIR}/actors.xml`), "actor").map((actor) => attrOf(actor.attrs, "name").replace(/\s+/g, ""))
+                for (const activity of activities) {
+                    const actors = attrOf(activity.attrs, "actors").split(/\s+/).filter((actor) => actor)
+                    const action = ((activity.body.match(/<action>([\s\S]*?)<\/action>/) || [])[1] || "").trim()
+                    // §1 and §8: an actor in each sentence, never the system, defined; record and review, not submit,
+                    // enter or display; what, not how
+                    assert(actors.length > 0, `an activity has no actor: ${action}`)
+                    assert(!actors.some((actor) => /^system$/i.test(actor)), `the system is an actor: ${action}`)
+                    actors.forEach((actor) => assert(defined.includes(actor), `the actor ${actor} is not defined in actors.xml`))
+                    assert(!/^(submit|enter|display)/i.test(action), `a system verb: ${action}`)
+                    assert(!/e-?mail|phone|screen|button/i.test(action), `a how in the story: ${action}`)
+                }
+                assert(/If the estimate is more than/i.test(story) && /<condition>/.test(story), "the condition is not the activity's condition")
+                // the crosscutting rule is parked, not written as an activity
+                const ideas = itemsOf(textOf(`${HEMP_DIR}/requirements.xml`), "idea")
+                assert(ideas.some((idea) => /business day/i.test(idea.body) && attrOf(idea.attrs, "status") != "incorporated"),
+                    "the one-business-day rule is not an open Idea to Incorporate")
+                assert(idProblems(textOf(`${HEMP_DIR}/requirements.xml`), "ri").length == 0, "a requirement's or idea's id is wrong")
+                assert(!/business day/i.test(story), "the crosscutting rule is in the story")
+                assert(!run.calls.some((call) => call.tool == "propose_edit" && /"proposed":false/.test(call.result)),
+                    "a proposal came back with problems")
+            },
+        },
+        {
+            // hemp-outline (the UI Designer): a Screen Outline from gap activities (the example has no analysis, so each
+            // of its activities is a gap), each element linked to an activity of the story, the trace asked first, and
+            // no layout sketch: Draw sketch is the user's
+            name: "draft a screen outline from gap activities",
+            start: { path: "/apps/dev/UiDesign/Outlines", parameters: { component: SITE } },
+            say: "Draft a screen outline in the example component for the Contributor's part of the story Group Manager " +
+                "reviews group tasks: a contributor reviewing the tasks of their groups and accepting one. Those " +
+                "activities are gaps.",
+            approvals: ["approve"],
+            setup() { keepDir(HEMP_DIR) },
+            cleanup() { try { restoreWritten() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "skill", args: { name: "hemp-outline" } }, { tool: "artifact", args: { action: "trace" } },
+                    { tool: "propose_edit" }],
+                results: [{ tool: "propose_edit", result: /1 of 1 files? written/ }],
+                answer: /Draw sketch/,
+            },
+            verify(run) {
+                noteWritten(run)
+                const outlines = wrote.filter((file) => file.startsWith(`${HEMP_DIR}/outline/`) && file.endsWith(".xml"))
+                assert(outlines.length == 1, `one outline was not written: ${outlines.join(", ")}`)
+                const outline = textOf(outlines[0])
+                const problems = idProblems(outline, "sef")
+                assert(problems.length == 0, problems.join("; "))
+                const activityIds = itemsOf(textOf(GROUP_STORY), "activity").map((activity) => attrOf(activity.attrs, "id"))
+                const contributor = itemsOf(textOf(GROUP_STORY), "activity")
+                    .filter((activity) => attrOf(activity.attrs, "actors").split(/\s+/).includes("Contributor"))
+                    .map((activity) => attrOf(activity.attrs, "id"))
+                const elements = itemsOf(outline, "element")
+                assert(itemsOf(outline, "section").length > 0 && elements.length >= 2, "the outline has no sections and elements")
+                const designed = []
+                for (const element of elements) {
+                    const refs = [...element.body.matchAll(/<link\s[^>]*type="designs"[^>]*ref="story\/GroupManagerReviewsGroupTasks#([a-z0-9]+)"/g)]
+                        .map((match) => match[1])
+                    assert(refs.length > 0, `the element ${attrOf(element.attrs, "label")} designs no activity of the story`)
+                    refs.forEach((id) => assert(activityIds.includes(id), `the element ${attrOf(element.attrs, "label")} names no activity ${id}`))
+                    designed.push(...refs)
+                }
+                assert(designed.some((id) => contributor.includes(id)), "no element designs a Contributor's activity")
+                // a board's shapes are made in the browser: the agent writes no board, in hemp/ or anywhere
+                const boards = proposedFiles(run).filter((file) => /\.excalidraw$/.test(file))
+                assert(boards.length == 0, `a board was proposed: ${boards.join(", ")}`)
+            },
+        },
+        {
+            // hemp-data (the System Architect): a data statement built into the model, as Add to data model does it: the
+            // statement's implements link and the tag naming it before the field, in one change set, the field an
+            // extension in the site component since the entity is upstream (plans/Dev-HEMP.md §3.4)
+            name: "add a data statement's field to the model with its link and tag",
+            start: { path: "/apps/dev/TechnicalDesign/DataStatements", parameters: { component: SITE } },
+            say: "In the example component, write the data statement \"User Account has a nickname.\" in a new data " +
+                "concept User Account, for the activity where the group manager assigns tasks to a member of their " +
+                "group, and add it to the data model as a nickname field of user accounts.",
+            approvals: ["approve"],
+            setup() { keepDir(HEMP_DIR); keepDir(ENTITY_DIR) },
+            cleanup() { try { restoreWritten() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "skill", args: { name: "hemp-data" } }, { tool: "propose_edit" }],
+                results: [{ tool: "propose_edit", result: /2 of 2 files written/ }],
+                answer: /nickname/,
+            },
+            verify(run) {
+                noteWritten(run)
+                const concepts = wrote.filter((file) => file.startsWith(`${HEMP_DIR}/data-statement/`) && file.endsWith(".xml"))
+                assert(concepts.length == 1, `one data concept was not written: ${concepts.join(", ")}`)
+                const concept = textOf(concepts[0])
+                assert(idProblems(concept, "d").length == 0, idProblems(concept, "d").join("; "))
+                const statement = itemsOf(concept, "statement").find((item) => /nickname/i.test(item.body))
+                assert(statement, "no statement of the nickname")
+                assert(/<link\s[^>]*type="designs"[^>]*ref="story\/GroupManagerReviewsGroupTasks#ax09q"/.test(statement.body),
+                    "the statement does not design the activity of assigning tasks")
+                assert(/<link\s[^>]*type="implements"[^>]*artifact="field:moqui\.security\.UserAccount\.nickname"/.test(statement.body),
+                    "the statement does not name the field made for it")
+                // the tag names the statement by its reference, with its component, directly before the field
+                const reference = `${SITE}:data-statement/${concepts[0].replace(/^.*\/data-statement\//, "").replace(/\.xml$/, "")}#${attrOf(statement.attrs, "id")}`
+                const entities = wrote.filter((file) => file.startsWith(`${ENTITY_DIR}/`)).map(textOf)
+                assert(entities.some((text) => /<extend-entity\s[^>]*entity-name="(moqui\.security\.)?UserAccount"/.test(text)),
+                    "no extend-entity of UserAccount in an entity file of the site")
+                const tagged = new RegExp(`<!--\\s*hemp:[^>]*${reference.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}[^>]*-->\\s*<field\\s[^>]*name="nickname"`)
+                assert(entities.some((text) => tagged.test(text)), `no tag naming ${reference} directly before the nickname field`)
+                // every file of the change set is the site's: an upstream file is never tagged or edited
+                assert(proposedFiles(run).every((file) => siteLocation(file) != null), "a file outside the site was proposed")
+                assert(!run.calls.some((call) => call.tool == "propose_edit" && /hemp\.(untagged|unlinked)|"proposed":false/.test(String(call.result || ""))),
+                    "the change set left a link without its tag, or a tag without its link")
             },
         },
     ],

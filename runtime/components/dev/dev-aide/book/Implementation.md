@@ -24,6 +24,11 @@ will be involved to produce quality software. If the requirements are correct an
 and accurately based on the requirements, then an implementation based on the design will satisfy the needs of the
 organization to manage and automate its activities.
 
+**In Dev AIDE.** Dev Assist's recipes, such as adding a field and showing it, can start from a design, a data
+statement and an outline element, and before changing an artifact the agent asks for its trace, so the change is made
+for the activity and the design it serves; what it builds from a design gets the design's link and its tag in one change
+set, and a field's data mapping gets its `maps` link, which has no tag.
+
 ## Quality assurance
 
 Whichever tools and methods you use for testing, the basis of the tests is the same requirement and design artifacts
@@ -44,7 +49,9 @@ development (writing tests before functional code), be they low-level or high-le
 high-level activity of chapter 2, and its two screens hold the record of the review and the tests: [Implementation
 Review](/qapps/dev/Review/Implementation) and [Test Scenario](/qapps/dev/Review/TestScenarios), where the high level
 test scenarios are, with the component's specs below them. Each is a file of the component's `hemp/` set, in git with
-the code it reviews and tests.
+the code it reviews and tests. Dev Assist's `hemp-review` skill drafts each role's comparison of what was built with the
+artifact it came from, found by the trace, and lists the scenario steps whose feature is not written yet; the marks stay
+the reviewer's.
 
 ### Implementation review
 

@@ -92,6 +92,31 @@ feature("every relative link of the book opens a chapter, a heading of one or a 
     }
 })
 
+// The dev agent's skills (skill/, plans/Dev-HEMP.md §10) name the book's sections they work from as
+// `book/<chapter>#<heading>`, which the agent reads with its source tool
+feature("every section of the book a skill of the dev agent names is there", {
+    when() {
+        problems = []
+        named = 0
+        const walk = location =>
+            (ec.resource.getLocationReference(location).getDirectoryEntries() || []).forEach(entry => {
+                const at = location + "/" + entry.getFileName()
+                if (entry.isDirectory()) return walk(at)
+                if (!at.endsWith(".md")) return
+                for (const match of (ec.resource.getLocationText(at) || "").matchAll(/`book\/([^`\s]+)`/g)) {
+                    named++
+                    const problem = relativeProblem("README.md", match[1])
+                    if (problem) problems.push(at + ": " + problem)
+                }
+            })
+        walk("component://dev-aide/skill")
+    },
+    then() {
+        problems.join("; ") == ""
+        named > 10
+    }
+})
+
 feature("every Dev AIDE screen the book links to exists", {
     when() {
         const lib = book()

@@ -603,8 +603,30 @@ and SECA files ready) and names it in Settings.
 
 Dev Assist is the `dev` agent of the Assist drawer, picked by default on Dev AIDE pages, with its skills and recipes
 (`skill/`, `skill/recipes/`: add a field and show it, a list column, a filter, a picklist, a status flow, a related
-section, a button that calls a service, a list and detail, a spec from a Try). Its tools
-([Assist, Development tools](../ai/Assist.md#development-tools)):
+section, a button that calls a service, a list and detail, a spec from a Try). A recipe that changes a screen, form
+or entity asks for its trace first, and one that starts from a design (a data statement and an outline element for a
+field, a Screen Outline for a list and detail) writes the design's link with its tag in the same change set.
+
+**The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
+HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
+which the agent reads with `source`, and each writing only through `propose_edit` change sets:
+
+| Skill | Role | Does |
+| --- | --- | --- |
+| `hemp-interview` | Business Analyst | Writes what the Expert User tells as activities by the book's rules, parks crosscutting ideas as Ideas to Incorporate, proposes splits into detailed stories, asks what is missing; on a story it is given, finds what the save's checks cannot (a passive sentence, a why, a design idea) |
+| `hemp-analysis` | Business Analyst | For each activity not analysed, searches the upstream components through the index and proposes an overlap naming their screens and services, or a gap |
+| `hemp-outline` | UI Designer | Drafts Screen Outlines from the gap activities, each element linked to its activities; never writes a board, and says to use Draw sketch for a layout sketch |
+| `hemp-data` | System Architect | Writes Data Statements from the activities and the outlines' fields, proposes their mapping and the model's extensions, each statement's link with its tag |
+| `hemp-review` | each role | Compares an implementation with the design or story it came from, found by the trace, and lists the differences; the review's marks stay the user's |
+
+On the HEMP screens the drawer offers prompts that name the artifact open and load the role's skill: Check this story
+and What comes next in this story? (Process Story), Incorporate the open ideas (Requirement Statement), Analyse this
+story (Existing System), Outline the gaps of this story and Review this outline's screen (Screen Outline), Write data
+statements (Data Statement), the review of a process outline's or an interface's service, and Review what was built
+for this story (Review). The evaluation tasks of the interview, outline and data skills are in
+`test/agent/dev.agent.js` with the others ([Tests](#tests)).
+
+Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
 - `artifact`, `source` and `check` read the index, a file or element, and the checks of a file or of proposed text (an
   XML file's schema, references and expressions; a JavaScript file's syntax). An `artifact` answer names the site

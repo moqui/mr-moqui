@@ -61,6 +61,28 @@ along with this software (see the LICENSE.md file). If not, see
         <assist-prompt label="Where is this used?" text="Where is the artifact at my cursor used? List the screens, services and rules."/>
         <assist-prompt label="What does my site customize here?" text="What does the site component extend of the artifact I have open, and is any extension broken?"/>
         <assist-prompt label="Fix the problems in this file" text="Fix the problems in the file I have open, as a change set."/>
+        <!-- on the HEMP screens, prompts that name the artifact open there and load the role's skill by its @name
+            (skill/hemp-*.md, plans/Dev-HEMP.md §10) -->
+        <assist-prompt label="Check this story" screen="dev/Requirements/Stories"
+                text="@hemp-interview Check the story I have open against the book's rules (an actor in each sentence, no system as an actor, record and review as the verbs, no why and no design) and propose the fixes as a change set."/>
+        <assist-prompt label="What comes next in this story?" screen="dev/Requirements/Stories"
+                text="@hemp-interview Interview me about the story I have open: ask what happens next and what is missing, then write the activities."/>
+        <assist-prompt label="Incorporate the open ideas" screen="dev/Requirements/Statements"
+                text="@hemp-interview Incorporate the open ideas of the requirement statements I have open into the activities of the component's stories, as a change set."/>
+        <assist-prompt label="Analyse this story" screen="dev/ExistingSystem"
+                text="@hemp-analysis Analyse the story I have open against the upstream components: propose an overlap or a gap for each activity not analysed yet."/>
+        <assist-prompt label="Outline the gaps of this story" screen="dev/UiDesign/Outlines"
+                text="@hemp-outline Draft Screen Outlines for the gap activities that no outline designs yet, of the story the outline I have open designs (or of the component's stories)."/>
+        <assist-prompt label="Review this outline's screen" screen="dev/UiDesign/Outlines"
+                text="@hemp-review Compare the screen built from the outline I have open with the outline, and list the differences."/>
+        <assist-prompt label="Write data statements" screen="dev/TechnicalDesign/DataStatements"
+                text="@hemp-data Write Data Statements for the activities of the component I have open that no statement covers, and propose their mapping to the data model."/>
+        <assist-prompt label="Review this process outline's service" screen="dev/TechnicalDesign/ProcessOutlines"
+                text="@hemp-review Compare the service built from the process outline I have open with the outline, and list the differences."/>
+        <assist-prompt label="Review this interface's service" screen="dev/TechnicalDesign/SystemInterfaces"
+                text="@hemp-review Compare the service built from the system interface I have open with the interface, and list the differences."/>
+        <assist-prompt label="Review what was built for this story" screen="dev/Review"
+                text="@hemp-review Compare what was built for the story I have open with its designs, activity by activity, and list the differences, with its scenario's steps that have no written feature."/>
     </shell-providers>
     <widgets>
         <subscreens-panel id="dev-aide-app" type="popup"/>

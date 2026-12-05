@@ -30,7 +30,9 @@ reason. The descriptions of a story are one file, `hemp/analysis/<Story>.xml` be
 its first description and renamed with the story; each description has its own id (`n` and four characters) and a link
 of the type `analysed` to each activity it covers, so the story does not have to be edited to point at it, and the
 story's rows show the result anyway. A component built from scratch skips this step: while no analysis names any
-activity of a component, every one of its activities counts as a gap.
+activity of a component, every one of its activities counts as a gap. Dev Assist's `hemp-analysis` skill drafts the
+analysis of a story: for each activity not analysed it searches the upstream components through the artifact index
+and proposes an overlap naming the screens and services that do it, or a gap, as a change set to accept.
 
 Each activity's state is worked out from the files, never typed in: not analysed, overlap, partial overlap, gap or no
 system interaction from its descriptions; then designed, once a screen outline element, a process outline or a system

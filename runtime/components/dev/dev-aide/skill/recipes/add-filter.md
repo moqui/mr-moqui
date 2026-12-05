@@ -10,6 +10,9 @@ surfaces: [drawer]
 aliases: [filter, search field, find by]
 risk: confirm
 ---
+Before changing the page's screen, `artifact` trace it (`{action: "trace", id: "<screen id>"}`): the designs and
+activities it and its extensions were built for, so the change keeps to them or says which one it departs from.
+
 ## Steps
 1. `artifact` and `source`: the list and its find form; a list filters by a field when its find uses
    `search-form-inputs` (say why not otherwise).
