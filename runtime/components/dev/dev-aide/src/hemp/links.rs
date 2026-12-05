@@ -310,6 +310,26 @@ pub(crate) fn add_link_text(
     apply(text, &[op])
 }
 
+/// Whether the item `id` (the file's root for `None`) of a file of `component` whose outline is `outline` has a link of
+/// the type `name` to `target`.
+///
+/// # Errors
+///
+/// Returns an error when the item is not there.
+pub(crate) fn has_link(
+    outline: &OutlineNode,
+    component: &str,
+    id: Option<&str>,
+    name: &str,
+    target: &LinkTarget,
+) -> Result<bool, LibError> {
+    let node = item_node(outline, id)?;
+    Ok(node
+        .children
+        .iter()
+        .any(|link| is_link_to(link, name, target, component)))
+}
+
 /// `text` without the link of the type `name` to `target` under the item `id` (the root for `None`).
 ///
 /// # Errors
@@ -715,7 +735,7 @@ const SCAN_LIMIT: usize = 20_000;
 
 /// The files under `dir` (but `hemp`, hidden directories and build output) that may hold a tag: the kinds the index
 /// reads tags in, with `hemp:` in their text.
-fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
+pub(crate) fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut looked = 0;
     let mut stack = vec![dir.to_path_buf()];
@@ -846,6 +866,25 @@ pub(crate) fn refuse_site_existing(id: &str, component: Option<&str>, sites: &[S
     }
 }
 
+/// Refuse a built-for link type (`implements`, `prototype`, `spec`, `code`: its registry rows' tag column says yes)
+/// for `add#HempLink` and `remove#HempLink`: such a link goes with its tag in the target, which `service` (the built-for
+/// service, [`super::built`]) writes and takes out in the same change set.
+///
+/// # Errors
+///
+/// Returns the refusal, naming the service to use.
+pub(crate) fn refuse_built_type(name: &str, service: &str) -> Result<(), LibError> {
+    if registry::LINKS
+        .iter()
+        .any(|link| link.name == name.trim() && link.tag == registry::Tag::Yes)
+    {
+        return Err(LibError::new(format!(
+            "a {name} link is built for its target and carries a tag there: use {service}, which writes both together"
+        )));
+    }
+    Ok(())
+}
+
 /// `add#HempLink`: a link of `type` from the item `reference` (or its file) to `ref`, `artifact` or `file`, validated by
 /// the registry; a HEMP target must be there (or in a component not loaded), an artifact in the index when it is built,
 /// and an overlap's `existing` artifact of an upstream component, never a site component's.
@@ -858,6 +897,7 @@ fn add_link(
     let _authz = ec.disable_authz();
     let (set, path, id) = item_of(&context, parameters)?;
     let name = text(parameters, "type");
+    refuse_built_type(&name, "link#HempBuilt")?;
     let target = LinkTarget::of(parameters)?;
     match &target {
         LinkTarget::Ref(value) => {
@@ -893,6 +933,7 @@ fn remove_link(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let (set, path, id) = item_of(&context, parameters)?;
+    refuse_built_type(&text(parameters, "type"), "unlink#HempBuilt")?;
     let target = LinkTarget::of(parameters)?;
     let loaded = require_file(&context, &set, &path)?;
     super::check_hash(

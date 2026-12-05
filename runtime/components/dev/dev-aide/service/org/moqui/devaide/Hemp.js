@@ -135,7 +135,7 @@ const PHASES = [
                 "Data Statement",
                 "System Architect",
                 "A sentence about data an activity records or reviews, the bridge from the requirements to the data model.",
-                "",
+                "TechnicalDesign/DataStatements",
                 true
             ],
             [
@@ -149,7 +149,7 @@ const PHASES = [
                 "Data Mapping",
                 "System Architect",
                 "Each field of a screen outline or a system interface mapped to a field of the data model.",
-                "",
+                "TechnicalDesign/DataMapping",
                 true
             ],
             [
@@ -163,14 +163,14 @@ const PHASES = [
                 "Process Outline",
                 "System Architect",
                 "An automated process in pseudo code, with what triggers it: a time or a user's action.",
-                "",
+                "TechnicalDesign/ProcessOutlines",
                 true
             ],
             [
                 "System Interface",
                 "System Architect",
                 "An interaction with another system (a web service, a file drop, an API call) with its fields mapped to the data model.",
-                "",
+                "TechnicalDesign/SystemInterfaces",
                 true
             ]
         ]
@@ -304,7 +304,11 @@ const HELP_TITLES = {
     "Requirement Statement": "About Requirement Statements",
     "Experience Story": "About Experience Stories",
     "Business Case": "About the Business Case",
-    Board: "About Boards"
+    Board: "About Boards",
+    "Data Statement": "About Data Statements",
+    "Data Mapping": "About Data Mapping",
+    "Process Outline": "About Process Outlines",
+    "System Interface": "About System Interfaces"
 }
 function help(name) {
     const about = ABOUT[name]

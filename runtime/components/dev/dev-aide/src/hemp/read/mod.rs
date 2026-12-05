@@ -17,7 +17,7 @@
 //! all items are picked,* **Packer** packs the shipment."), the actors with the activities that name each, the
 //! requirement statements and ideas, the business case, the experience stories, and the links of an item both ways.
 //! The files are read directly (a worktree root is never indexed); the index answers only the tags in implementation
-//! files.
+//! files. The single files' views are [`files`], the activity pickers' read [`activities`], the links [`links`].
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -32,6 +32,13 @@ use moqui_lib::xml_edit::OutlineNode;
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
+pub(crate) mod activities;
+mod files;
+mod links;
+
+pub(crate) use files::activities_naming;
+pub(crate) use links::{incoming_links, tags_naming};
+
 use super::{child_text, outline_of, qualified, read_file, read_only_reason, scope, set_of, sets, Set};
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, text, Context};
@@ -40,15 +47,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(get_components), get_components)?;
     registry.service_function(moqui_core::service_location!(get_story_tree), get_story_tree)?;
     registry.service_function(moqui_core::service_location!(get_story), get_story)?;
-    registry.service_function(moqui_core::service_location!(get_actors), get_actors)?;
-    registry.service_function(moqui_core::service_location!(get_requirements), get_requirements)?;
-    registry.service_function(moqui_core::service_location!(get_business_case), get_business_case)?;
-    registry.service_function(
-        moqui_core::service_location!(get_activity_objectives),
-        get_activity_objectives,
-    )?;
-    registry.service_function(moqui_core::service_location!(get_experience), get_experience)?;
-    registry.service_function(moqui_core::service_location!(get_links), get_links)
+    files::register(registry)?;
+    activities::register(registry)?;
+    links::register(registry)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -502,6 +503,25 @@ pub(crate) fn header(context: &Context, set: &Set, out: &mut Parameters) {
     out.insert("readOnlyReason".into(), Value::string(reason.unwrap_or_default()));
 }
 
+/// The hash of the set's file `path` under `hemp/` as read now, "" when it is not there or cannot be read: what a
+/// screen gives back with a write, so a file changed since is refused (`check_hash`).
+pub(crate) fn hash_of(context: &Context, set: &Set, path: &str) -> String {
+    match read_file(context, set, path) {
+        Ok(Some(loaded)) => loaded.hash,
+        Ok(None) => String::new(),
+        Err(err) => {
+            tracing::error!("HEMP: {}:{path} was not read for its hash: {err}", set.component);
+            String::new()
+        }
+    }
+}
+
+/// The answer's `path` and `hash` of the set's file `path` under `hemp/`.
+fn file_parts(context: &Context, set: &Set, path: &str, out: &mut Parameters) {
+    out.insert("path".into(), Value::string(set.relative(path)));
+    out.insert("hash".into(), Value::string(hash_of(context, set, path)));
+}
+
 /// `get#HempComponents`: the component picker's list (§4, D17): every component with a `hemp/` set and every site
 /// component, the site components first, each with its root, whether it has a set, and whether it is read only (an
 /// upstream component, for one who may not edit upstream) and why.
@@ -719,6 +739,11 @@ fn get_story(
     out.insert("description".into(), Value::string(child_text(&outline, "description")));
     out.insert("path".into(), Value::string(set.relative(&path)));
     out.insert("hash".into(), Value::string(&loaded.hash));
+    // the component's actors.xml as read, for a New actor of the editor
+    out.insert(
+        "actorsHash".into(),
+        Value::string(hash_of(&context, &set, "actors.xml")),
+    );
     out.insert("rows".into(), json_value(&rows));
     out.insert("removedRows".into(), json_value(&removed));
     out.insert("periods".into(), json_value(&periods));
@@ -731,449 +756,5 @@ fn get_story(
                 .collect::<Vec<_>>(),
         ),
     );
-    Ok(out)
-}
-
-/// The activities of every story in scope that name the actor `id` of `component`: a token `id` in that component's
-/// stories, `component:id` in another's. Each as reference, story, story title, id and sentence.
-pub(crate) fn activities_naming(catalog: &Catalog<'_>, component: &str, id: &str) -> Vec<Json> {
-    let mut found = Vec::new();
-    for set in &catalog.sets {
-        for path in catalog.stories(&set.component) {
-            for row in catalog.rows(&set.component, &path) {
-                if row.kind != "activity" || row.removed {
-                    continue;
-                }
-                let names = row.actors.split_whitespace().any(|token| {
-                    let (owner, name) = token.split_once(':').unwrap_or((&set.component, token));
-                    owner == component && hemp::actor_id(name) == id
-                });
-                if names {
-                    let story = super::file_ref(&path);
-                    found.push(json!({
-                        "reference": format!("{}:{story}#{}", set.component, row.id),
-                        "component": set.component, "story": story,
-                        "storyTitle": catalog.title(&set.component, &path), "id": row.id, "sentence": row.text,
-                    }));
-                }
-            }
-        }
-    }
-    found
-}
-
-/// `get#HempActors`: the Actor Definitions of a component (the glossary, §5): each actor's id, name, nature,
-/// description, tombstone and earlier ids, and the activities of every story in scope that name it.
-fn get_actors(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::View)?;
-    let set = set_of(&context, parameters)?;
-    let catalog = Catalog::new(&context, &set);
-    let show_removed = flag(parameters, "showRemoved");
-    let rows: Vec<Json> = catalog
-        .outline(&set.component, "actors.xml")
-        .map(|outline| actors_of(&outline))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|actor| show_removed || !actor.removed)
-        .map(
-            |super::read::ActorDef {
-                 id,
-                 name,
-                 nature,
-                 description,
-                 removed,
-                 was,
-             }| {
-                let activities = activities_naming(&catalog, &set.component, &id);
-                json!({
-                    "id": id, "name": name, "nature": nature, "description": description, "removed": removed,
-                    "was": was, "reference": format!("{}:actors#{id}", set.component),
-                    "activityCount": activities.len(), "activities": activities,
-                })
-            },
-        )
-        .collect();
-    let mut out = Parameters::new();
-    header(&context, &set, &mut out);
-    out.insert("actors".into(), json_value(&rows));
-    Ok(out)
-}
-
-/// `get#HempRequirements`: the Requirement Statements and Ideas to Incorporate of a component, in file order: id, kind
-/// (`requirement` or `idea`), text, an idea's status, tombstone, and the links with their activities' sentences.
-fn get_requirements(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::View)?;
-    let set = set_of(&context, parameters)?;
-    let catalog = Catalog::new(&context, &set);
-    let show_removed = flag(parameters, "showRemoved");
-    let rows: Vec<Json> = catalog
-        .outline(&set.component, "requirements.xml")
-        .map(|outline| {
-            outline
-                .children
-                .iter()
-                .filter(|node| matches!(node.name.as_str(), "requirement" | "idea"))
-                .filter(|node| show_removed || node.attr("removed") != Some("true"))
-                .map(|node| {
-                    let id = node.attr("id").unwrap_or_default();
-                    json!({
-                        "id": id, "kind": node.name, "text": child_text(node, "text"),
-                        "status": if node.name == "idea" { node.attr("status").unwrap_or("open") } else { "" },
-                        "removed": node.attr("removed") == Some("true"),
-                        "was": node.attr("was").unwrap_or_default(),
-                        "reference": format!("{}:requirements#{id}", set.component),
-                        "links": link_rows(&catalog, node, &set.component),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut out = Parameters::new();
-    header(&context, &set, &mut out);
-    out.insert("requirements".into(), json_value(&rows));
-    Ok(out)
-}
-
-/// The objectives under `node` in file order, each with its depth and its parent's id.
-fn objective_rows<'n>(
-    node: &'n OutlineNode,
-    depth: usize,
-    parent: &str,
-    into: &mut Vec<(&'n OutlineNode, usize, String)>,
-) {
-    for objective in node.children.iter().filter(|child| child.name == "objective") {
-        into.push((objective, depth, parent.to_string()));
-        objective_rows(objective, depth + 1, objective.attr("id").unwrap_or_default(), into);
-    }
-}
-
-/// `get#HempBusinessCase`: the Business Case of a component (§5): its title and description, the narrative sections,
-/// and the objectives, general ones with the detailed ones under them, each with its priority, tombstone, depth,
-/// parent and the activities it links to with their sentences.
-fn get_business_case(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::View)?;
-    let set = set_of(&context, parameters)?;
-    let catalog = Catalog::new(&context, &set);
-    let show_removed = flag(parameters, "showRemoved");
-    let mut out = Parameters::new();
-    header(&context, &set, &mut out);
-    let outline = catalog.outline(&set.component, "business-case.xml");
-    out.insert("exists".into(), Value::Bool(outline.is_some()));
-    let Some(outline) = outline else {
-        out.insert("narratives".into(), Value::List(Vec::new()));
-        out.insert("objectives".into(), Value::List(Vec::new()));
-        return Ok(out);
-    };
-    out.insert("title".into(), Value::string(outline.attr("title").unwrap_or_default()));
-    out.insert("description".into(), Value::string(child_text(&outline, "description")));
-    let narratives: Vec<Json> = outline
-        .children
-        .iter()
-        .filter(|node| node.name == "narrative")
-        .map(|node| json!({"title": node.attr("title").unwrap_or_default(), "text": node.text.clone().unwrap_or_default()}))
-        .collect();
-    let mut found = Vec::new();
-    objective_rows(&outline, 0, "", &mut found);
-    let objectives: Vec<Json> = found
-        .into_iter()
-        .filter(|(node, ..)| show_removed || node.attr("removed") != Some("true"))
-        .map(|(node, depth, parent)| {
-            let id = node.attr("id").unwrap_or_default();
-            json!({
-                "id": id, "text": child_text(node, "text"), "priority": node.attr("priority").unwrap_or_default(),
-                "removed": node.attr("removed") == Some("true"), "was": node.attr("was").unwrap_or_default(),
-                "depth": depth, "parentId": parent, "reference": format!("{}:business-case#{id}", set.component),
-                "links": link_rows(&catalog, node, &set.component),
-            })
-        })
-        .collect();
-    out.insert("narratives".into(), json_value(&narratives));
-    out.insert("objectives".into(), json_value(&objectives));
-    Ok(out)
-}
-
-/// `get#HempActivityObjectives`: the Objectives of an activity dialog (§5): every live objective of the component's
-/// business case, with its depth and priority and whether it links to the activity `activity`.
-fn get_activity_objectives(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::View)?;
-    let set = set_of(&context, parameters)?;
-    let activity = qualified(&text(parameters, "activity"), &set.component)
-        .filter(|activity| activity.id.is_some())
-        .ok_or_else(|| LibError::new("name the activity by its reference (story/Name#id)"))?;
-    let catalog = Catalog::new(&context, &set);
-    let outline = catalog.outline(&set.component, "business-case.xml");
-    let mut found = Vec::new();
-    if let Some(outline) = &outline {
-        objective_rows(outline, 0, "", &mut found);
-    }
-    let rows: Vec<Json> = found
-        .into_iter()
-        .filter(|(node, ..)| node.attr("removed") != Some("true"))
-        .map(|(node, depth, parent)| {
-            let linked = node.children.iter().any(|link| {
-                link.name == "link"
-                    && link.attr("type") == Some("objective")
-                    && link
-                        .attr("ref")
-                        .and_then(|value| qualified(value, &set.component))
-                        .as_ref()
-                        == Some(&activity)
-            });
-            json!({
-                "id": node.attr("id").unwrap_or_default(), "text": child_text(node, "text"),
-                "priority": node.attr("priority").unwrap_or_default(), "depth": depth, "parentId": parent,
-                "linked": linked,
-            })
-        })
-        .collect();
-    let mut out = Parameters::new();
-    header(&context, &set, &mut out);
-    out.insert("activity".into(), Value::string(activity.to_string()));
-    out.insert(
-        "activityText".into(),
-        Value::string(catalog.activity_text(&activity).unwrap_or_default()),
-    );
-    out.insert(
-        "linkedIds".into(),
-        json_value(
-            &rows
-                .iter()
-                .filter(|row| row["linked"] == json!(true))
-                .map(|row| row["id"].clone())
-                .collect::<Vec<_>>(),
-        ),
-    );
-    out.insert("objectives".into(), json_value(&rows));
-    Ok(out)
-}
-
-/// `get#HempExperience`: the Experience Stories of a component, one per actor (`stories`: actor, title, paragraph
-/// count); with `actor`, that story's paragraphs too (id, text, tombstone, links).
-fn get_experience(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::View)?;
-    let set = set_of(&context, parameters)?;
-    let catalog = Catalog::new(&context, &set);
-    let stories: Vec<Json> = super::names_in(&set, "experience")
-        .into_iter()
-        .map(|name| {
-            let path = format!("experience/{name}.xml");
-            let outline = catalog.outline(&set.component, &path);
-            let actor = outline
-                .as_ref()
-                .and_then(|outline| outline.attr("actor").map(str::to_string))
-                .unwrap_or_else(|| name.clone());
-            json!({
-                "name": name, "actor": actor, "actorName": catalog.actor_name(&set.component, &actor),
-                "title": outline.as_ref().and_then(|o| o.attr("title").map(str::to_string)).unwrap_or_default(),
-                "paragraphCount": outline.as_ref().map_or(0, |o| o.children.iter()
-                    .filter(|p| p.name == "paragraph" && p.attr("removed") != Some("true")).count()),
-            })
-        })
-        .collect();
-    let mut out = Parameters::new();
-    header(&context, &set, &mut out);
-    out.insert("stories".into(), json_value(&stories));
-    let actor = text(parameters, "actor");
-    if !actor.is_empty() {
-        let path = format!("experience/{actor}.xml");
-        let outline = catalog
-            .outline(&set.component, &path)
-            .ok_or_else(|| LibError::new(format!("{}:experience/{actor} is not there", set.component)))?;
-        let show_removed = flag(parameters, "showRemoved");
-        let paragraphs: Vec<Json> = outline
-            .children
-            .iter()
-            .filter(|node| node.name == "paragraph")
-            .filter(|node| show_removed || node.attr("removed") != Some("true"))
-            .map(|node| {
-                let id = node.attr("id").unwrap_or_default();
-                json!({
-                    "id": id, "text": child_text(node, "text"), "removed": node.attr("removed") == Some("true"),
-                    "reference": format!("{}:experience/{actor}#{id}", set.component),
-                    "links": link_rows(&catalog, node, &set.component),
-                })
-            })
-            .collect();
-        out.insert("actor".into(), Value::string(&actor));
-        out.insert("title".into(), Value::string(outline.attr("title").unwrap_or_default()));
-        out.insert("path".into(), Value::string(set.relative(&path)));
-        out.insert("paragraphs".into(), json_value(&paragraphs));
-    }
-    Ok(out)
-}
-
-/// The id of the item a node is in: the nearest of it and its ancestors with an id (an actor's from its name), `None`
-/// for the file.
-fn owner_id(outline: &OutlineNode, path: &[usize]) -> Option<String> {
-    for depth in (1..=path.len()).rev() {
-        let node = super::at_path(outline, &path[..depth])?;
-        if let Some(id) = node.attr("id") {
-            return Some(id.to_string());
-        }
-        if node.name == "actor" {
-            return node.attr("name").map(hemp::actor_id);
-        }
-    }
-    None
-}
-
-/// `get#HempLinks`: the links of a HEMP item or file `reference` both ways (§3.3): `outgoing`, its own (an activity's
-/// actors and detailed story, and its `<link>`s), `incoming`, every link in the HEMP files and boards of the sets in
-/// scope that names it, and `tags`, the implementation files whose tag names it (from the index, for an indexed set).
-fn get_links(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::View)?;
-    let (set, path, id) = super::links::item_of(&context, parameters)?;
-    let target = Reference {
-        component: Some(set.component.clone()),
-        path: super::file_ref(&path).to_string(),
-        id: id.clone(),
-    };
-    let catalog = Catalog::new(&context, &set);
-    let mut outgoing: Vec<Json> = Vec::new();
-    if let Some(outline) = catalog.outline(&set.component, &path) {
-        let node = match &id {
-            Some(id) => super::find_id(&outline, id),
-            None => Some(&*outline),
-        };
-        if let Some(node) = node {
-            if node.name == "activity" {
-                for token in node.attr("actors").unwrap_or_default().split_whitespace() {
-                    let (owner, name) = token.split_once(':').unwrap_or((&set.component, token));
-                    outgoing.push(json!({
-                        "type": "actors", "attribute": "actors", "target": token,
-                        "reference": format!("{owner}:actors#{}", hemp::actor_id(name)),
-                        "summary": catalog.actor_name(&set.component, token),
-                    }));
-                }
-                if let Some(detail) = node.attr("detail").filter(|detail| !detail.trim().is_empty()) {
-                    let reference = qualified(detail, &set.component);
-                    outgoing.push(json!({
-                        "type": "detail", "attribute": "detail", "target": detail,
-                        "reference": reference.as_ref().map(ToString::to_string).unwrap_or_default(),
-                        "summary": reference.as_ref().map(|r| catalog.summary(r)).unwrap_or_default(),
-                    }));
-                }
-            }
-            outgoing.extend(link_rows(&catalog, node, &set.component));
-        }
-    }
-    let mut incoming: Vec<Json> = Vec::new();
-    for other in &catalog.sets {
-        for file in super::hemp_files(other) {
-            if file.ends_with(".excalidraw") {
-                let Some(loaded) = read_file(&context, other, &file)? else {
-                    continue;
-                };
-                if loaded.text.contains(&format!("\"hemp:{target}\"")) {
-                    incoming.push(json!({
-                        "type": "drawn", "from": format!("{}:{}", other.component, super::file_ref(&file)),
-                        "summary": "", "component": other.component, "path": other.relative(&file),
-                    }));
-                }
-                continue;
-            }
-            let Some(outline) = catalog.outline(&other.component, &file) else {
-                continue;
-            };
-            let mut stack = vec![&*outline];
-            while let Some(node) = stack.pop() {
-                // a tombstone keeps its content, hidden: its links are not the item's links any more
-                if node.attr("removed") == Some("true") {
-                    continue;
-                }
-                stack.extend(node.children.iter());
-                let mut named: Vec<(&str, Option<Reference>)> = Vec::new();
-                if node.name == "link" {
-                    named.push((
-                        node.attr("type").unwrap_or_default(),
-                        node.attr("ref").and_then(|value| qualified(value, &other.component)),
-                    ));
-                } else if node.name == "activity" {
-                    named.push((
-                        "detail",
-                        node.attr("detail").and_then(|value| qualified(value, &other.component)),
-                    ));
-                    for token in node.attr("actors").unwrap_or_default().split_whitespace() {
-                        let (owner, name) = token.split_once(':').unwrap_or((&other.component, token));
-                        named.push((
-                            "actors",
-                            Some(Reference {
-                                component: Some(owner.to_string()),
-                                path: "actors".into(),
-                                id: Some(hemp::actor_id(name)),
-                            }),
-                        ));
-                    }
-                }
-                for (kind, reference) in named {
-                    if reference.as_ref() != Some(&target) {
-                        continue;
-                    }
-                    let from = Reference {
-                        component: Some(other.component.clone()),
-                        path: super::file_ref(&file).to_string(),
-                        id: owner_id(&outline, &node.path),
-                    };
-                    incoming.push(json!({
-                        "type": kind, "from": from.to_string(), "summary": catalog.summary(&from),
-                        "component": other.component, "path": other.relative(&file), "line": node.line,
-                    }));
-                }
-            }
-        }
-    }
-    let mut tags: Vec<Json> = Vec::new();
-    if set.indexed && moqui_devkit::index::is_built(&context.factory) {
-        use moqui_devkit::autodoc::source::{DbSource, DocIndex};
-        let source = DbSource::new(std::sync::Arc::clone(&context.factory));
-        let kind = match &id {
-            Some(_) => catalog
-                .outline(&set.component, &path)
-                .and_then(|outline| super::links::kind_in(&outline, id.as_deref())),
-            None => registry::file_of_path(&path).map(|file| file.kind),
-        };
-        if let Some(kind) = kind {
-            let index_id = target.index_id(kind, &set.component);
-            match source.refs_of_type(&index_id, moqui_devkit::index::Direction::In, "hemp-tag") {
-                Ok(entries) => tags.extend(
-                    entries
-                        .into_iter()
-                        .map(|entry| json!({"path": entry.path, "line": entry.line, "from": entry.from})),
-                ),
-                Err(err) => tracing::error!("HEMP links: the tags of {index_id} were not read: {err}"),
-            }
-        }
-    }
-    let mut out = Parameters::new();
-    header(&context, &set, &mut out);
-    out.insert("reference".into(), Value::string(target.to_string()));
-    out.insert("summary".into(), Value::string(catalog.summary(&target)));
-    out.insert("outgoing".into(), json_value(&outgoing));
-    out.insert("incoming".into(), json_value(&incoming));
-    out.insert("tags".into(), json_value(&tags));
     Ok(out)
 }

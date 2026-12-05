@@ -45,6 +45,7 @@ use crate::workspace::{text, Context};
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(create_story), create_story)?;
     registry.service_function(moqui_core::service_location!(update_story), update_story)?;
+    registry.service_function(moqui_core::service_location!(delete_story), delete_story)?;
     registry.service_function(moqui_core::service_location!(add_activity), add_activity)?;
     registry.service_function(moqui_core::service_location!(update_activity), update_activity)?;
     registry.service_function(moqui_core::service_location!(add_break), add_break)?;
@@ -679,6 +680,144 @@ fn save(
             text,
         )],
     )
+}
+
+/// The refusal of deleting the file `what` while `naming` (the live links that name it or its items, from other files)
+/// or `tags` (the implementation files whose tags name them) is not empty, naming where they are.
+pub(crate) fn refuse_named(what: &str, naming: &[serde_json::Value], tags: &[String]) -> Result<(), LibError> {
+    if naming.is_empty() && tags.is_empty() {
+        return Ok(());
+    }
+    let mut from: Vec<String> = naming
+        .iter()
+        .filter_map(|link| {
+            link["from"]
+                .as_str()
+                .map(|from| from.split('#').next().unwrap_or(from).to_string())
+        })
+        .collect();
+    from.extend(tags.iter().cloned());
+    from.sort();
+    from.dedup();
+    let shown: Vec<String> = from.iter().take(5).cloned().collect();
+    let more = if from.len() > shown.len() {
+        format!(" and {} more", from.len() - shown.len())
+    } else {
+        String::new()
+    };
+    let count = naming.len() + tags.len();
+    Err(LibError::new(format!(
+        "{what} is not deleted: {count} {} it or what is in it, from {}{more}. Take those links out, or move what \
+         they name to another file, first",
+        if count == 1 { "link names" } else { "links name" },
+        shown.join(", ")
+    )))
+}
+
+/// The files named for the story `name` of `set` (`analysis/<Name>.xml`, `scenario/<Name>.xml`,
+/// `review/<Name>.xml`, whose `story` names it): they belong to it and go with it.
+fn files_of_story(context: &Context, set: &Set, name: &str) -> Result<Vec<(String, super::Loaded)>, LibError> {
+    let mut found = Vec::new();
+    for dir in ["analysis", "scenario", "review"] {
+        let path = format!("{dir}/{name}.xml");
+        if let Some(loaded) = super::read_file(context, set, &path)? {
+            let names_it = outline_of(&loaded.text).is_ok_and(|outline| {
+                outline
+                    .attr("story")
+                    .and_then(|story| qualified(story, &set.component))
+                    .is_some_and(|story| story.path == format!("story/{name}"))
+            });
+            if names_it {
+                found.push((path, loaded));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The index ids of the files `gone` (each reference with its text) and of every item in them: what a tag may name.
+pub(crate) fn gone_ids(gone: &[(Reference, String)]) -> Result<Vec<String>, LibError> {
+    let mut ids = Vec::new();
+    for (file, text) in gone {
+        let outline = outline_of(text)?;
+        let component = file.component.clone().unwrap_or_default();
+        if let Some(kind) = super::links::kind_in(&outline, None) {
+            ids.push(file.index_id(kind, &component));
+        }
+        let mut items: Vec<String> = ids_of(&outline).into_iter().collect();
+        items.sort();
+        for id in items {
+            if let Some(kind) = super::links::kind_in(&outline, Some(&id)) {
+                let item = Reference {
+                    id: Some(id),
+                    ..file.clone()
+                };
+                ids.push(item.index_id(kind, &component));
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// `delete#HempStory`: a whole story removed with the files named for it (its analysis, scenario and review), in one
+/// change set; refused while a live link of another file (another story's `detail`, a design's `designs`, a board) or
+/// an implementation file's tag names it or one of its activities, naming where. The file is in git: its history keeps
+/// it.
+fn delete_story(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::Extend)?;
+    let _authz = ec.disable_authz();
+    let (set, path, loaded) = story_of(&context, parameters)?;
+    let file = Reference {
+        component: Some(set.component.clone()),
+        path: super::file_ref(&path).to_string(),
+        id: None,
+    };
+    let name = file.name().to_string();
+    let own = files_of_story(&context, &set, &name)?;
+    let catalog = Catalog::new(&context, &set);
+    // what goes: the story and the files named for it; a link from any other file to one of them refuses the delete
+    let mut gone: Vec<(Reference, String)> = vec![(file.clone(), loaded.text.clone())];
+    for (other, other_loaded) in &own {
+        gone.push((
+            Reference {
+                component: Some(set.component.clone()),
+                path: super::file_ref(other).to_string(),
+                id: None,
+            },
+            other_loaded.text.clone(),
+        ));
+    }
+    let files: Vec<Reference> = gone.iter().map(|(reference, _)| reference.clone()).collect();
+    let skip = |component: &str, other: &str| {
+        component == set.component && (other == path || own.iter().any(|(own, _)| own == other))
+    };
+    let naming = super::read::incoming_links(
+        &context,
+        &catalog,
+        &|reference| files.contains(&reference.file()),
+        &skip,
+    )?;
+    let tags = super::read::tags_naming(&context, &set, &gone_ids(&gone)?);
+    refuse_named(&format!("{file}"), &naming, &tags)?;
+    let mut changes = vec![FileChange::remove(
+        &set.root_id,
+        &set.relative(&path),
+        &loaded.hash,
+        None,
+    )];
+    for (other, other_loaded) in &own {
+        changes.push(FileChange::remove(
+            &set.root_id,
+            &set.relative(other),
+            &other_loaded.hash,
+            None,
+        ));
+    }
+    changes::commit(&context, changes)
 }
 
 /// `create#HempStory`: a new story file `story/<name>.xml` (the name from the title when none is given, §3.2), of the

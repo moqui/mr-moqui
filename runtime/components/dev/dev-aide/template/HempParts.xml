@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
                 linkRows = (found.outgoing || []).filter(link => link.type == linkType)
                     .map(link => ({summary: link.summary || link.target, target: link.target, reference: link.reference}))
                 linksMayWrite = !found.error && !found.readOnly
-                linkParams = Object.assign({component, rootId, reference, linkType}, linkCarry || {})
+                linkParams = Object.assign({component, rootId, reference, linkType, linkHash: found.hash || ''}, linkCarry || {})
                 ]]></script>
         </actions><widgets>
             <label type="p" text="${linksSummary}" style="text-subtitle1"/>
@@ -116,8 +116,13 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="rootId" from="linkParams.rootId"><default-field><hidden/></default-field></field>
                     <field name="reference" from="linkParams.reference"><default-field><hidden/></default-field></field>
                     <field name="linkType" from="linkParams.linkType"><default-field><hidden/></default-field></field>
+                    <field name="linkHash" from="linkParams.linkHash"><default-field><hidden/></default-field></field>
                     <field name="actor" from="linkParams.actor"><default-field><hidden/></default-field></field>
                     <field name="view" from="linkParams.view"><default-field><hidden/></default-field></field>
+                    <!-- the Technical Design screens' own (DataStatements, ProcessOutlines, SystemInterfaces) -->
+                    <field name="concept" from="linkParams.concept"><default-field><hidden/></default-field></field>
+                    <field name="outline" from="linkParams.outline"><default-field><hidden/></default-field></field>
+                    <field name="interface" from="linkParams.interface"><default-field><hidden/></default-field></field>
                     <field name="activity"><default-field title="Link an activity" tooltip="Search the sentences of the stories"><drop-down allow-empty="true">
                         <dynamic-options transition="activityChoices" server-search="true" min-length="0"
                             parameter-map="{component: linkParams.component, rootId: linkParams.rootId}"/></drop-down></default-field></field>

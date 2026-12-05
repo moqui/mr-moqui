@@ -56,7 +56,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
 | **Existing System** | `ExistingSystem` | Its page (`Summary`) and Overlaps and Gaps (`ExistingSystem/Analysis`): a story's activities with their Overlap and Gap Descriptions and state ([Existing System](#existing-system)) |
 | **User Interface Design** | `UiDesign` | The phase's page |
-| **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Model (`TechnicalDesign/DataModel`, the entity modeler) and Initial Data (`TechnicalDesign/InitialData`, the data files) |
+| **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Statement (`TechnicalDesign/DataStatements`), Data Model (`TechnicalDesign/DataModel`, the entity modeler), Data Mapping (`TechnicalDesign/DataMapping`), Initial Data (`TechnicalDesign/InitialData`, the data files), Process Outline (`TechnicalDesign/ProcessOutlines`) and System Interface (`TechnicalDesign/SystemInterfaces`) ([Technical Design](#technical-design)) |
 | **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
 | **Review** | `Review` | The phase's page |
 | **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
@@ -180,6 +180,39 @@ interaction, not applicable, functionally supported and accepted (the newest rev
 analysis names has every activity a gap. A high-level activity has the least state of its detailed story's activities.
 The optional links (an element's form, `code` files), the tags and the commits never change a state; while the index is
 not built, nothing built can be verified and a link counts as written.
+
+### Technical Design
+
+Technical Design's screens ([Dev-HEMP §7.3, §7.4](../../plans/Dev-HEMP.md#73-data-statements-data-model-data-mapping);
+the method is chapter 6 of the book, which each screen's About opens) keep the System Architect's designs in the
+component's `hemp/` set. Each has the component picker (the site component by default), and an upstream set is read
+only, its actions shown disabled with the reason.
+
+- **Data Statement** (`TechnicalDesign/DataStatements.xml`): the data concepts (`hemp/data-statement/<Concept>.xml`, New
+  data concept) and their statements, each a sentence of two data concepts and a verb with an id `d....`. By story flow,
+  the component's activities in the order its stories tell them (summary story first, detailed stories under their
+  high-level activities) with the statements of each, and Add a statement on an activity's row; by data concept, a
+  concept's statements edited in rows, their Activities (`designs`), Delete (a tombstone) and Restore, and the Data model
+  dialog: what was made for the statement (`implements`), and **Add to data model**, which makes the entity, the field,
+  or for an upstream entity an `extend-entity` with the field in the component's entities file (the entity modeler's
+  rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it.
+- **Data Mapping** (`TechnicalDesign/DataMapping.xml`): by entity, every screen outline and system interface field that
+  maps (`maps`) to one of its fields, read from the HEMP files of the sets in scope (at most 500, an entity to narrow
+  them), each opening its outline or interface, a field the index no longer has marked.
+- **Process Outline** (`TechnicalDesign/ProcessOutlines.xml`): `hemp/process/<Name>.xml`, a trigger and steps in pseudo
+  code (`t....`), edited in rows, moved, deleted and restored, with Activities and Built as: the service, or an ECA rule
+  with an `id`, it became (a process a job runs names the job's service).
+- **System Interface** (`TechnicalDesign/SystemInterfaces.xml`): `hemp/interface/<Name>.xml`, a format, a transport and
+  fields (`f....`) each with its Maps to (the entity fields it carries, a usage link with no tag), with Activities and
+  Built as: the service or REST path it became.
+
+A **built-for link** (`implements`, `prototype`, `spec`, `code`) is written with its tag in the target in one change set
+by `src/hemp/built.rs` (`link#HempBuilt`, `unlink#HempBuilt`; Add to data model calls it too): `<!-- hemp: <component>:<ref> -->`
+before the element of the artifact in an XML file (the root for a screen or a data file), a `// hemp:` line in Rust or
+JavaScript (`<!-- -->` in a `.qvue`). It is refused for a usage type (`maps`, `existing`, written by `add#HempLink` with
+no tag), an ECA rule with no `id`, a row (a job, a document), and a target in a file the user may not write: an upstream
+file is never tagged. The services are in `HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`,
+`built.rs`); each write takes the design file's `hash` as read and is refused when it changed since.
 
 ### Boards
 

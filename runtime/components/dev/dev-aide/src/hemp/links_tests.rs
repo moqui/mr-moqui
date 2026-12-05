@@ -149,3 +149,14 @@ fn an_overlap_names_only_an_upstream_components_artifact() {
     // a service with no index to say its component is not refused: with the index built its row names it
     assert!(refuse_site_existing("service:mysite.PackServices.pack#Shipment", None, &sites).is_ok());
 }
+
+#[test]
+fn a_built_for_type_is_left_to_the_built_for_services() {
+    for name in ["implements", "prototype", "spec", "code"] {
+        let err = refuse_built_type(name, "link#HempBuilt").unwrap_err().to_string();
+        assert!(err.contains("use link#HempBuilt"), "{err}");
+    }
+    for name in ["designs", "maps", "existing", "requires", "analysed"] {
+        assert!(refuse_built_type(name, "link#HempBuilt").is_ok(), "{name}");
+    }
+}

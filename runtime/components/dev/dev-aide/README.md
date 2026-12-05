@@ -17,14 +17,17 @@ What is here:
   views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`), the
   dev agent's tools (`agent/`), and the HEMP services (`hemp/`, `HempServices.xml`: reading a component's `hemp/` set,
   the story editor's operations, the activity clipboard, links, Rename and Move, the Existing System's overlaps and
-  gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share;
-  plans/Dev-HEMP.md §3.6, §5, §7.1).
+  gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share; Technical
+  Design's data statements with Add to data model, data mapping, process outlines and system interfaces, and the
+  built-for link written with its tag in one change set, `hemp/built.rs`; plans/Dev-HEMP.md §3.4, §3.6, §5, §7.1,
+  §7.3, §7.4).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
   ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements
   (Business Case, Process Story, Actor Definition, Requirement Statement, Experience Story: `screen/DevAide/Requirements/`
   over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
-  `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
+  `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Statement, Data Model, Data Mapping, Initial Data, Process Outline, System Interface:
+  `screen/DevAide/TechnicalDesign/` with `template/HempTechnical.xml`), Implementation (Screen, Service &
   API, ECA Rule, Customization), Review and Boards (the component's boards and layout sketches and the board editor,
   `screen/DevAide/Boards/` over `service/org/moqui/devaide/Boards.js` and `BoardServices.xml`), then Workspace, Repositories, Artifacts, Tasks and Settings, then
   Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the

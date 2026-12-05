@@ -345,7 +345,9 @@ An outline, with its links, and the screen made from it, with its tag:
   - A site's extension of an upstream screen: its `screen-extend:` artifact and that file's forms, never an `anchor:`
     of the base screen. The trace reaches it from the base screen through the extension's own `extend` reference.
   - An extended field: `field:<entity>.<field>` or the entity, never the `extend-entity:` artifact, which has no
-    children in the index.
+    children in the index. (Amended 2026-12-05, in P4: a data statement that Add to data model maps to an upstream
+    entity with no field names the site's `extend-entity:`, the registry's one target in a file the user can write,
+    which carries the tag; the upstream entity's own file is never tagged. With a field it names the field.)
   - An ECA rule only when it has an `id`: an unnamed rule's key is its target and an ordinal, and removing the rule
     before it moves the link to its neighbour.
   - Never a `job:`, `document:`, `email:` or `dbform:`: they are rows, in the database index only, so the server

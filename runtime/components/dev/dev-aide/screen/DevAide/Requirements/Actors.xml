@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="createActor">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('create#HempActor', {component, rootId, name: actorName || '', nature: nature || '', description: description || ''})
+                .write('create#HempActor', {component, rootId, hash: hash || '', name: actorName || '', nature: nature || '', description: description || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="updateActor">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('update#HempActor', {component, rootId, actorId, nature: nature || '', description: description || ''})
+                .write('update#HempActor', {component, rootId, hash: hash || '', actorId, nature: nature || '', description: description || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="renameActor">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('rename#HempActor', {component, rootId, actorId, name: newName || ''})
+                .write('rename#HempActor', {component, rootId, hash: hash || '', actorId, name: newName || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="deleteActor">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('delete#HempActor', {component, rootId, actorId})
+                .write('delete#HempActor', {component, rootId, hash: hash || '', actorId})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="restoreActor">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('restore#HempItem', {component, rootId, reference})
+                .write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -71,6 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const pick = lib.picker(component, rootId)
             const found = lib.read('get#HempActors', {component: pick.component, rootId: pick.rootId, showRemoved: true})
+            fileHash = found.hash || ''
             hempHead = lib.head(pick, found, 'actors.xml', 'Actor Definition')
             mayWrite = !found.error && !found.readOnly
             readView = view == 'read'
@@ -96,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="NewActor" transition="createActor" focus-field="actorName">
                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                     <field name="actorName"><default-field title="Name" tooltip="As the stories name it: Packer, Customer Service Rep"><text-line size="30"/></default-field></field>
                     <field name="nature"><default-field title="Nature"><drop-down no-current-selected-key="person">
                         <option key="person" text="Person"/><option key="organization" text="Organization"/><option key="system" text="Another system"/></drop-down></default-field></field>
@@ -114,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
                     text="No Actor Definitions yet: add each actor the stories name, with its nature and its primary roles and responsibilities."/>
             <!-- hemp: dev-aide:outline/Actors#e4pbi -->
             <form-list name="ActorRows" list="actorRows" transition="updateActor" paginate="false">
-                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/></hidden-parameters>
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
                 <field name="actorId" from="id"><default-field><hidden/></default-field></field>
                 <field name="name"><default-field title="Actor"><display style="text-weight-bold"/></default-field></field>
                 <field name="nature">
@@ -134,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <form-single name="RenameActor" transition="renameActor">
                                 <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                 <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
                                 <field name="actorId" from="id"><default-field><hidden/></default-field></field>
                                 <field name="newName" from="name"><default-field title="Name"
                                         tooltip="Every activity, link and tag naming the actor is rewritten, and its experience story renamed with it"><text-line size="30"/></default-field></field>
@@ -142,7 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                         <link url="deleteActor" text="Delete" btn-type="danger" link-type="hidden-form"
                                 confirmation="Delete the actor ${name}? It is refused while an activity names the actor."
-                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, actorId: id}"/>
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, actorId: id}"/>
                     </button-menu>
                 </default-field></field>
                 <columns type="mobile">
@@ -156,7 +159,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="name"><default-field title="Actor"><display/></default-field></field>
                         <field name="restore" align="right"><default-field title="">
                             <link url="restoreActor" text="Restore" link-type="hidden-form" condition="mayWrite"
-                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, reference: reference}"/></default-field></field>
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, reference: reference}"/></default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="name"/></column>
                             <column><field-ref name="restore"/></column>

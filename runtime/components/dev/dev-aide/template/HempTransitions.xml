@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             if (!activity) ec.message.addError('Pick the activity to link')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('add#HempLink', {component, rootId, reference, type: linkType, ref: activity})
+                .write('add#HempLink', {component, rootId, hash: linkHash || '', reference, type: linkType, ref: activity})
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>
@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="removeLink">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('remove#HempLink', {component, rootId, reference, type: linkType, ref: linkRef})
+                .write('remove#HempLink', {component, rootId, hash: linkHash || '', reference, type: linkType, ref: linkRef})
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>

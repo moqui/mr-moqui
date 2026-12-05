@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Process Outlines" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Technical Design › Process Outline (plans/Dev-HEMP.md §7.4): a component's automated processes, each a
+        trigger and steps in pseudo code, with the activities it designs and the service or ECA rule it became.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines/Links.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines/Built.xml"/>
+    <link type="code" file="src/hemp/process.rs"/>
+    <link type="code" file="src/hemp/built.rs"/>
+    <section id="s00wl" title="Process Outlines">
+        <element id="e7m06" kind="table" label="Process outlines">
+            <shows>each outline's process, trigger, step count, the activities it designs and what it was built as</shows>
+            <interaction>an outline opened; New process outline</interaction>
+            <response>the outline's steps; process/(Name).xml made</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#OutlineRows"/>
+            <link type="designs" ref="story/TechnicalDesign#aej65"/>
+        </element>
+    </section>
+    <section id="sikke" title="A process outline">
+        <element id="ebub1" kind="table" label="Steps">
+            <shows>the trigger, and the steps in pseudo code in order</shows>
+            <interaction>a step changed and Save clicked; Move up, Move down, Delete; a new step added below</interaction>
+            <response>the outline's file saved, given its hash as read</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#StepRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#updateStep:any"/>
+            <link type="designs" ref="story/TechnicalDesign#aej65"/>
+        </element>
+        <element id="ei8ps" kind="form" label="Built as">
+            <shows>the service, or the ECA rule with an id, the process became (for a process a job runs, the job's
+                service)</shows>
+            <interaction>what was built picked from the artifact index, or a code file named; Remove</interaction>
+            <response>the implements link and its tag written together, or taken out together</response>
+            <link type="designs" ref="story/TechnicalDesign#atyu5"/>
+            <link type="designs" ref="story/TechnicalDesign#aej65"/>
+        </element>
+    </section>
+</screen-outline>
