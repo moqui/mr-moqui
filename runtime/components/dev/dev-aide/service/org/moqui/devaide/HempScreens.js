@@ -292,16 +292,22 @@ function detailedStories(main) {
     return out
 }
 
-// A story's prose: its paragraphs (a break or a period starts one), each sentence as markdown, a high-level activity in
-// bold linking its detailed story (on this page when shown, else its own View); and the same as print blocks.
+// A story's prose: its paragraphs (a break or a period starts one, and an alternate flow is a paragraph of its own, as
+// the book keeps it next to the primary flow), each sentence as markdown, a high-level activity in bold linking its
+// detailed story (on this page when shown, else its own View); and the same as print blocks.
 function prose(answer, linkOf) {
     const blocks = []
     let parts = []
+    let depth = 0
     const flush = () => {
         if (parts.length) blocks.push({kind: "paragraph", parts})
         parts = []
     }
     for (const row of answer.rows || []) {
+        if (row.kind === "activity" && (row.depth || 0) !== depth) {
+            flush()
+            depth = row.depth || 0
+        }
         if (row.kind === "break") flush()
         else if (row.kind === "period") {
             flush()
