@@ -241,8 +241,8 @@
         ],
         // the dashed line between the user interface and the technical designs
         separator: [[612, 862], [1200, 862]],
-        // a card is wide enough for its name on one line: Screen Flow Diagram and Functional Wireframe are wider than the
-        // rest (Graphic Design narrower to make room), or their names were cut
+        // a card is wide enough for its name on one line: Screen Flow Diagram, Functional Wireframe and the Low Level (Task)
+        // Test Scenario are wider than the rest (Graphic Design narrower to make room), or their names were cut
         cards: [
             { name: "Requirement Statement", role: "BA", x: 139, y: 49, width: 392, height: 84 },
             { name: "Business Case", role: "EU", x: 235, y: 163, width: 200, height: 92 },
@@ -265,7 +265,7 @@
             { name: "Service & API", role: "SD", x: 174, y: 895, width: 200, height: 92 },
             { name: "End User Documentation", role: "UI", x: 151, y: 1108, width: 260, height: 84 },
             { name: "Deployment and Migration Plan", role: "SA", x: 151, y: 1226, width: 260, height: 84 },
-            { name: "Low Level (Task) Test Scenario", role: "SA", x: 490, y: 1472, width: 260, height: 92 },
+            { name: "Low Level (Task) Test Scenario", role: "SA", x: 470, y: 1472, width: 300, height: 92 },
             { name: "High Level Test Scenario", role: "BA", x: 877, y: 1472, width: 260, height: 92 }
         ],
         join: { name: "and", x: 1076, y: 354, width: 72, height: 80 },
@@ -294,7 +294,7 @@
             { from: "Screen Outline", to: "Data Mapping", points: [[1117, 827], [1117, 1036], [1027, 1036]] },
             { from: "Data Statement", to: "Initial Data", points: [[984, 1309], [830, 1309]] },
             { from: "Data Model", to: "Initial Data", points: [[720, 1196], [720, 1272]] },
-            { from: "High Level Test Scenario", to: "Low Level (Task) Test Scenario", points: [[877, 1518], [750, 1518]] },
+            { from: "High Level Test Scenario", to: "Low Level (Task) Test Scenario", points: [[877, 1518], [770, 1518]] },
             { from: "Initial Data", to: "Low Level (Task) Test Scenario", points: [[700, 1364], [700, 1472]] },
             { from: "Data Mapping", to: "Low Level (Task) Test Scenario", points: [[827, 1076], [560, 1076], [560, 1472]] },
             { from: "Functional Wireframe", to: "Screen", points: [[778, 755], [374, 755]] },
