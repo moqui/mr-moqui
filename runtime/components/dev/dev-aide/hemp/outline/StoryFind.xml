@@ -48,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#a08v4"/>
             <link type="designs" ref="story/GatherRequirements#axxjj"/>
             <link type="target" ref="outline/StoryEditor"/>
+            <link type="target" ref="outline/StoryView"/>
         </element>
     </section>
 </screen-outline>
