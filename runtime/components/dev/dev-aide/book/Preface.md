@@ -12,8 +12,6 @@ All Rights Reserved
 
 Revision 1.0
 
-[http://www.DEJC.com/HEMP](http://www.dejc.com/HEMP)
-
 The opinions and views expressed herein belong solely to the author and do not necessarily represent the opinions or
 views of any publisher or distributor of this book. Permission for the use of sources, graphics, and photos is solely
 the responsibility of the author.
