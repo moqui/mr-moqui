@@ -469,6 +469,8 @@ fn get_outline(
         .collect();
     out.insert("outlines".into(), json_value(&others));
     out.insert("targetComponents".into(), json_value(&writable_targets(&context)));
+    // the gallery's archetypes Create screen offers, as create#Subscreen takes them
+    out.insert("archetypes".into(), json_value(&crate::screens::ARCHETYPES));
     Ok(out)
 }
 
