@@ -264,7 +264,7 @@ The files directly under `org/moqui` hold the interfaces that have kept their Ja
 
 | Service | |
 |---|---|
-| `EmailServices.send#EmailTemplate` | `emailTemplateId*`, `toAddresses*`, `ccAddresses`, `bccAddresses`, `bodyParameters`, `attachments`, `createEmailMessage`, `fromUserId`, `toUserId`, `inReplyTo` → `messageId`, `emailMessageId`, `deliveryOutcome`. For internal use: no login is required, so do not expose it |
+| `EmailServices.send#EmailTemplate` | `emailTemplateId*`, `toAddresses*`, `ccAddresses`, `bccAddresses`, `bodyParameters`, `attachments`, `createEmailMessage`, `fromUserId`, `toUserId`, `inReplyTo` → `messageId`, `emailMessageId`, `deliveryOutcome` (`not-sent` when refused before any transport, with `notSentReason`; retryable, permanent or uncertain on an SMTP failure), `notSentReason`. For internal use: no login is required, so do not expose it |
 | `EmailServices.send#Email` | The same with `body` and `bodyText` given, and a login required |
 | `EmailServices.send#EmailMessage` | `emailMessageId*`, `markSent` → `messageId`, `sendError`, `deliveryOutcome`: send a stored `EmailMessage` |
 | `EmailServices.send#ScreenRenderEmail` | `screenLocation*`, `screenRenderMode*`, `toAddresses*`, `fileName`, `emailTemplateId`, `bodyParameters`: a rendered screen as an attachment |

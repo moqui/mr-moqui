@@ -125,8 +125,9 @@
         <description>One recipient's outcome in an occurrence, unique by occurrence, recipient and channel: pending,
             sending (claimed by an attempt), sent, skipped, failed or uncertain, with a safe reason code (scope-differs,
             inactive, no-address, over-cap, removed-audience, schedule-changed, delivery-blocked, transport-failure,
-            uncertain) and the attempt's identity. scopeHash is the scope fingerprint the delivery was sent under, which
-            get#RecipientReport compares with the recipient's own before it renders for them.</description>
+            source-failure, not-sent, uncertain) and the attempt's identity. scopeHash is the scope fingerprint the
+            delivery was sent under, which get#RecipientReport compares with the recipient's own before it renders for
+            them.</description>
         <field name="deliveryId" type="id" is-pk="true"/>
         <field name="occurrenceId" type="id"/>
         <field name="userId" type="id"/>

@@ -1451,6 +1451,117 @@ fn a_body_screen_that_fails_to_render_does_not_send() {
     assert!(sink.sent().is_empty());
 }
 
+/// BOSS INS-UI-001: every refusal before the message is handed to a transport answers deliveryOutcome `not-sent` with
+/// its notSentReason, so a caller that keeps a ledger (scheduled report delivery) records it as not sent rather than as
+/// an outcome that is not known: no template, a body that does not render, an attachment that cannot be made, no From
+/// address, no SMTP host, and no recipient left in the server's allowed domains.
+#[test]
+fn a_template_send_refused_before_any_transport_answers_not_sent() {
+    let _lock = lock_tests();
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    moqui_core::service::load_definitions().unwrap();
+    smtp_server(&facade, &context, "NS_SMTP");
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailServer",
+        &[("emailServerId", "NS_NO_HOST"), ("smtpHost", "")],
+    );
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailServer",
+        &[
+            ("emailServerId", "NS_DOMAINS"),
+            ("smtpHost", "smtp.example.com"),
+            ("smtpPort", "25"),
+            ("allowedToDomains", "example.org"),
+        ],
+    );
+    let template = |id: &str, server: &str, from: &str, screen: &str| {
+        let mut fields = vec![
+            ("emailTemplateId", id),
+            ("emailServerId", server),
+            ("fromAddress", from),
+            ("subject", "Report"),
+        ];
+        if !screen.is_empty() {
+            fields.push(("bodyScreenLocation", screen));
+        }
+        seed(&facade, &context, "moqui.basic.email.EmailTemplate", &fields);
+    };
+    let broken = fixture("NoSuchScreen.xml");
+    template("NS_BROKEN_BODY", "NS_SMTP", "from@example.com", &broken);
+    template("NS_NO_FROM", "NS_SMTP", "", "");
+    template("NS_HOSTLESS", "NS_NO_HOST", "from@example.com", "");
+    template("NS_OTHER_DOMAIN", "NS_DOMAINS", "from@example.com", "");
+    template("NS_ATTACH", "NS_SMTP", "from@example.com", "");
+    // a subject whose expression fails: the service body's error, which the call would record and answer with nothing
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailTemplate",
+        &[
+            ("emailTemplateId", "NS_BAD_SUBJECT"),
+            ("emailServerId", "NS_SMTP"),
+            ("fromAddress", "from@example.com"),
+            ("subject", "${noSuchThing.call()}"),
+        ],
+    );
+    let sink = SinkGuard::install();
+    let send = |id: &str, extra: Vec<(&str, Value)>| {
+        let mut params = BTreeMap::new();
+        params.insert("emailTemplateId".to_string(), Value::string(id));
+        params.insert("toAddresses".to_string(), Value::string("to@example.com"));
+        params.insert("body".to_string(), Value::string("Hi"));
+        params.insert("createEmailMessage".to_string(), Value::Bool(false));
+        for (name, value) in extra {
+            params.insert(name.to_string(), value);
+        }
+        let out = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailTemplate", &params)
+            .unwrap_or_else(|err| panic!("{id}: {err}"));
+        context.message().clear();
+        out
+    };
+    let unsafe_inline = Value::List(vec![map(vec![
+        ("contentId", Value::string("not safe!")),
+        ("fileName", Value::string("a.png")),
+        ("contentType", Value::string("image/png")),
+        ("contentBytes", Value::Bytes(vec![1, 2, 3])),
+    ])]);
+    for (id, extra, reason) in [
+        ("NS_MISSING", vec![], "No EmailTemplate"),
+        ("NS_BROKEN_BODY", vec![("body", Value::string(""))], "NoSuchScreen.xml"),
+        ("NS_NO_FROM", vec![], "From address is empty"),
+        ("NS_HOSTLESS", vec![], "SMTP Host is empty"),
+        ("NS_OTHER_DOMAIN", vec![], "allowed"),
+        (
+            "NS_ATTACH",
+            vec![("inlineAttachments", unsafe_inline.clone())],
+            "Content-ID",
+        ),
+        ("NS_BAD_SUBJECT", vec![], "The email could not be made"),
+        // a To the message cannot carry fails its build before any connection: refused, not a transport failure
+        (
+            "NS_ATTACH",
+            vec![("toAddresses", Value::string("not an address"))],
+            "not an address",
+        ),
+    ] {
+        let out = send(id, extra);
+        assert_eq!(
+            out.get("deliveryOutcome").and_then(Value::as_str),
+            Some("not-sent"),
+            "{id}: {out:?}"
+        );
+        assert!(!out.contains_key("messageId"), "{id}: {out:?}");
+        let said = out.get("notSentReason").and_then(Value::as_str).unwrap_or("");
+        assert!(said.contains(reason), "{id}: {said}");
+    }
+    assert!(sink.sent().is_empty());
+}
+
 #[test]
 fn sim_skip_returns_email_message_id_sim() {
     let _lock = lock_tests();

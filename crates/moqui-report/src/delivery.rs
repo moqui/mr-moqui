@@ -703,7 +703,9 @@ pub(crate) fn reason_text(code: &str) -> &'static str {
         "delivery-blocked" => "The run was stopped before this delivery",
         "source-failure" => "The report could not be rendered",
         "transport-failure" => "The message was not accepted for delivery",
-        "not-sent" => "The message was not sent: the mail settings refused it (such as a missing From address)",
+        "not-sent" => {
+            "The message was not sent: it was refused before reaching the mail server (such as a missing From address)"
+        }
         "uncertain" => "Whether the message was sent is not known",
         _ => "Not delivered",
     }
@@ -1447,6 +1449,30 @@ fn record(
     })
 }
 
+/// The delivery state, reason and message id of one recipient's mail call, from its answer alone (send#EmailTemplate's
+/// messageId and deliveryOutcome): a message id is a send; `not-sent` (refused before any transport) is a failure with
+/// that reason; a rejection, or a server that was not reached, is a failure that may be retried; anything else (a
+/// connection lost after it was made, an empty answer, a call that failed with no answer) is not known, and is never sent
+/// again without a person's word. The errors a call added decide nothing (BOSS INS-UI-001). The service call's own
+/// failures land so: a commit that failed after the message went out still answers its results, a message id, so Sent;
+/// an error of a post-commit rule makes the call fail with no answer, so not known; neither is a failure to send again.
+fn mail_outcome(mailed: &Result<Parameters, Error>) -> (&'static str, &'static str, Option<&str>) {
+    let Ok(mail) = mailed else {
+        return (UNCERTAIN, "uncertain", None);
+    };
+    let answer = |name: &str| mail.get(name).and_then(Value::as_str).unwrap_or("");
+    let message_id = answer("messageId");
+    if !message_id.is_empty() {
+        (SENT, "", Some(message_id))
+    } else if answer("deliveryOutcome") == "not-sent" {
+        (FAILED, "not-sent", None)
+    } else if matches!(answer("deliveryOutcome"), "retryable" | "permanent") || !answer("sendError").is_empty() {
+        (FAILED, "transport-failure", None)
+    } else {
+        (UNCERTAIN, "uncertain", None)
+    }
+}
+
 /// Send a business schedule's result to each of its recipients, one message each. Every recipient is checked again
 /// just before their message; one who may not be sent the owner's result is skipped with the reason, one whose
 /// message fails is recorded and the others go on. Returns the addresses delivered and how many renders it added; an
@@ -1553,47 +1579,36 @@ pub(crate) fn send_each(s: &Sending<'_>, attempted: &mut bool, renders: &mut i64
         let attempt = moqui_core::entity::uuid_v4()?;
         record(s, recipient, SENDING, "", &scope_hash, Some(&attempt), None)?;
         *attempted = true;
-        // The errors the mail call adds are its refusal before any message went out (no From address, no mail server):
-        // taken off the context here, so the delivery says so and the writes after it are not held by them; left in
-        // place they kept this row at Sending, to be settled as not known (BOSS INS-UI-001).
+        // The mail call answers what it knows (send#EmailTemplate's deliveryOutcome). The errors it adds (its refusal, a
+        // rule after it that failed) are logged and taken off the context, so the writes after it are not held by them;
+        // they say nothing of whether a message went out, only the answer does (BOSS INS-UI-001).
         let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
         let mailed = (s.mail)(address, rendered);
-        let refused = mark
+        let added = mark
             .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
             .unwrap_or_default();
-        if !refused.is_empty() {
+        if !added.is_empty() {
             tracing::error!(schedule = %field(s.schedule, "screenScheduledId"), recipient = %recipient.user_id,
-                error = %refused.join("; "), "report email to one recipient was refused before it was sent; the others go on");
-            record(s, recipient, FAILED, "not-sent", &scope_hash, None, None)?;
-            failed += 1;
-            continue;
+                error = %added.join("; "), "report email to one recipient added errors; its answer decides the delivery");
         }
-        match mailed {
-            Ok(mail) => {
-                let answer = |name: &str| mail.get(name).and_then(Value::as_str).unwrap_or("");
-                let message_id = answer("messageId");
-                // the transport says what it knows: a message id is a send; a rejection, or a server that was not
-                // reached, is a failure that may be retried; anything else (a connection lost after it was made, no
-                // answer at all) is not known, and is never sent again without a person's word
-                if !message_id.is_empty() {
-                    record(s, recipient, SENT, "", &scope_hash, None, Some(message_id))?;
-                    delivered.push(address.to_owned());
-                } else if matches!(answer("deliveryOutcome"), "retryable" | "permanent")
-                    || !answer("sendError").is_empty()
-                {
-                    record(s, recipient, FAILED, "transport-failure", &scope_hash, None, None)?;
-                    failed += 1;
-                } else {
-                    record(s, recipient, UNCERTAIN, "uncertain", &scope_hash, None, None)?;
-                    failed += 1;
-                }
+        let (status, reason, message_id) = mail_outcome(&mailed);
+        match &mailed {
+            Ok(mail) if reason == "not-sent" => {
+                let why = mail.get("notSentReason").and_then(Value::as_str).unwrap_or("");
+                tracing::error!(schedule = %field(s.schedule, "screenScheduledId"), recipient = %recipient.user_id,
+                    reason = %why, "report email to one recipient was not sent; the others go on");
             }
             Err(error) => {
                 tracing::error!(schedule = %field(s.schedule, "screenScheduledId"), recipient = %recipient.user_id, %error,
-                    "report email to one recipient failed; the others go on");
-                record(s, recipient, FAILED, "transport-failure", &scope_hash, None, None)?;
-                failed += 1;
+                    "report email to one recipient failed with no answer; its delivery is not known, the others go on");
             }
+            Ok(_) => {}
+        }
+        record(s, recipient, status, reason, &scope_hash, None, message_id)?;
+        if status == SENT {
+            delivered.push(address.to_owned());
+        } else {
+            failed += 1;
         }
     }
     if !delivered.is_empty() {
@@ -2167,6 +2182,45 @@ pub fn register(registry: &mut NativeRegistry) -> Result<(), moqui_core::context
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BOSS INS-UI-001: a delivery is decided by the mail call's answer alone. A message id is a send (whatever errors a
+    /// rule after it added), `not-sent` is a failure with that reason, a rejection a transport failure, and no answer or a
+    /// call that failed with none is not known, never a failure to send again.
+    #[test]
+    fn a_recipients_delivery_is_decided_by_the_mail_answer() {
+        let answer = |pairs: &[(&str, &str)]| -> Result<Parameters, Error> {
+            Ok(pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                .collect())
+        };
+        assert_eq!(
+            mail_outcome(&answer(&[("messageId", "<m1@example.test>")])),
+            (SENT, "", Some("<m1@example.test>"))
+        );
+        assert_eq!(
+            mail_outcome(&answer(&[
+                ("deliveryOutcome", "not-sent"),
+                ("notSentReason", "From address is empty")
+            ])),
+            (FAILED, "not-sent", None)
+        );
+        assert_eq!(
+            mail_outcome(&answer(&[("deliveryOutcome", "retryable")])),
+            (FAILED, "transport-failure", None)
+        );
+        assert_eq!(
+            mail_outcome(&answer(&[("deliveryOutcome", "uncertain")])),
+            (UNCERTAIN, "uncertain", None)
+        );
+        // an empty answer: what the service call returns when the body failed and recorded its error (no
+        // throwOnError), from before or after the hand-off, so not known
+        assert_eq!(mail_outcome(&answer(&[])), (UNCERTAIN, "uncertain", None));
+        assert_eq!(
+            mail_outcome(&Err(fail("commit failed after the message went out"))),
+            (UNCERTAIN, "uncertain", None)
+        );
+    }
 
     #[test]
     fn a_row_filter_reads_the_same_whatever_order_its_values_came_in() {
