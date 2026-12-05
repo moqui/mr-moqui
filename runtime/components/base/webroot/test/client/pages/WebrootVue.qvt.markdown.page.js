@@ -194,3 +194,29 @@ test("every Autodoc diagram golden parses with the vendored Mermaid", async () =
     }
     assert.deepEqual(problems, []);
 });
+
+test("the page's #hash scrolls to its heading: by the id as rendered, or by its words from another page's link", () => {
+    const methods = moqui.qvt.components["m-markdown"].methods;
+    const host = document.createElement("div");
+    host.innerHTML = md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html;
+    const scrolled = [];
+    host.querySelectorAll("h1, h2").forEach((el) => { el.scrollIntoView = () => scrolled.push(el.id); });
+    const vm = { $el: host, headingPrefix: "md-" };
+    vm.scrollTo = methods.scrollTo.bind(vm);
+    const before = location.href;
+    try {
+        for (const [hash, id] of [["#business-case", "md-business-case"], ["#md-writing-and-reviewing-the-how", "md-writing-and-reviewing-the-how"],
+            ["#Business%20case", "md-business-case"]]) {
+            history.replaceState(null, "", location.pathname + location.search + hash);
+            assert.equal(methods.scrollToHash.call(vm), true, hash);
+            assert.equal(scrolled.pop(), id, hash);
+        }
+        history.replaceState(null, "", location.pathname + location.search + "#no-such-heading");
+        assert.equal(methods.scrollToHash.call(vm), false);
+        history.replaceState(null, "", location.pathname + location.search);
+        assert.equal(methods.scrollToHash.call(vm), false);
+        assert.deepEqual(scrolled, []);
+    } finally {
+        history.replaceState(null, "", before);
+    }
+});

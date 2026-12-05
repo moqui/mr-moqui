@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="14.3 31.6 556.7 670.3" width="557" height="670" font-family="Helvetica, Arial, sans-serif">
+<title>New Artifact Flow</title>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#000000" stroke="#000000"/></marker></defs>
+<rect x="14.3" y="31.6" width="556.7" height="670.3" fill="#ffffff"/>
+<rect x="188.7" y="610.9" width="328.3" height="83.0" fill="none" stroke="#3e3830" stroke-width="1"/>
+<text x="352.8" y="685.0" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#3e3830">Test</tspan><tspan font-weight="bold" fill="#3e3830"> </tspan><tspan font-weight="bold" fill="#3e3830">Definition</tspan></text>
+<rect x="257.6" y="267.0" width="260.5" height="334.0" fill="none" stroke="#3e3830" stroke-width="1"/>
+<text x="387.9" y="592.1" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#3e3830">Design</tspan></text>
+<rect x="22.3" y="40.0" width="266.7" height="215.6" fill="none" stroke="#3e3830" stroke-width="1"/>
+<text x="155.7" y="246.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#3e3830">Requirements</tspan></text>
+<rect x="22.3" y="267.0" width="206.3" height="200.0" fill="none" stroke="#3e3830" stroke-width="1"/>
+<text x="125.5" y="458.1" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#3e3830">Implementation</tspan></text>
+<rect x="355.9" y="39.6" width="161.1" height="90.0" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="436.4" y="55.5" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold">Primary</tspan><tspan font-weight="bold"> </tspan><tspan font-weight="bold">Roles:</tspan></text>
+<text x="436.4" y="72.3" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#000080">Analyst</tspan></text>
+<text x="436.4" y="89.1" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#800080">UI</tspan><tspan font-weight="bold" fill="#800080"> </tspan><tspan font-weight="bold" fill="#800080">Designer</tspan></text>
+<text x="436.4" y="105.9" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#801010">System</tspan><tspan font-weight="bold" fill="#801010"> </tspan><tspan font-weight="bold" fill="#801010">Architect</tspan></text>
+<text x="436.4" y="122.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#007e00">Developer</tspan></text>
+<path d="M275.3,385.8 L500.5,385.8" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="6 3"/>
+<rect x="22.3" y="475.4" width="206.3" height="124.7" fill="none" stroke="#3e3830" stroke-width="1"/>
+<text x="125.5" y="591.2" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#3e3830">Business</tspan><tspan font-weight="bold" fill="#3e3830"> </tspan><tspan font-weight="bold" fill="#3e3830">Implementation</tspan></text>
+<rect x="37.6" y="55.0" width="222.7" height="19.2" rx="4" fill="#bebffd" stroke="none" stroke-width="1"/>
+<text x="148.9" y="69.1" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#00007e">Requirement</tspan><tspan font-weight="bold" fill="#00007e"> </tspan><tspan font-weight="bold" fill="#00007e">Statement</tspan></text>
+<rect x="186.7" y="141.4" width="73.5" height="36.2" rx="4" fill="#bebffd" stroke="#00007e" stroke-width="1"/>
+<text x="223.5" y="155.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Process</tspan><tspan font-weight="bold" fill="#0b006d"> </tspan></text>
+<text x="223.5" y="172.4" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Story</tspan></text>
+<rect x="37.6" y="141.4" width="90.8" height="36.2" rx="4" fill="#bebffd" stroke="none" stroke-width="1"/>
+<text x="83.0" y="155.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Experience</tspan><tspan font-weight="bold" fill="#0b006d"> </tspan></text>
+<text x="83.0" y="172.4" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Story</tspan></text>
+<rect x="108.3" y="187.1" width="81.0" height="36.2" rx="4" fill="#bebffd" stroke="none" stroke-width="1"/>
+<text x="148.8" y="201.3" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Actor</tspan><tspan font-weight="bold" fill="#0b006d"> </tspan></text>
+<text x="148.8" y="218.1" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Definition</tspan></text>
+<path d="M108.3,205.2 L83.0,205.2 L83.0,177.6" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<path d="M223.5,141.4 L223.1,74.2" fill="none" stroke="#000000" stroke-width="1" marker-start="url(#a0)"/>
+<path d="M205.1,177.6 L205.1,205.2 L189.3,205.2" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M186.2,159.5 L128.4,159.5" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-start="url(#a0)"/>
+<rect x="108.3" y="95.6" width="81.0" height="36.2" rx="4" fill="#b2eefd" stroke="none" stroke-width="1"/>
+<text x="148.8" y="109.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#052f6d">Business</tspan><tspan font-weight="bold" fill="#052f6d"> </tspan></text>
+<text x="148.8" y="126.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#052f6d">Case</tspan></text>
+<path d="M205.1,140.9 L205.1,113.7 L189.3,113.7" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-start="url(#a0)"/>
+<path d="M148.8,95.6 L148.9,74.2" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<rect x="444.6" y="331.0" width="60.5" height="41.8" rx="4" fill="#f3c2fe" stroke="none" stroke-width="1"/>
+<text x="474.9" y="348.0" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e007e">Screen</tspan><tspan font-weight="bold" fill="#7e007e"> </tspan></text>
+<text x="474.9" y="364.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e007e">Outline</tspan></text>
+<rect x="323.0" y="272.7" width="101.9" height="41.8" rx="4" fill="#f3c2fe" stroke="none" stroke-width="1"/>
+<text x="373.9" y="289.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e007e">Screen</tspan><tspan font-weight="bold" fill="#7e007e"> </tspan><tspan font-weight="bold" fill="#7e007e">Flow</tspan><tspan font-weight="bold" fill="#7e007e"> </tspan></text>
+<text x="373.9" y="306.4" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e007e">Diagram</tspan></text>
+<rect x="346.6" y="333.8" width="81.0" height="36.2" rx="4" fill="#f3c2fe" stroke="none" stroke-width="1"/>
+<text x="387.1" y="348.0" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e007e">Functional</tspan><tspan font-weight="bold" fill="#7e007e"> </tspan></text>
+<text x="387.1" y="364.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e007e">Wireframe</tspan></text>
+<path d="M474.9,331.0 L474.9,293.6 L424.9,293.6" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<path d="M444.6,351.9 L427.6,351.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="267.0" y="347.9" width="56.0" height="31.4" rx="4" fill="#fe8db6" stroke="none" stroke-width="1"/>
+<text x="295.0" y="360.2" font-size="12" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0049">Graphic</tspan><tspan font-weight="bold" fill="#7e0049"> </tspan></text>
+<text x="295.0" y="374.6" font-size="12" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0049">Design</tspan></text>
+<path d="M346.6,357.9 L346.6,363.6 L323.0,363.6" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<path d="M395.3,429.8 L395.5,445.8" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="419.8" y="543.0" width="82.7" height="41.0" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="461.2" y="559.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Data</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="461.2" y="576.4" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Statement</tspan></text>
+<rect x="355.0" y="445.8" width="81.0" height="36.2" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="395.5" y="460.0" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Data</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="395.5" y="476.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Mapping</tspan></text>
+<path d="M419.8,556.7 L393.4,556.7 L393.4,508.9 L345.2,508.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M345.2,496.8 L395.5,496.8 L395.5,482.1" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M474.9,372.8 L474.9,454.9 L436.0,454.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="281.2" y="484.8" width="64.0" height="36.2" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="313.2" y="498.9" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Data</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="313.2" y="515.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Model</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<rect x="349.9" y="393.6" width="90.8" height="36.2" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="395.3" y="407.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">System</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="395.3" y="424.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Interface</tspan></text>
+<rect x="282.2" y="557.6" width="62.5" height="36.2" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="313.5" y="571.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Initial</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="313.5" y="588.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Data</tspan></text>
+<path d="M419.8,570.3 L393.2,570.3 L393.2,569.7 L344.7,569.7" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M313.2,521.0 L313.5,557.6" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="199.0" y="626.9" width="137.3" height="41.0" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="267.7" y="643.5" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Low</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan><tspan font-weight="bold" fill="#7e0000">Level</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan><tspan font-weight="bold" fill="#7e0000">(Task)</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="267.7" y="660.3" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Test</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan><tspan font-weight="bold" fill="#7e0000">Scenario</tspan></text>
+<rect x="357.0" y="625.9" width="144.0" height="41.8" rx="4" fill="#bdc1fb" stroke="none" stroke-width="1"/>
+<text x="429.0" y="642.9" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0c006b">High</tspan><tspan font-weight="bold" fill="#0c006b"> </tspan><tspan font-weight="bold" fill="#0c006b">Level</tspan><tspan font-weight="bold" fill="#0c006b"> </tspan><tspan font-weight="bold" fill="#0c006b">Test</tspan><tspan font-weight="bold" fill="#0c006b"> </tspan></text>
+<text x="429.0" y="659.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0c006b">Scenario</tspan></text>
+<path d="M357.0,646.8 L356.7,646.8 L356.7,647.4 L336.3,647.4" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M313.5,593.8 L313.4,626.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M355.0,473.0 L244.8,473.0 L244.8,626.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M346.6,339.8 L157.7,340.2" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="89.0" y="335.2" width="68.7" height="30.2" rx="4" fill="#cefdc1" stroke="none" stroke-width="1"/>
+<text x="123.3" y="354.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#007e00">Screen</tspan></text>
+<rect x="89.0" y="398.2" width="68.7" height="41.0" rx="4" fill="#cefdc1" stroke="none" stroke-width="1"/>
+<text x="123.3" y="414.8" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#007e00">Service</tspan><tspan font-weight="bold" fill="#007e00"> </tspan></text>
+<text x="123.3" y="431.6" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#007e00">&amp;</tspan><tspan font-weight="bold" fill="#007e00"> </tspan><tspan font-weight="bold" fill="#007e00">API</tspan></text>
+<path d="M349.9,411.7 L157.7,411.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M123.3,365.4 L123.3,398.2" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="60.9" y="533.9" width="129.1" height="41.8" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="125.5" y="550.9" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Deployment</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan><tspan font-weight="bold" fill="#7e0000">and</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="125.5" y="567.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Migration</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan><tspan font-weight="bold" fill="#7e0000">Plan</tspan></text>
+<rect x="61.9" y="484.7" width="129.1" height="41.8" rx="4" fill="#f3c2fe" stroke="none" stroke-width="1"/>
+<text x="126.4" y="501.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7d0f7c">End</tspan><tspan font-weight="bold" fill="#7d0f7c"> </tspan><tspan font-weight="bold" fill="#7d0f7c">User</tspan><tspan font-weight="bold" fill="#7d0f7c"> </tspan></text>
+<text x="126.4" y="518.5" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7d0f7c">Documentation</tspan></text>
+<path d="M267.0,363.6 L223.3,363.6 L223.3,360.4 L157.7,360.4" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M459.7,331.0 L459.7,319.0 L134.8,319.0 L134.8,335.2" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M260.2,150.5 L563.0,150.5 L563.0,646.8 L501.1,646.8" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<rect x="319.5" y="221.7" width="91.1" height="36.2" rx="4" fill="#bebffd" stroke="none" stroke-width="1"/>
+<text x="365.1" y="235.9" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Overlap</tspan><tspan font-weight="bold" fill="#0b006d"> </tspan></text>
+<text x="365.1" y="252.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Description</tspan></text>
+<rect x="319.5" y="174.0" width="90.8" height="36.2" rx="4" fill="#bebffd" stroke="none" stroke-width="1"/>
+<text x="364.9" y="188.2" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Gap</tspan><tspan font-weight="bold" fill="#0b006d"> </tspan></text>
+<text x="364.9" y="205.0" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#0b006d">Description</tspan></text>
+<path d="M223.5,177.6 L223.5,239.8 L319.5,239.8" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<path d="M241.8,177.6 L241.8,192.1 L319.5,192.1" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<path d="M497.0,205.2 L523.0,205.2 L523.0,351.9 L505.1,351.9" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M501.0,198.8 L529.0,198.8 L529.0,402.6 L440.7,402.6" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M463.0,173.8 L484.0,173.8 A18.1,18.1 0 0 1 484.0,210.0 L463.0,210.0 z" fill="none" stroke="#000000" stroke-width="1"/>
+<path d="M260.2,168.6 L440.7,168.6 L440.7,182.8 L463.0,182.8" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M496.3,178.0 L544.0,178.0 L544.0,563.5 L502.5,563.5" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M410.3,192.1 L431.0,192.1 L431.0,200.9 L463.0,200.9" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#a0)"/>
+<rect x="419.8" y="490.1" width="82.7" height="41.0" rx="4" fill="#f4c1c2" stroke="none" stroke-width="1"/>
+<text x="461.2" y="506.7" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Process</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<text x="461.2" y="523.5" font-size="14" text-anchor="middle" xml:space="preserve"><tspan font-weight="bold" fill="#7e0000">Outline</tspan><tspan font-weight="bold" fill="#7e0000"> </tspan></text>
+<path d="M500.8,184.2 L538.0,184.2 L538.0,510.6 L502.5,510.6" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M474.9,490.1 L474.9,473.0 L436.0,473.0" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M488.7,490.1 L488.7,420.8 L440.7,420.8" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M323.0,293.6 L111.9,293.6 L111.9,335.2" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+<path d="M355.0,454.9 L256.0,454.9 L256.0,425.5 L157.7,425.5" fill="none" stroke="#000000" stroke-width="1" marker-end="url(#a0)"/>
+</svg>
