@@ -394,6 +394,19 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name.chars().all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_')
 }
 
+/// Why `name` may not be a Screen Outline's name, or `None`: one ending in `-` and digits (`Pack-2`) would be read as a
+/// numbered state of the outline before it, whose images and layout sketches are named so (`Pack-2.png` beside
+/// `Pack.xml`, H20, H25).
+pub(crate) fn outline_name_refusal(name: &str) -> Option<String> {
+    let (stem, number) = name.rsplit_once('-')?;
+    (!stem.is_empty() && !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit())).then(|| {
+        format!(
+            "{name} is no outline name: one ending in - and a number is read as another state of {stem}, \
+             as its images are named ({stem}-{number}.png)"
+        )
+    })
+}
+
 /// A file's name from its title, as a story's file name is (§3.2): its words with their first letters upper case,
 /// every other character left out (`Fulfil order` is `FulfilOrder`).
 pub(crate) fn name_of_title(title: &str) -> String {

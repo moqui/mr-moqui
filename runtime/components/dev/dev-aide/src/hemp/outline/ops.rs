@@ -479,6 +479,9 @@ fn create_outline(
     }
     let name = nonempty(parameters, "name").unwrap_or_else(|| name_of_title(&title));
     let path = outline_path(&name)?;
+    if let Some(why) = crate::hemp::outline_name_refusal(name_of(&path)) {
+        return Err(LibError::new(why));
+    }
     if read_file(&context, &set, &path)?.is_some() {
         return Err(LibError::new(format!(
             "{}:{} is there already",

@@ -319,6 +319,12 @@ fn an_outline_name_and_a_screen_place_are_checked() {
     assert_eq!(outline_path("outline/Pack.xml").unwrap(), "outline/Pack.xml");
     assert_eq!(outline_path("Pack").unwrap(), "outline/Pack.xml");
     assert!(outline_path("../Pack").is_err());
+    // a name that reads as a numbered state of another outline, as its images are named
+    let refused = crate::hemp::outline_name_refusal("Pack-2").unwrap();
+    assert!(refused.contains("another state of Pack"), "{refused}");
+    assert_eq!(crate::hemp::outline_name_refusal("Pack-List"), None);
+    assert_eq!(crate::hemp::outline_name_refusal("Pack2"), None);
+    assert_eq!(crate::hemp::outline_name_refusal("2024"), None);
     assert_eq!(screen_place(SCREEN), Some(("site", "screen/Site/Pack.xml")));
     assert_eq!(screen_place("screen:component://site/../x.xml"), None);
     assert_eq!(screen_place("form:component://site/screen/x.xml#F"), None);
