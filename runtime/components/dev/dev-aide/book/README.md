@@ -64,7 +64,7 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 
 | Artifact | In the book | Dev AIDE screen | |
 | --- | --- | --- | --- |
-| The process and its artifacts | [2. The Story of HEMP](The-Story-of-HEMP.md) | [Overview](/qapps/dev/Overview) | its diagram and counts planned |
+| The process and its artifacts | [2. The Story of HEMP](The-Story-of-HEMP.md) | [Overview](/qapps/dev/Overview) | |
 | Business Case | [Business case](Gathering-Requirements.md#business-case) | [Requirements](/qapps/dev/Requirements) › Business Case | planned |
 | Requirement Statement, Idea to Incorporate | [Requirement statement and idea to incorporate](Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate) | [Requirements](/qapps/dev/Requirements) › Requirement Statement | planned |
 | Process Story | [Business process story](Gathering-Requirements.md#business-process-story), [Writing and reviewing: the how](Gathering-Requirements.md#writing-and-reviewing-the-how) | [Requirements](/qapps/dev/Requirements) › Process Story | planned |

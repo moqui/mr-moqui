@@ -87,8 +87,9 @@ files directly, so a worktree's set is counted as it is on disk, and asks the ar
 whether a design's `implements`, `prototype` and `spec` links name an artifact that is there, and how many entities and
 extensions, services, data files and specs the component has. For a site component the counts follow its stories'
 `detail` links into other components, upstream ones included, counting there only the stories reached and the items
-that name their activities, and say so ("41 activities, 12 upstream", and the split by component in the list). A
-component with no analysis counts every activity as a gap; one with no `hemp/` set shows zeros and "start with a
+that name their activities, and every card says so ("41 activities, 12 upstream", and the split by component in the
+list). A component with no analysis counts every activity as a gap, and an activity that several analysis items name
+counts as the partial overlap, else the gap, else the overlap; one with no `hemp/` set shows zeros and "start with a
 Process Story". While the index is being built, the designs' links count as written and the index's own counts wait.
 
 | Card | Count | Coverage line |
@@ -110,7 +111,7 @@ Process Story". While the index is being built, the designs' links count as writ
 | Screen | outlines with a finished screen | |
 | Service & API | the component's services (index) | |
 | High Level Test Scenario | scenarios | stories with one |
-| Low Level (Task) Test Scenario | the component's specs (index) | specs a scenario names |
+| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | specs a scenario names |
 
 ## The guided tools and the Workspace
 
