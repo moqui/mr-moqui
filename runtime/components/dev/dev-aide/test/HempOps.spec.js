@@ -385,6 +385,9 @@ feature("each picker answers a selected value, and Copy to and Move to stay in t
             {toComponent: "hops-site", toRootId: ROOT, after: "a3col", toHash: hash}
         lib.target("hops-site", ROOT, "hops-base", "") == {toComponent: "hops-base", toRootId: "", after: "", toHash: ""}
         lib.target("hops-site", ROOT, "hops-base@" + ROOT, "|" + hash).toRootId == ROOT
+        // sentences join as the services' hemp::join_sentences does: trimmed, blank ones skipped, no ".;"
+        lib.joinSentences(["Packer packs it. ", "  ", "Overlap: Orders", " Gap: billing"]) ==
+            "Packer packs it. Overlap: Orders; Gap: billing"
     }
 })
 
