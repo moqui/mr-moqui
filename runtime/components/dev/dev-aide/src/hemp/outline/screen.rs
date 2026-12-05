@@ -334,7 +334,8 @@ pub(crate) fn prototype_screen_text(
     let mut taken = HashSet::new();
     form_names(&screen, &mut taken);
     let made = placeholders(outline, &taken);
-    let mut current = base.to_string();
+    // the archetype's own tags name the gallery's designs, not this outline's
+    let mut current = without_tags(base)?;
     if !made.sections.is_empty() {
         if child(&screen, "widgets").is_none() {
             current = apply(
@@ -377,6 +378,28 @@ pub(crate) fn prototype_screen_text(
         }
     }
     Ok((apply(&current, &ops)?, links))
+}
+
+/// `text` with every HEMP tag taken out, each element's with its line: a gallery archetype copied into a new screen may
+/// carry the tags of the gallery's own designs (the example's prototype screen does).
+pub(crate) fn without_tags(text: &str) -> Result<String, LibError> {
+    let doc = xml_edit::Doc::parse(text)?;
+    let mut ops = Vec::new();
+    let mut stack = vec![outline_of(text)?];
+    while let Some(node) = stack.pop() {
+        let tagged =
+            doc_element(&doc, &node.path).is_some_and(|element| !xml_edit::comments::tags(&doc, element).is_empty());
+        if tagged {
+            ops.push(Op::RemoveTag {
+                at: Locator::Path(node.path.clone()),
+            });
+        }
+        stack.extend(node.children);
+    }
+    if ops.is_empty() {
+        return Ok(text.to_string());
+    }
+    apply(text, &ops)
 }
 
 /// The path of the form `name` anywhere in a screen's outline.

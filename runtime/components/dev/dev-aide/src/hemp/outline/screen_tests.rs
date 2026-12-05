@@ -116,6 +116,25 @@ fn create_screen_makes_the_screen_with_its_tag_and_the_outline_its_prototype_lin
 }
 
 #[test]
+fn an_archetypes_own_tags_are_not_copied_into_the_new_screen() {
+    // the tags made from TAG, so that the index's scan of this file does not read them as this file's own
+    let base = format!(
+        "<!-- {TAG} example:outline/Gallery -->\n<screen>\n    <widgets>\n        <!-- {TAG} example:outline/Gallery#e1zzz -->\n        <form-list name=\"Rows\" list=\"[]\"/>\n    </widgets>\n</screen>\n"
+    );
+    assert_eq!(
+        without_tags(&base).unwrap(),
+        "<screen>\n    <widgets>\n        <form-list name=\"Rows\" list=\"[]\"/>\n    </widgets>\n</screen>\n"
+    );
+    let (screen, _) =
+        prototype_screen_text(&base, &outline_of(&pack()).unwrap(), "site:outline/Pack", LOCATION).unwrap();
+    assert!(!screen.contains("example:outline/Gallery"), "{screen}");
+    assert!(
+        screen.starts_with(&format!("<!-- {TAG} site:outline/Pack -->\n<screen>")),
+        "{screen}"
+    );
+}
+
+#[test]
 fn finish_makes_the_prototype_the_implementation() {
     let outline_text = with_prototype_text(&pack(), "site", SCREEN, None, &[]).unwrap();
     let finished = finish_text(&outline_text).unwrap();
