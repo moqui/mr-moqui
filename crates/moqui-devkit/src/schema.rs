@@ -158,22 +158,25 @@ pub fn root_of(text: &str) -> Option<&'static str> {
 /// The XSD of the HEMP roots.
 const HEMP_XSD: &str = "mr-hemp.xsd";
 
-/// Whether the schema of the root element `root` applies to the file at `path`: a HEMP root only to a file under a
-/// `hemp/` directory, since their names (`actors`, `requirements`, `analysis`) are generic (plans/Dev-HEMP.md §2.4);
-/// every other root wherever it is.
+/// Whether the schema of the root element `root` applies to a file at `in_component`, its path relative to its
+/// component's directory (`hemp/story/F.xml`): a HEMP root only to a file of the component's HEMP set (its `hemp/`, at a
+/// path a HEMP kind has), since their names (`actors`, `requirements`, `analysis`) are generic (plans/Dev-HEMP.md
+/// §2.4), and never where the component is not known (`None`); every other root wherever it is.
 #[must_use]
-pub fn root_applies(root: &str, path: &str) -> bool {
+pub fn root_applies(root: &str, in_component: Option<&str>) -> bool {
     let Some((_, file)) = ROOTS.iter().find(|(name, _)| *name == root) else {
         return false;
     };
     if *file != HEMP_XSD {
         return true;
     }
-    let path = path.replace('\\', "/");
-    let mut segments: Vec<&str> = path.split('/').collect();
-    // the file's own name is not its directory
-    segments.pop();
-    segments.contains(&crate::hemp::HEMP_DIR)
+    in_component
+        .map(|path| path.replace('\\', "/"))
+        .as_deref()
+        .and_then(|path| path.strip_prefix(crate::hemp::HEMP_DIR))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(crate::hemp::registry::file_of_path)
+        .is_some()
 }
 
 /// FNV-1a over the XSDs' names, sizes and modified times: a change to any of them builds the digests again.

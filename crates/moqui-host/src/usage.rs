@@ -329,14 +329,17 @@ directory on the server's machine, read there into memory on first use and kept 
 against mr-git-ci.xsd as any other.
 
 --hemp checks the HEMP sets (hemp/) of the components the paths are in or hold; with no paths, every
-component with a hemp/ set and those of the files git shows as changed. It reads every loaded component
-into memory and reports, besides each HEMP file's XML checks: hemp.broken (a link or tag to nothing or
-to an item removed, with \"moved to ...?\" when an artifact of the kind and short name is there; an actor
-actors.xml does not define; a detailed story that does not exist), hemp.unverifiable (into a component
-not loaded), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a target
-of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the target
-in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component, has no
-tag naming the item; every component is writable but the framework's base set), hemp.unlinked (a tag
+component with a hemp/ set and those of the files git shows as changed; a path that does not exist or
+is in no loaded component is an error. It reads every loaded component into memory and reports, besides
+each HEMP file's XML checks: hemp.broken (a link or tag to nothing or to an item removed, with \"moved
+to ...?\" when an artifact of the kind and short name is there; an actor actors.xml does not define; a
+detailed story that does not exist), hemp.unverifiable (into a component or package not loaded, once a
+file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
+target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
+target in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component,
+has no tag naming the item; writable are the conf's dev-aide@site-component, every component with
+dev-aide@allow-upstream-edits, and with no site component every one but the framework's base set),
+hemp.unlinked (a tag
 naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
 actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
 In the framework's checkout, with no paths or a path at or in crates/, the tags in crates/**/*.rs too

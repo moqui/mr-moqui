@@ -230,9 +230,16 @@ const HEMP_CHANGED: &[&str] = &["xml", "excalidraw", "rs", "qvue", "js"];
 /// path is in or holds), or with none every component with a `hemp/` set and those of the files git shows as changed;
 /// their HEMP XML files' XML checks (the schema among them), and the HEMP rules of `moqui_devkit::hemp::check` over the
 /// memory index of every loaded component. In the framework's checkout, with no paths or a path at or in `crates/`,
-/// the tags in the framework's Rust too. A component is writable (a built-for link's target there needs its tag)
-/// unless it is in the framework's `base` set. With `--extensions`, the extension checks too.
+/// the tags in the framework's Rust too. The writable components (a built-for link's target there needs its tag) are
+/// Dev AIDE's as the conf sets them (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or
+/// is in no loaded component is an error. With `--extensions`, the extension checks too.
 fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
+    if let Some(missing) = args.paths.iter().find(|path| !path.exists()) {
+        return Err(Error::new(format!(
+            "moqui check --hemp: {} does not exist",
+            missing.display()
+        )));
+    }
     let factory = model_only(args.project.as_ref())?;
     let changed = if args.paths.is_empty() {
         changed_files(HEMP_CHANGED)?
@@ -266,6 +273,25 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
                     .iter()
                     .any(|path| path.starts_with(crates) || crates.starts_with(path))
         });
+    // a path that names no loaded component (nor the framework's crates/) is a mistake, not a clean check
+    let loaded: Vec<PathBuf> = factory
+        .components()
+        .iter()
+        .map(|component| canonical(&component.location))
+        .collect();
+    if let Some(stray) = asked.iter().find(|path| {
+        !loaded
+            .iter()
+            .any(|location| path.starts_with(location) || location.starts_with(path))
+            && !crates
+                .as_ref()
+                .is_some_and(|crates| path.starts_with(crates) || crates.starts_with(path))
+    }) {
+        return Err(Error::new(format!(
+            "moqui check --hemp: {} is in no loaded component",
+            stray.display()
+        )));
+    }
     let files: Vec<PathBuf> = moqui_devkit::index::component_files(&factory)
         .into_iter()
         .filter(|file| file.kind == moqui_devkit::ArtifactKind::Hemp && components.contains(&file.component))

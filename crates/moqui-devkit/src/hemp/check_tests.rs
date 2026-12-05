@@ -549,13 +549,41 @@ fn the_tags_in_the_frameworks_crates_resolve_and_tests_are_left_out() {
     );
 }
 
+/// The HEMP roots' schema applies to a component's own HEMP set, by the path in the component: not to a file named like
+/// one elsewhere, nor under a `hemp/` directory above the component.
 #[test]
-fn the_hemp_roots_schema_applies_only_under_hemp() {
+fn the_hemp_roots_schema_applies_only_under_the_components_hemp() {
     use crate::schema::root_applies;
-    assert!(root_applies("actors", "/c/my-site/hemp/actors.xml"));
-    assert!(root_applies("process-story", "runtime/components/x/hemp/story/F.xml"));
-    assert!(!root_applies("actors", "/c/my-site/data/actors.xml"));
-    assert!(!root_applies("requirements", "/c/hemp.xml"));
-    assert!(root_applies("screen", "/c/my-site/screen/A.xml"));
-    assert!(!root_applies("entity-facade-xml", "/c/my-site/data/A.xml"));
+    assert!(root_applies("actors", Some("hemp/actors.xml")));
+    assert!(root_applies("process-story", Some("hemp/story/F.xml")));
+    assert!(!root_applies("actors", Some("data/actors.xml")));
+    assert!(!root_applies("actors", Some("data/hemp/actors.xml")));
+    assert!(!root_applies("requirements", Some("hemp.xml")));
+    assert!(!root_applies("actors", None));
+    assert!(root_applies("screen", Some("screen/A.xml")));
+    assert!(root_applies("screen", None));
+    assert!(!root_applies("entity-facade-xml", Some("data/A.xml")));
+    // a component under a directory named hemp: its data file is not a HEMP file
+    let dir = std::env::temp_dir().join(format!("moqui-hemp-roots-{}", std::process::id()));
+    let component = dir.join("hemp/my-site");
+    std::fs::create_dir_all(component.join("data")).unwrap();
+    std::fs::create_dir_all(component.join("hemp")).unwrap();
+    std::fs::write(component.join("component.xml"), "<component name=\"my-site\"/>").unwrap();
+    let xsd = moqui_core::context::framework_dir().join("xsd");
+    let root = MNode::parse_text("a", "<actors><actor bogus=\"1\"/></actors>").unwrap();
+    let data = crate::check::schema_problems(
+        &xsd,
+        &root,
+        &component.join("data/actors.xml").display().to_string(),
+        "",
+    );
+    let hemp = crate::check::schema_problems(
+        &xsd,
+        &root,
+        &component.join("hemp/actors.xml").display().to_string(),
+        "",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(data.is_empty(), "{data:#?}");
+    assert!(!hemp.is_empty());
 }
