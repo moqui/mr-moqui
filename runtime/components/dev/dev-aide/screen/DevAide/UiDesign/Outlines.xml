@@ -585,6 +585,10 @@ along with this software (see the LICENSE.md file). If not, see
                                     parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
                             <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed &amp;&amp; mayWrite"
                                     parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                            <!-- Trace: the Artifact Browser on the element, what it designs and what was built from it (plans/Dev-HEMP.md §6) -->
+                            <link url="../../Artifacts/Browse" text="Trace" link-type="anchor" condition="reference"
+                                    tooltip="The Artifact Browser on the element: what it designs and what was built from it"
+                                    parameter-map="{artifactId: 'outline-element:' + reference}"/>
                         </container>
                     </default-field></field>
                     <columns type="mobile">
