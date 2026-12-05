@@ -345,7 +345,7 @@ suggest_tasks() {
 usage() {
     local group last='' name args desc
     cat <<EOF
-${BOLD}moq${PLAIN}: MR Moqui tasks (the Java Moqui Gradle tasks, with real arguments)
+${BOLD}moq${PLAIN}: MR Moqui tasks
 
 Usage: ./moq <task> [args...]      ./moq help <task>      ./moq <task> --help
 
