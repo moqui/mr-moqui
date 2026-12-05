@@ -12,11 +12,12 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Overview (plans/Dev-HEMP.md 6, H8, H16), Dev AIDE's landing page: the HEMP artifacts by the artifact diagram's groups
-    in the process's order, a heading per group linking its page and a row per artifact type linking its screen where
-    Dev AIDE has one (service/org/moqui/devaide/Hemp.js). This is the list form of the Overview, which the terminal and a
-    phone show; the diagram and the counts are a later step, with this list as its twin. Its header has what Home had
-    (H16): Publish of each root's unpublished site changes, the restart a change waits for with Rebuild and Restart, and
+<!-- Overview (plans/Dev-HEMP.md 6, H8, H16), Dev AIDE's landing page: the HEMP artifacts by the artifact diagram's
+    groups in the process's order, a heading per group linking its page and a row per artifact type linking its
+    screen where Dev AIDE has one ("no screen yet" where not) and its section of the book
+    (service/org/moqui/devaide/Hemp.js). This is the list form of the Overview, which the terminal and a phone show;
+    the diagram and the counts are a later step, with this list as its twin. Its header has what Home had (H16):
+    Publish of each root's unpublished site changes, the restart a change waits for with Rebuild and Restart, and
     the way to a site component when there is none. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overview" default-menu-index="1" menu-image="sym_o_account_tree" menu-image-type="icon">
@@ -90,12 +91,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-list name="OverviewArtifacts" list="group.artifacts" skip-form="true" paginate="false">
                     <field name="name"><conditional-field condition="url" title="Artifact">
                         <link url="${url}" url-type="plain" text="${name}" link-type="anchor"/></conditional-field>
-                        <default-field title="Artifact"><display/></default-field></field>
+                        <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
                     <field name="text"><default-field title="What it is"><display/></default-field></field>
                     <field name="role"><default-field title="Made by"><display/></default-field></field>
+                    <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
+                            tooltip="${name} in the HEMP book"/></default-field></field>
                     <columns type="mobile">
                         <column><field-ref name="name"/><field-ref name="role"/></column>
-                        <column><field-ref name="text"/></column>
+                        <column><field-ref name="text"/><field-ref name="about"/></column>
                     </columns>
                 </form-list>
             </container>

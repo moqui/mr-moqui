@@ -263,8 +263,40 @@ const BUSINESS_IMPLEMENTATION = {
     ]
 }
 
+// The book's section about each artifact, for its About (plans/Dev-HEMP.md 9, "Help on the screens").
+const ABOUT = {
+    "Process Story": "Gathering-Requirements.md#business-process-story",
+    "Actor Definition": "Gathering-Requirements.md#actor-definition-and-experience-story",
+    "Requirement Statement": "Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate",
+    "Idea to Incorporate": "Gathering-Requirements.md#requirement-statement-and-idea-to-incorporate",
+    "Experience Story": "Gathering-Requirements.md#actor-definition-and-experience-story",
+    "Business Case": "Gathering-Requirements.md#business-case",
+    "Overlap Description": "Building-on-Existing-Systems.md#overlap-description",
+    "Gap Description": "Building-on-Existing-Systems.md#gap-description",
+    "Screen Outline": "User-Interface-Design.md#screen-outline",
+    "Functional Wireframe": "User-Interface-Design.md#wireframe-and-prototype",
+    "Screen Flow Diagram": "User-Interface-Design.md#screen-flow-and-menu-structure",
+    "Graphic Design": "User-Interface-Design.md#graphic-design",
+    "Data Statement": "Technical-Design.md#data-statement",
+    "Data Model": "Technical-Design.md#data-model",
+    "Data Mapping": "Technical-Design.md#data-mapping",
+    "Initial Data": "Technical-Design.md#initial-and-test-data",
+    "Process Outline": "Technical-Design.md#automated-process-outline",
+    "System Interface": "Technical-Design.md#system-interface-design",
+    Screen: "Implementation.md#software-development",
+    "Service & API": "Implementation.md#software-development",
+    "ECA Rule": "Implementation.md#software-development",
+    Customization: "Building-on-Existing-Systems.md",
+    "Implementation Review": "The-Story-of-HEMP.md",
+    "High Level Test Scenario": "Implementation.md#quality-assurance",
+    "Low Level (Task) Test Scenario": "Implementation.md#quality-assurance",
+    "End User Documentation": "Implementation.md#business-implementation",
+    "Deployment and Migration Plan": "Implementation.md#business-implementation"
+}
+
+// An artifact as a row: its screen's url, or none with "no screen yet" for the list to say so, and its About.
 function rowOf([name, role, text, path]) {
-    return {name, role, text, url: path ? DEV + path : ""}
+    return {name, role, text, url: path ? DEV + path : "", screenNote: path ? "" : "no screen yet", bookUrl: BOOK + ABOUT[name]}
 }
 
 // A phase by its key (Requirements, ExistingSystem, ...), with its artifacts as rows and its links; null for another key.
@@ -294,4 +326,4 @@ function groups() {
     }))
 }
 
-;({PHASES, BUSINESS_IMPLEMENTATION, phase, groups})
+;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, phase, groups})

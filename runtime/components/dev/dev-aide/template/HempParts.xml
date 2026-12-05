@@ -12,10 +12,11 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The page of a HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md 4, 9 "Help on the screens"): the high-level activity
-    chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen where Dev AIDE has one, and
-    About, the phase's chapter in the Book. A screen includes the HempPhase section after setting phaseKey to the phase's
-    key in service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too. -->
+<!-- The page of a HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md 4, 9 "Help on the screens"): the high-level
+    activity chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen where Dev
+    AIDE has one ("no screen yet" where it has none) with About for its section of the book, and About, the phase's
+    chapter. A screen includes the HempPhase section after setting phaseKey to the phase's key in
+    service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <widgets>
         <section name="HempPhase"><actions>
@@ -31,12 +32,14 @@ along with this software (see the LICENSE.md file). If not, see
             <form-list name="PhaseArtifacts" list="phaseArtifacts" skip-form="true" paginate="false">
                 <field name="name"><conditional-field condition="url" title="Artifact">
                     <link url="${url}" url-type="plain" text="${name}" link-type="anchor"/></conditional-field>
-                    <default-field title="Artifact"><display/></default-field></field>
+                    <default-field title="Artifact"><display text="${name} (${screenNote})"/></default-field></field>
                 <field name="text"><default-field title="What it is"><display/></default-field></field>
                 <field name="role"><default-field title="Made by"><display/></default-field></field>
+                <field name="about"><default-field title=""><link url="${bookUrl}" url-type="plain" text="About" link-type="anchor"
+                        tooltip="${name} in the HEMP book"/></default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="name"/><field-ref name="role"/></column>
-                    <column><field-ref name="text"/></column>
+                    <column><field-ref name="text"/><field-ref name="about"/></column>
                 </columns>
             </form-list>
             <container id="HempPhaseFoot" style="q-mt-md">

@@ -116,16 +116,23 @@ feature("every Dev AIDE screen the book links to exists", {
     }
 })
 
-// The menu's phase pages and the Overview (service/org/moqui/devaide/Hemp.js): each About opens a chapter or a heading
-// of one, and each artifact's link is a Dev AIDE screen
-feature("each phase's About opens the book and each artifact it links is a screen", {
+// The menu's phase pages and the Overview (service/org/moqui/devaide/Hemp.js): each About, a phase's or an artifact's, opens
+// a chapter or a heading of one, each artifact's link is a Dev AIDE screen, and one with no screen says so
+feature("each About opens the book, each artifact linked is a screen, and one with none says so", {
     when() {
         const hemp = ec.resource.script("component://dev-aide/service/org/moqui/devaide/Hemp.js")
         const groups = hemp.groups()
         const phases = hemp.PHASES.map(phase => hemp.phase(phase.key))
-        bookProblems = groups
-            .map(group => relativeProblem("Hemp.js", group.bookUrl.slice("/qapps/dev/Book/".length)))
+        // each group's and each artifact's About, the phases' artifacts included (the Overview leaves some off)
+        const abouts = groups.concat(phases).flatMap(group => [group.bookUrl].concat(group.artifacts.map(row => row.bookUrl)))
+        bookProblems = abouts
+            .map(url => relativeProblem("Hemp.js", url.slice("/qapps/dev/Book/".length)))
             .filter(problem => problem)
+        noScreenNotes = phases
+            .concat(groups)
+            .flatMap(group => group.artifacts)
+            .filter(row => !row.url != !!row.screenNote)
+            .map(row => row.name)
         const urls = phases.concat(groups).flatMap(group => [group.url].concat(group.artifacts.map(row => row.url)))
         missingScreens = urls.filter(url => url && !screenOf(url.slice("/qapps/dev".length)))
         linked = urls.filter(url => url).length
@@ -133,6 +140,7 @@ feature("each phase's About opens the book and each artifact it links is a scree
     },
     then() {
         bookProblems.join("; ") == ""
+        noScreenNotes.join(", ") == ""
         missingScreens.join("; ") == ""
         linked > 10
         unknown == null

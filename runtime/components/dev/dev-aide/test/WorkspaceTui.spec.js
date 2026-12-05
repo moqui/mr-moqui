@@ -188,16 +188,24 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
 })
 
 // The Overview's one render (plans/Dev-HEMP.md 6, the list form): a heading per group linking its page, a row per artifact
-// type linking its screen where Dev AIDE has one and naming it where it has none; no Publish, since the spec's root is
-// no site's and has no git
-feature("the Overview lists the HEMP artifacts by group, each linking the screen Dev AIDE has", {
+// type linking its screen where Dev AIDE has one and saying it has none yet, each with About; no Publish, since the
+// spec's root is no site's and has no git. And one phase page's render (template/HempParts.xml), Requirements': the
+// activity quoted, who, its artifacts and About for its chapter.
+feature("the Overview lists the HEMP artifacts by group, and a phase's page quotes its activity with its artifacts", {
     when() {
         const page = devAide().render("Overview", {}, null)
         const out = String(page.output)
         const phases = ["Requirements", "ExistingSystem", "UiDesign", "TechnicalDesign", "Implementation", "Review"]
-        return {page, out, phasesLinked: phases.every(phase => out.includes('href="/qapps/dev/' + phase + '"'))}
+        const phasePage = devAide().render("Requirements", {}, null)
+        return {
+            page,
+            out,
+            phasesLinked: phases.every(phase => out.includes('href="/qapps/dev/' + phase + '"')),
+            phasePage,
+            phaseOut: String(phasePage.output)
+        }
     },
-    then({page, out, phasesLinked}) {
+    then({page, out, phasesLinked, phasePage, phaseOut}) {
         page.status == 200
         page.errorMessages.length == 0
         !out.includes("Error rendering")
@@ -209,7 +217,17 @@ feature("the Overview lists the HEMP artifacts by group, each linking the screen
         out.includes("Process Story")
         !out.includes(">Process Story</a>")
         out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
+        out.includes("Process Story (no screen yet)")
+        out.includes('href="/qapps/dev/Book/Gathering-Requirements.md#business-process-story"')
         !out.includes(">Publish ")
+        // the phase's page
+        phasePage.status == 200
+        phasePage.errorMessages.length == 0
+        phaseOut.includes("Business Analyst and Expert User gather and document requirements.")
+        phaseOut.includes("HempPhaseWho")
+        phaseOut.includes("Business Case (no screen yet)")
+        phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
+        phaseOut.includes("About Requirements")
     }
 })
 
