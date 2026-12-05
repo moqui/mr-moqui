@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         phone show.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Overview.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList/Publish.xml"/>
     <link type="code" file="screen/DevAide/Overview.qvue"/>
     <link type="code" file="screen/devstatic/DevAide.js"/>
     <link type="code" file="src/overview.rs"/>
@@ -70,9 +71,21 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eh7nn" kind="button" label="Publish">
             <shows>one button for each root with unpublished changes of its site component, with their count, and the root's
                 name when there is more than one; "No unpublished site changes" when there are none</shows>
-            <interaction>clicked, then confirmed</interaction>
-            <response>commits and pushes the root's changed site files, with a message that says whether it published</response>
+            <interaction>clicked: a dialog (the list's Publish dialog in the terminal) offers the activities the changes
+                deliver, found from what changed by the trace toward the requirements, all checked, and a summary; the
+                activities left checked and Publish clicked</interaction>
+            <response>commits and pushes the root's changed site files with an Activity: line for each activity left
+                checked, with a message that says whether it published; when the activities cannot be offered the dialog
+                says why and the commit names none</response>
             <link type="designs" ref="story/Implement#ar4da"/>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+            <field id="fa2pq" label="Activities delivered">
+                <description>each activity offered with its sentence and why it was offered (the file and line, and the
+                    artifact there); the files that gave none named below</description>
+            </field>
+            <field id="fs8mx" label="Summary">
+                <description>the commit's summary, one that names the files when left empty</description>
+            </field>
         </element>
         <element id="eh61m" kind="link" label="Create one in Repositories">
             <shows>only when there is no site component: that a site's extensions, seed data and rules belong in one</shows>
