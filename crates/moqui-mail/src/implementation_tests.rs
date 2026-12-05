@@ -1536,7 +1536,7 @@ fn a_template_send_refused_before_any_transport_answers_not_sent() {
             Some("not-sent"),
             "{id}: {out:?}"
         );
-        assert!(out.get("messageId").is_none(), "{id}: {out:?}");
+        assert!(!out.contains_key("messageId"), "{id}: {out:?}");
         let said = out.get("notSentReason").and_then(Value::as_str).unwrap_or("");
         assert!(said.contains(reason), "{id}: {said}");
     }

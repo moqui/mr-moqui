@@ -791,7 +791,7 @@ fn not_sent(email_message_id: &str, reason: impl std::fmt::Display) -> BTreeMap<
     out
 }
 
-/// [`fail_with`] for a template send refused before any transport: the error, and the [`not_sent`] answer.
+/// A template send refused before any transport: the refusal as an error, and the [`not_sent`] answer.
 fn refuse_unsent(text: impl std::fmt::Display, email_message_id: &str) -> Result<BTreeMap<String, Value>, LibError> {
     let text = text.to_string();
     note_error(&text);
@@ -2983,11 +2983,6 @@ fn ids(email_message_id: &str, message_id: &str) -> BTreeMap<String, Value> {
 pub(super) fn fail(text: impl std::fmt::Display) -> Result<BTreeMap<String, Value>, LibError> {
     note_error(text);
     Ok(BTreeMap::new())
-}
-
-fn fail_with(text: impl std::fmt::Display, email_message_id: &str) -> Result<BTreeMap<String, Value>, LibError> {
-    note_error(text);
-    Ok(ids(email_message_id, ""))
 }
 
 pub(super) fn note_error(text: impl std::fmt::Display) {
