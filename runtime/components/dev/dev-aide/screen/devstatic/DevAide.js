@@ -308,6 +308,12 @@
         const at = text.lastIndexOf("/dev/");
         return (at >= 0 ? text.slice(0, at + 4) : text.replace(/\/[^/]*$/, "")) + "/Workspace";
     };
+    // The view of a guided tool's page (GuidedEdit.qvue) from its path: the Data Model's Edit is the entity view,
+    // Service & API's the service view, and the screen builder's Design the screen view.
+    pure.guidedView = (path) => {
+        const text = String(path || "");
+        return /\/TechnicalDesign\/DataModel\//.test(text) ? "entity" : /\/Implementation\/Services\//.test(text) ? "service" : "screen";
+    };
 
     // "Open on the server" (21.3): a page of the hosted repository from the server's templates (hosted.pages: file,
     // commit and branch, {repositoryPath} and {repositoryId} filled in and checked by the server to be its own pages),

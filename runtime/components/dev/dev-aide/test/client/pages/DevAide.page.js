@@ -130,6 +130,10 @@ test("an outline is walked and read by path", () => {
     assert.deepEqual(seen, ["entities0", "entity1", "field2"]);
     assert.equal(pure.workspaceBase("/qapps/dev/TechnicalDesign/DataModel/Edit"), "/qapps/dev/Workspace");
     assert.equal(pure.workspaceBase("/qapps/dev/Workspace"), "/qapps/dev/Workspace");
+    // the guided tools' view by their path under the menu
+    assert.equal(pure.guidedView("/qapps/dev/TechnicalDesign/DataModel/Edit"), "entity");
+    assert.equal(pure.guidedView("/qapps/dev/Implementation/Services/Edit"), "service");
+    assert.equal(pure.guidedView("/qapps/dev/Implementation/Screens/Design"), "screen");
 });
 
 test("a shared server's editors of a file, and a notification's payload", () => {
