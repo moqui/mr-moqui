@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="kindText"><default-field title="Kind"><display/></default-field></field>
             <field name="noteText"><default-field title="Note"><display/></default-field></field>
             <field name="rowActions" align="right"><default-field title="">
-                <container style="row no-wrap justify-end items-center">
+                <container style="row no-wrap justify-end items-center q-gutter-x-sm">
                     <link url="${viewUrl}" url-type="plain" text="View" link-type="anchor" condition="viewUrl"/>
                     <link url="${textUrl}" url-type="plain" text="Text" link-type="anchor" condition="textUrl" tooltip="Open the file in the Workspace"/>
                 </container>
