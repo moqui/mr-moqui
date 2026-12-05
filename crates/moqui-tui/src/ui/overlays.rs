@@ -529,7 +529,7 @@ fn help(paint: &mut Painter, session: &Session, canvas: Rect) {
     lines.push(String::new());
     if !session.docs().is_empty() {
         lines.push("Documents (press the number):".to_string());
-        for (at, (title, _)) in session.docs().iter().enumerate().take(9) {
+        for (at, (title, _, _)) in session.docs().iter().enumerate().take(9) {
             lines.push(format!("  {}  {title}", at + 1));
         }
         lines.push(String::new());

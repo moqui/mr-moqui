@@ -140,9 +140,9 @@ fn started() -> (Session, FakeLink) {
     link.answer_json(
         "/menuData/apps/app/Main",
         BTreeMap::new(),
-        serde_json::json!([{ "title": "App" }, {
+        serde_json::json!([{ "title": "App", "screenDocList": [{ "title": "App guide", "index": "100", "path": "/apps/app" }] }, {
             "title": "Main",
-            "screenDocList": [{ "title": "How to", "index": "1" }],
+            "screenDocList": [{ "title": "How to", "index": "1" }, { "title": "App guide", "index": "100", "path": "/apps/app/Main" }],
             "savedFinds": [{ "name": "F1", "title": "Open things", "pathWithParams": "/apps/app/Main?formListFindId=F1" }],
             "extActions": [
                 { "name": "x.report", "label": "Report", "kind": "screen", "url": "/apps/app/Main/Report", "parameters": [] },
@@ -318,16 +318,36 @@ fn the_tray_opens_on_an_empty_quick_add_and_right_still_goes_to_the_next_tab() {
 #[test]
 fn the_help_lists_the_screen_documents_and_opens_one() {
     let (mut session, link) = started();
-    assert_eq!(session.docs(), [("How to".to_string(), "1".to_string())]);
+    // the documents of the screens above it first, each from its own screen, and a title once
+    let text = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    assert_eq!(
+        session.docs(),
+        [text("App guide", "100", "/apps/app"), text("How to", "1", "")]
+    );
+    link.answer_json(
+        "/apps/app/screenDoc",
+        map(&[("docIndex", "100"), ("renderMode", "tui")]),
+        serde_json::json!({ "t": "html", "id": "screenDoc", "blocks": [{ "kind": "p", "text": "The app." }] }),
+    );
+    press(&mut session, &link, Key::F(1));
+    press(&mut session, &link, Key::Char('1'));
+    let doc = &session.extras()[0];
+    assert_eq!(doc.title, "App guide");
+    assert!(matches!(&doc.c[0], moqui_tui::Node::Html { blocks, .. } if blocks[0].text == "The app."));
+    // a document with no path is the screen's own
     link.answer_json(
         "/apps/app/Main/screenDoc",
         map(&[("docIndex", "1"), ("renderMode", "tui")]),
         serde_json::json!({ "t": "html", "id": "screenDoc", "blocks": [{ "kind": "p", "text": "Do this." }] }),
     );
+    press(&mut session, &link, Key::Escape);
     press(&mut session, &link, Key::F(1));
-    press(&mut session, &link, Key::Char('1'));
-    let doc = &session.extras()[0];
-    assert_eq!(doc.title, "How to");
+    press(&mut session, &link, Key::Char('2'));
+    let doc = session
+        .extras()
+        .iter()
+        .find(|extra| extra.title == "How to")
+        .expect("How to is open");
     assert!(matches!(&doc.c[0], moqui_tui::Node::Html { blocks, .. } if blocks[0].text == "Do this."));
     // The saved finds of the screen are in the drawer.
     let drawer: Vec<String> = session.drawer_rows().into_iter().map(|row| row.title).collect();

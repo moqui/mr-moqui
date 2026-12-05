@@ -10308,7 +10308,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "e97a1d74", make: function (Vue) {
+        "m-qapps-root": { hash: "c2f4053b", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -10858,13 +10858,13 @@
                                                 default: _withCtx(() => [
                                                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.documentMenuList, (screenDoc) => {
                                                     return (_openBlock(), _createBlock(_component_q_item, {
-                                                      key: screenDoc.index
+                                                      key: screenDoc.path + '#' + screenDoc.index
                                                     }, {
                                                       default: _withCtx(() => [
                                                         _createVNode(_component_q_item_section, null, {
                                                           default: _withCtx(() => [
                                                             _createVNode(_component_m_dynamic_dialog, {
-                                                              url: _ctx.currentPath + '/screenDoc?docIndex=' + screenDoc.index,
+                                                              url: screenDoc.path + '/screenDoc?docIndex=' + screenDoc.index,
                                                               "button-text": screenDoc.title,
                                                               title: screenDoc.title
                                                             }, null, 8, ["url", "button-text", "title"])

@@ -369,8 +369,9 @@ pub struct Session {
     search: String,
     /// The palette search's answer: the text it was for, and its rows.
     palette_found: (String, Vec<PaletteRow>),
-    /// The screen's documents, title and index, for the help.
-    docs: Vec<(String, String)>,
+    /// The documents of the screen and the screens above it, for the help: title, index, and the path of the screen
+    /// that sends it.
+    docs: Vec<(String, String, String)>,
     /// The screen's saved finds, for the drawer.
     finds: Vec<MenuItem>,
     /// The levels of the screen's path below its app's top-level screens, from its menu data: each screen on the path
