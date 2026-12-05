@@ -43,8 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/></transition>
     <transition name="roots" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
-    <!-- the reload log (plans/Dev-HEMP.md H16): the reloads of get#Overview, for the rail's Reloads -->
-    <transition name="reloads" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Overview" web-send-json-response="true"/>
+    <!-- the reload log (plans/Dev-HEMP.md H16), for the rail's Reloads -->
+    <transition name="reloads" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Reloads" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="list" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.list#Directory" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>

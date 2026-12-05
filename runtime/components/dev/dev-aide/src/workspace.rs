@@ -41,6 +41,7 @@ use crate::tier::{self, Tier};
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(get_roots), get_roots)?;
     registry.service_function(moqui_core::service_location!(get_overview), get_overview)?;
+    registry.service_function(moqui_core::service_location!(get_reloads), get_reloads)?;
     registry.service_function(moqui_core::service_location!(list_directory), list_directory)?;
     registry.service_function(moqui_core::service_location!(get_file), get_file)?;
     registry.service_function(moqui_core::service_location!(save_file), save_file)?;
@@ -333,7 +334,53 @@ fn get_roots(
     Ok(out)
 }
 
-/// `get#Overview`: what Home shows: each root with its branch and changes (the site components' apart), the reload log
+/// `get#Reloads`: the reload log alone, for the Workspace's Reloads (plans/Dev-HEMP.md H16): the last reports, newest
+/// first, a row per file with its root and its path in that root (the absolute path only for a file in no root), what
+/// was reloaded, and its problems. No git command runs.
+fn get_reloads(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    _parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::View)?;
+    let reports = moqui_devkit::recent_reports(&context.factory);
+    let reloads: Vec<serde_json::Value> = reports
+        .iter()
+        .take(20)
+        .flat_map(|report| report.files.iter().map(move |file| (report, file)))
+        .map(|(report, file)| {
+            let (root, path) = reload_place(&context.roots, &file.path);
+            serde_json::json!({
+                "at": report.at, "rootId": root.map(|root| root.id.as_str()), "rootLabel": root.map(|root| root.label.as_str()),
+                "path": path, "component": file.component, "summary": file.summary,
+                "problems": file.problems.len(),
+                "problem": file.problems.first().map(|problem| problem.message.clone()),
+            })
+        })
+        .collect();
+    let mut out = Parameters::new();
+    out.insert("reloads".into(), json_value(&reloads));
+    Ok(out)
+}
+
+/// The root a reloaded file is in and its path there, the deepest root first; none and the path as given otherwise.
+fn reload_place<'a>(roots: &'a [Root], path: &str) -> (Option<&'a Root>, String) {
+    roots
+        .iter()
+        .filter_map(|root| {
+            Path::new(path)
+                .strip_prefix(&root.path)
+                .ok()
+                .map(|relative| (root, relative))
+        })
+        .max_by_key(|(root, _)| root.path.components().count())
+        .map_or_else(
+            || (None, path.to_string()),
+            |(root, relative)| (Some(root), relative.to_string_lossy().replace('\\', "/")),
+        )
+}
+
+/// `get#Overview`: what the Overview shows: each root with its branch and changes (the site components' apart), the reload log
 /// (the last reports, newest first, a row per file), whether a reload since the boot asked for a restart, and the site
 /// components.
 fn get_overview(
@@ -1726,6 +1773,40 @@ mod tests {
         assert_eq!(mixed.len(), 2);
         assert!(mixed.contains("a.txt") && mixed.contains("deep"));
         assert!(first_segments("", "mixed").is_empty());
+    }
+
+    /// The reload log's place of a file: the deepest root it is in and its path there; a file in no root keeps its path.
+    #[test]
+    fn a_reloaded_file_is_placed_in_its_deepest_root() {
+        let root = |id: &str, path: &str| Root {
+            id: id.into(),
+            label: id.into(),
+            path: PathBuf::from(path),
+            kind: RootKind::Plain,
+            components: Vec::new(),
+            upstream: true,
+            read_only: false,
+            publish_branch: None,
+            publish_branch_required: false,
+            hosted: None,
+            worktree_of: None,
+            conversation_id: None,
+            worktree_user_id: None,
+            hosted_branch: None,
+        };
+        let roots = vec![
+            root("repo", "/w/repo"),
+            root("site", "/w/repo/runtime/components/addon/site"),
+        ];
+        let (found, path) = reload_place(&roots, "/w/repo/runtime/components/addon/site/screen/Site.xml");
+        assert_eq!(found.map(|root| root.id.as_str()), Some("site"));
+        assert_eq!(path, "screen/Site.xml");
+        let (found, path) = reload_place(&roots, "/w/repo/runtime/conf/x.xml");
+        assert_eq!(found.map(|root| root.id.as_str()), Some("repo"));
+        assert_eq!(path, "runtime/conf/x.xml");
+        let (found, path) = reload_place(&roots, "/elsewhere/a.xml");
+        assert!(found.is_none());
+        assert_eq!(path, "/elsewhere/a.xml");
     }
 
     /// A scratch git repository: a folder with a tracked file and an ignored one (as runtime/ with its tracked conf and

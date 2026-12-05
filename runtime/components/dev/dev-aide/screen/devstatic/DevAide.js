@@ -2087,7 +2087,7 @@
         <q-linear-progress v-if="reloadLog.loading" indeterminate></q-linear-progress>
         <q-list dense class="col scroll">
           <q-item v-for="(entry, index) in reloadLog.rows" :key="index" :data-reload="entry.path">
-            <q-item-section><q-item-label class="ellipsis" :title="entry.path">{{(entry.path || '').split('/').slice(-3).join('/')}}</q-item-label>
+            <q-item-section><q-item-label class="ellipsis" :title="entry.path">{{(entry.rootLabel ? entry.rootLabel + ' › ' : '') + (entry.path || '').split('/').slice(-3).join('/')}}</q-item-label>
               <q-item-label caption>{{new Date(entry.at).toLocaleTimeString()}} · {{entry.summary}}</q-item-label>
               <q-item-label v-if="entry.problems" caption class="text-warning">{{entry.problems}} {{entry.problems === 1 ? 'problem' : 'problems'}}: {{entry.problem}}</q-item-label></q-item-section>
           </q-item>

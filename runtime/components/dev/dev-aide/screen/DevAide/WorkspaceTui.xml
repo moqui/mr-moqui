@@ -468,9 +468,9 @@ along with this software (see the LICENSE.md file). If not, see
         // ---- Reloads: what each save or outside edit reloaded, and its problems (the reload log, plans/Dev-HEMP.md H16) ----
         reloadRows = []
         if (tab === 'reloads') {
-            const overview = read('org.moqui.devaide.WorkspaceServices.get#Overview', {})
-            reloadRows = Array.from((overview && overview.reloads) || []).map((entry) => ({atText: entry.at ? ec.l10n.format(new Date(entry.at), 'HH:mm:ss') : '',
-                pathText: String(entry.path || '').split('/').slice(-3).join('/'), summary: entry.summary || '',
+            const reloaded = read('org.moqui.devaide.WorkspaceServices.get#Reloads', {})
+            reloadRows = Array.from((reloaded && reloaded.reloads) || []).map((entry) => ({atText: entry.at ? ec.l10n.format(new Date(entry.at), 'HH:mm:ss') : '',
+                pathText: (entry.rootLabel ? entry.rootLabel + ' › ' : '') + String(entry.path || '').split('/').slice(-3).join('/'), summary: entry.summary || '',
                 problemText: entry.problems ? entry.problems + ': ' + (entry.problem || '') : ''}))
         }
         commitTitle = commit && commit.commit ? commit.commit.shortId + ' ' + commit.commit.subject : String(commitId || '').slice(0, 9)
