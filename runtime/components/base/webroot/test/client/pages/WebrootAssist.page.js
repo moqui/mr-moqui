@@ -210,6 +210,14 @@ test("a user-only failed run shows its reason and terminal turn answers refresh 
     assert.deepEqual([rows[1].failed, rows[1].errorText, rows[1].runId], [true, reason, "R-failed"]);
     assert.match(assist.components["m-assist-thread"].template, /v-if="row.failed"[^>]*data-assist-action="retry"/);
 
+    for (const [state, completed] of [["TASK_STATE_CANCELED", false], ["TASK_STATE_COMPLETED", true]]) {
+        const ended = assist.emptyState();
+        assist.snapshot(ended, {...snapshot, runs: [{runId: "R-failed", state, stepCount: 1}]}, ctx);
+        const done = assist.threadRows(ended)[1];
+        assert.deepEqual([done.failed, done.completed], [false, completed]);
+        assert.equal(assist.doneText(done), completed ? "1 step" : "Canceled · 1 step");
+    }
+
     const saved = {};
     ["state", "call", "refresh", "refreshTasks", "ensureStream", "currentPageState"].forEach(key => { saved[key] = assist[key]; });
     const calls = [];
