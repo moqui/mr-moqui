@@ -209,7 +209,7 @@ fn pair(id: &str, how: &str) -> (String, String) {
 fn an_activitys_sides_are_by_flow_with_its_boards_apart() {
     let index = set();
     let activity = index.find(ACTIVITY).unwrap();
-    let groups = groups(&index, &activity, &show).unwrap();
+    let groups = groups(&index, &activity, &show, None).unwrap();
     assert!(groups.hemp);
     // what it came from: its story, the experience paragraph and its actor (a link written under the paragraph, read
     // backward, and one written under the activity, side by side); further, the high-level activity above its story
@@ -249,6 +249,11 @@ fn an_activitys_sides_are_by_flow_with_its_boards_apart() {
     assert_eq!(gone["toKind"], "form");
     assert_eq!(joined(&groups.drawn), [pair(BOARD, "drawn")]);
     assert!(groups.designed_by.is_empty());
+    assert!(!groups.truncated_requirements && !groups.truncated_implementation);
+    // a row expanded along a side asks for that side only, from one trace
+    let one = super::groups(&index, &activity, &show, Some(Toward::Implementation)).unwrap();
+    assert_eq!(joined(&one.implementation), joined(&groups.implementation));
+    assert!(one.requirements.is_empty() && one.drawn.is_empty());
     // an item's row names it by its id and its summary
     let element = groups
         .implementation
@@ -261,7 +266,7 @@ fn an_activitys_sides_are_by_flow_with_its_boards_apart() {
 #[test]
 fn an_elements_outline_is_what_it_is_in_and_its_screen_what_it_led_to() {
     let index = set();
-    let groups = groups(&index, &index.find(ELEMENT).unwrap(), &show).unwrap();
+    let groups = groups(&index, &index.find(ELEMENT).unwrap(), &show, None).unwrap();
     // the activity it designs, and further what that activity came from: the experience paragraph, the high-level
     // activity above and its objective, as far as the implementation side reaches the screen
     assert_eq!(
@@ -284,7 +289,7 @@ fn an_elements_outline_is_what_it_is_in_and_its_screen_what_it_led_to() {
 #[test]
 fn a_screen_keeps_its_sides_by_direction_and_lists_the_designs_naming_it() {
     let index = set();
-    let groups = groups(&index, &index.find(SCREEN).unwrap(), &show).unwrap();
+    let groups = groups(&index, &index.find(SCREEN).unwrap(), &show, None).unwrap();
     assert!(!groups.hemp);
     assert!(groups.requirements.is_empty() && groups.implementation.is_empty());
     // the outline names it twice: its prototype link, and the tag in the screen

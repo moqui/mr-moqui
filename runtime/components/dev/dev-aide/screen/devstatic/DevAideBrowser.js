@@ -90,23 +90,29 @@
     // The side cards of a center from get#ArtifactFlow (plans/Dev-HEMP.md H9, dev-aide src/browser/flow.rs): a HEMP item's
     // by the links' flow, toward requirements before it and toward implementation after it; any other artifact's users and
     // uses as get#Refs has them (refs null: the card reads them), with the design items naming it under its users; and the
-    // boards it is drawn on below the center (generation 0). Each {key, direction, step, order, label, side, refs}.
+    // boards it is drawn on below the center (generation 0). Each {key, direction, step, order, label, side, refs,
+    // truncated}: truncated when the group was cut at its limit (the answer's truncated by group).
     pure.flowCards = (flow) => {
         const f = flow || {};
+        const cut = f.truncated || {};
         const cards = [];
         if (f.hemp) {
-            cards.push({ key: "requirements", direction: "in", step: -1, order: 0, label: "toward requirements", side: "requirements", refs: f.requirements || [] });
-            cards.push({ key: "implementation", direction: "out", step: 1, order: 0, label: "toward implementation", side: "implementation", refs: f.implementation || [] });
+            cards.push({ key: "requirements", direction: "in", step: -1, order: 0, label: "toward requirements", side: "requirements", refs: f.requirements || [],
+                truncated: !!cut.requirements });
+            cards.push({ key: "implementation", direction: "out", step: 1, order: 0, label: "toward implementation", side: "implementation", refs: f.implementation || [],
+                truncated: !!cut.implementation });
         } else {
             cards.push({ key: "in", direction: "in", step: -1, order: 0, label: "used by", side: null, refs: null });
             cards.push({ key: "out", direction: "out", step: 1, order: 0, label: "uses", side: null, refs: null });
-            if ((f.designedBy || []).length) cards.push({ key: "designed", direction: "in", step: -1, order: 1, label: "designed by", side: "requirements", refs: f.designedBy });
+            if ((f.designedBy || []).length) cards.push({ key: "designed", direction: "in", step: -1, order: 1, label: "designed by", side: "requirements", refs: f.designedBy,
+                truncated: !!cut.designedBy });
         }
         if ((f.drawn || []).length) cards.push({ key: "drawn", direction: "drawn", step: 0, order: 1, label: "drawn on", side: "drawn", refs: f.drawn });
         return cards;
     };
     // The card a row of `card` expands into, one column further out: on a side by flow the same flow goes on (a HEMP row
-    // reads its own side of get#ArtifactFlow), else the same direction of get#Refs. A board's card does not expand.
+    // reads its own side of get#ArtifactFlow, toward that side only), else the same direction of get#Refs. A board's card
+    // does not expand.
     pure.childCard = (card) => card.direction === "drawn" ? null : { key: card.key, direction: card.direction, step: card.direction === "in" ? -1 : 1,
         side: card.side || null, label: ({ requirements: "toward requirements", implementation: "toward implementation" })[card.side] ||
             (card.direction === "in" ? "used by" : "uses") };
@@ -216,15 +222,20 @@
                 const card = { id: parent.id + (row ? "/" + row.id : "") + ":" + spec.key, artifactId: row ? row.id : parent.artifactId,
                     key: spec.key, direction: spec.direction, side: spec.side || null, label: spec.label,
                     generation: parent.generation + spec.step, parentId: parent.id, rowId: row ? row.id : null, order: row ? row.index : (spec.order || 0),
-                    anchor: 0, refs: spec.refs || null, loading: !spec.refs, observedOnly: row ? row.observedOnly : false, title: row ? row.shortName : spec.label };
+                    anchor: 0, refs: spec.refs || null, loading: !spec.refs, observedOnly: row ? row.observedOnly : false, title: row ? row.shortName : spec.label,
+                    truncated: !!spec.truncated };
                 this.cards.push(card);
                 if (spec.refs) { this.$nextTick(() => this.measure()); return; }
                 // the reactive card, whose changes render
                 const live = this.cards[this.cards.length - 1];
                 const seq = this.seq;
                 const flowing = row && card.side && this.hempKinds.indexOf(row.kind) >= 0;
+                const toward = card.side === "implementation" ? "implementation" : "requirements";
                 const asked = flowing
-                    ? this.get("artifactFlow", { artifactId: card.artifactId }).then((answer) => answer[card.side === "implementation" ? "implementation" : "requirements"] || [])
+                    ? this.get("artifactFlow", { artifactId: card.artifactId, toward }).then((answer) => {
+                        live.truncated = !!(answer.truncated || {})[toward];
+                        return answer[toward] || [];
+                    })
                     : this.get("refs", { artifactId: card.artifactId, direction: card.direction }).then((answer) => answer.refs || []);
                 asked.then((refs) => {
                     if (seq !== this.seq) return;
@@ -339,7 +350,8 @@
           <q-btn dense flat no-caps size="sm" label="Copy name" @click="copyName(card.artifact)"></q-btn></q-card-actions>
       </template>
       <template v-else>
-        <div class="text-caption text-weight-medium q-px-sm q-pt-xs ellipsis">{{card.label}}{{card.rowId ? ' · ' + card.title : ''}}</div>
+        <div class="text-caption text-weight-medium q-px-sm q-pt-xs ellipsis">{{card.label}}{{card.rowId ? ' · ' + card.title : ''}}<span
+            v-if="card.truncated" class="text-warning" :data-truncated="card.id"> · cut at its limit</span></div>
         <q-linear-progress v-if="card.loading" indeterminate></q-linear-progress>
         <div v-else-if="card.error" class="text-caption text-negative q-pa-sm">{{card.error}}</div>
         <div v-else-if="!sections(card).length" class="text-caption m-muted q-pa-sm">Nothing</div>

@@ -81,7 +81,10 @@ test("a HEMP item's sides are by flow with its boards below it; any other's by d
         implementation: [{ refType: "designs", toKind: "outline-element", other: { id: "outline-element:e", kind: "outline-element", removed: true } },
             { refType: "implements", toKind: "form", toName: "form:gone", resolved: false, state: "broken" }],
         drawn: [{ refType: "drawn", toKind: "board", other: { id: "board:b", kind: "board" } }], hemp: true };
+    activity.truncated = { requirements: false, implementation: true, designedBy: false };
     const hemp = pure.flowCards(activity);
+    // a side cut at its limit says so
+    assert.deepEqual(hemp.map((card) => !!card.truncated), [false, true, false]);
     assert.deepEqual(hemp.map((card) => [card.key, card.direction, card.step, card.side]),
         [["requirements", "in", -1, "requirements"], ["implementation", "out", 1, "implementation"], ["drawn", "drawn", 0, "drawn"]]);
     // a removed item and a link to nothing are marked on their rows

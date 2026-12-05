@@ -424,11 +424,24 @@ pub(crate) struct Groups {
     pub drawn: Vec<Json>,
     /// Of any other artifact: the design items naming it or one of its parts.
     pub designed_by: Vec<Json>,
-    /// A side was cut at its limit.
-    pub truncated: bool,
+    /// The side toward requirements was cut at its limit.
+    pub truncated_requirements: bool,
+    /// The side toward implementation was cut at its limit.
+    pub truncated_implementation: bool,
+    /// The Designed by group was cut at its limit.
+    pub truncated_designed: bool,
+}
+
+impl Groups {
+    /// Which groups were cut at their limits, for an answer: `{requirements, implementation, designedBy}`.
+    pub(crate) fn truncated(&self) -> Json {
+        json!({"requirements": self.truncated_requirements, "implementation": self.truncated_implementation,
+            "designedBy": self.truncated_designed})
+    }
 }
 
 /// The groups of `artifact` read from `source`: by flow for a HEMP item or file, else its Designed by and its boards.
+/// With `only`, a HEMP item's one side that way and nothing else, from one trace (a row of a side expanded).
 ///
 /// # Errors
 ///
@@ -437,8 +450,14 @@ pub(crate) fn groups(
     source: &dyn DocIndex,
     artifact: &ArtifactRow,
     show: &dyn Fn(&ArtifactRow) -> Json,
+    only: Option<Toward>,
 ) -> Result<Groups, LibError> {
     let center = artifact.id.as_str();
+    let wanted = |side: Side| match only {
+        None => true,
+        Some(Toward::Requirements) => side == Side::Requirements,
+        Some(Toward::Implementation) => side == Side::Implementation,
+    };
     let mut own: Vec<(Direction, RefEntry)> = Vec::new();
     for direction in [Direction::Out, Direction::In] {
         own.extend(
@@ -473,10 +492,16 @@ pub(crate) fn groups(
     let mut links: Vec<(Side, Json)> = Vec::new();
     if groups.hemp {
         for toward in [Toward::Requirements, Toward::Implementation] {
+            if only.is_some_and(|only| only != toward) {
+                continue;
+            }
             let Some(traced) = trace::trace(source, center, toward, SIDE_LIMIT)? else {
                 continue;
             };
-            groups.truncated |= traced.truncated;
+            match toward {
+                Toward::Requirements => groups.truncated_requirements = traced.truncated,
+                Toward::Implementation => groups.truncated_implementation = traced.truncated,
+            }
             let nodes: HashMap<&str, &TraceNode> = traced.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
             for neighbour in walked(center, &traced) {
                 let row = nodes.get(neighbour.id.as_str()).map(|node| row_of(node));
@@ -490,7 +515,7 @@ pub(crate) fn groups(
     } else {
         let (designers, truncated) =
             crate::hemp::designed::designer_rows(source, center, crate::hemp::designed::LIMIT)?;
-        groups.truncated |= truncated;
+        groups.truncated_designed = truncated;
         let mut rows: Vec<(Neighbour, ArtifactRow)> = Vec::new();
         for (designer, row) in designers {
             // a board's drawing is not a design: it is in the boards' group
@@ -510,7 +535,7 @@ pub(crate) fn groups(
         groups.designed_by = side_refs(&rows, show);
     }
     for neighbour in unwalked(center, &own) {
-        if !groups.hemp && neighbour.side != Side::Drawn {
+        if (!groups.hemp && neighbour.side != Side::Drawn) || !wanted(neighbour.side) {
             continue;
         }
         let row = others.get(&neighbour.id).cloned();
@@ -536,17 +561,19 @@ pub(crate) fn groups(
     Ok(groups)
 }
 
-/// The groups of `artifact` on this server's rows, each artifact shown with the Workspace's url on it.
-pub(crate) fn groups_here(context: &Context, artifact: &ArtifactRow) -> Result<Groups, LibError> {
+/// The groups of `artifact` on this server's rows, each artifact shown with the Workspace's url on it ([`groups`]).
+pub(crate) fn groups_here(context: &Context, artifact: &ArtifactRow, only: Option<Toward>) -> Result<Groups, LibError> {
     let source = DbSource::new(std::sync::Arc::clone(&context.factory));
-    groups(&source, artifact, &|row| shown(context, row))
+    groups(&source, artifact, &|row| shown(context, row), only)
 }
 
 // hemp: dev-aide:outline/ArtifactBrowser
 /// `get#ArtifactFlow`: the browser's groups of an artifact (`artifactId`, an id or a name) as references for its cards:
 /// for a HEMP item or file `requirements`, `implementation` and `drawn`; for any other `designedBy` and `drawn`, its
-/// users and uses being `get#Refs`'s. With `hemp`, `hempKinds` (the kind filter's) and `truncated`; an artifact not in
-/// the index answers `found` false.
+/// users and uses being `get#Refs`'s. With `toward` (requirements or implementation), a HEMP item's one side only, from
+/// one trace: what a row expanded along a side reads. With `hemp`, `hempKinds` (the kind filter's) and `truncated`
+/// (`{requirements, implementation, designedBy}`, each a group cut at its limit); an artifact not in the index answers
+/// `found` false.
 fn get_artifact_flow(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -559,7 +586,8 @@ fn get_artifact_flow(
         out.insert("found".into(), json_value(&false));
         return Ok(out);
     };
-    let groups = groups_here(&context, &artifact)?;
+    let toward = Toward::parse(&text(parameters, "toward"));
+    let groups = groups_here(&context, &artifact, toward)?;
     out.insert("found".into(), json_value(&true));
     out.insert("artifactId".into(), json_value(&artifact.id));
     out.insert("hemp".into(), json_value(&groups.hemp));
@@ -567,7 +595,7 @@ fn get_artifact_flow(
     out.insert("implementation".into(), json_value(&groups.implementation));
     out.insert("drawn".into(), json_value(&groups.drawn));
     out.insert("designedBy".into(), json_value(&groups.designed_by));
-    out.insert("truncated".into(), json_value(&groups.truncated));
+    out.insert("truncated".into(), json_value(&groups.truncated()));
     Ok(out)
 }
 
@@ -634,10 +662,11 @@ pub(crate) fn trace_links(up: Option<&Trace>, down: Option<&Trace>, locate: &dyn
     out
 }
 
-/// `get#ArtifactTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`artifactId`, an id or a name) both
-/// ways, at most `limit` nodes each: `center` (the artifact as the browser shows it), `rows` by step ([`trace_rows`]),
-/// `links` to nothing ([`trace_links`]) and `truncated`. An artifact not in the index answers a null center and a
-/// message.
+/// `get#ArtifactTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`artifactId`: an id, or a name that
+/// spells one exactly, such as a HEMP reference with its component) both ways, at most `limit` nodes each: `center` (the
+/// artifact as the browser shows it), `rows` by step ([`trace_rows`]), `links` to nothing ([`trace_links`]) and
+/// `truncated`. A name that is no artifact's id is looked up once for `candidates` to offer, never traced as its nearest
+/// match: the center is null and a message says so.
 fn get_artifact_trace(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -645,16 +674,25 @@ fn get_artifact_trace(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let mut out = Parameters::new();
-    let asked = text(parameters, "artifactId");
-    let Some(artifact) = index::named(&context.factory, &asked)? else {
-        out.insert("center".into(), moqui_lib::object::Value::Null);
-        out.insert(
-            "message".into(),
-            json_value(&format!("No artifact {asked} in the index")),
-        );
-        out.insert("rows".into(), json_value(&Vec::<Json>::new()));
-        out.insert("links".into(), json_value(&Vec::<Json>::new()));
-        return Ok(out);
+    let asked = text(parameters, "artifactId").trim().to_string();
+    let artifact = match index::lookup(&context.factory, &asked)? {
+        index::Lookup::Found { artifact } => *artifact,
+        index::Lookup::Missing { candidates } => {
+            let shown_candidates: Vec<Json> = candidates
+                .iter()
+                .map(|candidate| {
+                    let mut row = shown(&context, candidate);
+                    row["label"] = json!(label(&candidate.kind, &candidate.short_name, &candidate.summary));
+                    row
+                })
+                .collect();
+            out.insert("center".into(), moqui_lib::object::Value::Null);
+            out.insert("message".into(), json_value(&format!("No artifact has the id {asked}")));
+            out.insert("candidates".into(), json_value(&shown_candidates));
+            out.insert("rows".into(), json_value(&Vec::<Json>::new()));
+            out.insert("links".into(), json_value(&Vec::<Json>::new()));
+            return Ok(out);
+        }
     };
     let limit = text(parameters, "limit")
         .parse::<usize>()

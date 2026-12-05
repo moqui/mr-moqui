@@ -269,7 +269,7 @@ fn the_answers_titles_name_the_sides_and_a_group_of_its_own_heads_its_sections()
         json!({
             "center": {"id": "activity:s:story/Fulfil#a1abc", "kind": "activity", "shortName": "a1abc packs it",
                 "name": "s:story/Fulfil#a1abc", "lines": [], "links": []},
-            "usedByTitle": "Toward requirements", "usesTitle": "Toward implementation",
+            "usedByTitle": "Toward requirements", "usesTitle": "Toward implementation", "usesTruncated": true,
             "usedBy": [{"kind": "story", "count": 1, "rows": [row("story:s:story/Fulfil", "story", "Fulfil")]}],
             "uses": [
                 {"kind": "form", "count": 1, "rows": [broken]},
@@ -282,7 +282,12 @@ fn the_answers_titles_name_the_sides_and_a_group_of_its_own_heads_its_sections()
     let wide = text(&state, 150);
     let all = wide.join("\n");
     assert!(all.contains("Toward requirements (1)"), "{wide:#?}");
-    assert!(all.contains("Toward implementation (3)"), "{wide:#?}");
+    // a side cut at its limit says so
+    assert!(
+        all.contains("Toward implementation · cut at its limit (3)"),
+        "{wide:#?}"
+    );
+    assert!(!all.contains("Toward requirements · cut"), "{wide:#?}");
     assert!(all.contains("── drawn on · board (1) ──"), "{wide:#?}");
     // the mark at the row's end, after its name
     let marked = |name: &str, mark: &str| {

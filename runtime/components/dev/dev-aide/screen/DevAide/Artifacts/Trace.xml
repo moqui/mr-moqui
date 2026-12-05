@@ -29,11 +29,21 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="center" from="traced.center || null"/>
         <set field="traceRows" from="traced.rows || []"/>
         <set field="traceLinks" from="traced.links || []"/>
+        <set field="candidates" from="traced.candidates || []"/>
     </actions>
     <widgets>
         <section name="TraceNone" condition="!center"><widgets>
             <label type="p" text="${traced.message || 'Open the trace of an artifact from the Browser: what it came from and what it led to.'}"/>
             <link url="../Browse" text="Open the Browser" link-type="anchor"/>
+            <section name="TraceCandidates" condition="candidates.length"><widgets>
+                <label type="p" text="Did you mean one of these?"/>
+                <form-list name="TraceCandidateRows" list="candidates" skip-form="true" paginate="false">
+                    <field name="kind"><default-field title="Kind"><display/></default-field></field>
+                    <field name="label"><default-field title="Name">
+                        <link url="../Trace" text="${label}" parameter-map="{artifactId: id}" link-type="anchor"/></default-field></field>
+                    <field name="component"><default-field title="Component"><display/></default-field></field>
+                </form-list>
+            </widgets></section>
         </widgets></section>
         <section name="TraceCenter" condition="center"><widgets>
             <container-box id="TraceCenterBox"><box-header title="Trace of ${center.kind} ${center.label || center.shortName}"/><box-body>

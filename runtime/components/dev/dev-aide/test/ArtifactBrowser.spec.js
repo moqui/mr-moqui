@@ -132,6 +132,10 @@ feature("Trace lists the whole trace both ways by step, the farthest requirement
         traced.rows.find((row) => row.id == ACTIVITY).stepText == "the artifact"
         traced.rows.find((row) => row.id == SCREEN).stepText.startsWith("implementation · ")
         traced.links.every((link) => ["broken", "not verifiable", "file with no tag"].includes(link.state))
+        // a name that is no id is never traced as its nearest match: candidates to offer
+        const named = ec.service.sync().name("org.moqui.devaide.ArtifactServices.get#ArtifactTrace").parameters({artifactId: "GroupTasksByMilestone"}).call()
+        named.center == null
+        named.candidates.some((candidate) => candidate.id == SCREEN)
         const page = dev().renderMode("tui").render("Artifacts/Trace", {artifactId: ACTIVITY}, null)
         const out = String(page.output)
         page.status == 200

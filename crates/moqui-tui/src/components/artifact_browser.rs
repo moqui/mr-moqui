@@ -28,7 +28,8 @@
 //! [kind], filter: {kinds, hideFramework, observed}, usedByTitle, usesTitle}`; with no such center, `center` is null and
 //! `message` says why. A section is headed by its `title` when it has one (a group of its own on a side, `designed by ·
 //! outline`), else its kind; the answer's titles name the sides for its center (Dev AIDE's HEMP items have theirs by
-//! flow, "Toward requirements" and "Toward implementation") over the props'; a row marked `removed`, or with a `state`
+//! flow, "Toward requirements" and "Toward implementation") over the props', with "cut at its limit" when
+//! `usedByTruncated` or `usesTruncated` says a side was; a row marked `removed`, or with a `state`
 //! (a link to nothing: broken, not verifiable), says so after its name. The filter
 //! goes back as the parameters `kinds`, `hideFramework` and `observed` (`Y` or `N`) once the user changes it, so the
 //! source's own defaults hold until then.
@@ -134,18 +135,28 @@ fn side_count(data: Option<&Value>, column: usize) -> usize {
     side(data, column).1.len()
 }
 
-/// A side's title: the answer's for its center (`usedByTitle`, `usesTitle`), else the props', else the default.
+/// A side's title: the answer's for its center (`usedByTitle`, `usesTitle`), else the props', else the default; with
+/// "cut at its limit" when the answer says the side was (`usedByTruncated`, `usesTruncated`).
 fn side_title(props: &Value, data: Option<&Value>, column: usize) -> String {
-    let (key, default) = if column == USED_BY {
-        ("usedByTitle", "Used by")
+    let (key, default, cut) = if column == USED_BY {
+        ("usedByTitle", "Used by", "usedByTruncated")
     } else {
-        ("usesTitle", "Uses")
+        ("usesTitle", "Uses", "usesTruncated")
     };
     let answered = text_of(data.and_then(|data| data.get(key)));
-    if answered.is_empty() {
+    let title = if answered.is_empty() {
         prop(props, key, default).to_string()
     } else {
         answered
+    };
+    if data
+        .and_then(|data| data.get(cut))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        format!("{title} · cut at its limit")
+    } else {
+        title
     }
 }
 

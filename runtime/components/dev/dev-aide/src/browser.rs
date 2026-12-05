@@ -329,7 +329,7 @@ fn get_artifact_browse(
         observed: flag_or(parameters, "observed", true),
         static_links: flag_or(parameters, "staticLinks", true),
     };
-    let groups = flow::groups_here(&context, &artifact)?;
+    let groups = flow::groups_here(&context, &artifact, None)?;
     let (users, uses): (Vec<Json>, Vec<Json>) = if groups.hemp {
         (groups.requirements.clone(), groups.implementation.clone())
     } else {
@@ -378,7 +378,14 @@ fn get_artifact_browse(
     out.insert("usedBy".into(), json_value(&used_by));
     out.insert("uses".into(), json_value(&using));
     out.insert("kinds".into(), json_value(&kinds(&all, traced)));
-    out.insert("truncated".into(), json_value(&groups.truncated));
+    // a side cut at its limit says so in its heading
+    let (users_cut, uses_cut) = if groups.hemp {
+        (groups.truncated_requirements, groups.truncated_implementation)
+    } else {
+        (groups.truncated_designed, false)
+    };
+    out.insert("usedByTruncated".into(), json_value(&users_cut));
+    out.insert("usesTruncated".into(), json_value(&uses_cut));
     out.insert(
         "filter".into(),
         json_value(&json!({"kinds": filter.kinds, "hideFramework": filter.hide_framework,

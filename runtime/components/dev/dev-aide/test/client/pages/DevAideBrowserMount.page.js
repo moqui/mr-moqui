@@ -15,16 +15,18 @@ test("a center drawn on a board renders its sides by flow and the boards' card u
     const answers = {
         artifactDetail: { artifact: { id, kind: "outline-element", shortName: "e0go7", name: "example:outline/GroupTasksByMilestone#e0go7",
             component: "example", line: 27 } },
-        artifactFlow: { found: true, artifactId: id, hemp: true, hempKinds: ["activity", "board", "outline-element"], truncated: false,
+        artifactFlow: { found: true, artifactId: id, hemp: true, hempKinds: ["activity", "board", "outline-element"],
+            truncated: { requirements: false, implementation: true, designedBy: false },
             requirements: [{ refType: "designs", toKind: "activity", toId: "activity:a", other: other("activity", "a", "a3wcn reviews tasks") }],
             implementation: [{ refType: "prototype", toKind: "screen", toId: "screen:s", other: other("screen", "s", "GroupTasksByMilestone") }],
             drawn: [{ refType: "drawn", toKind: "board", toId: "board:b", other: other("board", "b", "GroupTasksByMilestone") }], designedBy: [] }
     };
     const asked = [];
     const request = moqui.request;
-    moqui.request = (url) => {
+    moqui.request = (url, options) => {
         const name = String(url).split("/").pop();
-        asked.push(name);
+        const toward = ((options && options.params) || {}).toward;
+        asked.push(toward ? name + " " + toward : name);
         return Promise.resolve({ json: answers[name] || {} });
     };
     const host = document.createElement("div");
@@ -57,6 +59,15 @@ test("a center drawn on a board renders its sides by flow and the boards' card u
         // the two sides are joined to the center; the boards' card to nothing
         assert.deepEqual(Array.from(host.querySelectorAll("[data-connector]")).map((path) => path.getAttribute("data-connector")).sort(),
             ["c:implementation", "c:requirements"]);
+        // a side cut at its limit says so in its heading
+        assert.ok(host.querySelector('[data-truncated="c:implementation"]'));
+        assert.ok(!host.querySelector('[data-truncated="c:requirements"]'));
+        // a HEMP row expanded along a side asks for that side only
+        host.querySelector('[data-card="c:requirements"] [data-expand="activity:a"]').click();
+        await settle();
+        assert.deepEqual(errors, []);
+        assert.equal(asked[asked.length - 1], "artifactFlow requirements");
+        assert.ok(host.querySelector('[data-generation="-2"]'));
     } finally {
         app.unmount();
         host.remove();
