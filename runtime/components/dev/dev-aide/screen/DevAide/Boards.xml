@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Boards (plans/Dev-HEMP.md 4, 7.6, H23 to H26): the drawings kept with a component's designs. Its page (Summary), the
     component's boards and layout sketches (List.xml), and the board editor (Board.xml with Board.qvue, its terminal form
     BoardTui.xml), over service/org/moqui/devaide/Boards.js. -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Boards" default-menu-index="8" menu-image="sym_o_draw" menu-image-type="icon">
     <subscreens default-item="List">

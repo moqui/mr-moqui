@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Requirements (plans/Dev-HEMP.md 4, 5), the first phase of HEMP: its page (Summary, template/HempParts.xml) and the
     screens of its artifacts over a component's hemp/ set, each an XML screen over HempServices (src/hemp/), in the
     order of the menu of plans/Dev-HEMP.md 4. -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Requirements" default-menu-index="2" menu-image="sym_o_assignment" menu-image-type="icon">
     <subscreens default-item="Summary">

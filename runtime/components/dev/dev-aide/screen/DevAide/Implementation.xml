@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Implementation (plans/Dev-HEMP.md 4, H6): its page (Summary, template/HempParts.xml), the Screen (the screen
     builder), Service & API (the service writer), the ECA rules, and the site's Customizations with their summary. -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Implementation" default-menu-index="6" menu-image="sym_o_construction" menu-image-type="icon">
     <subscreens default-item="Summary">
