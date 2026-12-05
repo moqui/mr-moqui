@@ -282,7 +282,7 @@ day partitions, gRPC, business operations, regressions and incidents, recovery) 
   selected block boundaries of generated JS, and of handwritten JS through an AST transform, mapped to the JS or XML
   source and the build and linked to the active trace, gated by script, request and an overhead budget, never
   capturing arguments or locals. True CPU or line sampling needs a QuickJS engine hook. It overlaps
-  [Profiling3](Profiling3.md) M1, the operation profile (`MOQUI_OP_PROFILE`, built), which already times host calls and
+  [Profiling3](archive/Profiling3.md) M1, the operation profile (`MOQUI_OP_PROFILE`, built), which already times host calls and
   the interpreter between them per outermost call; start from that.
 - **Tenant isolation** of monitoring evidence (incidents, regressions, recovery, the AI-assisted search the
   [3 a.m. incident](archive/Monitoring.md#operator-ux-a-3-am-incident) describes), once there is a tenant model. Today

@@ -42,7 +42,8 @@ mod regex_match;
 pub use regex_match::CompiledRegex;
 
 /// A map of values, as `Value::Map` and the context stack's frames hold them. Its hasher is foldhash: a bare name read
-/// hashes the name once for each frame it looks in, and SipHash of it showed in profiles (plans/Profiling3.md W10).
+/// hashes the name once for each frame it looks in, and SipHash of it showed in profiles
+/// (plans/archive/Profiling3.md W10).
 pub type ValueMap = IndexMap<String, Value, ValueMapHasher>;
 
 /// The hasher of [`ValueMap`], for `indexmap::indexmap_with_default!` and a map made with a capacity.

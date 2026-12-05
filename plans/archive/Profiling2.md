@@ -1,12 +1,14 @@
 # Performance: where it stands, what remains, and the ideas
 
+> Archived 2026-12-05: superseded by [Profiling4](../Profiling4.md), which carries the latest numbers, how to measure (with the conf names of [Conf-Paths](Conf-Paths.md) and the instruments checked against the code), what remains and the ideas not yet built, each checked against the code of 2026-12-05, the measured-and-dropped list and the known flaky tests. This file stays the record of Rounds 50 to 60 and of the behaviour changes (§7), which Profiling4 points to. Its `file:line` references are as of 2026-11-10.
+
 Status 2026-11-10 (the numbers are R53's, 2026-11-09). [Profiling3](Profiling3.md) reads these numbers again with
 the code beside them and holds the next plan: what to measure, the small certain work and the larger work. This file
 replaces four running logs, now in `archive/`:
-- [Profiling](archive/Profiling.md): Rounds 1 to 49.
-- [TX-Cache](archive/TX-Cache.md): the transaction cache, Phases 0 to 6 and Censuses 1 to 9.
-- [Script-Engine-Oxide](archive/Script-Engine-Oxide.md): quickjs-oxide in and rquickjs out, Phases 0 to 4.
-- [Script-Engine-Zipp-Ideas](archive/Script-Engine-Zipp-Ideas.md): ideas from zipp.org.
+- [Profiling](Profiling.md): Rounds 1 to 49.
+- [TX-Cache](TX-Cache.md): the transaction cache, Phases 0 to 6 and Censuses 1 to 9.
+- [Script-Engine-Oxide](Script-Engine-Oxide.md): quickjs-oxide in and rquickjs out, Phases 0 to 4.
+- [Script-Engine-Zipp-Ideas](Script-Engine-Zipp-Ideas.md): ideas from zipp.org.
 
 It keeps the latest numbers, what is still open and the ideas not yet built. Round 50 (2026-11-08, [below](#round-50-tiers-0-to-2))
 built §5's tiers 0 to 2, Round 51 ([below](#round-51-shared-atoms)) the shared atoms, Round 52
@@ -971,30 +973,30 @@ plans; the regexp's lazy loops and failed-run skip; the compacting heap. Shared 
 ## 9. Sources
 
 The archived files stay whole as the record. Code comments cite them by section:
-- **[archive/Profiling.md](archive/Profiling.md):**
+- **[archive/Profiling.md](Profiling.md):**
   - every round's measurements, changes and tables (Rounds 1 to 49);
   - the speed tests' original "How to measure";
   - the Results table;
   - the old "Next steps".
-- **[archive/TX-Cache.md](archive/TX-Cache.md):**
+- **[archive/TX-Cache.md](TX-Cache.md):**
   - the design (D1 to D6), the gaps (G1 to G9) and the candidates (S1 to S5, F1 to F5, N1 to N4);
   - the phases and the censuses with their numbers;
   - the decisions of 2026-11-05.
 
   Comments cite `plans/archive/TX-Cache.md Dn` and `Gn`.
-- **[archive/Script-Engine-Oxide.md](archive/Script-Engine-Oxide.md):**
+- **[archive/Script-Engine-Oxide.md](Script-Engine-Oxide.md):**
   - §1's measurements against QuickJS and Boa;
   - §6, the fork's changes F1 to F4;
   - §7's phase results and the engine differences;
   - §10's decisions and §11's map of the code.
 
   Comments cite its §n.
-- **[archive/Script-Engine-Zipp-Ideas.md](archive/Script-Engine-Zipp-Ideas.md):**
+- **[archive/Script-Engine-Zipp-Ideas.md](Script-Engine-Zipp-Ideas.md):**
   - why not zipp;
   - the target rows;
   - the items of §5 above, with their zipp commits and B-numbers;
   - what was not taken.
-- **[Performance-Summary](Performance-Summary.md):** the digest of the performance plan and the Mantle USL audit.
-- **[Performance](Performance.md):** the targets.
+- **[Performance-Summary](../Performance-Summary.md):** the digest of the performance plan and the Mantle USL audit.
+- **[Performance](../Performance.md):** the targets.
 - **[Profiling3](Profiling3.md):** the second reading of these numbers (2026-11-10), the instruments still missing,
   and the next work in order. It adds no measurement of its own.

@@ -874,8 +874,8 @@ fn check_tarpit(artifact_type: &str, name: &str) -> Result<(), Error> {
     let _guard = disable_authz_guard()?;
     let facade = entity_facade()?;
     let checks = tarpit_checks(&facade, artifact_type)?;
-    // the rules for this artifact first: with none, no user, key or lock of the hit map is needed (plans/Profiling3.md
-    // W7), as for an artifact type that has rules but not for this name
+    // the rules for this artifact first: with none, no user, key or lock of the hit map is needed
+    // (plans/archive/Profiling3.md W7), as for an artifact type that has rules but not for this name
     let matching: Vec<_> = checks
         .iter()
         .filter(|check| {

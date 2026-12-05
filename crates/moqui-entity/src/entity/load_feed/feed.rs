@@ -1216,7 +1216,7 @@ fn select_sql(
 
 /// A read in its own savepoint, which goes out behind what is unanswered (the previous probe's release): a savepoint
 /// that waited for that release was a round trip of its own for every read after the first, 20 of place#Order's 66
-/// (plans/Profiling3.md R54). A failure of an earlier statement comes out of the read, as [`earlier_failure`].
+/// (plans/archive/Profiling2.md R54). A failure of an earlier statement comes out of the read, as [`earlier_failure`].
 pub(super) fn probe_query(conn: &mut dyn DbConnection, sql: &str, params: &[Value]) -> Result<Vec<DbRow>, Error> {
     probe_behind(conn, Vec::new(), true, |conn| conn.query(sql, params))
 }

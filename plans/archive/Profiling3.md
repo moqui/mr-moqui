@@ -1,5 +1,7 @@
 # Performance: a second reading, and where to work next
 
+> Archived 2026-12-05: superseded by [Profiling4](../Profiling4.md). Built (Rounds 54 to 60 in [Profiling2](Profiling2.md)): M1 to M4 and M6, W1, W2, W4 to W10 and W12 to W17, S1's first part (dbresource paths through the entity cache, the feed probe behind its savepoint, the transaction cache on by default), S2, S3a and S3b. Open, and carried to Profiling4 with the same ids after a reading against the code of 2026-12-05: W3, W11, S1's candidates, S3c, S4a, S4b, S5a to S5g, S6, M5, M7 and M8; the decisions D1 to D6 are in force and restated there. Its `file:line` references are as of 2026-11-10 (mr-moqui c3e861f8, the fork b7e34e04).
+
 Status 2026-11-10: M1 to M4 and M6 are built (Profiling2 Round 54), and W1, W2, W4 to W10 and W12 to W17 (Round 55);
 W3 is not built and W11 goes with S4a. S1's first part (Round 57), S2 (Round 58, in mr-moqui without a fork change)
 and S3a and S3b (Round 59) are built; S4a, S5a and S5b are sized and not built. Round 60 ran the load flows, set the
@@ -203,12 +205,12 @@ Each of these is small, and each decides an item of §6. M1 and M2 come first: t
 - **M3. Rows the size of the work.**
   - `mantle_speed`: the nine operations in process on the embedded Postgres, with the harness's columns
     (allocations, statements, round trips) and CPU time. This is Stage B of
-    [MantleUSL-Execution-Benchmark-Plan](MantleUSL-Execution-Benchmark-Plan.md), possible now that mr-mantle runs.
+    [MantleUSL-Execution-Benchmark-Plan](../MantleUSL-Execution-Benchmark-Plan.md), possible now that mr-mantle runs.
   - `js_speed` rows shaped like a real service: a 5 KB body, 30 names in the context, a 50-map list the caller
     holds, a service call inside a loop.
 - **M4. Thread rows.** `speed::Rows::run_threads` (R7) on 1, 2, 4, 8 and 16 threads for noop#Inline, a cached find
   from actions, a find in the database from a script, and List html. Then `perf c2c` on what stops scaling.
-  [LoadRunner](archive/LoadRunner.md) does the same for whole flows over HTTP once built.
+  [LoadRunner](LoadRunner.md) does the same for whole flows over HTTP once built.
 - **M5. A clean render profile.** `perf` of the current build for Entities and Cache Elements in html and qvt, the
   render profile off, split by layer with R33's `layers.py`. The output now streams (0a1f1a41), so this is also the
   new base.
@@ -465,7 +467,7 @@ locally on its rows and tests, then committed; the Sweep, the Mantle runs and th
 - **D3, result (Round 60):** on by default for XML-actions and script services; Rust, native and entity-auto services
   and force-new calls keep their definition's attribute.
 - **D6. The pool sizes are not fixed (§3, S6).** Round 60: 16 request and 22 service workers, pools of 90. The defaults (eight request workers, 25 service workers) get tuned
-  when load testing with real-ish loads begins ([LoadRunner](archive/LoadRunner.md)). If a test before that shows a default
+  when load testing with real-ish loads begins ([LoadRunner](LoadRunner.md)). If a test before that shows a default
   should change, M4's thread rows for one, change it then and keep tuning.
 
 Nothing is open as of 2026-11-10. A question that comes up in the work goes here.
@@ -489,7 +491,7 @@ Nothing is open as of 2026-11-10. A question that comes up in the work goes here
 - **The fork** (`../quickjs-oxide` at b7e34e04): `docs/embedding.md` (the host call's steps and costs),
   `docs/heap.md` (the collector's budget, strings), `docs/performance/execution.md` (inline caches, the loop),
   `docs/planned.md`.
-- **[MantleUSL-Performance-Audit](MantleUSL-Performance-Audit.md)** and
-  **[MantleUSL-Execution-Benchmark-Plan](MantleUSL-Execution-Benchmark-Plan.md):** the loop counts, the execution
+- **[MantleUSL-Performance-Audit](../MantleUSL-Performance-Audit.md)** and
+  **[MantleUSL-Execution-Benchmark-Plan](../MantleUSL-Execution-Benchmark-Plan.md):** the loop counts, the execution
   methods compared (S3c is its method I with a choice per body), Stage B.
-- **[LoadRunner](archive/LoadRunner.md):** the order to cash flow for M4 and M8.
+- **[LoadRunner](LoadRunner.md):** the order to cash flow for M4 and M8.

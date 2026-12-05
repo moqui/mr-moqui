@@ -91,7 +91,8 @@ const MAX_STATIC_TEMPLATES: usize = 64;
 /// Units kept for dynamic and user-column forms of one definition, one for each different assembled form.
 const MAX_DYNAMIC_UNITS: usize = 128;
 const DEBUG_ENV: &str = "MOQUI_ACTIONS_DEBUG";
-/// A directory each generated unit's source is written to, for reading what a render runs (plans/Profiling2.md, R53).
+/// A directory each generated unit's source is written to, for reading what a render runs
+/// (plans/archive/Profiling2.md, R53).
 const DUMP_ENV: &str = "MOQUI_UNIT_DUMP";
 
 static NEXT_UNIT: AtomicU64 = AtomicU64::new(1);
@@ -123,7 +124,8 @@ pub(crate) struct UnitKey<'a> {
 /// What a definition keeps for rendering: generated units and assembled forms.
 pub struct Generated {
     /// By mode, macro location and section, so bounded by the definition; nested, and under a read lock, so a render
-    /// finds each of its sections' units without making a key or waiting on another render (plans/Profiling3.md W12).
+    /// finds each of its sections' units without making a key or waiting on another render
+    /// (plans/archive/Profiling3.md W12).
     units: std::sync::RwLock<Units>,
     /// By the text of an assembled dynamic or user-column form, which varies with the context and user.
     dynamic_units: Mutex<crate::script::BoundedMap<String, Arc<Unit>>>,

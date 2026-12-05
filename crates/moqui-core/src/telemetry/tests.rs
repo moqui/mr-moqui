@@ -1681,8 +1681,8 @@ mod configured {
         telemetry.shutdown();
     }
 
-    /// An unsampled span under a root open on its thread waits there as a record (plans/Profiling3.md R60): a trace
-    /// that is not kept exports nothing of it, and one kept by an error below exports every span with the ids and
+    /// An unsampled span under a root open on its thread waits there as a record (plans/archive/Profiling2.md R60): a
+    /// trace that is not kept exports nothing of it, and one kept by an error below exports every span with the ids and
     /// parents it had, a grandchild's parent its child.
     #[test]
     fn spans_under_an_open_root_wait_and_go_out_only_with_a_kept_trace() {

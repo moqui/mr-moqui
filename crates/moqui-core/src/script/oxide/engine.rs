@@ -424,9 +424,9 @@ pub(crate) fn engine_memory(collect: bool) -> OxideMemory {
     memory
 }
 
-/// This thread's runtime's collector and inline-cache counters (plans/Profiling3.md M6): collections and their pause,
-/// then, in a build with the `ic-stats` feature, the inline-cache report with its `worst` sites (its `unfilled` column
-/// counts the accesses past a function's 255th property site). Empty while a script runs on the thread.
+/// This thread's runtime's collector and inline-cache counters (plans/archive/Profiling3.md M6): collections and their
+/// pause, then, in a build with the `ic-stats` feature, the inline-cache report with its `worst` sites (its `unfilled`
+/// column counts the accesses past a function's 255th property site). Empty while a script runs on the thread.
 pub(crate) fn engine_counters(worst: usize) -> String {
     use std::fmt::Write;
     if run::is_running(EngineTag::Oxide) {
@@ -1776,7 +1776,7 @@ pub(super) fn with_run<T>(
     // the outer run would lose them (`setup#UserOrganizationInfo`'s `userOrgIds.push` across an entity find). The
     // binder flushes before a method that reads or changes the stack, before the call changes it.
     // the outer run's bound names come off the global object for the nested run, which has its own context
-    // (plans/Profiling3.md S2), and go back when it returns
+    // (plans/archive/Profiling3.md S2), and go back when it returns
     let set_aside = nested && super::tracked::set_aside_bindings(&mut context, &engine).is_ok();
     let state = RunState::enter(&engine, nested);
     // only a run that writes its names back binds them: its end takes the bindings off again

@@ -45,7 +45,7 @@ pub(super) struct SecaRule {
     actions: String,
     /// Where `actions` is in its file.
     actions_source: Option<moqui_lib::error::SourceLocation>,
-    /// `actions` prepared at the rule's first run (plans/Profiling3.md W1).
+    /// `actions` prepared at the rule's first run (plans/archive/Profiling3.md W1).
     actions_prepared: crate::script::PreparedActions,
 }
 
@@ -122,7 +122,8 @@ pub(super) fn has_rules(service: &str, when: &str) -> bool {
 /// The positions of the pattern rules that matched, by `when`, then service name. Nested, so a lookup makes no key.
 type PatternHits = Map<String, Map<String, Arc<[usize]>>>;
 
-/// The index's maps hash with foldhash: each of a call's phases looks a service up twice (plans/Profiling3.md W5).
+/// The index's maps hash with foldhash: each of a call's phases looks a service up twice
+/// (plans/archive/Profiling3.md W5).
 type Map<K, V> = HashMap<K, V, foldhash::fast::RandomState>;
 
 /// The SECA rules by `when` and service, made once when the rules load, so a call does not scan every rule at each of

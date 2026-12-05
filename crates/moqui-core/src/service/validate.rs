@@ -401,7 +401,7 @@ fn declared(
 }
 
 /// The out-parameters with `auto-parameters` expanded to the entity's fields, made at the first call and kept on the
-/// definition as the in-parameters are (plans/Profiling3.md W4); the declared list when it has none.
+/// definition as the in-parameters are (plans/archive/Profiling3.md W4); the declared list when it has none.
 pub(crate) fn expanded_out(def: &ServiceDef) -> OutParams<'_> {
     if has_auto(&def.out_params) {
         if let Ok(params) = declared(def, &def.out_params, &def.expanded_out, current_facade().as_ref()) {

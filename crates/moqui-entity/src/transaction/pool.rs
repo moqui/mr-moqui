@@ -234,7 +234,7 @@ impl Tracked {
     }
 }
 
-/// Run a statement on a pooled connection, noting its shape for the census (plans/Profiling3.md M2).
+/// Run a statement on a pooled connection, noting its shape for the census (plans/archive/Profiling3.md M2).
 fn noted<T>(
     sql: &str,
     params: &[Value],

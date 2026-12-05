@@ -75,7 +75,7 @@ pub(super) struct RunValues {
     /// second access binds it ([`note_access`]).
     accesses: HashMap<String, u8, foldhash::fast::RandomState>,
     /// The names bound as own data properties of the global object, which the engine's global sites read and write
-    /// from their cache without the hooks (plans/Profiling3.md S2).
+    /// from their cache without the hooks (plans/archive/Profiling3.md S2).
     bindings: Vec<Binding>,
     /// Whether this run binds names: one that writes them back at its end ([`super::engine::with_run`]).
     pub(super) binds: bool,

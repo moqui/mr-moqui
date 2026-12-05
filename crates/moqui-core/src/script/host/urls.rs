@@ -128,7 +128,7 @@ fn is_anchor_link(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Some(link) => Arc::clone(link),
         None => Arc::new(crate::screen::sri::NodeLit::default()),
     };
-    // read in place under its lock, not copied (plans/Profiling3.md W17)
+    // read in place under its lock, not copied (plans/archive/Profiling3.md W17)
     let instance = lock_state(&instance, "UrlInstance")?;
     Ok(urls::is_anchor_link(&link, &instance).into())
 }

@@ -563,10 +563,17 @@ fn current() -> &'static RwLock<Option<Weak<SecretLog>>> {
 /// Log each read of `facade`'s encrypted fields, and count the uses of secret handles, from now on. Returns the log, for
 /// [`flush`].
 pub fn install(facade: &EntityFacade) -> Arc<SecretLog> {
+    let log = install_alone(facade);
+    *current().write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::downgrade(&log));
+    log
+}
+
+/// [`install`] without making the log the one secret handles' uses count in ([`note_use`]): a test's own log, which
+/// the uses of tests running beside it must not reach.
+fn install_alone(facade: &EntityFacade) -> Arc<SecretLog> {
     let log = Arc::new(SecretLog::new(facade));
     facade.set_decrypt_log(log.clone());
     lock(registry()).push(Arc::downgrade(&log));
-    *current().write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::downgrade(&log));
     let _ = writer();
     log
 }

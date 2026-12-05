@@ -201,7 +201,7 @@ pub fn localize_in(original: &str, locale: &str) -> Result<String, Error> {
     if let Some(cache) = &cache {
         clear_after_message_write(cache)?;
         // the key is made in a buffer the thread keeps: a hit, the common case, allocates none
-        // (plans/Profiling3.md W15)
+        // (plans/archive/Profiling3.md W15)
         thread_local! {
             static KEY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
         }

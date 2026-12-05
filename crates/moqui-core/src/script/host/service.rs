@@ -31,7 +31,7 @@ pub(super) static SERVICE_FACADE: HostClass = HostClass {
         method!("ec.service", "sync", [], sync),
         method!("ec.service", "async", [], async_call),
         method!("ec.service", "job", [Text], job),
-        // a generated <service-call>, one crossing for the builder chain (plans/Profiling3.md S3a)
+        // a generated <service-call>, one crossing for the builder chain (plans/archive/Profiling3.md S3a)
         method!(
             "ec.service",
             "callXml",
@@ -419,9 +419,9 @@ const XML_CACHE: i32 = 32;
 
 /// `ec.service.callXml(name, flags, timeout, inMap, fields)`: a generated `<service-call>` in one crossing, where the
 /// builder chain (`sync().name(..)`, an option each, `.parameters(..)`, a `.parameter(..)` each, `.call()`) was five or
-/// more (plans/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds or null,
-/// `inMap` the in-map (`ec.context` is the whole context, read as `parameters` reads it) or null, and `fields` the
-/// field-maps as an object or null, over the in-map. The result is `call()`'s.
+/// more (plans/archive/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds
+/// or null, `inMap` the in-map (`ec.context` is the whole context, read as `parameters` reads it) or null, and `fields`
+/// the field-maps as an object or null, over the in-map. The result is `call()`'s.
 fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
     let flags = call.int(1).unwrap_or(0);

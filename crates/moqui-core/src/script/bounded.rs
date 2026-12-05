@@ -22,7 +22,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 pub struct BoundedMap<K, V> {
-    // foldhash: these maps are keyed by script texts and hashes, looked up on each run (plans/Profiling3.md W10)
+    // foldhash: these maps are keyed by script texts and hashes, looked up on each run
+    // (plans/archive/Profiling3.md W10)
     entries: HashMap<K, Entry<V>, foldhash::fast::RandomState>,
     tick: u64,
     cap: usize,

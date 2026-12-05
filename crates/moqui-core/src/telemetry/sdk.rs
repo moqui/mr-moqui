@@ -244,7 +244,7 @@ impl Runtime {
         sample_ratio: f64,
     ) -> Span {
         // An unsampled span of a trace whose root is open on this thread waits there as a record, made a span only if
-        // the trace is kept (plans/Profiling3.md R60): most such traces are dropped whole at their root.
+        // the trace is kept (plans/archive/Profiling2.md R60): most such traces are dropped whole at their root.
         if let Some(parent) = parent
             .as_ref()
             .filter(|parent| parent.local && !retain && started.is_none())
@@ -336,7 +336,7 @@ impl Runtime {
 
     /// `moqui.operation.duration` (for a run that ended) and `moqui.operation.runs` of one run, with the attribute sets
     /// made once per operation and outcome (`key` hashes both) and kept by the thread as an artifact's are: each call
-    /// that begins its transaction is a run (plans/Profiling3.md R55).
+    /// that begins its transaction is a run (plans/archive/Profiling2.md R55).
     pub(super) fn record_operation(&self, key: u64, seconds: Option<f64>, attributes: impl Fn() -> Document) {
         if let Some(seconds) = seconds.filter(|seconds| seconds.is_finite() && *seconds >= 0.0) {
             let duration = self.artifact_attributes(2, key, OPERATION_DURATION, &attributes);
@@ -798,7 +798,7 @@ struct Tail {
 }
 
 thread_local! {
-    /// The roots open on this thread and the spans waiting under each (plans/Profiling3.md R60).
+    /// The roots open on this thread and the spans waiting under each (plans/archive/Profiling2.md R60).
     static TAILS: std::cell::RefCell<Vec<Tail>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The id the next span made gets ([`PresetIds`]): a pending span keeps the id its children named.
     static PRESET_SPAN_ID: std::cell::Cell<Option<SpanId>> = const { std::cell::Cell::new(None) };

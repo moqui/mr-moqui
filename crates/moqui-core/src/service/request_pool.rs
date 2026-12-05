@@ -54,7 +54,7 @@ struct Shared {
 struct State {
     stop: bool,
     queue: VecDeque<Work>,
-    /// The workers waiting for work, woken one at a time (plans/Profiling3.md W13).
+    /// The workers waiting for work, woken one at a time (plans/archive/Profiling3.md W13).
     idle: super::idle::Idle,
 }
 

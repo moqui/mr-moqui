@@ -300,7 +300,7 @@ pub fn engine_memory(collect: bool) -> EngineMemory {
 }
 
 /// This thread's script runtime's collector counters and, in an `ic-stats` build, its inline-cache report with the
-/// `worst` sites (plans/Profiling3.md M6).
+/// `worst` sites (plans/archive/Profiling3.md M6).
 pub fn engine_counters(worst: usize) -> String {
     crate::script::oxide::engine_counters(worst)
 }
@@ -610,9 +610,9 @@ pub(crate) fn template_literal(template: &str) -> String {
 }
 
 /// [`template_literal`] of `template` and its hash, kept by the thread for the templates it expanded, so an expand of
-/// the same text scans, copies and hashes no new source (plans/Profiling3.md W15, as `ec.resource.expression` keeps
-/// its strict sources). Up to [`TEMPLATE_SOURCES`] texts of up to [`TEMPLATE_SOURCE_MAX`] bytes; a full memo starts
-/// again, and a longer text is made each time.
+/// the same text scans, copies and hashes no new source (plans/archive/Profiling3.md W15, as `ec.resource.expression`
+/// keeps its strict sources). Up to [`TEMPLATE_SOURCES`] texts of up to [`TEMPLATE_SOURCE_MAX`] bytes; a full memo
+/// starts again, and a longer text is made each time.
 pub(crate) fn template_source(template: &str) -> (std::rc::Rc<str>, u64) {
     thread_local! {
         static SOURCES: std::cell::RefCell<TemplateSources> = std::cell::RefCell::default();

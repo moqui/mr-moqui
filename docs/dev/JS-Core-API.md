@@ -314,7 +314,7 @@ and `size` and `lastModified`, read when asked for) with Java's `ResourceReferen
 | `getDirectoryEntries()`, `directoryEntries` | The references of a directory's entries |
 | `getChild(name)` | The reference of a name under the matching directory |
 | `getChildren()` | The files of the matching directory; null when there is none |
-| `findMatchingDirectory()` | The directory named as this file without its extensions, or this directory |
+| `findMatchingDirectory()` | The directory named as this file without its extensions (only the file name's), or this directory; for a reference with `matchingDirectoryLocation` set (a wiki folder page's `README.md`), that directory |
 | `findChildFile(relativePath)`, `findChildDirectory(relativePath)` | A file or directory under this one, by path, else searched for by name; a reference that does not exist when nothing is found |
 | `getActualChildPath()` | The path of a file `findChildFile` found, under the directory it was found in |
 | `walkChildTree(flatList, treeList)` | Adds `{path, name, location}` of every file under this one to the flat list, and as a tree with `childResourceList` to the other; either may be null |

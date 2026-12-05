@@ -134,7 +134,7 @@ fn rule_matches(rule: &EcaRule, entity_name: &str, operation: &str) -> bool {
 /// lookup. Built once per facade; a reader holds the `Arc` and takes no lock while matching.
 #[derive(Clone, Default)]
 pub(crate) struct EcaIndex {
-    /// Shared, so a write that matches a rule holds it without copying its texts (plans/Profiling3.md W9).
+    /// Shared, so a write that matches a rule holds it without copying its texts (plans/archive/Profiling3.md W9).
     rules: Vec<Arc<EcaRule>>,
     by_entity: HashMap<String, Vec<usize>>,
 }

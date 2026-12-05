@@ -61,9 +61,10 @@ pub fn run_actions(actions: &str) -> Result<(), Error> {
     run_actions_at(actions, None)
 }
 
-/// The prepared form of one definition's action text, kept on the definition that owns the text (plans/Profiling3.md
-/// W1): filled at its first run, after which a run takes no lock, hashes no XML and is not bound by the shared cache's
-/// cap. Clones share it. It belongs to the text its owner was made with; an owner whose text changes makes a new one.
+/// The prepared form of one definition's action text, kept on the definition that owns the text
+/// (plans/archive/Profiling3.md W1): filled at its first run, after which a run takes no lock, hashes no XML and is not
+/// bound by the shared cache's cap. Clones share it. It belongs to the text its owner was made with; an owner whose
+/// text changes makes a new one.
 #[derive(Clone, Default)]
 pub struct PreparedActions(std::sync::Arc<OnceLock<Prepared>>);
 

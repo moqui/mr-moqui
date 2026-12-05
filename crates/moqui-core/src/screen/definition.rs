@@ -79,8 +79,8 @@ impl XmlFragment {
     }
 }
 
-/// `<actions>` XML that passed `script::check_actions`, with its prepared script (plans/Profiling3.md W1). Run it
-/// with [`Actions::run`].
+/// `<actions>` XML that passed `script::check_actions`, with its prepared script (plans/archive/Profiling3.md W1). Run
+/// it with [`Actions::run`].
 #[derive(Clone, Debug)]
 pub struct Actions {
     pub xml: Arc<str>,

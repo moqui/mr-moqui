@@ -271,7 +271,8 @@ pub(crate) struct State {
     pub(crate) active: usize,
     /// Workers waiting for work that may still hold a script runtime (they have not let it go in this wait).
     pub(crate) warm_idle: usize,
-    /// The workers waiting for work, woken one at a time, the one idle most recently first (plans/Profiling3.md W13).
+    /// The workers waiting for work, woken one at a time, the one idle most recently first
+    /// (plans/archive/Profiling3.md W13).
     pub(crate) idle: super::idle::Idle,
     /// Scheduled job runs, and tx rules from the outbox, waiting for a job worker, as Java's separate `jobWorkerPool`.
     pub(crate) jobs: VecDeque<JobWork>,
@@ -1777,8 +1778,8 @@ mod tests {
         );
     }
 
-    /// Light work that arrives one at a time stays on the worker idle most recently (plans/Profiling3.md W13): the
-    /// others are not woken, so they wait out their idle time and let their script runtimes go.
+    /// Light work that arrives one at a time stays on the worker idle most recently (plans/archive/Profiling3.md W13):
+    /// the others are not woken, so they wait out their idle time and let their script runtimes go.
     #[test]
     fn work_one_at_a_time_runs_on_the_worker_idle_most_recently() {
         let pools = ServicePools::bounded(4, 16);

@@ -918,7 +918,7 @@ The engine is [moqui/quickjs-oxide](https://github.com/moqui/quickjs-oxide), pin
   `cargo --config 'patch."https://github.com/moqui/quickjs-oxide".quickjs-oxide.path="../quickjs-oxide"' ...`.
 - **Moving the pin:** the fork is pushed first. Then the `rev` changes and `cargo update -p quickjs-oxide` runs.
 - **Its speed tests** are `crates/moqui-host/tests/js_speed.rs` and the other `*_speed.rs` tests
-  ([plans/Profiling2.md](../plans/Profiling2.md) §2).
+  ([plans/Profiling4.md](../plans/Profiling4.md#4-how-to-measure)).
 - **The fork's own tooling:** its benchmark tools, Sweep results and round records are in
   [moqui/quickjs-oxide-bench](https://github.com/moqui/quickjs-oxide-bench), checked out as `../quickjs-oxide-bench`.
   Measurement output goes there (its `rounds/` and `work/`), not under `target/`, which `cargo clean` removes.

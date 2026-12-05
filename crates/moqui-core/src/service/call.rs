@@ -784,10 +784,12 @@ fn sync_input(
 
 /// The transaction a call of `def` begins, before the call's own options: the definition's, or, with the
 /// `service-facade@tx-cache` property on, `cache` for a service whose definition and call say nothing of the transaction or
-/// its cache (plans/Profiling3.md S1, D3). A transaction a call joins keeps its own mode either way. Only a service of
+/// its cache (plans/archive/Profiling3.md S1, D3). A `cache` call that joins a transaction with no cache turns it to
+/// holding for the rest of it, as Java's `initTransactionCache` does (`TransactionManager::run_bounded`, TX-Cache G9),
+/// so with the setting on a default service does too; a read-through transaction stays read-through. Only a service of
 /// XML actions or a script holds by default: a Rust or native service manages its own statements (the git server's
-/// pushes, the artifact index), and an entity-auto one is a single statement. A call that asks for a new transaction
-/// keeps the definition's too: that is how a body makes a row a racing caller may make first (ChatServices'
+/// pushes, the artifact index), and an entity-auto one is a single statement. A call that asks for a new
+/// transaction keeps the definition's too: that is how a body makes a row a racing caller may make first (ChatServices'
 /// `ensure#UserStates` under `record#UserChange`), whose write must meet the race at its statement, not at a commit.
 fn base_transaction(def: &ServiceDef, options: &CallOptions) -> TransactionAttribute {
     static DEFAULT_CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1332,9 +1334,10 @@ pub(crate) fn service_authenticate(name: &str) -> Option<super::define::Authenti
 /// service has that name.
 /// For a call whose in-map is the whole context (`parameters(ec.context)`): the declared in-parameters, when they are
 /// all the call can use, so only they are read from the stack instead of every name the caller sees
-/// (plans/Profiling3.md W2). That holds when the service validates its input (`clean` keeps only the declared names), has no pre-validate
-/// rule (which sees the input before), and is not entity-auto (which keeps a field's change reason). None otherwise:
-/// the whole context then. The credentials and the operation retry flag a call reads are read too.
+/// (plans/archive/Profiling3.md W2). That holds when the service validates its input (`clean` keeps only the declared
+/// names), has no pre-validate rule (which sees the input before), and is not entity-auto (which keeps a field's change
+/// reason). None otherwise: the whole context then. The credentials and the operation retry flag a call reads are read
+/// too.
 pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamDef]>> {
     let name = canonical(name);
     let facade = current_facade();

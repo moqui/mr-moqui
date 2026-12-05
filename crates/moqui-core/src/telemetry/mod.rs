@@ -698,7 +698,7 @@ struct Shared {
     /// An exporter was handed to the worker: what is queued is stored, not only held.
     exporter_set: AtomicBool,
     /// The running statistics of each artifact, in shards by its key so threads popping different artifacts do not
-    /// wait on one lock (plans/Profiling3.md W6).
+    /// wait on one lock (plans/archive/Profiling3.md W6).
     slow: [Mutex<HashMap<u64, RunningStats>>; SLOW_SHARDS],
     /// Running totals of received metrics, for `/metrics`.
     received: Mutex<received::Received>,
@@ -1124,7 +1124,7 @@ impl Telemetry {
             enabled => enabled,
         };
         // A fixed hash of the parts keys the running statistics, so a frame allocates no key; foldhash, as SipHash of
-        // the parts twice a pop showed (plans/Profiling3.md W6).
+        // the parts twice a pop showed (plans/archive/Profiling3.md W6).
         let key = {
             use std::hash::BuildHasher;
             foldhash::fast::FixedState::default().hash_one((kind, name, action))
