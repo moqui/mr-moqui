@@ -249,3 +249,22 @@ feature("the story editor shows the rows to edit, the selection, the deleted act
         out.includes("Customer places an order.") && out.includes("restoreActivity?")
     }
 })
+
+// The pickers' choices (template/HempTransitions.xml over HempScreens.js), each asked for a value that is not on its
+// first page, as a drop-down asks for the label of its selected value; and Copy to's target in the story's own root.
+feature("each picker answers a selected value, and Copy to and Move to stay in the story's root", {
+    expect() {
+        const lib = ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
+        lib.storyChoices("hops-site", ROOT, "Summary", false).map(choice => choice.value) == ["Summary"]
+        lib.storyChoices("hops-base", ROOT, "hops-base:story/Returns", true).map(choice => choice.value) ==
+            ["hops-base:story/Returns"]
+        lib.activityChoices("hops-site", ROOT, "hops-site:story/Fulfilment#a3col").map(choice => choice.value) ==
+            ["hops-site:story/Fulfilment#a3col"]
+        const hash = site("get#HempStory", {story: "Fulfilment"}).hash
+        lib.rowChoices("hops-site", ROOT, "Fulfilment").some(choice => choice.value == "a3col|" + hash)
+        lib.target("hops-site", ROOT, "", "a3col|" + hash) ==
+            {toComponent: "hops-site", toRootId: ROOT, after: "a3col", toHash: hash}
+        lib.target("hops-site", ROOT, "hops-base", "") == {toComponent: "hops-base", toRootId: "", after: "", toHash: ""}
+        lib.target("hops-site", ROOT, "hops-base@" + ROOT, "|" + hash).toRootId == ROOT
+    }
+})

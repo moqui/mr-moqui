@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="StoryMissing" condition="storyName &amp;&amp; !hasStory"><widgets>
             <label type="p" text="The story ${storyName} is not available in ${hempHead.component}."/>
-            <link url="../Find" text="Back to the stories" link-type="anchor" parameter-map="{component: hempHead.component}"/>
+            <link url="../Find" text="Back to the stories" link-type="anchor" parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/>
         </widgets></section>
 
         <section name="StoryRead" condition="hasStory"><widgets>

@@ -125,7 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="StoryMissing" condition="actorName &amp;&amp; !hasStory"><widgets>
             <label type="p" text="${hempHead.component} has no experience story of ${actorName}."/>
-            <link url="." text="Back to the experience stories" link-type="anchor" parameter-map="{component: pageParams.component, actor: ''}"/>
+            <link url="." text="Back to the experience stories" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, actor: ''}"/>
         </widgets></section>
 
         <section name="StoryShown" condition="hasStory"><widgets>
@@ -138,7 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
                         parameter-map="Object.assign({}, pageParams, {view: 'read'})"/>
                 <link url="." text="Edit" link-type="anchor" icon="sym_o_edit" condition="readView"
                         parameter-map="Object.assign({}, pageParams, {view: ''})"/>
-                <link url="." text="All experience stories" link-type="anchor" parameter-map="{component: pageParams.component, actor: ''}"/>
+                <link url="." text="All experience stories" link-type="anchor" parameter-map="{component: pageParams.component, rootId: pageParams.rootId, actor: ''}"/>
             </container>
             <section name="StoryRead" condition="readView"><widgets>
                 <markdown-view id="ExperienceText" text="${experienceMarkdown}"/>

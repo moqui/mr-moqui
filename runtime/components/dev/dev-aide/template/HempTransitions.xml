@@ -28,25 +28,28 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="storyChoices" read-only="true">
         <actions><script><![CDATA[
-            const owner = String(detailComponent || component || '')
-            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .storyChoices(owner, owner === String(component || '') ? String(rootId || '') : '', String(term || ''), true))
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const owner = lib.setOf(detailComponent, component, rootId)
+            ec.web.sendJsonResponse(lib
+                .storyChoices(owner.component, owner.rootId, String(term || ''), true))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="storyNameChoices" read-only="true">
         <actions><script><![CDATA[
-            const owner = String(toComponent || component || '')
-            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .storyChoices(owner, owner === String(component || '') ? String(rootId || '') : '', String(term || ''), false))
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const owner = lib.setOf(toComponent, component, rootId)
+            ec.web.sendJsonResponse(lib
+                .storyChoices(owner.component, owner.rootId, String(term || ''), false))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="rowChoices" read-only="true">
         <actions><script><![CDATA[
-            const owner = String(toComponent || component || '')
-            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .rowChoices(owner, owner === String(component || '') ? String(rootId || '') : '', String(toStory || '')))
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const owner = lib.setOf(toComponent, component, rootId)
+            ec.web.sendJsonResponse(lib
+                .rowChoices(owner.component, owner.rootId, String(toStory || '')))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

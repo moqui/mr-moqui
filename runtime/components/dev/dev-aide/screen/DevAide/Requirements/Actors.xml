@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             actorRows = all.filter(actor => !actor.removed)
                 .map(actor => Object.assign({}, actor, {activitiesText: actor.activityCount == 1 ? '1 activity' : actor.activityCount + ' activities'}))
             removedActors = all.filter(actor => actor.removed)
-            actorsMarkdown = readView ? lib.actorsMarkdown(all, hempHead.component) : ''
+            actorsMarkdown = readView ? lib.actorsMarkdown(all, hempHead.component, hempHead.rootId) : ''
             pageParams = {component: hempHead.component, rootId: hempHead.rootId, view: view || ''}
             ]]></script>
     </actions>

@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
             activityText = row.text || activityId
             detailTitle = String(row.text || '').replace(/\.$/, '')
             currentDetail = row.detailReference || ''
-            detailComponent = currentDetail ? lib.storyOf(currentDetail, component).component : (component || pick.component)
+            detailComponent = currentDetail ? lib.storyOf(currentDetail, component).component : pick.value
             ]]></script>
     </actions>
     <widgets>

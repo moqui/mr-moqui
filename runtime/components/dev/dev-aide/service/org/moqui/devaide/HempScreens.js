@@ -90,20 +90,34 @@ function workspaceUrl(rootId, path) {
     return rootId && path ? DEV + "Workspace?rootId=" + encodeURIComponent(rootId) + "&path=" + encodeURIComponent(path) : ""
 }
 
-// The component picker (§4, D18): the components with a hemp/ set and the site components, each once, and the component
-// shown, the one asked for, else the site component, else the first.
+// The component picker (§4, D18): a choice for each set, the components with a hemp/ set and the site components, a
+// set in a root that is not indexed (a worktree) as its own choice; and the set shown, the one asked for, else the site
+// component, else the first. The rule for the root everywhere: the choice of a worktree's set is its component and root
+// id (component@rootId, which this takes apart), a link to a story carries the root id of the set it is in, and an
+// empty root id is the component's indexed set, as the services read it.
 function picker(component, rootId) {
     const found = read("get#HempComponents", {})
     const components = found.components || []
-    const shown = String(component || "") || found.siteComponent || (components[0] ? components[0].component : "")
+    let asked = String(component || "")
+    let root = String(rootId || "")
+    const at = asked.indexOf("@")
+    if (at > 0) {
+        root = asked.slice(at + 1)
+        asked = asked.slice(0, at)
+    }
+    const shown = asked || found.siteComponent || (components[0] ? components[0].component : "")
+    const valueOf = entry => (entry.indexed ? entry.component : entry.component + "@" + entry.rootId)
     const options = []
     for (const entry of components) {
-        if (options.some(option => option.value === entry.component)) continue
+        const value = valueOf(entry)
+        if (options.some(option => option.value === value)) continue
         const notes = [entry.site ? "site" : "", entry.readOnly ? "read only" : ""].filter(note => note)
-        options.push({value: entry.component, label: entry.component + (notes.length ? " (" + notes.join(", ") + ")" : "")})
+        options.push({value, label: entry.label + (notes.length ? " (" + notes.join(", ") + ")" : "")})
     }
-    if (shown && !options.some(option => option.value === shown)) options.unshift({value: shown, label: shown})
-    return {components, options, component: shown, rootId: String(rootId || ""), error: found.error}
+    const current = components.find(entry => entry.component === shown && root && entry.rootId === root)
+    const value = current ? valueOf(current) : shown
+    if (value && !options.some(option => option.value === value)) options.unshift({value, label: shown})
+    return {components, options, component: shown, rootId: root, value, error: found.error}
 }
 
 // The head of a screen: the component picker, the file it edits (answer.path, else file under the set's hemp/) with its
@@ -124,6 +138,7 @@ function head(pick, answer, file, artifact) {
         component,
         rootId: actualRoot,
         options: pick.options,
+        value: pick.value,
         readOnly: !!found.readOnly,
         readOnlyReason: found.readOnlyReason || "",
         path,
@@ -154,8 +169,8 @@ function treeRows(tree, pick) {
             reachedText: story.activity || "",
             kindText: story.kind === "time-flow" ? "Time flow" : "Story",
             noteText: notes.join(", "),
-            editUrl: open ? storyUrl(story.reference, tree.component, "Edit") : "",
-            viewUrl: open ? storyUrl(story.reference, tree.component, "View") : "",
+            editUrl: open ? storyUrl(story.reference, story.component, "Edit", story.rootId) : "",
+            viewUrl: open ? storyUrl(story.reference, story.component, "View", story.rootId) : "",
             textUrl: open && entry.path ? workspaceUrl(story.rootId || entry.rootId, entry.path + "/" + story.path + ".xml") : ""
         })
     })
@@ -170,14 +185,27 @@ function storyOf(reference, component) {
     return {component: owner || "", story: path.replace(/^story\//, "")}
 }
 
-// The url of a story's Edit or View.
-function storyUrl(reference, component, screen) {
+// The set a picker's choice names (picker): component@rootId, else a component, read in the root of the set shown
+// (component, rootId) when it is that component, else in its indexed set; none chosen is the set shown.
+function setOf(choice, component, rootId) {
+    const text = String(choice || "")
+    const at = text.indexOf("@")
+    if (at > 0) return {component: text.slice(0, at), rootId: text.slice(at + 1)}
+    const owner = text || String(component || "")
+    return {component: owner, rootId: owner === String(component || "") ? String(rootId || "") : ""}
+}
+
+// The url of a story's Edit or View: rootId is the root of the set of component, the one the reference is read in; a
+// story of another component carries none, its indexed set.
+function storyUrl(reference, component, screen, rootId) {
     const target = storyOf(reference, component)
+    const root = target.component === component && rootId ? "&rootId=" + encodeURIComponent(rootId) : ""
     return (
         STORIES +
         (screen || "Edit") +
         "?component=" +
         encodeURIComponent(target.component) +
+        root +
         "&story=" +
         encodeURIComponent(target.story)
     )
@@ -209,7 +237,7 @@ function editorRows(answer, editable, filtered) {
         // a multiple drop-down's value: the ids separated by commas
         out.actorIds = ids(row.actors).join(",")
         const detail = row.detailReference ? storyOf(row.detailReference, answer.component) : null
-        out.detailUrl = detail ? storyUrl(row.detailReference, answer.component, "Edit") : ""
+        out.detailUrl = detail ? storyUrl(row.detailReference, answer.component, "Edit", answer.rootId) : ""
         out.detailText = detail ? detail.story + (detail.component !== answer.component ? " (" + detail.component + ")" : "") : ""
         out.stateLabel = row.stateText || row.state || ""
         out.activityReference = row.kind === "activity" && row.id ? answer.reference + "#" + row.id : ""
@@ -254,7 +282,8 @@ function detailedStories(main) {
             if (visited.has(reference)) continue
             visited.add(reference)
             const target = storyOf(reference, answer.component)
-            const detail = read("get#HempStory", {component: target.component, story: target.story})
+            const rootId = target.component === answer.component ? answer.rootId : ""
+            const detail = read("get#HempStory", {component: target.component, rootId, story: target.story})
             out.push({reference, depth, answer: detail})
             if (!detail.error) walk(detail, depth + 1)
         }
@@ -282,9 +311,7 @@ function prose(answer, linkOf) {
             parts.push({
                 text: row.text,
                 strong: high,
-                markdown: high
-                    ? "**[" + label(row.text) + "](" + linkOf(row.detailReference, answer.component) + ")**"
-                    : row.sentence
+                markdown: high ? "**[" + label(row.text) + "](" + linkOf(row.detailReference, answer) + ")**" : row.sentence
             })
         }
     }
@@ -345,7 +372,9 @@ function storyView(component, rootId, story, showDetails) {
     })
     const linkOf = (reference, owner) => {
         const plain = String(reference).replace(/#.*$/, "")
-        return anchorOf[plain] && !shownBy[plain].error ? "#" + anchorOf[plain] : storyUrl(plain, owner, "View")
+        return anchorOf[plain] && !shownBy[plain].error
+            ? "#" + anchorOf[plain]
+            : storyUrl(plain, owner.component, "View", owner.rootId)
     }
     const mainProse = prose(main, linkOf)
     const detailBlocks = headed.map(({detail, title, heading}) => {
@@ -387,8 +416,9 @@ function storyView(component, rootId, story, showDetails) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Read views.
 
-// The actors as the glossary, then each actor's activities, each linking its story (§5, Coarchy's ViewActors).
-function actorsMarkdown(actors, component) {
+// The actors as the glossary, then each actor's activities, each linking its story (§5, Coarchy's ViewActors); rootId is
+// the root of component's set.
+function actorsMarkdown(actors, component, rootId) {
     const live = actors.filter(actor => !actor.removed)
     if (!live.length) return "No Actor Definitions yet."
     const glossary = live.map(
@@ -402,7 +432,7 @@ function actorsMarkdown(actors, component) {
                 " ([" +
                 label(activity.storyTitle) +
                 "](" +
-                storyUrl(activity.component + ":" + activity.story, component, "Edit") +
+                storyUrl(activity.component + ":" + activity.story, component, "Edit", rootId) +
                 "))"
         )
         return "### " + actor.name + "\n\n" + (lines.length ? lines.join("\n") : "No activity names this actor.")
@@ -513,16 +543,38 @@ function storyChoices(component, rootId, term, qualified) {
     return out
 }
 
-// The rows of a story an operation may put activities after: its activities and breaks in order, by their key.
+// The rows of a story an operation may put activities after (Copy to, Move to): first its end, then its activities,
+// breaks and periods in order; each value is the row's key and the story's hash as read now, when the target is chosen
+// (key|hash, the end's with no key), so the write is refused when the story changed since. after() takes them apart.
 function rowChoices(component, rootId, story) {
     if (!story) return []
     const answer = read("get#HempStory", {component, rootId, story})
-    return (answer.rows || [])
-        .filter(row => row.kind === "activity" || row.kind === "break" || row.kind === "period")
-        .map(row => ({
-            value: row.key,
-            label: row.kind === "break" ? "(paragraph break)" : row.kind === "period" ? "Period: " + row.period : row.text
-        }))
+    if (answer.error) return []
+    const hash = answer.hash || ""
+    return [{value: "|" + hash, label: "(at the end)"}].concat(
+        (answer.rows || [])
+            .filter(row => row.kind === "activity" || row.kind === "break" || row.kind === "period")
+            .map(row => ({
+                value: row.key + "|" + hash,
+                label: row.kind === "break" ? "(paragraph break)" : row.kind === "period" ? "Period: " + row.period : row.text
+            }))
+    )
+}
+
+// Where Copy to and Move to put the activities: the target component and its root (this set's root for a story of this
+// component, so a story opened in a worktree is copied within it; else the target's indexed set), the row after and the
+// target story's hash as the dialog read it.
+function target(component, rootId, toComponent, choice) {
+    const owner = setOf(toComponent, component, rootId)
+    const row = after(choice)
+    return {toComponent: owner.component, toRootId: owner.rootId, after: row.after, toHash: row.hash}
+}
+
+// A row choice of rowChoices as {after, hash}; a plain key (or none) has no hash.
+function after(value) {
+    const text = String(value || "")
+    const cut = text.lastIndexOf("|")
+    return cut < 0 ? {after: text, hash: ""} : {after: text.slice(0, cut), hash: text.slice(cut + 1)}
 }
 
 ;({
@@ -535,6 +587,7 @@ function rowChoices(component, rootId, story) {
     actorsText,
     workspaceUrl,
     storyOf,
+    setOf,
     storyUrl,
     treeRows,
     editorRows,
@@ -546,5 +599,7 @@ function rowChoices(component, rootId, story) {
     experienceMarkdown,
     activityChoices,
     storyChoices,
-    rowChoices
+    rowChoices,
+    after,
+    target
 })

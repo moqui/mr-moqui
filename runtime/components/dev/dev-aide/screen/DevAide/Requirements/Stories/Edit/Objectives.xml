@@ -44,9 +44,10 @@ along with this software (see the LICENSE.md file). If not, see
             activityText = found.activityText || activity
             objectiveIds = (found.linkedIds || []).join(',')
             objectiveChoices = (found.objectives || []).map(objective => ({value: objective.id,
-                label: ' '.repeat(objective.depth || 0) + objective.text + (objective.priority ? ' (' + objective.priority + ')' : '')}))
+                label: (objective.depth ? ' '.repeat(objective.depth) + '↳ ' : '') + objective.text + (objective.priority ? ' (' + objective.priority + ')' : '')}))
             mayWrite = !found.error && !found.readOnly
-            businessCaseUrl = '/qapps/dev/Requirements/BusinessCase?component=' + encodeURIComponent(found.component || component || '')
+            businessCaseUrl = '/qapps/dev/Requirements/BusinessCase?component=' + encodeURIComponent(found.component || component || '') +
+                (found.rootId || rootId ? '&rootId=' + encodeURIComponent(found.rootId || rootId) : '')
             ]]></script>
     </actions>
     <widgets>
