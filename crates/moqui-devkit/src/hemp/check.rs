@@ -525,14 +525,25 @@ impl Links<'_> {
         ))
     }
 
-    /// The tag `entry` on `tagged`, when the item it names has no link to `tagged`.
+    /// The tag `entry` on `tagged`, when the item it names has no link to `tagged`. An item of a file whose link to
+    /// `tagged` is of a type the registry writes on the file only, never on its items, is linked by its file's: a
+    /// scenario's `spec` link covers the tag of each step above the feature made for it (§3.4).
     fn unlinked(&self, entry: &RefEntry, tagged: &ArtifactRow, item: &ArtifactRow) -> Option<Problem> {
-        let linked = self
-            .source
-            .refs_of_type(&item.id, Direction::Out, REF_TYPE_PREFIX)
-            .unwrap_or_default()
-            .iter()
-            .any(|link| link.from == item.id && link.to_id.as_deref() == Some(tagged.id.as_str()));
+        let links_tagged = |from: &str| -> Vec<String> {
+            self.source
+                .refs_of_type(from, Direction::Out, REF_TYPE_PREFIX)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|link| link.from == from && link.to_id.as_deref() == Some(tagged.id.as_str()))
+                .map(|link| link.ref_type)
+                .collect()
+        };
+        let linked = !links_tagged(&item.id).is_empty()
+            || file_of_item(item).is_some_and(|file| {
+                links_tagged(&file).iter().any(|ref_type| {
+                    registry::rows_of_ref_type(ref_type).all(|row| !row.from.contains(&item.kind.as_str()))
+                })
+            });
         (!linked).then(|| {
             problem(
                 &entry.path,
@@ -588,6 +599,16 @@ fn with_moved_to(message: String, candidates: &[String]) -> String {
 }
 
 /// `a` or `an` before `word`.
+/// The index id of the file a HEMP item is in (`scenario-step:my-site:scenario/Fulfil#c5jx` is in
+/// `scenario:my-site:scenario/Fulfil`), `None` for a file or an artifact of no HEMP item kind.
+fn file_of_item(item: &ArtifactRow) -> Option<String> {
+    let kind = registry::item_of_kind(&item.kind)?;
+    let file = registry::file_of_root(kind.root)?;
+    let reference = item.id.strip_prefix(&format!("{}:", item.kind))?;
+    let (file_reference, _) = reference.rsplit_once('#')?;
+    Some(format!("{}:{file_reference}", file.kind))
+}
+
 fn article(word: &str) -> &'static str {
     if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
         "an"

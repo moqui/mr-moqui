@@ -243,6 +243,43 @@ fn a_built_for_link_needs_a_tag_in_a_writable_component_and_a_tag_needs_its_link
     );
 }
 
+/// A spec made by Save as spec (P5, §3.4): the scenario's `spec` link covers its own tag and each step's tag above the
+/// feature made for it, which no step links itself; a step's tag in a spec the scenario does not link is unlinked.
+#[test]
+fn a_scenarios_spec_link_covers_the_tags_of_its_steps() {
+    let tag = concat!("hemp", ":");
+    let spec = |name: &str| {
+        format!(
+            "// {tag} my-site:scenario/FulfilOrder\nspec({{}})\n\n// {tag} my-site:scenario/FulfilOrder#c5jx\nfeature(\"{name}\", {{ expect() {{ true }} }})\n"
+        )
+    };
+    let (linked, other) = (spec("1. packs"), spec("other"));
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/scenario/FulfilOrder.xml",
+            r#"<test-scenario story="story/FulfilOrder">
+    <link type="spec" artifact="script:component://my-site/test/FulfilOrder.spec.js"/>
+    <step id="c5jx"><text>Packer packs it.</text><link type="tests" ref="story/FulfilOrder#a7k2"/></step>
+</test-scenario>"#,
+        ),
+        (ArtifactKind::Script, "my-site", "test/FulfilOrder.spec.js", &linked),
+        (ArtifactKind::Script, "my-site", "test/Other.spec.js", &other),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.unlinked", "Other.spec.js", 1),
+            ("hemp.unlinked", "Other.spec.js", 4),
+        ],
+        "{problems:#?}"
+    );
+}
+
 #[test]
 fn a_detail_loop_across_two_stories_is_an_error_at_each_stories_link() {
     let index = index_of(&[
