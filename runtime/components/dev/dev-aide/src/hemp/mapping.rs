@@ -15,13 +15,15 @@
 //! Data Mapping (plans/Dev-HEMP.md §7.3, §3.3): a read view by entity of every screen outline field and system interface
 //! field that maps (`maps`, `hemp-maps`) to one of its fields. The links are read from the HEMP files of the sets in
 //! scope (a worktree's too, which the index never reads); the artifact index, when it is built, says for an indexed set
-//! whether each field is still in the model. Bounded: at most `limit` mappings, with `truncated`.
+//! whether each field is still in the model, or not verifiable when its package is not loaded (§3.5). Bounded: at most
+//! `limit` mappings, with `truncated`.
 
 use std::collections::{BTreeMap, HashMap};
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
-use moqui_devkit::hemp::{registry, Reference};
+use moqui_devkit::autodoc::source::{DbSource, DocIndex};
+use moqui_devkit::hemp::{owner, registry, Reference};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::OutlineNode;
@@ -122,6 +124,51 @@ pub(crate) fn mappings_of(outline: &OutlineNode, component: &str, path: &str) ->
     found
 }
 
+/// Whether a mapped entity field is in the model, by the one rule the check and the trace use (§3.5, "Rules of the
+/// walk": a link whose target is not loaded is "not verifiable", not broken).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldState {
+    /// The index has the field.
+    There,
+    /// The index has the field's package but not the field: the link is broken.
+    Broken,
+    /// The field's package is not loaded (or its name does not tell one): nothing to check it against.
+    Unverifiable,
+}
+
+impl FieldState {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::There => "there",
+            Self::Broken => "broken",
+            Self::Unverifiable => "unverifiable",
+        }
+    }
+}
+
+/// The state of the field `artifact` names (`field:<entity>.<field>`), `found` saying whether the index has it.
+pub(crate) fn field_state(index: &dyn DocIndex, artifact: &str, found: bool) -> FieldState {
+    if found {
+        return FieldState::There;
+    }
+    match owner::target_loaded(index, "id", artifact) {
+        Some(true) => FieldState::Broken,
+        _ => FieldState::Unverifiable,
+    }
+}
+
+/// What the screen says after a mapped field in `state`: nothing when it is there.
+pub(crate) fn state_text(state: FieldState, artifact: &str) -> String {
+    match state {
+        FieldState::There => String::new(),
+        FieldState::Broken => "not in the model".to_string(),
+        FieldState::Unverifiable => match owner::owner_of("id", artifact).label() {
+            Some(owner) => format!("not verifiable: {owner} is not loaded"),
+            None => "not verifiable".to_string(),
+        },
+    }
+}
+
 /// Whether `mapping`'s entity is the one asked for: its full name, or its short name when the asked has no package.
 fn entity_matches(mapping: &Mapping, asked: &str) -> bool {
     asked.is_empty()
@@ -134,7 +181,8 @@ fn entity_matches(mapping: &Mapping, asked: &str) -> bool {
 /// component's first) that maps to a field of an entity, `entity` narrowing it (a full name, or a short one), at most
 /// `limit` (500 by default) with `truncated`; each with the entity field, the HEMP field it is from (its label, its
 /// element's, its file's title and kind), where it is written, and whether the field is in the model (`exists`, from
-/// the index for an indexed set when it is built; null when not known); and the entities with their counts.
+/// the index for an indexed set when it is built; null when not known or not verifiable, with `state` and `stateText`);
+/// and the entities with their counts.
 fn get_data_mapping(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -174,8 +222,9 @@ fn get_data_mapping(
         }
     }
     rows.sort_by(|a, b| (&a.0.entity, &a.0.field, &a.0.from).cmp(&(&b.0.entity, &b.0.field, &b.0.from)));
-    // whether each field is in the model: the index's, in one query, for the fields an indexed set's design names
-    let mut exists: HashMap<String, Option<bool>> = HashMap::new();
+    // whether each field is in the model: the index's, in one query, for the fields an indexed set's design names; a
+    // field it lacks is broken only when its package is loaded (owner::target_loaded)
+    let mut states: HashMap<String, FieldState> = HashMap::new();
     let asked_ids: Vec<String> = rows
         .iter()
         .filter(|(_, other, _)| other.indexed)
@@ -200,9 +249,10 @@ fn get_data_mapping(
                     .iter()
                     .filter_map(|row| row.get("artifactId").map(moqui_lib::object::to_plain_string))
                     .collect();
+                let source = DbSource::new(std::sync::Arc::clone(&context.factory));
                 for id in asked_ids {
-                    let known = have.contains(&id);
-                    exists.insert(id, Some(known));
+                    let state = field_state(&source, &id, have.contains(&id));
+                    states.insert(id, state);
                 }
             }
             Err(err) => tracing::error!("HEMP data mapping: the index was not read: {err}"),
@@ -222,7 +272,14 @@ fn get_data_mapping(
                 "kindText": if mapping.kind == "outline" { "Screen Outline" } else { "System Interface" },
                 "title": mapping.title, "name": name, "component": other.component, "rootId": other.root_id,
                 "path": other.relative(path), "line": mapping.line,
-                "exists": exists.get(&mapping.artifact).copied().flatten(),
+                "exists": match states.get(&mapping.artifact) {
+                    Some(FieldState::There) => Some(true),
+                    Some(FieldState::Broken) => Some(false),
+                    _ => None,
+                },
+                "state": states.get(&mapping.artifact).map(|state| state.as_str()),
+                "stateText": states.get(&mapping.artifact)
+                    .map(|state| state_text(*state, &mapping.artifact)).unwrap_or_default(),
             })
         })
         .collect();

@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             entityRows = found.entities || []
             mappingRows = (found.mappings || []).map(row => Object.assign({}, row, {
                 fromText: row.kindText + ': ' + (row.title || row.name) + (row.element ? ' › ' + row.element : '') + ' › ' + (row.label || row.from),
-                fieldText: row.entity + '.' + row.field + (row.exists === false ? ' (not in the model)' : ''),
+                fieldText: row.entity + '.' + row.field + (row.stateText ? ' (' + row.stateText + ')' : ''),
                 openUrl: row.kind == 'interface'
                     ? '/qapps/dev/TechnicalDesign/SystemInterfaces?component=' + encodeURIComponent(row.component) + '&interface=' + encodeURIComponent(row.name)
                     : lib.workspaceUrl(row.rootId, row.path)}))

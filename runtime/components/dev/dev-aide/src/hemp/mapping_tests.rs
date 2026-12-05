@@ -16,6 +16,7 @@
 
 use super::*;
 use crate::hemp::outline_of;
+use moqui_devkit::index::{ArtifactRow, Direction, RefEntry};
 
 #[test]
 fn outline_and_interface_fields_map_to_entity_fields() {
@@ -51,4 +52,57 @@ fn outline_and_interface_fields_map_to_entity_fields() {
     // a story has no fields to map
     let story = outline_of(r#"<process-story title="S"><activity id="a1aaa"/></process-story>"#).unwrap();
     assert!(mappings_of(&story, "site", "story/S.xml").is_empty());
+}
+
+/// An index that has the entities of the packages it is given, and nothing else.
+struct Packages(Vec<&'static str>);
+
+impl DocIndex for Packages {
+    fn describe(&self, _id: &str) -> Result<Option<ArtifactRow>, LibError> {
+        Ok(None)
+    }
+    fn artifacts(&self, _kinds: &[&str]) -> Result<Vec<ArtifactRow>, LibError> {
+        Ok(Vec::new())
+    }
+    fn children(&self, _id: &str) -> Result<Vec<ArtifactRow>, LibError> {
+        Ok(Vec::new())
+    }
+    fn refs(&self, _id: &str, _direction: Direction) -> Result<Vec<RefEntry>, LibError> {
+        Ok(Vec::new())
+    }
+    fn loaded(&self, _name: &str) -> bool {
+        false
+    }
+    fn stamp(&self) -> String {
+        String::new()
+    }
+    fn has_id_prefix(&self, prefix: &str) -> Result<bool, LibError> {
+        Ok(self.0.iter().any(|package| prefix == format!("entity:{package}.")))
+    }
+}
+
+#[test]
+fn a_field_of_a_package_not_loaded_is_not_verifiable_rather_than_missing() {
+    let index = Packages(vec!["moqui.basic"]);
+    let there = "field:moqui.basic.Enumeration.enumCode";
+    let gone = "field:moqui.basic.Enumeration.gone";
+    let mantle = "field:mantle.shipment.ShipmentItem.quantity";
+    assert_eq!(field_state(&index, there, true), FieldState::There);
+    assert_eq!(field_state(&index, gone, false), FieldState::Broken);
+    assert_eq!(field_state(&index, mantle, false), FieldState::Unverifiable);
+    // a name with no package does not tell its owner
+    assert_eq!(
+        field_state(&index, "field:Enumeration.gone", false),
+        FieldState::Unverifiable
+    );
+    assert_eq!(state_text(FieldState::There, there), "");
+    assert_eq!(state_text(FieldState::Broken, gone), "not in the model");
+    assert_eq!(
+        state_text(FieldState::Unverifiable, mantle),
+        "not verifiable: package mantle.shipment is not loaded"
+    );
+    assert_eq!(
+        state_text(FieldState::Unverifiable, "field:Enumeration.gone"),
+        "not verifiable"
+    );
 }

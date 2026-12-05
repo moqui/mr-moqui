@@ -890,7 +890,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mappings" type="List"><description>Maps, by entity and field: entity, field, artifact, from
                 (the outline or interface field, with its component), label, element (an outline field's element label),
                 kind (outline, interface), kindText, title (the file's), name, component, rootId, path, line, exists (true,
-                false, or null when not known).</description></parameter>
+                false when the index has the field's package but not the field, or null when not known or not
+                verifiable), state (there, broken, unverifiable, or null when not known) and stateText ("not in the
+                model", "not verifiable: package ... is not loaded", empty otherwise).</description></parameter>
             <parameter name="entities" type="List"><description>Maps: entity, mappingCount, fieldCount.</description></parameter>
             <parameter name="truncated" type="Boolean"/>
         </out-parameters>
