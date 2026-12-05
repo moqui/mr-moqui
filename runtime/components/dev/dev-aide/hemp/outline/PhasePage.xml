@@ -57,7 +57,6 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#aor5q"/>
             <link type="designs" ref="story/HempProcess#a5pzm"/>
             <link type="designs" ref="story/HempProcess#ahcod"/>
-            <link type="target" ref="outline/Book"/>
             <field id="fphdg" label="Artifact">
                 <description>the artifact's name, a link to its screen where Dev AIDE has one, "no screen yet" beside it
                     where not</description>
@@ -84,7 +83,6 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>"About" and the phase's title</shows>
             <interaction>clicked</interaction>
             <response>the Book opens at the phase's chapter</response>
-            <link type="target" ref="outline/Book"/>
             <link type="designs" ref="story/HempProcess#a55og"/>
             <link type="designs" ref="story/HempProcess#ash91"/>
             <link type="designs" ref="story/HempProcess#as0if"/>

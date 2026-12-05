@@ -16,7 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9, H14): a chapter a page, the contents and Search beside it.
         Its chapters tell each high-level activity of the Story of HEMP, and the help links of the HEMP screens open its
-        sections.</description>
+        sections. A help link is not screen flow: the About elements of the other outlines name no target here, so the
+        Screen Flow Diagram is not drawn around the Book; only the Overview's card of an artifact with no screen, which
+        opens the Book in its place, does.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Book.xml"/>
     <section id="s846a" title="Side">
         <element id="ekhxx" kind="form" label="Search the book">

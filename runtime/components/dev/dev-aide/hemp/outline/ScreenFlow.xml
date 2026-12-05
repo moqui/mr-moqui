@@ -29,7 +29,6 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the help link named for the screen's artifact</shows>
             <interaction>clicked</interaction>
             <response>the book's section on screen flow and menu structure in a dialog, with Open in Book</response>
-            <link type="target" ref="outline/Book"/>
         </element>
         <element id="ezs5v" kind="link" label="Screen Outlines">
             <interaction>clicked</interaction>

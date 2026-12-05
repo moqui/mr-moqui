@@ -35,7 +35,6 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the help link named for the screen's artifact</shows>
             <interaction>clicked</interaction>
             <response>the book's section on the screen outline in a dialog, with Open in Book</response>
-            <link type="target" ref="outline/Book"/>
         </element>
         <element id="evg2j" kind="button" label="New outline">
             <interaction>the screen's title recorded and Add clicked</interaction>
