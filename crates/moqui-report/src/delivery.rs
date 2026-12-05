@@ -703,6 +703,7 @@ pub(crate) fn reason_text(code: &str) -> &'static str {
         "delivery-blocked" => "The run was stopped before this delivery",
         "source-failure" => "The report could not be rendered",
         "transport-failure" => "The message was not accepted for delivery",
+        "not-sent" => "The message was not sent: the mail settings refused it (such as a missing From address)",
         "uncertain" => "Whether the message was sent is not known",
         _ => "Not delivered",
     }
@@ -1552,7 +1553,22 @@ pub(crate) fn send_each(s: &Sending<'_>, attempted: &mut bool, renders: &mut i64
         let attempt = moqui_core::entity::uuid_v4()?;
         record(s, recipient, SENDING, "", &scope_hash, Some(&attempt), None)?;
         *attempted = true;
-        match (s.mail)(address, rendered) {
+        // The errors the mail call adds are its refusal before any message went out (no From address, no mail server):
+        // taken off the context here, so the delivery says so and the writes after it are not held by them; left in
+        // place they kept this row at Sending, to be settled as not known (BOSS INS-UI-001).
+        let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
+        let mailed = (s.mail)(address, rendered);
+        let refused = mark
+            .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+            .unwrap_or_default();
+        if !refused.is_empty() {
+            tracing::error!(schedule = %field(s.schedule, "screenScheduledId"), recipient = %recipient.user_id,
+                error = %refused.join("; "), "report email to one recipient was refused before it was sent; the others go on");
+            record(s, recipient, FAILED, "not-sent", &scope_hash, None, None)?;
+            failed += 1;
+            continue;
+        }
+        match mailed {
             Ok(mail) => {
                 let answer = |name: &str| mail.get(name).and_then(Value::as_str).unwrap_or("");
                 let message_id = answer("messageId");

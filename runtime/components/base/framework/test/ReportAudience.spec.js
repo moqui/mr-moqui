@@ -514,6 +514,52 @@ feature("an occurrence run again sends to nobody who was sent it, and leaves an 
     }
 })
 
+// BOSS INS-UI-001: with no From address on the report's email template every message fails before it is sent; each
+// recipient's delivery says so as a failure that may be retried, and none is left "not known" with Reconcile offered
+feature("a message that fails before it is sent is a failure, never an outcome that is not known", {
+    when() {
+        const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+        const template = from =>
+            sys(() => {
+                const row = ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "RDA_REPORT").one()
+                row.fromAddress = from
+                row.update()
+            })
+        template("")
+        capture.clear()
+        let sent
+        try {
+            sent = as("rda.owner", "send#Report", {screenScheduledId: scheduleId})
+        } finally {
+            template("reports@example.test")
+        }
+        const found = as("rda.owner", "find#ReportOccurrences", {screenScheduledId: scheduleId})
+        const occurrence = Array.from(found.out?.occurrences || [])[0] || {}
+        const detail = as("rda.owner", "get#ReportOccurrence", {occurrenceId: occurrence.occurrenceId})
+        const deliveries = Array.from(detail.out?.deliveries || [])
+        return {
+            sentError: sent.error || "",
+            messages: capture.count(),
+            occurrence: detail.out?.occurrence || {},
+            states: deliveries
+                .map(delivery => [delivery.userId, delivery.statusId, delivery.reasonCode].join(":"))
+                .sort()
+                .join(","),
+            uncertain: deliveries.filter(delivery => delivery.uncertain).length
+        }
+    },
+    then({sentError, messages, occurrence, states, uncertain}) {
+        sentError.includes("RECIPIENTS_FAILED")
+        messages == 0
+        uncertain == 0
+        occurrence.uncertainCount == 0
+        occurrence.statusId == "RptOccIncomplete"
+        states ==
+            "RDA_EQUAL:RptDlvFailed:not-sent,RDA_FRENCH:RptDlvFailed:not-sent," +
+                "RDA_NEXT:RptDlvFailed:not-sent,RDA_OTHER:RptDlvSkipped:scope-differs,RDA_OWNER:RptDlvFailed:not-sent"
+    }
+})
+
 feature("a disabled owner's schedule pauses until a qualified owner takes it and its recipients pass the new owner's check", {
     when() {
         const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
