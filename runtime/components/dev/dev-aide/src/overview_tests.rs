@@ -181,7 +181,9 @@ fn the_joins_to_what_is_built_count_only_what_the_index_has() {
     assert_eq!(card(&overview, "Service & API").count, Some(7));
     assert_eq!(card(&overview, "Initial Data").count_text, "2 data files");
     let specs = card(&overview, "Low Level (Task) Test Scenario");
-    assert_eq!((specs.count, specs.coverage), (Some(4), Some(1)));
+    // the regression specs, with no coverage line: a scenario's spec is in the acceptance suite (plans/Dev-HEMP.md 6)
+    assert_eq!((specs.count, specs.coverage), (Some(4), None));
+    assert_eq!(specs.coverage_text, "");
     assert_eq!(
         card(&overview, "High Level Test Scenario").coverage_text,
         "1 of 3 stories with one"

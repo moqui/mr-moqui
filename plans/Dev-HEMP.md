@@ -720,8 +720,12 @@ screen.
 | Screen | outlines with a finished Screen | |
 | Service & API | the component's services | |
 | High Level Test Scenario | scenarios | stories with one |
-| Low Level (Task) Test Scenario | the component's specs | specs a scenario names |
+| Low Level (Task) Test Scenario | the component's regression specs | |
 | Graphic Design, End User Documentation, Deployment and Migration Plan | shown dimmed | later (§11) |
+
+Amended 2026-12-05: the Low Level (Task) Test Scenario card counts the component's regression specs and has no
+coverage line. Its line was "specs a scenario names", but a scenario's spec is written into the acceptance suite
+(§7.5, amended in P5), so no regression spec is ever named and the line always read 0.
 
 - An attached image counts as a Functional Wireframe because it is one, drawn elsewhere; a layout sketch is a working
   drawing on the way to one (H25).

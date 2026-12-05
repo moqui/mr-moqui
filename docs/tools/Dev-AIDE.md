@@ -120,7 +120,7 @@ written and the index's own counts wait.
 | Screen | outlines with a finished screen | |
 | Service & API | the component's services (index) | |
 | High Level Test Scenario | scenarios | stories with one |
-| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | specs a scenario names |
+| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | |
 
 ### Requirements
 
