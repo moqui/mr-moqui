@@ -122,6 +122,12 @@ pub struct Resolver {
     relationships: HashMap<String, Vec<Relation>>,
     /// The conf's root screens ([`Self::set_roots`]): an absolute path in a screen under one is walked from it.
     roots: ScreenRoots,
+    /// The HEMP files and items by their reference with its component, their name (`my-site:story/FulfilOrder#a7k2`),
+    /// for [`ToKind::Hemp`]. A layout sketch (a board in `outline/`) is not here: its reference is its outline's.
+    hemp: HashMap<String, Vec<String>>,
+    /// The HEMP items by each reference they were at before a move or rename (their `was` mark,
+    /// [`super::hemp::aliases_of`]), read only when no item has the reference itself.
+    hemp_aliases: HashMap<String, Vec<String>>,
 }
 
 /// The root screens of the conf's webapps, as the artifact index walks an absolute screen path (`/apps/...`,
@@ -204,6 +210,10 @@ impl Resolver {
                     rows.push(artifact.clone());
                 }
             }
+            return;
+        }
+        if super::hemp::is_hemp_kind(&artifact.kind) {
+            self.add_hemp(artifact);
             return;
         }
         match artifact.kind.as_str() {
@@ -344,6 +354,13 @@ impl Resolver {
             return;
         }
         if !gone {
+            return;
+        }
+        if super::hemp::is_hemp_kind(&artifact.kind) {
+            remove_one(&mut self.hemp, &artifact.name, |known| *known == artifact.id);
+            for alias in super::hemp::aliases_of(artifact) {
+                remove_one(&mut self.hemp_aliases, alias, |known| *known == artifact.id);
+            }
             return;
         }
         match artifact.kind.as_str() {
@@ -598,9 +615,68 @@ impl Resolver {
                 let id = format!("rest:{}", reference.to_name);
                 self.has(&id).then_some(id)
             }
+            ToKind::Hemp => self.hemp_target(&reference.to_name),
+            ToKind::Id => {
+                let id = reference.to_name.as_str();
+                if self.has(id) {
+                    Some(id.to_string())
+                } else if id
+                    .strip_prefix(super::hemp::FILE_KIND)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .is_some_and(exists)
+                {
+                    // a file with no tag, which has no artifact: there, but nothing to point to
+                    reference.to_id = None;
+                    reference.resolved = true;
+                    return;
+                } else {
+                    // a HEMP item's id by an alias of its reference, as long as the item is of the kind named
+                    id.split_once(':')
+                        .filter(|(kind, _)| super::hemp::is_hemp_kind(kind))
+                        .and_then(|(kind, rest)| {
+                            self.hemp_aliases
+                                .get(rest)?
+                                .iter()
+                                .find(|known| known.split_once(':').is_some_and(|(of, _)| of == kind))
+                                .cloned()
+                        })
+                }
+            }
         };
         reference.resolved = target.is_some();
         reference.to_id = target;
+    }
+
+    /// Know the HEMP file or item `artifact` by its reference and its aliases.
+    fn add_hemp(&mut self, artifact: &ArtifactRow) {
+        let sketch = artifact.kind == "board"
+            && artifact
+                .name
+                .split_once(':')
+                .is_some_and(|(_, path)| path.starts_with("outline/"));
+        if !sketch {
+            let ids = self.hemp.entry(artifact.name.clone()).or_default();
+            if !ids.contains(&artifact.id) {
+                ids.push(artifact.id.clone());
+            }
+        }
+        for alias in super::hemp::aliases_of(artifact) {
+            let ids = self.hemp_aliases.entry(alias.to_string()).or_default();
+            if !ids.contains(&artifact.id) {
+                ids.push(artifact.id.clone());
+            }
+        }
+    }
+
+    /// The HEMP file or item of `reference` (with its component), else the item that was there before a move or
+    /// rename. A link that resolves through an alias names an item whose name is not `reference`.
+    #[must_use]
+    pub fn hemp_target(&self, reference: &str) -> Option<String> {
+        self.hemp
+            .get(reference)
+            .and_then(|ids| ids.first())
+            .or_else(|| self.hemp_aliases.get(reference).and_then(|ids| ids.first()))
+            .cloned()
     }
 
     /// The parameter `name` of the service `service` in `direction`: a defined service's, or the derived service's
@@ -1144,6 +1220,16 @@ impl Resolver {
     pub fn names_of(artifacts: &[ArtifactRow]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for artifact in artifacts {
+            // a HEMP link's or a board's artifact by its exact id ([`ToKind::Id`])
+            if super::hemp::is_link_target_kind(&artifact.kind) {
+                names.push(artifact.id.clone());
+            }
+            // a HEMP link or tag by the reference, or one the item was at before ([`ToKind::Hemp`])
+            if super::hemp::is_hemp_kind(&artifact.kind) {
+                names.push(artifact.name.clone());
+                names.extend(super::hemp::aliases_of(artifact).into_iter().map(str::to_string));
+                continue;
+            }
             match artifact.kind.as_str() {
                 "entity" | "view-entity" => {
                     names.push(artifact.name.clone());

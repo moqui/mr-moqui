@@ -729,3 +729,102 @@ fn an_id_moved_to_another_file_is_written_after_its_old_file() {
     assert!(bed.has_artifact("entity:rows.Zebra"));
     assert!(!bed.has_artifact("entity:rows.Apple"));
 }
+
+const HEMP_STORY: &str = r#"<process-story title="F">
+    <activity id="a1aa" actors="Packer"><action>packs</action></activity>
+    <activity id="a3cc" was="story/Old#a9zz"><action>moved here</action></activity>
+    <activity id="a4dd" removed="true"/>
+</process-story>"#;
+
+const HEMP_OUTLINE: &str = r#"<screen-outline title="Pack">
+    <link type="implements" artifact="screen:component://rows/screen/Rows/Pack.xml"/>
+    <section id="s1aa"><element id="e1aa">
+        <link type="designs" ref="story/F#a1aa"/>
+        <link type="designs" ref="story/G#a2bb"/>
+        <link type="designs" ref="story/Old#a9zz"/>
+        <link type="designs" ref="story/F#a4dd"/>
+    </element></section>
+</screen-outline>"#;
+
+/// HEMP links resolve exactly through the rows (plans/Dev-HEMP.md §3.5): to the item of the reference, to a tombstone
+/// (removed), through an alias; and a link waiting for an item or an artifact resolves when its file is added, with no
+/// rebuild.
+#[test]
+fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_added() {
+    let bed = RowsBed::new("hemp");
+    bed.write("hemp/story/F.xml", HEMP_STORY);
+    bed.write("hemp/outline/Pack.xml", HEMP_OUTLINE);
+    let _enter = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    build_files(bed.factory(), bed.files(), false).unwrap();
+    let element = "outline-element:rows:outline/Pack#e1aa";
+    let targets = |from: &str| bed.ids(REF, "fromArtifactId", from, "toArtifactId");
+    assert_eq!(
+        targets(element),
+        [
+            "",
+            "activity:rows:story/F#a1aa",
+            // an alias: the item that was at story/Old#a9zz
+            "activity:rows:story/F#a3cc",
+            // a tombstone: the link resolves to the item marked removed
+            "activity:rows:story/F#a4dd",
+        ]
+    );
+    assert_eq!(targets("outline:rows:outline/Pack"), [""]);
+    assert_eq!(
+        bed.ids(ARTIFACT, "artifactId", "activity:rows:story/F#a4dd", "marks"),
+        ["removed"]
+    );
+    assert_eq!(
+        bed.ids(ARTIFACT, "artifactId", "activity:rows:story/F#a3cc", "marks"),
+        ["was rows:story/Old#a9zz"]
+    );
+    // the actor's file is not there: the link waits
+    assert_eq!(targets("activity:rows:story/F#a1aa"), [""]);
+
+    // the story and the screen the outline names, and the actors, added: their links resolve with no rebuild
+    let story = bed.write(
+        "hemp/story/G.xml",
+        r#"<process-story title="G"><activity id="a2bb"><action>waits</action></activity></process-story>"#,
+    );
+    let screen = bed.write("screen/Rows/Pack.xml", "<screen/>");
+    let actors = bed.write("hemp/actors.xml", r#"<actors><actor name="Packer"/></actors>"#);
+    update_files(bed.factory(), &[story, screen, actors]).unwrap();
+    assert_eq!(
+        targets(element),
+        [
+            "activity:rows:story/F#a1aa",
+            "activity:rows:story/F#a3cc",
+            "activity:rows:story/F#a4dd",
+            "activity:rows:story/G#a2bb",
+        ]
+    );
+    assert_eq!(
+        targets("outline:rows:outline/Pack"),
+        ["screen:component://rows/screen/Rows/Pack.xml"]
+    );
+    assert_eq!(targets("activity:rows:story/F#a1aa"), ["actor:rows:actors#Packer"]);
+    assert_eq!(
+        bed.ids(FILE, "location", "component://rows/hemp/story/G.xml", "fileKind"),
+        ["hemp"]
+    );
+}
+
+/// A file with a duplicate HEMP id is refused (plans/Dev-HEMP.md §3.2): it has no rows, its file row says why, and the
+/// other files are read.
+#[test]
+fn a_hemp_file_with_a_duplicate_id_has_no_rows_and_the_others_are_read() {
+    let bed = RowsBed::new("hemp-duplicate");
+    let bad = bed.write(
+        "hemp/story/Bad.xml",
+        r#"<process-story title="Bad"><activity id="a1aa"/><activity id="a1aa"/></process-story>"#,
+    );
+    bed.write("hemp/story/F.xml", HEMP_STORY);
+    let _enter = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    build_files(bed.factory(), bed.files(), false).unwrap();
+    assert!(bed.has_artifact("story:rows:story/F"));
+    assert!(!bed.has_artifact("story:rows:story/Bad"));
+    let problems = bed.ids(FILE, "filePath", &bad.display().to_string(), "problem");
+    assert!(problems.len() == 1 && problems[0].contains("a1aa"), "{problems:?}");
+}

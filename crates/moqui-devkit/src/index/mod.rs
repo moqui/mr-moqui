@@ -27,6 +27,7 @@
 pub use moqui_core::devtools::calls;
 pub mod extract;
 mod family;
+pub mod hemp;
 pub mod parameter;
 pub mod resolve;
 pub mod rows;
@@ -150,16 +151,20 @@ pub fn locate_in(name: &str, root: &Path, path: &Path) -> Option<Located> {
         return None;
     }
     let kind = super::reload::kind_of(name, relative);
-    extract::file_kind(kind)?;
-    // a data directory's other files (images, documents) are no data files; of a template directory only the XML files
-    // (widget templates) are read
-    if matches!(kind, ArtifactKind::Data | ArtifactKind::ScreenText) && path.extension().is_none_or(|ext| ext != "xml")
-    {
-        return None;
-    }
     let relative = relative.to_string_lossy().replace('\\', "/");
+    let location = format!("component://{name}/{relative}");
+    // a file read only for its HEMP tags (Rust, a `.qvue`, client JavaScript), else a data directory's other files
+    // (images, documents) are no data files, and of a template directory only the XML files (widget templates) are read
+    if !hemp::is_tag_scanned(kind, &location) {
+        extract::file_kind(kind)?;
+        if matches!(kind, ArtifactKind::Data | ArtifactKind::ScreenText)
+            && path.extension().is_none_or(|ext| ext != "xml")
+        {
+            return None;
+        }
+    }
     Some(Located {
-        location: format!("component://{name}/{relative}"),
+        location,
         component: name.to_string(),
         kind,
         path: path.to_path_buf(),
@@ -218,8 +223,11 @@ fn canonical(path: &Path) -> PathBuf {
 /// implements, auto-fields, extends, a transition's calls and field-maps), and the references of auto-parameters and
 /// extends. 8 a screen's allow-extra-path mark, and a form's bindings by the path it posts to, its own screen's
 /// transition too. 9 a view entity's members, alias-alls and aliases, the parameters written before an auto-parameters,
-/// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column.
-pub const EXTRACT_VERSION: u32 = 11;
+/// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column. 12 HEMP
+/// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
+/// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
+/// activity's summary cut to the column.
+pub const EXTRACT_VERSION: u32 = 12;
 
 /// A short hash of a file's text: whether it changed since it was read.
 #[must_use]
@@ -2561,7 +2569,10 @@ fn file_row(
     row.set("filePath", Value::string(&path));
     row.set("location", Value::string(&file.location));
     row.set("component", Value::string(&file.component));
-    row.set("fileKind", Value::string(extract::file_kind(file.kind).unwrap_or("")));
+    row.set(
+        "fileKind",
+        Value::string(extract::file_kind_at(file.kind, &file.location).unwrap_or("")),
+    );
     row.set("fileHash", Value::string(hash));
     row.set("indexedDate", moqui_core::user::now_value());
     row.set("stale", Value::string(if stale { "Y" } else { "N" }));

@@ -39,6 +39,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <option key="rest" text="REST resource"/><option key="extend-entity" text="Entity extension"/>
                 <option key="screen-extend" text="Screen extension"/><option key="data" text="Data file"/><option key="script" text="Script"/>
                 <option key="job" text="Service job"/><option key="dbform" text="DbForm"/>
+                <option key="story" text="Process story"/><option key="activity" text="Activity"/><option key="actor" text="Actor"/>
+                <option key="requirement" text="Requirement statement"/><option key="idea" text="Idea"/><option key="objective" text="Objective"/>
+                <option key="outline" text="Screen outline"/><option key="outline-element" text="Outline element"/>
+                <option key="data-statement" text="Data statement"/><option key="process-outline" text="Process outline"/>
+                <option key="interface" text="System interface"/><option key="scenario" text="Test scenario"/>
+                <option key="review" text="Implementation review"/><option key="board" text="Board"/><option key="file" text="Tagged file"/>
             </drop-down></default-field></field>
             <field name="component"><default-field title="Component"><text-line size="20"/></default-field></field>
             <field name="submitButton"><default-field title="Find"><submit/></default-field></field>

@@ -16,6 +16,7 @@
 //! with each definition's line, and each reference the rules of [`crate::refs`] find, with the artifact it is
 //! made in. Pure, so the server's index, the model-only index of `moqui refs` and the tests share it.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use moqui_lib::node::MNode;
@@ -207,6 +208,15 @@ pub enum ToKind {
     ScreenPath,
     /// A REST resource by its path (`/mantle/orders`), as an artifact group's member names it.
     Rest,
+    /// An artifact by its exact index id: a HEMP link's `artifact` and a board's `artifact:` link, and a HEMP link's
+    /// `file` as `file:<location>` (plans/Dev-HEMP.md §3.1, §3.5). Resolved by the id, then (a HEMP item's id) by an
+    /// alias, never loosely as a screen or an entity is; a `file:` id with no artifact (a file with no tag) resolves,
+    /// to none, while the file exists.
+    Id,
+    /// A HEMP file or item by its reference with its component (`my-site:story/FulfilOrder#a7k2`): a HEMP link's `ref`,
+    /// an activity's `actors` and `detail`, a board's `hemp:` link and a tag. Resolved exactly, through the references
+    /// the HEMP artifacts are named by, then by an alias (an item's `was`), as [`super::hemp`] says.
+    Hemp,
 }
 
 /// The scope of an artifact group member's reference whose name is a pattern (`nameIsPattern="Y"`): it is one
@@ -229,6 +239,8 @@ impl ToKind {
             Self::Parameter => "parameter",
             Self::ScreenPath => "screen-path",
             Self::Rest => "rest",
+            Self::Id => "id",
+            Self::Hemp => "hemp",
         }
     }
 
@@ -246,6 +258,8 @@ impl ToKind {
             "parameter" => Self::Parameter,
             "screen-path" => Self::ScreenPath,
             "rest" => Self::Rest,
+            "id" => Self::Id,
+            "hemp" => Self::Hemp,
             _ => return None,
         })
     }
@@ -376,8 +390,20 @@ pub fn file_kind(kind: ArtifactKind) -> Option<&'static str> {
         ArtifactKind::Skill => "skill",
         // a template directory's widget templates (the index reads its XML files only)
         ArtifactKind::ScreenText => "template",
+        ArtifactKind::Hemp => "hemp",
+        ArtifactKind::Board => "board",
         _ => return None,
     })
+}
+
+/// The index kind of the file of `kind` at `location`: [`file_kind`], or `code` for a file the index reads only for its
+/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, client JavaScript).
+#[must_use]
+pub fn file_kind_at(kind: ArtifactKind, location: &str) -> Option<&'static str> {
+    if super::hemp::is_tag_scanned(kind, location) {
+        return Some("code");
+    }
+    file_kind(kind)
 }
 
 /// Read `text`, the content of the file `info` describes, with no entity model ([`NoModel`]). A file that does not
@@ -396,6 +422,14 @@ pub fn extract(info: &FileInfo<'_>, text: &str) -> Result<FileIndex, String> {
 ///
 /// Returns the parse error's text when an XML file does not parse.
 pub fn extract_with(info: &FileInfo<'_>, text: &str, model: &dyn RecordModel) -> Result<FileIndex, String> {
+    if super::hemp::is_tag_scanned(info.kind, info.location) {
+        return Ok(super::hemp::scanned_file(info, text));
+    }
+    match info.kind {
+        ArtifactKind::Hemp => return super::hemp::xml_file(info, text, &super::hash_of(text)),
+        ArtifactKind::Board => return super::hemp::board_file(info, text, &super::hash_of(text)),
+        _ => {}
+    }
     let mut out = Reader {
         info,
         model,
@@ -405,6 +439,7 @@ pub fn extract_with(info: &FileInfo<'_>, text: &str, model: &dyn RecordModel) ->
             _ => "xml",
         },
         hash: super::hash_of(text),
+        tags: HashMap::new(),
     };
     match info.kind {
         ArtifactKind::Script => out.script_file(text),
@@ -414,6 +449,7 @@ pub fn extract_with(info: &FileInfo<'_>, text: &str, model: &dyn RecordModel) ->
         ArtifactKind::ScreenText if !info.path.ends_with(".xml") || !text.contains("<widget-templates") => {}
         _ => {
             let root = MNode::parse_text(info.path, text).map_err(|err| err.to_string())?;
+            out.tags = super::hemp::xml_tags(text);
             out.xml_file(&root);
         }
     }
@@ -428,6 +464,9 @@ struct Reader<'a> {
     origin: &'static str,
     /// The file's hash, each reference's `origin_hash`.
     hash: String,
+    /// The HEMP tags before the elements of an XML file, by the element's line, each taken by the first element of its
+    /// line ([`super::hemp::xml_tags`]).
+    tags: HashMap<u32, Vec<crate::hemp::Reference>>,
 }
 
 /// The language of a script at `location`, by its extension: `groovy`, else `js`.
@@ -528,6 +567,30 @@ impl Reader<'_> {
         format!("file:{}", self.info.location)
     }
 
+    /// The tags before `node` (plans/Dev-HEMP.md §3.4): from the artifact it made, the first made since `made` when it
+    /// is at the element, else from `from`, the artifact the element is in.
+    fn element_tags(&mut self, node: &MNode, made: usize, from: &str) {
+        let Some(refs) = self.tags.remove(&node.line()) else {
+            return;
+        };
+        let own = self
+            .index
+            .artifacts
+            .get(made)
+            .filter(|artifact| artifact.line == node.line() && artifact.column == node.column())
+            .map(|artifact| artifact.id.clone());
+        let from = own.as_deref().unwrap_or(from).to_string();
+        for reference in &refs {
+            self.tag(&from, reference, node.line(), node.column());
+        }
+    }
+
+    /// A `hemp-tag` reference from `from`.
+    fn tag(&mut self, from: &str, reference: &crate::hemp::Reference, line: u32, column: u32) {
+        let row = super::hemp::tag_ref(from, reference, (line, column), self.origin, &self.hash);
+        self.index.refs.push(row);
+    }
+
     fn xml_file(&mut self, root: &MNode) {
         let location = self.info.location.to_string();
         let file_from = match self.info.kind {
@@ -597,6 +660,12 @@ impl Reader<'_> {
                     }
                 }
                 self.records(root, &id);
+                // a data file's tags name it, wherever they are
+                for (line, refs) in std::mem::take(&mut self.tags) {
+                    for reference in &refs {
+                        self.tag(&id, reference, line, 1);
+                    }
+                }
                 return;
             }
             _ => self.file_id(),
@@ -608,9 +677,13 @@ impl Reader<'_> {
         // in document order: a value field's make-value comes before the create, update or delete on it
         while let Some((node, from, parent)) = stack.pop() {
             let element = node.name();
+            let made = self.index.artifacts.len();
             let from = self
                 .definition(&node, &element, &parent, &from, &prefix, &mut counts)
                 .unwrap_or(from);
+            if !self.tags.is_empty() {
+                self.element_tags(&node, made, &from);
+            }
             let first_ref = self.index.refs.len();
             self.attribute_refs(&node, &element, &from);
             self.value_operations(&node, &element, &from, first_ref, &mut values);
@@ -1530,6 +1603,12 @@ impl Reader<'_> {
         let id = format!("script:{location}");
         self.artifact(id.clone(), "script", &location, None, String::new(), None);
         self.script_refs(&id, text, 1, self.origin, true);
+        // a spec's tags above its features name the scenario steps they cover (plans/Dev-HEMP.md §3.4)
+        for (line, refs) in super::hemp::tag_lines(text) {
+            for reference in &refs {
+                self.tag(&id, reference, line, 1);
+            }
+        }
     }
 
     /// The operation of an `entity-create`, `entity-update` or `entity-delete` on a value field of the actions block,
@@ -2440,6 +2519,12 @@ pub fn short_of(kind: &str, name: &str) -> String {
             .next()
             .unwrap_or(name)
             .to_string(),
+        // a HEMP item's id, a HEMP file's name (`my-site:story/FulfilOrder#a7k2`), a tagged file's name
+        super::hemp::FILE_KIND => name.rsplit('/').next().unwrap_or(name).to_string(),
+        _ if super::hemp::is_hemp_kind(kind) => match name.rsplit_once('#') {
+            Some((_, id)) => id.to_string(),
+            None => name.rsplit(['/', ':']).next().unwrap_or(name).to_string(),
+        },
         _ => name.to_string(),
     }
 }
