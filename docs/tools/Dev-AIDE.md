@@ -215,7 +215,10 @@ link registry validates.
 
 Screen Flow Diagram (`UiDesign/Flow.xml`, `get#HempScreenFlow`) is derived: a node for each outline of the component and
 an arrow for each live element's `target`, labelled with the element, drawn by `markdown-view`'s Mermaid; a target in
-another component ends at a node named with it. The terminal lists the transitions. The services are in
+another component ends at a node named with it. The terminal lists the transitions. Open as board opens
+`Boards/Board?path=board/ScreenFlow.excalidraw&frame=flow` on the component, whose frame is the same Mermaid with each
+node's `hemp:` link to its outline (`links` and `labels` by node id, and `title`, in `get#HempScreenFlow`'s answer); it
+is disabled with the reason for a set the user may not write. The services are in
 `HempServices.xml` (`src/hemp/outline/`); each write takes the outline's `hash` as read.
 
 **Designed by.** The entity, service and screen editors, in the browser (`m-dev-designed-by` in
@@ -292,8 +295,8 @@ next Save.
 - **Open as board** (`get#HempBoardFrame`, `frame=story:<reference>` on the editor): the story's flow as Mermaid, a lane
   per actor, each node's id its activity's id (dotted across a paragraph break and to an alternate flow), converted in
   the browser into a frame whose shapes are linked to their activities by node id; Regenerate the flow replaces the
-  frame from the story, leaving the marks outside it. `frame=flow` is the Screen Flow Diagram's, for UI Design's Flow
-  screen: it answers once `HempServices.get#HempScreenFlow` (Mermaid and links by node id) exists.
+  frame from the story, leaving the marks outside it. `frame=flow` is the Screen Flow Diagram's, which UI Design's Flow
+  screen opens with Open as board: `HempServices.get#HempScreenFlow`'s Mermaid, with links and labels by node id.
 
 The services are `service/org/moqui/devaide/BoardServices.xml` over `Boards.js`, in JavaScript over the Workspace and
 HEMP services. The book's figures are boards too (`book/figures/*.excalidraw`, beside the SVGs the chapters show), and

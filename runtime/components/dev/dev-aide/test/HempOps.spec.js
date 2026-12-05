@@ -764,6 +764,10 @@ feature("an outline is built, its screen created, finished and linked, and the s
         const flow = site("get#HempScreenFlow", {})
         flow.edges.map(edge => edge.from + ">" + edge.to) == ["Pack>hops-site:outline/Ship"]
         flow.markdown.includes('n_Pack -->|"Ship it"| n_Ship')
+        // what a board's frame of it reads (Open as board): each node's outline by its node id
+        flow.links.n_Pack == "hemp:hops-site:outline/Pack" && flow.labels.n_Ship == "Ship"
+        const boards = ec.resource.script("component://dev-aide/service/org/moqui/devaide/Boards.js")
+        boards.frame("hops-site", ROOT, "flow").links.n_Ship == "hemp:hops-site:outline/Ship"
         // the screens, once each in the terminal's mode
         const render = (path, parameters) => {
             const page = ec.screen
@@ -784,5 +788,6 @@ feature("an outline is built, its screen created, finished and linked, and the s
         diagram.status == 200 && diagram.errors == 0
         diagram.out.includes('"button":"About the Screen Flow Diagram"')
         diagram.out.includes("Ship it") && !diagram.out.includes("flowchart LR")
+        diagram.out.includes("path=board%2FScreenFlow.excalidraw&frame=flow")
     }
 })

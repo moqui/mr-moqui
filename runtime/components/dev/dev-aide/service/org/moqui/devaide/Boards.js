@@ -917,8 +917,8 @@ function storyMermaid(answer) {
 }
 
 // The Mermaid frame a board opens with, by its source: story:<reference> a story's flow (storyMermaid); flow, the Screen
-// Flow Diagram, which UI Design's Flow screen opens here (Boards/Board?path=board/ScreenFlow.excalidraw&frame=flow) once
-// its service, org.moqui.devaide.HempServices.get#HempScreenFlow, answers {mermaid, links (by node id), title}.
+// Flow Diagram, which UI Design's Flow screen opens here (Boards/Board?path=board/ScreenFlow.excalidraw&frame=flow), from
+// org.moqui.devaide.HempServices.get#HempScreenFlow's {mermaid, links and labels by node id, title}.
 function frame(component, rootId, source) {
     const set = setOf(component, rootId)
     if (set.error) return {error: set.error}

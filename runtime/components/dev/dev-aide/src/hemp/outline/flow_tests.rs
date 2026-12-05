@@ -82,3 +82,30 @@ fn two_outline_names_never_share_a_node() {
         "{mermaid}"
     );
 }
+
+#[test]
+fn a_board_frame_of_the_flow_links_each_node_to_its_outline() {
+    let nodes = vec![("Pack".to_string(), "Pack it".to_string())];
+    let edges = vec![
+        FlowEdge {
+            from: "Pack".into(),
+            element: "Track".into(),
+            to: Reference::parse("base:outline/Track").unwrap(),
+        },
+        FlowEdge {
+            from: "Pack".into(),
+            element: String::new(),
+            to: Reference::parse("site:outline/Gone").unwrap(),
+        },
+    ];
+    let (links, labels) = flow_links("site", &nodes, &edges);
+    assert_eq!(
+        links.into_iter().collect::<Vec<_>>(),
+        vec![
+            ("n_Pack".to_string(), "hemp:site:outline/Pack".to_string()),
+            ("x_base_3ATrack".to_string(), "hemp:base:outline/Track".to_string()),
+        ]
+    );
+    assert_eq!(labels["n_Pack"], "Pack it");
+    assert_eq!(labels["x_base_3ATrack"], "base: Track");
+}

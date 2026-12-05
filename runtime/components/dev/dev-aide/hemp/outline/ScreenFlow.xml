@@ -37,6 +37,15 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
             <link type="target" ref="outline/Outlines"/>
         </element>
+        <element id="e7vm5" kind="link" label="Open as board">
+            <shows>disabled with the reason for a component the user may not write</shows>
+            <interaction>clicked</interaction>
+            <response>the board editor on board/ScreenFlow.excalidraw of the component, with the diagram as a Mermaid frame
+                whose screens are linked to their outlines, for a design review to mark up</response>
+            <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="designs" ref="story/DesignUserInterface#ah7pk"/>
+            <link type="target" ref="outline/BoardEditor"/>
+        </element>
     </section>
     <section id="sa9ix" title="Diagram">
         <element id="e4z46" kind="label" label="Screen Flow Diagram">

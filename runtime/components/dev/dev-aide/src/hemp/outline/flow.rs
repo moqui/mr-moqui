@@ -15,7 +15,7 @@
 //! The Screen Flow Diagram (plans/Dev-HEMP.md §7.2, H26): derived from a component's outlines, never edited, a node
 //! for each outline and an edge for each live element's `target`, as Mermaid for `markdown-view`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
@@ -105,10 +105,39 @@ pub(crate) fn flow_mermaid(component: &str, nodes: &[(String, String)], edges: &
     lines.join("\n")
 }
 
+/// What a board's Mermaid frame of the flow links (H24, H26): each node of [`flow_mermaid`] by its id, an outline of
+/// `component` or an outside one, with its `hemp:` link (`hemp:my-site:outline/Pack`) and its label; a target that is not
+/// there has none.
+pub(crate) fn flow_links(
+    component: &str,
+    nodes: &[(String, String)],
+    edges: &[FlowEdge],
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut links = BTreeMap::new();
+    let mut labels = BTreeMap::new();
+    for (name, title) in nodes {
+        let id = node_id("n", name);
+        links.insert(id.clone(), format!("hemp:{component}:outline/{name}"));
+        labels.insert(id, plain(title));
+    }
+    for edge in edges {
+        let target_component = edge.to.component.as_deref().unwrap_or(component);
+        if target_component == component {
+            continue;
+        }
+        let name = edge.to.path.strip_prefix("outline/").unwrap_or(&edge.to.path);
+        let id = node_id("x", &format!("{target_component}:{name}"));
+        links.insert(id.clone(), format!("hemp:{target_component}:outline/{name}"));
+        labels.insert(id, format!("{target_component}: {}", plain(name)));
+    }
+    (links, labels)
+}
+
 // hemp: dev-aide:outline/ScreenFlow
 /// `get#HempScreenFlow`: the Screen Flow Diagram of a component (§7.2, H26): its outlines as nodes and their live
 /// elements' targets as edges, as Mermaid in a Markdown code block for `markdown-view`, and the edges as rows for the
-/// terminal (from, element, to, whether in another component).
+/// terminal (from, element, to, whether in another component); and for a board's Mermaid frame of it (Open as board,
+/// `Boards.js` `frame`), its title and each node's `hemp:` link and label by its node id.
 fn get_screen_flow(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -163,6 +192,13 @@ fn get_screen_flow(
         }),
     );
     out.insert("edges".into(), json_value(&rows));
+    let (links, labels) = flow_links(&set.component, &nodes, &edges);
+    out.insert("links".into(), json_value(&links));
+    out.insert("labels".into(), json_value(&labels));
+    out.insert(
+        "title".into(),
+        Value::string(format!("Screen Flow Diagram of {}", set.component)),
+    );
     Ok(out)
 }
 

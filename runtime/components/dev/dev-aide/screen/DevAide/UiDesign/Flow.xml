@@ -32,6 +32,10 @@ along with this software (see the LICENSE.md file). If not, see
                 toText: (edge.toTitle || edge.to) + (edge.external ? ' (' + String(edge.to).replace(/:.*$/, '') + ')' : '')}))
             outlinesUrl = '/qapps/dev/UiDesign/Outlines?component=' + encodeURIComponent(hempHead.component) +
                 (hempHead.rootId && pick.rootId ? '&rootId=' + encodeURIComponent(hempHead.rootId) : '')
+            // Open as board (plans/Dev-HEMP.md 7.6, H26): the diagram as a Mermaid frame on board/ScreenFlow.excalidraw
+            // of the component, whose frame Boards.js draws from get#HempScreenFlow's mermaid, links and title
+            flowBoardUrl = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+                .boardUrl(hempHead, 'board/ScreenFlow.excalidraw', {frame: 'flow'})
             ]]></script>
     </actions>
     <widgets>
@@ -40,6 +44,9 @@ along with this software (see the LICENSE.md file). If not, see
             <label text="Screen Flow Diagram of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <link url="${outlinesUrl}" url-type="plain" text="Screen Outlines" link-type="anchor" icon="sym_o_list_alt"/>
+            <link url="${flowBoardUrl}" url-type="plain" text="Open as board" link-type="anchor" icon="sym_o_draw" id="FlowOpenAsBoard"
+                    condition="flow.outlineCount" disable-condition="hempHead.readOnly" disable-message="${hempHead.readOnlyReason}"
+                    tooltip="The diagram on a board of the component, to mark up in a design review; Regenerate draws it again from the outlines"/>
         </container>
         <label type="p" style="m-muted" condition="!flow.outlineCount &amp;&amp; !hempHead.error" id="FlowEmpty"
                 text="No screen outlines yet: the diagram is drawn from them, a node for each outline and a transition for each element whose response goes to another screen."/>

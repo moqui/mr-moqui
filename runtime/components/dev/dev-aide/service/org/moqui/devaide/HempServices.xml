@@ -1154,6 +1154,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="markdown"><description>The Mermaid in a code block for markdown-view; empty with no outline.</description></parameter>
             <parameter name="edges" type="List"><description>Maps: from, fromTitle, element, to (a reference), toTitle,
                 external.</description></parameter>
+            <parameter name="title"><description>The diagram's title, for a board's frame of it.</description></parameter>
+            <parameter name="links" type="Map"><description>For a board's Mermaid frame (Open as board): each node's
+                hemp: link by its node id (n_Pack: hemp:my-site:outline/Pack, an outside outline's x_ node with its
+                component).</description></parameter>
+            <parameter name="labels" type="Map"><description>Each linked node's label by its node id.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::screen::get_screen_parents" allow-remote="false" read-only="true">

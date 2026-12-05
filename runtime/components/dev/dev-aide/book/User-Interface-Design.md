@@ -201,7 +201,9 @@ diagrams in a large one.
 outline of the component and an arrow for each element whose response goes to another outline, labelled with the
 element. A target in another component ends at a node named with that component, the external reference above, so
 there is one diagram per component. The terminal lists the same transitions. A transition is changed on its element, in
-Goes to. The menu structure is the screens' own (the subscreens of the screen builder's tree), and a shared menu's
+Goes to. For a design review, Open as board puts the diagram on a board of the component, `hemp/board/ScreenFlow.excalidraw`,
+each screen's shape linked to its outline, to mark up; Regenerate draws it again from the outlines and leaves the marks
+around it. The menu structure is the screens' own (the subscreens of the screen builder's tree), and a shared menu's
 outline holds what its design adds.
 
 ## Graphic design
