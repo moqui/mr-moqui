@@ -2668,7 +2668,10 @@
                 const parmStr = parms.join("&");
                 const url = this.action.indexOf("?") > 0 ? this.action + "&" + parmStr : this.action + "?" + parmStr;
                 if (qvt.opensWindow(this.target) && !bodyParameters) root.open(moqui.isExternalLink(url) ? url : qvt.windowHref(url, this.$root, root.location), this.target);
-                else this.$root.setUrl(url, bodyParameters);
+                else {
+                    if (qvt.opensWindow(this.target)) console.info("m-form-link: " + this.action + " has body parameters, which do not go in a URL, so it opens in the shell and not in its target " + this.target);
+                    this.$root.setUrl(url, bodyParameters);
+                }
             },
             resetForm() { this.fields = Object.assign({}, this.fieldsInitial); },
             clearForm() { this.fields = {}; },
