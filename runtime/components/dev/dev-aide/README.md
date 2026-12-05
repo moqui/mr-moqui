@@ -18,6 +18,8 @@ What is here:
   dev agent's tools (`agent/`).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens; `screen/devstatic/`: the browser client of the Workspace and its views.
+- `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
+  Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
 - `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).
 - **Libraries** in Screens and Services lists the active edit component's exports. Use on this screen stages the qvt
@@ -32,7 +34,8 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
 
 - `./moq test dev-aide`: the screens, the Workspace's terminal form on a scratch root, the docs, the terminal's guided
   editors against a throw-away root, the three-way data load, a hosted root on a scratch repository, Replace, the
-  editor settings, the task apps added in Settings, the rule fixtures and the push contexts.
+  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links and the
+  Book screen.
 - `cargo test -p dev-aide`: confinement, the git parsers, the Browser's sections, the edit buffers, the data load, the
   local runs and the worktrees. The opt-in real-engine run of Run locally needs Docker or Podman.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are

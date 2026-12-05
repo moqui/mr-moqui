@@ -133,6 +133,8 @@ The group server client (`src/hosting/client.rs`) takes a base that is https, or
 
 The Dev AIDE screens have no `always-actions`, and their services take the user from `ec.user` (for example `src/hosting/client.rs:137-147`, `src/tasks.rs:167-175`), so no screen-fixed id is there for a posted `_isMulti` row to replace.
 
+`Book.xml` (the HEMP book in the component's `book/`) calls no service and checks no tier: the book is the component's own text, shown to anyone `DEV_AIDE_APP` lets in. Its actions read only the files of a fixed chapter list (`service/org/moqui/devaide/Book.js`, `CHAPTERS`) at `component://dev-aide/book/`; an extra path that names no chapter of the list shows that there is none, and the `query` search reads the same files. Its `figures/<name>` transition (`method="get"`, `read-only="true"`) sends a file of `book/figures/` inline when the name is letters, digits, `_` and `-` with a `.png`, `.svg` or `.jpg` extension and the file is there (`figureLocation`), else answers 404; a name with a directory or a dot segment never matches.
+
 ### Notifications
 
 Reload reports, presence, saves and git progress go out as notifications (`src/notify.rs`). `DevReload`, presence and save notices go to the dev-aide's users; git progress goes to the one user who started the command. `DevAideWorktreeKept` goes to the maker of a session's worktree that was kept when its conversation ended. A save notice names the file's hash after the save, which a co-edited tab takes as its base.
