@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Review (plans/Dev-HEMP.md 4, 7.5): its page (template/HempParts.xml). The Implementation Review and the Test
     Scenarios are P5's. -->
+<!-- hemp: dev-aide:outline/PhasePage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Review" default-menu-index="7" menu-image="sym_o_rate_review" menu-image-type="icon">
     <actions>

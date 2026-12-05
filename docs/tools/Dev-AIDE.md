@@ -132,7 +132,10 @@ repository's config. The tabs of a git root:
 - **Commits**: a page of 100 at a time, or a file's History; a commit has Copy id, Browse files, Branch here, Tag here,
   Cherry-pick and Revert, and check chips when the repository is on a group server.
 - The bar has the branch (Switch, New branch), ahead and behind, **Fetch**, **Pull** (offering a merge commit when it
-  cannot fast-forward) and **Push**, each network command with its progress line and Cancel.
+  cannot fast-forward) and **Push**, each network command with its progress line and Cancel. A pull that removed what
+  the site extends says how many extensions it affected, with Customizations; one that broke HEMP links or tags says
+  how many, with the first three, and Show lists each in References at its file and line (the terminal lists the
+  first five).
 - **Advanced** adds **Branches** (Switch, Merge into the current, Compare, Rename, Delete; Force push with lease, the
   remote branch typed back, for the full tier), **Tags** and **Stashes**.
 - **Conflicts**: a merge, cherry-pick, revert or stash that stops at conflicts shows a banner; a conflicted file opens
@@ -146,7 +149,8 @@ repository's config. The tabs of a git root:
 
 **Repositories** (`dev/Repositories`) lists every root with its kind, components, branch and upstream, ahead and
 behind, changes and last fetch; **Fetch all** and **Pull all** go root by root, a failure a message for its root while
-the others go on. **Get a component** runs `./moq component-get` (where the runtime has `moq`), **Clone a URL** clones
+the others go on, and Pull all says how many extensions and HEMP links the pulls broke (`moqui check --hemp` lists
+the links). **Get a component** runs `./moq component-get` (where the runtime has `moq`), **Clone a URL** clones
 into `runtime/components/addon`, `dev` or `test`, and a component that needs no restart is offered **Load now**.
 
 ## Live reload, restart and rebuild

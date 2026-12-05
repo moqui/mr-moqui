@@ -17,12 +17,14 @@ along with this software (see the LICENSE.md file). If not, see
     chapters they name here; figures/<name> is the transition that sends a figure, so an image's relative link shows it.
     The contents beside the text, and Search over the chapters' lines (service/org/moqui/devaide/Book.js). A plain
     markdown-view, so the terminal reads it too. -->
+<!-- hemp: dev-aide:outline/Book -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Book" default-menu-index="14" allow-extra-path="true" menu-image="sym_o_menu_book" menu-image-type="icon">
     <parameter name="query"/>
 
     <!-- a figure of the book by its file name (an image's link in a chapter, figures/<name>), sent inline; the policy
         headers keep an SVG opened on its own from running script or loading anything, as the board image transition does -->
+    <!-- hemp: dev-aide:outline/Book#eqdpe -->
     <transition name="figures" method="get" read-only="true">
         <path-parameter name="figure"/>
         <actions><script><![CDATA[
@@ -56,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container style="row q-col-gutter-md" id="BookPage">
             <container style="col-12 col-md-3" id="BookSide">
+                <!-- hemp: dev-aide:outline/Book#ekhxx -->
                 <form-single name="BookSearch" transition="search" focus-field="query">
                     <field name="query"><default-field title="Search the book"><text-line size="30"/></default-field></field>
                     <field name="submitButton"><default-field title="Search"><submit/></default-field></field>

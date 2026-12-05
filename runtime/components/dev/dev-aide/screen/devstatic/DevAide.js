@@ -438,6 +438,28 @@
         }
         return { files, refused, count: files.reduce((sum, file) => sum + file.matches.length, 0) };
     };
+    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/Dev-HEMP.md §3.5, H32) as items of the
+    // References panel: what each names and the target the pull removed or renamed, worded as a save's problem is, and
+    // where it is. The links come from the whole index, so a pull of an upstream root breaks links in the site's: each is
+    // placed in the root of `roots` whose path is the longest prefix of its file, relative to that root (in no root, it
+    // has no rootId and no relativePath, and opens nothing).
+    pure.brokenHempLinks = (links, roots) => {
+        const bases = (roots || []).filter((root) => root && root.path)
+            .map((root) => ({ id: root.id, prefix: String(root.path).replace(/\\/g, "/").replace(/\/+$/, "") + "/" }))
+            .sort((a, b) => b.prefix.length - a.prefix.length);
+        return (links || []).map((link) => {
+            const path = String(link.path || "").replace(/\\/g, "/");
+            const base = bases.find((candidate) => path.startsWith(candidate.prefix));
+            const relativePath = base ? path.slice(base.prefix.length) : "";
+            const where = (relativePath || path) + ":" + (link.line || 0);
+            const target = String(link.target || "").replace(/^[^:]*:/, "");
+            const moved = (link.movedTo || []).length ? "; moved to " + link.movedTo.join(" or ") + "?" : "";
+            const label = (link.refType === "hemp-tag" ? "the tag" : "the link") + " names " + link.toName +
+                ", which the pull removed or renamed" + (target ? " (" + target + ")" : "") + moved;
+            return { label, name: where, caption: link.refType + " · " + where, short: where + " " + link.toName,
+                rootId: base ? base.id : "", relativePath, line: link.line || 0 };
+        });
+    };
 
     // The unsaved drafts (a whole file each, by root and path) in IndexedDB, where a few large files do not fill the
     // origin's few MB of localStorage: store's API, each call a promise (set and drop answer whether they were written).
@@ -1601,6 +1623,8 @@
                     if (answer.extensionsAffected) this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close",
                         message: "Extensions affected: " + answer.extensionsAffected, actions: [{ label: "Customizations", color: "white",
                             handler: () => { window.location.href = "/qapps/dev/Implementation/Customizations"; } }] });
+                    // beside them, the HEMP links and tags whose target the pull removed or renamed: the first few, and Show lists them all
+                    if (answer.hempLinksAffected) this.notifyBrokenHempLinks(answer.hempLinksAffected, pure.brokenHempLinks(answer.brokenHempLinks, this.roots));
                     this.refreshStatus(); this.treeKey++;
                     return answer;
                 }, (error) => {
@@ -1616,6 +1640,18 @@
                     }
                     this.fail(error); throw error;
                 });
+            },
+            notifyBrokenHempLinks(count, items) {
+                this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close", multiLine: true, message: "HEMP links broken: " + count,
+                    caption: items.slice(0, 3).map((item) => item.short).join(" · ") + (items.length > 3 ? " · and " + (items.length - 3) + " more" : ""),
+                    actions: items.length ? [{ label: "Show", color: "white", handler: () => this.showBrokenHempLinks(items) }] : [] });
+            },
+            // the References panel lists them, under the first one's file opened at its line in its own root (the panel is the
+            // editor's); each item opens in its root, as a reference does
+            showBrokenHempLinks(items) {
+                const first = items.find((item) => item.rootId && item.relativePath);
+                if (first) this.openArtifact(first);
+                this.refs = { title: "HEMP links the pull broke", items, loading: false };
             },
             mergeUpstream() {
                 const upstream = this.status && this.status.upstream;

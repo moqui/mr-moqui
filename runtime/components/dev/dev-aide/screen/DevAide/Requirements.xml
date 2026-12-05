@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Requirements (plans/Dev-HEMP.md 4), the first phase of HEMP: its page (template/HempParts.xml), the high-level
     activity, who does it, its artifacts and its chapter. The artifacts' own screens (Business Case, Stories, Actors,
     Statements, Experience) are P2's. -->
+<!-- hemp: dev-aide:outline/PhasePage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Requirements" default-menu-index="2" menu-image="sym_o_assignment" menu-image-type="icon">
     <actions>

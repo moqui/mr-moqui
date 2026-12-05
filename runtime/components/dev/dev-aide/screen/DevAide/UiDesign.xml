@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- User Interface Design (plans/Dev-HEMP.md 4, 7.2): its page (template/HempParts.xml). Screen Outlines and the
     Screen Flow Diagram are P4's. -->
+<!-- hemp: dev-aide:outline/PhasePage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="User Interface Design" default-menu-index="4" menu-image="sym_o_design_services" menu-image-type="icon">
     <actions>

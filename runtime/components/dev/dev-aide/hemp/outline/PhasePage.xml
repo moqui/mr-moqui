@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Phase page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The page of each HEMP phase of Dev AIDE's menu (plans/Dev-HEMP.md §4, §9 "Help on the screens"), one
+        outline for the six: Requirements, Existing System, User Interface Design, and the Summary of Technical Design and
+        of Implementation, and Review. Each screen names its phase and includes the shared part,
+        template/HempParts.xml.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/Summary.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Summary.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review.xml"/>
+    <section id="s8227" title="The phase">
+        <element id="e5du9" kind="label" label="High-level activity">
+            <shows>the phase's high-level activity as chapter 2 of the book writes it, in quotes, and that it is from The
+                Story of HEMP</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="e4fym" kind="label" label="Who">
+            <shows>the roles that do the phase, and how they work together in it</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+    </section>
+    <section id="stur8" title="Artifacts">
+        <element id="em3eo" kind="table" label="Artifacts of the phase">
+            <shows>a row for each artifact the phase makes, in the book's names</shows>
+            <interaction>the artifact's name or About clicked</interaction>
+            <response>the artifact's screen opens, or the Book at the artifact's section</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <link type="target" ref="outline/Book"/>
+            <field id="fphdg" label="Artifact">
+                <description>the artifact's name, a link to its screen where Dev AIDE has one, "no screen yet" beside it
+                    where not</description>
+            </field>
+            <field id="fmbvt" label="What it is">
+                <description>what the artifact holds, in a sentence</description>
+            </field>
+            <field id="fb7r2" label="Made by">
+                <description>the role that makes it</description>
+            </field>
+            <field id="febzz" label="About">
+                <description>a link to the artifact's section of the book</description>
+            </field>
+        </element>
+    </section>
+    <section id="s9e7c" title="Foot">
+        <element id="eb5pr" kind="link" label="About the phase">
+            <shows>"About" and the phase's title</shows>
+            <interaction>clicked</interaction>
+            <response>the Book opens at the phase's chapter</response>
+            <link type="target" ref="outline/Book"/>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+    </section>
+</screen-outline>
