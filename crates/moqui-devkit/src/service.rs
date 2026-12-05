@@ -524,9 +524,9 @@ fn get_artifact_extensions(
 /// `get#HempTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`name`: an id, a HEMP reference, or a file by
 /// its `component://` location or absolute path, for every artifact it defines) `toward` requirements or
 /// implementation (when not given: implementation from a HEMP item or file, requirements from anything else), at most
-/// `limit` artifacts. From the rows, another project's index, or with `components` or `componentDirs` a memory index of
-/// those components' files read now. Out: `trace` ([`Trace`]), or for a name that is no artifact's id the `candidates`
-/// to offer; `indexStamp` of the rows or the project.
+/// `limit` artifacts. From the rows, another project's index, or with `components` a memory index of those loaded
+/// components' files read now. Out: `trace` ([`Trace`], each file as its `component://` location), or for a name that
+/// is no artifact's id the `candidates` to offer; `indexStamp` of the rows or the project.
 fn get_hemp_trace(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -549,7 +549,16 @@ fn get_hemp_trace(
         .parse::<usize>()
         .unwrap_or(crate::hemp::trace::DEFAULT_LIMIT)
         .clamp(1, 5000);
-    let (components, dirs) = (list_in(parameters, "components"), list_in(parameters, "componentDirs"));
+    let components = list_in(parameters, "components");
+    let named_project =
+        !text_in(parameters, "project").trim().is_empty() || !text_in(parameters, "projectId").trim().is_empty();
+    if !components.is_empty() && named_project {
+        ExecutionContext::with_current(|ec| {
+            ec.message()
+                .add_error("components is read only without project or projectId".to_string());
+        });
+        return Ok(BTreeMap::new());
+    }
     Ok(read_index(parameters, facade, false, |project, out| {
         let answered = match project {
             Some(project) => Some(project.with_index(|index| {
@@ -563,9 +572,10 @@ fn get_hemp_trace(
                     toward,
                     limit,
                 )
+                .map(|answer| answer.located(|path| project.location_of(Path::new(path))))
             })),
-            None if !components.is_empty() || !dirs.is_empty() => with_index(|factory| {
-                let index = memory_of(factory, &components, &dirs)?;
+            None if !components.is_empty() => with_index(|factory| {
+                let index = memory_of(factory, &components)?;
                 let file = local_file(factory, &name).map(|path| index.in_file(&path.display().to_string()));
                 Ok(traced(
                     &MemorySource::new(&index),
@@ -573,7 +583,8 @@ fn get_hemp_trace(
                     || Ok(index.lookup(&name)),
                     toward,
                     limit,
-                ))
+                )
+                .map(|answer| answer.located(|path| server_location(factory, path))))
             }),
             None => with_index(|factory| {
                 let file = match local_file(factory, &name) {
@@ -581,13 +592,10 @@ fn get_hemp_trace(
                     None => None,
                 };
                 let source = DbSource::new(Arc::clone(factory));
-                Ok(traced(
-                    &source,
-                    file,
-                    || crate::index::lookup(factory, &name),
-                    toward,
-                    limit,
-                ))
+                Ok(
+                    traced(&source, file, || crate::index::lookup(factory, &name), toward, limit)
+                        .map(|answer| answer.located(|path| server_location(factory, path))),
+                )
             }),
         };
         match answered {
@@ -607,6 +615,31 @@ fn get_hemp_trace(
 enum Traced {
     Trace(Trace),
     Candidates(Vec<ArtifactRow>),
+}
+
+impl Traced {
+    /// The answer with each file of the trace and the candidates named by `location` (its `component://` location),
+    /// or kept as it is when that has none (a derived artifact's `derived:` path).
+    fn located(self, location: impl Fn(&str) -> Option<String>) -> Self {
+        let named = |path: &str| location(path).unwrap_or_else(|| path.to_string());
+        match self {
+            Self::Trace(mut trace) => {
+                trace.map_paths(named);
+                Self::Trace(trace)
+            }
+            Self::Candidates(mut candidates) => {
+                for candidate in &mut candidates {
+                    candidate.path = named(&candidate.path);
+                }
+                Self::Candidates(candidates)
+            }
+        }
+    }
+}
+
+/// The `component://` location of the file `path` of a component of this server.
+fn server_location(factory: &ExecutionContextFactory, path: &str) -> Option<String> {
+    crate::index::locate_indexed(factory, Path::new(path)).map(|located| located.location)
 }
 
 /// The trace over `index` from the artifacts `file` defines when the name is a file that defines some, else from the
@@ -645,13 +678,8 @@ fn local_file(factory: &ExecutionContextFactory, name: &str) -> Option<PathBuf> 
     (path.is_absolute() && path.is_file()).then(|| path.to_path_buf())
 }
 
-/// A memory index of the loaded `components` (by name) and the component directories `dirs` (each named by its
-/// directory), read now. A name that is not loaded or a directory that is not one is an error.
-fn memory_of(
-    factory: &ExecutionContextFactory,
-    components: &[String],
-    dirs: &[String],
-) -> Result<MemoryIndex, LibError> {
+/// A memory index of the loaded `components` (by name), read now. A name that is not loaded is an error.
+fn memory_of(factory: &ExecutionContextFactory, components: &[String]) -> Result<MemoryIndex, LibError> {
     let mut files = Vec::new();
     let loaded = factory.components();
     for name in components {
@@ -659,19 +687,6 @@ fn memory_of(
             return Err(LibError::new(format!("components: {name} is not a loaded component")));
         };
         files.extend(crate::index::directory_files(&component.name, &component.location));
-    }
-    for dir in dirs {
-        let path = Path::new(dir);
-        let Some(name) = path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .filter(|_| path.is_absolute() && path.is_dir())
-        else {
-            return Err(LibError::new(format!(
-                "componentDirs: {dir} is not an absolute directory"
-            )));
-        };
-        files.extend(crate::index::directory_files(&name, path));
     }
     Ok(MemoryIndex::of_files(factory, &files))
 }

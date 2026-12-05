@@ -446,8 +446,8 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), and the
   broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
   over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
-  /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` or
-  `componentDirs` a memory index of those components' files.
+  /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
+  index of those loaded components' files, and names each file by its `component://` location.
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key
