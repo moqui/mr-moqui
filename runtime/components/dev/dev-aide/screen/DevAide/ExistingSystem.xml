@@ -12,15 +12,15 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Existing System (plans/Dev-HEMP.md 4, 7.1, H11): the overlaps and gaps of the process story with the upstream
-    components, as its page (template/HempParts.xml) describes them. The analysis screen is P3's. -->
-<!-- hemp: dev-aide:outline/PhasePage -->
+<!-- Existing System (plans/Dev-HEMP.md 4, 7.1, H11): its page (Summary, template/HempParts.xml) and Overlaps and Gaps
+    (Analysis), a story's activities with their Overlap and Gap Descriptions with the upstream components. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Existing System" default-menu-index="3" menu-image="sym_o_compare_arrows" menu-image-type="icon">
-    <actions>
-        <set field="phaseKey" value="ExistingSystem"/>
-    </actions>
+    <subscreens default-item="Summary">
+        <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/ExistingSystem/Summary.xml"/>
+        <subscreens-item name="Analysis" menu-title="Overlaps and Gaps" menu-index="2" location="component://dev-aide/screen/DevAide/ExistingSystem/Analysis.xml"/>
+    </subscreens>
     <widgets>
-        <section-include name="HempPhase" location="component://dev-aide/template/HempParts.xml"/>
+        <subscreens-panel id="dev-aide-existing-system" type="popup"/>
     </widgets>
 </screen>

@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Overlaps and Gaps (plans/Dev-HEMP.md 7.1, H11, H34): the Business Analyst's Overlap and Gap Descriptions of a story
+    with the existing system, which is the upstream components. Pick the component and the story; its activities are in
+    order, each with its descriptions and its derived state (3.6); select rows to describe them as an overlap (full or
+    partial, with the instructions an end user would follow), a gap (what is missing) or no system interaction (why);
+    each description is edited, given the upstream screens and services that do it (picked from the artifact index,
+    by their exact ids), deleted (a tombstone) and restored. The descriptions are hemp/analysis/(Story).xml, made by its
+    first one. Every write is one operation of HempServices with the file's hash as read; an upstream set is read only
+    (the upstream lock, D17), its actions shown disabled with the reason. XML form-lists and dialogs, so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/ExistingSystem -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Overlaps and Gaps" default-menu-index="2">
+
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="story"/>
+
+    <transition name="createItem"><service-call name="org.moqui.devaide.HempServices.create#HempAnalysisItem"/>
+        <actions><message type="success">Description saved</message></actions>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="updateItem"><service-call name="org.moqui.devaide.HempServices.update#HempAnalysisItem"/>
+        <actions><message type="success">Description saved</message></actions>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="deleteItem"><service-call name="org.moqui.devaide.HempServices.delete#HempItem"
+            in-map="{component: component, rootId: rootId, reference: reference, hash: hash}"/>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="restoreItem"><service-call name="org.moqui.devaide.HempServices.restore#HempItem"
+            in-map="{component: component, rootId: rootId, reference: reference, hash: hash}"/>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="addExisting"><service-call name="org.moqui.devaide.HempServices.add#HempLink"
+            in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="removeExisting"><service-call name="org.moqui.devaide.HempServices.remove#HempLink"
+            in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
+        <default-response url="."/><error-response url="."/></transition>
+    <!-- the upstream screens and services an overlap may name, from the artifact index's search: exact ids, 20 at most
+        searched, the site components' left out (the existing system is the upstream components; the service refuses one) -->
+    <transition name="artifactChoices" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
+                .parameters({text: String(term || ''), kinds: 'screen,screen-extend,form,transition,service,rest', limit: 20}).call() || {}
+            const options = (found.artifacts || []).filter((row) => row.upstream !== false)
+                .map((row) => ({value: String(row.id), label: String(row.id)}))
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse(options)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.devaide.HempServices.get#HempComponents" out-map="picker"/>
+        <set field="componentOptions" from="(picker.components || []).filter((row) => !rootId || row.rootId == rootId || row.indexed)"/>
+        <set field="componentShown" from="component || picker.siteComponent || ((picker.components || []).find((row) => row.hasHemp) || {}).component || ''"/>
+        <set field="analysis" from="{}"/>
+        <if condition="componentShown">
+            <service-call name="org.moqui.devaide.HempServices.get#HempAnalysis" in-map="{component: componentShown, rootId: rootId, story: story}" out-map="analysis"/>
+        </if>
+        <set field="storyShown" from="analysis.story || ''"/>
+        <set field="readOnly" from="!!analysis.readOnly" type="Boolean"/>
+        <!-- a read only set's actions are shown disabled with why (Practices-App-Dev 5), and the services refuse them -->
+        <set field="readOnlyMessage" from="analysis.readOnlyReason || 'This component is read only for you'"/>
+        <set field="analysisHash" from="analysis.hash || ''"/>
+        <set field="activityRows" from="analysis.rows || []"/>
+        <set field="itemRows" from="analysis.items || []"/>
+        <!-- the story's live activities, and those a description still names that were deleted since, so an edit keeps them -->
+        <set field="activityOptions" from="activityRows.map((row) => ({key: row.id, text: row.number + '. ' + row.text})).concat(
+            itemRows.flatMap((item) => (item.activities || []).filter((activity) => activity.number == null &amp;&amp; (item.activityIds || []).includes(activity.id)))
+                .filter((activity, index, all) => all.findIndex((other) => other.id == activity.id) == index)
+                .map((activity) => ({key: activity.id, text: activity.id + ' (' + activity.sentence + ')'})))"/>
+        <set field="kindOptions" from="[{key: 'overlap', text: 'Overlap'}, {key: 'partial', text: 'Partial overlap'}, {key: 'gap', text: 'Gap'}, {key: 'no-system-interaction', text: 'No system interaction'}]"/>
+        <set field="stateColors" from="{unknown: 'grey', 'not-analysed': 'grey', 'overlap-broken': 'negative', 'not-supported': 'negative', gap: 'warning',
+            'partial-overlap': 'warning', designed: 'info', implemented: 'primary', overlap: 'positive', 'no-system-interaction': 'positive',
+            'not-applicable': 'positive', supported: 'positive', accepted: 'positive'}"/>
+    </actions>
+    <widgets>
+        <container id="ExistingSystemHead">
+            <form-single name="ExistingSystemComponent" transition=".">
+                <field name="component" from="componentShown"><default-field title="Component"><drop-down>
+                    <list-options list="componentOptions" key="${component}" text="${label}${site ? ' (site)' : ''}"/></drop-down></default-field></field>
+                <field name="rootId"><default-field><hidden/></default-field></field>
+                <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+            </form-single>
+            <section name="ExistingSystemStoryPicker" condition="(analysis.stories || []).length"><widgets>
+                <form-single name="ExistingSystemStory" transition=".">
+                    <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
+                    <field name="rootId"><default-field><hidden/></default-field></field>
+                    <field name="story" from="storyShown"><default-field title="Story"><drop-down>
+                        <list-options list="analysis.stories" key="${name}" text="${title}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+                </form-single>
+            </widgets></section>
+            <link url="/qapps/dev/Book/Building-on-Existing-Systems.md" url-type="plain" text="About Overlap and Gap Descriptions"
+                    link-type="anchor" icon="sym_o_menu_book" id="ExistingSystemAbout" tooltip="Chapter 4 of the HEMP book, Building on Existing Systems"/>
+        </container>
+        <label type="p" text="Nothing to analyse yet: ${componentShown || 'the component'} has no Process Story. Write its stories under Requirements first." condition="!storyShown" style="m-muted" id="ExistingSystemEmpty"/>
+
+        <section name="ExistingSystemStoryShown" condition="storyShown"><widgets>
+            <label type="p" text="${analysis.path}${analysis.exists ? '' : ' (made by the first description)'}" style="m-dev-mono m-muted" id="ExistingSystemFile"/>
+            <label type="p" text="Read only: ${analysis.readOnlyReason}" condition="readOnly" style="m-muted" id="ExistingSystemReadOnly"/>
+
+            <label type="h6" text="Activities of ${analysis.title}"/>
+            <!-- a row selection's action has no disabled form: for a read only set the selection is left out and its
+                action shown here, disabled with why -->
+            <link url="." text="Describe the selected" condition="readOnly" disable-condition="readOnly"
+                    disable-message="${readOnlyMessage}" id="ExistingSystemDescribeDisabled"/>
+            <form-list name="ExistingSystemActivities" list="activityRows" skip-form="true" paginate="false">
+                <row-actions>
+                    <set field="stateColor" from="stateColors[state] || 'grey'"/>
+                </row-actions>
+                <row-selection id-field="id" parameter="activityIds" list-mode="true" condition="!readOnly">
+                    <action>
+                        <dialog button-text="Describe the selected" title="Describe the selected activities with the existing system"/>
+                        <form-single name="ExistingSystemCreate" transition="createItem">
+                            <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
+                            <field name="rootId"><default-field><hidden/></default-field></field>
+                            <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
+                            <field name="kind" from="'gap'"><default-field title="The existing system has"><drop-down allow-empty="false">
+                                <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                            <field name="text" from="''"><default-field title="Description" tooltip="An overlap's instructions for an end user, what a gap misses, or why no system is involved">
+                                <text-area rows="4" cols="60"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save description"><submit/></default-field></field>
+                        </form-single>
+                    </action>
+                </row-selection>
+                <field name="number"><default-field title="#"><display/></default-field></field>
+                <field name="text"><default-field title="Activity"><display/></default-field></field>
+                <field name="stateText"><default-field title="State">
+                    <render-mode>
+                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${
+                            stateColor}">${WebUtilities.encodeHtml(stateText).split(String.fromCharCode(123)).join('&#123;')}</q-chip>]]></text>
+                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", style: "strong", text: stateText})}]]></text>
+                        <text type="html">${WebUtilities.encodeHtml(stateText)}</text>
+                    </render-mode>
+                </default-field></field>
+                <field name="analysisText"><default-field title="Overlap or gap"><display text="${analysisText || 'not described'}"/></default-field></field>
+                <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="number"/><field-ref name="text"/></column>
+                    <column><field-ref name="stateText"/><field-ref name="analysisText"/></column>
+                </columns>
+            </form-list>
+
+            <label type="h6" text="Overlap and Gap Descriptions"/>
+            <label type="p" text="None yet: select activities above and Describe the selected." condition="!itemRows.length" style="m-muted" id="ExistingSystemNoItems"/>
+            <section name="ExistingSystemItemList" condition="itemRows.length"><widgets>
+                <form-list name="ExistingSystemItems" list="itemRows" skip-form="true" paginate="false">
+                    <row-actions>
+                        <set field="existingOptions" from="(existing || []).map((value) => ({key: value, text: value}))"/>
+                    </row-actions>
+                    <field name="activityNumbers"><default-field title="Activities"><display text="${activityNumbers || 'none'}"/></default-field></field>
+                    <field name="kindText"><default-field title="Kind"><display text="${kindText}${removed ? ' (deleted)' : ''}"/></default-field></field>
+                    <field name="text"><default-field title="Description"><display/></default-field></field>
+                    <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream screens and services"><display/></default-field></field>
+                    <field name="actions"><default-field title="">
+                        <container-dialog id="ExistingSystemEdit_${id}" button-text="Edit" title="Edit the description" condition="!removed" disable-condition="readOnly" disable-message="${readOnlyMessage}">
+                            <form-single name="ExistingSystemEdit" transition="updateItem">
+                                <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
+                                <field name="rootId"><default-field><hidden/></default-field></field>
+                                <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
+                                <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
+                                <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                                <field name="kind"><default-field title="The existing system has"><drop-down allow-empty="false">
+                                    <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                <field name="text"><default-field title="Description"><text-area rows="4" cols="60"/></default-field></field>
+                                <field name="activityIds"><default-field title="Activities"><drop-down allow-multiple="true">
+                                    <list-options list="activityOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Save description"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                        <container-dialog id="ExistingSystemUpstream_${id}" button-text="Upstream" title="The upstream screens and services that do it" condition="!removed &amp;&amp; overlaps" disable-condition="readOnly" disable-message="${readOnlyMessage}">
+                            <form-single name="ExistingSystemAddExisting" transition="addExisting">
+                                <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
+                                <field name="rootId"><default-field><hidden/></default-field></field>
+                                <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
+                                <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
+                                <field name="reference"><default-field><hidden/></default-field></field>
+                                <field name="artifact" from="''"><default-field title="Screen or service"><drop-down allow-empty="false">
+                                    <dynamic-options transition="artifactChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                            </form-single>
+                            <form-single name="ExistingSystemRemoveExisting" transition="removeExisting">
+                                <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
+                                <field name="rootId"><default-field><hidden/></default-field></field>
+                                <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
+                                <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
+                                <field name="reference"><default-field><hidden/></default-field></field>
+                                <field name="artifact" from="''"><default-field title="Named now"><drop-down allow-empty="false">
+                                    <list-options list="existingOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                        <link url="deleteItem" text="Delete" btn-type="danger" link-type="hidden-form" condition="!removed" disable-condition="readOnly" disable-message="${readOnlyMessage}"
+                                confirmation="Delete the ${kindText} of activities ${activityNumbers}? It stays in the file as deleted, to restore."
+                                parameter-map="{component: componentShown, rootId: rootId, story: storyShown, hash: analysisHash, reference: reference}"/>
+                        <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed" disable-condition="readOnly" disable-message="${readOnlyMessage}"
+                                parameter-map="{component: componentShown, rootId: rootId, story: storyShown, hash: analysisHash, reference: reference}"/>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="activityNumbers"/><field-ref name="kindText"/></column>
+                        <column><field-ref name="text"/><field-ref name="actions"/></column>
+                    </columns>
+                </form-list>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -124,3 +124,28 @@ fn a_tag_or_a_boards_link_to_a_moved_file_is_rewritten() {
     );
     assert_eq!(rewrite_tokens("// hemp: other:outline/Pack\n", &remap), None);
 }
+
+#[test]
+fn an_overlap_names_only_an_upstream_components_artifact() {
+    let sites = vec!["my-site".to_string()];
+    assert_eq!(
+        component_in_id("screen:component://my-site/screen/MySite/Pack.xml"),
+        Some("my-site")
+    );
+    assert_eq!(
+        component_in_id("form:component://mantle/screen/Order.xml#OrderForm"),
+        Some("mantle")
+    );
+    assert_eq!(component_in_id("service:mantle.order.OrderServices.place#Order"), None);
+    let refused = refuse_site_existing(
+        "screen:component://my-site/screen/MySite/Pack.xml",
+        Some("my-site"),
+        &sites,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("of the site component my-site"), "{refused}");
+    assert!(refuse_site_existing("screen:component://mantle/screen/Order.xml", Some("mantle"), &sites).is_ok());
+    // a service with no index to say its component is not refused: with the index built its row names it
+    assert!(refuse_site_existing("service:mysite.PackServices.pack#Shipment", None, &sites).is_ok());
+}

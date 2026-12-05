@@ -75,14 +75,14 @@ const PHASES = [
                 "Overlap Description",
                 "Business Analyst",
                 "How an activity of the story is done in the existing system: its screens and services.",
-                "",
+                "ExistingSystem/Analysis",
                 true
             ],
             [
                 "Gap Description",
                 "Business Analyst",
                 "An activity the existing system does not support, with what it covers in part, for design and implementation.",
-                "",
+                "ExistingSystem/Analysis",
                 true
             ]
         ]

@@ -6,7 +6,8 @@
 // conflict's diff (and no References for a file that defines no artifact), with the artifacts of a file the index has,
 // which the File menu's References takes; Repositories' rows of the root opening the Workspace at it with no path, with
 // its Create dialogs; and the Overview's one render in each mode with its list twin's, the HEMP artifacts by group with
-// their counts and Publish for a root with site changes only. The directory goes with the scratch runtime.
+// their counts and Publish for a root with site changes only; and Existing System's Overlaps and Gaps, its one render.
+// The directory goes with the scratch runtime.
 // Run: ./moq test dev-aide --spec WorkspaceTui
 const WS = "org.moqui.devaide.WorkspaceServices."
 const ws = (name, params) =>
@@ -263,6 +264,37 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase"')
         phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
         phaseOut.includes("About Requirements")
+    }
+})
+
+// Existing System's Overlaps and Gaps (plans/Dev-HEMP.md 7.1), its one render: the example component's first story, which
+// has no analysis, its activities in order each a gap by the derived state, the file the first description makes, the
+// row selection's Describe the selected (upstream edits are on for the spec), and the help link to chapter 4. The
+// operations and the states over an analysis are HempOps' and the crate's.
+feature("Existing System lists a story's activities with their state and describes the selected", {
+    when() {
+        const page = devAide().render("ExistingSystem/Analysis", {component: "example"}, null)
+        const out = String(page.output)
+        // the State column's cells: its render-mode text alone in a cell, between the template's comments
+        const stateCells = [...out.matchAll(/<td><div>(?:<!--[^>]*-->)?([a-z ,]+)(?:<!--[^>]*-->)?<\/div><\/td>/g)].map(
+            match => match[1]
+        )
+        return {page, out, stateCells}
+    },
+    then({page, out, stateCells}) {
+        page.status == 200
+        page.errorMessages.length == 0
+        !out.includes("Error rendering")
+        out.includes("Group Manager reviews group tasks")
+        out.includes("reviews tasks assigned to all members of their group")
+        // each row's state in its cell (this mode's text of the chip): gaps, the example component having no analysis,
+        // and designed where its outline's element names the activity
+        stateCells.includes("gap")
+        stateCells.includes("designed")
+        out.includes("hemp/analysis/GroupManagerReviewsGroupTasks.xml (made by the first description)")
+        out.includes("Describe the selected")
+        out.includes("About Overlap and Gap Descriptions")
+        out.includes('href="/qapps/dev/Book/Building-on-Existing-Systems.md"')
     }
 })
 

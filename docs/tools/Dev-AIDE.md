@@ -54,7 +54,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | --- | --- | --- |
 | **Overview** (the default) | `Overview` | The book's artifact diagram for one component, a card per artifact type with its count and coverage line, each opening its screen (or its book section); in its header the component picker, Publish of each root's unpublished site changes and the restart a change waits for. The list twin, `OverviewList`, is the terminal's and a phone's |
 | **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
-| **Existing System** | `ExistingSystem` | The phase's page |
+| **Existing System** | `ExistingSystem` | Its page (`Summary`) and Overlaps and Gaps (`ExistingSystem/Analysis`): a story's activities with their Overlap and Gap Descriptions and state ([Existing System](#existing-system)) |
 | **User Interface Design** | `UiDesign` | The phase's page |
 | **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Model (`TechnicalDesign/DataModel`, the entity modeler) and Initial Data (`TechnicalDesign/InitialData`, the data files) |
 | **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
@@ -88,9 +88,12 @@ whether a design's `implements`, `prototype` and `spec` links name an artifact t
 extensions, services, data files and specs the component has. For a site component the counts follow its stories'
 `detail` links into other components, upstream ones included, counting there only the stories reached and the items
 that name their activities, and every card says so ("41 activities, 12 upstream", and the split by component in the
-list). A component with no analysis counts every activity as a gap, and an activity that several analysis items name
-counts as the partial overlap, else the gap, else the overlap; one with no `hemp/` set shows zeros and "start with a
-Process Story". While the index is being built, the designs' links count as written and the index's own counts wait.
+list). The overlap and gap cards count each activity's own analysis by the rule of the derived state
+([Existing System](#existing-system)): a component with no analysis counts every activity as a gap, and an activity
+that several analysis items name counts as the partial overlap, else the gap, else the overlap. The list also gives the
+counted activities by their derived state ("3 gap, 2 designed, 1 overlap"), the state a story's rows show. One with no
+`hemp/` set shows zeros and "start with a Process Story". While the index is being built, the designs' links count as
+written and the index's own counts wait.
 
 | Card | Count | Coverage line |
 | --- | --- | --- |
@@ -148,6 +151,35 @@ the screens make of the answers).
   objectives general and detailed with their priority, each objective's Activities, and Read.
 - **Experience Story**: the actors' experience stories, New experience story, and an actor's paragraphs edited in rows,
   added in the last row or below one, each with its Activities (`experience`); Read.
+
+### Existing System
+
+Existing System › Overlaps and Gaps (`ExistingSystem/Analysis.xml`, [Dev-HEMP §7.1](../../plans/Dev-HEMP.md#71-existing-system);
+the method is chapter 4 of the book, which its About opens) records how the existing system, the upstream components,
+supports each activity of a story. Pick the component (the site component by default) and the story; its live
+activities are listed in order, each with its state and the descriptions that name it. Select rows and Describe the
+selected for an overlap, a partial overlap, a gap or no system interaction with its text; a description's row has
+Edit (kind, text, the activities it covers), Upstream (the screens and services that do an overlap, picked from the
+artifact index's search by their exact ids, at most 20 a search; only the upstream components', since a site
+component's artifact is left out of the search and refused by the services), Delete (a tombstone) and Restore. An
+upstream set is read only: its actions are shown disabled with the reason. The descriptions are `hemp/analysis/<Story>.xml`, made by the first one with the story it is named for, each
+an `<overlap>` (`extent="partial"`) or `<gap>` (`kind="no-system-interaction"`) with `analysed` links to its activities
+and an overlap's `existing` links. The services are in `HempServices.xml` (`src/hemp/analysis.rs`):
+`get#HempAnalysis` (view tier), `create#HempAnalysisItem` and `update#HempAnalysisItem` (extend tier for a site
+component, as every HEMP write); a delete is `delete#HempItem`, an upstream artifact `add#HempLink` and `remove#HempLink`
+of the type `existing`. Each write takes the file's `hash` as read and is refused when the file changed since.
+
+An activity's **derived state** ([Dev-HEMP §3.6](../../plans/Dev-HEMP.md#36-derived-state-h10)) is one function,
+`States` in `src/hemp/state.rs`, which `get#HempStory` (each activity row's `state` and `stateText`, and its `state`
+filter), `get#HempAnalysis` and the Overview read. From least to most advanced: unknown (a high-level activity whose
+detailed story is in a component not loaded, or not there), not analysed, overlap broken (an overlap whose upstream
+screen or service is gone from the index), not supported, gap, partial overlap, designed (a gap or partial overlap that
+an outline element, a process outline or an interface designs; a data statement alone does not), implemented (each of
+those designs has an `implements` link to something the index has; a prototype does not count), overlap, no system
+interaction, not applicable, functionally supported and accepted (the newest review item's marks). A component no
+analysis names has every activity a gap. A high-level activity has the least state of its detailed story's activities.
+The optional links (an element's form, `code` files), the tags and the commits never change a state; while the index is
+not built, nothing built can be verified and a link counts as written.
 
 ## The guided tools and the Workspace
 

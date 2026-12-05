@@ -66,8 +66,9 @@ Analyst documents any aspects of the existing system that are partial overlaps, 
 design and implementation.
 
 **In Dev AIDE.** This is [Existing System](/qapps/dev/ExistingSystem). The existing system is the upstream components,
-the ones the site component extends. An overlap description will name the screens and services that already do an
-activity, and a gap will go on to design and be built as an extension in the site component.
+the ones the site component extends. In its Overlaps and Gaps an overlap description names the screens and services
+that already do an activity, and a gap goes on to design and is built as an extension in the site component; each
+activity's state follows from them ([chapter 4](Building-on-Existing-Systems.md)).
 
 **UI Designer designs screens and reports.** Considering activities from the business process story and on gap
 descriptions (if available) UI Designer outlines the contents of screens and reports. UI Designer creates functional

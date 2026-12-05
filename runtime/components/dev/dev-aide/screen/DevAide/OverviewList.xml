@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
     dynamic container) and a phone (the map's page below 600 px): the HEMP artifacts by the artifact diagram's groups in
     the process's order, a heading per group linking its page and a row per artifact type with its count and coverage
     line for the component picked (OverviewServices.get#HempOverview; for a site component its split by component), its
-    screen where Dev AIDE has one ("no screen yet" where not) and its section of the book
+    screen where Dev AIDE has one ("no screen yet" where not) and its section of the book, and the activities counted by
+    their derived state (plans/Dev-HEMP.md 3.6)
     (service/org/moqui/devaide/Hemp.js). Its header has what Home had (H16): Publish of each root's unpublished site
     changes, the restart a change waits for with Rebuild and Restart, and the way to a site component when there is
     none. -->
@@ -98,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" text="${componentShown} has no Process Story yet: start with a Process Story, the activities of its business process (Requirements)." condition="hemp.startStory &amp;&amp; componentShown" id="OverviewStartStory"/>
         <label type="p" text="Counted for the site component: its stories and those its high-level activities lead to in ${(hemp.reached || []).slice(1).join(', ')}." condition="hemp.site &amp;&amp; (hemp.reached || []).length > 1" style="m-muted" id="OverviewReached"/>
         <label type="p" text="The artifact index is being built: what is built from the designs is counted once it is." condition="!hemp.indexed" style="m-muted" id="OverviewIndexing"/>
+        <label type="p" text="Activities by state: ${hemp.statesText}" condition="hemp.statesText" id="OverviewStates"/>
         <section-iterate name="OverviewGroups" list="groups" entry="group"><widgets>
             <container style="q-mt-md">
                 <link url="${group.url}" url-type="plain" text="${group.title}" link-type="anchor" style="text-h6" condition="group.url"/>

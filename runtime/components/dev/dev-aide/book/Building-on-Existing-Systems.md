@@ -21,6 +21,27 @@ A gap/overlap analysis effort is a simple process of going through each activity
 researching existing functionality for that business activity, and then documenting the results. Some activities won’t
 involve any system interaction and the result will be a simple statement why this is the case.
 
+**In Dev AIDE.** The existing system is the upstream components: the ones the site component builds on, such as the
+framework and Mantle, whose files are read only there. The analysis is done in [Existing System](/qapps/dev/ExistingSystem)
+› [Overlaps and Gaps](/qapps/dev/ExistingSystem/Analysis): pick the component and one of its process stories, and its
+activities are listed in order, each with the descriptions that name it and its state. Select the rows of an activity or
+a run of activities and Describe the selected: an overlap, a partial overlap, a gap, or no system interaction with the
+reason. The descriptions of a story are one file, `hemp/analysis/<Story>.xml` beside `hemp/story/<Story>.xml`, made by
+its first description and renamed with the story; each description has its own id (`n` and four characters) and a link
+of the type `analysed` to each activity it covers, so the story does not have to be edited to point at it, and the
+story's rows show the result anyway. A component built from scratch skips this step: while no analysis names any
+activity of a component, every one of its activities counts as a gap.
+
+Each activity's state is worked out from the files, never typed in: not analysed, overlap, partial overlap, gap or no
+system interaction from its descriptions; then designed, once a screen outline element, a process outline or a system
+interface names a gap or a partial overlap (a data statement alone does not), and implemented once each of those names
+what was built from it (a prototype screen does not count); then the review's marks. A high-level activity takes the
+least advanced state of its detailed story. When one activity is named by several descriptions the partial overlap
+counts first, then the gap, then the overlap, then no system interaction. The story editor
+([Requirements](/qapps/dev/Requirements) › [Process Story](/qapps/dev/Requirements/Stories) › Edit) shows the state in
+a column of its rows, and its State filter keeps the activities of one state; the [Overview](/qapps/dev/Overview) counts
+the activities of each overlap and gap card, the ones not analysed yet, and all of the activities by state.
+
 ## Overlap description
 
 For activities that appear to be fully supported by the existing system (a 100% overlap) write an overlap description.
@@ -50,6 +71,26 @@ A partial overlap document should be used when activities are mostly supported a
 If there is no functionality for the requirement or major changes will be needed the structure of a gap description will
 be more useful.
 
+**In Dev AIDE.** An overlap is an `<overlap>` of the analysis file, `extent="partial"` for a partial overlap. Its text
+is the instructions, and its links of the type `existing` name the upstream screens and services that do the
+activities: Upstream on the description's row picks them from the artifact index's search, by their exact ids
+(`screen:component://...`, `service:...`), so a renamed or removed screen is found rather than silently kept; a site
+component's screen or service is never offered or accepted, since it is what is built, not the existing system. They are
+links of usage, written in the analysis file only: an upstream file is never tagged. `moqui check --hemp` reports one
+that names nothing as `hemp.broken`, and the activity's state becomes "overlap, broken" until the description names
+what does the activity now. A partial overlap goes on to design as a gap does, and is built as an extension in the site
+component.
+
+```xml
+<analysis story="story/FulfilOrder">
+    <overlap id="n4kq">
+        <text>Open Shipments › Pick, choose the shipment and record the quantities picked.</text>
+        <link type="analysed" ref="story/FulfilOrder#a2xp"/>
+        <link type="existing" artifact="screen:component://upstream-shipping/screen/Shipments/Pick.xml"/>
+    </overlap>
+</analysis>
+```
+
 ## Gap description
 
 When customizing an existing system total gaps are usually limited to activities that are unique to a particular
@@ -69,3 +110,13 @@ represented by the gap.
 
 Once gaps and partial overlaps are identified and referenced in the business process story, design and development can
 be focused on them.
+
+**In Dev AIDE.** A gap is a `<gap>` of the analysis file, its text the list of what is missing and the existing
+artifacts worth considering; `kind="no-system-interaction"` marks an activity that involves no system, its text saying
+why. Edit on a description's row changes its kind, its text and the activities it covers (an overlap made a gap drops
+its upstream screens and services, which a gap does not name); Delete leaves it in the file marked as deleted, so
+Restore undoes it and a link to it still resolves. Each change is saved as one edit of the file, given the file as it
+was read, so two people working on one story never overwrite each other's change; and the file is in git with the
+code, so the history of the analysis is its commits. The gaps and partial overlaps are what [User Interface
+Design](/qapps/dev/UiDesign) and [Technical Design](/qapps/dev/TechnicalDesign) design next: the Overview's Screen
+Outline card counts how many of them an outline names.
