@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Group Tasks by Milestone Screen" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The screen outline of the HEMP book's appendix with its screen data mapping
+        (dev-aide/book/Examples.md#screen-outline): each field's description is the book's mapping, and its maps links name
+        the Mantle and framework entity fields the mapping shows. A condition of a query (the left column's tasks) has no
+        field to map. The wireframe is the image beside this file, GroupTasksByMilestone.svg. No screen is built from it
+        yet.</description>
+    <section id="s96zc" title="Top Section">
+        <element id="e14wi" kind="form" label="Milestone and Group Form">
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <field id="f7m3k" label="Project drop-down">
+                <description>includes all projects associated with current user; order by project start date; defaults to
+                    first project in the list. Options: join of WorkEffort and WorkEffortParty on workEffortId where
+                    WorkEffort.workEffortTypeEnumId = Project AND WorkEffortParty.partyId is UserAccount.partyId of logged
+                    in user; show WorkEffort.workEffortName</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
+            </field>
+            <field id="ffn53" label="Milestone drop-down">
+                <description>based on project selected shows all milestones in the project; defaults to the next milestone
+                    (earliest milestone start date in the future). Options: WorkEffort where rootWorkEffortId = project
+                    workEffortId AND workEffortTypeEnumId = Milestone</description>
+            </field>
+            <field id="fy0zc" label="Group drop-down">
+                <description>includes all groups associated with the selected project. Options: join of WorkEffortParty and
+                    Organization on partyId where WEP.workEffortId = project workEffortId (inner join so will only get
+                    Organizations back); show Organization.organizationName</description>
+                <link type="maps" artifact="field:mantle.party.Organization.organizationName"/>
+            </field>
+        </element>
+        <element id="e73by" kind="button" label="Select">
+            <interaction>submits the Milestone and Group Form</interaction>
+            <response>the Main Section displays</response>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        </element>
+    </section>
+    <section id="sxtr6" title="Main Section">
+        <description>initially hidden, displays after Milestone and Group Form is submitted; split into three
+            columns</description>
+        <element id="exi4u" kind="table" label="Left">
+            <shows>“Unassociated” heading; list all tasks in current project not associated with any milestone, sorted by
+                priority ascending (lowest number highest priority)</shows>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <field id="f19tk" label="Left column tasks">
+                <description>WorkEffort where rootWorkEffortId = project workEffortId AND no WorkEffortAssoc records exist
+                    with workEffortAssocTypeEnumId = Milestone AND active fromDate/thruDate</description>
+            </field>
+        </element>
+        <element id="e3oqe" kind="table" label="Middle">
+            <shows>“Selected Milestone - ${selected milestone name}” heading; Milestone start and end dates; list all tasks
+                in the current milestone, sorted by priority ascending</shows>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <field id="fl6fa" label="Milestone name">
+                <description>WorkEffort.workEffortName for milestone workEffortId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
+            </field>
+            <field id="fp957" label="Milestone start and end dates">
+                <description>WorkEffort.estimatedStartDate and WorkEffort.estimatedCompletionDate for milestone
+                    workEffortId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedStartDate"/>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedCompletionDate"/>
+            </field>
+            <field id="fl6i4" label="Middle column tasks">
+                <description>based on workEffortId of selected milestone: join of WorkEffortAssoc and WorkEffort on
+                    WEA.toWorkEffortId = WE.workEffortId where WEA.workEffort = milestone workEffortId AND
+                    WEA.workEffortAssocTypeEnumId = Milestone; WE is the task WorkEffort</description>
+            </field>
+        </element>
+        <element id="edhz6" kind="table" label="Right">
+            <shows>“Next Milestone - ${next milestone name}” heading; Milestone start and end dates; list all tasks in the
+                milestone after the current milestone (first start date after the start date of the selected milestone),
+                sorted by priority ascending</shows>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <field id="f57xc" label="Milestone name">
+                <description>WorkEffort.workEffortName for milestone workEffortId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
+            </field>
+            <field id="fe4wh" label="Milestone start and end dates">
+                <description>WorkEffort.estimatedStartDate and WorkEffort.estimatedCompletionDate for milestone
+                    workEffortId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedStartDate"/>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedCompletionDate"/>
+            </field>
+            <field id="fugq5" label="Right column tasks">
+                <description>based on workEffortId of the next milestone by estimatedStartDate: join of WorkEffortAssoc and
+                    WorkEffort on WEA.toWorkEffortId = WE.workEffortId where WEA.workEffort = milestone workEffortId AND
+                    WEA.workEffortAssocTypeEnumId = Milestone; WE is the task WorkEffort</description>
+            </field>
+        </element>
+        <element id="e0go7" kind="table" label="For each task in each column">
+            <shows>the task's details; Task Detail: look up WorkEffort record using task workEffortId</shows>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <field id="f9rsh" label="Task ID">
+                <description>with link to Task Detail page. WorkEffort.workEffortId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortId"/>
+            </field>
+            <field id="fb934" label="Task Name">
+                <description>WorkEffort.workEffortName</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
+            </field>
+            <field id="fgvui" label="Task Type">
+                <description>Enumeration.description where enumId = WorkEffort.purposeEnumId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.purposeEnumId"/>
+                <link type="maps" artifact="field:moqui.basic.Enumeration.description"/>
+            </field>
+            <field id="ffftw" label="Priority">
+                <description>WorkEffort.priority</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.priority"/>
+            </field>
+            <field id="fwrx3" label="Due Date">
+                <description>WorkEffort.estimatedCompletionDate</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedCompletionDate"/>
+            </field>
+            <field id="fcse0" label="Estimated Work Time">
+                <description>WorkEffort.estimatedWorkTime</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedWorkTime"/>
+            </field>
+            <field id="fy1jt" label="Actual Work Time">
+                <description>based on time entries. WorkEffort.actualWorkTime</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.actualWorkTime"/>
+            </field>
+            <field id="fkmp2" label="Status">
+                <description>StatusItem.description where statusId = WorkEffort.statusId</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffort.statusId"/>
+                <link type="maps" artifact="field:moqui.basic.StatusItem.description"/>
+            </field>
+        </element>
+        <element id="erw02" kind="field" label="Assigned to drop-down">
+            <shows>include all Contributor Groups assigned to project and Contributors assigned to the selected Group;
+                default to the currently assigned Contributor or Contributor Group</shows>
+            <interaction>change of selection</interaction>
+            <response>submit automatically in background</response>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#avesn"/>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#ag6qc"/>
+            <field id="ftt5o" label="Assigned to drop-down options">
+                <description>Groups: join of WorkEffortParty and Organization on partyId where WEP.workEffortId = project
+                    workEffortId (inner join so will only get Organizations back); show ORG.organizationName, key on
+                    ORG.partyId. Contributors: join of PartyRelationship and Person on PR.toPartyId = PER.partyId where
+                    PR.partyId = selected group partyId AND PR.relationshipTypeEnumId = Member; show PER.firstName and
+                    PER.lastName, key on PER.partyId</description>
+                <link type="maps" artifact="field:mantle.party.Organization.organizationName"/>
+                <link type="maps" artifact="field:mantle.party.Person.firstName"/>
+                <link type="maps" artifact="field:mantle.party.Person.lastName"/>
+            </field>
+            <field id="fn9w2" label="Assigned to drop-down current">
+                <description>WorkEffortParty where workEffortId is task workEffortId AND filter by fromDate/thruDate, use
+                    partyId for selected key</description>
+                <link type="maps" artifact="field:mantle.work.effort.WorkEffortParty.partyId"/>
+            </field>
+        </element>
+        <element id="eujdd" kind="button" label="Move buttons">
+            <shows>“Disassociate”, “${selected milestone name}”, and “${next milestone name}”; show the two buttons
+                associated with the other two columns (ie don’t show button for current column)</shows>
+            <interaction>clicked</interaction>
+            <response>associate the task with the corresponding column and update the screen (including expiring the
+                association to put it in the left column if Disassociate button is clicked)</response>
+            <link type="designs" ref="story/GroupManagerReviewsGroupTasks#agxzp"/>
+        </element>
+    </section>
+</screen-outline>
