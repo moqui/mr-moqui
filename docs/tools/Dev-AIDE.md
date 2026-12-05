@@ -87,9 +87,12 @@ is the page.
 - **Problems** lists the checks of the open files: schema problems are warnings, references, expressions and parse
   failures errors, each naming its rule and the skill section that has the rule. A save of a HEMP file or board adds
   the `moqui check --hemp` rules for that file ([The command line](#the-command-line)): its text's, and once the
-  index is built its own links and tags and the detail loops through its story over the index's rows. A save (or a
-  pull, beside the extensions it affected: `hempLinksAffected`, `brokenHempLinks`) that removes or renames what HEMP
-  links elsewhere name lists each of those links as `hemp.broken`, at its file and line.
+  index is built its own links and tags and the detail loops through its story over the index's rows. A save of a
+  story whose detail links would make a loop of detailed stories is refused before it is written, naming the loop
+  (`A → B → A`); a worktree's save, whose files the index does not hold, is checked after it is written. A save (or a
+  pull, beside the extensions it affected: `hempLinksAffected`, `brokenHempLinks`) that removes, renames or makes a
+  tombstone of what HEMP links elsewhere name lists each of those links as `hemp.broken`, at its file and line; one
+  the watcher saw waits for that file's next save.
 
 ### The Workspace with git
 
@@ -439,26 +442,32 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   whether the commit's author has signed.
 - **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
   of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
-  git shows as changed. It reads every loaded component into memory (no `--server`), runs the XML checks of the HEMP
-  files, and reports by rule (`moqui_devkit::hemp::check`):
+  git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded
+  component into memory (no `--server`), runs the XML checks of the HEMP files, and reports by rule
+  (`moqui_devkit::hemp::check`):
   - `hemp.broken`: a link or tag (in a HEMP file, a board or code) to nothing, or to an item removed, with "moved to
     ...?" when an artifact of the kind and short name is there; an actor `actors.xml` does not define; a detailed
     story that does not exist; a target that is no reference.
-  - `hemp.unverifiable`: a link into a component that is not loaded (for an entity, field, service or REST name, when
-    no loaded artifact's name starts with its first segment, `mantle` for `field:mantle.order.OrderHeader.statusId`).
+  - `hemp.unverifiable`: a link into a component that is not loaded, by one rule the trace shares
+    (`moqui_devkit::hemp::owner::target_loaded`): an entity, field, relationship or service is owned by its package
+    (`mantle.order` for `entity:mantle.order.OrderHeader`, its fields and `service:mantle.order.OrderServices.place#Order`),
+    a REST path by its first segment, and a name that tells neither is not verifiable. One warning a file for each
+    component or package, with the count of the others.
   - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
     not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
   - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
-    in a writable component and has no tag naming the item. On the command line every loaded component is writable but
-    the framework's own `base` set; in Dev AIDE, the site components (any while the upstream lock is off).
+    in a writable component and has no tag naming the item. Writable are the site components, every component while
+    the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
+    `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
+    every loaded component but the framework's own `base` set.
   - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
     the tagged artifact.
   - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).
   - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
-    stories, at each story's `detail` on it). Everything else is a warning.
+    stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
 
   In the framework's checkout, with no paths or a path at or in `crates/`, it reads the tags in `crates/**/*.rs` too
   (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`), which resolve as any other and have no link on the HEMP
