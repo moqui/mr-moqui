@@ -261,6 +261,88 @@ fn without_the_index_nothing_built_is_verified_and_a_link_counts_as_written() {
     assert_eq!(states.of(&site("b1aaa")), State::Designed);
 }
 
+/// A set built in memory: its stories, each `(name, [(id, detail)])`, and its overlaps, each an activity reference.
+fn built(component: &str, stories: &[(&str, &[(&str, Option<&str>)])], overlaps: &[&str]) -> HempSet {
+    use crate::overview::{Item, Story};
+    HempSet {
+        component: component.to_string(),
+        present: true,
+        stories: stories
+            .iter()
+            .map(|(name, activities)| {
+                let reference = format!("{component}:story/{name}");
+                Story {
+                    activities: activities
+                        .iter()
+                        .map(|(id, detail)| Activity {
+                            reference: format!("{reference}#{id}"),
+                            actors: Vec::new(),
+                            detail: detail.map(str::to_string),
+                        })
+                        .collect(),
+                    reference,
+                }
+            })
+            .collect(),
+        analysis: vec![(
+            Analysed::Overlap,
+            Item {
+                activities: overlaps.iter().map(|reference| (*reference).to_string()).collect(),
+                ..Item::default()
+            },
+        )],
+        ..HempSet::default()
+    }
+}
+
+#[test]
+fn a_story_two_activities_detail_is_the_same_story_both_times() {
+    // Mid's two activities both detail Shared, whose one activity is an overlap; m2 itself is not analysed, m1 an
+    // overlap. Each is Shared's state, so Mid's least is the overlap, whichever is walked first, and Top's too.
+    let set = built(
+        "c",
+        &[
+            ("Top", &[("t1aaa", Some("c:story/Mid"))]),
+            (
+                "Mid",
+                &[("m1aaa", Some("c:story/Shared")), ("m2aaa", Some("c:story/Shared"))],
+            ),
+            ("Shared", &[("s1aaa", None)]),
+        ],
+        &["c:story/Shared#s1aaa", "c:story/Mid#m1aaa"],
+    );
+    let sets = [set];
+    let states = States::new(&sets, None);
+    assert_eq!(states.of("c:story/Mid#m2aaa"), State::Overlap);
+    assert_eq!(states.of("c:story/Top#t1aaa"), State::Overlap);
+    // asked again, from the kept results, and from below first
+    let fresh = States::new(&sets, None);
+    assert_eq!(fresh.of("c:story/Mid#m1aaa"), State::Overlap);
+    assert_eq!(fresh.of("c:story/Top#t1aaa"), State::Overlap);
+    assert_eq!(fresh.of("c:story/Mid#m2aaa"), State::Overlap);
+}
+
+#[test]
+fn a_loop_of_detailed_stories_leaves_the_activity_that_closes_it_its_own_state() {
+    // a1 → B, B's b1 → A. Walked from a1: B, then A, whose a1 closes the loop and keeps its own state (not analysed),
+    // so A, B and a1 are not analysed. Walked from b1: A, then B, whose b1 closes it as an overlap, b2 is one, so
+    // b1 is an overlap. A result a loop cut is kept for neither.
+    let set = built(
+        "c",
+        &[
+            ("A", &[("a1aaa", Some("c:story/B"))]),
+            ("B", &[("b1aaa", Some("c:story/A")), ("b2aaa", None)]),
+        ],
+        &["c:story/B#b1aaa", "c:story/B#b2aaa"],
+    );
+    let sets = [set];
+    let states = States::new(&sets, None);
+    assert_eq!(states.of("c:story/A#a1aaa"), State::NotAnalysed);
+    assert_eq!(states.of("c:story/B#b1aaa"), State::Overlap);
+    assert_eq!(states.of("c:story/A#a1aaa"), State::NotAnalysed);
+    assert!(states.memo.borrow().is_empty());
+}
+
 #[test]
 fn a_state_is_named_by_its_key_or_its_words() {
     assert_eq!(State::parse("not-analysed"), Some(State::NotAnalysed));

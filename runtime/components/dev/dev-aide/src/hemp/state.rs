@@ -31,6 +31,7 @@
 //! The optional links (an element's form, `code`), the tags and the commits never change a state: none is read here.
 //! Without the index nothing built can be verified, and a link counts as written (as the Overview's joins do).
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
@@ -160,6 +161,8 @@ pub(crate) struct States<'a> {
     designs: HashMap<&'a str, Vec<bool>>,
     /// Each reviewed activity's newest mark.
     marks: HashMap<&'a str, Mark>,
+    /// Each detailed story's least state once walked with no loop cutting it.
+    memo: RefCell<HashMap<String, Option<State>>>,
 }
 
 /// The component of a qualified reference.
@@ -198,6 +201,7 @@ impl<'a> States<'a> {
             with_analysis: HashSet::new(),
             designs: HashMap::new(),
             marks: HashMap::new(),
+            memo: RefCell::new(HashMap::new()),
         };
         for set in sets {
             states.components.insert(set.component.as_str());
@@ -274,33 +278,57 @@ impl<'a> States<'a> {
     /// The derived state of the activity `reference` (with its component): for a high-level activity the least of its
     /// detailed story's.
     pub(crate) fn of(&self, reference: &str) -> State {
-        self.walk(reference, &mut HashSet::new())
+        self.walk(reference, &mut Vec::new()).0
     }
 
-    fn walk(&self, reference: &str, visited: &mut HashSet<String>) -> State {
+    /// The state of the activity `reference` reached by the detailed stories `path`, and whether a loop back into
+    /// `path` cut the walk below it (such a result depends on the path and is not kept).
+    fn walk(&self, reference: &str, path: &mut Vec<String>) -> (State, bool) {
         let own = self.own(reference);
-        let Some(detail) = self
+        match self
             .activities
             .get(reference)
             .and_then(|activity| activity.detail.as_deref())
-        else {
-            return own;
-        };
-        // every walker keeps a visited set: a loop of detail links can arrive by a merge (§3.5)
-        if !visited.insert(detail.to_string()) {
-            return own;
+        {
+            Some(detail) => {
+                let (least, cut) = self.story(detail, path);
+                (least.unwrap_or(own), cut)
+            }
+            None => (own, false),
+        }
+    }
+
+    /// The least state of the detailed story `detail`'s live activities (`None` for a story with none, whose
+    /// high-level activity keeps its own), unknown when its component is not loaded or it is not there; with whether a
+    /// loop cut it. The visited set is the path from the activity asked about: a loop of detail links can arrive by a
+    /// merge (§3.5), and a story reached twice by other ways is the same story both times. A story's result that no
+    /// loop cut is kept, so each story is walked once.
+    fn story(&self, detail: &str, path: &mut Vec<String>) -> (Option<State>, bool) {
+        if path.iter().any(|on_way| on_way == detail) {
+            return (None, true);
+        }
+        if let Some(kept) = self.memo.borrow().get(detail) {
+            return (*kept, false);
         }
         if !self.components.contains(component_of(detail)) {
-            return State::Unknown;
+            return (Some(State::Unknown), false);
         }
         let Some(activities) = self.stories.get(detail) else {
-            return State::Unknown;
+            return (Some(State::Unknown), false);
         };
-        activities
-            .iter()
-            .map(|activity| self.walk(&activity.reference, visited))
-            .min()
-            .unwrap_or(own)
+        path.push(detail.to_string());
+        let mut least: Option<State> = None;
+        let mut cut = false;
+        for activity in activities {
+            let (state, below) = self.walk(&activity.reference, path);
+            cut |= below;
+            least = Some(least.map_or(state, |least| least.min(state)));
+        }
+        path.pop();
+        if !cut {
+            self.memo.borrow_mut().insert(detail.to_string(), least);
+        }
+        (least, cut)
     }
 
     /// The state of an activity by its own analysis, designs and review.
