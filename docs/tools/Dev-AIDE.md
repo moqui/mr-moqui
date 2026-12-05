@@ -52,7 +52,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 
 | Menu | Path (`/qapps/dev/...`) | What |
 | --- | --- | --- |
-| **Overview** (the default) | `Overview` | The HEMP artifacts by the artifact diagram's groups, in the process's order, each linking its screen where there is one; in its header Publish of each root's unpublished site changes and the restart a change waits for |
+| **Overview** (the default) | `Overview` | The book's artifact diagram for one component, a card per artifact type with its count and coverage line, each opening its screen (or its book section); in its header the component picker, Publish of each root's unpublished site changes and the restart a change waits for. The list twin, `OverviewList`, is the terminal's and a phone's |
 | **Requirements** | `Requirements` | The phase's page |
 | **Existing System** | `ExistingSystem` | The phase's page |
 | **User Interface Design** | `UiDesign` | The phase's page |
@@ -67,6 +67,51 @@ A phase's page quotes the high-level activity chapter 2 of the book gives it, sa
 (each linking its screen where Dev AIDE has one) and links its chapter in the Book (About). The artifacts' own screens
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
+
+### The Overview
+
+The Overview ([Dev-HEMP §6](../../plans/Dev-HEMP.md#6-overview-and-trace)) draws the book's artifact diagram for one
+component on a pan-and-zoom layer (`Overview.qvue`): Requirements top left, the Gap and Overlap Descriptions to its
+right, Design below right, Implementation below left, Business Implementation under it, Test Definition at the bottom
+and the role legend top right, with the book's arrows, dashed where the book dashes them. The places are fixed
+(`pure.hempMap` in `screen/devstatic/DevAide.js`, checked by the client spec). Each card is in its role's colours and
+carries the role's short form, which the legend spells out; it shows the artifact's count and one coverage line, and
+opens the artifact's screen, or its section of the book where Dev AIDE has no screen yet. Graphic Design, End User
+Documentation and the Deployment and Migration Plan are dimmed. Below 600 px, and in the terminal, the page is the list
+twin (`OverviewList.xml`): a heading per group and a row per card with its count, coverage, split by component, maker
+and About.
+
+The counts are one call, `OverviewServices.get#HempOverview` (`src/overview.rs`, view tier), for the component picked
+(the site component by default; the picker offers the components with a `hemp/` set). It reads the component's `hemp/`
+files directly, so a worktree's set is counted as it is on disk, and asks the artifact index only what is built:
+whether a design's `implements`, `prototype` and `spec` links name an artifact that is there, and how many entities and
+extensions, services, data files and specs the component has. For a site component the counts follow its stories'
+`detail` links into other components, upstream ones included, counting there only the stories reached and the items
+that name their activities, and every card says so ("41 activities, 12 upstream", and the split by component in the
+list). A component with no analysis counts every activity as a gap, and an activity that several analysis items name
+counts as the partial overlap, else the gap, else the overlap; one with no `hemp/` set shows zeros and "start with a
+Process Story". While the index is being built, the designs' links count as written and the index's own counts wait.
+
+| Card | Count | Coverage line |
+| --- | --- | --- |
+| Business Case | objectives | activities linked to an objective |
+| Requirement Statement | statements | ideas not yet incorporated |
+| Experience Story | stories | |
+| Process Story | stories and activities | activities without an actor definition |
+| Actor Definition | actors | |
+| Overlap Description, Gap Description | the activities of each (a partial overlap is an overlap) | activities not analysed |
+| Screen Outline | outlines | gap activities (a gap or a partial overlap) an outline element names |
+| Functional Wireframe | outlines with a prototype the index has, or an image beside them | outlines with only a layout sketch |
+| Screen Flow Diagram | its transitions, the outlines' `target` links | |
+| Data Statement | statements | statements with something made for them in the model |
+| Data Model | the component's entities and extensions (index) | |
+| Data Mapping | outline and interface fields mapped | fields without a mapping |
+| Initial Data | the component's data files (index) | |
+| Process Outline, System Interface | of each | those with a service |
+| Screen | outlines with a finished screen | |
+| Service & API | the component's services (index) | |
+| High Level Test Scenario | scenarios | stories with one |
+| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | specs a scenario names |
 
 ## The guided tools and the Workspace
 
@@ -441,7 +486,7 @@ map actions `devGotoFile`, `devGotoArtifact`, `devSearchFiles` and `devSave`: th
 
 ## In the terminal
 
-The Overview, the phases' pages and the lists (Repositories, Search, References, Customization, Data Model, Service &
+The Overview (as its list twin), the phases' pages and the lists (Repositories, Search, References, Customization, Data Model, Service &
 API, Screen, ECA Rule, Initial Data, Tasks) are XML screens with terminal forms, so `moqui tui` and the browser Terminal
 reach them, and `moqui tui --agent` lets a coding agent drive them. The canvases have terminal twins of their own,
 keyboard first:

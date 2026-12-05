@@ -110,6 +110,45 @@ test("the restart banner follows a rebuild and offers Rebuild only where it can 
     assert.equal(pure.rebuildNote({ needed: false }), "");
 });
 
+// The Overview's map (Overview.qvue, plans/Dev-HEMP.md 6): its fixed places hold together, and the check finds a map
+// that does not.
+test("the Overview's map: no card overlaps another, every arrow runs between cards, the legend names every role", () => {
+    const map = pure.hempMap;
+    assert.deepEqual(pure.hempMapProblems(map), []);
+    // every artifact of the diagram has its card, each group its box, and the book's dashed arrows are dashed
+    assert.equal(map.cards.length, 23);
+    assert.deepEqual(map.groups.map((group) => group.title),
+        ["Requirements", "Design", "Implementation", "Business Implementation", "Test Definition"]);
+    const dashed = map.arrows.filter((arrow) => arrow.dashed).map((arrow) => arrow.from + " > " + arrow.to);
+    assert.ok(dashed.includes("Gap Description > and") && dashed.includes("Screen Outline > Screen Flow Diagram"));
+    assert.ok(!dashed.includes("Process Story > and"));
+    assert.equal(pure.hempArrowPath({ points: [[0, 0], [10, 0], [10, 5]] }), "M0 0 L10 0 L10 5");
+    assert.equal(pure.hempJoinPath({ x: 0, y: 0, width: 72, height: 80 }), "M0 0 L32 0 A40 40 0 0 1 32 80 L0 80 Z");
+    // a card moved onto another, an arrow off its card, a role the legend lacks
+    const broken = JSON.parse(JSON.stringify(map));
+    broken.cards[1].x = broken.cards[3].x;
+    broken.cards[1].y = broken.cards[3].y;
+    broken.arrows[1].points[1] = [514, 280];
+    broken.roles = broken.roles.filter((role) => role.key !== "SD");
+    const problems = pure.hempMapProblems(broken);
+    assert.ok(problems.includes("Business Case and Process Story overlap"), problems.join("; "));
+    assert.ok(problems.includes("Requirement Statement to Process Story does not end on Process Story"), problems.join("; "));
+    assert.ok(problems.includes("the legend does not name Screen's role SD"), problems.join("; "));
+    // the counts join the cards by name; a card with no screen opens its book section
+    const cards = pure.hempCards(map, [
+        { name: "Process Story", url: "", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
+            countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition" },
+        { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" },
+        { name: "Graphic Design", dimmed: true, bookUrl: "/qapps/dev/Book/User-Interface-Design.md#graphic-design" }
+    ]);
+    const story = cards.find((card) => card.name === "Process Story");
+    assert.equal(story.url, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
+    assert.equal(story.roleName, "Business Analyst");
+    assert.equal(story.countText, "2 stories, 11 activities");
+    assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
+    assert.equal(cards.find((card) => card.name === "Graphic Design").dimmed, true);
+});
+
 test("a selection follows to its element in the outline an edit answers", () => {
     const before = { name: "widgets", path: [], children: [{ name: "container-dialog", path: [0], attrs: [["button-text", "New item"]] }] };
     const after = { name: "widgets", path: [], children: [{ name: "container-dialog", path: [0], attrs: [["button-text", "Add item"]] }] };

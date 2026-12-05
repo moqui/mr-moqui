@@ -248,8 +248,9 @@ result is difficulty predicting the overall size of the project.
 
 **In Dev AIDE.** The tools of an agile team are in the same menu as the HEMP phases: the
 [Workspace](/qapps/dev/Workspace) with git and merge requests, and [Tasks](/qapps/dev/Tasks), the tasks of a task
-source. The [Overview](/qapps/dev/Overview) lists the artifacts of the process so that what is still to be analysed and
-designed is in sight beside what is being built; it will count them, so the size of what remains can be read from it.
+source. The [Overview](/qapps/dev/Overview) shows the artifacts of the process so that what is still to be analysed
+and designed is in sight beside what is being built, and counts them, so the size of what remains can be read from it:
+the activities not analysed, the gap activities no screen outline names yet, the outlines with no finished screen.
 
 > HEMP shifts the focus toward analysis and design while remaining adaptive.
 
@@ -286,9 +287,9 @@ stories and other HEMP artifacts remain useful from analysis and design all the 
 assurance.
 
 **In Dev AIDE.** The one diagram kept for the whole process is the book's artifact diagram, and the
-[Overview](/qapps/dev/Overview) follows it: a heading for each of its groups and a row for each artifact, linking the
-screen where the artifact is made. The Overview will draw the diagram itself from the component's files, each artifact
-with its count, so it needs no upkeep of its own. The screen flow diagram will be made from the screen outlines rather
+[Overview](/qapps/dev/Overview) is that diagram, drawn from the component's files with each artifact's count and how
+far the work on it has gone, so it needs no upkeep of its own; each card opens the screen where the artifact is made.
+The screen flow diagram will be made from the screen outlines rather
 than drawn. A drawing that helps a conversation, such as a layout still being worked out or the notes of an interview,
 will go on a board in `hemp/`, its shapes linked to the artifacts they show, so the text stays the record and a broken
 link says when the drawing has fallen behind it.

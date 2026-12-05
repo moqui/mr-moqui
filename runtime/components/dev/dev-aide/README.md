@@ -21,7 +21,9 @@ What is here:
   ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements,
   Existing System, User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
   API, ECA Rule, Customization), Review and Boards, then Workspace, Repositories, Artifacts, Tasks and Settings, then
-  Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`.
+  Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
+  Overview is the book's artifact diagram (`Overview.qvue`, with the list twin `OverviewList.xml`), counted by
+  `src/overview.rs`.
   `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
@@ -45,7 +47,7 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
   editors against a throw-away root, the three-way data load, a hosted root on a scratch repository, Replace, the
   editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links and the
   Book screen.
-- `cargo test -p dev-aide`: confinement, the git parsers, the Browser's sections, the edit buffers, the data load, the
+- `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections, the edit buffers, the data load, the
   local runs and the worktrees. The opt-in real-engine run of Run locally needs Docker or Podman.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
   the visual views' operations, which the page tests make and the crate's tests apply
