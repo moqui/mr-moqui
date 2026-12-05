@@ -22,7 +22,8 @@
 //!   (`my-site:story/FulfilOrder#a7k2`), its short name the item's id or the file's name, its parent the enclosing item
 //!   or the file.
 //! - A tombstone (`removed="true"`) is an artifact with the mark [`REMOVED_MARK`]; a moved or renamed item's earlier
-//!   references are its mark `was <reference> ...` ([`WAS_MARK`], [`aliases_of`]), each with its component.
+//!   references are its mark `was <reference> ...` ([`WAS_MARK`], [`aliases_of`]), each with its component. A renamed
+//!   or moved file's are its root's `was`, and each of its items was at each of them with its id.
 //! - A link is a reference of type `hemp-<type>` from the item it is under ([`ToKind::Hemp`] for a `ref`, `actors` and
 //!   `detail`, its name the qualified reference; [`ToKind::Id`] for an `artifact`, its name the index id as written, and
 //!   for a `file`, `file:component://<component>/<path>`). One whose type may not be written there, or whose target is
@@ -271,6 +272,21 @@ fn read_xml(info: &FileInfo<'_>, text: &str, hash: &str, refuse_duplicates: bool
         id: None,
     };
     let file_id = reference.index_id(file.kind, info.component);
+    // a renamed or moved file's earlier references (its root's was), each with its component; an item in it was at
+    // each of them with its id too, so an old link to one of its items resolves through the alias
+    let file_aliases: Vec<String> = root
+        .attribute("was")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(Reference::parse)
+        .filter(|alias| alias.id.is_none())
+        .map(|alias| alias.qualified(info.component).to_string())
+        .collect();
+    let file_marks: Vec<String> = if file_aliases.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!("{WAS_MARK} {}", file_aliases.join(" "))]
+    };
     let summary = root
         .attribute("title")
         .filter(|title| !title.is_empty())
@@ -284,12 +300,13 @@ fn read_xml(info: &FileInfo<'_>, text: &str, hash: &str, refuse_duplicates: bool
         (root.line(), root.column()),
         &summary,
         None,
-        &[],
+        &file_marks,
     );
     let mut walk = Walk {
         rows,
         root: file.root,
         reference,
+        file_aliases,
         dropped: Vec::new(),
     };
     walk.children(&root, &file_id, file.kind, true);
@@ -344,6 +361,8 @@ struct Walk<'a> {
     root: &'static str,
     /// The file's reference, with its component.
     reference: Reference,
+    /// The file's earlier references (its root's `was`), each with its component.
+    file_aliases: Vec<String>,
     /// The links left out, for the check ([`checked_xml`]).
     dropped: Vec<DroppedLink>,
 }
@@ -382,12 +401,18 @@ impl Walk<'_> {
         if removed {
             marks.push(REMOVED_MARK.to_string());
         }
-        let was: Vec<String> = node
+        let mut was: Vec<String> = node
             .attribute("was")
             .unwrap_or_default()
             .split_whitespace()
             .filter_map(|alias| self.alias(item, alias))
             .collect();
+        for file in &self.file_aliases {
+            let alias = format!("{file}#{id}");
+            if !was.contains(&alias) {
+                was.push(alias);
+            }
+        }
         if !was.is_empty() {
             marks.push(format!("{WAS_MARK} {}", was.join(" ")));
         }

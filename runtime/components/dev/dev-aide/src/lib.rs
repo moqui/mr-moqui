@@ -35,6 +35,7 @@ mod eca_specs;
 mod editor;
 mod entities;
 pub mod git;
+mod hemp;
 mod hosted;
 mod hosting;
 mod libraries;
@@ -81,6 +82,7 @@ fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     types::register(registry)?;
     replace::register(registry)?;
     entities::register(registry)?;
+    hemp::register(registry)?;
     data_load::register(registry)?;
     screens::register(registry)?;
     services::register(registry)?;

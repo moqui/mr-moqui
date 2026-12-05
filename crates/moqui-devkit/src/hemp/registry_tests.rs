@@ -14,6 +14,8 @@ fn the_registry_and_the_schema_agree() {
     for file in FILES.iter().filter(|file| !file.root.is_empty()) {
         assert!(schema::ROOTS.contains(&(file.root, "mr-hemp.xsd")), "{}", file.root);
         let digest = digest(file.root);
+        // a renamed or moved file leaves its alias on its root (§3.2)
+        assert!(digest.elements[0].attribute("was").is_some(), "{}@was", file.root);
         if let Some(names) = file.names {
             assert!(
                 digest.elements[0].attribute(names).is_some_and(|a| a.required),

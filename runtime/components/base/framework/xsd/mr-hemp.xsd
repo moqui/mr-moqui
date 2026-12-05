@@ -32,11 +32,19 @@ along with this software (see the LICENSE.md file). If not, see
             kind's letter and four random lowercase letters or digits, unique in the file and never reused. Made by the
             operation that adds the item.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="removed" type="xs:boolean" default="false"><xs:annotation><xs:documentation>A tombstone: the
-            item was deleted. Its id stays so that an old link, review or commit trailer resolves to "removed", and
-            Restore can bring it back.</xs:documentation></xs:annotation></xs:attribute>
+            item was deleted. Its id stays so that an old link, review or commit trailer resolves to "removed"; its
+            content (text, links, an activity's condition, action, actors and detail) stays too, hidden, so Restore is
+            undoing it. The index and the checks read none of a tombstone's content.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="was" type="xs:string"><xs:annotation><xs:documentation>Where a moved item was, as references
             separated by spaces, the oldest first. Read only when no item has the id itself; a link that resolves
             through it is a warning naming the new reference.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:attributeGroup>
+
+    <xs:attributeGroup name="FileAlias">
+        <xs:attribute name="was" type="xs:string"><xs:annotation><xs:documentation>Where a renamed or moved file was, as
+            references to files separated by spaces, the oldest first (story/Old, or other-component:story/Old). Each
+            item of the file was there with its id too. Read only when no file has the reference itself; a link that
+            resolves through it is a warning naming the new reference.</xs:documentation></xs:annotation></xs:attribute>
     </xs:attributeGroup>
 
     <xs:element name="link">
@@ -110,6 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="objective"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="narrative">
@@ -146,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="description"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="actor"/>
             </xs:sequence>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="actor">
@@ -184,6 +194,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:element ref="idea"/>
                 </xs:choice>
             </xs:sequence>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="requirement">
@@ -243,11 +254,13 @@ along with this software (see the LICENSE.md file). If not, see
                     </xs:restriction>
                 </xs:simpleType>
             </xs:attribute>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="activity">
         <xs:annotation><xs:documentation>An activity, id a....: "[condition,] Actor action." A high-level activity names
-            its detailed story (detail). A tombstone has no condition or action.</xs:documentation></xs:annotation>
+            its detailed story (detail). A tombstone (removed="true") keeps its condition, action, actors and detail,
+            hidden: none of them is a link while it is removed.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" ref="condition"/>
@@ -326,6 +339,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="actor" type="xs:string" use="required"><xs:annotation><xs:documentation>The actor's id;
                 the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="title" type="xs:string"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="paragraph">
@@ -354,6 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story analysed
                 (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="overlap">
@@ -412,6 +427,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="section"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="section">
@@ -485,6 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="statement"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="statement">
@@ -512,6 +529,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="step"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="trigger" type="xs:string">
@@ -542,6 +560,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="field"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="format" type="xs:string">
@@ -565,6 +584,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story tested
                 (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="title" type="xs:string"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
 
@@ -578,6 +598,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story reviewed
                 (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="round">

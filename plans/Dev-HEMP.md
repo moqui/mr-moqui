@@ -288,7 +288,7 @@ A story file:
     </alternate>
     <break/>
     <activity id="a4tc" actors="Carrier" phase="later"><action>collects the shipment</action></activity>
-    <activity id="a9m4" removed="true"/>
+    <activity id="a9m4" actors="Clerk" removed="true"><action>checks the address</action></activity>
 </process-story>
 ```
 
@@ -378,9 +378,13 @@ Every item that a link can name has an id:
   different ids and merge.
 - **A duplicate id is an error**, in the extractor and in the check, never "the first one wins" (which is what the
   index does with two rows of one id).
-- **A deleted item leaves a tombstone** (`<activity id="a9m4" removed="true"/>`), which the index keeps as an
-  artifact marked removed. A review, a board and an old commit's trailer then resolve to "removed", and Restore in
-  the story editor is undoing it (H34).
+- **A deleted item leaves a tombstone**: the item marked `removed="true"`, its content kept
+  (`<activity id="a9m4" actors="Clerk" removed="true"><action>checks the address</action></activity>`), so Restore in
+  the story editor is undoing it, dropping the mark (H34). The index keeps it as an artifact marked removed and reads
+  none of its content (no actor, detail or link of it is a reference, and the checks pass it by); a review, a board
+  and an old commit's trailer then resolve to "removed". A Restore meets the save's checks as any edit does (a loop of
+  detailed stories is refused, an actor since undefined is reported). (Amended 2026-12-05, in P2: the tombstone first
+  dropped the content.)
 - **A file's name is its identity**; `title` is what is shown and may change freely. A file named for another
   artifact (`analysis/<Story>`, `scenario/<Story>`, `review/<Story>`, `experience/<Actor>`) also names it in an
   attribute, and is renamed with it.
