@@ -3,15 +3,16 @@
 // The Boards of a component's HEMP set (plans/Dev-HEMP.md §7.6, H23 to H26): its boards (`hemp/board/<Name>.excalidraw`)
 // and its outlines' layout sketches (`hemp/outline/<Screen>.excalidraw`, `<Screen>-2.excalidraw` for a second state),
 // each an Excalidraw file saved whole through Dev AIDE's save pipeline (WorkspaceServices save#File: the tier, the
-// upstream lock, the confinement to a root, the audit and the base hash), with its images and its preview in the
-// directory named for it (`board/<Name>/`, `outline/<Screen>/`):
+// upstream lock, the confinement to a root, the audit and the base hash), with its images in the directory named for it
+// (`board/<Name>/`, `outline/<Screen>/`):
 //
-// - the preview, `<dir>/<Name>/preview.svg`, is the SVG the whiteboard exports at each Save, written beside the scene
-//   by the same Save and committed with it so that a clone's Boards list shows it; it is a generated file, never
-//   edited, and not the image an outline may have beside it (`outline/<Screen>.svg`, H20), which it would otherwise
-//   be taken for;
 // - an image put on a board is uploaded as `<dir>/<Name>/<file id>.<ext>` (Excalidraw's file id is a hash of its
-//   bytes, so a name is its content) and served with the sandbox policy headers.
+//   bytes, so a name is its content), within board@max-images and board@max-total-image-bytes, its first bytes those of
+//   its type, and served with the sandbox policy headers;
+// - the preview is never in the repository: the small SVG the whiteboard exports at each Save (no fonts inlined, no
+//   images) is kept in the runtime's own cache, `runtime://tmp/dev-aide/board-previews/<component>/<root>/<dir>/<Name>.svg`
+//   with a `.key` beside it naming the board's hash and modified time it was made from, so a board changed since (a
+//   pull, an edit in the Workspace) shows no preview rather than a stale one.
 //
 // An element's link is `hemp:<component>:<path>#<id>` for a HEMP item or `artifact:<index id>` for an implementation
 // artifact (H24, H27), which the index reads as `hemp-drawn` references. Draw sketch makes a layout sketch's skeleton
@@ -27,7 +28,9 @@ const BOARD_DIRS = ["board", "outline"]
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/
 // an image put on a board: the whiteboard names it by its file id and type
 const IMAGE = /^[A-Za-z0-9_-]{1,100}\.(png|jpe?g|webp|gif|svg)$/i
-const PREVIEW = "preview.svg"
+// the preview cache in the runtime, and the most a preview may be
+const PREVIEWS = "runtime://tmp/dev-aide/board-previews/"
+const MAX_PREVIEW = 262144
 const IMAGE_TYPES = {
     png: "image/png",
     jpg: "image/jpeg",
@@ -39,7 +42,18 @@ const IMAGE_TYPES = {
 // the element types a board may show (the whiteboard's and moqui-collab's list): never an embeddable, an iframe or a
 // magic frame, which run a page of their own
 const DRAWING_TYPES = ["rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "image", "frame"]
-const BAD_LINK = /^\s*(javascript|data|vbscript|file|blob):/i
+// the links an element may have, after control characters are taken out: a HEMP item, an artifact, a web page, a mail
+// address or a path of this server
+const LINK = /^(hemp:|artifact:|https?:\/\/|mailto:|\/(?![\/\\]))/i
+// the first bytes of each image type an upload may be
+const MAGIC = {
+    png: bytes => bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47,
+    jpg: bytes => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+    gif: bytes => bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38,
+    webp: bytes => String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP",
+    svg: bytes => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(String.fromCharCode(...bytes))
+}
+MAGIC.jpeg = MAGIC.jpg
 const HEMP_SCHEME = "hemp:"
 const ARTIFACT_SCHEME = "artifact:"
 // the kinds of the index that are HEMP items or files (crates/moqui-devkit/src/hemp/registry.rs FILES and ITEMS): a
@@ -128,6 +142,7 @@ function setOf(component, rootId) {
         hemp: entry.path || "",
         readOnly: !!entry.readOnly,
         readOnlyReason: entry.readOnlyReason || "",
+        indexed: !!entry.indexed,
         error: pick.error || (pick.component && !entry.path ? "No HEMP set of " + pick.component + " is open" : "")
     }
 }
@@ -180,44 +195,36 @@ function linksOf(elements) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The list.
 
-// The boards of a set: its board/ files, then its layout sketches by outline, each with its preview (the url of the
-// preview Save wrote, or none), the links of its elements, and its Open and Text links. An unreadable board is listed
-// with why.
+// The boards of a set: its board/ files, then its layout sketches by outline, each with its preview (from the runtime's
+// cache, when it was made from the board as it is now), what its elements link to (the index's hemp-drawn references,
+// for a set the index reads; a worktree's set shows them when the board is opened), and its Open and Text links. A board
+// is not read for the list: its directory is listed once.
 function list(component, rootId) {
     const set = setOf(component, rootId)
     const rows = []
     if (set.error || !set.hemp) return {set, rows}
     for (const dir of BOARD_DIRS) {
         const listed = read(WS + "list#Directory", {rootId: set.rootId, path: set.hemp + "/" + dir})
-        const names = (listed.entries || []).filter(entry => !entry.dir).map(entry => String(entry.name))
-        for (const fileName of names.filter(name => name.endsWith(".excalidraw"))) {
-            const where = boardPath(dir + "/" + fileName)
+        for (const entry of (listed.entries || []).filter(entry => !entry.dir && String(entry.name).endsWith(".excalidraw"))) {
+            const where = boardPath(dir + "/" + entry.name)
             if (!where) continue
-            const file = read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.file})
-            const elements = file.error ? [] : elementsOf(file.text)
-            const links = linksOf(elements)
-            const previewed = names.length && hasFile(set, where.assets + "/" + PREVIEW)
+            const links = set.indexed ? indexedLinks(set, where) : null
             rows.push({
                 name: where.name,
                 path: where.file,
                 kind: where.sketch ? "sketch" : "board",
                 kindText: where.sketch ? "Layout sketch of " + where.outline : "Board",
                 outline: where.outline,
-                previewUrl: previewed ? imageUrl(set, where.file, PREVIEW) : "",
-                linkCount: links.length,
-                linksText:
-                    links
-                        .slice(0, MAX_LINKS_SHOWN)
-                        .map(link => link.replace(/^(hemp|artifact):/, ""))
-                        .map(text => (text.startsWith(set.component + ":") ? text.slice(set.component.length + 1) : text))
-                        .join(", ") +
-                    (links.length > MAX_LINKS_SHOWN ? " and " + (links.length - MAX_LINKS_SHOWN) + " more" : ""),
-                elementCount: elements.length,
-                noteText: file.error
-                    ? file.error
-                    : file.text && !elements.length && !isScene(file.text)
-                      ? "does not read as a board"
-                      : "",
+                previewUrl: previewKey(set, where, {modified: entry.modified}) ? previewUrl(set, where) : "",
+                linkCount: links ? links.length : 0,
+                linksText: links
+                    ? links
+                          .slice(0, MAX_LINKS_SHOWN)
+                          .map(link => (link.startsWith(set.component + ":") ? link.slice(set.component.length + 1) : link))
+                          .join(", ") +
+                      (links.length > MAX_LINKS_SHOWN ? " and " + (links.length - MAX_LINKS_SHOWN) + " more" : "")
+                    : "",
+                noteText: links ? "" : "open it to see its links",
                 openUrl: boardUrl(set, where.file),
                 textUrl: screens().workspaceUrl(set.rootId, set.hemp + "/" + where.file)
             })
@@ -226,18 +233,96 @@ function list(component, rootId) {
     return {set, rows}
 }
 
-function isScene(text) {
+// What a board's elements link to, as the index has them (hemp-drawn references, a HEMP item by its reference and an
+// artifact by its index id); none while the index does not have the board.
+function indexedLinks(set, where) {
+    const found = read("org.moqui.devaide.ArtifactServices.get#Refs", {
+        artifactId: "board:" + set.component + ":" + where.dir + "/" + where.name,
+        direction: "out"
+    })
+    const out = []
+    for (const ref of found.refs || []) {
+        const name = String(ref.toName || ref.toId || "")
+        if (ref.refType === "hemp-drawn" && name && !out.includes(name)) out.push(name)
+    }
+    return out
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The preview, in the runtime's cache.
+
+function cachePart(text) {
+    return (
+        String(text || "")
+            .replace(/[^A-Za-z0-9_.-]/g, "_")
+            .replace(/^\.+/, "_") || "_"
+    )
+}
+
+function previewBase(set, where) {
+    return PREVIEWS + cachePart(set.component) + "/" + cachePart(set.rootId) + "/" + where.dir + "/" + where.name
+}
+
+function previewUrl(set, where) {
+    return (
+        BOARD +
+        "/preview?" +
+        [
+            "component=" + encodeURIComponent(set.component),
+            "rootId=" + encodeURIComponent(set.rootId),
+            "path=" + encodeURIComponent(where.file)
+        ].join("&")
+    )
+}
+
+// Whether the cached preview was made from the board as it is: by its hash (when the caller read the board) or its
+// modified time (a directory's entry).
+function previewKey(set, where, board) {
+    const key = ec.resource.getLocationReference(previewBase(set, where) + ".key")
+    if (!key.getExists()) return false
     try {
-        const scene = JSON.parse(text)
-        return !!scene && scene.type === "excalidraw" && Array.isArray(scene.elements)
+        const made = JSON.parse(String(key.getText() || "{}"))
+        return board.hash ? made.hash === board.hash : Number(made.modified) === Number(board.modified)
     } catch (err) {
         return false
     }
 }
 
-function hasFile(set, path) {
-    const found = read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + path, missingOk: true})
-    return !found.error && !found.missing
+// Why a preview is not kept, or "": an SVG of at most MAX_PREVIEW characters with no script, no foreign object, no event
+// attribute and no reference to anything outside it (an element's link, which the export wraps the shape in, is taken
+// out first).
+function previewProblem(svg) {
+    if (!/^\s*<svg[\s>]/.test(svg)) return "it is not an SVG"
+    if (svg.length > MAX_PREVIEW) return "it is over " + MAX_PREVIEW / 1024 + " KB"
+    const plain = svg.replace(/<a\b[^>]*>|<\/a\s*>/gi, "")
+    if (/<script/i.test(plain) || /foreignObject/i.test(plain) || /\son[a-z]+\s*=/i.test(plain)) return "it holds active content"
+    if (/(?:xlink:)?href\s*=\s*["']?(?!#|data:image\/(?:png|jpeg|gif|webp);)/i.test(plain))
+        return "it refers to something outside it"
+    return ""
+}
+
+// Keep a board's preview, made from the scene just saved: the SVG and its key (the hash, and the modified time the
+// directory lists). Answers why it was not kept, or "".
+function savePreview(set, where, svg, hash) {
+    const problem = previewProblem(svg)
+    if (problem) return "The preview was not kept: " + problem
+    const listed = read(WS + "list#Directory", {rootId: set.rootId, path: set.hemp + "/" + where.dir})
+    const entry = (listed.entries || []).find(item => item.name === where.name + ".excalidraw") || {}
+    const base = previewBase(set, where)
+    ec.resource.getLocationReference(base + ".svg").putText(svg)
+    ec.resource.getLocationReference(base + ".key").putText(JSON.stringify({hash, modified: entry.modified || 0}))
+    return ""
+}
+
+// The cached preview of a board to send, or why not: the board must be readable by this user (get#File, view tier) and
+// the preview made from it as it is now.
+function previewLocation(component, rootId, path) {
+    const set = setOf(component, rootId)
+    const where = boardPath(path)
+    if (set.error || !where) return {error: "Preview not found", status: 404}
+    const file = read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.file, missingOk: true})
+    if (file.error || file.missing || !previewKey(set, where, {hash: file.hash})) return {error: "Preview not found", status: 404}
+    return {location: previewBase(set, where) + ".svg"}
 }
 
 // The path of a new board from its name: board/<Name>.excalidraw, or why not.
@@ -278,7 +363,7 @@ function board(component, rootId, path) {
         hash: file.hash || "",
         readOnly,
         readOnlyReason: readOnly ? file.readOnlyReason || set.readOnlyReason || "This board is read only for you" : "",
-        previewUrl: !file.missing && hasFile(set, where.assets + "/" + PREVIEW) ? imageUrl(set, where.file, PREVIEW) : "",
+        previewUrl: !file.missing && previewKey(set, where, {hash: file.hash}) ? previewUrl(set, where) : "",
         filesUrl: imageUrl(set, where.file, "{name}").replace("%7Bname%7D", "{name}"),
         links: linksOf(elements),
         texts: elements
@@ -296,8 +381,8 @@ function board(component, rootId, path) {
 }
 
 // Why a scene may not be saved, or "": it is an Excalidraw scene; each shown element is one of the drawing types, with
-// no generated HTML and no link to a script, data or local file; each image entry is the reference to an image of the
-// board's directory, never the image's bytes.
+// no generated HTML, and a link only of the kinds LINK allows (control characters taken out first); each image entry is
+// the reference to an image of the board's directory, never the image's bytes.
 function sceneProblem(text) {
     let scene
     try {
@@ -311,7 +396,8 @@ function sceneProblem(text) {
             return "An element of the board has no id"
         if (element.customData && element.customData.generationData) return "A board holds no generated HTML"
         if (!element.isDeleted && !DRAWING_TYPES.includes(element.type)) return "A board holds no " + element.type
-        if (element.link && BAD_LINK.test(String(element.link))) return "A board's link is not to a script, data or file"
+        if (element.link && !LINK.test(String(element.link).replace(/[\u0000-\u001f\u007f-\u009f\s]/g, "")))
+            return "A board's link is to a HEMP item (hemp:), an artifact (artifact:), a web page, a mail address or a path of this server"
     }
     for (const [id, file] of Object.entries(scene.files || {})) {
         const name = file && (typeof file === "string" ? file : file.attachmentName)
@@ -321,10 +407,9 @@ function sceneProblem(text) {
     return ""
 }
 
-// Save a board: its scene, given the hash it was read at (none for a new board), through save#File, then its preview
-// beside it. A conflict (the file changed since it was read) is answered with the hash on disk, and nothing is written.
-// A refusal (the tier, the upstream lock, a scene that may not be saved, a preview that is not an SVG or too big) is
-// answered as error, with no message added: the caller says it (the service as its error, the transition as JSON).
+// Save a board: its scene, given the hash it was read at (none for a new board), through save#File, then its preview in
+// the runtime's cache (never a second write in the root, so a hosted root's Save is one commit). A conflict (the file changed since it was read) is answered with the hash on disk, and nothing is written.
+// A refusal (the tier, the upstream lock, a scene that may not be saved) is answered as error, with no message added: the caller says it (the service as its error, the transition as JSON).
 function save(component, rootId, path, scene, preview, baseHash, message) {
     const set = setOf(component, rootId)
     const where = boardPath(path)
@@ -333,9 +418,7 @@ function save(component, rootId, path, scene, preview, baseHash, message) {
     if (set.readOnly) return fail(set.readOnlyReason || "This board is read only for you")
     const problem = sceneProblem(scene)
     if (problem) return fail(problem)
-    const maxImage = Number(ec.factory.getConfValue("board@max-image-bytes") || 10485760)
     const svg = String(preview || "")
-    if (svg && (!/^\s*<svg[\s>]/.test(svg) || svg.length > maxImage)) return fail("The preview is not an SVG, or is too big")
     const saved = read(WS + "save#File", {
         rootId: set.rootId,
         path: set.hemp + "/" + where.file,
@@ -350,37 +433,20 @@ function save(component, rootId, path, scene, preview, baseHash, message) {
             diskHash: saved.diskHash || "",
             error: "Someone saved this board after you opened it: open it again to see theirs (Download keeps yours first)"
         }
-    if (svg) savePreview(set, where.assets + "/" + PREVIEW, svg)
-    return {hash: saved.hash, problems: saved.problems || [], saved: true}
+    const previewNote = svg ? savePreview(set, where, svg, saved.hash) : ""
+    return {hash: saved.hash, problems: saved.problems || [], saved: true, previewNote}
 }
 
 function fail(error) {
     return {error, refused: true}
 }
 
-// The preview is made from the scene just saved, so it replaces whatever is there, whatever its hash.
-function savePreview(set, path, svg) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-        const current = read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + path, missingOk: true})
-        if (current.error) return
-        const out = read(WS + "save#File", {
-            rootId: set.rootId,
-            path: set.hemp + "/" + path,
-            text: svg,
-            baseHash: current.hash || ""
-        })
-        if (out.error) ec.logger.warn("The preview " + path + " of a board was not saved: " + out.error)
-        if (!out.conflict) return
-    }
-}
-
 // The file of an image of a board on disk, confined to its root as a read is (get#File, view tier), or why not: a name
-// the whiteboard makes or the preview, in the board's own directory, in a root on this server's disk.
+// the whiteboard makes, in the board's own directory, in a root on this server's disk.
 function imageFile(set, path, filename, forWrite) {
     const where = boardPath(path)
     const name = String(filename || "")
-    if (!where || !(IMAGE.test(name) || (!forWrite && name === PREVIEW)) || (forWrite && /^preview\./i.test(name)))
-        return {error: "Invalid board image name", status: 400}
+    if (!where || !IMAGE.test(name)) return {error: "Invalid board image name", status: 400}
     const found = read(WS + "get#File", {rootId: set.rootId, path: set.hemp + "/" + where.assets + "/" + name, missingOk: true})
     if (found.error) return {error: found.error, status: 404}
     const roots = read(WS + "get#Roots", {}).roots || []
@@ -390,7 +456,9 @@ function imageFile(set, path, filename, forWrite) {
     return {
         relative: found.path,
         directory: set.hemp + "/" + where.assets,
+        directoryLocation: "file:" + String(root.path).replace(/\/+$/, "") + "/" + set.hemp + "/" + where.assets,
         location: "file:" + String(root.path).replace(/\/+$/, "") + "/" + found.path,
+        extension,
         missing: !!found.missing,
         readOnly: !!found.readOnly,
         readOnlyReason: found.readOnlyReason || "",
@@ -398,7 +466,7 @@ function imageFile(set, path, filename, forWrite) {
     }
 }
 
-// The location of a board's image or preview to send, or why not.
+// The location of a board's image to send, or why not.
 function imageLocation(component, rootId, path, filename) {
     const set = setOf(component, rootId)
     if (set.error) return {error: set.error, status: 404}
@@ -409,7 +477,8 @@ function imageLocation(component, rootId, path, filename) {
 }
 
 // An image put on a board, written into the board's directory as its file id names it: refused for a set this user may
-// not write, a name that is not an image's, or one over board@max-image-bytes; an image already there (the same name is
+// not write, a name that is not an image's, bytes that do not start as that type's do, one over board@max-image-bytes,
+// and one past the board's board@max-images or board@max-total-image-bytes; an image already there (the same name is
 // the same bytes) is not written again. The write is recorded in Dev AIDE's audit as a save's is.
 function upload(component, rootId, path, upload) {
     const set = setOf(component, rootId)
@@ -419,10 +488,21 @@ function upload(component, rootId, path, upload) {
     if (file.error) return file
     if (file.readOnly || set.readOnly)
         return {error: file.readOnlyReason || set.readOnlyReason || "This board is read only", status: 403}
-    const maxImage = Number(ec.factory.getConfValue("board@max-image-bytes") || 10485760)
-    if (Number(upload.getSize() || 0) > maxImage) return {error: "The image is over " + maxImage + " bytes", status: 413}
+    const size = Number(upload.getSize() || 0)
+    const maxImage = Number(ec.factory.getConfValue("board@max-image-bytes"))
+    if (size > maxImage) return {error: "The image is over " + maxImage + " bytes", status: 413}
     const name = file.relative.slice(file.relative.lastIndexOf("/") + 1)
     if (!file.missing) return {attachmentName: name}
+    const head = Array.from(upload.getInputStream().read(0, 512) || [])
+    if (!MAGIC[file.extension](head))
+        return {error: "The file is not the " + file.extension + " image its name says", status: 415}
+    const kept = ec.resource.getLocationReference(file.directoryLocation)
+    const files = kept.getExists() ? (kept.getDirectoryEntries() || []).filter(entry => entry.isFile()) : []
+    const maxImages = Number(ec.factory.getConfValue("board@max-images"))
+    const maxTotal = Number(ec.factory.getConfValue("board@max-total-image-bytes"))
+    if (files.length >= maxImages) return {error: "A board keeps at most " + maxImages + " images", status: 413}
+    if (files.reduce((sum, entry) => sum + Number(entry.getSize() || 0), 0) + size > maxTotal)
+        return {error: "A board's images are at most " + maxTotal + " bytes together", status: 413}
     read(WS + "create#Directory", {rootId: set.rootId, path: file.directory})
     upload.write(file.location)
     const hash = ec.resource.digest(file.location, "sha256")
@@ -879,7 +959,6 @@ function storyBoardPath(story) {
 
 ;({
     NAME,
-    PREVIEW,
     boardPath,
     setOf,
     boardUrl,
@@ -891,6 +970,8 @@ function storyBoardPath(story) {
     sceneProblem,
     save,
     imageLocation,
+    previewLocation,
+    previewProblem,
     upload,
     referenceOf,
     hempUrl,

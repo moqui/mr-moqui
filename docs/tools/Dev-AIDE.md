@@ -185,14 +185,17 @@ not built, nothing built can be verified and a link counts as written.
 
 A board ([Dev-HEMP §7.6](../../plans/Dev-HEMP.md#76-boards), H23 to H26) is an Excalidraw drawing kept with a
 component's designs: `hemp/board/<Name>.excalidraw`, or an outline's layout sketch `hemp/outline/<Screen>.excalidraw`
-(`<Screen>-2.excalidraw` for a second state). Its images and its preview are in the directory named for it
-(`board/<Name>/`, `outline/<Screen>/`): the preview, `preview.svg`, is the SVG the whiteboard exports, written by each
-Save beside the scene and committed with it so that a clone's list shows it; it is a generated file, never edited, and
-kept in the board's directory so that it is never taken for an image attached to an outline (`outline/<Screen>.svg`).
-An image put on a board is written there by its file id (`<id>.png`), which is a hash of its bytes.
+(`<Screen>-2.excalidraw` for a second state). An image put on a board is written in the directory named for it
+(`board/<Name>/`, `outline/<Screen>/`) by its file id (`<id>.png`, a hash of its bytes), within `board@max-image-bytes`,
+`board@max-images` and `board@max-total-image-bytes`. The preview the list shows is not in the repository: each Save
+exports a small SVG (no fonts inlined, no images, at most 256 KB, else it is skipped and the Save says so) that is kept
+in the runtime's cache, `runtime/tmp/dev-aide/board-previews/<component>/<root>/<dir>/<Name>.svg`, with the board's
+hash and modified time it was made from; a board changed since (a pull, an edit in the Workspace) shows none until its
+next Save.
 
 - **Boards › Boards** (`Boards/List.xml`): the component picker, the boards with their previews, what their shapes
-  link to, Open and Text; New board (a name: `board/<Name>.excalidraw`), Draw sketch (an outline of the component) and
+  link to (the index's `hemp-drawn` references; a set the index does not read shows them when the board opens), Open and
+  Text; New board (a name: `board/<Name>.excalidraw`), Draw sketch (an outline of the component) and
   Open a story as a board (a story: `board/<Story>Flow.excalidraw`). Each opens the editor on a board its first Save
   makes. An upstream set is read only, its actions disabled with why.
 - **Boards › Board** (`Boards/Board.xml` with `Board.qvue`): `m-whiteboard` in file mode with the wireframe and

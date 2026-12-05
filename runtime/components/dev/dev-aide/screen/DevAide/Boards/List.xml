@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Boards › Boards (plans/Dev-HEMP.md 7.6, H23 to H25): the boards of a component's HEMP set, its board/ files and its
-    outlines' layout sketches (outline/Screen.excalidraw), each with the preview its last Save wrote, the artifacts its
+    outlines' layout sketches (outline/Screen.excalidraw), each with the preview of its last Save (the runtime's cache), the artifacts its
     elements link to, Open (the editor, Board.xml) and Text (the file in the Workspace); New board, Draw sketch from an
     outline and Open a story as a board, which open the editor on a board that its first Save makes. An upstream set is
     read only: the actions are shown disabled with why, and the save refuses them. Read through

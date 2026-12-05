@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="s7qzc" title="Boards">
         <element id="eq7lm" kind="table" label="Boards">
-            <shows>each board and layout sketch: the preview its last Save wrote, its name, its kind (a sketch with its
+            <shows>each board and layout sketch: the preview of its last Save, its name, its kind (a sketch with its
                 outline), the HEMP items and artifacts its shapes link to, and Text</shows>
             <interaction>a board's name clicked; Text clicked</interaction>
             <response>the board editor on it; the file in the Workspace</response>

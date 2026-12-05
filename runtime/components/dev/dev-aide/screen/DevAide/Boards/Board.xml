@@ -55,7 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
         ec.message.clearErrors()
         if (out.conflict) ec.web.sendJsonResponse({conflict: true, diskHash: out.diskHash, error: out.error})
         else if (out.error) ec.web.sendJsonResponse({error: out.error})
-        else ec.web.sendJsonResponse({hash: out.hash, problems: out.problems || []})
+        else ec.web.sendJsonResponse({hash: out.hash, problems: out.problems || [], previewNote: out.previewNote || ''})
     ]]></script></actions><default-response type="none"/></transition>
 
     <!-- an image put on the board, written into its directory (board/Name/) by the name the whiteboard gives it; the board
@@ -73,8 +73,8 @@ along with this software (see the LICENSE.md file). If not, see
         else ec.web.sendJsonResponse({attachmentName: out.attachmentName})
     ]]></script></actions><default-response type="none"/></transition>
 
-    <!-- an image of the board, or its preview (preview.svg), from its directory; the policy headers keep an SVG opened on
-        its own from running script or loading anything, as the basic-comms board image transition does -->
+    <!-- an image of the board, from its directory; the policy headers keep an SVG opened on its own from running script or
+        loading anything, as the basic-comms board image transition does -->
     <transition name="image" method="get" read-only="true"><actions><script><![CDATA[
         const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').imageLocation(component, rootId, path, filename)
         ec.message.clearErrors()
@@ -82,7 +82,20 @@ along with this software (see the LICENSE.md file). If not, see
         else {
             ec.web.response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
             ec.web.response.setHeader('X-Content-Type-Options', 'nosniff')
-            ec.web.sendResourceResponse(found.location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image' || String(filename) === 'preview.svg', String(filename))
+            ec.web.sendResourceResponse(found.location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image', String(filename))
+        }
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- the board's preview, from the runtime's cache (Boards.js), when it was made from the board as it is now; sent with
+        the same policy headers -->
+    <transition name="preview" method="get" read-only="true"><actions><script><![CDATA[
+        const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').previewLocation(component, rootId, path)
+        ec.message.clearErrors()
+        if (found.error) ec.web.sendJsonError(found.status || 404, 'Preview not found')
+        else {
+            ec.web.response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+            ec.web.response.setHeader('X-Content-Type-Options', 'nosniff')
+            ec.web.sendResourceResponse(found.location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image', 'preview.svg')
         }
     ]]></script></actions><default-response type="none"/></transition>
 

@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <subscreens default-item="List">
         <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/Boards/Summary.xml"/>
         <subscreens-item name="List" menu-title="Boards" menu-index="2" location="component://dev-aide/screen/DevAide/Boards/List.xml"/>
-        <subscreens-item name="Board" menu-title="Board" menu-index="3" location="component://dev-aide/screen/DevAide/Boards/Board.xml"/>
+        <subscreens-item name="Board" menu-title="Board" menu-index="3" menu-include="false" location="component://dev-aide/screen/DevAide/Boards/Board.xml"/>
         <subscreens-item name="BoardTui" menu-include="false" location="component://dev-aide/screen/DevAide/Boards/BoardTui.xml"/>
     </subscreens>
     <widgets>

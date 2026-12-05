@@ -13,12 +13,14 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The board editor (plans/Dev-HEMP.md 7.6, H23 to H26): a board of a HEMP set in m-whiteboard's file mode
     (/js/WebrootWhiteboard.js) with the wireframe and flowchart libraries and the hemp: and artifact: link schemes. Save
-    is the whiteboard's: it posts the scene and its SVG preview to saveBoard with the hash the board was read at, and a
-    conflict (someone saved first) is shown with Download yours and Open theirs. A linked element selected shows what
-    its link names with Open; Link to sets the selected shape's link from the artifact index's search. A new layout
-    sketch starts from its outline's skeleton (draw=sketch), an existing one adds only the elements it lacks; a story's
-    flow (frame=story:...) is a Mermaid frame whose nodes are linked to their activities by node id, and Regenerate
-    replaces that frame, leaving the marks outside it. Board.xml has its transitions; Board.tui.json is the terminal's. -->
+    is the whiteboard's: it posts the scene and a small SVG preview (no fonts inlined, no images) to saveBoard with the
+    hash the board was read at, and a conflict (someone saved first) is shown with Download yours and Open theirs. A
+    linked element selected (the whiteboard's link-selected) shows what its link names with Open; Link to sets the
+    selected shape's link from the artifact index's search. A new layout sketch starts from its outline's skeleton
+    (draw=sketch), an existing one adds only the elements it lacks (addElements); a story's flow (frame=story:...) is a
+    Mermaid frame whose nodes are linked to their activities by node id (placeFrame), and Regenerate replaces that frame,
+    leaving the marks outside it. On a read-only set the actions show disabled with why. Board.xml has its transitions;
+    Board.tui.json is the terminal's. -->
 <template><div class="q-pa-sm m-dev-board" id="DevBoard">
     <!-- hemp: dev-aide:outline/BoardEditor -->
     <div class="row items-center q-gutter-sm q-mb-xs" id="DevBoardHeader">
@@ -27,12 +29,18 @@ along with this software (see the LICENSE.md file). If not, see
         <h1 class="text-h6 q-my-none">{{ board ? board.name : t('Board') }}</h1>
         <span v-if="board" class="text-caption m-muted">{{ kindText }} · {{ board.rootPath }}</span>
         <q-space></q-space>
-        <q-btn v-if="board && board.outline && canEdit && !board.missing" flat dense no-caps icon="sym_o_add_box" :label="t('Add what it lacks')"
-            :loading="busy === 'sketch'" @click="addLacking" id="DevBoardAddLacking"></q-btn>
-        <q-btn v-if="frameSource && canEdit" flat dense no-caps icon="sym_o_refresh" :label="t('Regenerate the flow')"
-            :loading="busy === 'frame'" @click="regenerate" id="DevBoardRegenerate"></q-btn>
-        <q-btn v-if="canEdit" flat dense no-caps icon="sym_o_link" :label="t('Link to')" @click="openLinkTo" id="DevBoardLinkTo"></q-btn>
-        <q-btn v-if="board && board.textUrl" flat dense no-caps icon="sym_o_code" :label="t('Text')" @click="go(board.textUrl)"></q-btn>
+        <template v-if="board">
+            <q-btn v-if="board.outline && !board.missing" flat dense no-caps icon="sym_o_add_box" :label="t('Add what it lacks')"
+                :disable="!canEdit || !api" :loading="busy === 'sketch'" @click="addLacking" id="DevBoardAddLacking">
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></q-btn>
+            <q-btn v-if="frameSource" flat dense no-caps icon="sym_o_refresh" :label="t('Regenerate the flow')"
+                :disable="!canEdit || !api" :loading="busy === 'frame'" @click="regenerate" id="DevBoardRegenerate">
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></q-btn>
+            <q-btn flat dense no-caps icon="sym_o_link" :label="t('Link to')" :disable="!canEdit || !api" @click="openLinkTo" id="DevBoardLinkTo">
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></q-btn>
+            <q-btn v-if="board.textUrl" flat dense no-caps icon="sym_o_code" :label="t('Text')" @click="go(board.textUrl)"></q-btn>
+        </template>
+        <q-btn flat dense no-caps icon="sym_o_menu_book" :label="t('About Boards')" @click="go(aboutUrl)" id="DevBoardAbout"></q-btn>
     </div>
     <q-banner v-if="board && board.readOnly" dense class="m-tonal q-mb-xs" id="DevBoardReadOnly">{{ t('Read only:') }} {{ board.readOnlyReason }}</q-banner>
     <q-banner v-if="board && board.missing && canEdit" dense class="m-tonal q-mb-xs" id="DevBoardNew">
@@ -59,9 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
     <p v-if="error" role="alert" class="text-negative q-my-xs">{{ error }}</p>
     <p v-if="!ready && !error" class="m-muted" role="status">{{ t('Opening the board…') }}</p>
     <m-whiteboard v-if="ready" ref="editor" :key="editorKey" :scene="scene" :read-only="!canEdit" :files-url="board.filesUrl"
-        :upload-url="uploadUrl" :save-url="saveUrl" :preview-url="board.previewUrl || undefined"
+        :upload-url="uploadUrl" :save-url="saveUrl" :preview-url="board.previewUrl || undefined" :preview-options="previewOptions"
         :link-schemes="['hemp', 'artifact']" :skeleton="skeleton || undefined"
-        @saved="saved" @open-link="openLink" @error="whiteboardError"></m-whiteboard>
+        @ready="editorReady" @link-selected="showLink" @saved="saved" @open-link="openLink" @error="whiteboardError"></m-whiteboard>
     <q-dialog v-model="linkDialog"><q-card style="width:min(36rem,92vw)">
         <q-card-section>
             <h2 class="text-h6 q-my-none">{{ t('Link the shape to') }}</h2>
@@ -82,9 +90,9 @@ module.exports = {
     name: 'DevAideBoard',
     inject: { mScreen: { default: null } },
     data() {
-        return { board: null, scene: null, hash: '', ready: false, skeleton: null, error: '', notice: '', conflict: false, busy: '',
-            selected: null, linkDialog: false, linkChoice: '', linkTargets: [], linkHad: false, offerLacking: false, editorKey: 0,
-            requestNumber: 0, infos: {} };
+        return { board: null, scene: null, hash: '', ready: false, api: false, skeleton: null, error: '', notice: '', conflict: false,
+            busy: '', selected: null, linkDialog: false, linkChoice: '', linkTargets: [], linkHad: false, offerLacking: false,
+            editorKey: 0, requestNumber: 0, infos: {} };
     },
     computed: {
         base() {
@@ -105,8 +113,11 @@ module.exports = {
         },
         saveUrl() { return this.url('saveBoard') + '/' + this.boardSegments + '/' + encodeURIComponent(this.hash || '-'); },
         uploadUrl() { return this.url('uploadImage') + '/' + this.boardSegments; },
+        // the preview is for the list: small, with no fonts inlined and no images
+        previewOptions() { return { skipInliningFonts: true, files: {} }; },
         canEdit() { return !!this.board && !this.board.readOnly; },
         listUrl() { return (this.board && this.board.listUrl) || '/qapps/dev/Boards/List'; },
+        aboutUrl() { return '/qapps/dev/Book/User-Interface-Design.md#wireframe-and-prototype'; },
         kindText() {
             if (!this.board) return '';
             return this.board.kind === 'sketch' ? this.t('Layout sketch of') + ' ' + this.board.outlineReference : this.t('Board');
@@ -122,6 +133,8 @@ module.exports = {
         t(text) { return window.moqui.l10n ? window.moqui.l10n.localize(text) : text; },
         url(name) { return this.base + '/' + name; },
         go(url) { if (url) this.$root.setUrl(url); },
+        // an error of this page, in the shell's messages
+        fail(err) { window.moqui.notifyMessages(null, [(err && err.message) || String(err)]); },
         async get(name, params) {
             const p = Object.assign({ component: this.params.component || '', rootId: this.params.rootId || '' }, params || {});
             const result = await window.moqui.request(this.url(name), { params: p });
@@ -129,7 +142,8 @@ module.exports = {
         },
         async load() {
             const serial = ++this.requestNumber;
-            Object.assign(this, { ready: false, error: '', notice: '', conflict: false, selected: null, skeleton: null, offerLacking: false });
+            Object.assign(this, { ready: false, api: false, error: '', notice: '', conflict: false, selected: null, skeleton: null,
+                offerLacking: false });
             try {
                 const data = await this.get('board', { path: this.params.path || '' });
                 if (serial !== this.requestNumber) return;
@@ -142,34 +156,27 @@ module.exports = {
                 }
                 this.editorKey++;
                 this.ready = true;
-                this.$nextTick(() => this.whenEditorReady(() => this.editorReady(serial)));
             } catch (err) {
                 if (serial === this.requestNumber) this.error = (err && err.message) || String(err);
             }
         },
-        // the whiteboard draws once its editor and libraries load: wait for its API
-        whenEditorReady(then, tries) {
-            const editor = this.$refs.editor;
-            if (editor && editor.ready && editor.api) then(editor);
-            else if ((tries || 0) < 300) setTimeout(() => this.whenEditorReady(then, (tries || 0) + 1), 100);
-        },
-        async editorReady(serial) {
-            if (serial !== this.requestNumber) return;
-            const editor = this.$refs.editor;
-            if (this.unwatch) this.unwatch();
-            this.unwatch = this.$watch(() => editor.selectedLink, (link) => this.showLink(link));
+        // the whiteboard's ready: its API, once the board draws
+        async editorReady(api) {
+            this.api = true;
             if (this.frameSource && this.board.missing && this.canEdit) await this.regenerate();
-            this.fit(editor);
+            // the scene is in place a frame or two after the API
+            requestAnimationFrame(() => requestAnimationFrame(() => this.fit(api)));
         },
         // the whole drawing in view: a board keeps no scroll position
-        fit(editor) {
-            const shown = editor && editor.api ? editor.api.getSceneElements() : [];
-            if (shown.length) editor.api.scrollToContent(shown, { fitToContent: true });
+        fit(api) {
+            const shown = api ? api.getSceneElements() : [];
+            if (shown.length) api.scrollToContent(shown, { fitToContent: true });
         },
+        editorApi() { return this.$refs.editor && this.$refs.editor.api; },
         // Draw sketch on an outline with no sketch: its skeleton, which the whiteboard turns into shapes on an empty board
         async startSketch() {
             const out = await this.get('sketch', { outline: this.board.outline });
-            if (out.error) { this.error = out.error; return; }
+            if (out.error) { this.fail(out.error); return; }
             this.skeleton = out.skeleton;
             this.notice = this.t('Drawn from the outline') + ' ' + (out.title || this.board.outline) + ': ' + out.elements.length + ' ' +
                 this.t('elements in its sections, each linked to its element.');
@@ -177,65 +184,33 @@ module.exports = {
         // Add what it lacks: the outline's elements the sketch links none of, to the right of what is drawn; nothing redrawn
         async addLacking() {
             const editor = this.$refs.editor;
-            if (!editor || !editor.api) return;
+            if (!editor || !this.api) return;
             this.busy = 'sketch';
             try {
-                const shown = editor.api.getSceneElements();
-                const links = shown.map((e) => e.link).filter((link) => link && link.startsWith('hemp:'));
+                const links = editor.api.getSceneElements().map((e) => e.link).filter((link) => link && link.startsWith('hemp:'));
                 const out = await this.get('sketch', { outline: this.board.outline, links: links.join('\n') });
-                if (out.error) { this.error = out.error; return; }
+                if (out.error) { this.fail(out.error); return; }
                 if (!out.skeleton.length) { this.notice = this.t('The sketch shows every element of the outline.'); return; }
-                const E = window.MoquiBoardEditor;
-                const added = E.convertToExcalidrawElements(out.skeleton);
-                const [, top, right] = shown.length ? E.getCommonBounds(shown) : [0, 0, -80, 0];
-                const [left, upper] = E.getCommonBounds(added);
-                editor.replaceElements([], added.map((e) => Object.assign({}, e, { x: e.x - left + right + 80, y: e.y - upper + top })));
+                editor.addElements(out.skeleton, { placement: 'right' });
                 this.offerLacking = false;
-                this.fit(editor);
+                this.fit(editor.api);
                 this.notice = this.t('Added to the right, from the outline:') + ' ' + out.elements.length + '. ' + this.t('Save keeps them.');
-            } catch (err) { this.error = (err && err.message) || String(err); } finally { this.busy = ''; }
+            } catch (err) { this.fail(err); } finally { this.busy = ''; }
         },
         // Open as board and Regenerate: the frame's Mermaid converted in the browser, each node's shape linked by its node
-        // id (or, where the converter renamed it, by its label), in a frame that replaces the one made from the same source
+        // id (or its label), in a frame that replaces the one made from the same source
         async regenerate() {
             const editor = this.$refs.editor;
-            if (!editor || !editor.api) return;
+            if (!editor || !this.api) return;
             this.busy = 'frame';
             try {
                 const data = await this.get('frame', { frame: this.frameSource });
-                if (data.error) { this.error = data.error; return; }
-                await this.placeFrame(editor, data);
-                this.fit(editor);
+                if (data.error) { this.fail(data.error); return; }
+                await editor.placeFrame(data.mermaid, { links: data.links, labels: data.labels, name: data.title || 'Flow',
+                    customData: { hempFrame: this.frameSource }, replaceKey: 'hempFrame' });
+                this.fit(editor.api);
                 this.notice = (data.title || '') + ': ' + this.t('the flow is drawn from the story; marks outside its frame stay. Save keeps it.');
-            } catch (err) { this.error = (err && err.message) || String(err); } finally { this.busy = ''; }
-        },
-        async placeFrame(editor, data) {
-            const E = window.MoquiBoardEditor;
-            const converter = await window.moqui.whiteboard.converter();
-            const converted = await converter.parseMermaidToExcalidraw(data.mermaid);
-            const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-            const byLabel = {};
-            for (const [id, label] of Object.entries(data.labels || {})) byLabel[plain(label)] = data.links[id];
-            const linked = converted.elements.map((e) => {
-                const link = (data.links || {})[e.id] || (e.label && byLabel[plain(e.label.text)]) || (e.type === 'text' && byLabel[plain(e.text)]);
-                return link ? Object.assign({}, e, { link }) : e;
-            });
-            const children = E.convertToExcalidrawElements(linked);
-            if (!children.length) throw Error(this.t('The flow is empty'));
-            const [x, y, r, b] = E.getCommonBounds(children);
-            const scene = editor.api.getSceneElements();
-            const previous = scene.find((e) => e.type === 'frame' && e.customData && e.customData.hempFrame === this.frameSource);
-            const state = editor.api.getAppState();
-            const fx = previous ? previous.x : -state.scrollX + 40;
-            const fy = previous ? previous.y : -state.scrollY + 40;
-            const frame = E.convertToExcalidrawElements([{ type: 'frame', id: 'flow-' + Date.now(), name: data.title || 'Flow',
-                x: fx, y: fy, width: r - x + 48, height: b - y + 48, children: [] }])[0];
-            Object.assign(frame, { x: fx, y: fy, width: r - x + 48, height: b - y + 48,
-                customData: { mermaid: data.mermaid, hempFrame: this.frameSource } });
-            if (converted.files) editor.api.addFiles(Object.values(converted.files));
-            const remove = previous ? scene.filter((e) => e.id === previous.id || e.frameId === previous.id).map((e) => e.id) : [];
-            editor.replaceElements(remove, children.map((e) => Object.assign({}, e, { x: fx + 24 + e.x - x, y: fy + 24 + e.y - y, frameId: frame.id }))
-                .concat([frame]));
+            } catch (err) { this.fail(err); } finally { this.busy = ''; }
         },
         // a linked element selected: what its link names, with Open
         async showLink(link) {
@@ -249,42 +224,40 @@ module.exports = {
         async openLink(link) {
             const found = await this.info(link);
             if (found.url) this.go(found.url);
-            else this.error = (found.label || link) + ': ' + this.t('not there: a broken link');
+            else this.fail((found.label || link) + ': ' + this.t('not there: a broken link'));
         },
         // Link to: the selected shape (the largest of a selection, text last) gets the link chosen
         openLinkTo() {
-            const editor = this.$refs.editor;
-            if (!editor || !editor.api) return;
-            const ids = editor.api.getAppState().selectedElementIds || {};
-            const picked = editor.api.getSceneElements().filter((e) => ids[e.id] && !e.containerId);
-            if (!picked.length) { this.error = this.t('Select the shape to link first'); return; }
+            const api = this.editorApi();
+            if (!api) return;
+            const ids = api.getAppState().selectedElementIds || {};
+            const picked = api.getSceneElements().filter((e) => ids[e.id] && !e.containerId);
+            if (!picked.length) { this.fail(this.t('Select the shape to link first')); return; }
             const area = (e) => (e.type === 'text' ? 0 : 1) * 1e9 + Math.abs(e.width * e.height);
             const target = picked.slice().sort((a, b) => area(b) - area(a))[0];
-            this.error = '';
             this.linkTargets = [target.id];
             this.linkHad = !!target.link;
             this.linkChoice = '';
             this.linkDialog = true;
         },
         applyLink(link) {
-            const editor = this.$refs.editor;
+            const api = this.editorApi();
             const targets = new Set(this.linkTargets);
-            const elements = editor.api.getSceneElementsIncludingDeleted().map((e) => targets.has(e.id) ?
+            const elements = api.getSceneElementsIncludingDeleted().map((e) => targets.has(e.id) ?
                 Object.assign({}, e, { link: link || null, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2147483647), updated: Date.now() }) : e);
-            editor.api.updateScene({ elements, captureUpdate: 'IMMEDIATELY' });
+            api.updateScene({ elements, captureUpdate: 'IMMEDIATELY' });
             this.linkDialog = false;
             this.showLink(link);
         },
         async saved(data) {
             this.hash = data.hash || this.hash;
             this.conflict = false;
-            this.error = '';
             this.skeleton = null;
             const problems = data.problems || [];
-            this.notice = this.t('Saved') + (problems.length ? ', ' + this.t('with problems:') + ' ' +
-                problems.slice(0, 3).map((p) => p.message || p.rule).join('; ') : '');
+            this.notice = [this.t('Saved') + (problems.length ? ', ' + this.t('with problems:') + ' ' +
+                problems.slice(0, 3).map((p) => p.message || p.rule).join('; ') : ''), data.previewNote || ''].filter((part) => part).join('. ');
             if (this.board.missing) {
-                // the file is there now: its Text link and preview
+                // the file is there now: its Text link
                 const fresh = await this.get('board', { path: this.params.path || '' });
                 if (!fresh.error) Object.assign(this.board, { missing: false, textUrl: fresh.textUrl, previewUrl: fresh.previewUrl });
             }

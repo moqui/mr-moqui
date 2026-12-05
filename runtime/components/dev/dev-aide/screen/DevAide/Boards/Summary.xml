@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
         <container id="BoardsFoot" style="q-mt-md">
             <link url="/qapps/dev/Boards/List" url-type="plain" text="The component's boards" link-type="anchor" icon="sym_o_draw" id="BoardsListLink"/>
-            <link url="/qapps/dev/Book/Tools-and-Systems.md" url-type="plain" text="About Boards" link-type="anchor" icon="sym_o_menu_book" id="BoardsAbout"/>
+            <link url="/qapps/dev/Book/User-Interface-Design.md#wireframe-and-prototype" url-type="plain" text="About Boards" link-type="anchor" icon="sym_o_menu_book" id="BoardsAbout"/>
         </container>
     </widgets>
 </screen>

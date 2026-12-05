@@ -93,13 +93,12 @@ wireframes during the process, so the UI designer needs to be able to modify the
 and to show it to others. In [Boards](/qapps/dev/Boards/List), Draw sketch on a Screen Outline opens a board beside the
 outline, `hemp/outline/<Screen>.excalidraw` (`<Screen>-2.excalidraw` for a second state), with a frame for each section
 of the outline in its order and a shape from the wireframe library for each element, a button, field, form or table,
-labelled with the element's label and linked to it. Draw on it freely; the first Save writes the file, with its preview
-beside it. Draw sketch on an outline that has a sketch never draws it again: Add what it lacks adds a shape for each
+labelled with the element's label and linked to it. Draw on it freely; the first Save writes the file. Draw sketch on an outline that has a sketch never draws it again: Add what it lacks adds a shape for each
 element no shape links to yet. Link to on any shape links it to an element, an activity or an entity, service or screen,
 and selecting a linked shape shows what it names with Open. A sketch is a working drawing, not the functional
 wireframe: once the general idea of the screen is settled, the prototype screen made from the outline is the wireframe
-to review, and the sketch stays as the record of how the layout was worked out. The wireframe of the appendix is drawn
-this way too, as the example component's sketch of its outline.
+to review, and the sketch stays as the record of how the layout was worked out. The wireframe of the appendix, converted
+from its original drawing, is the example component's sketch of its outline, each shape linked to its element.
 
 ## Screen flow and menu structure
 

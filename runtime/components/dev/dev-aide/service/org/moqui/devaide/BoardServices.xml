@@ -33,9 +33,9 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
     <service verb="save" noun="HempBoard" allow-remote="false">
-        <description>Save a board's scene, read at baseHash (empty for a new board), through save#File, and its SVG
-            preview beside it (board/Name/preview.svg). A board changed since it was read is answered as conflict, with
-            the hash on disk, and nothing is written.</description>
+        <description>Save a board's scene, read at baseHash (empty for a new board), through save#File, and keep its SVG
+            preview in the runtime's cache (never in the repository); previewNote says when a preview was not kept. A board
+            changed since it was read is answered as conflict, with the hash on disk, and nothing is written.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
             <parameter name="path" required="true"/>
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="hash"/><parameter name="conflict" type="Boolean"/><parameter name="diskHash"/>
-            <parameter name="problems" type="List"/><parameter name="error"/>
+            <parameter name="problems" type="List"/><parameter name="previewNote"/><parameter name="error"/>
         </out-parameters>
         <actions><script><![CDATA[
             const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
@@ -56,6 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
             conflict = !!out.conflict
             diskHash = out.diskHash || null
             problems = out.problems || []
+            previewNote = out.previewNote || null
             error = out.conflict ? out.error : null
         ]]></script></actions>
     </service>

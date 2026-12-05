@@ -2,9 +2,10 @@
 // skeleton of the example outline as data (a frame per section in order, a shape per element labelled and linked to it)
 // and only what a sketch lacks; Open as board's Mermaid of the example story (a lane per actor, each node its activity's
 // id and linked to it); and on a throw-away root (test/GuidedFixture.js) with one unloaded component, hbrd-site, a board
-// saved through the editor's save transition with its preview beside it, a Save at a stale hash answered as a conflict
-// and a scene that may not be saved refused; the list's one render and the board editor's, in the terminal's mode (its
-// own tui template), with the board's texts and links.
+// saved through the editor's save transition with its preview in the runtime's cache (never in the root), a preview with
+// active content not kept, a Save at a stale hash answered as a conflict and a scene that may not be saved (an element
+// type, a link off the allowlist) refused; the list's one render with the preview and the board editor's, in the
+// terminal's mode (its own tui template), with the board's texts and links.
 // Run: ./moq test dev-aide --spec HempBoards
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const boards = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/Boards.js")
@@ -27,7 +28,10 @@ const FILES = {
 </screen-outline>
 `
 }
-const MADE = [SITE + "board/Talk.excalidraw", SITE + "board/Talk/preview.svg"]
+const MADE = [SITE + "board/Talk.excalidraw"]
+// the preview's place in the runtime's cache, and its key
+const CACHED = "runtime://tmp/dev-aide/board-previews/hbrd-site/" + ROOT + "/board/Talk"
+const dropCache = () => [".svg", ".key"].forEach(ext => ec.resource.getLocationReference(CACHED + ext).delete())
 const SCENE =
     JSON.stringify({
         type: "excalidraw",
@@ -88,10 +92,12 @@ spec({
     setupSpec() {
         login("john.doe")
         fixture().cleanup(ROOT, Object.keys(FILES).concat(MADE))
+        dropCache()
         fixture().setup(ROOT, FILES)
     },
     cleanupSpec() {
         fixture().cleanup(ROOT, Object.keys(FILES).concat(MADE))
+        dropCache()
     }
 })
 
@@ -169,7 +175,10 @@ feature(
             const first = save({scene: SCENE, preview: PREVIEW, baseHash: ""})
             first.hash && !first.error
             fixture().read(ROOT, SITE + "board/Talk.excalidraw") == SCENE
-            fixture().read(ROOT, SITE + "board/Talk/preview.svg") == PREVIEW
+            // the preview in the runtime's cache with the board's hash, never in the root
+            String(ec.resource.getLocationReference(CACHED + ".svg").getText()) == PREVIEW
+            JSON.parse(String(ec.resource.getLocationReference(CACHED + ".key").getText())).hash == first.hash
+            fixture().read(ROOT, SITE + "board/Talk/preview.svg") == null && !first.previewNote
             // a Save given the hash the board had before (none: it was new) is answered, and nothing is written
             const stale = save({scene: SCENE.replace("Who packs?", "Mine"), baseHash: ""})
             stale.conflict == true && stale.diskHash == first.hash && stale.error.includes("Someone saved this board")
@@ -180,8 +189,19 @@ feature(
                 scene: SCENE.replace("hemp:hbrd-site:story/Pack#a1pck", "javascript:alert(1)"),
                 baseHash: first.hash
             })
-            linked.error.includes("not to a script")
+            linked.error.includes("A board's link is to a HEMP item")
+            save({scene: SCENE.replace("hemp:hbrd-site:story/Pack#a1pck", "ftp://host/x"), baseHash: first.hash}).error.includes(
+                "link"
+            )
             fixture().read(ROOT, SITE + "board/Talk.excalidraw") == SCENE
+            // a preview with a script is not kept: the board is saved and the answer says why
+            const second = save({
+                scene: SCENE,
+                preview: PREVIEW.replace("<rect", "<script>x()</script><rect"),
+                baseHash: first.hash
+            })
+            second.hash && second.previewNote.includes("active content")
+            String(ec.resource.getLocationReference(CACHED + ".svg").getText()) == PREVIEW
         }
     }
 )
@@ -195,7 +215,10 @@ feature(
             const list = dev().renderMode("tui").render("Boards/List", {component: "hbrd-site", rootId: ROOT}, null)
             const listed = String(list.output)
             list.status == 200 && list.errorMessages.length == 0 && !listed.includes("Error rendering")
-            listed.includes('"text":"Talk"') && listed.includes("story/Pack#a1pck, entity:moqui.basic.Enumeration")
+            // a set the index does not read: its links show in the editor; the preview of the last kept Save is gone stale
+            listed.includes('"text":"Talk"') &&
+                listed.includes("open it to see its links") &&
+                !listed.includes("/Boards/Board/preview?")
             listed.includes('"button":"About Boards"') &&
                 listed.includes("New board") &&
                 listed.includes("Draw sketch") &&

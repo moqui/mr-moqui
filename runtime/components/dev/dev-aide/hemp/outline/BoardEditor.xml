@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ec6ty" kind="form" label="Board">
             <shows>the drawing, and on a new layout sketch its skeleton from the outline</shows>
             <interaction>drawn on, and Save clicked</interaction>
-            <response>the board and its preview saved by the hash it was read at; after someone else's Save it is not
+            <response>the board saved by the hash it was read at, and its preview kept outside the repository; after someone else's Save it is not
                 saved over theirs, and Download yours and Open theirs are offered</response>
             <link type="designs" ref="story/GatherRequirements#a6ntv"/>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
