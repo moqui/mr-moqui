@@ -283,14 +283,17 @@ along with this software (see the LICENSE.md file). If not, see
                     // beside them, the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md 3.5, H32), the first five
                     if (out.hempLinksAffected) {
                         const broken = Array.from(out.brokenHempLinks || [])
-                        const rootPath = String((Array.from(ec.service.sync().name('org.moqui.devaide.WorkspaceServices.get#Roots').call()?.roots || [])
-                            .find((root) => root.id == rootId) || {}).path || '').replace(/\/+$/, '') + '/'
+                        // the links come from the whole index: each is named in the root whose path is the longest prefix of its file
+                        const bases = Array.from(ec.service.sync().name('org.moqui.devaide.WorkspaceServices.get#Roots').call()?.roots || [])
+                            .filter((root) => root.path).map((root) => ({label: String(root.label || root.id), prefix: String(root.path).replace(/\/+$/, '') + '/'}))
+                            .sort((a, b) => b.prefix.length - a.prefix.length)
+                        const placed = (path) => { const base = bases.find((one) => path.startsWith(one.prefix)); return base ? base.label + ' › ' + path.slice(base.prefix.length) : path }
                         ec.message.addMessage(ec.l10n.localize('HEMP links broken') + ': ' + out.hempLinksAffected +
                             (broken.length > 5 ? ' (' + ec.l10n.localize('the first five below') + ')' : ''), 'warning')
                         for (const link of broken.slice(0, 5)) {
                             const path = String(link.path || '')
                             const target = String(link.target || '').replace(/^[^:]*:/, '')
-                            ec.message.addMessage((rootPath != '/' && path.startsWith(rootPath) ? path.slice(rootPath.length) : path) + ':' + (link.line || 0) + ': ' +
+                            ec.message.addMessage(placed(path) + ':' + (link.line || 0) + ': ' +
                                 (link.refType == 'hemp-tag' ? 'the tag' : 'the link') + ' names ' + link.toName + ', which the pull removed or renamed' +
                                 (target ? ' (' + target + ')' : '') + (Array.from(link.movedTo || []).length ? '; moved to ' + Array.from(link.movedTo).join(' or ') + '?' : ''), 'warning')
                         }
