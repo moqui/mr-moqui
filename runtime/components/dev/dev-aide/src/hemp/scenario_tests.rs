@@ -84,7 +84,7 @@ fn spec_steps() -> Vec<SpecStep> {
     ]
 }
 
-const ARTIFACT: &str = "script:component://site/test/Fulfil.spec.js";
+const ARTIFACT: &str = "script:component://site/test/acceptance/Fulfil.spec.js";
 
 fn scenario() -> Reference {
     Reference::parse("site:scenario/Fulfil").unwrap()
@@ -103,7 +103,7 @@ fn hemp_text() -> Text {
 fn new_spec() -> Text {
     Text {
         root_id: "r".into(),
-        relative: "site/test/Fulfil.spec.js".into(),
+        relative: "site/test/acceptance/Fulfil.spec.js".into(),
         base: None,
         text: String::new(),
     }
@@ -138,7 +138,7 @@ fn save_as_spec_writes_the_link_and_the_tags_in_one_change_set() {
     );
     let spec = changes
         .iter()
-        .find(|change| change.relative == "site/test/Fulfil.spec.js")
+        .find(|change| change.relative == "site/test/acceptance/Fulfil.spec.js")
         .unwrap();
     assert!(spec.base_hash.is_none(), "the spec is made");
     let spec = spec.text.as_deref().unwrap();
@@ -148,7 +148,7 @@ fn save_as_spec_writes_the_link_and_the_tags_in_one_change_set() {
             "// The High Level Test Scenario Fulfil Order (site:scenario/Fulfil): a feature for each of its steps, made by Save as spec in\n\
              // Dev AIDE (Review › Test Scenario). A feature is ignored until its test is written: write its when and then,\n\
              // or its expect, and take out its ignore line.\n\
-             // Run: ./moq test site --spec Fulfil\n\
+             // Run: ./moq accept site --spec Fulfil\n\
              // {TAG} site:scenario/Fulfil\n\
              spec({{}})\n\
              \n\

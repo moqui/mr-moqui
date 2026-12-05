@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/ReviewImplementation#aunsc"/>
         </element>
         <element id="e2s7j" kind="button" label="Save as spec">
-            <shows>the spec's name, test/(name).spec.js in the scenario's component</shows>
+            <shows>the spec's name, test/acceptance/(name).spec.js in the scenario's component's acceptance suite</shows>
             <interaction>Save as spec clicked</interaction>
             <response>the spec made, or added to, with a feature for each step it has none of, ignored until its test is
                 written, each tagged with its step and the spec's top with the scenario; and the scenario's spec link; in
@@ -63,7 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="slw9t" title="Low Level (Task) Test Scenarios">
         <element id="e4spc" kind="table" label="Specs">
             <shows>the component's specs from its test/ directory, each with its suite (regression, acceptance, the
-                security proofs) and the scenarios that name it, and its text in the Workspace</shows>
+                security proofs) and the scenarios that name it, and its text in the Workspace: the regression specs are
+                the Low Level (Task) Test Scenarios, a scenario's own spec is in the acceptance suite</shows>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/TestScenarios.xml#SpecRows"/>
             <link type="designs" ref="story/ReviewImplementation#ase51"/>
         </element>

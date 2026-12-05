@@ -1541,7 +1541,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
     <service verb="save" noun="HempScenarioSpec" type="rust" location="dev_aide::hemp::scenario::save_scenario_spec" allow-remote="false">
-        <description>Save as spec: the spec test/(spec).spec.js of the scenario's component (spec, the scenario's name
+        <description>Save as spec: the acceptance spec test/acceptance/(spec).spec.js of the scenario's component (spec, the scenario's name
             when not given) made, or added to, with a feature for each live step it has no tag of yet, each ignored until
             its test is written and tagged with its step, the spec's top tagged with the scenario; and the scenario's spec
             link; in one change set. A spec there already that is not the scenario's is refused.</description>

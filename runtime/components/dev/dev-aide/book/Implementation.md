@@ -83,9 +83,10 @@ actors and their actions is the flow of the test, and the details come from the 
 Scenario](/qapps/dev/Review/TestScenarios). **Create scenario** makes it from a story, with a step for each of the
 story's activities in order, each step's text the activity's sentence and its link to the activity (`tests`); steps are
 then edited, added with the activity they test, moved, deleted (kept, marked deleted) and restored. **Save as spec**
-makes the scenario an automated test: the spec `test/<Story>.spec.js` of the component, with a feature for each step
-named by its number and text. A feature is marked ignored, "not written yet", until its test is written, so the spec
-runs with the others and fails nothing before then: the developer writes each feature's `when` and `then` (or its
+makes the scenario an automated test: the spec `test/acceptance/<Story>.spec.js` of the component, with a feature for
+each step named by its number and text. It is in the acceptance suite, with the other complete scenarios, run when they
+are (`./moq accept <component> --spec <Story>`), not with the specs run at each change. A feature is marked ignored,
+"not written yet", until its test is written, so the spec fails nothing before then: the developer writes each feature's `when` and `then` (or its
 `expect`) and takes out the `ignore` line. The scenario names the spec (`spec`), and the spec carries a tag naming the
 scenario above its `spec({})` and one naming each step above the feature made for it
 (`// hemp: my-site:scenario/FulfilOrder#c5jx`), all written in one change, so `moqui refs` finds the spec from the story and the
@@ -99,10 +100,11 @@ Lower level tests, unit and more granular integration tests, test the smaller pa
 interface designs, the automated process outlines, the system interface designs and their data mappings detail, with
 the initial and test data.
 
-**In Dev AIDE.** The low level test scenarios are the component's specs, its `test/*.spec.js` files run by `moqui
-test`, listed below the scenarios on [Test Scenario](/qapps/dev/Review/TestScenarios) with their suite (the regression
-suite, the acceptance suite, the security proofs) and the scenarios that name them. The Overview's Low Level (Task) Test
-Scenario card counts the regression specs and how many of them a scenario names, and opens the list.
+**In Dev AIDE.** The low level test scenarios are the component's regression specs, its `test/*.spec.js` files run by
+`moqui test` at each change, listed below the scenarios on [Test Scenario](/qapps/dev/Review/TestScenarios) with the
+component's other specs, each with its suite (the regression suite, the acceptance suite, where the high level test
+scenarios' specs are, the security proofs) and the scenarios that name it. The Overview's Low Level (Task) Test Scenario
+card counts the regression specs and opens the list.
 
 ## Business implementation
 

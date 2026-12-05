@@ -109,7 +109,8 @@ const MADE = [
     SITE + "story/Delivery.xml",
     SITE + "review/Delivery.xml",
     SITE + "scenario/Delivery.xml",
-    "hops-site/test/Delivery.spec.js"
+    "hops-site/test/acceptance/Delivery.spec.js",
+    "hops-site/test/acceptance"
 ]
 
 const read = path => fixture().read(ROOT, path)
@@ -876,14 +877,14 @@ feature("a review round's marks change the activities' state, and a scenario sav
             scenario: "Delivery",
             hash: site("get#HempScenarios", {scenario: "Delivery"}).file.hash
         })
-        saved.specPath == "hops-site/test/Delivery.spec.js" && saved.featureCount == 2 && saved.saved.length == 2
-        const spec = read("hops-site/test/Delivery.spec.js")
+        saved.specPath == "hops-site/test/acceptance/Delivery.spec.js" && saved.featureCount == 2 && saved.saved.length == 2
+        const spec = read("hops-site/test/acceptance/Delivery.spec.js")
         spec.includes(`// ${TAG} hops-site:scenario/Delivery\nspec({})\n`)
         spec.includes(
             `// ${TAG} hops-site:scenario/Delivery#${steps[1].id}\nfeature("2. Customer signs for the shipment.", {\n    ignore: "not written yet",`
         )
         read(SITE + "scenario/Delivery.xml").includes(
-            '<link type="spec" artifact="script:component://hops-site/test/Delivery.spec.js"/>'
+            '<link type="spec" artifact="script:component://hops-site/test/acceptance/Delivery.spec.js"/>'
         )
         // it parses as a script: a spec file's body
         new Function(spec) != null
@@ -892,7 +893,8 @@ feature("a review round's marks change the activities' state, and a scenario sav
         again.featureCount == 0 && again.saved.length == 0
         const listed = site("get#HempScenarios", {scenario: "Delivery"})
         listed.steps.every(step => step.inSpec)
-        listed.specs.find(found => found.path == "test/Delivery.spec.js").scenarios == ["Delivery"]
+        const own = listed.specs.find(found => found.path == "test/acceptance/Delivery.spec.js")
+        own.suite == "acceptance" && own.scenarios == ["Delivery"]
         listed.stories.every(story => story.name != "Delivery")
 
         const review = renderTui("Review/Implementation", {story: "Delivery"})
@@ -901,6 +903,6 @@ feature("a review round's marks change the activities' state, and a scenario sav
         const scenarios = renderTui("Review/TestScenarios", {scenario: "Delivery"})
         scenarios.ok &&
             scenarios.out.includes("hops-site/hemp/scenario/Delivery.xml") &&
-            scenarios.out.includes("test/Delivery.spec.js")
+            scenarios.out.includes("test/acceptance/Delivery.spec.js")
     }
 })

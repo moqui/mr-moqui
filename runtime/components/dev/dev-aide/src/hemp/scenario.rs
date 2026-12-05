@@ -18,17 +18,20 @@
 //! of the story; a step is then edited, added below the last, moved up or down, deleted (`delete#HempItem`'s tombstone)
 //! and restored, and its activities changed in the Links dialog (`add#HempLink`).
 //!
-//! **Save as spec** makes the scenario a spec skeleton of the scenario's component, `test/<Story>.spec.js`, in the form
+//! **Save as spec** makes the scenario a spec skeleton in the scenario's component's acceptance suite,
+//! `test/acceptance/<Story>.spec.js` (a High Level Test Scenario walks a story end to end, a complete scenario, which
+//! AGENTS.md puts in the acceptance suite; the regression specs are the Low Level (Task) Test Scenarios), in the form
 //! the service writer's Save as spec writes (`spec({})` and a `feature(...)` per case, [`crate::services`]): a header
 //! saying what it is and how to run it, `spec({})`, and a feature for each live step named by its number and text. The
 //! scenario's `spec` link and the spec's tags are written together in one change set ([`super::built::plan`]): the
 //! scenario's tag line above `spec({})` and each step's tag line above the feature made for it (§3.4). A generated
 //! feature is `ignore`d with the reason "not written yet" and an `expect` of `true`, so the spec parses, runs, and never
-//! fails the component's suite before its tests are written; the developer writes each feature's blocks and takes out
+//! fails before its tests are written; the developer writes each feature's blocks and takes out
 //! its `ignore`. Saving again adds a feature for each step the spec has no tag of yet, and leaves the features there.
 //!
-//! The component's specs, its Low Level (Task) Test Scenarios, are listed from its `test/` directory below the
-//! scenarios, each with the scenarios that name it.
+//! The component's specs are listed from its `test/` directory below the scenarios, each with its suite and the scenarios
+//! that name it: the regression specs are its Low Level (Task) Test Scenarios, the acceptance specs include the
+//! scenarios' own.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -162,7 +165,7 @@ pub(crate) fn spec_head(scenario: &Reference, title: &str, name: &str) -> String
         "// The High Level Test Scenario {} ({scenario}): a feature for each of its steps, made by Save as spec in\n\
          // Dev AIDE (Review › Test Scenario). A feature is ignored until its test is written: write its when and then,\n\
          // or its expect, and take out its ignore line.\n\
-         // Run: ./moq test {component} --spec {name}\n\
+         // Run: ./moq accept {component} --spec {name}\n\
          spec({{}})\n",
         crate::services::comment_text(title)
     )
@@ -728,7 +731,8 @@ fn move_scenario_step(
 }
 
 // hemp: dev-aide:outline/TestScenarios#e2s7j
-/// `save#HempScenarioSpec`: Save as spec ([`plan_spec`]): the spec `test/<spec>.spec.js` of the scenario's component
+/// `save#HempScenarioSpec`: Save as spec ([`plan_spec`]): the acceptance spec `test/acceptance/<spec>.spec.js` of the
+/// scenario's component
 /// (`spec`, the scenario's name when not given) made or added to, with a feature for each live step it has no tag of yet,
 /// and the scenario's `spec` link, in one change set. `hash` is the scenario's as read. Answers the change set's
 /// out-parameters with the spec's `specPath` (in its root), `artifact` and `featureCount`, the features added.
@@ -759,7 +763,7 @@ fn save_scenario_spec(
             "{name} is no spec name: letters, digits, - and _"
         )));
     }
-    let in_component = format!("test/{name}.spec.js");
+    let in_component = format!("test/acceptance/{name}.spec.js");
     let relative = if set.dir.is_empty() {
         in_component.clone()
     } else {

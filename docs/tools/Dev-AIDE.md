@@ -303,14 +303,15 @@ the note and a step's text shown read only.
   scenario** (`create#HempScenario`) makes one from a story with a step (`c....`) for each live activity, its text the
   sentence and its `tests` link to it; steps are edited in rows, added with the activity they test, moved, deleted and
   restored, their activities changed in the Activities dialog (`Review/TestScenarios/Links.xml`). **Save as spec**
-  (`save#HempScenarioSpec`) writes `test/<Story>.spec.js` of the scenario's component in the service writer's form: a
-  header saying what it is and how to run it, `spec({})` with the scenario's tag line above it, and a `feature` for each
+  (`save#HempScenarioSpec`) writes `test/acceptance/<Story>.spec.js`, in the scenario's component's acceptance suite (a
+  scenario walks a story end to end, a complete scenario), in the service writer's form: a header saying what it is and
+  how to run it (`./moq accept <component> --spec <Story>`), `spec({})` with the scenario's tag line above it, and a `feature` for each
   live step with the step's tag line above it, `ignore: "not written yet"` and an `expect` of `true`, so the spec parses,
   runs, and is reported ignored, never failed, until its tests are written; the scenario's `spec` link and the tags are one
   change set (`src/hemp/built.rs`). Saved again, it adds a feature for each step the spec has no tag of yet and leaves the
-  rest; a spec of that name that is not the scenario's is refused. Below the scenarios, the component's specs, its Low
-  Level (Task) Test Scenarios, from its `test/` directory, each with its suite (regression, acceptance, proofs) and the
-  scenarios that name it; `?at=specs`, where the Overview's Low Level card opens it, puts them first.
+  rest; a spec of that name that is not the scenario's is refused. Below the scenarios, the component's specs from its
+  `test/` directory, each with its suite (regression, acceptance, proofs) and the scenarios that name it: the regression
+  specs are its Low Level (Task) Test Scenarios, and the scenarios' own specs are among the acceptance ones; `?at=specs`, where the Overview's Low Level card opens it, puts them first.
 
 The services are in `HempServices.xml` (`src/hemp/review.rs`, `src/hemp/scenario.rs`); each write takes the file's
 `hash` as read and is refused when it changed since. A review item or a step is deleted to its tombstone, marks and

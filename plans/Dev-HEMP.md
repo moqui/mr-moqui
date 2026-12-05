@@ -815,6 +815,12 @@ can be saved as a spec skeleton through the service writer's Save as spec, which
 and writes the scenario's tag in the spec, and each step's above the feature made for it (§3.4). The component's
 specs are its Low Level (Task) Test Scenarios, listed below the scenarios.
 
+Amended 2026-12-05, in P5: Save as spec writes the scenario's spec into the acceptance suite,
+`test/acceptance/<Story>.spec.js`, run with `./moq accept <component> --spec <Story>`: AGENTS.md puts complete scenarios
+there, and a High Level Test Scenario walks a story end to end. Its features are ignored until written, so the spec
+fails nothing. The component's regression specs stay its Low Level (Task) Test Scenarios, which the Overview's card
+counts; the specs list below the scenarios shows both suites, each labelled.
+
 ### 7.6 Boards
 
 The Boards screen lists the component's boards, `board/` and the outlines' layout sketches, with their previews and

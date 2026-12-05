@@ -16,10 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
     (get#HempScenarios), with Create scenario from a story (a step for each of its activities); a scenario's steps, each
     edited in its row, added below the last, moved up or down, deleted (a tombstone) and restored, with the activities it
     tests in the Activities dialog (TestScenarios/Links.xml); Save as spec, which writes the spec skeleton
-    test/(Story).spec.js, its tags and the scenario's spec link together; and below the scenarios the component's specs,
-    its Low Level (Task) Test Scenarios, from its test/ directory (with at=specs, where the Overview's card opens it,
-    the scenarios are a line above them). Every write is one operation of HempServices given the scenario's hash as read. XML form-lists and dialogs, so
-    the terminal has it too (H7). -->
+    test/acceptance/(Story).spec.js in the acceptance suite, its tags and the scenario's spec link together; and below the
+    scenarios the component's specs from its test/ directory, each with its suite, the regression ones its Low Level
+    (Task) Test Scenarios (with at=specs, where the Overview's card opens it, the scenarios are a line above them). Every
+    write is one operation of HempServices given the scenario's hash as read. XML form-lists and dialogs, so the terminal
+    has it too (H7). -->
 <!-- hemp: dev-aide:outline/TestScenarios -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Test Scenario" default-menu-index="3">
@@ -181,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
                 <container-dialog id="SaveSpecDialog" button-text="Save as spec" type="primary" disable-condition="!mayWrite"
                         disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
-                    <label type="p" text="Writes the spec test/(name).spec.js in ${hempHead.component} with a feature for each step, each ignored until its test is written, and tags it with the scenario and each feature with its step; the scenario records the spec. Saved again, it adds the features of new steps and keeps what was written."/>
+                    <label type="p" text="Writes the spec test/acceptance/(name).spec.js in ${hempHead.component}'s acceptance suite, as a scenario that walks the story end to end is, with a feature for each step, each ignored until its test is written, and tags it with the scenario and each feature with its step; the scenario records the spec. Saved again, it adds the features of new steps and keeps what was written."/>
                     <!-- hemp: dev-aide:outline/TestScenarios#e2s7j -->
                     <form-single name="SaveSpec" transition="saveSpec">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
@@ -189,7 +190,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="scenario" from="scenarioName"><default-field><hidden/></default-field></field>
                         <field name="hash" from="scenarioHash"><default-field><hidden/></default-field></field>
                         <field name="spec" from="specFile.path ? specFile.path.replace(/^.*\//, '').replace(/\.spec\.js$/, '') : scenarioName">
-                            <default-field title="Spec name" tooltip="test/(name).spec.js"><text-line size="30"/></default-field></field>
+                            <default-field title="Spec name" tooltip="test/acceptance/(name).spec.js"><text-line size="30"/></default-field></field>
                         <field name="submitButton"><default-field title="Save as spec"><submit/></default-field></field>
                     </form-single>
                 </container-dialog>
@@ -274,9 +275,9 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- The component's specs, its Low Level (Task) Test Scenarios, below the scenarios -->
         <section name="LowLevelSpecs" condition="!hasScenario"><widgets>
             <container id="specs">
-                <label type="h6" text="Low Level (Task) Test Scenarios: the specs of ${hempHead.component}" id="LowLevelSpecsTitle"/>
+                <label type="h6" text="The specs of ${hempHead.component}: its Low Level (Task) Test Scenarios, and the scenarios' specs" id="LowLevelSpecsTitle"/>
                 <label type="p" style="text-caption m-muted"
-                        text="Each spec tests a task of its designs (the screen outlines, process outlines, system interfaces and their data mappings). Run one with ./moq test ${hempHead.component} --spec (name)."/>
+                        text="A regression spec tests a task of its designs (the screen outlines, process outlines, system interfaces and their data mappings): these are the Low Level (Task) Test Scenarios, run with ./moq test ${hempHead.component} --spec (name). A scenario saved as a spec is in the acceptance suite, run with ./moq accept ${hempHead.component} --spec (name)."/>
                 <label type="p" style="m-muted" condition="!specRows.length &amp;&amp; !hempHead.error" text="${hempHead.component} has no specs in test/ yet."/>
                 <!-- hemp: dev-aide:outline/TestScenarios#e4spc -->
                 <form-list name="SpecRows" list="specRows" skip-form="true" paginate="false">
