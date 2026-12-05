@@ -1531,29 +1531,90 @@ pub(crate) fn mask_strings(text: &str) -> String {
     out
 }
 
+/// Words after which a `/` starts a regular expression, as an operand comes next (`return /x/.test(a)`).
+const OPERAND_KEYWORDS: [&str; 13] = [
+    "return",
+    "typeof",
+    "instanceof",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "case",
+    "do",
+    "else",
+    "yield",
+];
+
+/// Whether the script has a double-quoted string with a `${` or a `$name` in it (a Groovy GString). `//` and `/* */`
+/// comments and regular expression literals are skipped, so an apostrophe in a comment or a quote in a pattern opens no
+/// string. A `/` starts a regular expression where an operand may come (at the start, after an operator, an opening
+/// bracket or a keyword such as `return`) and divides after a name, a number, a string or a closing bracket.
 fn has_gstring(text: &str) -> bool {
     let bytes = text.as_bytes();
+    let len = bytes.len();
     let mut index = 0;
-    while index < bytes.len() {
-        let quote = bytes[index];
-        if quote == b'"' || quote == b'\'' || quote == b'`' {
+    let mut operand_next = true;
+    while index < len {
+        let byte = bytes[index];
+        let next = bytes.get(index + 1).copied();
+        if byte == b'/' && next == Some(b'/') {
+            while index < len && bytes[index] != b'\n' {
+                index += 1;
+            }
+        } else if byte == b'/' && next == Some(b'*') {
+            index = text[index + 2..].find("*/").map_or(len, |at| index + 2 + at + 2);
+        } else if byte == b'/' && operand_next {
+            // a regular expression literal: to its closing `/` outside a character class, then its flags
+            index += 1;
+            let mut class = false;
+            while index < len && bytes[index] != b'\n' {
+                match bytes[index] {
+                    b'\\' => index += 1,
+                    b'[' => class = true,
+                    b']' => class = false,
+                    b'/' if !class => break,
+                    _ => {}
+                }
+                index += 1;
+            }
+            index += 1;
+            while index < len && is_ident(bytes[index]) {
+                index += 1;
+            }
+            operand_next = false;
+        } else if byte == b'"' || byte == b'\'' || byte == b'`' {
             let mut end = index + 1;
-            while end < bytes.len() && bytes[end] != quote {
+            while end < len && bytes[end] != byte {
                 if bytes[end] == b'\\' {
                     end += 1;
                 }
                 end += 1;
             }
-            let end = end.min(bytes.len());
-            if quote == b'"' {
+            let end = end.min(len);
+            if byte == b'"' {
                 let inner = &text[index + 1..end];
                 if inner.contains("${") || dollar_name(inner).is_some() {
                     return true;
                 }
             }
-            index = end;
+            index = end + 1;
+            operand_next = false;
+        } else if is_ident(byte) {
+            let start = index;
+            while index < len && is_ident(bytes[index]) {
+                index += 1;
+            }
+            let property = text[..start].trim_end().ends_with('.');
+            operand_next = !property && OPERAND_KEYWORDS.contains(&&text[start..index]);
+        } else if byte.is_ascii_whitespace() {
+            index += 1;
+        } else {
+            operand_next = !matches!(byte, b')' | b']' | b'}');
+            index += 1;
         }
-        index += 1;
     }
     false
 }

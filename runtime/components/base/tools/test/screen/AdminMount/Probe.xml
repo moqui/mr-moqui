@@ -15,6 +15,7 @@
         <set field="userLink" from="adminMountLib.link(mount.routes, 'adminUser', 'U1')"/>
         <set field="storeLink" from="adminMountLib.link(mount.routes, 'storeIntegration', 'S1')"/>
         <set field="mailLink" from="adminMountLib.link(mount.routes, 'mailAccount', 'A 1', {view:'queue', empty:''})"/>
+        <set field="voiceLink" from="adminMountLib.link(mount.routes, 'voice', 'L1')"/>
         <!-- what the stack answers for System here: true under any inheritable always-allow, which is why raw asks the
             user's own records -->
         <set field="stackOpensSystem" from="ec.artifactExecution.isPermitted('component://tools/screen/System.xml')"/>
@@ -25,5 +26,6 @@
         <label text="store=${storeLink ? storeLink.url + ' ' + JSON.stringify(storeLink.parameters) : 'none'}"/>
         <label text="storePlain=${storeLink ? storeLink.plain + ' ' + storeLink.href : 'none'}"/>
         <label text="mail=${mailLink ? mailLink.plain + ' ' + mailLink.href : 'none'}"/>
+        <label text="voice=${voiceLink ? voiceLink.plain + ' ' + voiceLink.url + ' ' + JSON.stringify(voiceLink.parameters) : 'none'}"/>
     </widgets>
 </screen>

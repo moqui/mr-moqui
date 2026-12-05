@@ -16,23 +16,37 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" screen-theme-type-enum-id="STT_INTERNAL_QUASAR" default-menu-title="Applications" allow-extra-path="true">
     <!-- NOTE: require-authentication=false so no permission required but in pre-actions if no user logged in goes to login screen -->
 
-    <!-- A document render mode (html-print, xsl-fo, csv, xlsx, text, xml...) is not the shell's: this screen renders only
-        html, so /qapps/...?renderMode=html-print answered the empty wrapper. A GET or HEAD with such a renderMode goes to
-        the same path and query under /apps, where the screens render it; a URL a screen builds as /qapps (a print link in
-        its JSON) works so. The modes the shell and the clients load (html, qvt, qvue, qjs, tui) stay here, and so does a
-        POST, which a redirect would turn into a GET. The location is this request's own path under /apps, never one the
-        request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The answer is a
-        302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's 205), and
-        sendRedirectAndStopRender then stops the render. -->
+    <!-- A request this screen cannot answer goes to the same path and query under /apps, where the screens answer it: this
+        screen renders only the shell's page, which a browser tab opened at such a URL showed with nothing in it.
+        - A document render mode (html-print, xsl-fo, csv, xlsx, text, xml...): /qapps/...?renderMode=html-print answered the
+          empty wrapper, so a print link opened in a new tab, or a URL a screen builds as /qapps in its JSON, showed nothing.
+          The modes the shell and the clients load (html, qvt, qvue, qjs, tui) stay here.
+        - A path that ends in a transition (a download, a file, a PDF opened in a new tab; /qapps/<screen>/<transition>):
+          the shell answered in place of the transition. sri.buildUrl of the path under /apps says whether it is one; a
+          screen's path stays here and opens in the shell.
+        Only a GET or HEAD: a redirect would turn a POST into a GET. The location is this request's own path under /apps,
+        never one the request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The
+        answer is a 302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's
+        205), and sendRedirectAndStopRender then stops the render. -->
     <always-actions><script><![CDATA[
-        const qappsMode = String(ec.web.parameters.renderMode || '')
         const qappsRequest = ec.web.request
-        if (qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode) && qappsRequest &&
-                ['GET', 'HEAD'].includes(String(qappsRequest.method || '').toUpperCase())) {
-            const match = /^\/qapps(\/[^?#]*)?$/.exec(String(qappsRequest.requestURI || ''))
-            if (match) {
+        const qappsMatch = qappsRequest && ['GET', 'HEAD'].includes(String(qappsRequest.method || '').toUpperCase()) ?
+            /^\/qapps(\/[^?#]*)?$/.exec(String(qappsRequest.requestURI || '')) : null
+        if (qappsMatch) {
+            const qappsMode = String(ec.web.parameters.renderMode || '')
+            const tail = qappsMatch[1] || ''
+            const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
+            let transition = false
+            if (!documentMode && tail.length > 1) {
+                try {
+                    transition = sri.buildUrl('/apps' + tail).isTransition()
+                } catch (err) {
+                    transition = false
+                }
+            }
+            if (documentMode || transition) {
                 const query = String(qappsRequest.queryString || '')
-                const location = '/apps' + (match[1] || '') + (query ? '?' + query : '')
+                const location = '/apps' + tail + (query ? '?' + query : '')
                 ec.web.response.sendRedirect(location)
                 sri.sendRedirectAndStopRender(location)
             }

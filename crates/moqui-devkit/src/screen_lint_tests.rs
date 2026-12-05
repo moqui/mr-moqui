@@ -221,6 +221,15 @@ fn ranges_closures_and_maps() {
 fn gstrings_regex_decimals_and_types() {
     assert!(names("\"Hi ${name}\"").contains(&"gstring"));
     assert!(names("'Hi ${name}'").is_empty());
+    // an apostrophe in a comment, or a quote in a regular expression, opens no string: the quotes after it are read as
+    // they are, so a single-quoted text holding "${b}" is no GString
+    assert!(!names("// don't\nconst x = 'a \"${b}\" c'").contains(&"gstring"));
+    assert!(!names("/* it's */ const x = 'a \"${b}\" c'").contains(&"gstring"));
+    assert!(!names("const q = /\"/g; const t = '${a}'; const u = \"b\"").contains(&"gstring"));
+    assert!(!names("if (/['\"]/.test(s)) t = '${a} \"'").contains(&"gstring"));
+    // a `/` after an operand divides, and the GString after it is still found
+    assert!(names("const r = a / 2; const t = \"${c}\"").contains(&"gstring"));
+    assert!(names("// a note\nconst t = \"Hi ${name}\"").contains(&"gstring"));
     assert_eq!(names("a =~ /x/"), vec!["regex-operator"]);
     assert!(names("price * 10g").contains(&"decimal-literal"));
     assert!(names("price * 1.5").contains(&"decimal-point-literal"));
