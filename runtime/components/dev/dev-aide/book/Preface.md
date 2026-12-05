@@ -6,18 +6,14 @@ An agile approach to analysis and design
 
 David E. Jones
 
-© 2013 David E. Jones
-
-All Rights Reserved
+© 2013 David E. Jones. Revision 1.0 was published with all rights reserved; the author releases this edition under CC0
+1.0 (see the [README](README.md)).
 
 Revision 1.0
 
 The opinions and views expressed herein belong solely to the author and do not necessarily represent the opinions or
 views of any publisher or distributor of this book. Permission for the use of sources, graphics, and photos is solely
 the responsibility of the author.
-
-For permission to use any part of this work, please send an email to the author at:
-[dej@dejc.com](mailto:dej@dejc.com?subject=)
 
 ISBN-13: 978-1484184226
 

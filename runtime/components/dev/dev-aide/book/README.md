@@ -21,6 +21,8 @@ to those screens and the reference the dev agent's skills will cite.
 ## Changed since revision 1.0
 
 - The book's website address is out of the front matter: the site is no longer online.
+- The front matter's "All Rights Reserved" and its request to ask the author for permission are replaced by the
+  release of this edition under CC0 1.0.
 - The table of contents of the printed book is the Contents below.
 - The Preface's "About the Book" says what this edition is.
 - Chapter 8 is rewritten for Dev AIDE over a component in git: the features a tool should offer stay; the wikis,
