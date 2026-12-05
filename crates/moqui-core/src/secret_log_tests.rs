@@ -42,7 +42,8 @@ fn logged() -> (EntityFacade, Arc<SecretLog>) {
         row.set(field, Value::string(text));
     }
     row.create(&facade).unwrap();
-    let log = install(&facade);
+    // not the current log: a use of a secret handle by a test running beside this one would count in it
+    let log = install_alone(&facade);
     (facade, log)
 }
 
