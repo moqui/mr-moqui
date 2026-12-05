@@ -453,6 +453,12 @@ Two fixes the load runner's screens ran into.
 | screen URL | A file under a screen named like a transition with a render-mode extension (`goUrl.text`), or like a subscreen whose `render-modes` names that mode (`NewRun.qvue` beside `NewRun.xml`), is answered by the transition or the screen (its authorization, actions and `render-mode` text); Java's `ScreenUrlInfo` finds the file first and sends it | The raw file skipped the screen's authorization and template (`screen/url.rs` `claims_mode`) |
 | static files | A screen's sources are never sent as static files: a file a `render-mode` `text` of the screen beside it (`<stem>.xml`) or above it names by `location`, every `<stem>.tui.json` beside a screen `<stem>.xml`, and the render-mode files above. `<screen>.<mode>` then renders the screen, and any other name of one is not found; Java serves them. A file no screen text reads (a public island's `.qvue`, loaded by URL) stays static | A screen's template, read raw, gave away what its screen's authorization guards (`screen/static_files.rs` `is_screen_source`, `ScreenDef::text_locations`) |
 
+## Screen actions transition (BOSS UI review, 2026-12-05)
+
+| Area | Difference | Rationale / where documented |
+|---|---|---|
+| screen authz | The implicit `actions` transition is decided by the view of its target screen, as the screen's `.qvt` render is: the screen is checked with authorization required when it requires authentication, and its `<screen>/actions` frame is pushed with none required (recorded and counted against the tarpit). That is stricter than Java, whose `ActionsTransitionItem.run` pushes no frame and requires nothing. An explicit `AT_XML_SCREEN_TRANS` grant or deny of `<screen>/actions` no longer has any effect | A screen granted without inheritance answered its actions 403 to a user who could view it (BOSS ADM-UI-001; mr-boss granted `.../actions` transitions in data to get around it). `screen/render.rs` `run_transition_steps`, [Attack-Surface-Routes](../docs/security/Attack-Surface-Routes.md#transitions-every-screen-has); test `a_screens_actions_transition_answers_whoever_may_view_the_screen` |
+
 ## System and Tools apps (2026-11-10)
 
 Found when the Java System and Tools screens were compared with these ([Tools-Fancy](archive/Tools-Fancy.md) §11).
