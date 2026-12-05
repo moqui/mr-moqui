@@ -1494,7 +1494,8 @@
             const paginated = isPaginated(n);
             // an export alone is a tool too: an unpaginated list with only show-csv-button has its Export menu (COM-UI-006), as
             // ScreenQvtStatic.js navSlot counts it
-            const exports = ["show-csv-button", "show-xlsx-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true");
+            const exports = ["show-csv-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true") ||
+                (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"));
             if (!(cfg.headerDialog || cfg.savedFinds || cfg.selectColumns || paginated || exports) || ctx("hideNav") === "true") return;
             let out = '<div class="form-list-nav-row row items-center"><div class="col-xs-12 col-sm-6"><div class="row items-center">';
             const flush = () => { if (out) { w(out); out = ""; } };

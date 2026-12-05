@@ -617,8 +617,12 @@ fn the_qvt_fixture_screens_become_templates_that_compile() {
             // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
             assert!(html.contains("XLSX"), "{html}");
             assert!(!html.contains("XLS'") && !html.contains("XLS&#39;"), "{html}");
-            // an unpaginated list whose only tool is an export has its Export menu (COM-UI-006)
-            assert!(html.contains("ExportOnly"), "{html}");
+            // an unpaginated list whose only tool is an export has its Export menu in its nav slot (COM-UI-006)
+            let list = &html[html
+                .find(r#"<m-static-form-list name="ExportOnly""#)
+                .expect("ExportOnly")..];
+            let nav = &list[..list.find(r#"<template v-slot:header"#).expect("its header slot")];
+            assert!(nav.contains("nv.exportUrl('csv')"), "{nav}");
             // a row's default-field submit is no header-field submit: the Find submit is written (DefaultSubmit)
             let row_submit = &html[html
                 .find(r#"<m-static-form-list name="DefaultSubmit""#)
