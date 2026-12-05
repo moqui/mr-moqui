@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Summary.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/Summary.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Summary.xml"/>
-    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/Summary.xml"/>
     <section id="s8227" title="The phase">
         <element id="e5du9" kind="label" label="High-level activity">
             <shows>the phase's high-level activity as chapter 2 of the book writes it, in quotes, and that it is from The

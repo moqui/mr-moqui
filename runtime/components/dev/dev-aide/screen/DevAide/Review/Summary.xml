@@ -13,8 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Review's page (plans/Dev-HEMP.md 4): the high-level activity, who does it, its artifacts and its chapter
-    (template/HempParts.xml). The Phase page outline names the Review screen, which opens on this page, and its tag is
-    there (screen/DevAide/Review.xml). -->
+    (template/HempParts.xml). -->
+<!-- hemp: dev-aide:outline/PhasePage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Summary" default-menu-index="1">
     <actions>
