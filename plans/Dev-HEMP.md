@@ -1,7 +1,7 @@
 # Dev AIDE by HEMP
 
-2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05 (the schema and the
-link registry, §2.4). This plan makes HEMP the structure of
+2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05. Status: P0 to P5 and P7 done
+2026-12-05, P6 not started (§11). This plan makes HEMP the structure of
 [Dev AIDE](archive/design-dev-aide.md): its terms, its process as the menu, Coarchy's screens adapted for the
 requirements work, and a diagram-like overview of a site. It adds to the Dev AIDE design and changes its menu (this
 document's §4; the design's menu is the table in its §1); the decisions D1 to D22 cited here are that design's. The
@@ -64,7 +64,7 @@ Code is cited by function or section name where it has one, since line numbers m
 | H29 | The links are a registry (§3.3): for each, its reference type (all prefixed `hemp-`), what it is from and to, the file it is written in, its flow, whether a tag mirrors it and whether a state counts it. The schema, the extractor, the coverage lines and the trace are made from it. | Proposed 2026-12-05. The first draft listed twelve types in a parenthesis, with none for an experience paragraph, a requirement statement or the Screen Flow, and `implements` is already a service interface's reference type. |
 | H30 | What is built from a design carries a tag: a comment that is `hemp:` and the reference of the design item, in the screen, form, service, ECA rule, entity, field, data file, spec or code file made for it, when that file is in a component the user can write. The HEMP file still holds the link; the check holds the two equal. Usage links (a field's Data Mapping, an overlap's upstream screen) are in the HEMP file only (§3.4). | Decided with the user, 2026-12-05: tags in every implementation artifact, for the built-for links. Rust, `.qvue` and client JavaScript are not in the index, and a file read with no tool at hand should say what it is for. |
 | H31 | From code to its requirements and from a requirement to its code is one query, with no server: `moqui refs <name> --hemp`, the `artifact` tool's `trace`, and the Browser's Trace, all walking the registry's flow in one direction. `moqui check --hemp` reports a broken link or tag, a link without its tag and a tag without its link (§3.5). | Proposed 2026-12-05. The index answered "what references X" one step at a time and only for resolved references; a requirement is three or four steps from a screen. |
-| H32 | A change that breaks a link says so where it is made: a save's problems and a pull's answer list the HEMP links it broke, and the language server's rename rewrites HEMP links and tags instead of refusing the rename (§3.5). | Proposed 2026-12-05. Renaming a service in an editor nulls the link silently today, and from the renamed service "no requirements" looks the same as "lost". |
+| H32 | A change that breaks a link says so where it is made: a save's problems and a pull's answer list the HEMP links it broke, and the language server's rename rewrites the HEMP links that name the renamed artifact instead of refusing the rename; a tag needs no edit, as it names a HEMP item and stays with its element (§3.5). | Proposed 2026-12-05. Renaming a service in an editor nulls the link silently today, and from the renamed service "no requirements" looks the same as "lost". |
 | H33 | Two directories of §3 are renamed so that they do not echo the component's own: `hemp/data-statement/` (was `data/`) and `hemp/scenario/` (was `test/`). | Proposed 2026-12-05. `my-site:data/Party` read as a data file, and the index has a `data` kind. |
 | H34 | The story editor takes the behaviour of Coarchy's current editor (its "Edit", `EditProcessStoryV3`), in form-lists: edit in the row, add in the last row and below a row, select rows to Cut, Copy, Copy to, Move to and Delete, paste below a row, and restore a deleted activity (its tombstone, H28); with the Full Edit's filters on actor and text. Drag to reorder, which Coarchy's editor has in a `.qvue`, stays later (§5). The Existing System screen takes Coarchy's product evaluation as its precedent: Full Gap, Partial Overlap and Full Overlap for each activity, the product being the upstream components (H11). | Proposed 2026-12-05. The first draft described the two older editors; Coarchy's own gap and overlap record went unnoticed. |
 
@@ -222,8 +222,9 @@ tree for the implementation also found:
   offer candidates only.
 - The `artifact` tool's `refs` takes 200 with a count and no `truncated`, which it gains.
 - **The language server renames only fields, services, form fields and parameters** (`rename_target` in
-  `crates/moqui-host/src/lsp_rename.rs`). H32's rewrite is for those: the `hemp-maps` links and a service's links and
-  tags, with `safety_scan` accepting the HEMP files and boards it rewrote. Screens and entities have no rename there;
+  `crates/moqui-host/src/lsp_rename.rs`). H32's rewrite is for those: the `hemp-maps` links and a service's links, with
+  `safety_scan` accepting the HEMP files and boards it rewrote; their tags need no edit (a tag names a HEMP item and
+  stays with its element). Screens and entities have no rename there;
   HEMP's own Rename and Move (P2) cover HEMP files.
 - `moqui check` collects only `.xml` files: `--hemp` also collects boards and the tagged `.rs`, `.qvue` and `.js`
   files.
@@ -242,7 +243,8 @@ tree for the implementation also found:
   `save_text`), not the guided editors, which stage edits in buffers (`DA/src/buffers.rs`) until Save.
 - The book's figures as boards are made in P4 with the Boards screen, so that they are drawn and exported with the
   tool; until then the chapters show SVGs converted from the original OmniGraffle sheets ("New Artifact Flow" and
-  "Group Milestone Wireframe" in `diagrams/HempArtifactAndExampleDiagrams.graffle`).
+  "Group Milestone Wireframe" in `diagrams/HempArtifactAndExampleDiagrams.graffle`). (Amended 2026-12-05: so it was
+  built; §11's P0 row, which names the figures as boards, is P4's for them.)
 
 ---
 
@@ -288,7 +290,7 @@ A story file:
     </alternate>
     <break/>
     <activity id="a4tc" actors="Carrier" phase="later"><action>collects the shipment</action></activity>
-    <activity id="a9m4" removed="true"/>
+    <activity id="a9m4" actors="Clerk" removed="true"><action>checks the address</action></activity>
 </process-story>
 ```
 
@@ -344,7 +346,9 @@ An outline, with its links, and the screen made from it, with its tag:
   - A site's extension of an upstream screen: its `screen-extend:` artifact and that file's forms, never an `anchor:`
     of the base screen. The trace reaches it from the base screen through the extension's own `extend` reference.
   - An extended field: `field:<entity>.<field>` or the entity, never the `extend-entity:` artifact, which has no
-    children in the index.
+    children in the index. (Amended 2026-12-05, in P4: a data statement that Add to data model maps to an upstream
+    entity with no field names the site's `extend-entity:`, the registry's one target in a file the user can write,
+    which carries the tag; the upstream entity's own file is never tagged. With a field it names the field.)
   - An ECA rule only when it has an `id`: an unnamed rule's key is its target and an ordinal, and removing the rule
     before it moves the link to its neighbour.
   - Never a `job:`, `document:`, `email:` or `dbform:`: they are rows, in the database index only, so the server
@@ -378,9 +382,13 @@ Every item that a link can name has an id:
   different ids and merge.
 - **A duplicate id is an error**, in the extractor and in the check, never "the first one wins" (which is what the
   index does with two rows of one id).
-- **A deleted item leaves a tombstone** (`<activity id="a9m4" removed="true"/>`), which the index keeps as an
-  artifact marked removed. A review, a board and an old commit's trailer then resolve to "removed", and Restore in
-  the story editor is undoing it (H34).
+- **A deleted item leaves a tombstone**: the item marked `removed="true"`, its content kept
+  (`<activity id="a9m4" actors="Clerk" removed="true"><action>checks the address</action></activity>`), so Restore in
+  the story editor is undoing it, dropping the mark (H34). The index keeps it as an artifact marked removed and reads
+  none of its content (no actor, detail or link of it is a reference, and the checks pass it by); a review, a board
+  and an old commit's trailer then resolve to "removed". A Restore meets the save's checks as any edit does (a loop of
+  detailed stories is refused, an actor since undefined is reported). (Amended 2026-12-05, in P2: the tombstone first
+  dropped the content.)
 - **A file's name is its identity**; `title` is what is shown and may change freely. A file named for another
   artifact (`analysis/<Story>`, `scenario/<Story>`, `review/<Story>`, `experience/<Actor>`) also names it in an
   attribute, and is renamed with it.
@@ -446,7 +454,9 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
   - Rust, JavaScript: `// hemp: my-site:process/ReserveInventory` on a line of its own, above the function.
   - `.qvue`: the HTML comment in its template or the line comment in its script.
   - A spec: the line comment above a `feature(`, naming the scenario step it covers
-    (`// hemp: my-site:scenario/FulfilOrder#c5jx`).
+    (`// hemp: my-site:scenario/FulfilOrder#c5jx`). (Amended 2026-12-05, in P5: no step links the spec, so the
+    scenario's `spec` link covers its steps' tags; the registry declares it on the `spec` row, `covers_items`, the only
+    link that does.)
 - **Where one is required.** On the target of every link whose Tag column says yes, when the target's file is in a
   component the user can write. Never in a locked upstream file: an overlap's screen and a mapped upstream field are
   usage, and their link is in the HEMP file only.
@@ -510,7 +520,7 @@ memory index, the rows, and another project's index), as the autodoc's `DocIndex
 | --- | --- |
 | `hemp.broken` | a link or a tag to nothing; with "moved to ...?" when the same change added an artifact of the kind and short name |
 | `hemp.untagged` | a built-for link whose target, in a writable component, has no tag naming the item |
-| `hemp.unlinked` | a tag naming an item that has no link to the tagged artifact (for a file the index reads) |
+| `hemp.unlinked` | a tag naming an item that has no link to the tagged artifact (for a file the index reads); amended 2026-12-05, in P5: a scenario step's tag is linked by its scenario's `spec` link (`covers_items` on that registry row), and no other link covers an item |
 | `hemp.duplicate-id` | two items of one id in a file: an error |
 | `hemp.loop` | a loop of detailed stories: an error, and the save that would make one is refused |
 | `hemp.alias` | a link or tag that resolves through `was`, naming the new reference |
@@ -524,15 +534,17 @@ The others are warnings, with the story checks of §8.
   already works out what a save removed and added (`apply` in `crates/moqui-devkit/src/index/mod.rs`); today it
   unresolves the references silently.
 - A pull: its answer lists them beside the extensions it affected.
-- The language server's rename rewrites HEMP links and tags. Without this it would refuse: it expects an attribute's
-  value to be the old short name, and its scan of every text file would find the name in a `hemp/` file or a board.
+- The language server's rename rewrites the HEMP links that name the renamed artifact. Without this it would refuse:
+  it expects an attribute's value to be the old short name, and its scan of every text file would find the name in a
+  `hemp/` file or a board. A tag needs no edit: it names a HEMP item, not the artifact it is on, and stays with its
+  element, so the index reads it from the renamed artifact.
 
 **Commits (H21).**
 
-- The trailer is `Activity: <reference>`, one a line, several allowed; Dev AIDE's `with_trailer` (`DA/src/git.rs`)
-  writes one task line today.
+- The trailer is `Activity: <reference>`, one a line, several allowed; Dev AIDE's `with_trailers` (`DA/src/git.rs`)
+  writes them with the task's line, each once, and a closing keyword (`Fixes #12`) in a paragraph of its own (§12).
 - It is read from the message's body by matching the whole line, in every root: not with git's trailer parsing,
-  which may give nothing when a `Fixes #12` line (no colon) is in the same paragraph (to be tested in P5), and not
+  which gives nothing when a `Fixes #12` line (no colon) is in the same paragraph (tested in P5, §12), and not
   with `--grep`, where `#a7k` matches `#a7k2`.
 - Publish offers activities from what changed: for each changed hunk the nearest artifact by line, and from it the
   trace toward requirements; the tags of changed files the index does not read; and a changed HEMP file's own
@@ -572,6 +584,29 @@ The others are warnings, with the story checks of §8.
 
 A component built from scratch has no analysis, and every activity counts as a gap (§7.1). The optional links, the
 tags and the commits never change a state.
+
+Amended 2026-12-05, in P3 (`States` in `DA/src/hemp/state.rs`, the one rule `get#HempStory`, `get#HempAnalysis` and the
+Overview read): "least advanced" is the order unknown, not analysed, overlap broken, not supported, gap, partial
+overlap, designed, implemented, overlap, no system interaction, not applicable, functionally supported, accepted (an
+overlap and an activity with no system interaction need nothing built, so they stand with an implemented one). Of
+several analysis items naming one activity, the partial overlap, then the gap, then the overlap, then no system
+interaction (the Overview's rule, moved there). "Broken" is an overlap, full or partial, of the kind taken, that names a
+screen or service the index does not have; while the index is not built nothing is verified. The newest review item of
+an activity decides over the analysis: not supported, else accepted when the Expert User accepted (`accepted` an
+xs:boolean, "true" or "1"), else functionally supported or not applicable. "Newest" is by file order: there is one
+review file per story (`review/<Story>.xml`), its rounds and items in the order written, so the later item of an
+activity is its newer mark. A high-level activity whose detailed story is in a component not loaded, or is not there,
+is unknown; one whose detailed story has no live activity keeps its own state. The walk's visited set is the path of
+detailed stories from the activity asked about, so a story two activities detail is the same story to both, and the
+activity that closes a loop keeps its own state; a story's state that no loop cut is kept, so each story is walked
+once. The state reads every loaded set, so an item of any component
+may name an activity; the Overview's overlap and gap cards count each activity's own analysis by the same rule, and its
+list adds the counts by state.
+
+Amended 2026-12-05, in P5: "newest" is not file order across files. A round of a high-level story's review has an item
+for each activity of its detailed stories, so one activity can have items in two review files, and the files are read
+by name. The newest item of an activity is the one of the round with the greatest `started` (ISO-8601, compared as
+text), and of two rounds that started together the later in file order.
 
 ---
 
@@ -780,12 +815,20 @@ can be saved as a spec skeleton through the service writer's Save as spec, which
 and writes the scenario's tag in the spec, and each step's above the feature made for it (§3.4). The component's
 specs are its Low Level (Task) Test Scenarios, listed below the scenarios.
 
+Amended 2026-12-05, in P5: Save as spec writes the scenario's spec into the acceptance suite,
+`test/acceptance/<Story>.spec.js`, run with `./moq accept <component> --spec <Story>`: AGENTS.md puts complete scenarios
+there, and a High Level Test Scenario walks a story end to end. Its features are ignored until written, so the spec
+fails nothing. The component's regression specs stay its Low Level (Task) Test Scenarios, which the Overview's card
+counts; the specs list below the scenarios shows both suites, each labelled.
+
 ### 7.6 Boards
 
 The Boards screen lists the component's boards, `board/` and the outlines' layout sketches, with their previews and
 the artifacts their elements link to; New board, and Open in each row. A board opens in `m-whiteboard` in file mode
 (H23) with the wireframe and flowchart libraries, and with `hemp:` and `artifact:` links (H24): selecting a linked
 element shows the artifact's name and Open, and Link to on an element picks an artifact by the index's search.
+(Amended 2026-12-05, in P4: a board's preview is kept in the runtime's cache, `runtime/tmp/dev-aide/board-previews/`,
+never in the repository, made by each Save; a board changed outside its editor shows none until its next Save.)
 
 - **Interview boards.** A requirements session with the Expert User is drawn on a board; the analyst writes the
   activities in the story editor and links the board's notes to them (Link to).
@@ -941,7 +984,8 @@ existing spec recipes'.
 The existing recipes then start from a design: "add a field and show it" from a data statement and an outline
 element. Before changing an artifact the agent asks the `artifact` tool for its trace (§3.5), so it knows the
 activity and the design it is changing. The Assist prompts on HEMP screens name the artifact open, as the artifact
-prompts do today.
+prompts do today. (Amended 2026-12-05, in P7: each also loads its role's skill by its `@name`, as the
+procedure skills' own chips come after the app's prompts and are cut at eight.)
 
 ---
 
@@ -959,7 +1003,29 @@ prompts do today.
 | P7 | The role skills | Agent evals with replays, as `DA/test/agent/` has |
 | Later | Stories edited on a board, after the process editing plan ([Comms-Whiteboard §7](archive/Comms-Whiteboard.md#7-process-editing-on-a-board)); Graphic Design, End User Documentation, Deployment and Migration Plan; a design pinned to the story revision it was made from, with the differences since; a spec feature's result shown on its scenario step | |
 
-The whiteboard is built: P0 uses its file type for the figures, and P4 its file mode, skeletons, links and libraries.
+The whiteboard is built: P4 uses its file type for the book's figures, and its file mode, skeletons, links and libraries
+for the Boards.
+
+**Status.** P0, P1, P2, P3, P4 and P5 are done (2026-12-05), each with its part of Dev AIDE's own set in `DA/hemp/` and its
+chapters, and P7 is done (2026-12-05). P6 is not started. Where the build departed from this plan, the plan was amended
+where it says so:
+
+- The book's figures were drawn as boards in P4, with the Boards screen, not in P0; the chapters showed converted SVGs
+  until then (§2.4, amended).
+- A board's preview is kept in the runtime's cache (`runtime/tmp/dev-aide/board-previews/`), never in the repository,
+  and a board changed outside its editor shows none until its next Save (§7.6, amended in P4).
+- A tombstone keeps its item's content, so Restore is undoing the delete (§3.2, amended in P2).
+- The derived state's order puts an overlap and no system interaction beside implemented, and says which of several
+  analysis items and review items decides (§3.6, amended in P3).
+- The existing screens moved with their paths and no old path is kept (§4, amended in P1); a data statement mapped to an
+  upstream entity with no field names the site's `extend-entity:` (§3.1, amended in P4).
+- P7's role skills are `DA/skill/hemp-interview.md`, `hemp-analysis.md`, `hemp-outline.md`, `hemp-data.md` and
+  `hemp-review.md`, and `moqui-dev.md` says how a `hemp/` file is written; the Assist prompts of the HEMP screens load
+  their role's skill by its `@name`, since the drawer's prompts stop at eight before the skills' own chips sort in
+  (§10, amended in P7). The evals of the interview and the outline skills replay hand-authored model replies, as the
+  other dev agent tasks do (`DA/test/agent/replay/README.md`), with a third of `hemp-data` writing a built-for link with
+  its tag; a live model's run of them is what tests the skills' wording. `hemp-review` follows P5's files: a story's
+  scenario and its spec's features, and its review's newest round, whose marks stay the user's (§7.5).
 
 **Rules for every phase.**
 
@@ -1006,6 +1072,12 @@ Proposed on 2026-12-05 and open to change: H29, H31, H32, H33 and H34. Left open
   feature. Proposed: later (§11).
 - **Rust in `crates/`.** Its tags have no link on the HEMP side, since no component holds it (§3.4). Accepted for Dev
   AIDE's own set unless a way to name a crate's file from a HEMP file is wanted.
-- **Git's trailer parsing** beside a `Fixes` line, to be tested in P5 (§3.5); the plan does not depend on it.
+- **Git's trailer parsing** beside a `Fixes` line: tested in P5 (§3.5) with git 2.54. `git interpret-trailers --parse`
+  and `git log --format=%(trailers:key=Activity)` give nothing for a message whose last paragraph is `Fixes #12` and two
+  `Activity:` lines: git takes a paragraph as trailers only when every line is `Key: value`, or when a quarter are and
+  one is a trailer git knows (`Signed-off-by:`), and `Fixes #12` has no colon. With the `Fixes` line in a paragraph of
+  its own, or with a `Signed-off-by:` among them, both give the activities; an indented line is never one. So Dev AIDE
+  reads whole lines (`activity_lines`), and `with_trailers` writes a closing keyword in a paragraph of its own, which
+  keeps its own commits readable by git's parsing too (`DA/src/activity/commits_tests.rs`). Closed.
 
 Editing stories on a board waits for the process editing plan (H26).

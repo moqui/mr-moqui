@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Process Stories (plans/Dev-HEMP.md 4, 5, H34): a tab for each way to work on a component's stories, Find first. A
+    tab of one story takes the story found (component, story), which the tabs carry. -->
+<!-- hemp: dev-aide:outline/Menu -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Process Story" default-menu-index="3">
+    <subscreens default-item="Find">
+        <subscreens-item name="Find" menu-title="Find" menu-index="1" location="component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml"/>
+        <subscreens-item name="Edit" menu-title="Edit" menu-index="2" location="component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml"/>
+        <subscreens-item name="View" menu-title="View" menu-index="3" location="component://dev-aide/screen/DevAide/Requirements/Stories/View.xml"/>
+    </subscreens>
+    <widgets>
+        <subscreens-panel id="dev-aide-stories" type="tab"/>
+    </widgets>
+</screen>

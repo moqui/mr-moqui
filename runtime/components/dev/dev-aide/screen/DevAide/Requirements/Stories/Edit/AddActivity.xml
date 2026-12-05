@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The story editor's Add below and Alternate flow dialog (plans/Dev-HEMP.md 5): an activity with a new id below the
+    row after (add#HempActivity, after the row's alternate flows), or in the alternate flow after a primary activity
+    (add#HempAlternate, the flow made when there is none), given the story's hash as the editor read it. -->
+<!-- hemp: dev-aide:outline/StoryEditor -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="story" required="true"/>
+    <parameter name="hash"/>
+    <parameter name="findActor"/>
+    <parameter name="findText"/>
+    <parameter name="findState"/>
+    <parameter name="after"/>
+    <parameter name="alternate"/>
+
+    <transition name="addActivity">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const values = {component, rootId, story, hash, after: after || '', actors: lib.actorsText(actorIds),
+                condition: conditionText || '', action: actionText || '', phase: phase || ''}
+            if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
+            else lib.write(alternate == 'Y' ? 'add#HempAlternate' : 'add#HempActivity', values)
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const read = lib.read('get#HempStory', {component, rootId, story})
+            actorChoices = (read.actors || []).map(actor => ({value: actor.id, label: actor.name}))
+            const row = (read.rows || []).find(item => item.key == after)
+            afterText = row ? (row.kind == 'break' ? 'the paragraph break' : row.text) : ''
+            ]]></script>
+    </actions>
+    <widgets>
+        <label type="p" text="${alternate == 'Y' ? 'In the alternate flow after: ' : 'Below: '}${afterText}" style="m-muted" condition="afterText"/>
+        <form-single name="AddActivity" transition="addActivity" focus-field="actorIds">
+            <field name="component"><default-field><hidden/></default-field></field>
+            <field name="rootId"><default-field><hidden/></default-field></field>
+            <field name="story"><default-field><hidden/></default-field></field>
+            <field name="hash"><default-field><hidden/></default-field></field>
+            <field name="findActor"><default-field><hidden/></default-field></field>
+            <field name="findText"><default-field><hidden/></default-field></field>
+            <field name="findState"><default-field><hidden/></default-field></field>
+            <field name="after"><default-field><hidden/></default-field></field>
+            <field name="alternate"><default-field><hidden/></default-field></field>
+            <field name="actorIds"><default-field title="Actors"><drop-down allow-multiple="true" allow-empty="true">
+                <list-options list="actorChoices" key="${value}" text="${label}"/></drop-down></default-field></field>
+            <field name="conditionText"><default-field title="Condition" tooltip="When it happens, optional: When all items are picked"><text-line size="50"/></default-field></field>
+            <field name="actionText"><default-field title="Action" tooltip="What the actor does, an active verb phrase: records the packed quantities"><text-line size="50"/></default-field></field>
+            <field name="phase"><default-field title="Phase" tooltip="For trimming scope: now, next, later, or a name of the team's"><text-line size="10"/></default-field></field>
+            <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

@@ -21,6 +21,8 @@ procedure.
    - A golden's source (`moqui-host.d.ts`, a proto, the bundled screens): rewrite it by its variable, read the diff.
    - The framework's components, the conf or its XSDs, `moq`, `scripts/`: `./moq test-framework`.
    - An application: `./moq test-apps`, and `moqui lint --screens` for a changed screen.
+   - A component with a `hemp/` set, when its HEMP files or what they link or tag changed: `moqui check --hemp
+     <component dir>` (`./moq run check --hemp ...`); its errors (a duplicate id, a detail loop) fail it.
    - An acceptance test you added or changed: that test alone (`./moq accept <component> --spec Name`). Its
      component's whole acceptance suite only with the user's permission; no other acceptance test, no load test, no
      `./moq test-all` unless the user asks.
@@ -35,5 +37,6 @@ procedure.
 4. **Format only your files** (`rustfmt --edition 2021 --config-path rustfmt.toml <file>`, Prettier for JS and XML),
    then read `git diff -U0` for hunks that are not yours and put them back.
 5. **Commit in each repository that changed**, one topic a commit, the message saying what changed and why (and any
-   behaviour a caller sees change). Fix a failure before committing; if one is unrelated and fails alone on the
-   committed tree too, say so in the report rather than hide it.
+   behaviour a caller sees change). A commit that delivers a HEMP activity ends with its trailer, one a line with the
+   component: `Activity: my-site:story/FulfilOrder#a7k2`. Fix a failure before committing; if one is unrelated and
+   fails alone on the committed tree too, say so in the report rather than hide it.

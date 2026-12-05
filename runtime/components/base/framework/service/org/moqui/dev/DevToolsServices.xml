@@ -194,6 +194,44 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="indexStamp" type="Map"><description>The state of the index read: hash (of each
                 file's location and content hash), builtAt (epoch milliseconds) and files.</description></parameter></out-parameters>
     </service>
+    <service verb="get" noun="HempTrace" type="rust" location="moqui_devkit::service::get_hemp_trace"
+            allow-remote="false" read-only="true">
+        <description>The HEMP trace (plans/Dev-HEMP.md 3.5): from code to the designs, activities, stories and
+            requirements it was built for, or from a requirement, story, activity or design to what is built for it,
+            over the HEMP links and tags of the artifact index. The name is looked up exactly, never by its nearest
+            match.</description>
+        <in-parameters>
+            <parameter name="name" required="true"><description>An artifact id (screen:component://..., activity:...),
+                a HEMP reference with its component (example:story/GroupManagerReviewsGroupTasks#a3wcn), or a file by
+                its component:// location or absolute path, which starts from every artifact it defines.</description></parameter>
+            <parameter name="toward"><description>requirements or implementation; left out, implementation from a HEMP
+                item or file and requirements from anything else.</description></parameter>
+            <parameter name="limit" type="Integer" default-value="500"><description>The most artifacts the trace holds; past
+                it the trace is truncated.</description></parameter>
+            <parameter name="components" type="Object"><description>Loaded components by name (a list or comma
+                separated): trace over a memory index of their files read now, as moqui refs reads its own, instead of
+                the rows. Refused with project or projectId.</description></parameter>
+            <parameter name="projectId"><description>An allowed project (DevArtifactProject) by its id, read on any
+                instance with the AIDE_READ permission (or a Dev AIDE one on a dev instance); its own index only, never
+                this server's. An unknown or disallowed id is an error.</description></parameter>
+            <parameter name="project"><description>Another Moqui project on this machine by its absolute directory (a Java
+                Moqui checkout, an MR Moqui clone or runtime), read into memory on first use and kept fresh with its
+                files; left out, this server's own runtime. Either only on a dev instance for a Dev AIDE permission;
+                elsewhere name the project by projectId.</description></parameter>
+            <parameter name="projectLayout"><description>java: read the project as a Java Moqui checkout whatever its
+                sources; left out, its layout is found from its marker paths.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="trace" type="Map"><description>start (and starts, for a file's artifacts), toward, nodes
+                (id, kind, name, component, path, line, summary, depth, removed), edges (from, to, refType, path, line,
+                and was when the link resolved through the target's earlier reference), unverifiable, broken, files
+                (linked files with no tag), counts by kind and truncated; each file as its component:// location.</description></parameter>
+            <parameter name="candidates" type="List"><description>For a name that is no artifact's id, in place of the
+                trace: the artifacts its text matches best, to choose from.</description></parameter>
+            <parameter name="indexStamp" type="Map"><description>The state of the index read: hash (of each
+                file's location and content hash), builtAt (epoch milliseconds) and files.</description></parameter>
+        </out-parameters>
+    </service>
     <service verb="rebuild" noun="ArtifactIndex" type="rust" location="moqui_devkit::service::rebuild_artifact_index"
             allow-remote="false">
         <description>Read every component file whose hash changed into the index now; with full, every file. With

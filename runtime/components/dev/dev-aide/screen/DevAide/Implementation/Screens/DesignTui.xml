@@ -114,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
             hasEditTarget = !!screen.edit
             canEdit = !!(view && view.tier !== 'view' && screen.edit && !editFile.readOnly && base)
             screenName = view ? view.location.split('/').pop().replace(/\.xml$/, '') : ''
+            designedArtifact = view ? 'screen:' + view.location : ''
             headerText = view ? [view.location, view.urlPath || '', view.upstream ? 'upstream' : 'site'].filter((part) => part).join(' · ') : ''
             editsGo = !view ? '' : !screen.edit ? ec.l10n.localize('This screen is upstream and there is no site component to extend it in: create one in Repositories')
                 : extension ? 'Extension mode: every edit goes to the site\'s ' + screen.edit.path : 'Edits go to ' + screen.edit.path
@@ -208,6 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="${workspaceBase}" url-type="plain" text="Open in Workspace" link-type="anchor" condition="workspaceBase"/>
                     <link url="/qapps/dev/Artifacts/Refs?artifactId=${encodeURIComponent('screen:' + view.location)}" url-type="plain" text="References" link-type="anchor"/>
                 </row-col></container-row>
+                <section-include name="HempDesignedBy" location="component://dev-aide/template/HempParts.xml"/>
                 <label text="Read only: ${readOnlyReason}" type="p" style="text-warning" condition="readOnlyReason"/>
                 <label text="The unsaved changes of this screen were kept two hours and are gone: make them again." type="p" style="text-warning" condition="bufferExpired"/>
                 <section name="Pending" condition="pendingText"><widgets>

@@ -52,14 +52,14 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 
 | Menu | Path (`/qapps/dev/...`) | What |
 | --- | --- | --- |
-| **Overview** (the default) | `Overview` | The HEMP artifacts by the artifact diagram's groups, in the process's order, each linking its screen where there is one; in its header Publish of each root's unpublished site changes and the restart a change waits for |
-| **Requirements** | `Requirements` | The phase's page |
-| **Existing System** | `ExistingSystem` | The phase's page |
-| **User Interface Design** | `UiDesign` | The phase's page |
-| **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Model (`TechnicalDesign/DataModel`, the entity modeler) and Initial Data (`TechnicalDesign/InitialData`, the data files) |
+| **Overview** (the default) | `Overview` | The book's artifact diagram for one component, a card per artifact type with its count and coverage line, each opening its screen (or its book section); in its header the component picker, Publish of each root's unpublished site changes and the restart a change waits for. The list twin, `OverviewList`, is the terminal's and a phone's |
+| **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
+| **Existing System** | `ExistingSystem` | Its page (`Summary`) and Overlaps and Gaps (`ExistingSystem/Analysis`): a story's activities with their Overlap and Gap Descriptions and state ([Existing System](#existing-system)) |
+| **User Interface Design** | `UiDesign` | Its page (`Summary`), Screen Outline (`UiDesign/Outlines`: the outlines with Create screen, Finish and attached images) and Screen Flow Diagram (`UiDesign/Flow`) ([User Interface Design](#user-interface-design)) |
+| **Technical Design** | `TechnicalDesign` | Its page (`Summary`), Data Statement (`TechnicalDesign/DataStatements`), Data Model (`TechnicalDesign/DataModel`, the entity modeler), Data Mapping (`TechnicalDesign/DataMapping`), Initial Data (`TechnicalDesign/InitialData`, the data files), Process Outline (`TechnicalDesign/ProcessOutlines`) and System Interface (`TechnicalDesign/SystemInterfaces`) ([Technical Design](#technical-design)) |
 | **Implementation** | `Implementation` | Its page (`Summary`), Screen (`Implementation/Screens`, the screen builder), Service & API (`Implementation/Services`, the service writer), ECA Rule (`Implementation/Rules`) and Customization (`Implementation/Customizations`) |
-| **Review** | `Review` | The phase's page |
-| **Boards** | `Boards` | What a board is: a drawing kept with the designs |
+| **Review** | `Review` | Its page (`Summary`), Implementation Review (`Review/Implementation`) and Test Scenario (`Review/TestScenarios`: the High Level Test Scenarios, and the component's specs below them) ([Review](#review)) |
+| **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
 | **Book** | `Book` | The HEMP book, a chapter a page |
 
@@ -68,6 +68,296 @@ A phase's page quotes the high-level activity chapter 2 of the book gives it, sa
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
+Dev AIDE's own requirements and designs are a HEMP set, `runtime/components/dev/dev-aide/hemp/`: the book's chapter 2 as
+its summary story with a detailed story for each phase, the roles, the business case, an outline of each HEMP screen
+and the menu, and process outlines of the services more than one screen uses; its screens, services and Rust modules
+carry the tags. Pick `dev-aide` in the Overview to see it, and check it with
+`moqui check --hemp runtime/components/dev/dev-aide`.
+
+### The Overview
+
+The Overview ([Dev-HEMP §6](../../plans/Dev-HEMP.md#6-overview-and-trace)) draws the book's artifact diagram for one
+component on a pan-and-zoom layer (`Overview.qvue`): Requirements top left, the Gap and Overlap Descriptions to its
+right, Design below right, Implementation below left, Business Implementation under it, Test Definition at the bottom
+and the role legend top right, with the book's arrows, dashed where the book dashes them. The places are fixed
+(`pure.hempMap` in `screen/devstatic/DevAide.js`, checked by the client spec). Each card is in its role's colours and
+carries the role's short form, which the legend spells out; it shows the artifact's count and one coverage line, and
+opens the artifact's screen, or its section of the book where Dev AIDE has no screen yet. Graphic Design, End User
+Documentation and the Deployment and Migration Plan are dimmed. Below 600 px, and in the terminal, the page is the list
+twin (`OverviewList.xml`): a heading per group and a row per card with its count, coverage, split by component, maker
+and About.
+
+The counts are one call, `OverviewServices.get#HempOverview` (`src/overview.rs`, view tier), for the component picked
+(the site component by default; the picker offers the components with a `hemp/` set). It reads the component's `hemp/`
+files directly, so a worktree's set is counted as it is on disk, and asks the artifact index only what is built:
+whether a design's `implements`, `prototype` and `spec` links name an artifact that is there, and how many entities and
+extensions, services, data files and specs the component has. For a site component the counts follow its stories'
+`detail` links into other components, upstream ones included, counting there only the stories reached and the items
+that name their activities, and every card says so ("41 activities, 12 upstream", and the split by component in the
+list). The overlap and gap cards count each activity's own analysis by the rule of the derived state
+([Existing System](#existing-system)): a component with no analysis counts every activity as a gap, and an activity
+that several analysis items name counts as the partial overlap, else the gap, else the overlap. The list also gives the
+counted activities by their derived state ("3 gap, 2 designed, 1 overlap"), the state a story's rows show. One with no
+`hemp/` set shows zeros and "start with a Process Story". While the index is being built, the designs' links count as
+written and the index's own counts wait.
+
+| Card | Count | Coverage line |
+| --- | --- | --- |
+| Business Case | objectives | activities linked to an objective |
+| Requirement Statement | statements | ideas not yet incorporated |
+| Experience Story | stories | |
+| Process Story | stories and activities | activities without an actor definition |
+| Actor Definition | actors | |
+| Overlap Description, Gap Description | the activities of each (a partial overlap is an overlap) | activities not analysed |
+| Screen Outline | outlines | gap activities (a gap or a partial overlap) an outline element names |
+| Functional Wireframe | outlines with a prototype the index has, or an image beside them | outlines with only a layout sketch |
+| Screen Flow Diagram | its transitions, the outlines' `target` links | |
+| Data Statement | statements | statements with something made for them in the model |
+| Data Model | the component's entities and extensions (index) | |
+| Data Mapping | outline and interface fields mapped | fields without a mapping |
+| Initial Data | the component's data files (index) | |
+| Process Outline, System Interface | of each | those with a service |
+| Screen | outlines with a finished screen | |
+| Service & API | the component's services (index) | |
+| High Level Test Scenario | scenarios | stories with one |
+| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | specs a scenario names |
+
+### Requirements
+
+The Requirements screens ([Dev-HEMP §5](../../plans/Dev-HEMP.md#5-coarchys-screens-in-dev-aide); how each is used is
+chapter 3 of [the book](../../runtime/components/dev/dev-aide/book/Gathering-Requirements.md)) are XML screens, form-lists
+and dialogs, the same in the browser and the terminal, over `HempServices` (`src/hemp/`): one operation a submit, each
+through the save pipeline, so a write has the audit, the lock, the problems and the reload log every save has. Each has
+the component picker (the site component by default; `get#HempComponents`), the file it edits with Text (the Workspace
+at that file), read only and why for an upstream set the user may not write, and one help link named for its artifact
+that opens its section of the book in a dialog with Open in Book (`template/HempParts.xml` HempHead and HempLinks,
+`template/HempTransitions.xml` for the pickers and the link writes, `service/org/moqui/devaide/HempScreens.js` for what
+the screens make of the answers).
+
+- **Process Story › Find**: the tree of the component's summary and detailed stories to any depth, across components
+  (`get#HempStoryTree`), a story not there, not loaded, shown above or in a loop marked; New story (a story or a time
+  flow).
+- **Process Story › Edit**, the story editor: the rows of `get#HempStory`, each activity's actors, condition, action and
+  phase edited in its row and saved with no dialog, a new one in the last row; Move up and down; in a row's More, Add
+  below and Alternate flow (`Edit/AddActivity`), Paragraph below, Paste below, the detailed story (`Edit/Detail`, any
+  story of any component or a new one; a loop is refused, the refusal naming it) and the objectives the activity serves
+  (`Edit/Objectives`, `set#HempActivityObjectives`); the selected rows Cut, Copy, Copy to, Move to (another story or
+  component), Make a detailed story (`split#HempActivities`) and Delete; the clipboard's contents; the deleted
+  activities with Restore; filters on actor and text (and the state, where the rows have one); a time flow's period
+  column, Add period and Remove period; a Commits column with the commits that deliver each activity
+  (`Edit/Commits`, `VcsServices.get#ActivityCommits`): every root's commits whose message has the line
+  `Activity: <the activity>`, whoever made them, read by whole line from at most 2000 commits of each root's HEAD,
+  once per HEAD. A commit is a list on the row: the trace never walks it and it changes no state. Every write passes
+  the story's hash as read, so a story saved by another first is refused ("changed since it was read; reload") and
+  the page shows it again. Rename, in the story's More
+  (`move#HempFile`), gives the file a new name and rewrites every link and tag that names the story or its activities,
+  in the HEMP files and boards of the sets in scope and in the tags of what was built, in one change set; the story
+  keeps its old name as its alias (`was`), so a link not rewritten resolves with a warning. Move to and Make a detailed
+  story rewrite the links of the activities they move the same way.
+- **Process Story › View**: the story as prose, a high-level activity in bold linking its detailed story, the detailed
+  stories to any depth below with Show and Hide; or as a numbered outline (2.1, 2.1.3); Print is the screen in
+  `html-print`.
+- **Actor Definition**: `actors.xml` edited in rows (nature, description), New actor, Rename (`rename#HempActor`),
+  Delete (refused while an activity names the actor) and Restore; Read as a glossary, then each actor's activities.
+- **Requirement Statement**: `requirements.xml`, statements and ideas (open or incorporated) edited in rows, New, Delete,
+  Restore, and each item's Activities (`requires`, `incorporates`) linked by a picker of the stories' activities.
+- **Business Case**: `business-case.xml`, its title and description, the narratives (any titled section, Markdown), the
+  objectives general and detailed with their priority, each objective's Activities, and Read.
+- **Experience Story**: the actors' experience stories, New experience story, and an actor's paragraphs edited in rows,
+  added in the last row or below one, each with its Activities (`experience`); Read.
+
+### Existing System
+
+Existing System › Overlaps and Gaps (`ExistingSystem/Analysis.xml`, [Dev-HEMP §7.1](../../plans/Dev-HEMP.md#71-existing-system);
+the method is chapter 4 of the book, which its About opens) records how the existing system, the upstream components,
+supports each activity of a story. Pick the component (the site component by default) and the story; its live
+activities are listed in order, each with its state and the descriptions that name it. Select rows and Describe the
+selected for an overlap, a partial overlap, a gap or no system interaction with its text; a description's row has
+Edit (kind, text, the activities it covers), Upstream (the screens and services that do an overlap, picked from the
+artifact index's search by their exact ids, at most 20 a search; only the upstream components', since a site
+component's artifact is left out of the search and refused by the services), Delete (a tombstone) and Restore. An
+upstream set is read only: its actions are shown disabled with the reason. The descriptions are `hemp/analysis/<Story>.xml`, made by the first one with the story it is named for, each
+an `<overlap>` (`extent="partial"`) or `<gap>` (`kind="no-system-interaction"`) with `analysed` links to its activities
+and an overlap's `existing` links. The services are in `HempServices.xml` (`src/hemp/analysis.rs`):
+`get#HempAnalysis` (view tier), `create#HempAnalysisItem` and `update#HempAnalysisItem` (extend tier for a site
+component, as every HEMP write); a delete is `delete#HempItem`, an upstream artifact `add#HempLink` and `remove#HempLink`
+of the type `existing`. Each write takes the file's `hash` as read and is refused when the file changed since.
+
+An activity's **derived state** ([Dev-HEMP §3.6](../../plans/Dev-HEMP.md#36-derived-state-h10)) is one function,
+`States` in `src/hemp/state.rs`, which `get#HempStory` (each activity row's `state` and `stateText`, and its `state`
+filter), `get#HempAnalysis` and the Overview read. From least to most advanced: unknown (a high-level activity whose
+detailed story is in a component not loaded, or not there), not analysed, overlap broken (an overlap whose upstream
+screen or service is gone from the index), not supported, gap, partial overlap, designed (a gap or partial overlap that
+an outline element, a process outline or an interface designs; a data statement alone does not), implemented (each of
+those designs has an `implements` link to something the index has; a prototype does not count), overlap, no system
+interaction, not applicable, functionally supported and accepted (the newest review item's marks). A component no
+analysis names has every activity a gap. A high-level activity has the least state of its detailed story's activities.
+The optional links (an element's form, `code` files), the tags and the commits never change a state; while the index is
+not built, nothing built can be verified and a link counts as written.
+
+### User Interface Design
+
+User Interface Design › Screen Outline (`UiDesign/Outlines.xml`, [Dev-HEMP §7.2](../../plans/Dev-HEMP.md#72-screen-outlines);
+the method is chapter 5 of the book, which About Screen Outlines opens) lists a component's outlines,
+`hemp/outline/<Screen>.xml`, each with its counts and the state of its screen: no screen yet, prototype (the
+Functional Wireframe), finished, or missing (its link names a screen file that is not there). New outline makes one from
+a title. An outline picked is edited below the list: its sections, elements (label, link, button, form, table or field,
+with what it shows, the interaction and the response) and fields, each added, edited, moved up and down, deleted (a
+tombstone) and restored; an element's Activities (`designs` links, picked from the stories' sentences), Goes to (a
+`target` link to another outline) and Form (Link element, below); a field's Data mapping (`maps` links to entity
+fields, picked from the artifact index by their exact ids). The links are `add#HempLink` and `remove#HempLink`, which the
+link registry validates.
+
+- **Create screen** (`create#HempOutlineScreen`) makes the outline's screen in the component picked among those the user
+  may write (the outline's own by default), as a subscreen of a screen file of it (`screen/MySite.xml` makes
+  `screen/MySite/<Name>.xml`), from a gallery archetype (`screens::archetype_text`, the one `create#Subscreen` uses) with
+  a box for each section and a form for each form or table element. One change set writes the screen with its tag
+  before the root, each form with its element's tag, and the outline's `prototype` link and the forms' `implements`
+  links, each link and its tag planned by the shared built-for helper (`src/hemp/built.rs`, `plan`) over the texts the
+  operation holds; a failed write puts back what was written. It is refused while the outline's screen is there; a link to one
+  that is gone is replaced. The page then opens the screen builder (`Implementation/Screens/Design`) on the new file.
+- **Finish** (`finish#HempOutlineScreen`) makes the `prototype` link `implements`, refused unless the screen is there.
+- **Link element** (`link#HempOutlineElement`, `unlink#HempOutlineElement`) records a form or transition of the outline's
+  screen (read from the screen's file, by the index's ids) on an element: its optional `implements` link and the
+  element's reference added to (or taken from) that part's tag, in one change set (`built::plan` and `plan_removal`).
+- **Attached wireframes**: `upload#HempOutlineImage` keeps a PNG, JPEG, GIF, WebP or SVG image beside the outline
+  (`<Screen>.png`, then `<Screen>-2.png`), checked by its first bytes and at most `dev-aide@max-edit-bytes`. It is not
+  written through the save pipeline, which writes text: it has the root's confinement, the upstream lock and an audit
+  row as a save has, and the file is created exclusively, so two uploads never write one over the other; nothing
+  reloads or checks an image. `remove#HempOutlineImage` takes one away.
+  The page's `image` transition sends one inline with `Content-Security-Policy: default-src 'none'; ...; sandbox` and
+  `nosniff`, as the Book's figures.
+
+Screen Flow Diagram (`UiDesign/Flow.xml`, `get#HempScreenFlow`) is derived: a node for each outline of the component and
+an arrow for each live element's `target`, labelled with the element, drawn by `markdown-view`'s Mermaid; a target in
+another component ends at a node named with it. The terminal lists the transitions. Open as board opens
+`Boards/Board?path=board/ScreenFlow.excalidraw&frame=flow` on the component, whose frame is the same Mermaid with each
+node's `hemp:` link to its outline (`links` and `labels` by node id, and `title`, in `get#HempScreenFlow`'s answer); it
+is disabled with the reason for a set the user may not write. The services are in
+`HempServices.xml` (`src/hemp/outline/`); each write takes the outline's `hash` as read.
+
+**Designed by.** The entity, service and screen editors, in the browser (`m-dev-designed-by` in
+`screen/devstatic/DevAide.js`, through the Workspace's `designedBy` transition) and in the terminal
+(`template/HempParts.xml` `HempDesignedBy` in their `EditTui.xml` and `DesignTui.xml`), list the design items that name
+the artifact or one of its descendants: `get#HempDesignedBy` (`src/hemp/designed.rs`, view tier) asks the index for the `hemp-`
+links to it and its descendants (a screen's forms and their fields, walked level by level, at most 4 levels and 2000 ids) and the tags in them, and answers each design item once with how it names the artifact
+and Trace, the Artifact Browser on it; 50 at most, nothing while the index is not built.
+
+### Technical Design
+
+Technical Design's screens ([Dev-HEMP §7.3, §7.4](../../plans/Dev-HEMP.md#73-data-statements-data-model-data-mapping);
+the method is chapter 6 of the book, which each screen's About opens) keep the System Architect's designs in the
+component's `hemp/` set. Each has the component picker (the site component by default), and an upstream set is read
+only, its actions shown disabled with the reason.
+
+- **Data Statement** (`TechnicalDesign/DataStatements.xml`): the data concepts (`hemp/data-statement/<Concept>.xml`, New
+  data concept) and their statements, each a sentence of two data concepts and a verb with an id `d....`. By story flow,
+  the component's activities in the order its stories tell them (summary story first, detailed stories under their
+  high-level activities) with the statements of each, and Add a statement on an activity's row; by data concept, a
+  concept's statements edited in rows, their Activities (`designs`), Delete (a tombstone) and Restore, and the Data model
+  dialog: what was made for the statement (`implements`), and **Add to data model**, which makes the entity, the field,
+  or for an upstream entity an `extend-entity` with the field in the component's entities file (the entity modeler's
+  rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it.
+- **Data Mapping** (`TechnicalDesign/DataMapping.xml`): by entity, every screen outline and system interface field that
+  maps (`maps`) to one of its fields, read from the HEMP files of the sets in scope (at most 500, an entity to narrow
+  them), each opening its outline or interface, a field the index no longer has marked.
+- **Process Outline** (`TechnicalDesign/ProcessOutlines.xml`): `hemp/process/<Name>.xml`, a trigger and steps in pseudo
+  code (`t....`), edited in rows, moved, deleted and restored, with Activities and Built as: the service, or an ECA rule
+  with an `id`, it became (a process a job runs names the job's service).
+- **System Interface** (`TechnicalDesign/SystemInterfaces.xml`): `hemp/interface/<Name>.xml`, a format, a transport and
+  fields (`f....`) each with its Maps to (the entity fields it carries, a usage link with no tag), with Activities and
+  Built as: the service or REST path it became.
+
+A **built-for link** (`implements`, `prototype`, `spec`, `code`) is written with its tag in the target in one change set
+by `src/hemp/built.rs` (`link#HempBuilt`, `unlink#HempBuilt`; Add to data model calls it too): `<!-- hemp: <component>:<ref> -->`
+before the element of the artifact in an XML file (the root for a screen or a data file), a `// hemp:` line in Rust or
+JavaScript (`<!-- -->` in a `.qvue`). It is refused for a usage type (`maps`, `existing`, written by `add#HempLink` with
+no tag), an ECA rule with no `id`, a row (a job, a document), and a target in a file the user may not write: an upstream
+file is never tagged. The services are in `HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`,
+`built.rs`); each write takes the design file's `hash` as read and is refused when it changed since.
+
+### Review
+
+Review's screens ([Dev-HEMP §7.5](../../plans/Dev-HEMP.md#75-review); the method is chapter 7 of the book, which each
+screen's About opens) keep the record of the review and the test scenarios in the component's `hemp/` set, with the
+component picker. On an upstream set this user may not write, the head says it is read only and why, the buttons that
+open a form (Start a round; Create scenario, Save as spec, Edit, New step) are shown disabled with that reason, and the
+row actions (Save, Accept, Not accepted, Undecided, Activities' writes, Move, Delete, Restore) are left out, the mark,
+the note and a step's text shown read only.
+
+- **Implementation Review** (`Review/Implementation.xml`): a story's review, `hemp/review/<Story>.xml`, named for it.
+  **Start a round** (`start#HempReviewRound`) adds a `<round>` (the file made on first use) started now, by the user, from
+  the HEAD commit of the story's root, with an item (`v....`) for each live activity of the story and of its detailed
+  stories (each story walked once; another component's activity written with its component), each with its `reviews`
+  link. The current round's items show the activity's sentence and derived state, the Business Analyst's mark
+  (`mark#HempReviewItem`: functionally supported, not supported, or not applicable, Coarchy's checklist's "Condition not
+  met") with a note, and the Expert User's acceptance (`accept#HempReviewItem`, only of an item marked supported or not
+  applicable), each with who and when; filters by mark, acceptance and text; the earlier rounds below, newest first.
+  Marks go on the newest round's items only, and an activity's state follows its newest item (a new round's unmarked item
+  leaves it to the analysis and the design). There are no roles: any user with the extend tier may mark, and the file
+  says who. `support` not given leaves the mark as it is, and an explicit empty value takes it off (the row's drop-down
+  posts its value, so an unmarked row saved with a note stays unmarked); the same mark given again changes nothing, so a
+  note saved alone keeps who marked it and when. Any change of the mark, supported to not applicable as well, takes the
+  acceptance off: what is accepted is the mark that was handed off.
+- **Test Scenario** (`Review/TestScenarios.xml`): the High Level Test Scenarios, `hemp/scenario/<Story>.xml`. **Create
+  scenario** (`create#HempScenario`) makes one from a story with a step (`c....`) for each live activity, its text the
+  sentence and its `tests` link to it; steps are edited in rows, added with the activity they test, moved, deleted and
+  restored, their activities changed in the Activities dialog (`Review/TestScenarios/Links.xml`). **Save as spec**
+  (`save#HempScenarioSpec`) writes `test/acceptance/<Story>.spec.js`, in the scenario's component's acceptance suite (a
+  scenario walks a story end to end, a complete scenario), in the service writer's form: a header saying what it is and
+  how to run it (`./moq accept <component> --spec <Story>`), `spec({})` with the scenario's tag line above it, and a `feature` for each
+  live step with the step's tag line above it, `ignore: "not written yet"` and an `expect` of `true`, so the spec parses,
+  runs, and is reported ignored, never failed, until its tests are written; the scenario's `spec` link and the tags are one
+  change set (`src/hemp/built.rs`). Saved again, it adds a feature for each step the spec has no tag of yet and leaves the
+  rest; a spec of that name that is not the scenario's is refused. Below the scenarios, the component's specs from its
+  `test/` directory, each with its suite (regression, acceptance, proofs) and the scenarios that name it: the regression
+  specs are its Low Level (Task) Test Scenarios, and the scenarios' own specs are among the acceptance ones; `?at=specs`, where the Overview's Low Level card opens it, puts them first.
+
+The services are in `HempServices.xml` (`src/hemp/review.rs`, `src/hemp/scenario.rs`); each write takes the file's
+`hash` as read and is refused when it changed since. A review item or a step is deleted to its tombstone, marks and
+links kept, by `delete#HempItem`.
+
+### Boards
+
+A board ([Dev-HEMP §7.6](../../plans/Dev-HEMP.md#76-boards), H23 to H26) is an Excalidraw drawing kept with a
+component's designs: `hemp/board/<Name>.excalidraw`, or an outline's layout sketch `hemp/outline/<Screen>.excalidraw`
+(`<Screen>-2.excalidraw` for a second state). An image put on a board is written in the directory named for it
+(`board/<Name>/`, `outline/<Screen>/`) by its file id (`<id>.png`, a hash of its bytes), within `board@max-image-bytes`,
+`board@max-images` and `board@max-total-image-bytes`. The preview the list shows is not in the repository: each Save
+exports a small SVG (no fonts inlined, no images, at most 256 KB, else it is skipped and the Save says so) that is kept
+in the runtime's cache, `runtime/tmp/dev-aide/board-previews/<component>/<root>/<dir>/<Name>.svg`, with the board's
+hash and modified time it was made from; a board changed since (a pull, an edit in the Workspace) shows none until its
+next Save.
+
+- **Boards › Boards** (`Boards/List.xml`): the component picker, the boards with their previews, what their shapes
+  link to (the index's `hemp-drawn` references; a set the index does not read shows them when the board opens), Open and
+  Text; New board (a name: `board/<Name>.excalidraw`), Draw sketch (an outline of the component) and
+  Open a story as a board (a story: `board/<Story>Flow.excalidraw`). Each opens the editor on a board its first Save
+  makes. An upstream set is read only, its actions disabled with why.
+- **Boards › Board** (`Boards/Board.xml` with `Board.qvue`): `m-whiteboard` in file mode with the wireframe and
+  flowchart libraries. Save writes the scene through `save#File` with the hash the board was read at, so the audit, the
+  lock, the checks (`hemp.board`, the links a save breaks) and the git diff are a save's, and a board is one person's at
+  a time: a Save after someone else's is refused and shown with Download yours and Open theirs, never written over. An
+  element's link is `hemp:<component>:<path>#<id>` or `artifact:<index id>`; selecting a linked shape shows what it
+  names with Open (a story or activity in the story editor, an outline in UI Design or the Workspace, an artifact in
+  the Artifact Browser), and Link to sets the selected shape's link from the artifact index's search, a HEMP item's
+  row as `hemp:` and any other as `artifact:`. In the terminal (`Boards/BoardTui.xml`) a board shows its name, its
+  texts and its links with what each names, and its link for the browser.
+- **Draw sketch** (`draw#HempSketch`, `draw=sketch` on the editor): a skeleton from the outline, a frame per section in
+  order and a wireframe-library shape per element (button, field, form with its fields, table with its fields as
+  columns, link, label) labelled with the element's label and linked to it, which the browser turns into shapes. On an
+  outline with a sketch, Add what it lacks adds a shape for each element no shape links to, to the right, and draws
+  nothing again.
+- **Open as board** (`get#HempBoardFrame`, `frame=story:<reference>` on the editor): the story's flow as Mermaid, a lane
+  per actor, each node's id its activity's id (dotted across a paragraph break and to an alternate flow), converted in
+  the browser into a frame whose shapes are linked to their activities by node id; Regenerate the flow replaces the
+  frame from the story, leaving the marks outside it. `frame=flow` is the Screen Flow Diagram's, which UI Design's Flow
+  screen opens with Open as board: `HempServices.get#HempScreenFlow`'s Mermaid, with links and labels by node id.
+
+The services are `service/org/moqui/devaide/BoardServices.xml` over `Boards.js`, in JavaScript over the Workspace and
+HEMP services. The book's figures are boards too (`book/figures/*.excalidraw`, beside the SVGs the chapters show), and
+the example component's outline has its wireframe as its layout sketch.
+
 ## The guided tools and the Workspace
 
 The same buffers, Save, checks and approvals serve two arrangements.
@@ -75,9 +365,15 @@ The same buffers, Save, checks and approvals serve two arrangements.
 **Guided**, for extending an application:
 
 - The **Overview**'s header has **Publish** for each root with unpublished site changes (stage the site component's
-  changes, commit with a message Assist drafts and the current task's trailer, push) and the restart a change waits
-  for. Implementation › Customization has the site's customizations ("Site extensions: n, m broken"), the Workspace
-  the reload log, and Repositories Create site component and Create component.
+  changes, commit with a message Assist drafts, the current task's trailer and the activities it delivers, push) and
+  the restart a change waits for. Publish first offers the activities of what changed (`get#PublishActivities`), all
+  checked, each with why: for each changed hunk the nearest artifact by line and the trace from it toward
+  requirements (its parent's when it has none), an activity changed in a story file as itself, and for a file the index
+  has nothing of its `hemp:` tags; "No activity for N files" names the rest. Each one left checked goes in the commit
+  as a trailer, `Activity: my-site:story/FulfilOrder#a7k2`, one a line; the Workspace's Publish and the terminal's
+  dialog (`OverviewList/Publish`) offer the same. Implementation › Customization has the site's customizations
+  ("Site extensions: n, m broken"), the Workspace the reload log, and Repositories Create site component and Create
+  component.
 - On any app page of a dev instance, the Assist drawer's header has **Customize this screen** (Dev Assist with the
   recipes for the page) and **Open in screen builder** (the builder on that page's screen, with its parameters).
 - Technical Design › **Data Model**, Implementation › **Service & API** and Implementation › **Screen** list their
@@ -110,7 +406,14 @@ is the page.
   endings. A file changed since its preview, one you may not write, or one with unsaved text in an open buffer is
   refused and named, and the others are written.
 - **Problems** lists the checks of the open files: schema problems are warnings, references, expressions and parse
-  failures errors, each naming its rule and the skill section that has the rule.
+  failures errors, each naming its rule and the skill section that has the rule. A save of a HEMP file or board adds
+  the `moqui check --hemp` rules for that file ([The command line](#the-command-line)): its text's, and once the
+  index is built its own links and tags and the detail loops through its story over the index's rows. A save of a
+  story whose detail links would make a loop of detailed stories is refused before it is written, naming the loop
+  (`A → B → A`); a worktree's save, whose files the index does not hold, is checked after it is written. A save (or a
+  pull, beside the extensions it affected: `hempLinksAffected`, `brokenHempLinks`) that removes, renames or makes a
+  tombstone of what HEMP links elsewhere name lists each of those links as `hemp.broken`, at its file and line; one
+  the watcher saw waits for that file's next save.
 
 ### The Workspace with git
 
@@ -125,7 +428,10 @@ repository's config. The tabs of a git root:
 - **Commits**: a page of 100 at a time, or a file's History; a commit has Copy id, Browse files, Branch here, Tag here,
   Cherry-pick and Revert, and check chips when the repository is on a group server.
 - The bar has the branch (Switch, New branch), ahead and behind, **Fetch**, **Pull** (offering a merge commit when it
-  cannot fast-forward) and **Push**, each network command with its progress line and Cancel.
+  cannot fast-forward) and **Push**, each network command with its progress line and Cancel. A pull that removed what
+  the site extends says how many extensions it affected, with Customizations; one that broke HEMP links or tags says
+  how many, with the first three, and Show lists each in References at its file and line (the terminal lists the
+  first five).
 - **Advanced** adds **Branches** (Switch, Merge into the current, Compare, Rename, Delete; Force push with lease, the
   remote branch typed back, for the full tier), **Tags** and **Stashes**.
 - **Conflicts**: a merge, cherry-pick, revert or stash that stops at conflicts shows a banner; a conflicted file opens
@@ -139,7 +445,8 @@ repository's config. The tabs of a git root:
 
 **Repositories** (`dev/Repositories`) lists every root with its kind, components, branch and upstream, ahead and
 behind, changes and last fetch; **Fetch all** and **Pull all** go root by root, a failure a message for its root while
-the others go on. **Get a component** runs `./moq component-get` (where the runtime has `moq`), **Clone a URL** clones
+the others go on, and Pull all says how many extensions and HEMP links the pulls broke (`moqui check --hemp` lists
+the links). **Get a component** runs `./moq component-get` (where the runtime has `moq`), **Clone a URL** clones
 into `runtime/components/addon`, `dev` or `test`, and a component that needs no restart is offered **Load now**.
 
 ## Live reload, restart and rebuild
@@ -296,8 +603,30 @@ and SECA files ready) and names it in Settings.
 
 Dev Assist is the `dev` agent of the Assist drawer, picked by default on Dev AIDE pages, with its skills and recipes
 (`skill/`, `skill/recipes/`: add a field and show it, a list column, a filter, a picklist, a status flow, a related
-section, a button that calls a service, a list and detail, a spec from a Try). Its tools
-([Assist, Development tools](../ai/Assist.md#development-tools)):
+section, a button that calls a service, a list and detail, a spec from a Try). A recipe that changes a screen, form
+or entity asks for its trace first, and one that starts from a design (a data statement and an outline element for a
+field, a Screen Outline for a list and detail) writes the design's link with its tag in the same change set.
+
+**The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
+HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
+which the agent reads with `source`, and each writing only through `propose_edit` change sets:
+
+| Skill | Role | Does |
+| --- | --- | --- |
+| `hemp-interview` | Business Analyst | Writes what the Expert User tells as activities by the book's rules, parks crosscutting ideas as Ideas to Incorporate, proposes splits into detailed stories, asks what is missing; on a story it is given, finds what the save's checks cannot (a passive sentence, a why, a design idea) |
+| `hemp-analysis` | Business Analyst | For each activity not analysed, searches the upstream components through the index and proposes an overlap naming their screens and services, or a gap |
+| `hemp-outline` | UI Designer | Drafts Screen Outlines from the gap activities, each element linked to its activities; never writes a board, and says to use Draw sketch for a layout sketch |
+| `hemp-data` | System Architect | Writes Data Statements from the activities and the outlines' fields, proposes their mapping and the model's extensions, each statement's link with its tag |
+| `hemp-review` | each role | Compares an implementation with the design or story it came from, found by the trace, and lists the differences; the review's marks stay the user's |
+
+On the HEMP screens the drawer offers prompts that name the artifact open and load the role's skill: Check this story
+and What comes next in this story? (Process Story), Incorporate the open ideas (Requirement Statement), Analyse this
+story (Existing System), Outline the gaps of this story and Review this outline's screen (Screen Outline), Write data
+statements (Data Statement), the review of a process outline's or an interface's service, and Review what was built
+for this story (Review). The evaluation tasks of the interview, outline and data skills are in
+`test/agent/dev.agent.js` with the others ([Tests](#tests)).
+
+Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
 - `artifact`, `source` and `check` read the index, a file or element, and the checks of a file or of proposed text (an
   XML file's schema, references and expressions; a JavaScript file's syntax). An `artifact` answer names the site
@@ -430,7 +759,7 @@ map actions `devGotoFile`, `devGotoArtifact`, `devSearchFiles` and `devSave`: th
 
 ## In the terminal
 
-The Overview, the phases' pages and the lists (Repositories, Search, References, Customization, Data Model, Service &
+The Overview (as its list twin), the phases' pages and the lists (Repositories, Search, References, Customization, Data Model, Service &
 API, Screen, ECA Rule, Initial Data, Tasks) are XML screens with terminal forms, so `moqui tui` and the browser Terminal
 reach them, and `moqui tui --agent` lets a coding agent drive them. The canvases have terminal twins of their own,
 keyboard first:
@@ -461,14 +790,65 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   line; `--extensions` checks every site extension against what it extends. It exits 1 on an error, so it runs as a
   git or agent hook. `moqui check --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`)
   whether the commit's author has signed.
+- **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
+  of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
+  git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded
+  component into memory (no `--server`), runs the XML checks of the HEMP files, and reports by rule
+  (`moqui_devkit::hemp::check`):
+  - `hemp.broken`: a link or tag (in a HEMP file, a board or code) to nothing, or to an item removed, with "moved to
+    ...?" when an artifact of the kind and short name is there; an actor `actors.xml` does not define; a detailed
+    story that does not exist; a target that is no reference.
+  - `hemp.unverifiable`: a link into a component that is not loaded, by one rule the trace shares
+    (`moqui_devkit::hemp::owner::target_loaded`): an entity, field, relationship or service is owned by its package
+    (`mantle.order` for `entity:mantle.order.OrderHeader`, its fields and `service:mantle.order.OrderServices.place#Order`),
+    a REST path by its first segment, and a name that tells neither is not verifiable. One warning a file for each
+    component or package, with the count of the others.
+  - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
+  - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
+    not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
+  - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
+    in a writable component and has no tag naming the item. Writable are the site components, every component while
+    the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
+    `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
+    every loaded component but the framework's own `base` set.
+  - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
+    the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag above the
+    feature made for it (`covers_items` on the registry's `spec` row).
+  - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
+    `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
+    (a board that does not read).
+  - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
+    stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
+
+  In the framework's checkout, with no paths or a path at or in `crates/`, it reads the tags in `crates/**/*.rs` too
+  (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`), which resolve as any other and have no link on the HEMP
+  side.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
+- **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
+  from code to the designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
+  story, an outline element) to the screens, forms, services and tagged files built for it. The name is looked up
+  exactly: an artifact id, a HEMP reference with its component (`example:story/GroupManagerReviewsGroupTasks#a3wcn`), or
+  a file or `component://` location, which starts from every artifact it defines; any other name prints candidates and
+  exits 1. It goes toward implementation from a HEMP item or file and toward requirements from anything else
+  (`--toward requirements|implementation` says which), holds at most `--limit` artifacts (500) and says when it was
+  truncated. It prints the artifacts grouped by step (requirements; stories and activities; designs; implementation and
+  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), and the
+  broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
+  over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
+  /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
+  index of those loaded components' files, and names each file by its `component://` location.
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key
-  maps, data records); it is refused, naming the place, where a reference does not resolve, something reads the name
-  under another, an edit would land in an upstream component under the lock, or under `--server`. Its last gate is a
-  strict plain-text scan of every component for the old name, so renaming a common name practically always refuses.
+  maps, data records), and rewrites the HEMP links that name the renamed artifact by its index id: a `<link
+  artifact="...">` in a `hemp/` file (an outline's or interface's `maps`, a process outline's `implements`, an
+  overlap's `existing`) and a board element's `artifact:` link, found by the index's `hemp-` references and edited in
+  that value alone. A tag names a design item, not the artifact it is on, so it needs no edit and stays before the
+  renamed element. The rename is refused, naming the place, where a reference does not resolve, something reads the
+  name under another, an edit would land in an upstream component under the lock, or under `--server`. Its last gate is
+  a strict plain-text scan of every component for the old name (HEMP files and boards included: the name in a
+  description or a board's text refuses it), so renaming a common name practically always refuses.
   **Code actions** offer the nearest known names for an unknown entity, service, field or parameter, and **Extend in
   my-site** for an in-place edit of an upstream component while the lock is on: the open text against the file at git's
   `HEAD` is reported as `upstream.edit`, and where the edit is mechanical (fields added to an upstream entity, a field

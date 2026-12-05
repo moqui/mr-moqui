@@ -21,7 +21,7 @@ use super::{data_hash, keep_runtime_env, prune_snapshots, restore_runtime_env, s
 
 /// A runtime with the framework, `components/addon/plain` and the dev component `components/dev/devonly`.
 fn runtime() -> PathBuf {
-    // Beside the scratch runtime, on `/tmp`, so a file link stays on one volume.
+    // On the scratch volume on Windows, so the file linked below reflects the edit to the runtime.
     let root = PathBuf::from("/tmp").join(format!("moqui-fixture-key-{}", std::process::id()));
     super::super::interrupt::remove_scratch(&root);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
@@ -69,6 +69,11 @@ fn the_snapshot_key_follows_the_components_that_load() {
     set_purpose(&runtime, "dev");
     let first = scratch_runtime(&runtime).unwrap();
     let second = scratch_runtime(&runtime).unwrap();
+    #[cfg(unix)]
+    assert_eq!(first.parent().unwrap(), runtime.join("tmp"));
+    #[cfg(windows)]
+    assert_eq!(first.parent().unwrap(), Path::new("/tmp"));
+    assert_ne!(first, second);
     let dev = data_hash(&first, &framework()).unwrap();
     assert_eq!(dev, data_hash(&second, &framework()).unwrap());
     // a purpose set for the whole process (moqui test sets dev for a dev component's specs) wins over the conf

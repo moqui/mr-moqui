@@ -43,7 +43,7 @@ Check
   types            [--out dir]                              TypeScript declarations from the loaded definitions
   check-js-module  <file>                                    Initialize a component library in standalone QuickJS
   check            [paths] [--extensions] [--json]          Check Moqui XML files: schema, references, expressions
-  refs             <name> [--in|--out] [--kind k] [--json]  What uses an artifact, or what it uses
+  refs             <name> [--in|--out] [--kind k] [--hemp] [--json]  What uses an artifact, or what it uses
   autodoc          [--out dir] [--kinds k,...] [options]    Markdown docs of the artifacts, with diagrams
   lsp              [--server URL]                           A language server for editors and coding agents
   dev-cert         [--shared] [--replace] [--rotate]        Prepare the localhost development certificate
@@ -303,8 +303,9 @@ another machine also wants --ticket, a ticket of confirm#TerminalUser for a rece
 
 const CHECK: &str = "\
 moqui check [paths] [--extensions] [--json] [--server URL] [--project DIR | --java DIR]
+moqui check --hemp [paths] [--json] [--project DIR | --java DIR]
 moqui check --agreement
-    Check Moqui XML files: schema, references, expressions; or the contributor agreement.
+    Check Moqui XML files: schema, references, expressions; a HEMP set's links; or the contributor agreement.
 
 Checks each file (a directory: the XML files in it) against the framework's XSDs, the names it uses
 (entities, fields, services, service parameters, locations) against the loaded definitions, and its
@@ -327,6 +328,23 @@ directory on the server's machine, read there into memory on first use and kept 
 (no restart). A definition that does not resolve is logged and left out. A repository's ci.xml is checked
 against mr-git-ci.xsd as any other.
 
+--hemp checks the HEMP sets (hemp/) of the components the paths are in or hold; with no paths, every
+component with a hemp/ set and those of the files git shows as changed; a path that does not exist or
+is in no loaded component is an error. It reads every loaded component into memory and reports, besides
+each HEMP file's XML checks: hemp.broken (a link or tag to nothing or to an item removed, with \"moved
+to ...?\" when an artifact of the kind and short name is there; an actor actors.xml does not define; a
+detailed story that does not exist), hemp.unverifiable (into a component or package not loaded, once a
+file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
+target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
+target in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component,
+has no tag naming the item; writable are the conf's dev-aide@site-component, every component with
+dev-aide@allow-upstream-edits, and with no site component every one but the framework's base set),
+hemp.unlinked (a tag
+naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
+actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
+In the framework's checkout, with no paths or a path at or in crates/, the tags in crates/**/*.rs too
+(not the tests).
+
 --agreement asks the repository's group server whether the next commit's author (git's user.email) has
 signed its contributor agreement (AUTHORS.md; /rest/s1/moqui/hosting/agreement): the server is
 MOQUI_GROUP_SERVER, else the origin of an https origin remote. The key MOQUI_GROUP_TOKEN is sent only to
@@ -343,7 +361,8 @@ AUTHORS.md (the signature itself); a server that cannot be asked or does not dec
 
 const REFS: &str = "\
 moqui refs <name> [--in | --out] [--kind k] [--type t] [--json] [--server URL] [--project DIR | --java DIR]
-    What uses an artifact, or what it uses.
+moqui refs <name> --hemp [--toward requirements|implementation] [--limit n] [--json] [--server URL] [--project DIR]
+    What uses an artifact, or what it uses; with --hemp, its trace through the HEMP links.
 
 name is an artifact id (entity:moqui.example.Example, service:a.B.run#Thing, screen:component://...,
 form:component://...#Name), a full or short name (OrderHeader, place#Order), or a file. --in (the
@@ -355,6 +374,17 @@ transition, form, anchor, seca, eeca, script, data ...). --type keeps those of a
 for every HEMP link). Each prints as path:line: how artifact;
 --json prints one JSON object per line. This does not open a database. --server URL asks a running dev
 instance's artifact index instead (its MCP artifact tool).
+--hemp traces the name through the HEMP links and tags (plans/Dev-HEMP.md 3.5): from code to the
+designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
+story, a design) to the screens, forms, services and tagged files built for it, with file:line. The
+name is looked up exactly: an artifact id, a HEMP reference with its component
+(example:story/GroupManagerReviewsGroupTasks#a3wcn), or a file or component:// location, which starts
+from every artifact it defines; any other name prints candidates and fails. It goes toward
+implementation from a HEMP item or file and toward requirements from anything else; --toward says
+which. The trace prints grouped by step (requirements, stories and activities, designs,
+implementation, tagged files), then the removed items, the links through an earlier reference (was),
+and the broken and not verifiable links; --json prints the trace as one JSON object. It holds at most
+--limit artifacts (500; with --server at most 2000), and says when it was truncated.
 --project DIR reads another Moqui project, its layout told from marker paths (no walk of the tree):
 Java Moqui when DIR has framework/src/main/java or framework/src/main/groovy (or framework/build.gradle
 with .java or .groovy files under framework/src) beside runtime/; else MR Moqui when DIR has
@@ -369,6 +399,8 @@ directory on the server's machine, read there into memory on first use and kept 
   moqui refs moqui.example.Example
   moqui refs org.moqui.impl.UserServices.create#UserAccount --out
   moqui refs component://example/screen/Gallery/ExampleDetail.xml
+  moqui refs component://example/screen/Gallery/GroupTasksByMilestone.xml --hemp
+  moqui refs example:story/GroupManagerReviewsGroupTasks#a3wcn --hemp
   moqui refs --project ~/src/moqui 'update#mantle.order.OrderHeader'
   moqui refs --server https://localhost:8443 --project ~/src/moqui --out \
       ~/src/moqui/runtime/components/addon/my-site/screen/MySite/Order.xml

@@ -1343,7 +1343,9 @@ On a dev instance with the dev-aide component loaded ([Dev-AIDE](../tools/Dev-AI
 AIDE permission (`DEV_AIDE_VIEW`, `DEV_AIDE_EXTEND`, `DEV_AIDE`) gets the `dev.aide` capability in a run of an agent
 whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the drawer the `screen-xml` dialect
 (`ui.write:screen-xml`, `Dialect::dev_only`). The dev tools are the dev-aide crate's: `artifact`, `source` and `check`
-(READ, also listed over MCP), `propose_edit` (WRITE), `try_service` (the sim; a real run is an approval), `vcs` (lazy)
+(READ, also listed over MCP; `artifact`'s `refs` takes a `refType`, one reference type or a prefix such as `hemp-`,
+and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
+built for a design, from an exact id only), `propose_edit` (WRITE), `try_service` (the sim; a real run is an approval), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and

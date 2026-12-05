@@ -27,7 +27,9 @@ A repeatable bootstrap, run from the repository root with the existing release b
 ```python
 import os, pathlib, shutil, subprocess, tempfile
 repo = pathlib.Path.cwd()
-review = pathlib.Path(tempfile.mkdtemp(prefix="mui-review-", dir="/tmp"))
+scratch = repo / "target" / "ui-review"
+scratch.mkdir(parents=True, exist_ok=True)
+review = pathlib.Path(tempfile.mkdtemp(prefix="review-", dir=scratch))
 for group in ("components/base", "components/dev"):
     (review / group).mkdir()
     tracked = subprocess.check_output(
@@ -47,12 +49,15 @@ subprocess.run([str(repo / "target/release/moqui"), "test", "framework", "--spec
     "--db", "fresh", "--serve", "127.0.0.1:8090", "--log-level", "warn"], env=env, check=True)
 ```
 
-The test runner owns its scratch database and prints its actual path. Keep this process attached so it can be
-stopped cleanly. The linked component directories are source: all Dev AIDE write activities must target separate
+Keep the bootstrap on a disk-backed filesystem. On Unix the runner creates each fresh database under
+`$MOQUI_RUNTIME/tmp/` and prints its path. On Linux, `findmnt -T target` shows which filesystem backs the example.
+Each live server owns a PostgreSQL cluster. Reviewers can share one server with separate browser sessions when
+their fixture changes are compatible. Stop each isolated server as soon as its last check finishes, including
+before starting a parallel regression suite. Keep the server process attached so it can be stopped cleanly. The linked component directories are source: all Dev AIDE write activities must target separate
 fixture sites, never these links. Choose other free listener ports if local configuration enables secondary services.
 
 For a review that survives binary restarts, stop a `--keep` fixture runner and its database, then move the entire kept
-runtime to a stable review path outside the runner's `/tmp/mt-<pid>-*` namespace before serving it with `--db existing`.
+runtime to a stable review path outside the runner’s `mt-<pid>-*` directories before serving it with `--db existing`.
 Retain its configuration, `.env`, resources and bootstrap directory targeted by symlinks. A retained scratch path
 still names its original process: later fixture cleanup can stop its Postgres after that process exits, even when
 the keep marker preserves its files. Keep the fixture `--spec` explicit when restarting the served runner.

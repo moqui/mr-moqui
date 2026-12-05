@@ -17,8 +17,11 @@ along with this software (see the LICENSE.md file). If not, see
     <description>The screen outline of the HEMP book's appendix with its screen data mapping
         (dev-aide/book/Examples.md#screen-outline): each field's description is the book's mapping, and its maps links name
         the Mantle and framework entity fields the mapping shows. A condition of a query (the left column's tasks) has no
-        field to map. The wireframe is the image beside this file, GroupTasksByMilestone.svg. No screen is built from it
-        yet.</description>
+        field to map. The wireframe is the image beside this file, GroupTasksByMilestone.svg, and the same drawing as a board,
+        each shape linked to its element, is the layout sketch GroupTasksByMilestone.excalidraw. No screen is built from it
+        yet but its prototype (the Functional Wireframe), the gallery's hidden GroupTasksByMilestone screen, whose task
+        list is made for the element of each task's fields.</description>
+    <link type="prototype" artifact="screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"/>
     <section id="s96zc" title="Top Section">
         <element id="e14wi" kind="form" label="Milestone and Group Form">
             <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
@@ -103,6 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e0go7" kind="table" label="For each task in each column">
             <shows>the task's details; Task Detail: look up WorkEffort record using task workEffortId</shows>
             <link type="designs" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+            <link type="implements" artifact="form:component://example/screen/Gallery/GroupTasksByMilestone.xml#MilestoneTasks"/>
             <field id="f9rsh" label="Task ID">
                 <description>with link to Task Detail page. WorkEffort.workEffortId</description>
                 <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortId"/>

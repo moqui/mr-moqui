@@ -179,6 +179,10 @@ pub struct LinkType {
     pub optional: bool,
     /// What it counts for in the derived state (§3.6), for the coverage lines; empty when nothing.
     pub state: &'static str,
+    /// The link, written on a file, also links that file's items to its target for the check of their tags
+    /// (`hemp.unlinked`): a scenario's `spec` link covers the tag of each step above the feature made for it (§3.4). Only
+    /// `spec` does.
+    pub covers_items: bool,
 }
 
 /// The index kinds of a screen a design may be built as.
@@ -365,15 +369,18 @@ pub const LINKS: &[LinkType] = &[
             "",
         )
     },
-    link(
-        "spec",
-        "hemp-spec",
-        &["scenario"],
-        Target::Artifact(&["script"]),
-        Flow::Implementation,
-        Tag::Yes,
-        "",
-    ),
+    LinkType {
+        covers_items: true,
+        ..link(
+            "spec",
+            "hemp-spec",
+            &["scenario"],
+            Target::Artifact(&["script"]),
+            Flow::Implementation,
+            Tag::Yes,
+            "",
+        )
+    },
     link(
         "tests",
         "hemp-tests",
@@ -422,6 +429,7 @@ const fn link(
         tag,
         optional: false,
         state,
+        covers_items: false,
     }
 }
 

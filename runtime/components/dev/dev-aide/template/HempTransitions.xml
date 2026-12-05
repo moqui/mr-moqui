@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The pickers of the Requirements screens (plans/Dev-HEMP.md 4, 5), each a transition a screen takes in by
+    transition-include (one include a transition): the activities a component's stories reach (a link to an activity),
+    a component's stories by reference (a detailed story) or by name (Copy to, Move to), and a story's rows (where they
+    go). Each answers [{value, label}] for a server-search drop-down from service/org/moqui/devaide/HempScreens.js, which
+    reads through HempServices' view-tier reads; a choice's own value is found by the same search. And the writes of a
+    Links dialog, add#HempLink and remove#HempLink. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
+    <transition name="activityChoices" read-only="true">
+        <actions><script><![CDATA[
+            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .activityChoices(String(component || ''), String(rootId || ''), String(term || '')))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="storyChoices" read-only="true">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const owner = lib.setOf(detailComponent, component, rootId)
+            ec.web.sendJsonResponse(lib
+                .storyChoices(owner.component, owner.rootId, String(term || ''), true))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="storyNameChoices" read-only="true">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const owner = lib.setOf(toComponent, component, rootId)
+            ec.web.sendJsonResponse(lib
+                .storyChoices(owner.component, owner.rootId, String(term || ''), false))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="rowChoices" read-only="true">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const owner = lib.setOf(toComponent, component, rootId)
+            ec.web.sendJsonResponse(lib
+                .rowChoices(owner.component, owner.rootId, String(toStory || '')))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- a Links dialog's writes (template/HempParts.xml HempLinks): a link of linkType from the item reference to an
+        activity added, or one taken out; each answers the screen the dialog is of (..), whose own parameters the dialog's
+        forms carry -->
+    <transition name="addLink">
+        <actions><script><![CDATA[
+            if (!activity) ec.message.addError('Pick the activity to link')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('add#HempLink', {component, rootId, hash: linkHash || '', reference, type: linkType, ref: activity})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <transition name="removeLink">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('remove#HempLink', {component, rootId, hash: linkHash || '', reference, type: linkType, ref: linkRef})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <widgets/>
+</screen>

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Requirement Statements" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Requirement Statement (plans/Dev-HEMP.md §3, §4): a component's requirements.xml, the
+        Requirement Statements and the Ideas to Incorporate, each with the activities it links to.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Statements.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Statements/Links.xml"/>
+    <link type="code" file="src/hemp/read/files.rs"/>
+    <link type="code" file="src/hemp/items.rs"/>
+    <link type="code" file="src/hemp/read/activities.rs"/>
+    <link type="code" file="src/hemp/read/links.rs"/>
+    <link type="code" file="src/hemp/links.rs"/>
+    <section id="sh4ok" title="Head">
+        <element id="erw2s" kind="button" label="New statement or idea">
+            <interaction>Requirement Statement or Idea to Incorporate picked, its text recorded, and Add clicked</interaction>
+            <response>the item added to requirements.xml</response>
+            <link type="designs" ref="story/GatherRequirements#ap9p5"/>
+            <link type="designs" ref="story/GatherRequirements#a2of0"/>
+        </element>
+        <element id="eo3nd" kind="label" label="Ideas not incorporated">
+            <shows>how many ideas are still open</shows>
+            <link type="designs" ref="story/GatherRequirements#ab3gn"/>
+        </element>
+    </section>
+    <section id="sz9cr" title="Statements">
+        <element id="egtuk" kind="table" label="Statements and ideas">
+            <shows>each item's kind, text, an idea's status (open or incorporated) and the activities it links to</shows>
+            <interaction>the text or status changed and Save clicked; Activities; Delete</interaction>
+            <response>requirements.xml saved, or the Activities dialog, or the item left as its tombstone; an idea marked
+                incorporated with no activity is a warning of the save</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Statements.xml#StatementRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Statements.xml#updateRequirement:any"/>
+            <link type="designs" ref="story/GatherRequirements#ab3gn"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <field id="fe5gq" label="Status"><description>an idea's: open until the activities it concerns carry it, then
+                incorporated</description></field>
+        </element>
+        <element id="etcek" kind="form" label="Activities of an item">
+            <shows>the activities the item links to: those that meet a statement (requires), or that incorporate an idea
+                (incorporates)</shows>
+            <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
+            <response>the link written in requirements.xml, or taken out</response>
+            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+        </element>
+        <element id="e2vax" kind="table" label="Deleted statements and ideas">
+            <interaction>Restore</interaction>
+            <response>the item back, with its links</response>
+            <link type="designs" ref="story/GatherRequirements#ab3gn"/>
+        </element>
+    </section>
+</screen-outline>

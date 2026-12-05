@@ -12,14 +12,18 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Review (plans/Dev-HEMP.md 4, 7.5): its page (template/HempParts.xml). The Implementation Review and the Test
-    Scenarios are P5's. -->
+<!-- Review (plans/Dev-HEMP.md 4, 7.5): its page (Summary, template/HempParts.xml), the Implementation Review (rounds of
+    marks and acceptance of each activity of a story) and the Test Scenarios (the High Level Test Scenarios with Save as
+    spec, and the component's specs, its Low Level (Task) Test Scenarios, below them). -->
+<!-- hemp: dev-aide:outline/Menu -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Review" default-menu-index="7" menu-image="sym_o_rate_review" menu-image-type="icon">
-    <actions>
-        <set field="phaseKey" value="Review"/>
-    </actions>
+    <subscreens default-item="Summary">
+        <subscreens-item name="Summary" menu-title="Summary" menu-index="1" location="component://dev-aide/screen/DevAide/Review/Summary.xml"/>
+        <subscreens-item name="Implementation" menu-title="Implementation Review" menu-index="2" location="component://dev-aide/screen/DevAide/Review/Implementation.xml"/>
+        <subscreens-item name="TestScenarios" menu-title="Test Scenario" menu-index="3" location="component://dev-aide/screen/DevAide/Review/TestScenarios.xml"/>
+    </subscreens>
     <widgets>
-        <section-include name="HempPhase" location="component://dev-aide/template/HempParts.xml"/>
+        <subscreens-panel id="dev-aide-review" type="popup"/>
     </widgets>
 </screen>

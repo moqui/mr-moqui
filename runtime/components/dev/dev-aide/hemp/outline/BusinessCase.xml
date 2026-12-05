@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Business Case" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Business Case (plans/Dev-HEMP.md §5): a component's business-case.xml, its narratives
+        and its objectives, general with detailed under them, each with its priority and the activities that serve
+        it; and the case read as prose.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase/Links.xml"/>
+    <link type="code" file="src/hemp/read/files.rs"/>
+    <link type="code" file="src/hemp/items.rs"/>
+    <link type="code" file="src/hemp/read/activities.rs"/>
+    <link type="code" file="src/hemp/read/links.rs"/>
+    <link type="code" file="src/hemp/links.rs"/>
+    <section id="sk2pt" title="Head">
+        <element id="ed6qa" kind="link" label="Read">
+            <interaction>clicked</interaction>
+            <response>the case as prose: its narratives, then each objective with its priority and the activities that
+                serve it</response>
+            <link type="designs" ref="story/GatherRequirements#arqol"/>
+            <link type="designs" ref="story/GatherRequirements#a713g"/>
+        </element>
+    </section>
+    <section id="s5ymb" title="Narratives">
+        <element id="efv8g" kind="table" label="Narratives">
+            <shows>each section's title and its text in Markdown: an Origin Story, the Mission, the Vision, or a title of
+                one's own</shows>
+            <interaction>the text changed and Save clicked; Add section; Rename or Remove in More</interaction>
+            <response>business-case.xml saved, made when it is not there</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#NarrativeRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#setNarrative:any"/>
+            <link type="designs" ref="story/GatherRequirements#a42d9"/>
+        </element>
+    </section>
+    <section id="sr8jn" title="Objectives">
+        <element id="ejf91" kind="table" label="Objectives">
+            <shows>each general objective, the detailed ones under it, each with its priority and the activities that
+                serve it</shows>
+            <interaction>the text or priority changed and Save clicked; Add objective; Add a detailed objective or Delete
+                in More; Activities</interaction>
+            <response>business-case.xml saved, or the Activities dialog; a delete leaves the objective as its tombstone and
+                is refused while detailed objectives are under it</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#ObjectiveRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#updateObjective:any"/>
+            <link type="designs" ref="story/GatherRequirements#a42d9"/>
+            <link type="designs" ref="story/GatherRequirements#asyg9"/>
+            <field id="fx4tm" label="Priority"><description>high, medium, low or a number: a value of its own, not the
+                order</description></field>
+        </element>
+        <element id="ephj9" kind="form" label="Activities of an objective">
+            <shows>the activities that serve the objective</shows>
+            <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
+            <response>the link written in business-case.xml, or taken out; the story editor's Objectives dialog shows it
+                from the activity</response>
+            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="target" ref="outline/StoryEditor"/>
+        </element>
+    </section>
+</screen-outline>

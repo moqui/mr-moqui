@@ -2,7 +2,8 @@
 
 // The HEMP process as Dev AIDE's menu (plans/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
 // high-level activity chapter 2 gives it, who does it, its chapter of the book and its artifacts; and the Overview's
-// groups, the artifact diagram's in the process's order. An artifact's path is its screen under /qapps/dev, empty while
+// groups, the artifact diagram's in the process's order, with the map's counts (overview); and the help link of an
+// artifact's screen (help). An artifact's path is its screen under /qapps/dev, empty while
 // Dev AIDE has none; an artifact the diagram does not draw is left off the Overview. It holds no state and writes nothing.
 
 const DEV = "/qapps/dev/"
@@ -23,42 +24,42 @@ const PHASES = [
                 "Process Story",
                 "Business Analyst",
                 "The activities of a business process, each a sentence naming its actor and action, in the order they happen; a summary story links its high-level activities to detailed stories.",
-                "",
+                "Requirements/Stories",
                 true
             ],
             [
                 "Actor Definition",
                 "Business Analyst",
                 "The nature of an actor (a person, an organization, a system) with its primary roles and responsibilities.",
-                "",
+                "Requirements/Actors",
                 true
             ],
             [
                 "Requirement Statement",
                 "Business Analyst",
                 "A business rule or objective that is not an activity and cannot be carried by the activities of the story.",
-                "",
+                "Requirements/Statements",
                 true
             ],
             [
                 "Idea to Incorporate",
                 "Business Analyst",
                 "A high-level idea held until each activity it concerns carries it.",
-                "",
+                "Requirements/Statements",
                 false
             ],
             [
                 "Experience Story",
                 "Business Analyst",
                 "A narrative of the process from one actor's view, written with users who act as that actor.",
-                "",
+                "Requirements/Experience",
                 true
             ],
             [
                 "Business Case",
                 "Expert User",
                 "The organization's objectives and their effect on revenue and expenses, which the story's activities are reviewed against.",
-                "",
+                "Requirements/BusinessCase",
                 true
             ]
         ]
@@ -74,14 +75,14 @@ const PHASES = [
                 "Overlap Description",
                 "Business Analyst",
                 "How an activity of the story is done in the existing system: its screens and services.",
-                "",
+                "ExistingSystem/Analysis",
                 true
             ],
             [
                 "Gap Description",
                 "Business Analyst",
                 "An activity the existing system does not support, with what it covers in part, for design and implementation.",
-                "",
+                "ExistingSystem/Analysis",
                 true
             ]
         ]
@@ -97,21 +98,21 @@ const PHASES = [
                 "Screen Outline",
                 "UI Designer",
                 "The contents of a screen or report in words, mirroring its visual structure, with the activities it supports.",
-                "",
+                "UiDesign/Outlines",
                 true
             ],
             [
                 "Functional Wireframe",
                 "UI Designer",
                 "The layout of a screen: a prototype screen with sample data made from its outline, or an image drawn elsewhere.",
-                "",
+                "UiDesign/Outlines",
                 true
             ],
             [
                 "Screen Flow Diagram",
                 "UI Designer",
                 "The transitions between the screens of an application, drawn from the outlines.",
-                "",
+                "UiDesign/Flow",
                 true
             ],
             [
@@ -134,7 +135,7 @@ const PHASES = [
                 "Data Statement",
                 "System Architect",
                 "A sentence about data an activity records or reviews, the bridge from the requirements to the data model.",
-                "",
+                "TechnicalDesign/DataStatements",
                 true
             ],
             [
@@ -148,7 +149,7 @@ const PHASES = [
                 "Data Mapping",
                 "System Architect",
                 "Each field of a screen outline or a system interface mapped to a field of the data model.",
-                "",
+                "TechnicalDesign/DataMapping",
                 true
             ],
             [
@@ -162,14 +163,14 @@ const PHASES = [
                 "Process Outline",
                 "System Architect",
                 "An automated process in pseudo code, with what triggers it: a time or a user's action.",
-                "",
+                "TechnicalDesign/ProcessOutlines",
                 true
             ],
             [
                 "System Interface",
                 "System Architect",
                 "An interaction with another system (a web service, a file drop, an API call) with its fields mapped to the data model.",
-                "",
+                "TechnicalDesign/SystemInterfaces",
                 true
             ]
         ]
@@ -225,21 +226,21 @@ const PHASES = [
                 "Implementation Review",
                 "Business Analyst",
                 "The record of the review: for each activity whether it is functionally supported, and its acceptance.",
-                "",
+                "Review/Implementation",
                 false
             ],
             [
                 "High Level Test Scenario",
                 "Business Analyst",
                 "An end-to-end test that follows the process story through its actors and their actions.",
-                "",
+                "Review/TestScenarios",
                 true
             ],
             [
                 "Low Level (Task) Test Scenario",
                 "System Architect",
                 "A test of one task from its designs: a component's specs.",
-                "",
+                "Review/TestScenarios?at=specs",
                 true
             ]
         ]
@@ -287,11 +288,40 @@ const ABOUT = {
     "Service & API": "Implementation.md#software-development",
     "ECA Rule": "Implementation.md#software-development",
     Customization: "Building-on-Existing-Systems.md",
-    "Implementation Review": "The-Story-of-HEMP.md",
-    "High Level Test Scenario": "Implementation.md#quality-assurance",
-    "Low Level (Task) Test Scenario": "Implementation.md#quality-assurance",
+    "Implementation Review": "Implementation.md#implementation-review",
+    "High Level Test Scenario": "Implementation.md#high-level-test-scenario",
+    "Low Level (Task) Test Scenario": "Implementation.md#low-level-task-test-scenario",
     "End User Documentation": "Implementation.md#business-implementation",
-    "Deployment and Migration Plan": "Implementation.md#business-implementation"
+    "Deployment and Migration Plan": "Implementation.md#business-implementation",
+    Board: "User-Interface-Design.md#wireframe-and-prototype"
+}
+
+// The help link of an artifact's screen, named for the artifact (plans/Dev-HEMP.md 9, "Help on the screens"): its title
+// ("About Process Stories"), the Book's url at its section, and the section's markdown for a dialog.
+const HELP_TITLES = {
+    "Process Story": "About Process Stories",
+    "Actor Definition": "About Actor Definitions",
+    "Requirement Statement": "About Requirement Statements",
+    "Experience Story": "About Experience Stories",
+    "Business Case": "About the Business Case",
+    Board: "About Boards",
+    "Screen Outline": "About Screen Outlines",
+    "Screen Flow Diagram": "About the Screen Flow Diagram",
+    "Data Statement": "About Data Statements",
+    "Data Mapping": "About Data Mapping",
+    "Process Outline": "About Process Outlines",
+    "System Interface": "About System Interfaces",
+    "Implementation Review": "About the Implementation Review",
+    "High Level Test Scenario": "About Test Scenarios"
+}
+function help(name) {
+    const about = ABOUT[name]
+    if (!about) return null
+    const cut = about.indexOf("#")
+    const file = cut < 0 ? about : about.slice(0, cut)
+    const anchor = cut < 0 ? "" : about.slice(cut + 1)
+    const text = ec.resource.script("component://dev-aide/service/org/moqui/devaide/Book.js").section(file, anchor)
+    return {title: HELP_TITLES[name] || "About " + name, url: BOOK + about, text: text || ""}
 }
 
 // An artifact as a row: its screen's url, or none with "no screen yet" for the list to say so, and its About.
@@ -315,15 +345,39 @@ function phase(key) {
     }
 }
 
-// The Overview's groups in the process's order, each with the artifacts the diagram draws.
+// The Overview's groups in the process's order, each with the artifacts the diagram draws, titled as the diagram's
+// boxes: the Review phase's artifacts the diagram draws are the test scenarios, its Test Definition group, which keeps
+// the link to the Review page.
 function groups() {
     return PHASES.concat([BUSINESS_IMPLEMENTATION]).map(group => ({
         key: group.key,
-        title: group.title,
+        title: group.key === "Review" ? "Test Definition" : group.title,
         url: group.key ? DEV + group.key : "",
         bookUrl: BOOK + group.book,
         artifacts: group.artifacts.filter(artifact => artifact[4]).map(rowOf)
     }))
 }
 
-;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, phase, groups})
+// The Overview's groups with each artifact's counts from get#HempOverview (src/overview.rs), its cards by the artifact's
+// name: a row gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed. An
+// artifact the answer has no card for keeps empty counts.
+function overview(hemp) {
+    const cards = {}
+    for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
+    return groups().map(group =>
+        Object.assign({}, group, {
+            artifacts: group.artifacts.map(row => {
+                const card = cards[row.name] || {}
+                return Object.assign({}, row, {
+                    count: card.count == null ? "" : String(card.count),
+                    countText: card.countText || "",
+                    coverageText: card.coverageText || "",
+                    splitText: card.splitText || "",
+                    dimmed: !!card.dimmed
+                })
+            })
+        })
+    )
+}
+
+;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, HELP_TITLES, phase, groups, overview, help})

@@ -16,10 +16,13 @@
 //! module is the contract the index, the check, the trace and Dev AIDE's HEMP services share: the file and item kinds
 //! and their ids ([`registry::FILES`], [`registry::ITEMS`], §3.2), the link registry ([`registry::LINKS`], §3.3, H29),
 //! and the one form of reference ([`Reference`], §3.1, H27). The schema is `mr-hemp.xsd`. The trace over the index's
-//! HEMP links is [`trace`] (§3.5).
+//! HEMP links is [`trace`] (§3.5), and the check of links, tags, ids and loops [`check`] (§3.5, §8).
 
+pub mod check;
+pub mod owner;
 pub mod registry;
 pub mod trace;
+pub mod trace_text;
 
 use std::fmt;
 

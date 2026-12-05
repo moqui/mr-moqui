@@ -936,7 +936,7 @@
                 rows.push({ key: "done:" + runId, kind: "done", runId, state: run.state, steps: Number(run.stepCount) || 0, tokens,
                     seconds: Number(run.activeSeconds) || 0, cost: run.cost === null || run.cost === undefined ? null : run.cost,
                     errorCode: run.errorCode || (run.done && run.done.errorCode) || null, errorText: run.errorText || null,
-                    failed: run.state === "TASK_STATE_FAILED" || run.state === "TASK_STATE_CANCELED", completed: run.state === "TASK_STATE_COMPLETED" });
+                    failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
             };
             state.items.forEach((item, index) => {
                 const key = item.messageId || "local:" + item.clientMessageId;
@@ -1000,6 +1000,7 @@
         doneText(row) {
             const labels = assist.labels;
             const parts = [];
+            if (row.state === "TASK_STATE_CANCELED") parts.push(labels.canceled);
             if (row.steps) parts.push(row.steps + " " + (row.steps === 1 ? labels.step : labels.steps));
             if (row.tokens) parts.push(row.tokens.toLocaleString ? row.tokens.toLocaleString() + " " + labels.tokens : row.tokens + " " + labels.tokens);
             if (row.seconds) parts.push(row.seconds + labels.seconds);

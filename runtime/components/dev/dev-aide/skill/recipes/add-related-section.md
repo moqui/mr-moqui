@@ -10,6 +10,9 @@ surfaces: [drawer]
 aliases: [related list, section, tab, related records]
 risk: confirm
 ---
+Before changing the page's screen, `artifact` trace it (`{action: "trace", id: "<screen id>"}`): the designs and
+activities it and its extensions were built for, so the change keeps to them or says which one it departs from.
+
 ## Steps
 1. `artifact` describe the page's entity and `refs` in, kinds entity: the entities that point to it.
 2. Ask which related records to show when there are several.

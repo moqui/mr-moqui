@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Boards › Board, the board editor (plans/Dev-HEMP.md 7.6, H7, H23 to H26): a board of a component's HEMP set
+    (path board/Name.excalidraw or outline/Screen.excalidraw) in m-whiteboard's file mode with the wireframe and
+    flowchart libraries (Board.qvue), saved whole through the save pipeline by the hash it was read at; a board is one
+    person's at a time, so a Save after someone else's is answered as a conflict and nothing is written. Its elements
+    link with hemp: and artifact: links: a linked element selected shows what it names with Open, and Link to picks an
+    item from the artifact index's search. draw=sketch starts a layout sketch from its outline (Draw sketch, H25) and
+    frame=story:reference a story's flow (Open as board, H26); frame=flow is the Screen Flow's hook (Boards.js frame).
+    The terminal shows the board's name, its texts and its links with this page's link (BoardTui.xml). The transitions
+    answer the page with JSON, each over service/org/moqui/devaide/Boards.js and BoardServices.xml, which read and write
+    through the Workspace services (their tier, lock and confinement). -->
+<!-- hemp: dev-aide:outline/BoardEditor -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Board" default-menu-index="3" render-modes="qvue,tui" server-static="qvue">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="path"/>
+    <parameter name="draw"/>
+    <parameter name="frame"/>
+
+    <!-- the board as the editor opens it: its scene and the hash it was read at, read only and why, its links -->
+    <transition name="board" method="get" read-only="true"><actions><script><![CDATA[
+        const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+        const found = lib.board(component, rootId, path)
+        ec.message.clearErrors()
+        if (found.error) ec.web.sendJsonResponse({error: found.error})
+        else ec.web.sendJsonResponse(Object.assign({}, found, {linkInfos: lib.linkInfos(found.links)}))
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- the whiteboard's Save: {scene, preview} posted as JSON; the board and the hash it was read at are the extra path
+        (saveBoard/component/rootId/dir/name/baseHash, "-" for an empty one), since a transition that writes takes no
+        query parameters; a conflict is answered, never written over -->
+    <!-- hemp: dev-aide:outline/BoardEditor#ec6ty -->
+    <transition name="saveBoard" method="post">
+        <path-parameter name="boardComponent"/><path-parameter name="boardRoot"/><path-parameter name="boardDir"/>
+        <path-parameter name="boardName"/><path-parameter name="boardHash"/>
+        <actions><script><![CDATA[
+        const given = value => value && value !== '-' ? String(value) : ''
+        const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            .save(given(boardComponent), given(boardRoot), given(boardDir) + '/' + given(boardName) + '.excalidraw', scene || '',
+                preview || null, given(boardHash), note || null)
+        ec.message.clearErrors()
+        if (out.conflict) ec.web.sendJsonResponse({conflict: true, diskHash: out.diskHash, error: out.error})
+        else if (out.error) ec.web.sendJsonResponse({error: out.error})
+        else ec.web.sendJsonResponse({hash: out.hash, problems: out.problems || [], previewNote: out.previewNote || ''})
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- an image put on the board, written into its directory (board/Name/) by the name the whiteboard gives it; the board
+        is the extra path (uploadImage/component/rootId/dir/name) -->
+    <!-- hemp: dev-aide:outline/BoardEditor#eu3fr -->
+    <transition name="uploadImage" method="post">
+        <path-parameter name="boardComponent"/><path-parameter name="boardRoot"/><path-parameter name="boardDir"/>
+        <path-parameter name="boardName"/>
+        <actions><script><![CDATA[
+        const given = value => value && value !== '-' ? String(value) : ''
+        const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            .upload(given(boardComponent), given(boardRoot), given(boardDir) + '/' + given(boardName) + '.excalidraw', file)
+        ec.message.clearErrors()
+        if (out.error) ec.web.sendJsonError(out.status || 400, out.error)
+        else ec.web.sendJsonResponse({attachmentName: out.attachmentName})
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- an image of the board, from its directory; the policy headers keep an SVG opened on its own from running script or
+        loading anything, as the basic-comms board image transition does -->
+    <transition name="image" method="get" read-only="true"><actions><script><![CDATA[
+        const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').imageLocation(component, rootId, path, filename)
+        ec.message.clearErrors()
+        if (found.error) ec.web.sendJsonError(found.status || 404, 'Image not found')
+        else {
+            ec.web.response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+            ec.web.response.setHeader('X-Content-Type-Options', 'nosniff')
+            ec.web.sendResourceResponse(found.location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image', String(filename))
+        }
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- the board's preview, from the runtime's cache (Boards.js), when it was made from the board as it is now; sent with
+        the same policy headers -->
+    <transition name="preview" method="get" read-only="true"><actions><script><![CDATA[
+        const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').previewLocation(component, rootId, path)
+        ec.message.clearErrors()
+        if (found.error) ec.web.sendJsonError(found.status || 404, 'Preview not found')
+        else {
+            ec.web.response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+            ec.web.response.setHeader('X-Content-Type-Options', 'nosniff')
+            ec.web.sendResourceResponse(found.location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image', 'preview.svg')
+        }
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- what a hemp: or artifact: link names: its label and the url that opens it -->
+    <transition name="linkInfo" method="get" read-only="true"><actions><script><![CDATA[
+        ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').linkInfos([String(link || '')])[0])
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- Link to's choices: the artifact index's search, each a hemp: or artifact: link -->
+    <!-- hemp: dev-aide:outline/BoardEditor#e8nzp -->
+    <transition name="linkChoices" method="get" read-only="true"><actions><script><![CDATA[
+        ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').linkChoices(term))
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- Draw sketch: the skeleton of the outline's sketch, only what it lacks when present names the links it has -->
+    <!-- hemp: dev-aide:outline/BoardEditor#e4wqd -->
+    <transition name="sketch" method="get" read-only="true"><actions><script><![CDATA[
+        const present = String(links || '').split(/\r?\n/).map(link => link.trim()).filter(link => link)
+        const out = ec.service.sync().name('org.moqui.devaide.BoardServices.draw#HempSketch')
+            .parameters({component, rootId, outline, present}).call() || {}
+        if (ec.message.hasError()) {
+            const error = String(ec.message.getErrorsString() || '').trim()
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({error})
+        } else ec.web.sendJsonResponse({title: out.title, skeleton: out.skeleton || [], elements: out.elements || [], total: out.total || 0})
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <!-- Open as board and Regenerate: the frame's Mermaid and its nodes' links -->
+    <!-- hemp: dev-aide:outline/BoardEditor#ef9kb -->
+    <transition name="frame" method="get" read-only="true"><actions><script><![CDATA[
+        const out = ec.service.sync().name('org.moqui.devaide.BoardServices.get#HempBoardFrame')
+            .parameters({component, rootId, source: frame}).call() || {}
+        if (ec.message.hasError()) {
+            const error = String(ec.message.getErrorsString() || '').trim()
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({error})
+        } else ec.web.sendJsonResponse({title: out.title, mermaid: out.mermaid, links: out.links || {}, labels: out.labels || {}})
+    ]]></script></actions><default-response type="none"/></transition>
+
+    <widgets><render-mode>
+        <text type="qvue" location="component://dev-aide/screen/DevAide/Boards/Board.qvue" template="false"/>
+        <text type="tui" location="component://dev-aide/screen/DevAide/Boards/Board.tui.json" template="fancy"/>
+    </render-mode></widgets>
+</screen>

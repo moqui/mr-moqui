@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Story view" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Process Story › View (plans/Dev-HEMP.md §5): a story read as the book writes one, as prose
+        or as a numbered outline, with its detailed stories, and printed.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/View.xml"/>
+    <link type="code" file="src/hemp/read/mod.rs"/>
+    <section id="s7lpa" title="Head">
+        <element id="ej2ow" kind="link" label="Ways to read">
+            <shows>As a numbered outline or As prose, Show or Hide detailed stories, Edit and Print</shows>
+            <interaction>clicked</interaction>
+            <response>the story in the other form, with or without its detailed stories, in the editor, or as a page to
+                print</response>
+            <link type="designs" ref="story/GatherRequirements#abpg4"/>
+            <link type="designs" ref="story/GatherRequirements#aweol"/>
+            <link type="target" ref="outline/StoryEditor"/>
+        </element>
+    </section>
+    <section id="sx5cg" title="Story">
+        <element id="ep9vu" kind="label" label="Prose">
+            <shows>the sentences in paragraphs, the condition in italics and the actors in bold, each high-level activity
+                in bold linking its detailed story; then the detailed stories, to any depth, each under its title</shows>
+            <link type="designs" ref="story/GatherRequirements#abpg4"/>
+            <link type="designs" ref="story/GatherRequirements#aweol"/>
+            <link type="designs" ref="story/GatherRequirements#a7boy"/>
+        </element>
+        <element id="e6dnk" kind="label" label="Numbered outline">
+            <shows>each activity numbered in order, an alternate flow's after it (2a), a detailed story's under its
+                high-level activity (2.1, 2.1.3), a period as a heading</shows>
+            <link type="designs" ref="story/GatherRequirements#abpg4"/>
+            <link type="designs" ref="story/GatherRequirements#aweol"/>
+        </element>
+    </section>
+</screen-outline>

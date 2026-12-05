@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="System Interfaces" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Technical Design › System Interface (plans/Dev-HEMP.md §7.4): a component's system-to-system
+        interactions, each with its format, transport and fields mapped to the data model, the activities it designs and
+        the service or REST path it became.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Links.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Built.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml"/>
+    <link type="code" file="src/hemp/process.rs"/>
+    <link type="code" file="src/hemp/built.rs"/>
+    <section id="s9hjd" title="System Interfaces">
+        <element id="e0v1f" kind="table" label="System interfaces">
+            <shows>each interface's name, format, transport, field count and what it was built as</shows>
+            <interaction>an interface opened; New system interface</interaction>
+            <response>the interface's fields; interface/(Name).xml made</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#InterfaceRows"/>
+            <link type="designs" ref="story/TechnicalDesign#ax25o"/>
+            <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+        </element>
+    </section>
+    <section id="sx7pm" title="A system interface">
+        <element id="ehptq" kind="table" label="Fields">
+            <shows>the format and transport, and the fields in order, each with its description and the entity fields it
+                carries</shows>
+            <interaction>a field's label or description changed and Save clicked; Maps to; Move up, Move down, Delete; a new
+                field added below</interaction>
+            <response>the interface's file saved, given its hash as read</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#FieldRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#updateField:any"/>
+            <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+        </element>
+        <element id="efbih" kind="form" label="Maps to">
+            <shows>the entity fields a field carries: the interface's data mapping</shows>
+            <interaction>an entity field picked from the artifact index and Map clicked, or Remove</interaction>
+            <response>the maps link written in the interface file (usage: no tag), or taken out</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#AddMap"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Maps.xml#addMap:any"/>
+            <link type="designs" ref="story/TechnicalDesign#aieqk"/>
+            <link type="designs" ref="story/TechnicalDesign#agw6l"/>
+        </element>
+        <element id="e1x4n" kind="form" label="Built as">
+            <shows>the service or REST path the interface became</shows>
+            <interaction>what was built picked from the artifact index; Remove</interaction>
+            <response>the implements link and its tag written together, or taken out together</response>
+            <link type="designs" ref="story/TechnicalDesign#avhcw"/>
+            <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+        </element>
+    </section>
+</screen-outline>

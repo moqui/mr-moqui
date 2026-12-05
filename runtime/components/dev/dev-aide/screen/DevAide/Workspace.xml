@@ -104,6 +104,9 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/></transition>
     <transition name="publish"><service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
+    <!-- the activities Publish offers from what changed (plans/Dev-HEMP.md H21) -->
+    <transition name="publishActivities" read-only="true"><service-call name="org.moqui.devaide.VcsServices.get#PublishActivities" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
     <!-- the hosted repository on a group server and its merge requests (21.3, 21.4) -->
     <transition name="hosting"><service-call name="org.moqui.devaide.HostingServices.resolve#RootHosting" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
@@ -243,6 +246,9 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="definition" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Definition" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="refs" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#Refs" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
+    <!-- Designed by on the entity, service and screen views: the design items that name an artifact (HempServices) -->
+    <transition name="designedBy" read-only="true"><service-call name="org.moqui.devaide.HempServices.get#HempDesignedBy" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="artifactDetail" read-only="true"><service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactDetail" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>

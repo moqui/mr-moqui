@@ -243,6 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
                 'used by ' + (view.usedByCount || 0), view.calls != null ? view.calls + ' calls in the last spec run' : ''].filter((part) => part).join(' · ') : ''
             workspaceUrl = (view && view.artifact && view.artifact.url) || ''
             refsUrl = '/qapps/dev/Artifacts/Refs?artifactId=' + encodeURIComponent('service:' + serviceName)
+            designedArtifact = view ? 'service:' + serviceName : ''
             const tabUrl = (name) => sri.buildUrl('../Edit').addParameters({artifact: 'service:' + serviceName, tab: name}).getUrlWithParams()
             tabItems = [['try', 'Try'], ['overview', 'Overview'], ['parameters', 'Parameters ' + ((definition.inParameters || []).length) + ' in, ' + ((definition.outParameters || []).length) + ' out'],
                 ['implementation', 'Implementation'], ['rules', 'SECA rules ' + ((view && view.secas) || []).length],
@@ -305,6 +306,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="${refsUrl}" url-type="plain" text="References" link-type="anchor"/>
                     <link url="/qapps/tools/Service/ServiceDetail?serviceName=${encodeURIComponent(serviceName)}" url-type="plain" text="Open in Tools" link-type="anchor"/>
                 </row-col></container-row>
+                <section-include name="HempDesignedBy" location="component://dev-aide/template/HempParts.xml"/>
                 <label text="Read only: ${readOnlyReason}" type="p" style="text-warning" condition="readOnlyReason"/>
                 <label text="The unsaved changes of this service were kept two hours and are gone: make them again." type="p" style="text-warning" condition="bufferExpired"/>
                 <section name="Pending" condition="pendingText"><widgets>

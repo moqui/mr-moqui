@@ -24,6 +24,11 @@ will be involved to produce quality software. If the requirements are correct an
 and accurately based on the requirements, then an implementation based on the design will satisfy the needs of the
 organization to manage and automate its activities.
 
+**In Dev AIDE.** Dev Assist's recipes, such as adding a field and showing it, can start from a design, a data
+statement and an outline element, and before changing an artifact the agent asks for its trace, so the change is made
+for the activity and the design it serves; what it builds from a design gets the design's link and its tag in one change
+set, and a field's data mapping gets its `maps` link, which has no tag.
+
 ## Quality assurance
 
 Whichever tools and methods you use for testing, the basis of the tests is the same requirement and design artifacts
@@ -39,6 +44,74 @@ user interface designs, automated process outlines, system interface designs, an
 Writing tests in advance is a good way to clarify and formalize specifications, but isn’t as valuable when good
 requirements and designs are in place because the tests themselves would simply be based on them. For test-first
 development (writing tests before functional code), be they low-level or high-level tests, the ideas above apply.
+
+**In Dev AIDE.** Review is the menu item of this work ([Review](/qapps/dev/Review)): its page quotes the sixth
+high-level activity of chapter 2, and its two screens hold the record of the review and the tests: [Implementation
+Review](/qapps/dev/Review/Implementation) and [Test Scenario](/qapps/dev/Review/TestScenarios), where the high level
+test scenarios are, with the component's specs below them. Each is a file of the component's `hemp/` set, in git with
+the code it reviews and tests. Dev Assist's `hemp-review` skill drafts each role's comparison of what was built with the
+artifact it came from, found by the trace, and lists the scenario steps whose feature is not written yet; the marks stay
+the reviewer's.
+
+### Implementation review
+
+Each role reviews the implementation against the artifacts it made (chapter 2): System Architect against the data
+mapping and the technical designs, UI Designer against the outlines and wireframes, and Business Analyst by performing
+the activities of the business process story. Business Analyst hands off each activity that is functionally supported
+to Expert User, who reviews everything from a user perspective and accepts the delivery. The record of that last part,
+activity by activity, is the implementation review.
+
+**In Dev AIDE.** A story's review is the file `hemp/review/<Story>.xml`, named for the story, on [Implementation
+Review](/qapps/dev/Review/Implementation). The review is done in rounds: **Start a round** adds a round with when it
+started, who started it and the commit it reviews (the latest commit of the story's repository), and an item for each
+activity of the story and of its detailed stories, each item linking its activity (`reviews`). Business Analyst marks
+each item **functionally supported**, **not supported** or **not applicable**, with a note; Expert User then accepts an
+activity marked supported or not applicable, or does not. Each mark records who made it and when. Not applicable is for
+an activity whose condition was not met in the review, a mark taken from Coarchy's checklist ("Condition not met").
+There are no roles in Dev AIDE: anyone who may change the component marks, and the file says who did. When the
+implementation changes after a review, the next round is added to the same file, and its items are the ones marked; the
+earlier rounds stay below it, so the file and its git history are the whole record.
+
+The review is what finishes an activity's state: on the story's rows, in Existing System and on the Overview, an
+activity reads its newest review item first, so it is "accepted", "functionally supported", "not applicable" or "not
+supported" once marked, and an activity not supported goes back to the earliest artifact the change affects. A new
+round's unmarked item leaves the activity to its analysis and design until it is marked. The Overview has no card of its
+own for the review, as the book's diagram has none: it shows as the states of the Process Story card. The links of a
+review point back to the requirements, so nothing built carries a tag for it, and `moqui check --hemp` reports a review
+item whose activity is gone. The commits that deliver an activity are listed on its story row, from the `Activity:`
+lines of each commit's message that Publish offers; they never change a state.
+
+### High level test scenario
+
+High level and end-to-end tests, manual or automated, follow the business process story: its flow through several
+actors and their actions is the flow of the test, and the details come from the design artifacts.
+
+**In Dev AIDE.** A high level test scenario is the file `hemp/scenario/<Story>.xml`, named for its story, on [Test
+Scenario](/qapps/dev/Review/TestScenarios). **Create scenario** makes it from a story, with a step for each of the
+story's activities in order, each step's text the activity's sentence and its link to the activity (`tests`); steps are
+then edited, added with the activity they test, moved, deleted (kept, marked deleted) and restored. **Save as spec**
+makes the scenario an automated test: the spec `test/acceptance/<Story>.spec.js` of the component, with a feature for
+each step named by its number and text. It is in the acceptance suite, with the other complete scenarios, run when they
+are (`./moq accept <component> --spec <Story>`), not with the specs run at each change. A feature is marked ignored,
+"not written yet", until its test is written, so the spec fails nothing before then: the developer writes each feature's `when` and `then` (or its
+`expect`) and takes out the `ignore` line. The scenario names the spec (`spec`), and the spec carries a tag naming the
+scenario above its `spec({})` and one naming each step above the feature made for it
+(`// hemp: my-site:scenario/FulfilOrder#c5jx`), all written in one change, so `moqui refs` finds the spec from the story and the
+story from the spec, and `moqui check --hemp` reports a spec link without its tag. Saved again, the spec gets a feature
+for each step it has none of yet, and what was written stays. The Overview's High Level Test Scenario card counts the
+scenarios and the stories with one.
+
+### Low level (task) test scenario
+
+Lower level tests, unit and more granular integration tests, test the smaller parts of the system that the user
+interface designs, the automated process outlines, the system interface designs and their data mappings detail, with
+the initial and test data.
+
+**In Dev AIDE.** The low level test scenarios are the component's regression specs, its `test/*.spec.js` files run by
+`moqui test` at each change, listed below the scenarios on [Test Scenario](/qapps/dev/Review/TestScenarios) with the
+component's other specs, each with its suite (the regression suite, the acceptance suite, where the high level test
+scenarios' specs are, the security proofs) and the scenarios that name it. The Overview's Low Level (Task) Test Scenario
+card counts the regression specs and opens the list.
 
 ## Business implementation
 

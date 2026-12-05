@@ -26,7 +26,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
@@ -106,7 +106,7 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
         DbMode::Existing => (runtime.clone(), None),
         DbMode::Fresh | DbMode::Snapshot => {
             let install = crate::db::embedded::shared_install_dir(&runtime, &runtime.join("db/embedded"));
-            super::interrupt::remove_stale(&install);
+            super::interrupt::remove_stale(&scratch_parent(&runtime), &install);
             let scratch = scratch_runtime(&runtime)?;
             // from here a signal stops its Postgres and removes it; the drop of the fixture does when the run ends
             super::interrupt::track(&scratch, install, keep);
@@ -165,18 +165,23 @@ fn io(context: &str) -> impl Fn(std::io::Error) -> Error + '_ {
     move |err| Error::new(context.to_string()).with_source(err)
 }
 
-/// A scratch runtime under `/tmp` (the Postgres socket path must stay under 108 bytes; on Windows the same short path
-/// stays under `MAX_PATH`, which theseus can start): `conf` copied, and the component sets (`context::layout`; the
-/// add-on set component by component) with their `components.xml`, the instance `MoquiConf.xml`, the shared Postgres
-/// install and the downloaded Chromium linked. On Windows a directory is a junction and a file on the same volume is a
-/// hard link. A failure removes what was already linked.
+/// Keep the test databases with their runtime. Windows theseus needs a short path that fits in MAX_PATH.
+fn scratch_parent(runtime: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from("/tmp")
+    } else {
+        runtime.join("tmp")
+    }
+}
+
+/// A private scratch runtime: the conf copied, component sets and the instance conf, shared Postgres install and
+/// downloaded Chromium linked. On Windows directory links are junctions. A failure removes what was already linked.
 fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
     use moqui_core::context::layout::{self, Set};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .subsec_nanos();
-    let scratch = PathBuf::from("/tmp").join(format!("mt-{}-{nanos:x}", std::process::id()));
+    let parent = scratch_parent(runtime);
+    moqui_lib::private_fs::create_dir_all(&parent).map_err(io("could not create the scratch parent directory"))?;
+    let scratch = moqui_lib::private_fs::new_dir_in(&parent, &format!("mt-{}", std::process::id()))
+        .map_err(io("could not create the scratch runtime"))?;
     let built = (|| -> Result<(), Error> {
         std::fs::create_dir_all(layout::set_dir(&scratch, Set::Addon))
             .map_err(io("could not create the scratch runtime"))?;

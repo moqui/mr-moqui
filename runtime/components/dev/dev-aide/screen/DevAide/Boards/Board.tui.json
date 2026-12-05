@@ -1,0 +1,1 @@
+[{"t":"dynamicContainer","id":"BoardDetails","url":${JSON.stringify(sri.buildUrl('../BoardTui').addParameter('component',component || null).addParameter('rootId',rootId || null).addParameter('path',path || null).getUrlWithParams())}}]

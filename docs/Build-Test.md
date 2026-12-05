@@ -800,8 +800,8 @@ sudo scripts/call-network.sh   # calls on shaped networks (tc netem in namespace
 ./moq archive                  # mr-moqui-YYYYMMDD.zip (or --tgz): runtime/ without logs, with the binary in it
 ./moq git-status               # or any git command in every repo: ./moq git pull
 ./moq completion --install     # tab completion for bash or zsh
-./moq claude-code              # an agent harness's setup: AGENTS.md and .agents/skills where it looks (./moq help
-                               # lists the setups: claude-code, claude-desktop)
+./moq claude-code              # link project skills for Claude Code (claude-desktop packages them for upload)
+./moq codex-cli                # show how to use the checkout in Codex CLI (codex-desktop for the desktop app)
 ```
 
 The everyday tasks with their Gradle counterparts, and the runtime, conf and deployment detail, are in
@@ -828,6 +828,7 @@ its rows; a check named twice runs once.
 | Something a golden or generated file holds: a host member (`moqui-host.d.ts`), a proto, the bundled screens, a typegen fixture | the file rewritten by its variable and its diff read: `UPDATE_GOLDEN=1 cargo test -p moqui-devkit --lib typegen`, `MOQUI_REGENERATE_PROTO=1 cargo test -p moqui-host --lib the_checked_in_code_is_what_the_proto_generates`, `UPDATE_GOLDEN=1 cargo test -p moqui-core --lib bundled_screens_are_precompiled` |
 | The framework's components (`runtime/components/base`, `runtime/components/dev`), the conf (`MoquiDefaultConf.xml`, the XSDs, `runtime/conf/**`), `moq` or `scripts/` | `./moq test-framework` (its cargo run holds the conf tests: every runtime conf parsed, merged and checked against the XSD) |
 | An application (`runtime/components/addon/*`, `runtime/components/test`) | `./moq test-apps`; for a changed screen `moqui lint --screens` with a report file (`./moq run lint --screens <file>`), its idiom count not grown |
+| A component's HEMP set (`hemp/`), or a file a HEMP link or tag names | `moqui check --hemp <component dir>` (`./moq run check --hemp ...`): its links, tags, ids and detail loops; an error (a duplicate id, a loop) fails it ([Dev AIDE, The command line](tools/Dev-AIDE.md#the-command-line)) |
 | An acceptance test you added or changed | that test alone (`./moq accept <component> --spec Name`); its component's whole acceptance suite only with the user's permission |
 | Docs only (`docs/`, `plans/`, READMEs) | no build or test; the relative links still resolve |
 
@@ -1072,7 +1073,7 @@ binary.
 | `--feature text` | Only the features whose names contain the text |
 | `--workers N` | Run the specs in N child processes, each on its own copy of the `--db snapshot` database, which the run makes once first. A component's `suite.js` chain and what a spec's `dependsOn` names stay in one worker; every other spec may run in any worker, on a database without the other specs' writes, so a spec that reads another spec's data names it in `dependsOn`. The summary, JUnit files and feature times are of the whole run; each worker's results and log are under `runtime/tmp/test-workers-<pid>`, kept when the run does not pass (or with `--keep`) and removed when it does. Not with `--serve` |
 | `--acceptance` | The acceptance specs (`test/acceptance/`) in place of the regression specs; `--spec` and `dependsOn` resolve across both ([The two suites](#the-two-suites)) |
-| `--db fresh` | The default: load every data type into a scratch runtime, removed at the end unless `--keep`. Needs `embedded-postgres` |
+| `--db fresh` | The default: load every data type into a scratch runtime beside the source runtime’s other temporary files on Unix (`$MOQUI_RUNTIME/tmp/mt-*`). Windows uses a short path for embedded Postgres. The runner removes its scratch runtime at exit unless `--keep` is set. Needs `embedded-postgres` |
 | `--db snapshot` | As fresh, but save the load under `runtime/save` and restore it while the components the run loads (which the conf and the instance purpose decide: a dev component loads only on a dev instance), their entity and data files and the crate version are unchanged. On a dev instance the snapshot also holds the artifact index (the Dev AIDE's), built after the data, so a spec's server reads only the files changed since rather than every component's. When a run ends it removes the other snapshots no run has used for an hour (superseded by another day or changed files); the one it used stays for the next run. A relink keeps the snapshots; after a change to how the binary loads data, remove `runtime/save/test-*` |
 | `--db existing` | The runtime's embedded database as it is. The specs change its data |
 | `--db none` | Boot the factory and skip Postgres, so `ec.resource` works and the entity facade stays unset. A build without `embedded-postgres` can run this. Every selected spec must set `database: false`; one that does not is named and the run stops before boot. When every selected spec sets it, and the run is not `--serve`, `--agents`, `--skills`, or `--coverage`, this is the default |

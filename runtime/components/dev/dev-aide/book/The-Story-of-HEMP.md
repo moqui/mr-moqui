@@ -8,10 +8,16 @@ The bolded sentences are high-level activities made up of the more granular ones
 stories it is useful to create a summary story with just these high-level activities and links to the detailed stories
 that expand on them in separate documents.
 
-**In Dev AIDE.** The menu follows this story. The [Overview](/qapps/dev/Overview), the first page, lists the artifacts
-of HEMP by the groups of the book's artifact diagram, in the order the work goes, each linking its screen where Dev AIDE
-has one; it will also draw the diagram itself, with how many of each artifact the component has and how far the work
-on it has gone. Then comes a menu item for each high-level activity of this story: Requirements, Existing System, User
+**In Dev AIDE.** The menu follows this story. The [Overview](/qapps/dev/Overview), the first page, is the book's artifact
+diagram drawn for one component, the site component unless another is picked: the same groups, cards and arrows, each
+card in the colour of the role that makes the artifact, with how many of it the component has and one line on how far
+the work on it has gone, such as the activities not analysed yet or the outlines with a finished screen. For the site
+component the counts follow its summary story's high-level activities into the stories of the components it builds
+on, and say how many are upstream. A card opens its screen, or this book's section on the artifact where Dev AIDE has
+no screen for it yet; Graphic Design, End User Documentation and the Deployment and Migration Plan are shown dimmed,
+as Dev AIDE has nothing for them yet. On a phone and in the terminal the Overview is a list of the same cards, a
+heading per group. A component with no `hemp/` directory shows zeros and an invitation to start with a Process Story.
+Then comes a menu item for each high-level activity of this story: Requirements, Existing System, User
 Interface Design, Technical Design, Implementation and Review. Each opens on a short page that quotes its high-level
 activity, says who does it, lists its artifacts and links the chapter of this book that tells how. After them come
 Boards, the tools (the Workspace, Repositories, Artifacts, Tasks and Settings) and this book. Each requirement and
@@ -43,9 +49,15 @@ else that comes to mind while reading the document. Business Analyst revises the
 User is satisfied that everything relevant is represented and Business Analyst is satisfied that the story is
 understandable and actionable.
 
-**In Dev AIDE.** This is [Requirements](/qapps/dev/Requirements). The process stories, actor definitions, requirement
-statements and ideas to incorporate, experience stories and the business case will each have a screen there; until
-then they are files under `hemp/` (`story/`, `actors.xml`, `experience/` and the others), opened in the Workspace.
+**In Dev AIDE.** This is [Requirements](/qapps/dev/Requirements): a screen for each of its artifacts, the
+[Business Case](/qapps/dev/Requirements/BusinessCase), the [Process Story](/qapps/dev/Requirements/Stories) (the tree
+of stories, the story editor and the story read as prose or as an outline), the
+[Actor Definition](/qapps/dev/Requirements/Actors), the [Requirement Statement](/qapps/dev/Requirements/Statements)
+with the ideas to incorporate, and the [Experience Story](/qapps/dev/Requirements/Experience), each over its file under
+`hemp/` (`business-case.xml`, `story/`, `actors.xml`, `requirements.xml`, `experience/`). Chapter 3 says how each is
+done there. In the Assist drawer, Dev Assist's `hemp-interview` skill takes the Business Analyst's part: it writes what
+the Expert User tells as activities, parks the ideas to incorporate and proposes detailed stories, each as a change set
+to accept.
 
 **Business Analyst documents overlaps and gaps with an existing system.** If there is an existing system that will be
 modified or extended, Business Analyst reviews each activity in the business process story and documents it as
@@ -56,8 +68,10 @@ Analyst documents any aspects of the existing system that are partial overlaps, 
 design and implementation.
 
 **In Dev AIDE.** This is [Existing System](/qapps/dev/ExistingSystem). The existing system is the upstream components,
-the ones the site component extends. An overlap description will name the screens and services that already do an
-activity, and a gap will go on to design and be built as an extension in the site component.
+the ones the site component extends. In its Overlaps and Gaps an overlap description names the screens and services
+that already do an activity, and a gap goes on to design and is built as an extension in the site component; each
+activity's state follows from them ([chapter 4](Building-on-Existing-Systems.md)). Dev Assist's `hemp-analysis` skill
+drafts the descriptions: for each activity it searches the upstream components and proposes an overlap or a gap.
 
 **UI Designer designs screens and reports.** Considering activities from the business process story and on gap
 descriptions (if available) UI Designer outlines the contents of screens and reports. UI Designer creates functional
@@ -76,10 +90,12 @@ UI Designer updates outlines and wireframes based on comments from Business Anal
 Expert User require business process changes Business Analyst updates relevant stories, and UI Designer updates design
 according to updated requirements.
 
-**In Dev AIDE.** This is [User Interface Design](/qapps/dev/UiDesign). Screen outlines will be edited there, and the
-screen flow diagram will be made from them rather than drawn. A functional wireframe will be a prototype: a draft
-screen made from its outline in the screen builder (Implementation › [Screen](/qapps/dev/Implementation/Screens)) with
-sample data, which is what the role playing walks through.
+**In Dev AIDE.** This is [User Interface Design](/qapps/dev/UiDesign). Screen outlines are edited in [Screen
+Outline](/qapps/dev/UiDesign/Outlines), and the [Screen Flow Diagram](/qapps/dev/UiDesign/Flow) is made from them rather
+than drawn. A functional wireframe is a prototype: a draft screen that Create screen makes from its outline and opens in
+the screen builder (Implementation › [Screen](/qapps/dev/Implementation/Screens)), where sample data is added to it,
+which is what the role playing walks through. Dev Assist's `hemp-outline` skill drafts the outlines from the gap
+activities, each element linked to its activities, and leaves the layout sketch to Draw sketch.
 
 **System Architect models data and defines system interfaces.** System Architect reviews each activity in business
 process stories and write data statements based on explicit or implied data to be recorded or reviewed by actors.
@@ -107,8 +123,10 @@ System Architect defines initial and test data to demonstrate how data is struct
 **In Dev AIDE.** This is [Technical Design](/qapps/dev/TechnicalDesign). Its
 [Data Model](/qapps/dev/TechnicalDesign/DataModel) is the entity modeler, where an upstream entity is extended in the
 site component, and its [Initial Data](/qapps/dev/TechnicalDesign/InitialData) is the data files with their loads and
-checks. Data statements, data mappings, process outlines and system interfaces will have screens of their own beside
-them.
+checks. Beside them are the screens of the designs: [Data Statement](/qapps/dev/TechnicalDesign/DataStatements),
+[Data Mapping](/qapps/dev/TechnicalDesign/DataMapping), [Process Outline](/qapps/dev/TechnicalDesign/ProcessOutlines)
+and [System Interface](/qapps/dev/TechnicalDesign/SystemInterfaces). Dev Assist's `hemp-data` skill writes data
+statements from the activities and the outlines' fields, and proposes their mapping and the data model's extensions.
 
 **Software Developer implements user and system interface designs.** Software Developer reviews business process story
 to understand the context of what needs to be built. Software Developer implements software described in user interface
@@ -118,7 +136,8 @@ designs and technical designs.
 ([Screen](/qapps/dev/Implementation/Screens)), the service writer ([Service & API](/qapps/dev/Implementation/Services)),
 the ECA rules ([ECA Rule](/qapps/dev/Implementation/Rules)) and what the site component extends of the upstream ones
 ([Customization](/qapps/dev/Implementation/Customizations)). The [Workspace](/qapps/dev/Workspace) is the full editor
-over the same files, with git.
+over the same files, with git. Dev Assist's recipes start from a design, and before changing an artifact it asks for
+its trace, so it knows the activity and the design the change is for.
 
 **System Architect, UI Designer, Business Analyst, and Expert User review implementation.** System Architect reviews
 implementation to ensure that data comes from and goes to the fields described in data mapping. System Architect reviews
@@ -138,9 +157,14 @@ system interface designs.
 With comprehensive testing done by QA Technician, other roles can reduce their efforts to spot review and testing,
 except for the Expert User who should review everything from a user perspective for acceptance of delivery.
 
-**In Dev AIDE.** This is [Review](/qapps/dev/Review). The implementation review will record for each activity whether
-it is functionally supported and whether it is accepted, and the high level test scenarios will be listed with the
-component's specs, the low level ones, below them.
+**In Dev AIDE.** This is [Review](/qapps/dev/Review). The [Implementation Review](/qapps/dev/Review/Implementation)
+records, round by round, whether each activity of a story is functionally supported and whether Expert User accepts it,
+each mark with who and when, and the activity's state follows it. The high level test scenarios are on [Test
+Scenario](/qapps/dev/Review/TestScenarios), each saved as a spec to write the tests in, with the component's specs, the
+low level ones, below them ([7. Implementation](Implementation.md#quality-assurance)).
+
+Each role's comparison of what was built with the artifact it made is drafted by Dev Assist's `hemp-review` skill: it
+finds one from the other by the trace and lists the differences, and the marks stay the reviewer's.
 
 This completes the story of HEMP. The activities described here tell you what to do (the requirements of HEMP), now
 we’ll go over how to do them (the design of HEMP).

@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Actor Definitions (plans/Dev-HEMP.md 5; Coarchy's Actor and ViewActors): a component's actors.xml (get#HempActors),
+    each actor's nature and description edited in its row, with the number of activities that name it; New actor, Rename
+    (rename#HempActor rewrites every actors attribute, link and tag naming it, and its experience story), Delete (left as
+    its tombstone; refused while an activity names it, with the stories named) and Restore. The read view is the glossary,
+    then each actor's activities. -->
+<!-- hemp: dev-aide:outline/Actors -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Actor Definition" default-menu-index="4">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="view"/>
+
+    <transition name="createActor">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempActor', {component, rootId, hash: hash || '', name: actorName || '', nature: nature || '', description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/Actors#e4pbi -->
+    <transition name="updateActor">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempActor', {component, rootId, hash: hash || '', actorId, nature: nature || '', description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="renameActor">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('rename#HempActor', {component, rootId, hash: hash || '', actorId, name: newName || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteActor">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('delete#HempActor', {component, rootId, hash: hash || '', actorId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreActor">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('restore#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            const found = lib.read('get#HempActors', {component: pick.component, rootId: pick.rootId, showRemoved: true})
+            fileHash = found.hash || ''
+            hempHead = lib.head(pick, found, 'actors.xml', 'Actor Definition')
+            mayWrite = !found.error && !found.readOnly
+            readView = view == 'read'
+            const all = found.actors || []
+            actorRows = all.filter(actor => !actor.removed)
+                .map(actor => Object.assign({}, actor, {activitiesText: actor.activityCount == 1 ? '1 activity' : actor.activityCount + ' activities'}))
+            removedActors = all.filter(actor => actor.removed)
+            actorsMarkdown = readView ? lib.actorsMarkdown(all, hempHead.component, hempHead.rootId) : ''
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, view: view || ''}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs">
+            <label text="Actor Definitions of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <link url="." text="Read as a glossary" link-type="anchor" icon="sym_o_article" condition="!readView"
+                    parameter-map="Object.assign({}, pageParams, {view: 'read'})"/>
+            <link url="." text="Edit" link-type="anchor" icon="sym_o_edit" condition="readView"
+                    parameter-map="Object.assign({}, pageParams, {view: ''})"/>
+            <container-dialog id="NewActorDialog" button-text="New actor" type="primary"
+                    disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <form-single name="NewActor" transition="createActor" focus-field="actorName">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                    <field name="actorName"><default-field title="Name" tooltip="As the stories name it: Packer, Customer Service Rep"><text-line size="30"/></default-field></field>
+                    <field name="nature"><default-field title="Nature"><drop-down no-current-selected-key="person">
+                        <option key="person" text="Person"/><option key="organization" text="Organization"/><option key="system" text="Another system"/></drop-down></default-field></field>
+                    <field name="description"><default-field title="Description" tooltip="Its primary roles and responsibilities"><text-area rows="4" cols="60"/></default-field></field>
+                    <field name="submitButton"><default-field title="Add actor"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+
+        <section name="ActorsRead" condition="readView"><widgets>
+            <markdown-view id="ActorsText" text="${actorsMarkdown}"/>
+        </widgets></section>
+
+        <section name="ActorsEdit" condition="!readView"><widgets>
+            <label type="p" style="m-muted" condition="!actorRows.length &amp;&amp; !hempHead.error" id="ActorsEmpty"
+                    text="No Actor Definitions yet: add each actor the stories name, with its nature and its primary roles and responsibilities."/>
+            <!-- hemp: dev-aide:outline/Actors#e4pbi -->
+            <form-list name="ActorRows" list="actorRows" transition="updateActor" paginate="false">
+                <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
+                <field name="actorId" from="id"><default-field><hidden/></default-field></field>
+                <field name="name"><default-field title="Actor"><display style="text-weight-bold"/></default-field></field>
+                <field name="nature">
+                    <conditional-field condition="mayWrite" title="Nature"><drop-down>
+                        <option key="person" text="Person"/><option key="organization" text="Organization"/><option key="system" text="Another system"/></drop-down></conditional-field>
+                    <default-field title="Nature"><display/></default-field></field>
+                <field name="description">
+                    <conditional-field condition="mayWrite" title="Description"><text-area rows="2" cols="50"/></conditional-field>
+                    <default-field title="Description"><display/></default-field></field>
+                <field name="activitiesText"><default-field title="Named by"><display/></default-field></field>
+                <field name="submitButton">
+                    <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                    <default-field title=""><display text=""/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <button-menu text="" icon="more_horiz" condition="mayWrite">
+                        <container-dialog id="RenameActor_${id}" button-text="Rename" type="default" title="Rename ${name}">
+                            <form-single name="RenameActor" transition="renameActor">
+                                <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                <field name="hash" from="fileHash"><default-field><hidden/></default-field></field>
+                                <field name="actorId" from="id"><default-field><hidden/></default-field></field>
+                                <field name="newName" from="name"><default-field title="Name"
+                                        tooltip="Every activity, link and tag naming the actor is rewritten, and its experience story renamed with it"><text-line size="30"/></default-field></field>
+                                <field name="submitButton"><default-field title="Rename"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                        <link url="deleteActor" text="Delete" btn-type="danger" link-type="hidden-form"
+                                confirmation="Delete the actor ${name}? It is refused while an activity names the actor."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, actorId: id}"/>
+                    </button-menu>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="name"/><field-ref name="description"/></column>
+                    <column><field-ref name="nature"/><field-ref name="activitiesText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+            <section name="RemovedActors" condition="removedActors.length"><widgets>
+                <container-box><box-header title="Deleted actors"/><box-body>
+                    <form-list name="RemovedActorRows" list="removedActors" skip-form="true" paginate="false">
+                        <field name="name"><default-field title="Actor"><display/></default-field></field>
+                        <field name="restore" align="right"><default-field title="">
+                            <link url="restoreActor" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, hash: fileHash, reference: reference}"/></default-field></field>
+                        <columns type="mobile">
+                            <column><field-ref name="name"/></column>
+                            <column><field-ref name="restore"/></column>
+                        </columns>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

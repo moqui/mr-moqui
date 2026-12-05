@@ -1,0 +1,249 @@
+// The Boards of a HEMP set (plans/Dev-HEMP.md §7.6, H23 to H26), service/org/moqui/devaide/Boards.js: Draw sketch's
+// skeleton of the example outline as data (a frame per section in order, a shape per element labelled and linked to it)
+// and only what a sketch lacks; Open as board's Mermaid of the example story (a lane per actor, each node its activity's
+// id and linked to it); and on a throw-away root (test/GuidedFixture.js) with one unloaded component, hbrd-site, a board
+// saved through the editor's save transition with its preview in the runtime's cache (never in the root), a preview with
+// active content not kept, a Save at a stale hash answered as a conflict and a scene that may not be saved (an element
+// type, a link off the allowlist) refused; the list's one render with the preview and the board editor's, in the
+// terminal's mode (its own tui template), with the board's texts and links.
+// Run: ./moq test dev-aide --spec HempBoards
+const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
+const boards = () => ec.resource.script("component://dev-aide/service/org/moqui/devaide/Boards.js")
+const ROOT = "dev-aide-hemp-boards"
+const SITE = "hbrd-site/hemp/"
+const XML = '<?xml version="1.0" encoding="UTF-8"?>\n'
+const OUTLINE = "hemp:example:outline/GroupTasksByMilestone#"
+const FILES = {
+    [SITE + "actors.xml"]: `${XML}<actors><actor name="Packer"/></actors>
+`,
+    [SITE + "story/Pack.xml"]: `${XML}<process-story title="Pack">
+    <activity id="a1pck" actors="Packer"><action>packs the shipment</action></activity>
+</process-story>
+`,
+    [SITE + "outline/Packing.xml"]: `${XML}<screen-outline title="Packing">
+    <section id="s1top" title="Shipment">
+        <element id="e1frm" kind="form" label="Packed"><field id="f1qty" label="Quantity"/></element>
+        <element id="e2btn" kind="button" label="Pack"/>
+    </section>
+</screen-outline>
+`
+}
+const MADE = [SITE + "board/Talk.excalidraw"]
+// the preview's place in the runtime's cache, and its key
+const CACHED = "runtime://tmp/dev-aide/board-previews/hbrd-site/" + ROOT + "/board/Talk"
+const dropCache = () => [".svg", ".key"].forEach(ext => ec.resource.getLocationReference(CACHED + ext).delete())
+const SCENE =
+    JSON.stringify({
+        type: "excalidraw",
+        version: 2,
+        elements: [
+            {
+                id: "t1",
+                type: "text",
+                text: "Who packs?",
+                x: 0,
+                y: 0,
+                width: 80,
+                height: 20,
+                version: 1,
+                link: "hemp:hbrd-site:story/Pack#a1pck"
+            },
+            {
+                id: "r1",
+                type: "rectangle",
+                x: 0,
+                y: 40,
+                width: 80,
+                height: 40,
+                version: 1,
+                link: "artifact:entity:moqui.basic.Enumeration"
+            },
+            {
+                id: "gone",
+                type: "rectangle",
+                x: 0,
+                y: 40,
+                width: 80,
+                height: 40,
+                version: 2,
+                isDeleted: true,
+                link: "hemp:hbrd-site:story/Gone#a9xxx"
+            }
+        ],
+        appState: {},
+        files: {}
+    }) + "\n"
+const PREVIEW = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'
+
+const dev = () => ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml")
+// the whiteboard's Save: the board and the hash it was read at in the extra path, the scene and preview in the body
+const save = parameters =>
+    JSON.parse(
+        String(
+            dev().render(
+                "Boards/Board/saveBoard/hbrd-site/" + ROOT + "/board/Talk/" + (parameters.baseHash || "-"),
+                {scene: parameters.scene, preview: parameters.preview},
+                "post"
+            ).output
+        )
+    )
+
+spec({
+    setupSpec() {
+        login("john.doe")
+        fixture().cleanup(ROOT, Object.keys(FILES).concat(MADE))
+        dropCache()
+        fixture().setup(ROOT, FILES)
+    },
+    cleanupSpec() {
+        fixture().cleanup(ROOT, Object.keys(FILES).concat(MADE))
+        dropCache()
+    }
+})
+
+feature(
+    "Draw sketch makes a frame per section and a shape per element of the example outline, and adds only what a sketch lacks",
+    {
+        expect() {
+            const text = String(
+                ec.resource.getLocationReference("component://example/hemp/outline/GroupTasksByMilestone.xml").getText()
+            )
+            const out = boards().sketchSkeleton("example", "GroupTasksByMilestone", text, [])
+            const frames = out.skeleton.filter(e => e.type == "frame")
+            frames.map(frame => frame.name) == ["Top Section", "Main Section"]
+            out.total == 8 && out.elements.length == 8
+            out.skeleton.filter(e => e.link).map(e => e.link) ==
+                ["e14wi", "e73by", "exi4u", "e3oqe", "edhz6", "e0go7", "erw02", "eujdd"].map(id => OUTLINE + id)
+            // each kind's wireframe shape: the button's label on it, the form's and table's titles over them, the field's box
+            const byLink = id => out.skeleton.find(e => e.link == OUTLINE + id)
+            byLink("e73by").type == "rectangle" && byLink("e73by").label.text == "Select"
+            out.skeleton.find(e => e.id == "e14wi-title").text == "Milestone and Group Form"
+            out.skeleton.filter(e => e.id.startsWith("e14wi-f")).map(e => e.text) ==
+                ["Project drop-down", "Milestone drop-down", "Group drop-down"]
+            out.skeleton.find(e => e.id == "e0go7-title").text == "For each task in each column"
+            out.skeleton.find(e => e.id == "e0go7-h0").label.text == "Task ID"
+            out.skeleton.find(e => e.id == "erw02-label").text == "Assigned to drop-down"
+            // every shape in the frame of its section, in the outline's order
+            frames[0].children.includes("e14wi") && frames[0].children.includes("e73by") && !frames[0].children.includes("exi4u")
+            out.skeleton
+                .filter(e => e.type != "frame")
+                .every(e => frames.filter(frame => frame.children.includes(e.id)).length == 1)
+            // a sketch that shows the top section's elements: only the others, and no frame drawn again
+            const more = boards().sketchSkeleton("example", "GroupTasksByMilestone", text, [OUTLINE + "e14wi", OUTLINE + "e73by"])
+            more.elements == ["exi4u", "e3oqe", "edhz6", "e0go7", "erw02", "eujdd"]
+            !more.skeleton.some(e => e.type == "frame" || e.link == OUTLINE + "e14wi")
+            // the service reads the outline of a set through the Workspace
+            const served = call("org.moqui.devaide.BoardServices.draw#HempSketch", {
+                component: "hbrd-site",
+                rootId: ROOT,
+                outline: "Packing"
+            })
+            served.outline == "hbrd-site:outline/Packing" && served.elements == ["e1frm", "e2btn"]
+            served.skeleton.filter(e => e.link).map(e => e.link) ==
+                ["hemp:hbrd-site:outline/Packing#e1frm", "hemp:hbrd-site:outline/Packing#e2btn"]
+        }
+    }
+)
+
+feature("Open as board makes the example story's flow as Mermaid, a lane per actor and each node its activity, linked to it", {
+    expect() {
+        const answer = call("org.moqui.devaide.HempServices.get#HempStory", {
+            component: "example",
+            story: "GroupManagerReviewsGroupTasks"
+        })
+        const flow = boards().storyMermaid(answer)
+        const lines = flow.mermaid.split("\n")
+        lines[0] == "flowchart LR"
+        lines[1] == '    subgraph lane1["Group Manager"]'
+        lines.includes('    subgraph lane2["Contributor"]')
+        lines.some(line => line.startsWith('        amn0l["1. reviews tasks assigned to a group they manage'))
+        lines.some(line => line.startsWith('        a3wcn["5. review outstanding tasks') && line.includes("(with Contributor)"))
+        lines.some(line => line.startsWith('        ao6g9["9. When Contributor has no tasks assigned to them'))
+        // the primary flow in order, dotted across a paragraph break
+        lines.includes("    amn0l --> ax09q") && lines.includes("    ax09q -.-> a286g") && lines.includes("    ag6qc -.-> ao6g9")
+        Object.keys(flow.links).length == 10
+        flow.links.a3wcn == "hemp:example:story/GroupManagerReviewsGroupTasks#a3wcn"
+        flow.labels.amn0l.startsWith("1. reviews tasks")
+        boards().storyBoardPath("GroupManagerReviewsGroupTasks") == "board/GroupManagerReviewsGroupTasksFlow.excalidraw"
+    }
+})
+
+feature(
+    "a board is saved through the save transition with its preview, a Save at a stale hash is a conflict, and a script element is refused",
+    {
+        expect() {
+            const first = save({scene: SCENE, preview: PREVIEW, baseHash: ""})
+            first.hash && !first.error
+            fixture().read(ROOT, SITE + "board/Talk.excalidraw") == SCENE
+            // the preview in the runtime's cache with the board's hash, never in the root
+            String(ec.resource.getLocationReference(CACHED + ".svg").getText()) == PREVIEW
+            JSON.parse(String(ec.resource.getLocationReference(CACHED + ".key").getText())).hash == first.hash
+            fixture().read(ROOT, SITE + "board/Talk/preview.svg") == null && !first.previewNote
+            // a Save given the hash the board had before (none: it was new) is answered, and nothing is written
+            const stale = save({scene: SCENE.replace("Who packs?", "Mine"), baseHash: ""})
+            stale.conflict == true && stale.diskHash == first.hash && stale.error.includes("Someone saved this board")
+            fixture().read(ROOT, SITE + "board/Talk.excalidraw") == SCENE
+            const refused = save({scene: SCENE.replace('"type":"rectangle"', '"type":"embeddable"'), baseHash: first.hash})
+            refused.error.includes("A board holds no embeddable")
+            const linked = save({
+                scene: SCENE.replace("hemp:hbrd-site:story/Pack#a1pck", "javascript:alert(1)"),
+                baseHash: first.hash
+            })
+            linked.error.includes("A board's link is to a HEMP item")
+            save({scene: SCENE.replace("hemp:hbrd-site:story/Pack#a1pck", "ftp://host/x"), baseHash: first.hash}).error.includes(
+                "link"
+            )
+            fixture().read(ROOT, SITE + "board/Talk.excalidraw") == SCENE
+            // a preview with a script is not kept: the board is saved and the answer says why
+            const second = save({
+                scene: SCENE,
+                preview: PREVIEW.replace("<rect", "<script>x()</script><rect"),
+                baseHash: first.hash
+            })
+            second.hash && second.previewNote.includes("active content")
+            String(ec.resource.getLocationReference(CACHED + ".svg").getText()) == PREVIEW
+        }
+    }
+)
+
+// The list (Boards/List.xml, an XML screen) and the board editor (Board.xml, whose tui template is a dynamic container
+// of BoardTui.xml), each rendered once in the terminal's mode.
+feature(
+    "the list shows the board with its links, and the editor in the terminal its name, texts and links with the browser link",
+    {
+        expect() {
+            const list = dev().renderMode("tui").render("Boards/List", {component: "hbrd-site", rootId: ROOT}, null)
+            const listed = String(list.output)
+            list.status == 200 && list.errorMessages.length == 0 && !listed.includes("Error rendering")
+            // a set the index does not read: its links show in the editor; the preview of the last kept Save is gone stale
+            listed.includes('"text":"Talk"') &&
+                listed.includes("open it to see its links") &&
+                !listed.includes("/Boards/Board/preview?")
+            listed.includes('"button":"About Boards"') &&
+                listed.includes("New board") &&
+                listed.includes("Draw sketch") &&
+                listed.includes("Open a story as a board")
+            !listed.includes("Gone#a9xxx")
+            const editor = dev()
+                .renderMode("tui")
+                .render("Boards/Board", {component: "hbrd-site", rootId: ROOT, path: "board/Talk.excalidraw"}, null)
+            const container = String(editor.output)
+            container.includes('"t":"dynamicContainer"') &&
+                container.includes("/Boards/BoardTui?component=hbrd-site&path=board%2FTalk.excalidraw&rootId=" + ROOT)
+            const twin = dev()
+                .renderMode("tui")
+                .render("Boards/BoardTui", {component: "hbrd-site", rootId: ROOT, path: "board/Talk.excalidraw"}, null)
+            const out = String(twin.output)
+            twin.status == 200 && twin.errorMessages.length == 0 && !out.includes("Error rendering")
+            out.includes('"text":"Talk"') && out.includes("Who packs?")
+            out.includes("Packer packs the shipment.") &&
+                out.includes("/qapps/dev/Requirements/Stories/Edit?component=hbrd-site&story=Pack")
+            out.includes("entity:moqui.basic.Enumeration")
+            out.includes(
+                "Draw it in the browser: /qapps/dev/Boards/Board?component=hbrd-site&rootId=" +
+                    ROOT +
+                    "&path=board%2FTalk.excalidraw"
+            )
+        }
+    }
+)

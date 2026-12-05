@@ -43,6 +43,19 @@ everything along with structure to keep them organized.
 With that context in mind, let’s get started with the most important requirements document, and the primary one used to
 drive design efforts: the business process story.
 
+**In Dev AIDE.** These artifacts are the screens under [Requirements](/qapps/dev/Requirements):
+[Business Case](/qapps/dev/Requirements/BusinessCase), [Process Story](/qapps/dev/Requirements/Stories),
+[Actor Definition](/qapps/dev/Requirements/Actors), [Requirement Statement](/qapps/dev/Requirements/Statements) (with
+the ideas to incorporate) and [Experience Story](/qapps/dev/Requirements/Experience). Each is a file of the component's
+`hemp/` directory, kept in git with the code it is for, so a change to a requirement is a commit with who made it and
+its difference, reviewed as code is. Each screen has the component picker at its top, the site component first, and
+shows the file it edits with **Text**, which opens it in the Workspace. A component the site builds on (an upstream
+one) is read only there unless the user may edit upstream components, and the screen says why. Every item a link can
+name has an id of its own, a letter for its kind and four random characters (`a7k2x` for an activity), so two people
+who add activities on two branches merge with no clash. A deleted item is kept, marked deleted, with its content: a
+link to it still resolves, and Restore brings it back. The help link of each screen ("About Process Stories")
+opens its section of this chapter.
+
 ## Business process story
 
 A business process story describes what an organization does to operate. It is written from the perspective of the
@@ -107,6 +120,43 @@ what a designer needs and in a structure that makes the information readily avai
 system interaction. A business process story includes more detail than general requirements statements and inherently
 structures those details to help ensure they are considered during design.
 
+**In Dev AIDE.** A story is `hemp/story/<Name>.xml`: its file's name is the story's identity and its title is what is
+shown, so a title may change freely, and Rename (in the story editor's More) changes the name and rewrites every link
+and tag that names the story, keeping the old name as an alias. Requirements › Process Story has three tabs:
+
+- **Find** is the tree of the component's stories: each summary story, and under it the detailed stories its high-level
+  activities name, to any depth and in any component, an upstream one's read only. A story that is not there, one in a
+  component that is not loaded, and a detailed story that leads back to a story above it are marked. **New story**
+  makes a story or a time flow.
+- **Edit** is the story editor. Each sentence is a row: its actors, picked from the
+  [actor definitions](#actor-definition-and-experience-story), an optional condition, the action and an optional phase
+  (now, next, later, or a name of the team's) for trimming scope. A row is changed in place and saved with **Save**,
+  and a new activity is written in the last row. **Move up** and **Move down** move a row, its alternate flow with it;
+  a row's **More** adds an activity below it, a paragraph break or the clipboard, an activity to the alternate flow
+  after it, and its detailed story and objectives. Rows selected are cut or copied to the clipboard and pasted below a
+  row of this or another story, copied or moved to another story of any component, made a detailed story, or
+  deleted. A moved activity keeps its id, and every link and tag to it is rewritten; a copy has a new id and no links.
+  The filters show the activities of one actor or with a text. A time flow's rows are under their periods, daily,
+  weekly, monthly, quarterly and yearly in that order and any period of the team's own where it is put. Each write
+  is given the story as the editor read it: when someone saved a change to it first, the write is refused and the
+  story is shown again as it is now.
+- **View** reads the story as prose, the condition in italics, the actors in bold and each high-level activity in bold
+  linking its detailed story, with the detailed stories below it; or as a numbered outline, a detailed story's
+  activities numbered under their high-level activity (2.1, 2.1.3). **Print** gives either as a page to print.
+
+The file holds the links of this section: each activity names its actors (`actors="Packer"`, `other-component:Clerk`
+for another component's), a high-level activity its detailed story (`detail="story/PackShipment"`), and a story its
+supporting documents (`<supporting file="supporting/PackSlip.pdf"/>`, a file under `hemp/supporting/`, written in the
+Workspace). A save of a story is checked, and the problems show in the screen and in the Workspace's Problems: an
+activity with no actor (`hemp.story.no-actor`), "System" as an actor (`hemp.story.system-actor`), an action that
+starts with submit, enter or display (`hemp.story.verb`, see [Writing and reviewing](#writing-and-reviewing-the-how)),
+an actor that `actors.xml` does not define, and a detailed story that is not there (`hemp.broken`). A detailed story
+that would make a loop is refused, with the loop named. The Overview's Process Story card counts the stories and their
+activities, and the activities without an actor definition; for the site component it follows the detailed stories
+into the other components and says how many are theirs. The state of each activity, whether it is analysed, designed
+and implemented (chapters 4 to 7), shows on its row and filters the rows; and the commits that deliver an activity,
+those whose message names it in an `Activity:` line, are listed on its row.
+
 ## Requirement statement and idea to incorporate
 
 When writing stories it is common for ideas to come up that don’t easily fit in the story, but need to be represented
@@ -169,6 +219,15 @@ activities involving both human and independent system actors that need to be ad
 process story to cover this idea. In this example those would include a customer or CSR recording credit card
 information, the company requesting payment authorization from the payment gateway, and so on.
 
+**In Dev AIDE.** Both are kept in `hemp/requirements.xml` and edited in Requirements ›
+[Requirement Statement](/qapps/dev/Requirements/Statements): **New statement or idea** adds one, each is changed in its
+row, and an idea's status is open until the activities it concerns carry it, then incorporated. An item's
+**Activities** links it to the activities of any story, searched by their sentences: a statement to the activities
+that meet it (`<link type="requires" ref="story/FulfilOrder#a7k2x"/>`), an idea to those that incorporate it
+(`type="incorporates"`). An idea marked incorporated that names no activity is a warning of its save (`hemp.idea`). The
+screen says how many ideas are not incorporated yet, and so does the Overview's Requirement Statement card, which counts
+the statements.
+
 ## Actor definition and experience story
 
 An actor definition describes the nature of the actor (person, system, etc) and its primary roles and responsibilities.
@@ -225,6 +284,22 @@ In HEMP the screen outline is similar in purpose to these user stories and use c
 outlines are designs based on requirements found in the business process story so descriptions of activities and context
 for them are separate.
 
+**In Dev AIDE.** The actor definitions are `hemp/actors.xml`, edited in Requirements ›
+[Actor Definition](/qapps/dev/Requirements/Actors): each actor's name, its nature (a person, an organization or another
+system, never the system being built) and its description, with the number of activities that name it. An actor's id
+is its name without spaces (`ShippingClerk`), which a story's `actors` attribute names. **Rename** changes the name
+everywhere: every activity, link and tag that names the actor, and its experience story's file, keeping the old id as
+an alias, which is how actors are merged and renamed as the stories settle. **Delete** is refused while an activity
+names the actor, with the stories named. **Read as a glossary** shows the actors, then each actor's activities in every
+story, each linking its story. The story editor adds an actor too (**New actor** in its More).
+
+An experience story is `hemp/experience/<Actor>.xml`, one for each actor that has one, named for the actor and renamed
+with it, and is written in Requirements › [Experience Story](/qapps/dev/Requirements/Experience): paragraphs of prose,
+each changed in its row, with a new one written in the last row or below a paragraph. A paragraph's **Activities**
+links it to the activities it tells of (`type="experience"`), which is how a reviewer checks that each is in the process
+story, and in the same order. **Read** shows the story as prose, each paragraph with its activities. The Overview counts
+the actors and the experience stories.
+
 ## Business case
 
 A business case includes details about organizational objectives and their impact on revenue and expenses. The purpose
@@ -246,6 +321,16 @@ and reviewed and approved by them.
 
 This document can be based on a business case used for funding, but with confidential details removed. It is similar in
 content but different in purpose.
+
+**In Dev AIDE.** The business case is `hemp/business-case.xml`, edited in Requirements ›
+[Business Case](/qapps/dev/Requirements/BusinessCase). Its narratives are sections of prose, in Markdown, each with a
+title: an Origin Story, the Mission and the Vision are the usual ones, and any other title will do. Its objectives are
+general ones with detailed ones under them (**Add a detailed objective** in an objective's More), each with a priority
+of its own (high, medium, low, or a number), which is not the order. The links between the two documents are written
+once, from the objective to the activity (`<link type="objective" ref="story/FulfilOrder#a7k2x"/>`), and shown both
+ways: an objective's **Activities** in the business case, and an activity's **Objectives** in the story editor, which
+checks the objectives it serves. **Read** shows the case as prose, each objective with the activities that serve it. The
+Overview's Business Case card counts the objectives and how many of the activities are linked to one.
 
 ## Writing and reviewing: the how
 
@@ -367,3 +452,20 @@ also critical for early business engagement, eventual acceptance, and successful
 
 If a formal approval of requirements is desired by the organization before design begins that should be done at this
 point by the person or people with this responsibility. Then it’s time for design to begin... almost.
+
+**In Dev AIDE.** The steps above are Dev AIDE's own requirements: its Process Story `story/GatherRequirements` tells
+them, and the screens of Requirements are designed from its activities. The order of the work is the screens': the
+[Business Case](/qapps/dev/Requirements/BusinessCase) first when there is one; the high-level story in the story
+editor, written as the expert users talk, with a part that grows split into a detailed story (select its activities,
+then **Make a detailed story**, which leaves the high-level activity in its place); ideas parked as they come up in
+[Requirement Statement](/qapps/dev/Requirements/Statements) and incorporated later; the time flow made in
+[Process Story › Find](/qapps/dev/Requirements/Stories) with **New story**; then the
+[actor definitions](/qapps/dev/Requirements/Actors), renaming and merging actors as they settle, and the
+[experience stories](/qapps/dev/Requirements/Experience). The verbs of the stories are checked as they are saved
+(`hemp.story.verb` for submit, enter and display). For a review, Process Story › View prints the stories as prose or as
+an outline; a reviewer's comments are made where the team keeps them, and the business analyst's changes are commits,
+so who changed what, and when, is the story's history in git. The approval of the requirements is a commit or a merge
+of them, by whoever approves. In the Assist drawer, Dev Assist's `hemp-interview` skill does the business analyst's
+writing as the expert user talks: it writes the activities by this chapter's rules, parks the ideas to incorporate,
+proposes the splits into detailed stories and asks what is missing, and on a story it is given it finds what the save's
+checks cannot, a passive sentence, a why or a design idea, each fix a change set to accept.

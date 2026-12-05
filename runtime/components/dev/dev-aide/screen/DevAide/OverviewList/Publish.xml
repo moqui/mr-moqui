@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Overview list's Publish dialog (plans/Dev-HEMP.md 3.5, H21), the terminal's form of the picker Overview.qvue and
+    the Workspace show: the activities offered from the root's unpublished site changes (VcsServices.get#PublishActivities),
+    each with why it was offered (file:line and the artifact), all checked, and the files that gave none; a summary.
+    Publish commits and pushes them (publish#Site) with an Activity trailer for each activity left checked. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="rootId" required="true"/>
+
+    <transition name="publish"><parameter name="summary"/><parameter name="activities"/>
+        <service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId, summary: summary || '', activities: activities || ''}"/>
+        <actions><message type="${published ? 'success' : 'warning'}">${(message || 'Published')}</message></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <!-- an offer that fails does not stop Publish: the dialog says why, and the commit names no activity -->
+        <script><![CDATA[
+            ec.message.pushErrors()
+            offer = ec.service.sync().name('org.moqui.devaide.VcsServices.get#PublishActivities').parameters({rootId}).call() || {}
+            offerError = ec.message.hasError() ? String(ec.message.getErrorsString() || '').trim() : ''
+            ec.message.clearErrors()
+            ec.message.popErrors()
+            ]]></script>
+        <set field="activityChoices" from="(offer.activities || []).map(activity => ({value: activity.reference,
+            label: activity.reference + (activity.sentence ? ' · ' + activity.sentence : '') + (activity.whyText ? ' (' + activity.whyText + ')' : '')}))"/>
+        <set field="activities" from="(offer.activities || []).map(activity => activity.reference).join(',')"/>
+        <set field="unmatched" from="offer.unmatched || []"/>
+        <set field="unmatchedText" from="unmatched.slice(0, 5).join(', ') + (unmatched.length > 5 ? ' and ' + (unmatched.length - 5) + ' more' : '')"/>
+    </actions>
+    <widgets>
+        <label type="p" text="The activities could not be offered (${offerError}): the commit names none." condition="offerError" style="text-warning"/>
+        <label type="p" text="No activity was found for the changes." condition="!offerError &amp;&amp; !activityChoices.length" style="m-muted"/>
+        <label type="p" text="No activity for ${unmatched.length} ${unmatched.length == 1 ? 'file' : 'files'}: ${unmatchedText}." condition="unmatched.length" style="m-muted"/>
+        <label type="p" text="A large change: not every file or artifact was looked at." condition="offer.truncated" style="m-muted"/>
+        <form-single name="PublishSite" transition="publish" focus-field="summary">
+            <field name="rootId"><default-field><hidden/></default-field></field>
+            <field name="summary"><default-field title="Summary" tooltip="Leave it empty for one that names the files"><text-line size="50"/></default-field></field>
+            <field name="activities"><conditional-field condition="activityChoices.length" title="Activities delivered"
+                    tooltip="Each checked one goes in the commit as an Activity: trailer"><check>
+                <list-options list="activityChoices" key="${value}" text="${label}"/></check></conditional-field>
+                <default-field><hidden/></default-field></field>
+            <field name="submitButton"><default-field title="Publish"><submit/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

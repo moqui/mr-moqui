@@ -15,7 +15,7 @@ const STYLES = ["/libs/material-symbols/outlined.css", "/libs/quasar/quasar.prod
 const SEALED = "Messages and calls are end-to-end encrypted. Only people in this chat can read them."
 const PLAIN = "Not end-to-end encrypted. The server can read these messages."
 const SMS = "Not end-to-end encrypted. Texts go through the phone network and the SMS provider."
-const BRIDGED = "Not end-to-end encrypted on this server. The bridge reads messages to pass them on."
+const BRIDGED = "Not end-to-end encrypted here. WhatsApp is end to end between its own devices, but the bridge and this server read the messages they pass on."
 let pages = {}
 
 function open(width, height) {

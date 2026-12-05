@@ -108,12 +108,13 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="commit" noun="Changes" type="rust" location="dev_aide::vcs::commit_changes" allow-remote="false">
-        <description>Commit what is staged, the user as author, the root's current task as a trailer; the hooks run unless skipHooks.</description>
+        <description>Commit what is staged, the user as author, the root's current task as a trailer and an Activity trailer for each of activities; the hooks run unless skipHooks.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="summary"/>
             <parameter name="body"/>
             <parameter name="task"/>
+            <parameter name="activities" type="List"><description>The activities the commit delivers, each a reference with its component (my-site:story/FulfilOrder#a7k2), written as Activity trailers, one a line (plans/Dev-HEMP.md H21).</description></parameter>
             <parameter name="amend" type="Boolean"/>
             <parameter name="signOff" type="Boolean"/>
             <parameter name="skipHooks" type="Boolean"/>
@@ -135,7 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="pull" noun="Remote" type="rust" location="dev_aide::vcs::pull_remote" allow-remote="false">
         <description>git pull --ff-only; the changed files reloaded at once, and the site's extensions whose targets the pull
-            removed (the upgrade checklist).</description>
+            removed (the upgrade checklist), with the HEMP links and tags whose targets it removed or renamed.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="operationId"><description>Names the command for its DevGitProgress notifications and Cancel.</description></parameter>
@@ -145,6 +146,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reload" type="Map"/>
             <parameter name="extensionsAffected" type="Integer"/>
             <parameter name="brokenExtensions" type="List"/>
+            <parameter name="hempLinksAffected" type="Integer"/>
+            <parameter name="brokenHempLinks" type="List"><description>Each link or tag: its path, line, refType, from,
+                toName, the target it had, the file whose change removed it (cause), and movedTo.</description></parameter>
         </out-parameters>
     </service>
     <service verb="push" noun="Remote" type="rust" location="dev_aide::vcs::push_remote" allow-remote="false">
@@ -198,13 +202,14 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="publish" noun="Site" type="rust" location="dev_aide::vcs::publish_site" allow-remote="false">
-        <description>Stage the site component's changes in the root, commit them (summary, or Customize: the files) with the task trailer, and push: to the publish branch when one is set for the root or the user, else to the current branch. To a publish branch of a root with a hosted repository, a merge request of it into the current branch is opened too (mergeRequest), or the message says why not.</description>
+        <description>Stage the site component's changes in the root, commit them (summary, or Customize: the files) with the task trailer and an Activity trailer for each of activities (get#PublishActivities offers them), and push: to the publish branch when one is set for the root or the user, else to the current branch. To a publish branch of a root with a hosted repository, a merge request of it into the current branch is opened too (mergeRequest), or the message says why not.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="operationId"><description>Names the command for its DevGitProgress notifications and Cancel.</description></parameter>
             <parameter name="summary"/>
             <parameter name="body"/>
             <parameter name="task"/>
+            <parameter name="activities" type="List"><description>The activities the commit delivers, written as Activity trailers.</description></parameter>
             <parameter name="amend" type="Boolean"/>
             <parameter name="signOff" type="Boolean"/>
             <parameter name="skipHooks" type="Boolean"/>
@@ -217,6 +222,30 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="files" type="List"/>
             <parameter name="output"/>
             <parameter name="mergeRequest" type="Map"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="PublishActivities" type="rust" location="dev_aide::activity::get_publish_activities" allow-remote="false" read-only="true">
+        <description>The activities Publish offers for the root's unpublished site changes (plans/Dev-HEMP.md 3.5, H21): for each changed hunk the nearest artifact by line and the trace from it toward requirements (an activity changed in a story file is its own), for a file the index has nothing of its hemp tags; each with why (file:line, the artifact, the activity). unmatched lists the changed files that gave none. Bounded: each artifact traced once, at most 60 of them, over at most 300 files (truncated).</description>
+        <in-parameters>
+            <parameter name="rootId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="activities" type="List"><description>Each a Map: reference, sentence, why (a List of path, line, artifact) and whyText.</description></parameter>
+            <parameter name="unmatched" type="List"/>
+            <parameter name="unmatchedCount" type="Integer"/>
+            <parameter name="files" type="Integer"/>
+            <parameter name="truncated" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="ActivityCommits" type="rust" location="dev_aide::activity::get_activity_commits" allow-remote="false" read-only="true">
+        <description>The commits of every root's history (at most 2000 from each HEAD, read once per HEAD) whose message has a line Activity: (the activity), matched by whole line, by activity: one activity, or every activity of a story. A list for the story editor's rows; it never changes a state (plans/Dev-HEMP.md H21).</description>
+        <in-parameters>
+            <parameter name="story"><description>A story's reference with its component (my-site:story/FulfilOrder): the commits of each of its activities.</description></parameter>
+            <parameter name="activity"><description>An activity's reference with its component (my-site:story/FulfilOrder#a7k2).</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="commits" type="Map"><description>By activity reference, a List of id, shortId, subject, authorName, authorEmail, date and root, newest first.</description></parameter>
+            <parameter name="truncated" type="Boolean"/>
         </out-parameters>
     </service>
     <service verb="get" noun="Hunks" type="rust" location="dev_aide::repo::get_hunks" allow-remote="false" read-only="true">
@@ -607,6 +636,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="results" type="List"/>
             <parameter name="failed" type="Integer"/>
             <parameter name="extensionsAffected" type="Integer"/>
+            <parameter name="hempLinksAffected" type="Integer"/>
         </out-parameters>
     </service>
     <service verb="pull" noun="All" type="rust" location="dev_aide::repos::pull_all" allow-remote="false">
@@ -615,6 +645,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="results" type="List"/>
             <parameter name="failed" type="Integer"/>
             <parameter name="extensionsAffected" type="Integer"/>
+            <parameter name="hempLinksAffected" type="Integer"/>
         </out-parameters>
     </service>
     <service verb="get" noun="Addons" type="rust" location="dev_aide::repos::get_addons" allow-remote="false" read-only="true">

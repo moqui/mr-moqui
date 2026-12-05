@@ -11,6 +11,7 @@ sections:
   components: Components, the site component and upstream components
   artifacts: The kinds of artifact files and where they live
   change-sets: How propose_edit takes a change set
+  designs-and-their-code: The trace before a change, a design's link with its tag, and the hemp/ files' ids
   reloading: What a save reloads, and when a restart is needed
 ---
 The dev tools change the files of the components this dev instance runs. The user accepts each change set you propose.
@@ -40,6 +41,24 @@ none (`siteNote`), tell the user to name one in Settings or create one in Reposi
 - `text`: the whole text, for a new file.
 Name a file as `component://<component>/<path>`. Each file is checked before the card shows; a problem comes back with
 its rule and skill section and nothing is proposed.
+
+## Designs and their code
+Before changing a screen, form, service or entity of a component with a `hemp/` set, ask `artifact` for its `trace`
+(`{action: "trace", id: "<artifact id>"}` or `file`): the designs, activities and stories it was built for; from a
+HEMP item (`<component>:story/<Name>#<id>`) the trace lists what is built for it. A design names its code with a link
+(`<link type="implements" artifact="..."/>` in the `hemp/` file) and the code names the design with a tag directly
+before the element (the `set-tag` op: `{op: "set-tag", at: "screen/widgets/form-list[name=Tasks]", refs:
+["my-site:outline/Tasks#e3m9"]}`). Write the link and the tag in one change set. A commit that delivers an activity
+names it in a trailer, one a line with the component: `Activity: my-site:story/FulfilOrder#a7k2`.
+
+The requirements and designs are XML files under `hemp/` (`story/`, `actors.xml`, `requirements.xml`, `analysis/`,
+`outline/`, `data-statement/`, `process/`, `interface/`), changed with `propose_edit` as any file; the `hemp-*` skills
+say how for each role and which section of the book (`component://dev-aide/book/`, read with `source`) has the rules.
+A new file's root names `xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd"`. An item a link can name has
+an id: its kind's letter (`a` activity, `o` objective, `r` requirement, `i` idea, `p` paragraph, `n` overlap or gap,
+`s` section, `e` element, `f` field, `d` data statement, `t` process step, `c` scenario step, `v` review item) and four random lowercase letters or digits, unique in its file, never a
+counter and never one already used. In a `hemp/` file a link to an item of the same component leaves the component out
+(`ref="story/FulfilOrder#a7k2"`). An item is never removed: a delete marks it `removed="true"` and keeps its content.
 
 To see what a service change does before or after you propose it, `try_service` it on the proposed text: `files`
 takes the same list as `propose_edit` (nothing is proposed), and `changeSet` takes the approval id of a change set you

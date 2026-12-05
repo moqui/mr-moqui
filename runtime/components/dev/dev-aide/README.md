@@ -14,18 +14,36 @@ crate is linked into the builds with the `devtools` feature: Maximal (the defaul
 What is here:
 
 - `src/`: the crate: the workspace files and their confinement (`confine.rs`), the git layer (`git.rs`, `vcs.rs`), the
-  views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`) and the
-  dev agent's tools (`agent/`).
+  views' services, the data load, hosted roots, Run locally, worktrees, the group server client (`hosting/`), the
+  dev agent's tools (`agent/`), and the HEMP services (`hemp/`, `HempServices.xml`: reading a component's `hemp/` set,
+  the story editor's operations, the activity clipboard, links, Rename and Move, the Existing System's overlaps and
+  gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share; Technical
+  Design's data statements with Add to data model, data mapping, process outlines and system interfaces, and the
+  built-for link written with its tag in one change set, `hemp/built.rs`; plans/Dev-HEMP.md §3.4, §3.6, §5, §7.1,
+  §7.3, §7.4).
 - `service/org/moqui/devaide/`: the services, and `GuidedEdit.js` and `GuidedOps.js` for the terminal's guided editors.
 - `screen/DevAide/`: the screens, their menu the HEMP process
-  ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements,
-  Existing System, User Interface Design, Technical Design (Data Model, Initial Data), Implementation (Screen, Service &
-  API, ECA Rule, Customization), Review and Boards, then Workspace, Repositories, Artifacts, Tasks and Settings, then
-  Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`.
+  ([plans/Dev-HEMP.md §4](../../../../plans/Dev-HEMP.md#4-the-menu-by-process)): Overview (the default), Requirements
+  (Business Case, Process Story, Actor Definition, Requirement Statement, Experience Story: `screen/DevAide/Requirements/`
+  over the HEMP services, with `template/HempParts.xml`, `template/HempTransitions.xml` and
+  `service/org/moqui/devaide/HempScreens.js`), Existing System (Overlaps and Gaps), User Interface Design, Technical Design (Data Statement, Data Model, Data Mapping, Initial Data, Process Outline, System Interface:
+  `screen/DevAide/TechnicalDesign/` with `template/HempTechnical.xml`), Implementation (Screen, Service &
+  API, ECA Rule, Customization), Review (Implementation Review, Test Scenario: `screen/DevAide/Review/`) and Boards (the component's boards and layout sketches and the board editor,
+  `screen/DevAide/Boards/` over `service/org/moqui/devaide/Boards.js` and `BoardServices.xml`), then Workspace, Repositories, Artifacts, Tasks and Settings, then
+  Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
+  Overview is the book's artifact diagram (`Overview.qvue`, with the list twin `OverviewList.xml`), counted by
+  `src/overview.rs`.
   `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
-- `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes),
+- `hemp/`: Dev AIDE's own HEMP set ([plans/Dev-HEMP.md H22](../../../../plans/Dev-HEMP.md#0-decisions)): the book's
+  chapter 2 as its summary story (`story/HempProcess.xml`) with a detailed story for each high-level activity, the
+  roles, the business case, an outline of each HEMP screen and of the menu, and process outlines of the services more
+  than one screen uses (`process/`); the screens, those services and the Rust modules of `src/hemp/` carry `hemp:`
+  tags. Check it with
+  `moqui check --hemp runtime/components/dev/dev-aide`.
+- `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes,
+  and its HEMP role skills `hemp-*.md`, [plans/Dev-HEMP.md §10](../../../../plans/Dev-HEMP.md#10-agents)),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).
 - **Libraries** in Screen and Service & API lists the active edit component's exports. Use on this screen stages the qvt
   declaration in the same buffer as other edits; for a server library, copy the module call into an action. A
@@ -38,11 +56,13 @@ What is here:
 See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regression suite:
 
 - `./moq test dev-aide`: the screens, the Workspace's terminal form on a scratch root, the docs, the terminal's guided
-  editors against a throw-away root, the three-way data load, a hosted root on a scratch repository, Replace, the
-  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links and the
-  Book screen.
-- `cargo test -p dev-aide`: confinement, the git parsers, the Browser's sections, the edit buffers, the data load, the
-  local runs and the worktrees. The opt-in real-engine run of Run locally needs Docker or Podman.
+  editors against a throw-away root, the HEMP operations on a throw-away root and one render of the story editor (`HempOps`), the Boards' Draw sketch and
+  story flow as data, a board's save and its conflict, and one render of the list and of the board editor's terminal
+  form (`HempBoards`), the three-way data load, a hosted root on a scratch repository, Replace, the
+  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links (the
+  sections the skills name among them) and the Book screen.
+- `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections, the edit buffers, the data load, the
+  local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in real-engine run of Run locally needs Docker or Podman.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
   the visual views' operations, which the page tests make and the crate's tests apply
   (`MOQUI_REGENERATE_VECTORS=1 cargo test -p dev-aide` writes their outlines and texts again).

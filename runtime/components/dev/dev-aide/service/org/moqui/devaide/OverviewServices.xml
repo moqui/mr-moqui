@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Overview's counts (plans/Dev-HEMP.md 6, H8, H18): the HEMP artifact diagram's cards for one component, read
+    from its hemp/ files, with the artifact index for the joins to what is built (src/overview.rs). View tier. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: dev-aide:process/DerivedState -->
+    <service verb="get" noun="HempOverview" type="rust" location="dev_aide::overview::get_hemp_overview" allow-remote="false" read-only="true">
+        <description>A card per artifact type of the book's diagram for a component (the site component by default, else
+            the first with a hemp/ set): its count, its coverage line and, for a site component, its split by component,
+            the counts following the site's stories' detail links into other components, upstream ones included. The
+            overlap and gap cards count each activity's own analysis by the derived state's rule (src/hemp/state.rs),
+            which reads every loaded set: a component with no analysis counts every activity as a gap. One with no
+            hemp/ set counts zeros and sets
+            startStory. Designs' implements, prototype and spec links count when the artifact index has their
+            artifacts, and the entities, services, data files and specs are the index's; until the index is built those
+            wait (indexed false). With the components that have a hemp/ set, for a picker.</description>
+        <in-parameters>
+            <parameter name="component"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="component"/>
+            <parameter name="site" type="Boolean"/>
+            <parameter name="hasHemp" type="Boolean"/>
+            <parameter name="startStory" type="Boolean"/>
+            <parameter name="indexed" type="Boolean"/>
+            <parameter name="reached" type="List"/>
+            <parameter name="notLoaded" type="List"/>
+            <parameter name="activities" type="Integer"/>
+            <parameter name="upstreamActivities" type="Integer"/>
+            <parameter name="cards" type="List"/>
+            <parameter name="states" type="List"><description>The counted activities by their derived state (the story
+                rows' state, plans/Dev-HEMP.md 3.6), least advanced first, only the states some activity has. Maps:
+                state, stateText, count.</description></parameter>
+            <parameter name="statesText"><description>The same in words: "5 gap, 2 overlap".</description></parameter>
+            <parameter name="components" type="List"/>
+        </out-parameters>
+    </service>
+</services>

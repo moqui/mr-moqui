@@ -1,0 +1,714 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Screen Outlines (plans/Dev-HEMP.md 7.2, H20, H30): the UI Designer's outlines of a component, hemp/outline/(Screen).xml
+    (get#HempOutlines), each with the state of its screen: no screen yet, its prototype (the Functional Wireframe),
+    finished, or missing (a link to a screen that is not there). An outline picked is edited below the list
+    (get#HempOutline): its sections, their elements (kind, label, what it shows, the interaction, the response) and the
+    elements' fields, each added, edited, moved up and down, deleted (a tombstone) and restored; an element's links, the
+    activities it is based on (designs), the outline its response goes to (target) and the form or transition made for
+    it (Link element, which writes the link and the tag in the screen together); a field's entity fields (maps, the Data
+    Mapping), picked from the artifact index by their exact ids. Create screen hands the outline to the screen builder
+    (create#HempOutlineScreen): a subscreen from a gallery archetype with the outline's sections, the prototype link and
+    the screen's tag in one change set, and opens the builder on it; Finish makes the prototype the implementation. The
+    images beside the outline are its attached wireframes, uploaded and removed here and sent with the policy that runs
+    nothing in an SVG. Every write is one operation of HempServices given the hash the outline was read at; an upstream
+    set is read only, its actions disabled with why. XML form-lists and dialogs, so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/Outlines -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Screen Outline" default-menu-index="2">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="outline"/>
+
+    <transition-include name="activityChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+    <!-- an entity field to map a field to (the Data Mapping): the artifact index's fields, by their exact ids -->
+    <transition name="fieldChoices" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
+                .parameters({text: String(term || ''), kinds: 'field', limit: 20}).call() || {}
+            const options = (found.artifacts || []).map((row) => ({value: String(row.id), label: String(row.id).replace(/^field:/, '')}))
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse(options)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- the screens of the component a new screen is made in, to make it a subscreen of -->
+    <transition name="parentChoices" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .read('get#HempScreenParents', {component, rootId, targetComponent, term: String(term || '')})
+            ec.web.sendJsonResponse(found.options || [])
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- an attached wireframe, sent inline; the policy keeps an SVG opened on its own from running script or loading
+        anything, as the Book's figures are sent -->
+    <!-- hemp: dev-aide:outline/Outlines#eimgw -->
+    <transition name="image" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .read('get#HempOutlineImage', {component, rootId, outline, name: imageName})
+            if (found.error || !found.bytes) ec.web.sendJsonError(404, 'No such image')
+            else {
+                ec.web.response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+                ec.web.response.setHeader('X-Content-Type-Options', 'nosniff')
+                ec.web.sendBytesResponse(found.bytes, found.contentType, true, found.name)
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+
+    <transition name="createOutline">
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempOutline', {component, rootId, title})
+            if (out.name) outline = out.name
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateOutline">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempOutline', {component, rootId, outline, hash, title, description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createSection">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempOutlineSection', {component, rootId, outline, hash, title, description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateSection">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempOutlineSection', {component, rootId, outline, hash, itemId, title, description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createElement">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempOutlineElement', {component, rootId, outline, hash, sectionId, kind, label,
+                    shows: shows || '', interaction: interaction || '', response: response || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateElement">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempOutlineElement', {component, rootId, outline, hash, itemId, kind, label,
+                    shows: shows || '', interaction: interaction || '', response: response || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="createField">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempOutlineField', {component, rootId, outline, hash, elementId, label, description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="updateField">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('update#HempOutlineField', {component, rootId, outline, hash, itemId, label, description: description || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="moveItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('move#HempOutlineItem', {component, rootId, outline, hash, itemId, direction})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('delete#HempItem', {component, rootId, reference, hash})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('restore#HempItem', {component, rootId, reference, hash})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- an element's or field's link: designs (an activity), target (an outline) or maps (an entity field) -->
+    <transition name="addLink">
+        <actions><script><![CDATA[
+            const target = linkType == 'maps' ? {artifact: linkTarget} : {ref: linkTarget}
+            if (!linkTarget) ec.message.addError(linkType == 'maps' ? 'Pick the entity field' : linkType == 'target' ? 'Pick the outline' : 'Pick the activity')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('add#HempLink', Object.assign({component, rootId, reference, hash, type: linkType}, target))
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="removeLink">
+        <actions><script><![CDATA[
+            const target = linkType == 'maps' ? {artifact: linkTarget} : {ref: linkTarget}
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('remove#HempLink', Object.assign({component, rootId, reference, hash, type: linkType}, target))
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/Outlines#ecrsc -->
+    <transition name="createScreen">
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempOutlineScreen', {component, rootId, outline, hash, targetComponent, parentPath, name: screenName,
+                    archetype, menuTitle})
+            builderUrl = ec.message.hasError() ? '' : String(out.builderUrl || '')
+            if (builderUrl) ec.message.addMessage('The screen is made, its prototype linked on the outline: ' + out.path, 'success')
+            ]]></script></actions>
+        <conditional-response url="."><condition><expression>!builderUrl</expression></condition></conditional-response>
+        <default-response url="${builderUrl}" url-type="plain"/>
+        <error-response url="."/>
+    </transition>
+    <transition name="finishScreen">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('finish#HempOutlineScreen', {component, rootId, outline, hash})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/Outlines#e4lnk -->
+    <transition name="linkElement">
+        <actions><script><![CDATA[
+            if (!part) ec.message.addError('Pick the form or transition')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('link#HempOutlineElement', {component, rootId, outline, hash, screenHash, itemId, artifact: part})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="unlinkElement">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('unlink#HempOutlineElement', {component, rootId, outline, hash, screenHash, itemId, artifact: part})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="uploadImage">
+        <actions><script><![CDATA[
+            if (!file) ec.message.addError('Choose the image to attach')
+            else {
+                const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                    .write('upload#HempOutlineImage', {component, rootId, outline, hash, file})
+                if (out.name) ec.message.addMessage('Attached as ' + out.name, 'success')
+            }
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="removeImage">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('remove#HempOutlineImage', {component, rootId, outline, name: imageName})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            const list = lib.read('get#HempOutlines', {component: pick.component, rootId: pick.rootId})
+            const stateColors = {none: 'grey', prototype: 'info', finished: 'positive', missing: 'negative'}
+            const counted = (count, one, many) => (count || 0) + ' ' + (count == 1 ? one : many)
+            outlineRows = (list.outlines || []).map(row => Object.assign({}, row, {
+                countsText: counted(row.sections, 'section', 'sections') + ', ' + counted(row.elements, 'element', 'elements') + ', ' +
+                    counted(row.fields, 'field', 'fields'),
+                activitiesText: String(row.activities || 0),
+                imagesText: (row.images || []).join(', '),
+                stateColor: stateColors[row.screenState] || 'grey',
+                current: row.name == outline}))
+            shownName = outline && outlineRows.some(row => row.name == outline) ? String(outline) : ''
+            found = shownName ? lib.read('get#HempOutline', {component: pick.component, rootId: pick.rootId, outline: shownName}) : {}
+            hempHead = lib.head(pick, shownName ? found : list, '', 'Screen Outline')
+            mayWrite = !list.error && !list.readOnly && !found.error
+            readOnlyMessage = hempHead.readOnlyReason || 'This component cannot be written here'
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, outline: shownName}
+            outlineHash = found.hash || ''
+            screenInfo = found.screen || {}
+            screenColor = stateColors[screenInfo.state] || 'grey'
+            const brief = (items, key) => lib.joinSentences((items || []).map(item => item[key] || item.reference || item))
+            sectionRows = (found.sections || []).map(row => Object.assign({}, row, {
+                domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'), titleText: row.title + (row.removed ? ' (deleted)' : '')}))
+            elementRows = (found.elements || []).map(row => Object.assign({}, row, {
+                domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'),
+                labelText: row.label + (row.removed ? ' (deleted)' : ''),
+                designsText: brief(row.designs, 'summary') || 'none yet',
+                targetText: brief(row.targets, 'title'),
+                implementsText: (row.implements || []).map(id => id.replace(/^[a-z-]+:component:\/\/[^#]*#/, '')).join(', '),
+                designOptions: (row.designs || []).map(link => ({key: link.written, text: link.summary || link.reference})),
+                targetOptions: (row.targets || []).map(link => ({key: link.written, text: link.title || link.reference})),
+                implementsOptions: (row.implements || []).map(id => ({key: id, text: id.replace(/^[a-z-]+:component:\/\/[^#]*#/, '')}))}))
+            fieldRows = (found.fields || []).map(row => Object.assign({}, row, {
+                domId: String(row.id || '').replace(/[^A-Za-z0-9]/g, '_'),
+                labelText: row.label + (row.removed ? ' (deleted)' : ''),
+                mapsText: (row.maps || []).map(id => id.replace(/^field:/, '')).join(', ') || 'not mapped',
+                mapsOptions: (row.maps || []).map(id => ({key: id, text: id.replace(/^field:/, '')}))}))
+            sectionOptions = (found.sections || []).filter(row => !row.removed).map(row => ({key: row.id, text: row.title}))
+            elementOptions = (found.elements || []).filter(row => !row.removed).map(row => ({key: row.id, text: row.sectionTitle + ' › ' + row.label}))
+            kindOptions = ['label', 'link', 'button', 'form', 'table', 'field'].map(kind => ({key: kind, text: kind}))
+            outlineOptions = (found.outlines || []).filter(row => row.value != 'outline/' + shownName).map(row => ({key: row.value, text: row.label}))
+            partOptions = (found.screenParts || []).map(row => ({key: row.value, text: row.label}))
+            targetComponentOptions = (found.targetComponents || []).map(row => ({key: row.value, text: row.label}))
+            defaultTarget = (targetComponentOptions.find(row => row.key == hempHead.component || row.key == hempHead.component + '@' + hempHead.rootId) ||
+                targetComponentOptions[0] || {}).key || ''
+            archetypeOptions = (found.archetypes || []).map(name => ({key: name, text: name}))
+            imageRows = (found.images || []).map(row => Object.assign({}, row, {domId: String(row.name).replace(/[^A-Za-z0-9]/g, '_')}))
+            mayCreateScreen = mayWrite && (screenInfo.state == 'none' || screenInfo.state == 'missing')
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs">
+            <label text="Screen Outlines of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <container-dialog id="NewOutlineDialog" button-text="New outline" type="primary"
+                    disable-condition="!mayWrite" disable-message="${readOnlyMessage}">
+                <form-single name="NewOutline" transition="createOutline" focus-field="title">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="title"><default-field title="Title" tooltip="The screen's or report's name; the file is named for it"><text-line size="40"/></default-field></field>
+                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" style="m-muted" condition="!outlineRows.length &amp;&amp; !hempHead.error" id="OutlinesEmpty"
+                text="No screen outlines yet. Outline a screen by its sections, then each section's labels, links, buttons, forms and tables, with what each shows, what the user does with it and what the system does then."/>
+        <section name="OutlineList" condition="outlineRows.length"><widgets>
+            <!-- hemp: dev-aide:outline/Outlines#ecfe3 -->
+            <form-list name="OutlineRows" list="outlineRows" skip-form="true" paginate="false">
+                <field name="title"><default-field title="Outline">
+                    <link url="." text="${title}${current ? ' (shown)' : ''}" link-type="anchor"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: name}"/></default-field></field>
+                <field name="countsText"><default-field title="Contents"><display/></default-field></field>
+                <field name="activitiesText"><default-field title="Activities" tooltip="The activities its elements are based on"><display/></default-field></field>
+                <field name="screenStateText"><default-field title="Screen">
+                    <render-mode>
+                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${
+                            stateColor}">${WebUtilities.encodeHtml(screenStateText).split(String.fromCharCode(123)).join('&#123;')}</q-chip>]]></text>
+                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", style: "strong", text: screenStateText})}]]></text>
+                        <text type="html">${WebUtilities.encodeHtml(screenStateText)}</text>
+                    </render-mode>
+                </default-field></field>
+                <field name="imagesText"><default-field title="Images" tooltip="Attached wireframes"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="title"/><field-ref name="countsText"/></column>
+                    <column><field-ref name="screenStateText"/><field-ref name="activitiesText"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+
+        <section name="OutlineShown" condition="shownName &amp;&amp; !found.error"><widgets>
+            <container-box id="OutlineHeader"><box-header title="${found.title}"/><box-toolbar>
+                <container-dialog id="EditOutlineDialog" button-text="Edit" title="Edit the outline" disable-condition="!mayWrite" disable-message="${readOnlyMessage}">
+                    <form-single name="EditOutline" transition="updateOutline" map="found">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                        <field name="title"><default-field title="Title"><text-line size="40"/></default-field></field>
+                        <field name="description"><default-field title="Description"><text-area rows="3" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </box-toolbar><box-body>
+                <label type="p" text="${found.description}" condition="found.description" id="OutlineDescription"/>
+                <container style="row items-center q-gutter-sm" id="OutlineScreen">
+                    <label text="Screen:" style="text-weight-medium"/>
+                    <render-mode>
+                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${screenColor}">${
+                            WebUtilities.encodeHtml(screenInfo.stateText || '').split(String.fromCharCode(123)).join('&#123;')}</q-chip>]]></text>
+                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", style: "strong", text: screenInfo.stateText || ''})}]]></text>
+                        <text type="html">${WebUtilities.encodeHtml(screenInfo.stateText || '')}</text>
+                    </render-mode>
+                    <label text="${screenInfo.artifact}" style="m-dev-mono text-caption" condition="screenInfo.artifact"/>
+                    <link url="${screenInfo.builderUrl}" url-type="plain" text="Open in screen builder" link-type="anchor" icon="sym_o_design_services"
+                            condition="screenInfo.builderUrl" id="OutlineBuilderLink"/>
+                </container>
+                <label type="p" text="Its screen is not there any more: Create screen makes it again, or the link is taken out in the file." style="text-warning"
+                        condition="screenInfo.state == 'missing'"/>
+                <container style="row q-gutter-sm q-mt-sm" id="OutlineScreenActions">
+                    <container-dialog id="CreateScreenDialog" button-text="Create screen" type="primary" title="Create the screen of ${found.title}"
+                            condition="screenInfo.state == 'none' || screenInfo.state == 'missing'"
+                            disable-condition="!mayCreateScreen" disable-message="${readOnlyMessage}">
+                        <label type="p" text="A new subscreen from an archetype of the style guide, with a box for each section and a form for each form or table element: the outline's Functional Wireframe, linked as its prototype and tagged with the outline. The screen builder opens on it." style="m-muted"/>
+                        <form-single name="CreateScreen" transition="createScreen">
+                            <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                            <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                            <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                            <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                            <field name="targetComponent" from="defaultTarget"><default-field title="Component" tooltip="The component the screen is made in: the site component unless another you may write is picked">
+                                <drop-down allow-empty="false"><list-options list="targetComponentOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                            <field name="parentPath"><default-field title="Subscreen of" tooltip="The screen it goes under; the new file is in that screen's directory">
+                                <drop-down allow-empty="false"><dynamic-options transition="parentChoices" server-search="true" min-length="0"
+                                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"><depends-on field="targetComponent"/></dynamic-options></drop-down></default-field></field>
+                            <field name="screenName" from="found.name.replace(/[^A-Za-z0-9_]/g, '')"><default-field title="Screen name" tooltip="Letters, digits and _"><text-line size="30"/></default-field></field>
+                            <field name="archetype" from="'List'"><default-field title="Archetype"><drop-down allow-empty="true">
+                                <list-options list="archetypeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                            <field name="menuTitle" from="found.title"><default-field title="Menu title"><text-line size="30"/></default-field></field>
+                            <field name="submitButton"><default-field title="Create screen"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <link url="finishScreen" text="Finish" link-type="hidden-form" btn-type="primary" condition="screenInfo.state == 'prototype'"
+                            disable-condition="!mayWrite" disable-message="${readOnlyMessage}"
+                            confirmation="Finish the screen of ${found.title}? Its prototype becomes its implementation, and the activities it designs count as implemented once each design of them is."
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash}"/>
+                </container>
+            </box-body></container-box>
+
+            <container style="row items-center q-mx-sm q-mt-md">
+                <label type="h6" text="Sections" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="AddSectionDialog" button-text="Add section" disable-condition="!mayWrite" disable-message="${readOnlyMessage}">
+                    <form-single name="AddSection" transition="createSection" focus-field="title">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                        <field name="title" from="''"><default-field title="Title" tooltip="An area of the screen: a header, a form, a column"><text-line size="40"/></default-field></field>
+                        <field name="description" from="''"><default-field title="Description"><text-area rows="2" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No sections yet: the outline's first level is the screen's areas." style="m-muted" condition="!sectionRows.length"/>
+            <section name="SectionList" condition="sectionRows.length"><widgets>
+                <!-- hemp: dev-aide:outline/Outlines#e32ok -->
+                <form-list name="SectionRows" list="sectionRows" skip-form="true" paginate="false">
+                    <field name="titleText"><default-field title="Section"><display/></default-field></field>
+                    <field name="description"><default-field title="Description"><display/></default-field></field>
+                    <field name="elementCount"><default-field title="Elements"><display/></default-field></field>
+                    <field name="actions" align="right"><default-field title="">
+                        <container style="row no-wrap justify-end items-center">
+                            <container-dialog id="EditSection_${domId}" button-text="Edit" title="Edit the section" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="EditSection" transition="updateSection">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                                    <field name="title"><default-field title="Title"><text-line size="40"/></default-field></field>
+                                    <field name="description"><default-field title="Description"><text-area rows="2" cols="60"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <link url="moveItem" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'up'}"/>
+                            <link url="moveItem" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'down'}"/>
+                            <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    confirmation="Delete the section ${title}? It is kept, marked deleted, and can be restored; delete its elements first."
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                        </container>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="titleText"/><field-ref name="description"/></column>
+                        <column><field-ref name="elementCount"/><field-ref name="actions"/></column>
+                    </columns>
+                </form-list>
+            </widgets></section>
+
+            <container style="row items-center q-mx-sm q-mt-md">
+                <label type="h6" text="Elements" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="AddElementDialog" button-text="Add element" disable-condition="!mayWrite || !sectionOptions.length"
+                        disable-message="${mayWrite ? 'Add a section first' : readOnlyMessage}">
+                    <form-single name="AddElement" transition="createElement" focus-field="label">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                        <field name="sectionId" from="(sectionOptions[sectionOptions.length - 1] || {}).key"><default-field title="Section"><drop-down allow-empty="false">
+                            <list-options list="sectionOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                        <field name="kind" from="'label'"><default-field title="Kind"><drop-down allow-empty="false">
+                            <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                        <field name="label" from="''"><default-field title="Label"><text-line size="40"/></default-field></field>
+                        <field name="shows" from="''"><default-field title="Shows" tooltip="What is displayed"><text-area rows="2" cols="60"/></default-field></field>
+                        <field name="interaction" from="''"><default-field title="Interaction" tooltip="What the user does with it"><text-line size="60"/></default-field></field>
+                        <field name="response" from="''"><default-field title="Response" tooltip="What the system does then, in general terms, and the screen it goes to"><text-area rows="2" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No elements yet: each label, link, button, form, table and field of a section, with the activities it is based on." style="m-muted" condition="!elementRows.length"/>
+            <section name="ElementList" condition="elementRows.length"><widgets>
+                <!-- hemp: dev-aide:outline/Outlines#epyir -->
+                <form-list name="ElementRows" list="elementRows" skip-form="true" paginate="false">
+                    <field name="sectionTitle"><default-field title="Section"><display/></default-field></field>
+                    <field name="kind"><default-field title="Kind"><display/></default-field></field>
+                    <field name="labelText"><default-field title="Element"><display/></default-field></field>
+                    <field name="shows"><default-field title="Shows"><display/></default-field></field>
+                    <field name="response"><default-field title="Response"><display/></default-field></field>
+                    <field name="designsText"><default-field title="Activities"><display/></default-field></field>
+                    <field name="targetText"><default-field title="Goes to"><display/></default-field></field>
+                    <field name="implementsText"><default-field title="Form or transition"><display/></default-field></field>
+                    <field name="actions" align="right"><default-field title="">
+                        <container style="row no-wrap justify-end items-center">
+                            <container-dialog id="EditElement_${domId}" button-text="Edit" title="Edit the element" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="EditElement" transition="updateElement">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                                    <field name="kind"><default-field title="Kind"><drop-down allow-empty="false">
+                                        <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="label"><default-field title="Label"><text-line size="40"/></default-field></field>
+                                    <field name="shows"><default-field title="Shows"><text-area rows="2" cols="60"/></default-field></field>
+                                    <field name="interaction"><default-field title="Interaction"><text-line size="60"/></default-field></field>
+                                    <field name="response"><default-field title="Response"><text-area rows="2" cols="60"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <container-dialog id="ElementActivities_${domId}" button-text="Activities" title="The activities ${label} is based on" condition="!removed">
+                                <label type="p" text="${designsText}"/>
+                                <section name="ElementActivitiesWrite" condition="mayWrite"><widgets>
+                                    <form-single name="AddDesigns" transition="addLink">
+                                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                        <field name="reference"><default-field><hidden/></default-field></field>
+                                        <field name="linkType" from="'designs'"><default-field><hidden/></default-field></field>
+                                        <field name="linkTarget" from="''"><default-field title="Link an activity" tooltip="Search the sentences of the stories"><drop-down allow-empty="true">
+                                            <dynamic-options transition="activityChoices" server-search="true" min-length="0"
+                                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId}"/></drop-down></default-field></field>
+                                        <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
+                                    </form-single>
+                                    <form-single name="RemoveDesigns" transition="removeLink">
+                                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                        <field name="reference"><default-field><hidden/></default-field></field>
+                                        <field name="linkType" from="'designs'"><default-field><hidden/></default-field></field>
+                                        <field name="linkTarget" from="''"><default-field title="Linked now"><drop-down allow-empty="false">
+                                            <list-options list="designOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                        <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                                    </form-single>
+                                </widgets></section>
+                            </container-dialog>
+                            <container-dialog id="ElementTarget_${domId}" button-text="Goes to" title="The screen the response of ${label} goes to" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="AddTarget" transition="addLink">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="reference"><default-field><hidden/></default-field></field>
+                                    <field name="linkType" from="'target'"><default-field><hidden/></default-field></field>
+                                    <field name="linkTarget" from="''"><default-field title="Outline"><drop-down allow-empty="false">
+                                        <list-options list="outlineOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
+                                </form-single>
+                                <form-single name="RemoveTarget" transition="removeLink">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="reference"><default-field><hidden/></default-field></field>
+                                    <field name="linkType" from="'target'"><default-field><hidden/></default-field></field>
+                                    <field name="linkTarget" from="''"><default-field title="Goes to now"><drop-down allow-empty="false">
+                                        <list-options list="targetOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <container-dialog id="ElementPart_${domId}" button-text="Form" title="The form or transition made for ${label}"
+                                    condition="!removed &amp;&amp; mayWrite &amp;&amp; partOptions.length">
+                                <form-single name="LinkElement" transition="linkElement">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="screenHash" from="found.screenHash"><default-field><hidden/></default-field></field>
+                                    <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                                    <field name="part" from="''"><default-field title="Form or transition" tooltip="Of the outline's screen; its tag names the element"><drop-down allow-empty="false">
+                                        <list-options list="partOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
+                                </form-single>
+                                <form-single name="UnlinkElement" transition="unlinkElement">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="screenHash" from="found.screenHash"><default-field><hidden/></default-field></field>
+                                    <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                                    <field name="part" from="''"><default-field title="Linked now"><drop-down allow-empty="false">
+                                        <list-options list="implementsOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Unlink"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <link url="moveItem" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'up'}"/>
+                            <link url="moveItem" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'down'}"/>
+                            <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    confirmation="Delete the element ${label}? It is kept, marked deleted, and can be restored; delete its fields first."
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                        </container>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="labelText"/><field-ref name="kind"/><field-ref name="designsText"/></column>
+                        <column><field-ref name="targetText"/><field-ref name="actions"/></column>
+                    </columns>
+                </form-list>
+            </widgets></section>
+
+            <container style="row items-center q-mx-sm q-mt-md">
+                <label type="h6" text="Fields" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="AddFieldDialog" button-text="Add field" disable-condition="!mayWrite || !elementOptions.length"
+                        disable-message="${mayWrite ? 'Add an element first' : readOnlyMessage}">
+                    <form-single name="AddField" transition="createField" focus-field="label">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                        <field name="elementId" from="(elementOptions[elementOptions.length - 1] || {}).key"><default-field title="Element"><drop-down allow-empty="false">
+                            <list-options list="elementOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                        <field name="label" from="''"><default-field title="Label"><text-line size="40"/></default-field></field>
+                        <field name="description" from="''"><default-field title="Description" tooltip="Where its value comes from, in words: the Data Mapping's detail"><text-area rows="2" cols="60"/></default-field></field>
+                        <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No fields yet: a form's or table's fields, each mapped to the entity field it shows or records (the Data Mapping)." style="m-muted" condition="!fieldRows.length"/>
+            <section name="FieldList" condition="fieldRows.length"><widgets>
+                <!-- hemp: dev-aide:outline/Outlines#e6pwc -->
+                <form-list name="FieldRows" list="fieldRows" skip-form="true" paginate="false">
+                    <field name="elementLabel"><default-field title="Element"><display/></default-field></field>
+                    <field name="labelText"><default-field title="Field"><display/></default-field></field>
+                    <field name="description"><default-field title="Description"><display/></default-field></field>
+                    <field name="mapsText"><default-field title="Entity fields"><display/></default-field></field>
+                    <field name="actions" align="right"><default-field title="">
+                        <container style="row no-wrap justify-end items-center">
+                            <container-dialog id="EditField_${domId}" button-text="Edit" title="Edit the field" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="EditField" transition="updateField">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="itemId" from="id"><default-field><hidden/></default-field></field>
+                                    <field name="label"><default-field title="Label"><text-line size="40"/></default-field></field>
+                                    <field name="description"><default-field title="Description"><text-area rows="2" cols="60"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <container-dialog id="FieldMaps_${domId}" button-text="Data mapping" title="The entity fields ${label} maps to" condition="!removed &amp;&amp; mayWrite">
+                                <form-single name="AddMaps" transition="addLink">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="reference"><default-field><hidden/></default-field></field>
+                                    <field name="linkType" from="'maps'"><default-field><hidden/></default-field></field>
+                                    <field name="linkTarget" from="''"><default-field title="Entity field" tooltip="Search the artifact index: entity.field"><drop-down allow-empty="false">
+                                        <dynamic-options transition="fieldChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Map"><submit/></default-field></field>
+                                </form-single>
+                                <form-single name="RemoveMaps" transition="removeLink">
+                                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                                    <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                                    <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                                    <field name="reference"><default-field><hidden/></default-field></field>
+                                    <field name="linkType" from="'maps'"><default-field><hidden/></default-field></field>
+                                    <field name="linkTarget" from="''"><default-field title="Mapped now"><drop-down allow-empty="false">
+                                        <list-options list="mapsOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <link url="moveItem" text="" icon="sym_o_arrow_upward" tooltip="Move up" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'up'}"/>
+                            <link url="moveItem" text="" icon="sym_o_arrow_downward" tooltip="Move down" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, itemId: id, direction: 'down'}"/>
+                            <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="!removed &amp;&amp; mayWrite"
+                                    confirmation="Delete the field ${label}? It is kept, marked deleted, and can be restored."
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                            <link url="restoreItem" text="Restore" link-type="hidden-form" condition="removed &amp;&amp; mayWrite"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, hash: outlineHash, reference: reference}"/>
+                        </container>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="labelText"/><field-ref name="elementLabel"/></column>
+                        <column><field-ref name="mapsText"/><field-ref name="actions"/></column>
+                    </columns>
+                </form-list>
+            </widgets></section>
+
+            <container style="row items-center q-mx-sm q-mt-md">
+                <label type="h6" text="Attached wireframes" style="q-my-none"/>
+                <container style="col"/>
+                <container-dialog id="AttachImageDialog" button-text="Attach image" disable-condition="!mayWrite" disable-message="${readOnlyMessage}">
+                    <label type="p" text="A wireframe drawn elsewhere: a PNG, JPEG, GIF, WebP or SVG image, kept beside the outline and named for it (a second one for another state of the screen)." style="m-muted"/>
+                    <form-single name="AttachImage" transition="uploadImage">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="outline" from="pageParams.outline"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="outlineHash"><default-field><hidden/></default-field></field>
+                        <field name="file"><default-field title="Image"><file/></default-field></field>
+                        <field name="submitButton"><default-field title="Attach"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="p" text="No image attached. The Functional Wireframe is usually the prototype screen Create screen makes; an image is for a layout drawn elsewhere." style="m-muted" condition="!imageRows.length"/>
+            <section name="ImageList" condition="imageRows.length"><widgets>
+                <form-list name="ImageRows" list="imageRows" skip-form="true" paginate="false">
+                    <field name="name"><default-field title="Image">
+                        <link url="image" text="${name}" link-type="anchor" target-window="_blank"
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, imageName: name}"/></default-field></field>
+                    <field name="path"><default-field title="File"><display/></default-field></field>
+                    <field name="remove" align="right"><default-field title="">
+                        <link url="removeImage" text="Remove" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                confirmation="Remove the image ${name}? It goes from the component; git still has it."
+                                parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: pageParams.outline, imageName: name}"/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="name"/></column>
+                        <column><field-ref name="remove"/></column>
+                    </columns>
+                </form-list>
+            </widgets></section>
+        </widgets></section>
+        <label type="p" text="${found.error}" style="text-negative" condition="shownName &amp;&amp; found.error" id="OutlineError"/>
+    </widgets>
+</screen>

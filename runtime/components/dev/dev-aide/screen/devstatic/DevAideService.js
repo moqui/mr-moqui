@@ -711,6 +711,7 @@
       <q-chip v-if="view.artifact" dense square :icon="view.artifact.upstream ? 'sym_o_lock' : 'sym_o_home'">{{view.artifact.component}}</q-chip>
       <span class="text-caption m-muted">used by {{view.usedByCount}}{{view.calls != null ? ' · ' + view.calls + ' calls in the last spec run' : ''}}</span>
     </div>
+    <m-dev-designed-by :base="ctx.base" :artifact-id="'service:' + name"></m-dev-designed-by>
     <div class="row q-gutter-sm q-my-sm text-caption">
       <label>authenticate <select class="m-dev-cell" :disabled="!canEdit" :value="service.authenticate" @change="setAttr('authenticate', $event.target.value)">
         <option>true</option><option>false</option><option>anonymous-view</option><option>anonymous-all</option></select></label>
