@@ -262,7 +262,10 @@ fn without_the_index_nothing_built_is_verified_and_a_link_counts_as_written() {
 }
 
 /// A set built in memory: its stories, each `(name, [(id, detail)])`, and its overlaps, each an activity reference.
-fn built(component: &str, stories: &[(&str, &[(&str, Option<&str>)])], overlaps: &[&str]) -> HempSet {
+/// A story of [`built`]: its name and its activities, each an id and the detailed story it names.
+type StorySpec<'a> = (&'a str, &'a [(&'a str, Option<&'a str>)]);
+
+fn built(component: &str, stories: &[StorySpec<'_>], overlaps: &[&str]) -> HempSet {
     use crate::overview::{Item, Story};
     HempSet {
         component: component.to_string(),
