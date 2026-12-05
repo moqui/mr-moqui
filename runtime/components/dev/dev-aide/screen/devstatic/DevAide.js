@@ -545,6 +545,8 @@
                 typeCheck: false,
                 // the task panel (14): the user's open tasks from their source, and the open issues of the root's
                 // hosted repository (21.6)
+                // the reload log (plans/Dev-HEMP.md H16): what each save or outside edit reloaded, and its problems
+                reloadLog: { rows: [], loading: false, error: "" },
                 taskList: { tasks: [], loading: false, error: "", sourceLabel: "", issues: [], issueProjects: [], numbered: false,
                     repositoryPath: "", issuesError: "" },
                 // git depth (P8): Branches, Tags and Stashes under Advanced; a running network command's last line; the
@@ -1502,6 +1504,13 @@
                 this.treeKey++;
             },
             reloadTabs() { this.tabs.forEach((tab) => { if (!pure.isDirty(tab)) this.reloadTab(tab); }); this.treeKey++; },
+            // ---- the reload log: the recent reloads of every root, newest first ----
+            loadReloads() {
+                this.reloadLog.loading = true;
+                return this.get("reloads").then((answer) => {
+                    this.reloadLog = { rows: answer.reloads || [], loading: false, error: "" };
+                }, (error) => { this.reloadLog.loading = false; this.reloadLog.error = pure.errorText(error); });
+            },
             // ---- the task panel (14) ----
             loadTasks() {
                 this.taskList.loading = true;
@@ -1959,8 +1968,8 @@
   <div class="col row no-wrap m-dev-body" v-show="tab === 'code'">
     <div class="m-dev-side column no-wrap" v-if="!guided">
       <div class="row no-wrap items-center q-px-xs">
-        <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }]"
-            @update:model-value="$event === 'tasks' && loadTasks()" id="DevRail"></q-btn-toggle>
+        <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }, { label: 'Reloads', value: 'reloads' }]"
+            @update:model-value="$event === 'tasks' && loadTasks(); $event === 'reloads' && loadReloads()" id="DevRail"></q-btn-toggle>
         <q-space></q-space>
         <q-btn dense flat round size="sm" icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
         <q-btn dense flat round size="sm" icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
@@ -2064,6 +2073,19 @@
             </q-list></q-menu></q-btn></q-item-section>
           </q-item>
           <q-item v-if="!taskList.loading && !taskList.tasks.length && !taskList.error"><q-item-section class="text-caption m-muted">No open tasks.</q-item-section></q-item>
+        </q-list>
+      </div>
+      <div v-show="rail === 'reloads'" class="col column no-wrap q-pa-xs" id="DevReloads">
+        <div class="row items-center no-wrap text-caption"><span class="ellipsis">{{reloadLog.error ? 'Reload log: ' + reloadLog.error : 'Reload log'}}</span>
+          <q-space></q-space><q-btn dense flat round size="xs" icon="refresh" aria-label="Refresh the reload log" @click="loadReloads"><q-tooltip>Refresh</q-tooltip></q-btn></div>
+        <q-linear-progress v-if="reloadLog.loading" indeterminate></q-linear-progress>
+        <q-list dense class="col scroll">
+          <q-item v-for="(entry, index) in reloadLog.rows" :key="index" :data-reload="entry.path">
+            <q-item-section><q-item-label class="ellipsis" :title="entry.path">{{(entry.path || '').split('/').slice(-3).join('/')}}</q-item-label>
+              <q-item-label caption>{{new Date(entry.at).toLocaleTimeString()}} · {{entry.summary}}</q-item-label>
+              <q-item-label v-if="entry.problems" caption class="text-warning">{{entry.problems}} {{entry.problems === 1 ? 'problem' : 'problems'}}: {{entry.problem}}</q-item-label></q-item-section>
+          </q-item>
+          <q-item v-if="!reloadLog.loading && !reloadLog.rows.length && !reloadLog.error"><q-item-section class="text-caption m-muted">No reloads yet. Saved or externally changed files appear here after they are reloaded.</q-item-section></q-item>
         </q-list>
       </div>
     </div>

@@ -12,12 +12,13 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Workspace (plans/archive/design-dev-aide.md 4 and 5): the IDE of the roots' files, the editor, changes and commits. The
-    page is Workspace.qvue, which loads the client (screen/devstatic/DevAide.js: m-dev-workspace); these transitions answer
-    it with JSON, each the service of the same work (WorkspaceServices, VcsServices, the framework's DevToolsServices),
-    which checks the instance purpose and the user's tier. Reads are GETs; writes are POSTs with the session token. The
-    terminal shows WorkspaceTui.xml in a dynamic container, with the parameters below: its Code, Changes and Commits tabs
-    call the same services. -->
+<!-- The Workspace (plans/archive/design-dev-aide.md 4 and 5): the IDE of the roots' files, the editor, changes and
+    commits, and the reload log (once Home's, plans/Dev-HEMP.md H16). The page is Workspace.qvue, which loads the
+    client (screen/devstatic/DevAide.js: m-dev-workspace); these transitions answer it with JSON, each the service
+    of the same work (WorkspaceServices, VcsServices, the framework's DevToolsServices), which checks the instance
+    purpose and the user's tier. Reads are GETs; writes are POSTs with the session token. The terminal shows
+    WorkspaceTui.xml in a dynamic container, with the parameters below: its Code, Changes, Commits and Reloads tabs call the
+    same services. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Workspace" default-menu-index="9" menu-image="sym_o_folder_code" menu-image-type="icon" render-modes="qvue,tui">
     <!-- the file to open (rootId, path, line, view), and the terminal form's own: its tab, a search, the change, commit
@@ -41,6 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="manageLibrary" method="post" begin-transaction="false"><service-call name="org.moqui.devaide.LibraryServices.manage#Library" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="roots" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
+    <!-- the reload log (plans/Dev-HEMP.md H16): the reloads of get#Overview, for the rail's Reloads -->
+    <transition name="reloads" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.get#Overview" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="list" read-only="true"><service-call name="org.moqui.devaide.WorkspaceServices.list#Directory" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>

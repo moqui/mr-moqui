@@ -4,8 +4,9 @@
 // file changed on disk (the conflict kept for the compare) and Save mine over it; one tui render of the Workspace (its
 // dynamic container at a palette link's file and line) and one of the twin, with its header, tabs, tree, editor and that
 // conflict's diff (and no References for a file that defines no artifact), with the artifacts of a file the index has,
-// which the File menu's References takes; Repositories' and Home's rows of the root opening the Workspace at it with no
-// path. The directory goes with the scratch runtime.
+// which the File menu's References takes; Repositories' rows of the root opening the Workspace at it with no path, with
+// its Create dialogs; and the Overview's one render, the HEMP artifacts by group with Publish for a root with site changes
+// only. The directory goes with the scratch runtime.
 // Run: ./moq test dev-aide --spec WorkspaceTui
 const WS = "org.moqui.devaide.WorkspaceServices."
 const ws = (name, params) =>
@@ -172,32 +173,43 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
         const page = devAide().render("Repositories", {}, null)
         const out = String(page.output)
         const link = (out.match(new RegExp('<a href="([^"]*)"[^>]*>Workspace spec[^<]*</a>')) || [])[1] || ""
-        return {rootId, page, link}
+        return {rootId, page, out, link}
     },
-    then({rootId, page, link}) {
+    then({rootId, page, out, link}) {
         page.status == 200
         page.errorMessages.length == 0
         link.includes("Workspace?")
         link.includes("rootId=" + rootId)
         !link.includes("path=")
+        // the Create dialogs Home had
+        out.includes("DevAideCreateComponent")
+        out.includes("Create something new")
     }
 })
 
-// Home's one render: its roots' rows open the Workspace as Repositories' do, with no path
-feature("Home's row of a root opens the Workspace at that root with no path", {
+// The Overview's one render (plans/Dev-HEMP.md 6, the list form): a heading per group linking its page, a row per artifact
+// type linking its screen where Dev AIDE has one and naming it where it has none; no Publish, since the spec's root is
+// no site's and has no git
+feature("the Overview lists the HEMP artifacts by group, each linking the screen Dev AIDE has", {
     when() {
-        const rootId = rootOf().id
-        const page = devAide().render("Home", {}, null)
+        const page = devAide().render("Overview", {}, null)
         const out = String(page.output)
-        const link = (out.match(new RegExp('<a href="([^"]*)"[^>]*>Workspace spec[^<]*</a>')) || [])[1] || ""
-        return {rootId, page, link}
+        const phases = ["Requirements", "ExistingSystem", "UiDesign", "TechnicalDesign", "Implementation", "Review"]
+        return {page, out, phasesLinked: phases.every(phase => out.includes('href="/qapps/dev/' + phase + '"'))}
     },
-    then({rootId, page, link}) {
+    then({page, out, phasesLinked}) {
         page.status == 200
         page.errorMessages.length == 0
-        link.includes("Workspace?")
-        link.includes("rootId=" + rootId)
-        !link.includes("path=")
+        !out.includes("Error rendering")
+        phasesLinked
+        out.includes('href="/qapps/dev/TechnicalDesign/DataModel"')
+        out.includes('href="/qapps/dev/Implementation/Services"')
+        out.includes("Business Implementation")
+        // an artifact with no screen yet is named, not linked
+        out.includes("Process Story")
+        !out.includes(">Process Story</a>")
+        out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
+        !out.includes(">Publish ")
     }
 })
 

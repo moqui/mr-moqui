@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     an ECA rule on an upstream service or entity), with whether what it extends is still there: the upgrade
     checklist after a pull. Broken first. Below them the DbForms that change a screen form, each with Convert (7.2,
     question 16: one way): the review of the site's screen-extend it writes and the rows that go, and Accept, which
-    writes the file and deletes the rows in one step. -->
+    writes the file and deletes the rows in one step. Its summary, the count and the broken ones, was Home's "Site
+    extensions" box (plans/Dev-HEMP.md H16). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Customization" default-menu-index="5">
     <transition name="refs"><default-response url="../../Artifacts/Refs"/></transition>
@@ -39,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <label type="h5" text="Site extensions: ${custom.extensionCount || 0}, ${custom.brokenCount || 0} broken" id="CustomizationsSummary"/>
-        <label type="p" text="No site component is set: Home creates one, Settings names one." condition="!(custom.siteComponents || []).length"/>
+        <label type="p" text="An upgrade of an upstream component removed what ${custom.brokenCount} of them extend." condition="custom.brokenCount" id="CustomizationsBroken"/>
+        <label type="p" text="No site component is set: Repositories creates one, Settings names one." condition="!(custom.siteComponents || []).length"/>
         <form-list name="CustomizationList" list="extensions" skip-form="true">
             <field name="state"><default-field title="State"><display text="${resolved ? 'OK' : 'Broken'}"/></default-field></field>
             <field name="component"><default-field title="Component"><display/></default-field></field>
