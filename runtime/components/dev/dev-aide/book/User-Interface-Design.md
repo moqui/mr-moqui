@@ -128,11 +128,12 @@ wireframes and may give you a head start on development. One downside to this ap
 may have a hard time using the tools. It is common to go through multiple rounds of design and make many changes to
 wireframes during the process, so the UI designer needs to be able to modify them easily.
 
-**In Dev AIDE.** The functional wireframe is a prototype: a real screen with sample data, made from the outline and
-walked through by role playing before it is finished. Create screen on an outline picks the component to make it in
-(the site component, or another you may write), the screen it goes under, its name and an archetype of the style guide
-(a list, a detail, a task screen), and makes the subscreen from the archetype with a box for each section and a form
-for each form or table element. In one change set it writes the outline's link of the type `prototype` to the screen,
+**In Dev AIDE.** The functional wireframe is a prototype: a real screen made from the outline and walked through by
+role playing before it is finished. Create screen on an outline picks the component to make it in (the site component,
+or another you may write), the screen it goes under, its name and an archetype of the style guide (a list, a detail, a
+task screen), and makes the subscreen from the archetype with a box for each section and a form for each form or table
+element. The forms and lists it makes are empty: the sample data that makes the prototype worth walking through, a few
+rows in the screen's actions or a data file of the component, is added in the screen builder. In one change set it writes the outline's link of the type `prototype` to the screen,
 the screen's tag naming the outline before its root, and for each form it made the element's `implements` link and the
 form's tag; then the screen builder ([Implementation](/qapps/dev/Implementation) ›
 [Screen](/qapps/dev/Implementation/Screens)) opens on it. The outline's row shows the state of its screen: no screen yet,
@@ -291,8 +292,8 @@ process again for changed screens and related screens as needed.
 Once designs are completed the work of the UI designer is done and the work transitions to architects and developers,
 starting with technical design.
 
-**In Dev AIDE.** The prototype screen is the visual aid for role playing: it runs with sample data in the browser, so the
-UI Designer can show each response as the Expert User describes each action of the story. A change from a review is made
+**In Dev AIDE.** The prototype screen is the visual aid for role playing: it runs in the browser, with the sample data
+added to it in the screen builder, so the UI Designer can show each response as the Expert User describes each action of the story. A change from a review is made
 in the outline and then in the prototype in the screen builder, and a change to the requirements is made first in the
 story on [Requirements](/qapps/dev/Requirements) › [Process Story](/qapps/dev/Requirements/Stories), whose activities the
 outline's elements name. Every change is in git, so the history of a design and the diff between two reviews are its
