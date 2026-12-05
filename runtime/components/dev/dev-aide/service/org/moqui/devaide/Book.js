@@ -32,11 +32,15 @@ function chapter(file) {
     return {file: entry.file, title: entry.title, text: ec.resource.getLocationText(BOOK + entry.file) || ""}
 }
 
-// A heading's id without markdown-view's prefix (md-): its words, lower case, the rest one dash, at most 60 characters.
+// The prefix markdown-view (m-markdown) puts before each heading's id.
+const HEADING_PREFIX = "md-"
+
+// A heading's words as m-markdown makes an id of them (moqui.markdown.slug): lower case, the rest one dash, at most 60
+// characters; the emphasis and code marks of the markdown left out, as m-markdown takes the heading's rendered text.
 function slug(text) {
     const plain = String(text || "")
         .replace(/<[^>]*>/g, "")
-        .replace(/[*_`]/g, "")
+        .replace(/[*`]/g, "")
     const out = plain
         .toLowerCase()
         .replace(/[^\p{L}\p{N}]+/gu, "-")
@@ -45,8 +49,8 @@ function slug(text) {
     return out || "section"
 }
 
-// The headings of a markdown text outside its code blocks, each {level, text, id}, a repeated id made unique as
-// markdown-view makes it.
+// The headings of a markdown text outside its code blocks, each {level, text, id}: the id m-markdown gives it in the
+// page (md-business-case), a repeated one made unique as m-markdown makes it.
 function headings(text) {
     const out = []
     const used = new Set()
@@ -58,7 +62,7 @@ function headings(text) {
             if (fence) return
             const match = line.match(/^(#{1,6}) +(.*?) *#*$/)
             if (!match) return
-            let id = slug(match[2])
+            let id = HEADING_PREFIX + slug(match[2])
             while (used.has(id)) id += "-1"
             used.add(id)
             out.push({level: match[1].length, text: match[2].replace(/[*_`]/g, ""), id})
@@ -102,4 +106,4 @@ function figureLocation(name) {
     return ec.resource.getLocationReference(location).getExists() ? location : null
 }
 
-;({BOOK, CHAPTERS, chapter, slug, headings, search, figureLocation})
+;({BOOK, CHAPTERS, HEADING_PREFIX, chapter, slug, headings, search, figureLocation})

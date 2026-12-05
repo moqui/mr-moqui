@@ -30,7 +30,9 @@ function relativeProblem(from, href) {
     }
     const target = lib.chapter(path || from)
     if (!target) return from + ": " + href + " is no chapter of the book"
-    if (anchor && !lib.headings(target.text).some(heading => heading.id === anchor)) {
+    // as m-markdown's scrollToHash finds it in the page: a heading's id as rendered, or md- and the slug of the words
+    const ids = lib.headings(target.text).map(heading => heading.id)
+    if (anchor && !ids.includes(anchor) && !ids.includes(lib.HEADING_PREFIX + lib.slug(decodeURIComponent(anchor)))) {
         return from + ": " + href + " is no heading of " + target.file
     }
     return ""
@@ -139,8 +141,8 @@ feature("a figure is found by its file name only, and Search finds the chapters'
             line => line.file == "Gathering-Requirements.md" && line.heading == "Requirement statement and idea to incorporate"
         )
         none.length == 0
-        anchors.includes("business-case")
-        anchors.includes("writing-and-reviewing-the-how")
+        anchors.includes("md-business-case")
+        anchors.includes("md-writing-and-reviewing-the-how")
     }
 })
 
