@@ -37,9 +37,41 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
     <transition name="setNarrative">
         <actions><script><![CDATA[
-            if (!String(title || '').trim()) ec.message.addError('Give the section a title: Origin Story, Mission, Vision, or one of your own')
-            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-                .write('set#HempNarrative', Object.assign({component, rootId, title, text: text || ''}, newTitle ? {newTitle} : {}))
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('set#HempNarrative', {component, rootId, title, text: text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a new section: a title the case has already is refused, where set#HempNarrative would replace that section's text -->
+    <transition name="addNarrative">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const wanted = String(title || '').trim()
+            const read = lib.read('get#HempBusinessCase', {component, rootId})
+            if (!wanted) ec.message.addError('Give the section a title: Origin Story, Mission, Vision, or one of your own')
+            else if (read.error) ec.message.addError(read.error)
+            else if ((read.narratives || []).some(narrative => narrative.title == wanted))
+                ec.message.addError('The business case has a section ' + wanted + ' already: change its text in its row, or give this one another title')
+            else lib.write('set#HempNarrative', {component, rootId, title: wanted, text: text || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- a section's title changed: set#HempNarrative sets the text too, so the text is the section's as it is now, read
+        just before the write, never the copy a dialog was rendered with -->
+    <transition name="renameNarrative">
+        <actions><script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const wanted = String(newTitle || '').trim()
+            const read = lib.read('get#HempBusinessCase', {component, rootId})
+            const section = (read.narratives || []).find(narrative => narrative.title == title)
+            const taken = (read.narratives || []).some(narrative => narrative.title == wanted && wanted != title)
+            if (read.error) ec.message.addError(read.error)
+            else if (!section) ec.message.addError('The business case has no section ' + title + ' now: reload')
+            else if (!wanted) ec.message.addError('Give the section a title')
+            else if (taken) ec.message.addError('The business case has a section ' + wanted + ' already')
+            else lib.write('set#HempNarrative', {component, rootId, title, newTitle: wanted, text: section.text || ''})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -137,8 +169,8 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- the narratives: sections of prose, an Origin Story, the Mission, the Vision -->
             <container-box><box-header title="Narratives"/><box-toolbar>
-                <container-dialog id="AddNarrativeDialog" button-text="Add section" type="default" condition="mayWrite">
-                    <form-single name="AddNarrative" transition="setNarrative" focus-field="title">
+                <container-dialog id="AddNarrativeDialog" button-text="Add section" type="default" disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <form-single name="AddNarrative" transition="addNarrative" focus-field="title">
                         <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                         <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
                         <field name="title"><default-field title="Title" tooltip="Origin Story, Mission, Vision, or a title of your own"><text-line size="30"/></default-field></field>
@@ -162,11 +194,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="rowActions" align="right"><default-field title="">
                         <button-menu text="" icon="more_horiz" condition="mayWrite">
                             <container-dialog id="RenameNarrative_${domId}" button-text="Rename" type="default" title="Rename ${title}">
-                                <form-single name="RenameNarrative" transition="setNarrative">
+                                <form-single name="RenameNarrative" transition="renameNarrative">
                                     <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
                                     <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
                                     <field name="title"><default-field><hidden/></default-field></field>
-                                    <field name="text"><default-field><hidden/></default-field></field>
                                     <field name="newTitle" from="title"><default-field title="Title"><text-line size="30"/></default-field></field>
                                     <field name="submitButton"><default-field title="Rename"><submit/></default-field></field>
                                 </form-single>
