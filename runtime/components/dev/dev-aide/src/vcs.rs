@@ -882,7 +882,8 @@ pub(crate) fn fetch_remote(
 ///
 /// The files the pull changed are reloaded at once (the watcher then passes over them), which keeps the artifact index
 /// current, and the answer names the site's extensions whose targets the pull removed (`extensionsAffected`, the
-/// upgrade checklist of plans/archive/design-dev-aide.md 4.7).
+/// upgrade checklist of plans/archive/design-dev-aide.md 4.7), and beside them the HEMP links and tags whose targets it
+/// removed or renamed (`hempLinksAffected`, `brokenHempLinks`; plans/Dev-HEMP.md §3.5, H32).
 pub(crate) fn pull_remote(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -922,6 +923,13 @@ pub(crate) fn pull_remote(
         .collect();
     let report = moqui_devkit::reload_paths(&context.factory, &changed);
     out.insert("reload".into(), json_value(&report));
+    // the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md §3.5, H32)
+    let broken = moqui_devkit::index::take_broken_links(&context.factory, &changed);
+    out.insert(
+        "hempLinksAffected".into(),
+        Value::I64(i64::try_from(broken.len()).unwrap_or(i64::MAX)),
+    );
+    out.insert("brokenHempLinks".into(), json_value(&broken));
     match crate::artifacts::customizations(&context) {
         Ok((extensions, broken)) => {
             let affected: Vec<&serde_json::Value> = extensions

@@ -22,10 +22,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AIDE_READ" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupId="AIDE_READERS" userPermissionId="AIDE_READ" fromDate="0"/>
 
-    <!-- the index's reads (find#Artifacts and every get#Artifact*) and their REST resource; each service checks the
+    <!-- the index's reads (find#Artifacts, every get#Artifact* and get#HempTrace) and their REST resource; each service checks the
         permission and the project itself -->
     <artifactGroups artifactGroupId="AIDE_READ_API" description="Artifact index reads (services and /moqui/aide)">
-        <artifacts artifactName="org\.moqui\.dev\.DevToolsServices\.(find#Artifacts|get#Artifact[A-Za-z]*)" nameIsPattern="Y"
+        <artifacts artifactName="org\.moqui\.dev\.DevToolsServices\.(find#Artifacts|get#Artifact[A-Za-z]*|get#HempTrace)" nameIsPattern="Y"
                 artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
         <artifacts artifactName="/moqui/aide" artifactTypeEnumId="AT_REST_PATH" inheritAuthz="Y"/>
         <authz artifactAuthzId="AIDE_READ_API_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>

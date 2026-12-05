@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moqui_core::context::{layout, ExecutionContextFactory};
+use moqui_devkit::autodoc::source::MemorySource;
+use moqui_devkit::hemp::trace::{trace_from, Toward, Trace, DEFAULT_LIMIT};
 use moqui_devkit::index::{Direction, MemoryIndex};
 use moqui_devkit::{check, Problem, Severity};
 use moqui_lib::error::Error;
@@ -77,6 +79,7 @@ struct CheckArgs {
     paths: Vec<PathBuf>,
     json: bool,
     extensions: bool,
+    hemp: bool,
     agreement: bool,
     server: Option<String>,
     project: Option<ProjectArg>,
@@ -87,6 +90,7 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
         paths: Vec::new(),
         json: false,
         extensions: false,
+        hemp: false,
         agreement: false,
         server: None,
         project: None,
@@ -96,6 +100,7 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
         match arg.as_str() {
             "--json" => parsed.json = true,
             "--extensions" => parsed.extensions = true,
+            "--hemp" => parsed.hemp = true,
             "--agreement" => parsed.agreement = true,
             "--server" => {
                 parsed.server = Some(
@@ -115,17 +120,24 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
     Ok(parsed)
 }
 
-/// `moqui check [paths] [--extensions] [--json]`: the problems of each file, as `path:line:col: severity: message [rule,
-/// skill#section]` or one JSON object per line; with no paths, the XML files git shows as changed under the current
-/// directory. Exit status 1 when there is an error, 0 otherwise (warnings do not fail it).
+/// `moqui check [paths] [--extensions] [--hemp] [--json]`: the problems of each file, as `path:line:col: severity:
+/// message [rule, skill#section]` or one JSON object per line; with no paths, the XML files git shows as changed under
+/// the current directory. With `--hemp`, the HEMP checks instead ([`check_hemp`]). Exit status 1 when there is an error,
+/// 0 otherwise (warnings do not fail it).
 pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
     let args = parse_check(args)?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
     if args.agreement {
         return check_agreement();
     }
+    if args.hemp {
+        if args.server.is_some() {
+            return Err(Error::new("moqui check --hemp runs here, not with --server"));
+        }
+        return check_hemp(&args);
+    }
     let paths = if args.paths.is_empty() && !args.extensions {
-        changed_files()?
+        changed_files(&["xml"])?
     } else {
         args.paths.clone()
     };
@@ -169,9 +181,24 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
             }
         }
     }
+    let files = if args.paths.is_empty() && !args.extensions {
+        format!(
+            "{} changed file{}",
+            paths.len(),
+            if paths.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        format!("{} path{}", paths.len(), if paths.len() == 1 { "" } else { "s" })
+    };
+    report_problems(&problems, args.json, &files)
+}
+
+/// Print `problems`, one a line (or as JSON), and a summary of what was checked (`what`) on stderr; an error when any is
+/// one.
+fn report_problems(problems: &[Problem], json: bool, what: &str) -> Result<(), Error> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    for problem in &problems {
-        if args.json {
+    for problem in problems {
+        if json {
             println!("{}", serde_json::to_string(problem).unwrap_or_default());
         } else {
             println!("{}", line_of(problem, &cwd));
@@ -181,18 +208,9 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         .iter()
         .filter(|problem| problem.severity == Severity::Error)
         .count();
-    if !args.json {
-        let files = if args.paths.is_empty() && !args.extensions {
-            format!(
-                "{} changed file{}",
-                paths.len(),
-                if paths.len() == 1 { "" } else { "s" }
-            )
-        } else {
-            format!("{} path{}", paths.len(), if paths.len() == 1 { "" } else { "s" })
-        };
+    if !json {
         eprintln!(
-            "moqui check: {files}, {errors} error{}, {} warning{}",
+            "moqui check: {what}, {errors} error{}, {} warning{}",
             if errors == 1 { "" } else { "s" },
             problems.len() - errors,
             if problems.len() - errors == 1 { "" } else { "s" }
@@ -205,6 +223,103 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+/// The files git shows as changed that a HEMP check looks at: a HEMP file, a board, and the files that carry tags.
+const HEMP_CHANGED: &[&str] = &["xml", "excalidraw", "rs", "qvue", "js"];
+
+/// `moqui check --hemp [paths]` (plans/Dev-HEMP.md §3.5, "The check"): the components of the paths (each component a
+/// path is in or holds), or with none every component with a `hemp/` set and those of the files git shows as changed;
+/// their HEMP XML files' XML checks (the schema among them), and the HEMP rules of `moqui_devkit::hemp::check` over the
+/// memory index of every loaded component. In the framework's checkout, with no paths or a path at or in `crates/`,
+/// the tags in the framework's Rust too. The writable components (a built-for link's target there needs its tag) are
+/// Dev AIDE's as the conf sets them (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or
+/// is in no loaded component is an error. With `--extensions`, the extension checks too.
+fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
+    if let Some(missing) = args.paths.iter().find(|path| !path.exists()) {
+        return Err(Error::new(format!(
+            "moqui check --hemp: {} does not exist",
+            missing.display()
+        )));
+    }
+    let factory = model_only(args.project.as_ref())?;
+    let changed = if args.paths.is_empty() {
+        changed_files(HEMP_CHANGED)?
+    } else {
+        Vec::new()
+    };
+    let asked: Vec<PathBuf> = args.paths.iter().map(|path| canonical(path)).collect();
+    let mut components: Vec<String> = Vec::new();
+    for component in factory.components().iter() {
+        let location = canonical(&component.location);
+        let named = if asked.is_empty() {
+            location.join(moqui_devkit::hemp::HEMP_DIR).is_dir()
+                || changed.iter().any(|path| canonical(path).starts_with(&location))
+        } else {
+            asked
+                .iter()
+                .any(|path| path.starts_with(&location) || location.starts_with(path))
+        };
+        if named && !components.contains(&component.name) {
+            components.push(component.name.clone());
+        }
+    }
+    let crates = factory
+        .runtime_dir()
+        .parent()
+        .map(|checkout| canonical(&checkout.join("crates")))
+        .filter(|crates| crates.is_dir() && crates.parent().is_some_and(|top| top.join("Cargo.toml").is_file()))
+        .filter(|crates| {
+            asked.is_empty()
+                || asked
+                    .iter()
+                    .any(|path| path.starts_with(crates) || crates.starts_with(path))
+        });
+    // a path that names no loaded component (nor the framework's crates/) is a mistake, not a clean check
+    let loaded: Vec<PathBuf> = factory
+        .components()
+        .iter()
+        .map(|component| canonical(&component.location))
+        .collect();
+    if let Some(stray) = asked.iter().find(|path| {
+        !loaded
+            .iter()
+            .any(|location| path.starts_with(location) || location.starts_with(path))
+            && !crates
+                .as_ref()
+                .is_some_and(|crates| path.starts_with(crates) || crates.starts_with(path))
+    }) {
+        return Err(Error::new(format!(
+            "moqui check --hemp: {} is in no loaded component",
+            stray.display()
+        )));
+    }
+    let files: Vec<PathBuf> = moqui_devkit::index::component_files(&factory)
+        .into_iter()
+        .filter(|file| file.kind == moqui_devkit::ArtifactKind::Hemp && components.contains(&file.component))
+        .map(|file| file.path)
+        .collect();
+    let mut problems = check::check_files(&factory, &files);
+    problems.extend(moqui_devkit::hemp::check::check_components(
+        &factory,
+        &components,
+        crates.as_deref(),
+    ));
+    if args.extensions {
+        problems.extend(check::check_extensions(&factory));
+    }
+    let what = format!(
+        "--hemp, {} component{}{}",
+        components.len(),
+        if components.len() == 1 { "" } else { "s" },
+        if crates.is_some() { " and crates/" } else { "" }
+    );
+    report_problems(&problems, args.json, &what)
+}
+
+/// `path` made canonical, or as it is when it cannot be (a path gone).
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// `moqui check --agreement` (F19, plans/archive/design-dev-aide.md 21.7): whether the next commit's author (git's
@@ -387,8 +502,8 @@ fn line_of(problem: &Problem, cwd: &Path) -> String {
     )
 }
 
-/// The XML files git shows as changed (modified, added, renamed, untracked) under the current directory.
-fn changed_files() -> Result<Vec<PathBuf>, Error> {
+/// The files of `extensions` git shows as changed (modified, added, renamed, untracked) under the current directory.
+fn changed_files(extensions: &[&str]) -> Result<Vec<PathBuf>, Error> {
     let top = git(&["rev-parse", "--show-toplevel"])?;
     let top = PathBuf::from(top.trim());
     let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
@@ -407,7 +522,11 @@ fn changed_files() -> Result<Vec<PathBuf>, Error> {
             continue;
         }
         let path = top.join(path);
-        if path.extension().is_some_and(|ext| ext == "xml") && path.is_file() {
+        let wanted = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| extensions.contains(&ext));
+        if wanted && path.is_file() {
             paths.push(path);
         }
     }
@@ -696,45 +815,117 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The flags of `moqui refs`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RefsArgs {
+    name: String,
+    outgoing: bool,
+    json: bool,
+    kinds: Vec<String>,
+    ref_type: String,
+    server: Option<String>,
+    project: Option<ProjectArg>,
+    /// `--hemp`: the trace in place of one step's references.
+    hemp: bool,
+    /// `--toward`: the trace's way, when given.
+    toward: Option<Toward>,
+    /// `--limit`: the most artifacts the trace holds.
+    limit: usize,
+}
+
+/// The most artifacts the artifact tool's `trace` holds, which `--server` asks.
+const SERVER_TRACE_LIMIT: usize = 2000;
+
+fn parse_refs(args: &[String]) -> Result<RefsArgs, Error> {
+    let usage = || crate::usage::command_usage("refs");
+    let mut parsed = RefsArgs {
+        limit: DEFAULT_LIMIT,
+        ..RefsArgs::default()
+    };
+    let mut name = None;
+    let toward = |text: &str| {
+        Toward::parse(text)
+            .ok_or_else(|| Error::new(format!("moqui refs: --toward {text}: requirements or implementation")))
+    };
+    let limit = |text: &str| {
+        text.parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| Error::new(format!("moqui refs: --limit {text}: a number of artifacts")))
+    };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--in" => parsed.outgoing = false,
+            "--out" => parsed.outgoing = true,
+            "--json" => parsed.json = true,
+            "--hemp" => parsed.hemp = true,
+            "--server" => parsed.server = Some(rest.next().ok_or_else(usage)?.clone()),
+            other if let Some(url) = other.strip_prefix("--server=") => parsed.server = Some(url.to_string()),
+            other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
+                parsed.project = Some(found.ok_or_else(usage)?);
+            }
+            "--kind" => parsed.kinds.extend(rest.next().cloned()),
+            other if let Some(kind) = other.strip_prefix("--kind=") => parsed.kinds.push(kind.to_string()),
+            "--type" => parsed.ref_type = rest.next().ok_or_else(usage)?.clone(),
+            other if let Some(found) = other.strip_prefix("--type=") => parsed.ref_type = found.to_string(),
+            "--toward" => parsed.toward = Some(toward(rest.next().ok_or_else(usage)?)?),
+            other if let Some(found) = other.strip_prefix("--toward=") => parsed.toward = Some(toward(found)?),
+            "--limit" => parsed.limit = limit(rest.next().ok_or_else(usage)?)?,
+            other if let Some(found) = other.strip_prefix("--limit=") => parsed.limit = limit(found)?,
+            other if other.starts_with('-') => return Err(usage()),
+            other if name.is_none() => name = Some(other.to_string()),
+            _ => return Err(usage()),
+        }
+    }
+    parsed.name = name.ok_or_else(usage)?;
+    if let Some(problem) = moqui_devkit::index::type_filter_problem(&parsed.ref_type) {
+        return Err(Error::new(format!("moqui refs: {problem}")));
+    }
+    if parsed.hemp && (!parsed.kinds.is_empty() || !parsed.ref_type.is_empty() || parsed.outgoing) {
+        return Err(Error::new(
+            "moqui refs: --hemp follows the HEMP links itself; --kind, --type and --out are for one step",
+        ));
+    }
+    if !parsed.hemp && (parsed.toward.is_some() || parsed.limit != DEFAULT_LIMIT) {
+        return Err(Error::new("moqui refs: --toward and --limit are for --hemp"));
+    }
+    if parsed.server.is_some() && parsed.limit > SERVER_TRACE_LIMIT {
+        return Err(Error::new(format!(
+            "moqui refs: --limit {} is over the {SERVER_TRACE_LIMIT} artifacts a server's trace holds at most",
+            parsed.limit
+        )));
+    }
+    Ok(parsed)
+}
+
 /// `moqui refs <name> [--in | --out] [--kind k] [--type t] [--json]`: what uses an artifact (`--in`, the default) or
 /// what it uses (`--out`), from the artifact index read into memory (plans/archive/design-dev-aide.md 7.1, 13.6). The
 /// name is an index id (`entity:moqui.example.Example`), a full or short name (`OrderHeader`, `place#Order`), or a
 /// file; `--kind` keeps the references whose other side is of that kind (entity, field, service, screen, transition,
 /// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`, plans/Dev-HEMP.md
-/// §3.5).
+/// §3.5). With `--hemp`, the trace of plans/Dev-HEMP.md §3.5 in place of one step ([`local_trace`]).
 pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
-    let mut name = None;
-    let mut outgoing = false;
-    let mut json = false;
-    let mut kinds = Vec::new();
-    let mut ref_type = String::new();
-    let mut server = None;
-    let mut project = None;
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--in" => outgoing = false,
-            "--out" => outgoing = true,
-            "--json" => json = true,
-            "--server" => server = Some(rest.next().ok_or_else(|| crate::usage::command_usage("refs"))?.clone()),
-            other if let Some(url) = other.strip_prefix("--server=") => server = Some(url.to_string()),
-            other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
-                project = Some(found.ok_or_else(|| crate::usage::command_usage("refs"))?);
-            }
-            "--kind" => kinds.extend(rest.next().cloned()),
-            other if let Some(kind) = other.strip_prefix("--kind=") => kinds.push(kind.to_string()),
-            "--type" => ref_type = rest.next().ok_or_else(|| crate::usage::command_usage("refs"))?.clone(),
-            other if let Some(found) = other.strip_prefix("--type=") => ref_type = found.to_string(),
-            other if other.starts_with('-') => return Err(crate::usage::command_usage("refs")),
-            other if name.is_none() => name = Some(other.to_string()),
-            _ => return Err(crate::usage::command_usage("refs")),
-        }
-    }
-    let name = name.ok_or_else(|| crate::usage::command_usage("refs"))?;
-    if let Some(problem) = moqui_devkit::index::type_filter_problem(&ref_type) {
-        return Err(Error::new(format!("moqui refs: {problem}")));
-    }
+    let parsed = parse_refs(args)?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
+    let RefsArgs {
+        name,
+        outgoing,
+        json,
+        kinds,
+        ref_type,
+        server,
+        project,
+        hemp,
+        toward,
+        limit,
+    } = parsed;
+    if hemp {
+        return match server {
+            Some(url) => remote_trace(&url, project.as_ref(), &name, toward, limit, json),
+            None => local_trace(project.as_ref(), &name, toward, limit, json),
+        };
+    }
     if let Some(url) = server {
         return remote_refs(&url, project.as_ref(), &name, outgoing, json, &kinds, &ref_type);
     }
@@ -809,6 +1000,125 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
         targets.join(", ")
     );
     Ok(())
+}
+
+/// `moqui refs <name> --hemp`: the trace of plans/Dev-HEMP.md §3.5 over a memory index of every loaded component's
+/// files. The name is looked up exactly (a miss prints the candidates and fails); a file, or a `component://` location
+/// of one, starts from every artifact it defines. Toward implementation from a HEMP item or file, toward requirements
+/// from anything else, unless `toward` says. Printed grouped by the step of the process
+/// ([`moqui_devkit::hemp::trace_text`]), or with `json` as the trace's JSON.
+fn local_trace(
+    project: Option<&ProjectArg>,
+    name: &str,
+    toward: Option<Toward>,
+    limit: usize,
+    json: bool,
+) -> Result<(), Error> {
+    let factory = model_only(project)?;
+    let index = MemoryIndex::build(&factory);
+    let file = if Path::new(name).is_file() {
+        std::fs::canonicalize(name).ok()
+    } else {
+        moqui_devkit::index::location_file(&factory, name)
+    };
+    let mut starts = file
+        .map(|path| index.in_file(&path.display().to_string()))
+        .unwrap_or_default();
+    if starts.is_empty() {
+        match index.lookup(name) {
+            moqui_devkit::index::Lookup::Found { artifact } => starts.push(*artifact),
+            moqui_devkit::index::Lookup::Missing { candidates } => return Err(no_such_artifact(name, &candidates)),
+        }
+    }
+    let toward = toward.unwrap_or_else(|| Toward::from_kind(&starts[0].kind));
+    let ids: Vec<&str> = starts.iter().map(|artifact| artifact.id.as_str()).collect();
+    let found = trace_from(&MemorySource::new(&index), &ids, toward, limit)?
+        .ok_or_else(|| Error::new(format!("moqui refs: no artifact is named {name}")))?;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    print_trace(&found, json, &|path: &str| {
+        let path = Path::new(path);
+        path.strip_prefix(&cwd).unwrap_or(path).display().to_string()
+    });
+    Ok(())
+}
+
+/// The error for a name no artifact has as its id, with the candidates printed first.
+fn no_such_artifact(name: &str, candidates: &[moqui_devkit::index::ArtifactRow]) -> Error {
+    if !candidates.is_empty() {
+        eprintln!("moqui refs: {name} is no artifact's id; did you mean:");
+        for candidate in candidates {
+            eprintln!("  {}", candidate.id);
+        }
+    }
+    Error::new(format!(
+        "moqui refs: no artifact is named {name} (a trace starts only from an exact id, a HEMP reference or a file)"
+    ))
+}
+
+/// A trace on standard output (its JSON, or its text) and its counts on standard error.
+fn print_trace(found: &Trace, json: bool, path: &dyn Fn(&str) -> String) {
+    if json {
+        println!("{}", serde_json::to_string(found).unwrap_or_default());
+    } else {
+        print!("{}", moqui_devkit::hemp::trace_text::render(found, path));
+    }
+    let starts = if found.starts.is_empty() {
+        found.start.clone()
+    } else {
+        found.starts.join(", ")
+    };
+    eprintln!(
+        "moqui refs: the trace of {starts} toward {}: {} artifact{}, {} broken, {} not verifiable{}",
+        found.toward.as_str(),
+        found.nodes.len(),
+        if found.nodes.len() == 1 { "" } else { "s" },
+        found.broken.len(),
+        found.unverifiable.len(),
+        if found.truncated {
+            " (truncated: raise --limit)"
+        } else {
+            ""
+        }
+    );
+}
+
+/// `moqui refs <name> --hemp --server URL`: the trace from a running dev instance's artifact index (its MCP artifact
+/// tool's `trace`), its locations shown as the files here.
+fn remote_trace(
+    url: &str,
+    project: Option<&ProjectArg>,
+    name: &str,
+    toward: Option<Toward>,
+    limit: usize,
+    json: bool,
+) -> Result<(), Error> {
+    #[cfg(feature = "tui")]
+    {
+        let remote = remote(url, project)?;
+        let answer = if Path::new(name).is_file() {
+            remote.file_trace(Path::new(name), toward.map(Toward::as_str), limit)?
+        } else {
+            remote.trace(name, toward.map(Toward::as_str), limit)?
+        };
+        let mut found: Trace = serde_json::from_value(answer)
+            .map_err(|err| Error::new(format!("moqui refs --server {url}: the answer is no trace: {err}")))?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        if !json {
+            found.map_paths(|location| {
+                let path = remote.local(location);
+                path.strip_prefix(&cwd).unwrap_or(&path).display().to_string()
+            });
+        }
+        print_trace(&found, json, &|path: &str| path.to_string());
+        Ok(())
+    }
+    #[cfg(not(feature = "tui"))]
+    {
+        let _ = (project, name, toward, limit, json);
+        Err(Error::new(format!(
+            "moqui refs --server {url} needs the tui feature's client"
+        )))
+    }
 }
 
 /// `moqui refs --server URL`: the references from a running dev instance's artifact index.

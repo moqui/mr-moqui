@@ -110,7 +110,14 @@ is the page.
   endings. A file changed since its preview, one you may not write, or one with unsaved text in an open buffer is
   refused and named, and the others are written.
 - **Problems** lists the checks of the open files: schema problems are warnings, references, expressions and parse
-  failures errors, each naming its rule and the skill section that has the rule.
+  failures errors, each naming its rule and the skill section that has the rule. A save of a HEMP file or board adds
+  the `moqui check --hemp` rules for that file ([The command line](#the-command-line)): its text's, and once the
+  index is built its own links and tags and the detail loops through its story over the index's rows. A save of a
+  story whose detail links would make a loop of detailed stories is refused before it is written, naming the loop
+  (`A → B → A`); a worktree's save, whose files the index does not hold, is checked after it is written. A save (or a
+  pull, beside the extensions it affected: `hempLinksAffected`, `brokenHempLinks`) that removes, renames or makes a
+  tombstone of what HEMP links elsewhere name lists each of those links as `hemp.broken`, at its file and line; one
+  the watcher saw waits for that file's next save.
 
 ### The Workspace with git
 
@@ -461,8 +468,53 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   line; `--extensions` checks every site extension against what it extends. It exits 1 on an error, so it runs as a
   git or agent hook. `moqui check --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`)
   whether the commit's author has signed.
+- **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
+  of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
+  git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded
+  component into memory (no `--server`), runs the XML checks of the HEMP files, and reports by rule
+  (`moqui_devkit::hemp::check`):
+  - `hemp.broken`: a link or tag (in a HEMP file, a board or code) to nothing, or to an item removed, with "moved to
+    ...?" when an artifact of the kind and short name is there; an actor `actors.xml` does not define; a detailed
+    story that does not exist; a target that is no reference.
+  - `hemp.unverifiable`: a link into a component that is not loaded, by one rule the trace shares
+    (`moqui_devkit::hemp::owner::target_loaded`): an entity, field, relationship or service is owned by its package
+    (`mantle.order` for `entity:mantle.order.OrderHeader`, its fields and `service:mantle.order.OrderServices.place#Order`),
+    a REST path by its first segment, and a name that tells neither is not verifiable. One warning a file for each
+    component or package, with the count of the others.
+  - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
+  - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
+    not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
+  - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
+    in a writable component and has no tag naming the item. Writable are the site components, every component while
+    the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
+    `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
+    every loaded component but the framework's own `base` set.
+  - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
+    the tagged artifact.
+  - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
+    `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
+    (a board that does not read).
+  - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
+    stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
+
+  In the framework's checkout, with no paths or a path at or in `crates/`, it reads the tags in `crates/**/*.rs` too
+  (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`), which resolve as any other and have no link on the HEMP
+  side.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
+- **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):
+  from code to the designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
+  story, an outline element) to the screens, forms, services and tagged files built for it. The name is looked up
+  exactly: an artifact id, a HEMP reference with its component (`example:story/GroupManagerReviewsGroupTasks#a3wcn`), or
+  a file or `component://` location, which starts from every artifact it defines; any other name prints candidates and
+  exits 1. It goes toward implementation from a HEMP item or file and toward requirements from anything else
+  (`--toward requirements|implementation` says which), holds at most `--limit` artifacts (500) and says when it was
+  truncated. It prints the artifacts grouped by step (requirements; stories and activities; designs; implementation and
+  tagged files, each `file:line: id`), then the removed items, the links through an earlier reference (`was`), and the
+  broken and not verifiable links; `--json` prints the trace. With `--server` it asks the `artifact` tool's `trace`
+  over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
+  /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
+  index of those loaded components' files, and names each file by its `component://` location.
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key

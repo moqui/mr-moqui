@@ -442,6 +442,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <resource name="extensions">
                     <method type="get"><service name="org.moqui.dev.DevToolsServices.get#ArtifactExtensions"/></method>
                 </resource>
+                <resource name="trace">
+                    <method type="get"><service name="org.moqui.dev.DevToolsServices.get#HempTrace"/></method>
+                </resource>
             </id>
         </resource>
     </resource>

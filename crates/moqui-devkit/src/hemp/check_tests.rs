@@ -1,0 +1,589 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The HEMP check's rules on small sets read by the extractor and resolved as the memory index resolves them
+//! (plans/Dev-HEMP.md §3.5 "The check", §8).
+
+use super::*;
+use crate::index::extract::extract;
+
+/// The memory index of `files` (a kind, a component, a path in it and its text), with `src/pack.rs` of my-site there.
+fn index_of(files: &[(ArtifactKind, &str, &str, &str)]) -> MemoryIndex {
+    let mut index = MemoryIndex::default();
+    for (kind, component, file, text) in files {
+        let location = format!("component://{component}/{file}");
+        let path = format!("/c/{component}/{file}");
+        let info = FileInfo {
+            path: &path,
+            location: &location,
+            component,
+            kind: *kind,
+        };
+        let read = extract(&info, text).unwrap_or_else(|err| panic!("{file}: {err}"));
+        index.take_rows(path.clone(), read);
+    }
+    index.resolve_all(&|location: &str| location.ends_with("my-site/src/pack.rs"));
+    index
+}
+
+/// The problems of my-site's links, every component writable but `upstream`.
+fn problems_of(index: &MemoryIndex) -> Vec<Problem> {
+    let scope = Scope {
+        writable: &|component| component != "upstream",
+    };
+    index_problems(index, &["my-site".to_string()], &scope)
+}
+
+/// Each problem as (rule, file name, line).
+fn rules(problems: &[Problem]) -> Vec<(&str, &str, u32)> {
+    let mut found: Vec<(&str, &str, u32)> = problems
+        .iter()
+        .map(|problem| {
+            (
+                problem.rule.as_str(),
+                problem.path.rsplit('/').next().unwrap_or(""),
+                problem.line,
+            )
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+fn message<'a>(problems: &'a [Problem], rule: &str) -> &'a str {
+    problems
+        .iter()
+        .find(|problem| problem.rule == rule)
+        .map_or("", |problem| problem.message.as_str())
+}
+
+const ACTORS: (ArtifactKind, &str, &str, &str) = (
+    ArtifactKind::Hemp,
+    "my-site",
+    "hemp/actors.xml",
+    r#"<actors><actor name="Packer"/></actors>"#,
+);
+
+const STORY: (ArtifactKind, &str, &str, &str) = (
+    ArtifactKind::Hemp,
+    "my-site",
+    "hemp/story/FulfilOrder.xml",
+    r#"<process-story title="Fulfil Order">
+    <activity id="a7k2" actors="Packer"><action>packs the shipment</action></activity>
+    <activity id="a6al" actors="Packer" was="story/Old#a6al"><action>weighs it</action></activity>
+    <activity id="a9m4" removed="true"/>
+</process-story>"#,
+);
+
+#[test]
+fn a_link_or_tag_to_nothing_is_broken_and_one_into_a_component_not_loaded_is_not_verifiable() {
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Other.xml",
+            r#"<process-story title="Other"><activity id="a3mv" actors="Packer"><action>moves</action></activity>
+            </process-story>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Ship.xml",
+            r#"<process-story title="Ship"><activity id="a4tc" actors="Shipper"><action>ships it</action></activity></process-story>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/outline/Pack.xml",
+            r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+    <link type="designs" ref="story/FulfilOrder#a7k2"/>
+    <link type="designs" ref="story/FulfilOrder#a3mv"/>
+    <link type="designs" ref="story/FulfilOrder#a9m4"/>
+    <link type="designs" ref="mantle-usl:story/PackShipment#a1b2"/>
+    <field id="f2rd"><link type="maps" artifact="field:mantle.shipment.ShipmentItem.quantity"/></field>
+    <field id="f3rd"><link type="maps" artifact="field:moqui.basic.Enumeration.nope"/></field>
+</element></section></screen-outline>"#,
+        ),
+        (
+            ArtifactKind::Entity,
+            "framework",
+            "entity/BasicEntities.xml",
+            r#"<entities><entity entity-name="Enumeration" package="moqui.basic"><field name="enumId" type="id" is-pk="true"/></entity></entities>"#,
+        ),
+        (
+            ArtifactKind::Board,
+            "my-site",
+            "hemp/board/Overview.excalidraw",
+            r#"{"elements":[
+{"id":"one","type":"rectangle","link":"hemp:my-site:story/FulfilOrder#a0zz"},
+{"id":"two","type":"rectangle","link":"hemp:my-site:story/FulfilOrder#a7k2"}]}"#,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.broken", "Overview.excalidraw", 2),
+            ("hemp.broken", "Pack.xml", 3),
+            ("hemp.broken", "Pack.xml", 4),
+            ("hemp.broken", "Pack.xml", 7),
+            ("hemp.broken", "Ship.xml", 1),
+            ("hemp.unverifiable", "Pack.xml", 5),
+            ("hemp.unverifiable", "Pack.xml", 6),
+        ],
+        "{problems:#?}"
+    );
+    let at = |path: &str, line: u32| -> &str {
+        problems
+            .iter()
+            .find(|problem| problem.path.ends_with(path) && problem.line == line)
+            .map_or("", |problem| problem.message.as_str())
+    };
+    // an activity of the id in another story: where it may have moved
+    assert!(
+        at("Pack.xml", 3).ends_with("moved to my-site:story/Other#a3mv?"),
+        "{}",
+        at("Pack.xml", 3)
+    );
+    assert!(at("Pack.xml", 4).contains("which is removed"), "{}", at("Pack.xml", 4));
+    // an entity of the package is loaded, so its missing field is broken; mantle is not, so its field is not verifiable
+    assert!(at("Pack.xml", 7).contains("does not exist"), "{}", at("Pack.xml", 7));
+    assert!(at("Pack.xml", 6).contains("mantle"), "{}", at("Pack.xml", 6));
+    assert!(
+        at("Pack.xml", 5).contains("mantle-usl is not loaded"),
+        "{}",
+        at("Pack.xml", 5)
+    );
+    // an actor actors.xml does not define
+    assert_eq!(
+        at("Ship.xml", 1),
+        "the actor Shipper is not defined in my-site's actors.xml"
+    );
+}
+
+#[test]
+fn a_built_for_link_needs_a_tag_in_a_writable_component_and_a_tag_needs_its_link() {
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/outline/Pack.xml",
+            r#"<screen-outline title="Pack">
+    <link type="implements" artifact="screen:component://my-site/screen/Pack.xml"/>
+    <section id="s1aa"><element id="e3m9">
+        <link type="designs" ref="story/FulfilOrder#a7k2"/>
+        <link type="implements" artifact="form:component://my-site/screen/Pack.xml#PackForm"/>
+        <link type="code" file="src/pack.rs"/>
+    </element></section>
+</screen-outline>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/process/Ship.xml",
+            r#"<process-outline title="Ship">
+    <link type="implements" artifact="service:upstream.ShipServices.ship#Order"/>
+</process-outline>"#,
+        ),
+        (
+            ArtifactKind::Screen,
+            "my-site",
+            "screen/Pack.xml",
+            r#"<screen>
+    <widgets>
+        <!-- hemp: my-site:outline/Pack#e3m9 -->
+        <form-single name="PackForm"/>
+        <!-- hemp: my-site:outline/Pack#e3m9 -->
+        <form-single name="OtherForm"/>
+    </widgets>
+</screen>"#,
+        ),
+        (
+            ArtifactKind::Service,
+            "upstream",
+            "service/upstream/ShipServices.xml",
+            r#"<services><service verb="ship" noun="Order"/></services>"#,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            // the screen has no tag naming the outline, and the code file none at all
+            ("hemp.unlinked", "Pack.xml", 6),
+            ("hemp.untagged", "Pack.xml", 2),
+            ("hemp.untagged", "Pack.xml", 6),
+        ],
+        "{problems:#?}"
+    );
+    // the form's tag names its element, which implements it; the other form's tag names an element with no link to it;
+    // the upstream service needs no tag
+    assert!(
+        message(&problems, "hemp.unlinked").contains("OtherForm"),
+        "{problems:#?}"
+    );
+    assert!(
+        message(&problems, "hemp.untagged").contains("hemp: my-site:outline/Pack"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_detail_loop_across_two_stories_is_an_error_at_each_stories_link() {
+    let index = index_of(&[
+        ACTORS,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Summary.xml",
+            r#"<process-story title="Summary">
+    <activity id="a1sm" actors="Packer" detail="story/Fulfil"><action>fulfils</action></activity>
+</process-story>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Fulfil.xml",
+            r#"<process-story title="Fulfil">
+    <activity id="a2fl" actors="Packer"><action>packs</action></activity>
+    <activity id="a3lp" actors="Packer" detail="story/Summary"><action>goes back</action></activity>
+    <activity id="a4nx" actors="Packer" detail="story/Leaf"><action>goes on</action></activity>
+</process-story>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Leaf.xml",
+            r#"<process-story title="Leaf"><activity id="a5lf" actors="Packer"><action>ends</action></activity>
+            </process-story>"#,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [("hemp.loop", "Fulfil.xml", 3), ("hemp.loop", "Summary.xml", 2)],
+        "{problems:#?}"
+    );
+    assert!(problems.iter().all(|problem| problem.severity == Severity::Error));
+    assert!(
+        problems.iter().any(|problem| problem
+            .message
+            .contains("my-site:story/Fulfil → my-site:story/Summary → my-site:story/Fulfil")),
+        "{problems:#?}"
+    );
+}
+
+/// A story's new text whose detail would close a loop with the stories the index has is named for the save to refuse
+/// (§3.5); one that does not is not.
+#[test]
+fn a_storys_new_text_that_would_make_a_detail_loop_is_named() {
+    let index = index_of(&[
+        ACTORS,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Summary.xml",
+            r#"<process-story title="Summary">
+    <activity id="a1sm" actors="Packer" detail="story/Fulfil"><action>fulfils</action></activity>
+</process-story>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Fulfil.xml",
+            r#"<process-story title="Fulfil"><activity id="a2fl" actors="Packer"><action>packs</action></activity>
+            </process-story>"#,
+        ),
+    ]);
+    let source = MemorySource::new(&index);
+    let text_of = |text: &str| {
+        let info = FileInfo {
+            path: "/c/my-site/hemp/story/Fulfil.xml",
+            location: "component://my-site/hemp/story/Fulfil.xml",
+            component: "my-site",
+            kind: ArtifactKind::Hemp,
+        };
+        extract(&info, text).unwrap()
+    };
+    let looping = text_of(
+        r#"<process-story title="Fulfil">
+    <activity id="a2fl" actors="Packer" detail="story/Summary"><action>goes back</action></activity>
+</process-story>"#,
+    );
+    assert_eq!(
+        text_loop(&source, &looping).as_deref(),
+        Some("the detailed stories would loop: my-site:story/Fulfil → my-site:story/Summary → my-site:story/Fulfil")
+    );
+    let fine = text_of(
+        r#"<process-story title="Fulfil">
+    <activity id="a2fl" actors="Packer" detail="story/Other"><action>goes on</action></activity>
+</process-story>"#,
+    );
+    assert_eq!(text_loop(&source, &fine), None);
+}
+
+#[test]
+fn an_alias_names_the_new_reference_and_a_wrong_kind_of_target_is_named() {
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/outline/Pack.xml",
+            r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+    <link type="designs" ref="story/Old#a6al"/>
+    <link type="designs" ref="actors#Packer"/>
+</element></section></screen-outline>"#,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [("hemp.alias", "Pack.xml", 2), ("hemp.kind", "Pack.xml", 3)],
+        "{problems:#?}"
+    );
+    assert!(
+        message(&problems, "hemp.alias").ends_with("it is my-site:story/FulfilOrder#a6al now"),
+        "{problems:#?}"
+    );
+    assert!(
+        message(&problems, "hemp.kind").contains("an actor: it points to activity only"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_files_text_has_its_duplicate_ids_wrong_link_types_ideas_and_sentences() {
+    let path = "/c/my-site/hemp/outline/Pack.xml";
+    let problems = file_problems(
+        path,
+        "component://my-site/hemp/outline/Pack.xml",
+        "my-site",
+        r#"<screen-outline title="Pack"><section id="s1aa">
+    <element id="e1aa"><link type="reviews" ref="story/F#a7k2"/>
+        <link type="designs" artifact="screen:component://my-site/screen/A.xml"/>
+        <link type="bogus" ref="story/F"/>
+        <link type="designs" ref="::"/></element>
+    <element id="e1aa"/>
+</section></screen-outline>"#,
+    );
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.broken", "Pack.xml", 5),
+            ("hemp.duplicate-id", "Pack.xml", 6),
+            ("hemp.type", "Pack.xml", 2),
+            ("hemp.type", "Pack.xml", 3),
+            ("hemp.type", "Pack.xml", 4),
+        ],
+        "{problems:#?}"
+    );
+    assert_eq!(
+        problems
+            .iter()
+            .find(|problem| problem.rule == DUPLICATE_ID)
+            .map(|problem| problem.severity),
+        Some(Severity::Error)
+    );
+    assert!(
+        problems.iter().any(|problem| problem
+            .message
+            .starts_with("a reviews link may not be written in an outline-element")),
+        "{problems:#?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.message.starts_with("a designs link takes ref")),
+        "{problems:#?}"
+    );
+    let ideas = file_problems(
+        "/c/my-site/hemp/requirements.xml",
+        "component://my-site/hemp/requirements.xml",
+        "my-site",
+        r#"<requirements>
+    <idea id="i1aa" status="incorporated"><text>One</text></idea>
+    <idea id="i2bb" status="incorporated"><text>Two</text><link type="incorporates" ref="story/F#a7k2"/></idea>
+    <idea id="i3cc"><text>Open</text></idea>
+</requirements>"#,
+    );
+    assert_eq!(rules(&ideas), [("hemp.idea", "requirements.xml", 2)]);
+    let story = file_problems(
+        "/c/my-site/hemp/story/F.xml",
+        "component://my-site/hemp/story/F.xml",
+        "my-site",
+        r#"<process-story title="F">
+    <activity id="a1aa"><action>packs</action></activity>
+    <activity id="a2bb" actors="System"><action>reserves</action></activity>
+    <activity id="a3cc" actors="Packer"><action>Enters the weight</action></activity>
+    <activity id="a4dd" actors="Packer"><action>records the weight</action></activity>
+    <activity id="a5ee" removed="true"/>
+</process-story>"#,
+    );
+    assert_eq!(
+        rules(&story),
+        [
+            ("hemp.story.no-actor", "F.xml", 2),
+            ("hemp.story.system-actor", "F.xml", 3),
+            ("hemp.story.verb", "F.xml", 4),
+        ]
+    );
+    // a board that does not read
+    let board = file_problems(
+        "/c/my-site/hemp/board/B.excalidraw",
+        "component://my-site/hemp/board/B.excalidraw",
+        "my-site",
+        "{\"elements\": [",
+    );
+    assert_eq!(rules(&board).first().map(|rule| rule.0), Some("hemp.board"));
+}
+
+/// The links of one file into one package not loaded are one warning, with their count and the first one's column;
+/// another package's are another; a tombstone's children are not checked.
+#[test]
+fn links_into_one_package_not_loaded_are_one_warning_a_file() {
+    let index = index_of(&[
+        ACTORS,
+        STORY,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/outline/Pack.xml",
+            r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+    <field id="f1aa"><link type="maps" artifact="field:mantle.order.OrderHeader.statusId"/></field>
+    <field id="f2aa"><link type="maps" artifact="field:mantle.order.OrderItem.quantity"/></field>
+    <field id="f3aa"><link type="maps" artifact="field:mantle.order.OrderItem.productId"/></field>
+    <field id="f4aa"><link type="maps" artifact="field:mantle.party.Party.partyId"/></field>
+</element></section></screen-outline>"#,
+        ),
+    ]);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.unverifiable", "Pack.xml", 2),
+            ("hemp.unverifiable", "Pack.xml", 5)
+        ],
+        "{problems:#?}"
+    );
+    assert!(
+        problems[0]
+            .message
+            .ends_with("anything in mantle.order, so it is not verifiable (and 2 more links into it in this file)"),
+        "{problems:#?}"
+    );
+    assert_eq!(problems[0].column, 22);
+    let story = file_problems(
+        "/c/my-site/hemp/story/F.xml",
+        "component://my-site/hemp/story/F.xml",
+        "my-site",
+        r#"<process-story title="F"><activity id="a1aa" removed="true"><action>Enters it</action></activity>
+</process-story>"#,
+    );
+    assert!(story.is_empty(), "{story:#?}");
+}
+
+#[test]
+fn a_change_that_breaks_a_link_names_the_link_and_where_its_target_may_have_moved() {
+    let problem = broken_link_problem(&BrokenLink {
+        path: "/c/my-site/hemp/outline/Pack.xml".to_string(),
+        line: 4,
+        column: 13,
+        ref_type: "hemp-implements".to_string(),
+        from: "outline:my-site:outline/Pack".to_string(),
+        to_name: "form:component://my-site/screen/Pack.xml#PackForm".to_string(),
+        target: "form:component://my-site/screen/Pack.xml#PackForm".to_string(),
+        cause: "/c/my-site/screen/Pack.xml".to_string(),
+        moved_to: vec!["form:component://my-site/screen/Ship.xml#PackForm".to_string()],
+    });
+    assert_eq!((problem.rule.as_str(), problem.line, problem.column), (BROKEN, 4, 13));
+    assert!(
+        problem
+            .message
+            .ends_with("moved to form:component://my-site/screen/Ship.xml#PackForm?"),
+        "{}",
+        problem.message
+    );
+}
+
+/// The framework's Rust tags (§3.4) resolve as any other, with no HEMP side; tests beside the code are fixtures.
+#[test]
+fn the_tags_in_the_frameworks_crates_resolve_and_tests_are_left_out() {
+    let index = index_of(&[ACTORS, STORY]);
+    let dir = std::env::temp_dir().join(format!("moqui-hemp-crates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("moqui-x/src")).unwrap();
+    std::fs::write(
+        dir.join("moqui-x/src/lib.rs"),
+        "// hemp: my-site:story/FulfilOrder#a7k2\nfn a() {}\n// hemp: my-site:story/Old#a6al\nfn b() {}\n\
+         // hemp: my-site:story/Nope\nfn c() {}\n// hemp: other:story/X\nfn d() {}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("moqui-x/src/lib_tests.rs"), "// hemp: my-site:story/Gone\n").unwrap();
+    let problems = crate_tag_problems(&index, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        rules(&problems),
+        [
+            ("hemp.alias", "lib.rs", 3),
+            ("hemp.broken", "lib.rs", 5),
+            ("hemp.unverifiable", "lib.rs", 7)
+        ],
+        "{problems:#?}"
+    );
+}
+
+/// The HEMP roots' schema applies to a component's own HEMP set, by the path in the component: not to a file named like
+/// one elsewhere, nor under a `hemp/` directory above the component.
+#[test]
+fn the_hemp_roots_schema_applies_only_under_the_components_hemp() {
+    use crate::schema::root_applies;
+    assert!(root_applies("actors", Some("hemp/actors.xml")));
+    assert!(root_applies("process-story", Some("hemp/story/F.xml")));
+    assert!(!root_applies("actors", Some("data/actors.xml")));
+    assert!(!root_applies("actors", Some("data/hemp/actors.xml")));
+    assert!(!root_applies("requirements", Some("hemp.xml")));
+    assert!(!root_applies("actors", None));
+    assert!(root_applies("screen", Some("screen/A.xml")));
+    assert!(root_applies("screen", None));
+    assert!(!root_applies("entity-facade-xml", Some("data/A.xml")));
+    // a component under a directory named hemp: its data file is not a HEMP file
+    let dir = std::env::temp_dir().join(format!("moqui-hemp-roots-{}", std::process::id()));
+    let component = dir.join("hemp/my-site");
+    std::fs::create_dir_all(component.join("data")).unwrap();
+    std::fs::create_dir_all(component.join("hemp")).unwrap();
+    std::fs::write(component.join("component.xml"), "<component name=\"my-site\"/>").unwrap();
+    let xsd = moqui_core::context::framework_dir().join("xsd");
+    let root = MNode::parse_text("a", "<actors><actor bogus=\"1\"/></actors>").unwrap();
+    let data = crate::check::schema_problems(
+        &xsd,
+        &root,
+        &component.join("data/actors.xml").display().to_string(),
+        "",
+    );
+    let hemp = crate::check::schema_problems(
+        &xsd,
+        &root,
+        &component.join("hemp/actors.xml").display().to_string(),
+        "",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(data.is_empty(), "{data:#?}");
+    assert!(!hemp.is_empty());
+}

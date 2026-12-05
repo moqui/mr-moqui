@@ -1257,6 +1257,9 @@ fn the_index_rows_derive_entity_auto_services() {
         ("components/addon/acme-site/service/acme/WidgetServices.xml", AUTO_CALLS),
         ("components/addon/acme-site/service/acme/SaveServices.xml", AUTO_SAVE),
         ("components/addon/acme-site/screen/Widgets.xml", AUTO_SCREEN),
+        ("components/addon/acme-site/hemp/story/Make.xml", HEMP_STORY),
+        ("components/addon/acme-site/hemp/outline/Widgets.xml", HEMP_OUTLINE),
+        ("components/addon/acme-site/screen/Plan.xml", HEMP_SCREEN),
     ];
     let gate = crate::common::start_with_files(
         "dev-aide-derived",
@@ -1440,6 +1443,106 @@ fn the_index_rows_derive_entity_auto_services() {
         Some("service:create#acme.Gadget")
     );
     eprintln!("derived entity-auto rows: {} ms", started.elapsed().as_millis());
+    hemp_rows(&factory);
+}
+
+/// A HEMP story whose activity moved here from `story/Old` (its `was`).
+const HEMP_STORY: &str = r#"<process-story title="Make"><activity id="a1mk" was="story/Old#a1mk"><action>makes a widget</action></activity>
+    <activity id="a2mk"><action>checks it</action></activity></process-story>"#;
+
+/// An outline naming its prototype screen, one element designing the moved activity by its old reference.
+const HEMP_OUTLINE: &str = r#"<screen-outline title="Plan">
+    <link type="prototype" artifact="screen:component://acme-site/screen/Plan.xml"/>
+    <section id="s1pl" title="Top"><element id="e1pl" label="Widgets"><link type="designs" ref="story/Old#a1mk"/></element></section>
+</screen-outline>"#;
+
+/// The prototype, with its tag.
+const HEMP_SCREEN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!-- hemp: acme-site:outline/Widgets -->
+<screen><widgets><label text="Plan"/></widgets></screen>"#;
+
+/// The rows' queries the HEMP trace makes, against the database (plans/Dev-HEMP.md §3.5): the reference type filter
+/// in the query (`LIKE` for a prefix, equal for a type, nothing for a pattern character), the children of several ids
+/// at once, and the trace over [`DbSource`] both ways, through an earlier reference.
+fn hemp_rows(factory: &Arc<ExecutionContextFactory>) {
+    use moqui_devkit::autodoc::source::DbSource;
+    use moqui_devkit::hemp::trace::{trace, Toward, PARENT};
+    use moqui_devkit::index::{self, Direction};
+    let started = std::time::Instant::now();
+    let (screen, outline) = (
+        "screen:component://acme-site/screen/Plan.xml",
+        "outline:acme-site:outline/Widgets",
+    );
+    let (element, activity, story) = (
+        "outline-element:acme-site:outline/Widgets#e1pl",
+        "activity:acme-site:story/Make#a1mk",
+        "story:acme-site:story/Make",
+    );
+    let types = |ids: &[&str], filter: &str| -> Vec<String> {
+        let mut found: Vec<String> = index::refs_of_ids_typed(factory, ids, Direction::Out, &[], filter)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.ref_type)
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(types(&[outline, element], "hemp-"), ["hemp-designs", "hemp-prototype"]);
+    assert_eq!(types(&[outline, element], "hemp-designs"), ["hemp-designs"]);
+    assert_eq!(types(&[outline, element], "hemp_"), Vec::<String>::new());
+    assert_eq!(types(&[screen], "hemp-"), ["hemp-tag"]);
+    let into: Vec<String> = index::refs_typed(factory, activity, Direction::In, &[], "hemp-designs")
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.from)
+        .collect();
+    assert_eq!(into, [element]);
+
+    let mut children: Vec<String> = index::children_of_ids(factory, &[outline, story])
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    children.sort();
+    assert_eq!(
+        children,
+        [
+            activity,
+            "activity:acme-site:story/Make#a2mk",
+            "outline-section:acme-site:outline/Widgets#s1pl"
+        ]
+    );
+
+    let source = DbSource::new(Arc::clone(factory));
+    let up = trace(&source, screen, Toward::Requirements, 100)
+        .unwrap()
+        .expect("a trace");
+    let ids: Vec<&str> = up.nodes.iter().map(|node| node.id.as_str()).collect();
+    for expected in [screen, outline, element, activity, story] {
+        assert!(ids.contains(&expected), "{expected} in {ids:?}");
+    }
+    let designs = up
+        .edges
+        .iter()
+        .find(|edge| edge.ref_type == "hemp-designs")
+        .expect("the design link");
+    assert_eq!((designs.from.as_str(), designs.to.as_str()), (element, activity));
+    assert_eq!(designs.was.as_deref(), Some("acme-site:story/Old#a1mk"));
+    assert!(up
+        .edges
+        .iter()
+        .any(|edge| edge.ref_type == PARENT && edge.from == activity && edge.to == story));
+    assert!(up.broken.is_empty(), "{:?}", up.broken);
+    let down = trace(&source, "acme-site:story/Make#a1mk", Toward::Implementation, 100)
+        .unwrap()
+        .expect("a trace");
+    let ids: Vec<&str> = down.nodes.iter().map(|node| node.id.as_str()).collect();
+    assert!(ids.contains(&screen) && ids.contains(&element), "{ids:?}");
+    assert!(
+        !ids.contains(&"activity:acme-site:story/Make#a2mk"),
+        "never a sibling: {ids:?}"
+    );
+    eprintln!("HEMP rows and trace: {} ms", started.elapsed().as_millis());
 }
 
 /// Once the factory's shutdown began, a build writes no more rows: the host stops the database right after the
