@@ -326,7 +326,7 @@ includes only the entities and fields relevant to this example.
 
 **In Dev AIDE.** The data model is not a HEMP file: it is the entities themselves, here those of Mantle
 (`mantle.party.Party`, `mantle.work.effort.WorkEffort` and the others above) and the framework's
-`moqui.security.UserAccount`, shown on Technical Design › Data Model (today [Entities](/qapps/dev/Entities)).
+`moqui.security.UserAccount`, shown on [Entities](/qapps/dev/Entities), which will be Technical Design › Data Model.
 
 ## Screen outline
 
@@ -454,8 +454,8 @@ then as the screen it became, and the screen carries a tag naming the outline
 | Assigned to drop-down current | WorkEffortParty where workEffortId is task workEffortId AND filter by fromDate/thruDate, use partyId for selected key |
 
 **In Dev AIDE.** Each row of the mapping is a field of the outline's element, the mapping its description, and each
-entity field it shows a `maps` link naming the field by its artifact id, so the field's references list the outlines
-that show it. A row that is only the condition of a query (the left column's tasks) has no field to name. The Assigned
+entity field it shows a `maps` link naming the field by its artifact id, so that the field's references will list the
+outlines that show it. A row that is only the condition of a query (the left column's tasks) has no field to name. The Assigned
 to drop-down:
 
 ```xml

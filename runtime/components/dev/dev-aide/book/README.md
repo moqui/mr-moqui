@@ -14,8 +14,9 @@ The book is released with MR Moqui and has no revision number of its own: its re
 shows. What changed between releases is the git history of this directory. The first commit of it is revision 1.0 as
 published; every change since is a commit of its own.
 
-It is the guide to the HEMP screens of Dev AIDE as they are built, shown in Dev AIDE's Book
-([/qapps/dev/Book](/qapps/dev/Book) on a dev instance), and the reference the dev agent's skills cite.
+Dev AIDE shows it in its Book ([/qapps/dev/Book](/qapps/dev/Book) on a dev instance). As Dev AIDE gains a screen for
+each HEMP artifact, the chapter about that artifact will say how its step is done there, so that the book is the guide
+to those screens and the reference the dev agent's skills will cite.
 
 ## Changed since revision 1.0
 
@@ -23,8 +24,8 @@ It is the guide to the HEMP screens of Dev AIDE as they are built, shown in Dev 
 - The table of contents of the printed book is the Contents below.
 - The Preface's "About the Book" says what this edition is.
 - Chapter 8 is rewritten for Dev AIDE over a component in git: the features a tool should offer stay; the wikis,
-  project managers and code hosts of 2013 are replaced by the `hemp/` files, the Workspace, the Artifact Browser and
-  its trace, Tasks and the group server.
+  project managers and code hosts of 2013 are replaced by the `hemp/` files, the Workspace, the Artifact Browser, Tasks
+  and the group server, with what Dev AIDE will add to them for HEMP.
 - The appendix shows each example also as the files of a HEMP set, which the example component keeps in its `hemp/`
   directory.
 
