@@ -280,7 +280,10 @@ file is never tagged. The services are in `HempServices.xml` (`src/hemp/statemen
 
 Review's screens ([Dev-HEMP §7.5](../../plans/Dev-HEMP.md#75-review); the method is chapter 7 of the book, which each
 screen's About opens) keep the record of the review and the test scenarios in the component's `hemp/` set, with the
-component picker; an upstream set is read only, its actions shown disabled with the reason.
+component picker. On an upstream set this user may not write, the head says it is read only and why, the buttons that
+open a form (Start a round; Create scenario, Save as spec, Edit, New step) are shown disabled with that reason, and the
+row actions (Save, Accept, Not accepted, Undecided, Activities' writes, Move, Delete, Restore) are left out, the mark,
+the note and a step's text shown read only.
 
 - **Implementation Review** (`Review/Implementation.xml`): a story's review, `hemp/review/<Story>.xml`, named for it.
   **Start a round** (`start#HempReviewRound`) adds a `<round>` (the file made on first use) started now, by the user, from
@@ -292,7 +295,10 @@ component picker; an upstream set is read only, its actions shown disabled with 
   applicable), each with who and when; filters by mark, acceptance and text; the earlier rounds below, newest first.
   Marks go on the newest round's items only, and an activity's state follows its newest item (a new round's unmarked item
   leaves it to the analysis and the design). There are no roles: any user with the extend tier may mark, and the file
-  says who. A mark made not supported, or taken off, takes the acceptance off with it.
+  says who. `support` not given leaves the mark as it is, and an explicit empty value takes it off (the row's drop-down
+  posts its value, so an unmarked row saved with a note stays unmarked); the same mark given again changes nothing, so a
+  note saved alone keeps who marked it and when. Any change of the mark, supported to not applicable as well, takes the
+  acceptance off: what is accepted is the mark that was handed off.
 - **Test Scenario** (`Review/TestScenarios.xml`): the High Level Test Scenarios, `hemp/scenario/<Story>.xml`. **Create
   scenario** (`create#HempScenario`) makes one from a story with a step (`c....`) for each live activity, its text the
   sentence and its `tests` link to it; steps are edited in rows, added with the activity they test, moved, deleted and

@@ -133,18 +133,18 @@ fn marks_record_who_and_when_and_go_on_the_current_round_only() {
         &items(&[("v1aaa", "story/Fulfil#a1fff")]),
     )
     .unwrap();
-    let marked = mark_text(&text, "v1aaa", "supported", "ba", "t1", Some("works as written")).unwrap();
+    let marked = mark_text(&text, "v1aaa", Some("supported"), "ba", "t1", Some("works as written")).unwrap();
     assert!(
         marked.contains(
             r#"<item id="v1aaa" support="supported" support-by="ba" support-date="t1"><link type="reviews" ref="story/Fulfil#a1fff"/> <text>works as written</text></item>"#
         ),
         "{marked}"
     );
-    assert!(mark_text(&text, "v1aaa", "done", "ba", "t1", None)
+    assert!(mark_text(&text, "v1aaa", Some("done"), "ba", "t1", None)
         .unwrap_err()
         .to_string()
         .contains("done is no mark"));
-    assert!(mark_text(&text, "v9zzz", "supported", "ba", "t1", None).is_err());
+    assert!(mark_text(&text, "v9zzz", Some("supported"), "ba", "t1", None).is_err());
     // the Expert User accepts what was marked supported or not applicable, never an unmarked one
     assert!(accept_text(&text, "v1aaa", Some(true), "eu", "t2")
         .unwrap_err()
@@ -162,18 +162,47 @@ fn marks_record_who_and_when_and_go_on_the_current_round_only() {
     );
     assert_eq!(accept_text(&accepted, "v1aaa", None, "eu", "t3").unwrap(), marked);
     // marked not supported, the acceptance goes with the handed-off mark; taken off, the who and when go too
-    let not = mark_text(&accepted, "v1aaa", "not-supported", "ba", "t4", None).unwrap();
+    let not = mark_text(&accepted, "v1aaa", Some("not-supported"), "ba", "t4", None).unwrap();
     assert!(
         not.contains(r#"<item id="v1aaa" support="not-supported" support-by="ba" support-date="t4">"#),
         "{not}"
     );
     assert!(!not.contains("accepted"), "{not}");
-    let cleared = mark_text(&not, "v1aaa", "", "ba", "t5", Some("")).unwrap();
+    let cleared = mark_text(&not, "v1aaa", Some(""), "ba", "t5", Some("")).unwrap();
     assert!(cleared.contains("<item id=\"v1aaa\">"), "{cleared}");
     assert!(!cleared.contains("<text>"), "{cleared}");
     // "Condition not met" is not applicable, which may be accepted
-    let na = mark_text(&text, "v1aaa", "not-applicable", "ba", "t1", None).unwrap();
+    let na = mark_text(&text, "v1aaa", Some("not-applicable"), "ba", "t1", None).unwrap();
     assert!(accept_text(&na, "v1aaa", Some(true), "eu", "t2").is_ok());
+    // any change of the mark takes the acceptance off, supported to not applicable too
+    let changed = mark_text(&accepted, "v1aaa", Some("not-applicable"), "ba2", "t9", None).unwrap();
+    assert!(
+        changed.contains(r#"support="not-applicable" support-by="ba2" support-date="t9">"#)
+            && !changed.contains("accepted"),
+        "{changed}"
+    );
+    // the same mark again, or none given, with a note: who marked it and when, and the acceptance, stay
+    let noted = mark_text(
+        &accepted,
+        "v1aaa",
+        Some("supported"),
+        "ba2",
+        "t9",
+        Some("checked again"),
+    )
+    .unwrap();
+    assert!(
+        noted.contains(r#"support-by="ba" support-date="t1" accepted="true""#) && noted.contains("checked again"),
+        "{noted}"
+    );
+    assert_eq!(
+        mark_text(&accepted, "v1aaa", None, "ba2", "t9", Some("checked again")).unwrap(),
+        noted
+    );
+    assert_eq!(
+        mark_text(&accepted, "v1aaa", None, "ba2", "t9", None).unwrap(),
+        accepted
+    );
     // a later round: the earlier round's item is refused, the new one marked
     let later = add_round_text(
         Some(&marked),
@@ -184,25 +213,25 @@ fn marks_record_who_and_when_and_go_on_the_current_round_only() {
         &items(&[("v2aaa", "story/Fulfil#a1fff")]),
     )
     .unwrap();
-    assert!(mark_text(&later, "v1aaa", "supported", "ba", "t7", None)
+    assert!(mark_text(&later, "v1aaa", Some("supported"), "ba", "t7", None)
         .unwrap_err()
         .to_string()
         .contains("of an earlier round"));
-    assert!(mark_text(&later, "v2aaa", "supported", "ba", "t7", None).is_ok());
+    assert!(mark_text(&later, "v2aaa", Some("supported"), "ba", "t7", None).is_ok());
     // a tombstone keeps its marks and is not marked again
     let removed = crate::hemp::items::tombstone_text(&marked, "v1aaa").unwrap();
     assert!(
         removed.contains(r#"support="supported" support-by="ba" support-date="t1" removed="true""#),
         "{removed}"
     );
-    assert!(mark_text(&removed, "v1aaa", "not-supported", "ba", "t8", None)
+    assert!(mark_text(&removed, "v1aaa", Some("not-supported"), "ba", "t8", None)
         .unwrap_err()
         .to_string()
         .contains("is removed"));
     assert!(mark_text(
         "<implementation-review story=\"story/F\"/>",
         "v1aaa",
-        "supported",
+        Some("supported"),
         "ba",
         "t",
         None

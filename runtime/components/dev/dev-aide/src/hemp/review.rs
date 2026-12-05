@@ -250,10 +250,12 @@ fn set_attributes(text: &str, path: &[usize], values: &[(&str, &str)]) -> Result
     Ok(current)
 }
 
-/// `text`, a review, with the Business Analyst's mark of the current round's item `id`: `support` (one of [`SUPPORTS`],
-/// or empty to take the mark off) by `by` at `date`, and its note (`text` of the item, after its links) when `note` is
-/// given. A mark taken off, or made not supported, takes the Expert User's acceptance off with it: what is accepted is
-/// what was handed off as supported.
+/// `text`, a review, with the Business Analyst's mark of the current round's item `id` and its note. `support` is the
+/// mark: `None` leaves it as it is, one of [`SUPPORTS`] sets it, and an explicit empty value takes it off. A mark that
+/// changes records `by` and `date` and takes the Expert User's acceptance off, whatever it changes to (supported to not
+/// applicable as well): what is accepted is the mark that was handed off. The same mark given again changes nothing, so
+/// a save of the note alone keeps who marked it and when. `note` (`text` of the item, after its links) is set when
+/// given, and taken off when given empty.
 ///
 /// # Errors
 ///
@@ -261,25 +263,28 @@ fn set_attributes(text: &str, path: &[usize], values: &[(&str, &str)]) -> Result
 pub(crate) fn mark_text(
     text: &str,
     id: &str,
-    support: &str,
+    support: Option<&str>,
     by: &str,
     date: &str,
     note: Option<&str>,
 ) -> Result<String, LibError> {
-    let support = support.trim();
-    if !support.is_empty() && !SUPPORTS.contains(&support) {
+    let support = support.map(str::trim);
+    if let Some(support) = support.filter(|support| !support.is_empty() && !SUPPORTS.contains(support)) {
         return Err(LibError::new(format!(
             "{support} is no mark: supported, not-supported or not-applicable"
         )));
     }
-    let path = current_item(&outline_of(text)?, id)?.path.clone();
-    let (by, date) = if support.is_empty() { ("", "") } else { (by, date) };
-    let mut current = set_attributes(
-        text,
-        &path,
-        &[("support", support), ("support-by", by), ("support-date", date)],
-    )?;
-    if matches!(support, "" | "not-supported") {
+    let outline = outline_of(text)?;
+    let item = current_item(&outline, id)?;
+    let path = item.path.clone();
+    let mut current = text.to_string();
+    if let Some(support) = support.filter(|support| *support != item.attr("support").unwrap_or_default()) {
+        let (by, date) = if support.is_empty() { ("", "") } else { (by, date) };
+        current = set_attributes(
+            &current,
+            &path,
+            &[("support", support), ("support-by", by), ("support-date", date)],
+        )?;
         current = set_attributes(
             &current,
             &path,
@@ -598,7 +603,14 @@ fn start_review_round(
         .git()
         .read(&root.path, &["rev-parse", "-q", "--verify", "HEAD"])
         .map(|out| out.trim().to_string())
-        .unwrap_or_default();
+        .unwrap_or_else(|err| {
+            // a root that is no repository, or has no commit yet: the round has no commit
+            tracing::warn!(
+                "HEMP review: the commit of {} was not read, the round has none: {err}",
+                root.label
+            );
+            String::new()
+        });
     let new = add_round_text(
         edit.text(),
         super::file_ref(&story),
@@ -620,7 +632,8 @@ fn start_review_round(
 
 // hemp: dev-aide:outline/ReviewImplementation#ercr2
 /// `mark#HempReviewItem`: the Business Analyst's mark of an item of the current round (`support`: supported,
-/// not-supported, not-applicable, or empty to take it off), with the user and the time, and its `note` when given.
+/// not-supported, not-applicable; empty takes it off; not given leaves it), with the user and the time, and its `note`
+/// when given ([`mark_text`]).
 fn mark_review_item(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -633,7 +646,7 @@ fn mark_review_item(
     let new = mark_text(
         edit.require()?,
         &text(parameters, "itemId"),
-        &text(parameters, "support"),
+        super::items::opt(parameters, "support").as_deref(),
         &current_user(),
         &now_iso(),
         note.as_deref(),

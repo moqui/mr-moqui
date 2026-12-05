@@ -1442,13 +1442,15 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="mark" noun="HempReviewItem" type="rust" location="dev_aide::hemp::review::mark_review_item" allow-remote="false">
         <description>The Business Analyst's mark of an item of the current round, with the user and the time: functionally
-            supported, not supported or not applicable (Coarchy's Condition not met), or none. Marked not supported or
-            unmarked, its acceptance is taken off. Any user with the extend tier may mark; the file records who.</description>
+            supported, not supported or not applicable (Coarchy's Condition not met), or none. A mark that changes, to
+            any other value, takes the acceptance off; the same mark again changes nothing, so a note saved alone keeps
+            who marked it and when. Any user with the extend tier may mark; the file records who.</description>
         <in-parameters>
             <parameter name="hash"/>
             <parameter name="component"/><parameter name="rootId"/><parameter name="story" required="true"/>
             <parameter name="itemId" required="true"/>
-            <parameter name="support"><description>supported, not-supported, not-applicable, or empty.</description></parameter>
+            <parameter name="support"><description>supported, not-supported or not-applicable; an empty value takes the
+                mark off, and leaving it out leaves the mark as it is.</description></parameter>
             <parameter name="note" allow-html="any"><description>The item's note, when given; empty takes it off.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
