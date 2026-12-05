@@ -33,6 +33,12 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>the Book opens at chapter 2, The Story of HEMP</response>
             <link type="target" ref="outline/Book"/>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
         <element id="eh7nn" kind="button" label="Publish">
             <shows>one button for each root with unpublished changes of its site component, with their count, and the root's
