@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Stories › Find (plans/Dev-HEMP.md 5, H18, Coarchy's FindProcessStory): the tree of a component's summary and
+    detailed stories to any depth (get#HempStoryTree), across components: from each summary story through its high-level
+    activities to the detailed stories they name, an upstream component's read only, one not there, in a component not
+    loaded, shown above or a loop marked; time flows after. Each opens in Edit and View, and its file in the Workspace.
+    New story makes a story or a time flow (create#HempStory) and opens it in Edit. -->
+<!-- hemp: dev-aide:outline/StoryFind -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Find" default-menu-index="1">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+
+    <!-- hemp: dev-aide:outline/StoryFind#e89ji -->
+    <transition name="createStory">
+        <actions><script><![CDATA[
+            created = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('create#HempStory', {component, rootId, title, name, kind, description})
+            ]]></script></actions>
+        <default-response url="../Edit"><parameter name="story" from="created.story"/></default-response>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            const tree = lib.read('get#HempStoryTree', {component: pick.component, rootId: pick.rootId})
+            hempHead = lib.head(pick, tree, 'story/', 'Process Story')
+            storyRows = lib.treeRows(tree, pick)
+            mayWrite = !tree.error && !tree.readOnly
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <container style="row items-center q-mx-sm q-mb-xs">
+            <label text="Stories of ${hempHead.component}" type="h5" style="q-my-none"/>
+            <container style="col"/>
+            <container-dialog id="NewStoryDialog" button-text="New story" type="primary" width="640"
+                    disable-condition="!mayWrite" disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                <form-single name="NewStory" transition="createStory" focus-field="title">
+                    <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
+                    <field name="title"><default-field title="Title" tooltip="The story's title, a high-level activity's sentence for a detailed story"><text-line size="50"/></default-field></field>
+                    <field name="name"><default-field title="File name" tooltip="story/(name).xml; made from the title when empty"><text-line size="30"/></default-field></field>
+                    <field name="kind"><default-field title="Kind"><radio no-current-selected-key="story">
+                        <option key="story" text="Story"/><option key="time-flow" text="Time flow: activities by period"/></radio></default-field></field>
+                    <field name="description"><default-field title="Description" tooltip="What the story covers; not part of its sentences"><text-area rows="3" cols="60"/></default-field></field>
+                    <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" style="m-muted" condition="!storyRows.length &amp;&amp; !hempHead.error" id="StoryFindEmpty"
+                text="${hempHead.component} has no Process Story yet. Start with a summary story: the high-level activities of the business, each of which may lead to a detailed story."/>
+        <!-- hemp: dev-aide:outline/StoryFind#e1flk -->
+        <form-list name="StoryTree" list="storyRows" skip-form="true" paginate="false">
+            <field name="titleText"><conditional-field condition="editUrl" title="Story">
+                    <link url="${editUrl}" url-type="plain" text="${titleText}" link-type="anchor"/></conditional-field>
+                <default-field title="Story"><display/></default-field></field>
+            <field name="reachedText"><default-field title="From the activity"><display/></default-field></field>
+            <field name="component"><default-field title="Component"><display/></default-field></field>
+            <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+            <field name="noteText"><default-field title="Note"><display/></default-field></field>
+            <field name="rowActions" align="right"><default-field title="">
+                <container style="row no-wrap justify-end items-center">
+                    <link url="${viewUrl}" url-type="plain" text="View" link-type="anchor" condition="viewUrl"/>
+                    <link url="${textUrl}" url-type="plain" text="Text" link-type="anchor" condition="textUrl" tooltip="Open the file in the Workspace"/>
+                </container>
+            </default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="titleText"/><field-ref name="reachedText"/></column>
+                <column><field-ref name="noteText"/><field-ref name="rowActions"/></column>
+            </columns>
+        </form-list>
+    </widgets>
+</screen>

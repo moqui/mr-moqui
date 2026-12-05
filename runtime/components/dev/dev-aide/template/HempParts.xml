@@ -16,7 +16,12 @@ along with this software (see the LICENSE.md file). If not, see
     activity chapter 2 of the book gives the phase, who does it, its artifacts, each linking its screen where Dev
     AIDE has one ("no screen yet" where it has none) with About for its section of the book, and About, the phase's
     chapter. A screen includes the HempPhase section after setting phaseKey to the phase's key in
-    service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too. -->
+    service/org/moqui/devaide/Hemp.js. Plain labels and a list, so the terminal shows it too.
+
+    HempHead is the head of each Requirements screen (plans/Dev-HEMP.md 4, D18): the component picker (the site
+    component by default), the file the screen edits with Text, a link to it in the Workspace, and, for an upstream
+    set this user may not write, that it is read only and why. A screen sets hempHead (HempScreens.js head()) in its
+    actions first. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <widgets>
         <section name="HempPhase"><actions>
@@ -45,6 +50,74 @@ along with this software (see the LICENSE.md file). If not, see
             <container id="HempPhaseFoot" style="q-mt-md">
                 <link url="${phase.bookUrl}" url-type="plain" text="About ${phase.title}" link-type="anchor" icon="sym_o_menu_book" id="HempPhaseAbout"/>
             </container>
+        </widgets></section>
+
+        <section name="HempHead"><widgets>
+            <container-row id="HempHead"><row-col md="8">
+                <form-single name="HempComponent" transition=".">
+                    <field name="component" from="hempHead.component"><default-field title="Component"><drop-down>
+                        <list-options list="hempHead.options" key="${value}" text="${label}"/></drop-down></default-field></field>
+                    <!-- another component's set: the story, actor and root asked for are this one's, so none is carried -->
+                    <field name="rootId" from="''"><default-field><hidden/></default-field></field>
+                    <field name="story" from="''"><default-field><hidden/></default-field></field>
+                    <field name="actor" from="''"><default-field><hidden/></default-field></field>
+                    <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+                    <field-layout><field-row-big><field-ref name="component"/><field-ref name="submitButton"/></field-row-big></field-layout>
+                </form-single>
+            </row-col><row-col md="4" style="text-right">
+            </row-col></container-row>
+            <container id="HempFile" style="row items-center q-gutter-sm">
+                <label text="${hempHead.path}" style="text-caption m-muted" condition="hempHead.path"/>
+                <link url="${hempHead.fileUrl}" url-type="plain" text="Text" link-type="anchor" icon="sym_o_code" condition="hempHead.fileUrl"
+                        tooltip="Open the file in the Workspace"/>
+            </container>
+            <label type="p" text="Read only: ${hempHead.readOnlyReason}" style="text-warning" condition="hempHead.readOnly" id="HempReadOnly"/>
+            <label type="p" text="${hempHead.error}" style="text-negative" condition="hempHead.error" id="HempError"/>
+        </widgets></section>
+
+        <!-- a Links dialog (Statements/Links, BusinessCase/Links, Experience/Links): the activities an item links to with
+            linkType (requires, incorporates, objective, experience; get#HempLinks), each with Remove, and an activity
+            picked to link (template/HempTransitions.xml addLink, removeLink). linkCarry holds the parameters of the screen
+            the dialog is of, which its forms post back. -->
+        <section name="HempLinks"><actions>
+            <script><![CDATA[
+                const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                const found = lib.read('get#HempLinks', {component, rootId, reference})
+                linksError = found.error
+                linksSummary = found.summary || reference
+                linkRows = (found.outgoing || []).filter(link => link.type == linkType)
+                    .map(link => ({summary: link.summary || link.target, target: link.target, reference: link.reference}))
+                linksMayWrite = !found.error && !found.readOnly
+                linkParams = Object.assign({component, rootId, reference, linkType}, linkCarry || {})
+                ]]></script>
+        </actions><widgets>
+            <label type="p" text="${linksSummary}" style="text-subtitle1"/>
+            <label type="p" text="${linksError}" style="text-negative" condition="linksError"/>
+            <label type="p" text="It links to no activity yet." style="m-muted" condition="!linksError &amp;&amp; !linkRows.length"/>
+            <form-list name="LinkedActivities" list="linkRows" skip-form="true" paginate="false">
+                <field name="summary"><default-field title="Activity"><display/></default-field></field>
+                <field name="remove" align="right"><default-field title="">
+                    <link url="removeLink" text="Remove" link-type="hidden-form" condition="linksMayWrite"
+                            parameter-map="Object.assign({linkRef: target}, linkParams)"/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="summary"/></column>
+                    <column><field-ref name="remove"/></column>
+                </columns>
+            </form-list>
+            <section name="AddLink" condition="linksMayWrite"><widgets>
+                <form-single name="AddLink" transition="addLink">
+                    <field name="component" from="linkParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="linkParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="reference" from="linkParams.reference"><default-field><hidden/></default-field></field>
+                    <field name="linkType" from="linkParams.linkType"><default-field><hidden/></default-field></field>
+                    <field name="actor" from="linkParams.actor"><default-field><hidden/></default-field></field>
+                    <field name="view" from="linkParams.view"><default-field><hidden/></default-field></field>
+                    <field name="activity"><default-field title="Link an activity" tooltip="Search the sentences of the stories"><drop-down allow-empty="true">
+                        <dynamic-options transition="activityChoices" server-search="true" min-length="0"
+                            parameter-map="{component: linkParams.component, rootId: linkParams.rootId}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
+                </form-single>
+            </widgets></section>
         </widgets></section>
     </widgets>
 </screen>

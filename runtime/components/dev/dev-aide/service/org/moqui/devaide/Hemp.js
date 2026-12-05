@@ -23,7 +23,7 @@ const PHASES = [
                 "Process Story",
                 "Business Analyst",
                 "The activities of a business process, each a sentence naming its actor and action, in the order they happen; a summary story links its high-level activities to detailed stories.",
-                "",
+                "Requirements/Stories",
                 true
             ],
             [
