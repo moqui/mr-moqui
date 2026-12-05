@@ -785,6 +785,46 @@ fn links_and_tags_resolve_exactly_in_the_memory_index() {
     );
 }
 
+/// A tombstone keeps its item's content, hidden (§3.2: Restore is undoing it): the index reads it as the item removed,
+/// with none of its actors, detail or links as references, so it counts for nothing (an analysed link of a removed gap
+/// analyses nothing), and the check does not read its sentence.
+#[test]
+fn a_tombstone_with_its_content_has_no_references_and_is_not_checked() {
+    let story = read(
+        ArtifactKind::Hemp,
+        "component://my-site/hemp/story/Fulfil.xml",
+        r#"<process-story title="Fulfil">
+            <activity id="a1aa" actors="Packer" removed="true" detail="story/Pack"><action>submits the order</action></activity>
+            <activity id="a2bb" actors="Packer"><action>packs</action></activity>
+        </process-story>"#,
+    );
+    let tombstone = row(&story, "activity:my-site:story/Fulfil#a1aa");
+    assert!(is_removed(tombstone));
+    assert_eq!(tombstone.summary, REMOVED_MARK);
+    assert!(refs_of(&story)
+        .iter()
+        .all(|(from, ..)| *from != "activity:my-site:story/Fulfil#a1aa"));
+    assert_eq!(refs_of(&story).len(), 1, "only the live activity's actor");
+    let analysis = read(
+        ArtifactKind::Hemp,
+        "component://my-site/hemp/analysis/Fulfil.xml",
+        r#"<analysis story="story/Fulfil">
+            <gap id="n1aa" removed="true"><text>None.</text><link type="analysed" ref="story/Fulfil#a2bb"/></gap>
+        </analysis>"#,
+    );
+    assert!(analysis.refs.iter().all(|row| row.ref_type != "hemp-analysed"));
+    // the check reads no sentence of a tombstone: its "submits" and its actor go unremarked
+    let problems = crate::hemp::check::file_problems(
+        "/tmp/x",
+        "component://my-site/hemp/story/Fulfil.xml",
+        "my-site",
+        r#"<process-story title="Fulfil">
+            <activity id="a1aa" actors="System" removed="true"><action>submits the order</action></activity>
+        </process-story>"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
 /// A renamed file's root keeps where it was (its `was`, §3.2): the file and each of its items resolve by the old
 /// reference, the items with their ids, in this component or from another.
 #[test]

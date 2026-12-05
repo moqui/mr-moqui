@@ -32,8 +32,9 @@ along with this software (see the LICENSE.md file). If not, see
             kind's letter and four random lowercase letters or digits, unique in the file and never reused. Made by the
             operation that adds the item.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="removed" type="xs:boolean" default="false"><xs:annotation><xs:documentation>A tombstone: the
-            item was deleted. Its id stays so that an old link, review or commit trailer resolves to "removed", and
-            Restore can bring it back.</xs:documentation></xs:annotation></xs:attribute>
+            item was deleted. Its id stays so that an old link, review or commit trailer resolves to "removed"; its
+            content (text, links, an activity's condition, action, actors and detail) stays too, hidden, so Restore is
+            undoing it. The index and the checks read none of a tombstone's content.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="was" type="xs:string"><xs:annotation><xs:documentation>Where a moved item was, as references
             separated by spaces, the oldest first. Read only when no item has the id itself; a link that resolves
             through it is a warning naming the new reference.</xs:documentation></xs:annotation></xs:attribute>
@@ -258,7 +259,8 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
     <xs:element name="activity">
         <xs:annotation><xs:documentation>An activity, id a....: "[condition,] Actor action." A high-level activity names
-            its detailed story (detail). A tombstone has no condition or action.</xs:documentation></xs:annotation>
+            its detailed story (detail). A tombstone (removed="true") keeps its condition, action, actors and detail,
+            hidden: none of them is a link while it is removed.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" ref="condition"/>
