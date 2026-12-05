@@ -260,7 +260,7 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         phasePage.errorMessages.length == 0
         phaseOut.includes("Business Analyst and Expert User gather and document requirements.")
         phaseOut.includes("HempPhaseWho")
-        phaseOut.includes("Business Case (no screen yet)")
+        phaseOut.includes('href="/qapps/dev/Requirements/BusinessCase"')
         phaseOut.includes('href="/qapps/dev/Book/Gathering-Requirements.md"')
         phaseOut.includes("About Requirements")
     }

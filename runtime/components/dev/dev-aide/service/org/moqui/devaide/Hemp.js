@@ -58,7 +58,7 @@ const PHASES = [
                 "Business Case",
                 "Expert User",
                 "The organization's objectives and their effect on revenue and expenses, which the story's activities are reviewed against.",
-                "",
+                "Requirements/BusinessCase",
                 true
             ]
         ]
