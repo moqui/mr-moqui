@@ -489,16 +489,19 @@ it in the background at start, and each reload or pull updates the files it chan
   - **The trace** ([plans/Dev-HEMP.md H9, §6](../../plans/Dev-HEMP.md#6-overview-and-trace)). A HEMP item or file in the
     center has its sides by the links' flow (§3.3), not by the direction a link is written in: toward requirements
     what it came from (an activity's story, objectives, requirement statements, ideas, experience paragraphs and
-    actors, and the items and file it is in) and toward implementation what it led to (its overlap or gap, outline
-    elements, data statements, process outlines, interfaces, scenario steps and reviews with their files, and through
-    them every screen, entity and service the trace reaches), with the boards it is drawn on in a card under the
-    center. The sides are the trace's one step each way (`moqui_devkit::hemp::trace`, at most 200 artifacts each), so
-    a link to nothing is a row marked broken or not verifiable and a deleted item one marked removed; a row expands
-    along the same flow. Any other artifact keeps what uses it and what it uses, its HEMP links moved to a Designed by
+    actors, the items and file it is in, and further every requirement and high-level activity above it) and toward
+    implementation what it led to (its overlap or gap, outline elements, data statements, process outlines,
+    interfaces, scenario steps and reviews with their files, and through them every screen, entity and service the
+    trace reaches), with the boards it is drawn on in a card under the center. The sides are the trace's one step each
+    way and those further reaches (`moqui_devkit::hemp::trace`, at most 200 artifacts each, a side cut at that saying
+    so in its heading); what the trace reached only as a neighbour's part (an element's fields) is left to Trace. A
+    link to nothing is a row marked broken or not verifiable and a deleted item one marked removed; a row expands
+    along the same flow, asking for that side only. Any other artifact keeps what uses it and what it uses, its HEMP links moved to a Designed by
     card under its users (the design items naming it or a part of it, as the editors' Designed by lists them) and its
     boards. The kind filter offers the HEMP kinds once such a card shows. **Trace** (on a HEMP item, or an artifact a
     design names) opens `dev/Artifacts/Trace`: the whole trace both ways as one list by step, the farthest requirement
-    first and the farthest implementation last, then the links to nothing and the files with no tag. A story row and an
+    first and the farthest implementation last, then the links to nothing and the files with no tag. It looks the
+    artifact up by its exact id, and offers candidates for any other name. A story row and an
     outline element open the Browser on the item with their Trace link. The services are `get#ArtifactFlow` (the
     Workspace's `artifactFlow` transition) and `get#ArtifactTrace` (`src/browser/flow.rs`, view tier).
 - **Docs** (`dev/Artifacts/Doc`) is the Markdown doc of an artifact, package or tree as the server has it now, and

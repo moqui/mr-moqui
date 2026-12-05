@@ -749,8 +749,10 @@ the other, and the boards it is drawn on (H24). The sides are the flow of §3.3,
 kind filter gains the HEMP kinds. Its terminal form, Miller columns, needs nothing new but its sides' titles and a
 group's heading, which the answer gives. Any other artifact keeps its sides by direction, with the design items naming
 it in a Designed by group and its boards; Trace in the Browser lists the whole trace both ways by step
-(`Artifacts/Trace`). Amended in P6: the sides are the trace's one step each way, and toward implementation every
-implementation artifact it reaches; the items and file the center is in go toward requirements.
+(`Artifacts/Trace`). Amended in P6: the sides are the trace's one step each way and, further, toward implementation
+every implementation artifact it reaches and toward requirements every requirement-side item and high-level activity
+above, both within the side's limit, which a side cut at it says; the items and file the center is in go toward
+requirements, and what the trace reached only as a neighbour's part is in the Trace list alone.
 
 ---
 
@@ -1035,9 +1037,10 @@ where it says so:
   other dev agent tasks do (`DA/test/agent/replay/README.md`), with a third of `hemp-data` writing a built-for link with
   its tag; a live model's run of them is what tests the skills' wording. `hemp-review` follows P5's files: a story's
   scenario and its spec's features, and its review's newest round, whose marks stay the user's (§7.5).
-- The Browser's sides are the trace's one step each way, the implementation artifacts reached through the designs
-  included, with a Designed by group for any other artifact; the terminal's Miller columns take their titles and a
-  group's heading from the answer, and Trace is a list screen of its own (§6, amended in P6).
+- The Browser's sides are the trace's one step each way, with the implementation artifacts reached through the designs
+  and the requirements and high-level activities above, and a Designed by group for any other artifact; the terminal's
+  Miller columns take their titles and a group's heading from the answer, and Trace is a list screen of its own (§6,
+  amended in P6).
 
 **Rules for every phase.**
 

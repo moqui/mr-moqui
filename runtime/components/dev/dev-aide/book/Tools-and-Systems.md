@@ -65,8 +65,9 @@ built from to the activities and requirements it serves, or from an activity for
 designs to what was built. It is on the command line with no server running, `moqui refs <artifact or file> --hemp`,
 and the dev agent's `artifact` tool asks it; the [Artifact Browser](/qapps/dev/Artifacts/Browse) draws it, an activity
 or a design in the center with what it came from on one side and what it led to on the other, grouped by the direction
-of the process, and its Trace lists every step both ways. A story row and an outline element open it with Trace. Whatever is built from a design also carries a tag naming the design, a comment such
-as `<!-- hemp: my-site:outline/Pack -->`, so a file read with no tool at hand still says what it was built for, and
+of the process, and its Trace lists every step both ways. A story row and an outline element open it with Trace.
+Whatever is built from a design also carries a tag naming the design, a comment such as
+`<!-- hemp: my-site:outline/Pack -->`, so a file read with no tool at hand still says what it was built for, and
 `moqui check --hemp` reports a link or a tag to something that is gone, a link without its tag and a tag without its
 link.
 
