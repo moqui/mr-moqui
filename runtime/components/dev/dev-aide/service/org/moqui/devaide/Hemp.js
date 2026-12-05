@@ -30,7 +30,7 @@ const PHASES = [
                 "Actor Definition",
                 "Business Analyst",
                 "The nature of an actor (a person, an organization, a system) with its primary roles and responsibilities.",
-                "",
+                "Requirements/Actors",
                 true
             ],
             [
