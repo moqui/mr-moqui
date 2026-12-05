@@ -27,6 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="mode"/>
     <parameter name="details"/>
 
+    <transition-include name="storyNameChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+
     <actions>
         <script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -38,7 +40,6 @@ along with this software (see the LICENSE.md file). If not, see
             view = storyName ? lib.storyView(pick.component, pick.rootId, storyName, showDetails) : {answer: {}}
             hempHead = lib.head(pick, view.answer, '', 'Process Story')
             hasStory = !!storyName && !view.error
-            storyOptions = storyName ? [] : lib.storyChoices(pick.component, pick.rootId, '', false)
             viewParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, mode: mode || '', details: details || ''}
             editUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'Edit') : ''
             ]]></script>
@@ -52,8 +53,10 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Pick the story to read, or find it in the tree of stories (Find)."/>
             <form-single name="PickStory" transition=".">
                 <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
-                <field name="story"><default-field title="Story"><drop-down>
-                    <list-options list="storyOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+                <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
+                <field name="story"><default-field title="Story" tooltip="Search the stories by title or name"><drop-down>
+                    <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
+                            parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/></drop-down></default-field></field>
                 <field name="submitButton"><default-field title="View"><submit/></default-field></field>
                 <field-layout><field-row-big><field-ref name="story"/><field-ref name="submitButton"/></field-row-big></field-layout>
             </form-single>
