@@ -2174,6 +2174,22 @@ fn a_form_in_a_rows_dialog_gets_its_availability_from_the_row() {
                     </form-single>
                 </container-dialog>
             </default-field></field>
+            <field name="hiddenEdit"><default-field title="">
+                <container-dialog id="HiddenRow_${rowId}" button-text="Hidden" condition="!canEdit">
+                    <form-single name="HiddenRowForm" transition="saveRow" map="{rowId:rowId}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
+            <field name="nestedEdit"><default-field title="">
+                <container-dialog id="NestedRow_${rowId}" button-text="Nested">
+                    <container><form-single name="NestedRowForm" transition="saveRow" map="{rowId:rowId}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single></container>
+                </container-dialog>
+            </default-field></field>
         </form-list>
     </widgets>
 </screen>"#,
@@ -2199,30 +2215,44 @@ fn a_form_in_a_rows_dialog_gets_its_availability_from_the_row() {
         .expect("the template was cached")
         .html
         .clone();
-    // the key the template binds the dialog's form to
-    let form = html
-        .split("name=\"EditRowForm\"")
-        .nth(1)
-        .unwrap_or_else(|| panic!("no EditRowForm in {html}"));
-    let key = form
-        .split_once(":disable=\"$scope['")
-        .unwrap_or_else(|| panic!("no availability on EditRowForm in {html}"))
-        .1
-        .split("']")
-        .next()
-        .unwrap()
-        .to_string();
-    assert!(key.starts_with("mqDisable_"), "{key}");
+    // the key the template binds each dialog's form to
+    let key_of = |name: &str| {
+        let form = html
+            .split(&format!("name=\"{name}\""))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {name} in {html}"));
+        let key = form
+            .split_once(":disable=\"$scope['")
+            .unwrap_or_else(|| panic!("no availability on {name} in {html}"))
+            .1
+            .split("']")
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(key.starts_with("mqDisable_"), "{name}: {key}");
+        key
+    };
+    let (key, hidden, nested) = (key_of("EditRowForm"), key_of("HiddenRowForm"), key_of("NestedRowForm"));
+    assert!(
+        key != hidden && key != nested && hidden != nested,
+        "each form has its own key"
+    );
     for (allowed, disabled) in [("yes", false), ("no", true)] {
         let rows = json_of(&get("/Edits/actions/RowForm", allowed));
         let rows = rows["rowList"].as_array().unwrap_or_else(|| panic!("{rows}")).clone();
         assert_eq!(rows.len(), 2, "{rows:?}");
         for row in &rows {
-            assert_eq!(
-                row.get(&key),
-                Some(&serde_json::Value::Bool(disabled)),
-                "{key} for {allowed}: {row}"
-            );
+            // a form in the dialog, and one in a container in the dialog, follow their transition
+            for form_key in [&key, &nested] {
+                assert_eq!(
+                    row.get(form_key),
+                    Some(&serde_json::Value::Bool(disabled)),
+                    "{form_key} for {allowed}: {row}"
+                );
+            }
+            // a dialog its condition leaves out gives nothing: its form's key is absent, which the template reads as
+            // disabled
+            assert!(row.get(&hidden).is_none(), "{hidden} for {allowed}: {row}");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
