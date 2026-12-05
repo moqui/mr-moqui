@@ -1522,7 +1522,7 @@
             if (csv || xlsx || text || pdf) {
                 out += '<q-btn-dropdown dense flat no-caps icon="download" label="' + e(L("Export")) + '"><q-list dense>';
                 if (csv) out += exportItem(exportUrl("csv", at(n, "name") + ".csv"), L("CSV"));
-                if (xlsx) out += exportItem(exportUrl("xlsx", at(n, "name") + ".xlsx"), L("XLS"));
+                if (xlsx) out += exportItem(exportUrl("xlsx", at(n, "name") + ".xlsx"), L("XLSX"));
                 if (text) {
                     flush();
                     textDialog(n, cfg);
@@ -1658,6 +1658,11 @@
                 }) + '></m-drop-down></div><div class="m-dialog-actions">');
                 w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm" label="' + e(L("Clear Parameters")) + '"></q-btn>');
                 headerFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
+                // find fields and no header-field submit: a Find submit of its own, styled as a declared one, or the dialog
+                // could not be applied (Java writes none; plans/Parity-Diffs.md)
+                if (!headerFields.some((f) => f.dialogAction) && headerFields.some((f) => f.findField)) {
+                    w('<q-btn dense :outline="!formProps.hasFieldsChanged" :unelevated="formProps.hasFieldsChanged" no-caps color="primary" class="m-find-submit" type="submit" label="' + e(L("Find")) + '"></q-btn>');
+                }
                 w('</div>');
             } finally {
                 sri.popContext();
@@ -2844,7 +2849,7 @@
                         const header = child(field, "header-field");
                         const orderBy = attr(header, "show-order-by");
                         return `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(header)},
-                            "orderBy": ${lit(orderBy === "false" ? "" : orderBy)}, "dialogAction": ${!!child(header, "submit")}, "dialogField": ${dialogFieldCode(field) || "null"}}`;
+                            "orderBy": ${lit(orderBy === "false" ? "" : orderBy)}, "dialogAction": ${!!child(header, "submit")}, "findField": ${S.headerFindField(field)}, "dialogField": ${dialogFieldCode(field) || "null"}}`;
                     }).join(",\n")}
                 ],
                 "allFields": [

@@ -499,6 +499,19 @@ fn form_lists() {
         assert_eq!(link.contains("aria-current=\"true\""), current, "{link}");
         assert!(link.contains(&format!("title=\"{label}\"")), "{link}");
     }
+    // Find Options with find fields and no header-field submit gets a Find submit of its own (Dialog), so it can be
+    // applied; FindSubmit declares its own and gets no second
+    let find = r#"class="m-find-submit" type="submit" label="Find""#;
+    let dialog = &out[out.find(r#"id="Dialog_header""#).expect("Dialog's find form")..];
+    let dialog = &dialog[..dialog.find("</m-form-link>").unwrap()];
+    assert!(dialog.contains(find), "{dialog}");
+    let declared = &out[out.find(r#"id="FindSubmit_header""#).expect("FindSubmit's find form")..];
+    let declared = &declared[..declared.find("</m-form-link>").unwrap()];
+    assert!(!declared.contains("m-find-submit"), "{declared}");
+    assert_eq!(declared.matches(r#"type="submit""#).count(), 1, "{declared}");
+    // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+    assert!(out.contains("<q-item-section>XLSX</q-item-section>"), "{out}");
+    assert!(!out.contains(">XLS<"), "{out}");
 }
 
 /// An anchor to a transition that only redirects is a link to that screen. A transition with actions, and

@@ -608,6 +608,14 @@ fn the_qvt_fixture_screens_become_templates_that_compile() {
             assert!(html.contains(r#"class="q-my-sm big-row""#), "{html}");
             assert!(html.contains(r#"class="big-row-item""#), "{html}");
         }
+        if name == "lists" {
+            // Find Options with a find field and no header-field submit gets a Find submit of its own (Dialog); one that
+            // declares a header-field submit keeps its own alone (FindSubmit)
+            assert_eq!(html.matches(r#"class="m-find-submit""#).count(), 1, "{html}");
+            // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+            assert!(html.contains("XLSX"), "{html}");
+            assert!(!html.contains("XLS'") && !html.contains("XLS&#39;"), "{html}");
+        }
         if name == "cells" {
             assert!(
                 html.contains(r#"<div class="q-my-md"><m-form name="RefuseForm""#),

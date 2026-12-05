@@ -154,7 +154,9 @@ button in a cell. A `container-dialog` or `dynamic-dialog` button inside a form-
 container-dialog's button comes through the component's `button` slot (`q-btn dense flat class="m-link"`), the dynamic-dialog gets
 `button-class="m-btn-flat"`; outside a cell both are the component's tonal button with the `icon` attribute as `button-icon` (default
 `open_in_new`). The exports of a list (csv, xlsx, text, print) are the items of one `q-btn-dropdown`, and the page buttons are a
-`q-pagination`, in a `form-list-nav-row` above the table (with the tools) and another below it.
+`q-pagination`, in a `form-list-nav-row` above the table (with the tools) and another below it. A list's Find Options with a find field and
+no header-field `submit` has a primary Find submit after Clear Parameters (`m-find-submit`; html and server-static qvt too), so it can be
+applied; a declared header-field submit is the only one ([Parity-Diffs](../../plans/Parity-Diffs.md)).
 
 The `icon` attribute of `link`, `submit`, `button-menu` and the dialogs is a Quasar icon name, Material Symbols outlined (`sym_o_add`, the
 style guide's names) or Material Icons (`add`, `edit`), written as `<q-icon name="…" size="sm">`, or CSS classes when the value has a space or

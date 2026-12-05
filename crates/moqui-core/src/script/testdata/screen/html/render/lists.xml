@@ -39,7 +39,7 @@
             <form-list-column><field-ref name="id"/></form-list-column>
             <form-list-column><field-ref name="note"/></form-list-column>
         </form-list>
-        <form-list name="Dialog" list="rowList" paginate="false" header-dialog="true">
+        <form-list name="Dialog" list="rowList" paginate="false" header-dialog="true" show-xlsx-button="true">
             <field name="id"><header-field><text-find/></header-field><default-field><display/></default-field></field>
             <field name="title"><default-field><display/></default-field></field>
         </form-list>

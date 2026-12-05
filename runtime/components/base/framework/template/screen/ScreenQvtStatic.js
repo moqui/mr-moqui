@@ -1676,15 +1676,18 @@
             formSingleClose(opened);
         };
 
+        const NOT_FIND_WIDGETS = new Set(["set", "hidden", "ignored", "submit", "reset", "label", "link", "image", "display", "display-entity"]);
         // A column: the fields it holds as {name, align, ...} with the pieces of the head and the cell.
         const columnOf = (n, fields) => fields.map((field) => {
             const header = first(field, "header-field") || first(field, "default-field") || kids(field, "conditional-field")[0];
             const headerField = first(field, "header-field");
             const orderBy = header && (at(header, "show-order-by") === "true" || at(header, "show-order-by") === "case-insensitive") ? at(header, "show-order-by") : "";
             const finds = headerField && headerField.children.filter((x) => x.name !== "set").length && !kids(headerField, "hidden").length && !kids(headerField, "ignored").length;
+            // one the user fills in to find, as ScreenSupport's headerFindField
+            const findField = !!finds && !kids(headerField, "submit").length && headerField.children.some((x) => !NOT_FIND_WIDGETS.has(x.name));
             return {
                 name: at(field, "name"), align: at(field, "align"), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
-                submit: !!(header && kids(header, "submit").length), title: titleExpr(header), field,
+                submit: !!(header && kids(header, "submit").length), findField, title: titleExpr(header), field,
                 find: finds ? () => { fieldBoxHeader(headerField); } : null
             };
         });
@@ -1725,7 +1728,7 @@
             if (flags.csv || flags.xlsx || flags.text || flags.pdf) {
                 w('<q-btn-dropdown dense flat no-caps icon="download"' + A({ ":label": loc("Export") }) + "><q-list dense>");
                 if (flags.csv) w(exportItem("nv.exportUrl('csv')", "CSV"));
-                if (flags.xlsx) w(exportItem("nv.exportUrl('xlsx')", "XLS"));
+                if (flags.xlsx) w(exportItem("nv.exportUrl('xlsx')", "XLSX"));
                 if (flags.text) textExportDialog(name);
                 if (flags.pdf) w(exportItem("nv.printUrl()", "Print", "_blank"));
                 w("</q-list></q-btn-dropdown>");
@@ -1786,6 +1789,10 @@
             w('</div><div class="m-find-sort"><m-drop-down' + A({ name: "orderByField", id: name + "_header_orderByField", ":label": loc("Order By"), multiple: true, "allow-empty": true, ":options": "[" + orderOptions.join(",") + "]", "v-model": "formProps.fields.orderByField" }) + '></m-drop-down></div><div class="m-dialog-actions">');
             w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm"' + A({ ":label": loc("Clear Parameters") }) + "></q-btn>");
             fields.forEach((f) => { if (f.find && f.submit) f.find(); });
+            // find fields and no header-field submit: a Find submit of its own, styled as a declared one (plans/Parity-Diffs.md)
+            if (!fields.some((f) => f.find && f.submit) && fields.some((f) => f.findField)) {
+                w('<q-btn dense :outline="!formProps.hasFieldsChanged" :unelevated="formProps.hasFieldsChanged" no-caps color="primary" class="m-find-submit" type="submit"' + A({ ":label": loc("Find") }) + "></q-btn>");
+            }
             w("</div></m-form-link></div>");
             pop();
         };

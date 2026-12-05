@@ -1402,6 +1402,13 @@ fn a_list_gives_its_exports_and_columns() {
     for kind in ["csv", "text", "pdf", "all"] {
         assert!(kinds.contains(&kind), "{kind} in {exports:?}");
     }
+    // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+    let xlsx = exports.iter().find(|item| item["kind"] == json!("xlsx"));
+    assert_eq!(
+        xlsx.map(|item| item["label"].clone()),
+        Some(json!("XLSX")),
+        "{exports:?}"
+    );
     let url = |kind: &str| {
         exports
             .iter()

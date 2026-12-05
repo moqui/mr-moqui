@@ -197,7 +197,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
     },
     "headerFields": [
         {"name": "id", "title": () => ec.l10n.localize("ID"),
-                                    "orderBy": "case-insensitive", "dialogAction": false, "dialogField": () => {
+                                    "orderBy": "case-insensitive", "dialogAction": false, "findField": true, "dialogField": () => {
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -208,7 +208,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         sri.write("</div>");
         }},
         {"name": "title", "title": () => ec.l10n.localize("Title"),
-                                    "orderBy": "", "dialogAction": false, "dialogField": () => {
+                                    "orderBy": "", "dialogAction": false, "findField": true, "dialogField": () => {
         $v.fieldBox(null, "head", false);
         sri.pushContext();
         try {
@@ -219,7 +219,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         sri.write("</div>");
         }},
         {"name": "rowId", "title": () => ec.l10n.localize("Row ID"),
-                                    "orderBy": "", "dialogAction": false, "dialogField": () => {
+                                    "orderBy": "", "dialogAction": false, "findField": false, "dialogField": () => {
         $v.hidden({"name":"hidden","attrs":{},"parent":{"name":"header-field","attrs":{},"parent":{"name":"field","attrs":{"name":"rowId"},"parent":{"name":"form-list","attrs":{"name":"Rich"}}}}});
         }}
     ],

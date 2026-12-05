@@ -1219,7 +1219,7 @@
             }
             if (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx")) {
                 const xlsx = sri.getScreenUrlInstance().cloneUrlInstance().addParameter("renderMode", "xlsx").addParameter("pageNoLimit", "true").addParameter("lastStandalone", "true").addParameter("saveFilename", at(n, "name") + ".xlsx");
-                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLS")) + "</a>";
+                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLSX")) + "</a>";
             }
             if (at(n, "show-text-button") === "true") {
                 out += "<button" + A({ type: "button", "data-dialog": formId + "_TextDialog", title: L("Text") }) + '><i class="fa fa-share"></i> ' + e(L("Text")) + "</button>";
@@ -1290,6 +1290,11 @@
                 st.owner = cfg.headerFormId;
                 st.fieldForm = cfg.headerFormId;
                 (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find) f.dialogField(); });
+                // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md)
+                const findFields = cfg.summaryFields || cols.flat();
+                if (!findFields.some((f) => f.submit) && findFields.some((f) => f.findField)) {
+                    w('<div class="field"><span class="label"></span><div class="widget"><button type="submit" data-btn="primary">' + e(L("Find")) + "</button></div></div>");
+                }
                 st.owner = "";
                 st.fieldForm = "";
                 w("</fieldset></form>");
@@ -2158,6 +2163,7 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "submit": ${!!(header && child(header, "submit"))},
+                "findField": ${S.headerFindField(field)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
                 ${hide ? `"hide": () => (${raw(hide)}),` : ""}
                 "title": () => ${titleCode(header)},

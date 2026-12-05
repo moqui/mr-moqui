@@ -108,6 +108,21 @@ fn form_lists() {
         assert_eq!(link.contains("aria-current=\"true\""), current, "{link}");
         assert!(link.contains(&format!("title=\"{label}\"")), "{link}");
     }
+    // Find Options with find fields and no header-field submit gets a Find submit of its own (Dialog); one that declares a
+    // header-field submit keeps its own and gets no second (MultiColumns)
+    let find = r#"<button type="submit" data-btn="primary">Find</button>"#;
+    let dialog = &out[out.find(r#"id="Dialog_header""#).expect("Dialog's find form")..];
+    let dialog = &dialog[..dialog.find("</form>").unwrap()];
+    assert!(dialog.contains(find), "{dialog}");
+    let multi = &out[out
+        .find(r#"id="MultiColumns_header""#)
+        .expect("MultiColumns' find form")..];
+    let multi = &multi[..multi.find("</form>").unwrap()];
+    assert!(!multi.contains(find), "{multi}");
+    assert_eq!(multi.matches(r#"type="submit""#).count(), 1, "{multi}");
+    // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+    assert!(out.contains(">XLSX</a>"), "{out}");
+    assert!(!out.contains(">XLS<"), "{out}");
 }
 
 /// A rich text-area is the cleaned note, not a textarea of the tags. `editor-type="html"` stays a textarea
