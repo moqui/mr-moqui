@@ -224,6 +224,13 @@ fn files_are_classified_by_their_place_and_kinds_that_do_not_reload_say_why() {
         "src/lib.rs",
         "skill/dev.md",
         "README.md",
+        "hemp/story/FulfilOrder.xml",
+        "hemp/actors.xml",
+        "hemp/board/Session.excalidraw",
+        "hemp/outline/Pack.excalidraw",
+        "hemp/supporting/Slip.js",
+        "hemp/outline/Pack/sketch.png",
+        "hemp/story/Old/Nested.xml",
     ]
     .iter()
     .map(|relative| bed.write(relative, "<x/>"))
@@ -252,6 +259,15 @@ fn files_are_classified_by_their_place_and_kinds_that_do_not_reload_say_why() {
     assert_eq!(kind_of("skill/dev.md"), Some(ArtifactKind::Skill));
     // A file of no known kind is left out.
     assert_eq!(kind_of("README.md"), None);
+    // A HEMP set's XML files and boards are reported, so the index reads them again on a save; its supporting documents
+    // and images are not, though a `.js` elsewhere is a script.
+    assert_eq!(kind_of("hemp/story/FulfilOrder.xml"), Some(ArtifactKind::Hemp));
+    assert_eq!(kind_of("hemp/actors.xml"), Some(ArtifactKind::Hemp));
+    assert_eq!(kind_of("hemp/board/Session.excalidraw"), Some(ArtifactKind::Board));
+    assert_eq!(kind_of("hemp/outline/Pack.excalidraw"), Some(ArtifactKind::Board));
+    assert_eq!(kind_of("hemp/supporting/Slip.js"), None);
+    assert_eq!(kind_of("hemp/outline/Pack/sketch.png"), None);
+    assert_eq!(kind_of("hemp/story/Old/Nested.xml"), None);
     // Kinds are reloaded in dependency order: the conf and Rust first, then entities, services, rules, screens.
     let orders: Vec<ArtifactKind> = report.files.iter().map(|file| file.kind).collect();
     let entity = orders.iter().position(|kind| *kind == ArtifactKind::Entity).unwrap();

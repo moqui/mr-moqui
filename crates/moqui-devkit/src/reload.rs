@@ -60,6 +60,11 @@ pub enum ArtifactKind {
     Rust,
     /// webroot JavaScript and CSS: the open pages reload.
     Client,
+    /// An XML file of a component's HEMP set (`hemp/story/FulfilOrder.xml`, plans/Dev-HEMP.md §3): nothing reloads, the
+    /// artifact index reads it again.
+    Hemp,
+    /// A board of a component's HEMP set: Excalidraw JSON in `hemp/board/`, or a layout sketch in `hemp/outline/`.
+    Board,
     Other,
 }
 
@@ -74,7 +79,7 @@ impl ArtifactKind {
             Self::Rest => 4,
             Self::Screen | Self::ScreenExtend | Self::ScreenText | Self::Script => 5,
             Self::Skill => 6,
-            Self::Data | Self::Client | Self::Other => 7,
+            Self::Data | Self::Client | Self::Hemp | Self::Board | Self::Other => 7,
         }
     }
 }
@@ -362,6 +367,9 @@ fn classify(factory: &ExecutionContextFactory, path: &Path) -> Option<FileReload
         }
         ArtifactKind::Data => file.summary = "data file: load it to apply".into(),
         ArtifactKind::Client => file.summary = "open pages reload".into(),
+        ArtifactKind::Hemp | ArtifactKind::Board => {
+            file.summary = "nothing to reload: the artifact index reads it again".into();
+        }
         _ => {}
     }
     Some(file)
@@ -372,6 +380,18 @@ pub(crate) fn kind_of(component: &str, relative: &Path) -> ArtifactKind {
     let text = relative.to_string_lossy().replace('\\', "/");
     let name = text.rsplit('/').next().unwrap_or(&text);
     let top = text.split('/').next().unwrap_or("");
+    // a HEMP set before every other rule (a `.js` anywhere else is a script): its supporting documents, images and
+    // anything else no HEMP file kind holds are read by nothing
+    if let Some(rest) = text
+        .strip_prefix(crate::hemp::HEMP_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+    {
+        return match crate::hemp::registry::file_of_path(rest) {
+            Some(file) if file.extension == "xml" => ArtifactKind::Hemp,
+            Some(_) => ArtifactKind::Board,
+            None => ArtifactKind::Other,
+        };
+    }
     if text == "component.xml" || text == "MoquiConf.xml" {
         return ArtifactKind::Conf;
     }
