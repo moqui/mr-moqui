@@ -454,7 +454,9 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
   - Rust, JavaScript: `// hemp: my-site:process/ReserveInventory` on a line of its own, above the function.
   - `.qvue`: the HTML comment in its template or the line comment in its script.
   - A spec: the line comment above a `feature(`, naming the scenario step it covers
-    (`// hemp: my-site:scenario/FulfilOrder#c5jx`).
+    (`// hemp: my-site:scenario/FulfilOrder#c5jx`). (Amended 2026-12-05, in P5: no step links the spec, so the
+    scenario's `spec` link covers its steps' tags; the registry declares it on the `spec` row, `covers_items`, the only
+    link that does.)
 - **Where one is required.** On the target of every link whose Tag column says yes, when the target's file is in a
   component the user can write. Never in a locked upstream file: an overlap's screen and a mapped upstream field are
   usage, and their link is in the HEMP file only.
@@ -518,7 +520,7 @@ memory index, the rows, and another project's index), as the autodoc's `DocIndex
 | --- | --- |
 | `hemp.broken` | a link or a tag to nothing; with "moved to ...?" when the same change added an artifact of the kind and short name |
 | `hemp.untagged` | a built-for link whose target, in a writable component, has no tag naming the item |
-| `hemp.unlinked` | a tag naming an item that has no link to the tagged artifact (for a file the index reads) |
+| `hemp.unlinked` | a tag naming an item that has no link to the tagged artifact (for a file the index reads); amended 2026-12-05, in P5: a scenario step's tag is linked by its scenario's `spec` link (`covers_items` on that registry row), and no other link covers an item |
 | `hemp.duplicate-id` | two items of one id in a file: an error |
 | `hemp.loop` | a loop of detailed stories: an error, and the save that would make one is refused |
 | `hemp.alias` | a link or tag that resolves through `was`, naming the new reference |

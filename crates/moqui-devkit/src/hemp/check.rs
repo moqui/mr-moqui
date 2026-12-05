@@ -525,9 +525,9 @@ impl Links<'_> {
         ))
     }
 
-    /// The tag `entry` on `tagged`, when the item it names has no link to `tagged`. An item of a file whose link to
-    /// `tagged` is of a type the registry writes on the file only, never on its items, is linked by its file's: a
-    /// scenario's `spec` link covers the tag of each step above the feature made for it (§3.4).
+    /// The tag `entry` on `tagged`, when the item it names has no link to `tagged`. An item is linked by its file's link
+    /// of a type the registry declares to cover its items ([`registry::LinkType::covers_items`]): a scenario's `spec`
+    /// link covers the tag of each step above the feature made for it (§3.4). No other link covers an item.
     fn unlinked(&self, entry: &RefEntry, tagged: &ArtifactRow, item: &ArtifactRow) -> Option<Problem> {
         let links_tagged = |from: &str| -> Vec<String> {
             self.source
@@ -540,8 +540,9 @@ impl Links<'_> {
         };
         let linked = !links_tagged(&item.id).is_empty()
             || file_of_item(item).is_some_and(|file| {
+                let file_kind = file.split_once(':').map_or("", |(kind, _)| kind);
                 links_tagged(&file).iter().any(|ref_type| {
-                    registry::rows_of_ref_type(ref_type).all(|row| !row.from.contains(&item.kind.as_str()))
+                    registry::rows_of_ref_type(ref_type).any(|row| row.covers_items && row.from.contains(&file_kind))
                 })
             });
         (!linked).then(|| {

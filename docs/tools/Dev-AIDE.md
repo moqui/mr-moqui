@@ -783,8 +783,8 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
     `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
     every loaded component but the framework's own `base` set.
   - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
-    the tagged artifact. An item is linked by its file's link of a type the registry writes on the file only: a
-    scenario's `spec` link covers each step's tag above the feature made for it.
+    the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag above the
+    feature made for it (`covers_items` on the registry's `spec` row).
   - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).
