@@ -1,6 +1,7 @@
 // The Artifact Browser in the terminal (plans/archive/design-dev-aide.md 7.3, D14): the BrowseTui twin with the
 // artifact-browser component and the find below it, and the browse transition's answer, the references grouped and
-// filtered on the server (get#ArtifactBrowse). The component's keys are the moqui-tui crate's tests
+// filtered on the server (get#ArtifactBrowse), by the links' flow for a HEMP item with Designed by for any other, and
+// the Trace list (get#ArtifactTrace, plans/Dev-HEMP.md H9, P6). The component's keys are the moqui-tui crate's tests
 // (src/components/artifact_browser_tests.rs, tests/artifact_browser.rs); the grouping's cases are the dev-aide crate's
 // (src/browser_tests.rs).
 // Run: ./moq test dev-aide --spec ArtifactBrowser
@@ -65,5 +66,78 @@ feature("browse answers the center with its links and both sides in sections by 
         const missing = browse({artifactId: "entity:no.such.Entity"})
         missing.center == null
         missing.message.includes("No artifact entity:no.such.Entity")
+    }
+})
+
+// The trace in the Browser (plans/Dev-HEMP.md H9, §6, P6) on the example component's HEMP set: an activity's sides by the
+// links' flow, the prototype screen's Designed by group, an element's boards, the HEMP kinds in the filter, and the whole
+// trace both ways as a list by step (Artifacts/Trace, rendered once).
+const ACTIVITY = "activity:example:story/GroupManagerReviewsGroupTasks#a3wcn"
+const SCREEN = "screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"
+const OUTLINE = "outline:example:outline/GroupTasksByMilestone"
+const ELEMENT = "outline-element:example:outline/GroupTasksByMilestone#e0go7"
+const kindsOf = (sections) => sections.map((section) => section.title || section.kind)
+const rowIds = (sections) => sections.flatMap((section) => section.rows.map((row) => row.id))
+const hasAll = (list, wanted) => wanted.every((item) => list.includes(item))
+
+feature("an activity's sides are by flow: what it came from toward requirements, what it led to toward implementation", {
+    expect() {
+        const answer = browse({artifactId: ACTIVITY})
+        answer.hemp == true
+        answer.usedByTitle == "Toward requirements"
+        answer.usesTitle == "Toward implementation"
+        // its story, the experience paragraph and its actors
+        hasAll(kindsOf(answer.usedBy), ["story", "paragraph", "actor"])
+        rowIds(answer.usedBy).includes("story:example:story/GroupManagerReviewsGroupTasks")
+        // the elements and data statements that design it, and through the outline the screen and the form built
+        hasAll(kindsOf(answer.uses), ["outline-element", "data-statement", "outline", "screen", "form"])
+        rowIds(answer.uses).includes(SCREEN)
+        !rowIds(answer.uses).includes("story:example:story/GroupManagerReviewsGroupTasks")
+        // an item's row is its id and sentence; the HEMP kinds are in the filter, and Trace is a center link
+        answer.usedBy.find((section) => section.kind == "story").rows[0].shortName == "GroupManagerReviewsGroupTasks"
+        answer.uses.find((section) => section.kind == "outline-element").rows.every((row) => /^e[a-z0-9]{4} /.test(row.shortName))
+        hasAll(answer.kinds, ["activity", "story", "outline-element", "board"])
+        answer.center.links.some((link) => link.key == "T" && link.url.startsWith("/qapps/dev/Artifacts/Trace?artifactId=activity%3Aexample%3Astory"))
+        // an element drawn on the outline's layout sketch has the board in a group of its own
+        const element = browse({artifactId: ELEMENT})
+        element.uses.some((section) => section.title == "drawn on · board" && section.rows.length == 1)
+        rowIds(element.usedBy).includes(ACTIVITY)
+        rowIds(element.usedBy).includes(OUTLINE)
+    }
+})
+
+feature("a screen keeps what uses it and what it uses, with the design items naming it in a Designed by group", {
+    expect() {
+        const answer = browse({artifactId: SCREEN})
+        answer.hemp == false
+        answer.usedByTitle == "Used by"
+        const designed = answer.usedBy.filter((section) => String(section.title).startsWith("designed by"))
+        rowIds(designed).includes(OUTLINE)
+        designed.find((section) => section.kind == "outline").rows[0].how.split(", ").includes("prototype")
+        // the HEMP references are the group's, not the direction's
+        !answer.usedBy.some((section) => !section.title && section.kind == "outline")
+        !answer.uses.some((section) => section.kind == "outline")
+        answer.kinds.includes("outline-element")
+        answer.center.links.some((link) => link.key == "T")
+    }
+})
+
+feature("Trace lists the whole trace both ways by step, the farthest requirement first", {
+    expect() {
+        const traced = ec.service.sync().name("org.moqui.devaide.ArtifactServices.get#ArtifactTrace").parameters({artifactId: ACTIVITY}).call()
+        const steps = traced.rows.map((row) => row.step)
+        traced.center.id == ACTIVITY
+        steps.every((step, at) => at == 0 || steps[at - 1] <= step)
+        steps[0] < 0 && steps[steps.length - 1] > 0
+        traced.rows.find((row) => row.id == ACTIVITY).stepText == "the artifact"
+        traced.rows.find((row) => row.id == SCREEN).stepText.startsWith("implementation · ")
+        traced.links.every((link) => ["broken", "not verifiable", "file with no tag"].includes(link.state))
+        const page = dev().renderMode("tui").render("Artifacts/Trace", {artifactId: ACTIVITY}, null)
+        const out = String(page.output)
+        page.status == 200
+        page.errorMessages.length == 0
+        out.includes('"TraceSteps"')
+        out.includes("requirements · 1")
+        out.includes("Browse?artifactId=" + encodeURIComponent(SCREEN))
     }
 })

@@ -21,8 +21,12 @@
  * layout is a pure function (columns by generation, cards in their source rows' order, each at its row's height and
  * pushed past the card above it, in one sweep) over the sizes measured after render. The data is the index's
  * (get#ArtifactDetail and get#Refs, the Workspace's transitions); Refs is the same as lists, for the keyboard and the
- * terminal.
+ * terminal. A HEMP item or file in the center has its sides by the links' flow instead (plans/Dev-HEMP.md H9, §6): what it
+ * came from toward requirements before it, what it led to toward implementation after it, the boards it is drawn on below
+ * it; any other artifact has the design items naming it (Designed by) under its users, and its boards (get#ArtifactFlow,
+ * pure.flowCards). Trace opens the whole trace both ways as a list (Artifacts/Trace).
  */
+// hemp: dev-aide:outline/ArtifactBrowser
 (function (root) {
     "use strict";
     const moqui = root.moqui = root.moqui || {};
@@ -68,7 +72,8 @@
             if (have) { have.calls += entry.calls || 0; if (have.how.indexOf(entry.refType) < 0) have.how += ", " + entry.refType; continue; }
             section.rows.push({ id, kind, shortName: other.shortName || entry.toName || id, name: other.name || entry.toName || id,
                 component: other.component || "", how: entry.refType || "", calls: entry.calls || 0, observedOnly: !!entry.observedOnly,
-                resolved: !!other.id, url: entry.url || other.url || "" });
+                resolved: !!other.id, url: entry.url || other.url || "", summary: other.summary || "", removed: !!other.removed,
+                state: entry.state || "" });
         }
         // rows of one name (orderId of three entities) are told apart by their owner: the full name's last two parts
         for (const section of Object.values(sections)) {
@@ -81,6 +86,47 @@
         }
         return Object.keys(sections).sort().map((kind) => sections[kind]);
     };
+
+    // The side cards of a center from get#ArtifactFlow (plans/Dev-HEMP.md H9, dev-aide src/browser/flow.rs): a HEMP item's
+    // by the links' flow, toward requirements before it and toward implementation after it; any other artifact's users and
+    // uses as get#Refs has them (refs null: the card reads them), with the design items naming it under its users; and the
+    // boards it is drawn on below the center (generation 0). Each {key, direction, step, order, label, side, refs}.
+    pure.flowCards = (flow) => {
+        const f = flow || {};
+        const cards = [];
+        if (f.hemp) {
+            cards.push({ key: "requirements", direction: "in", step: -1, order: 0, label: "toward requirements", side: "requirements", refs: f.requirements || [] });
+            cards.push({ key: "implementation", direction: "out", step: 1, order: 0, label: "toward implementation", side: "implementation", refs: f.implementation || [] });
+        } else {
+            cards.push({ key: "in", direction: "in", step: -1, order: 0, label: "used by", side: null, refs: null });
+            cards.push({ key: "out", direction: "out", step: 1, order: 0, label: "uses", side: null, refs: null });
+            if ((f.designedBy || []).length) cards.push({ key: "designed", direction: "in", step: -1, order: 1, label: "designed by", side: "requirements", refs: f.designedBy });
+        }
+        if ((f.drawn || []).length) cards.push({ key: "drawn", direction: "drawn", step: 0, order: 1, label: "drawn on", side: "drawn", refs: f.drawn });
+        return cards;
+    };
+    // The card a row of `card` expands into, one column further out: on a side by flow the same flow goes on (a HEMP row
+    // reads its own side of get#ArtifactFlow), else the same direction of get#Refs. A board's card does not expand.
+    pure.childCard = (card) => card.direction === "drawn" ? null : { key: card.key, direction: card.direction, step: card.direction === "in" ? -1 : 1,
+        side: card.side || null, label: ({ requirements: "toward requirements", implementation: "toward implementation" })[card.side] ||
+            (card.direction === "in" ? "used by" : "uses") };
+    // The kind filter's choices: the kinds of the cards' references, and the HEMP kinds once a card by flow, of design
+    // items or of boards shows.
+    pure.browserKinds = (cards, hempKinds) => {
+        const kinds = new Set();
+        let hemp = false;
+        for (const card of cards || []) {
+            if (card.side) hemp = true;
+            for (const entry of card.refs || []) {
+                const kind = (entry.other && entry.other.kind) || entry.toKind;
+                if (kind) kinds.add(kind);
+            }
+        }
+        if (hemp) for (const kind of hempKinds || []) kinds.add(kind);
+        return Array.from(kinds).sort();
+    };
+    // A center not of HEMP leaves its HEMP references (hemp-designs, hemp-tag) to its Designed by card and its boards.
+    pure.withoutHemp = (refs) => (refs || []).filter((entry) => String(entry.refType || "").indexOf("hemp-") !== 0);
 
     // Whether `id` is on the path from the center to `card` (a cycle, not expanded again).
     pure.onPath = (cards, card, id) => {
@@ -102,21 +148,20 @@
         data() {
             return {
                 cards: [], sizes: {}, trail: [], at: -1, vertical: !!(root.innerWidth && root.innerWidth < 1024), hover: null,
-                filter: { hideFramework: true, kinds: [], observed: true, staticLinks: true }, open: {}, error: ""
+                filter: { hideFramework: true, kinds: [], observed: true, staticLinks: true }, open: {}, error: "", flow: null, hempKinds: []
             };
         },
         computed: {
             center() { return this.cards.find((card) => card.generation === 0) || null; },
             places() { return pure.browserLayout(this.cards, this.sizes, { vertical: this.vertical, columnWidth: 280, gap: this.vertical ? 40 : 80 }); },
-            allKinds() {
-                const kinds = new Set();
-                for (const card of this.cards) for (const entry of card.refs || []) kinds.add((entry.other && entry.other.kind) || entry.toKind);
-                return Array.from(kinds).filter(Boolean).sort();
-            },
+            allKinds() { return pure.browserKinds(this.cards, this.hempKinds); },
+            // a HEMP item, or an artifact a design names or a board draws, has a trace worth listing
+            traced() { const f = this.flow || {}; return !!(f.hemp || (f.designedBy || []).length || (f.drawn || []).length); },
             connectors() {
                 const out = [];
                 for (const card of this.cards) {
-                    if (!card.parentId) continue;
+                    // the boards' card sits under the center, joined to nothing
+                    if (!card.parentId || card.generation === 0) continue;
                     const parent = this.cards.find((other) => other.id === card.parentId);
                     const from = this.places[card.parentId], to = this.places[card.id];
                     if (!parent || !from || !to) continue;
@@ -142,7 +187,7 @@
             // a new center, kept on the trail for Back and Forward
             go(id, fromTrail) {
                 if (!fromTrail) { this.trail = this.trail.slice(0, this.at + 1).concat([id]); this.at = this.trail.length - 1; }
-                this.error = ""; this.cards = []; this.sizes = {}; this.open = {};
+                this.error = ""; this.cards = []; this.sizes = {}; this.open = {}; this.flow = null;
                 // a later Back, Forward or go wins over an answer still on its way
                 const seq = this.seq = (this.seq || 0) + 1;
                 this.get("artifactDetail", { artifactId: id }).then((detail) => {
@@ -152,25 +197,39 @@
                     // the framework's own artifacts show when the center is one of them
                     this.filter.hideFramework = pure.frameworkComponents.indexOf(detail.artifact.component) < 0;
                     this.cards = [center];
-                    this.addSide(center, "in", -1);
-                    this.addSide(center, "out", 1);
-                    this.$nextTick(() => this.fitSoon());
+                    // the sides by flow for a HEMP item, else by direction with Designed by; by direction when the groups fail
+                    const sides = (flow) => {
+                        if (seq !== this.seq) return;
+                        this.flow = flow || {};
+                        this.hempKinds = this.flow.hempKinds || [];
+                        for (const spec of pure.flowCards(this.flow)) this.addCard(center, spec);
+                        this.$nextTick(() => this.fitSoon());
+                    };
+                    this.get("artifactFlow", { artifactId: detail.artifact.id }).then(sides, () => sides({}));
                 }, (error) => { if (seq === this.seq) this.error = (devAide.pure.errorText || String)(error); });
             },
             back() { if (this.at > 0) { this.at--; this.go(this.trail[this.at], true); } },
             forward() { if (this.at < this.trail.length - 1) { this.at++; this.go(this.trail[this.at], true); } },
-            // the card of one side of `parent`: its users (in, before it) or its uses (out, after it)
-            addSide(parent, direction, step, row) {
-                const card = { id: parent.id + (row ? "/" + row.id : "") + ":" + direction, artifactId: row ? row.id : parent.artifactId,
-                    direction, generation: parent.generation + step, parentId: parent.id, rowId: row ? row.id : null, order: row ? row.index : 0,
-                    anchor: 0, refs: null, loading: true, observedOnly: row ? row.observedOnly : false, title: row ? row.shortName : (direction === "in" ? "used by" : "uses") };
+            // a card of `parent` as `spec` says (pure.flowCards, pure.childCard), for a row of it (`row`) or for the center: its
+            // references given, or read: a HEMP row on a side by flow reads that side of get#ArtifactFlow, any other get#Refs
+            addCard(parent, spec, row) {
+                const card = { id: parent.id + (row ? "/" + row.id : "") + ":" + spec.key, artifactId: row ? row.id : parent.artifactId,
+                    key: spec.key, direction: spec.direction, side: spec.side || null, label: spec.label,
+                    generation: parent.generation + spec.step, parentId: parent.id, rowId: row ? row.id : null, order: row ? row.index : (spec.order || 0),
+                    anchor: 0, refs: spec.refs || null, loading: !spec.refs, observedOnly: row ? row.observedOnly : false, title: row ? row.shortName : spec.label };
                 this.cards.push(card);
+                if (spec.refs) { this.$nextTick(() => this.measure()); return; }
                 // the reactive card, whose changes render
                 const live = this.cards[this.cards.length - 1];
                 const seq = this.seq;
-                this.get("refs", { artifactId: card.artifactId, direction }).then((answer) => {
+                const flowing = row && card.side && this.hempKinds.indexOf(row.kind) >= 0;
+                const asked = flowing
+                    ? this.get("artifactFlow", { artifactId: card.artifactId }).then((answer) => answer[card.side === "implementation" ? "implementation" : "requirements"] || [])
+                    : this.get("refs", { artifactId: card.artifactId, direction: card.direction }).then((answer) => answer.refs || []);
+                asked.then((refs) => {
                     if (seq !== this.seq) return;
-                    live.refs = answer.refs || []; live.loading = false;
+                    // the center's own users and uses leave its HEMP references to Designed by and the boards
+                    live.refs = !row && this.flow && !this.flow.hemp ? pure.withoutHemp(refs) : refs; live.loading = false;
                     this.$nextTick(() => this.measure());
                 }, (error) => { live.loading = false; live.error = (devAide.pure.errorText || String)(error); });
             },
@@ -186,8 +245,9 @@
             toggle(card, row, index) {
                 const child = this.childOf(card, row);
                 if (child) { this.removeFrom(child); this.$nextTick(() => this.measure()); return; }
-                if (!row.resolved || this.cycle(card, row)) return;
-                this.addSide(card, card.direction, card.direction === "in" ? -1 : 1, Object.assign({ index }, row));
+                const spec = pure.childCard(card);
+                if (!spec || !row.resolved || this.cycle(card, row)) return;
+                this.addCard(card, spec, Object.assign({ index }, row));
             },
             removeFrom(card) {
                 for (const child of this.cards.filter((other) => other.parentId === card.id)) this.removeFrom(child);
@@ -239,6 +299,7 @@
                     "&path=" + encodeURIComponent(artifact.relativePath || "") });
                 links.push({ label: "List view", href: "/qapps/dev/Artifacts/Refs?artifactId=" + id });
                 links.push({ label: "Doc", href: "/qapps/dev/Artifacts/Doc?artifactId=" + id });
+                if (this.traced) links.push({ label: "Trace", href: "/qapps/dev/Artifacts/Trace?artifactId=" + id });
                 return links;
             },
             copyName(artifact) { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(artifact.name); }
@@ -278,7 +339,7 @@
           <q-btn dense flat no-caps size="sm" label="Copy name" @click="copyName(card.artifact)"></q-btn></q-card-actions>
       </template>
       <template v-else>
-        <div class="text-caption text-weight-medium q-px-sm q-pt-xs ellipsis">{{card.direction === 'in' ? 'used by' : 'uses'}}{{card.rowId ? ' · ' + card.title : ''}}</div>
+        <div class="text-caption text-weight-medium q-px-sm q-pt-xs ellipsis">{{card.label}}{{card.rowId ? ' · ' + card.title : ''}}</div>
         <q-linear-progress v-if="card.loading" indeterminate></q-linear-progress>
         <div v-else-if="card.error" class="text-caption text-negative q-pa-sm">{{card.error}}</div>
         <div v-else-if="!sections(card).length" class="text-caption m-muted q-pa-sm">Nothing</div>
@@ -289,8 +350,9 @@
             <q-btn v-if="card.direction === 'in'" dense flat round size="xs" :icon="childOf(card, row) ? 'chevron_right' : 'chevron_left'"
                 :disable="!row.resolved || cycle(card, row)" @click="toggle(card, row, index)" :data-expand="row.id"><q-tooltip>{{cycle(card, row) ? 'A cycle: on the path already' : 'Expand'}}</q-tooltip></q-btn>
             <q-icon :name="icon(row.kind)" size="xs" class="q-mx-xs"></q-icon>
-            <a class="ellipsis col cursor-pointer" :title="row.name + ' · ' + row.how" @click="row.resolved && go(row.id)">{{row.shortName}}</a>
+            <a class="ellipsis col cursor-pointer" :title="row.name + ' · ' + row.how + (row.summary ? ' · ' + row.summary : '')" @click="row.resolved && go(row.id)">{{row.shortName}}</a>
             <span v-if="row.calls" class="text-caption m-muted q-ml-xs">{{row.calls}}</span>
+            <span v-if="row.removed || row.state" class="text-caption text-negative q-ml-xs" :data-mark="row.id">{{row.removed ? 'removed' : row.state}}</span>
             <q-icon v-if="row.observedOnly" name="sym_o_visibility" size="xs" class="q-ml-xs"><q-tooltip>Only observed</q-tooltip></q-icon>
             <q-btn v-if="card.direction === 'out'" dense flat round size="xs" :icon="childOf(card, row) ? 'chevron_left' : 'chevron_right'"
                 :disable="!row.resolved || cycle(card, row)" @click="toggle(card, row, index)" :data-expand="row.id"><q-tooltip>{{cycle(card, row) ? 'A cycle: on the path already' : 'Expand'}}</q-tooltip></q-btn>

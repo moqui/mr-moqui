@@ -76,6 +76,33 @@ test("rows of one name in a section are told apart by their owner", () => {
         [["Search.xml#ExampleList", "Views.xml#ExampleList"], ["Edit.xml#updateExample", "Views.xml#updateExample"]]);
 });
 
+test("a HEMP item's sides are by flow with its boards below it; any other's by direction with its designs (H9)", () => {
+    const activity = { requirements: [{ refType: "experience", toKind: "paragraph", other: { id: "paragraph:p", kind: "paragraph" } }],
+        implementation: [{ refType: "designs", toKind: "outline-element", other: { id: "outline-element:e", kind: "outline-element", removed: true } },
+            { refType: "implements", toKind: "form", toName: "form:gone", resolved: false, state: "broken" }],
+        drawn: [{ refType: "drawn", toKind: "board", other: { id: "board:b", kind: "board" } }], hemp: true };
+    const hemp = pure.flowCards(activity);
+    assert.deepEqual(hemp.map((card) => [card.key, card.direction, card.step, card.side]),
+        [["requirements", "in", -1, "requirements"], ["implementation", "out", 1, "implementation"], ["drawn", "drawn", 0, "drawn"]]);
+    // a removed item and a link to nothing are marked on their rows
+    const rows = pure.browserSections(hemp[1].refs, {}).flatMap((section) => section.rows);
+    assert.deepEqual(rows.map((row) => [row.kind, row.removed, row.state, row.resolved]),
+        [["form", false, "broken", false], ["outline-element", true, "", true]]);
+    // a row on a side by flow goes on along it; a board's card does not expand
+    assert.deepEqual(pure.childCard(hemp[1]), { key: "implementation", direction: "out", step: 1, side: "implementation", label: "toward implementation" });
+    assert.equal(pure.childCard(hemp[2]), null);
+    const screen = pure.flowCards({ hemp: false, designedBy: [{ refType: "prototype", other: { id: "outline:o", kind: "outline" } }], drawn: [] });
+    assert.deepEqual(screen.map((card) => [card.key, card.step, card.order, card.refs === null]),
+        [["in", -1, 0, true], ["out", 1, 0, true], ["designed", -1, 1, false]]);
+    assert.equal(pure.childCard(screen[2]).label, "toward requirements");
+    assert.deepEqual(pure.withoutHemp([{ refType: "hemp-prototype" }, { refType: "entity-find" }]).map((entry) => entry.refType), ["entity-find"]);
+    // the kind filter gains the HEMP kinds once a card by flow or of designs shows
+    const kinds = ["activity", "story"];
+    assert.deepEqual(pure.browserKinds([{ refs: [{ toKind: "entity" }] }], kinds), ["entity"]);
+    assert.deepEqual(pure.browserKinds([{ refs: [{ toKind: "entity" }] }, { side: "requirements", refs: screen[2].refs }], kinds),
+        ["activity", "entity", "outline", "story"]);
+});
+
 test("an artifact already on the path from the center is a cycle", () => {
     const path = [{ id: "c", artifactId: "a" }, { id: "x", artifactId: "b", parentId: "c" }, { id: "y", artifactId: "c", parentId: "x" }];
     assert.equal(pure.onPath(path, path[2], "a"), true);
