@@ -37,14 +37,14 @@ const PHASES = [
                 "Requirement Statement",
                 "Business Analyst",
                 "A business rule or objective that is not an activity and cannot be carried by the activities of the story.",
-                "",
+                "Requirements/Statements",
                 true
             ],
             [
                 "Idea to Incorporate",
                 "Business Analyst",
                 "A high-level idea held until each activity it concerns carries it.",
-                "",
+                "Requirements/Statements",
                 false
             ],
             [
