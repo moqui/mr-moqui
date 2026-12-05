@@ -13,6 +13,8 @@ const SITE = "hops-site/hemp/"
 const BASE = "hops-base/hemp/"
 
 const XML = '<?xml version="1.0" encoding="UTF-8"?>\n'
+// The fixture's tags, built so that the index's scan of this file does not read them as this spec's own.
+const TAG = "hemp" + ":"
 const FILES = {
     [SITE + "actors.xml"]: `${XML}<actors>
     <actor name="Customer"/>
@@ -42,9 +44,9 @@ const FILES = {
     <gap id="n1gap"><text>Nothing packs today.</text><link type="analysed" ref="story/Fulfil#a2pck"/></gap>
 </analysis>
 `,
-    "hops-site/screen/Pack.xml": `${XML}<!-- hemp: hops-site:story/Fulfilment -->
+    "hops-site/screen/Pack.xml": `${XML}<!-- ${TAG} hops-site:story/Fulfilment -->
 <screen>
-    <!-- hemp: hops-base:story/Returns#a2pck -->
+    <!-- ${TAG} hops-base:story/Returns#a2pck -->
     <form-single name="PackForm"/>
 </screen>
 `,
@@ -180,7 +182,7 @@ feature("an activity moved to another component's story keeps its id and links a
         read(SITE + "requirements.xml").includes('ref="hops-base:story/Returns#a2pck"')
         read(SITE + "analysis/Fulfilment.xml").includes('ref="hops-base:story/Returns#a2pck"')
         read(BASE + "outline/Refund.xml").includes('ref="story/Returns#a2pck"')
-        read("hops-site/screen/Pack.xml").includes("<!-- hemp: hops-base:story/Returns#a2pck -->")
+        read("hops-site/screen/Pack.xml").includes(`<!-- ${TAG} hops-base:story/Returns#a2pck -->`)
         // the actor the target lacked, with its definition
         read(BASE + "actors.xml").includes('<actor name="Packer"><description>packs orders</description></actor>')
     }
