@@ -1,6 +1,8 @@
 // The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9): every relative link of a chapter opens a chapter, a heading of one
 // or a figure of the book; every Dev AIDE screen the book links to exists (one not built yet is named without a link);
-// and the Book screen shows a chapter with the contents and finds a search's lines, in one render.
+// each XML block of the appendix is a part of the example component's hemp/ files; the figures transition sends a
+// figure and refuses anything else; and the Book screen shows a chapter with the contents and finds a search's lines, in
+// one render.
 // Run: ./moq test dev-aide --spec Book
 const BOOK_JS = "component://dev-aide/service/org/moqui/devaide/Book.js"
 const DEV_AIDE = "component://dev-aide/screen/DevAide.xml"
@@ -164,6 +166,17 @@ feature("each XML block of the appendix is a part of one of the example componen
     then() {
         blocks.length >= 7
         unmatched.join("; ") == ""
+    }
+})
+
+feature("the figures transition sends a figure of the book and nothing else", {
+    expect() {
+        const test = ec.screen.makeTest().rootScreen(DEV_AIDE)
+        const figure = test.render("Book/figures/HempArtifactDiagram.svg", null, null)
+        const traversal = test.render("Book/figures/..%2FREADME.md", null, null)
+        figure.status == 200
+        String(figure.header("Content-Type")).startsWith("image/png")
+        traversal.status == 404
     }
 })
 
