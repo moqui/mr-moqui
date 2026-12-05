@@ -1214,6 +1214,8 @@ fn mail(
         ignore_transaction: Some(true),
         require_new_transaction: Some(true),
         no_remember_parameters: true,
+        // an error an earlier recipient's call left on the context does not stop this one, as an alert's mail call
+        ignore_previous_error: true,
         ..Default::default()
     };
     // unchecked, the answer stands with the errors the call added left on the context, for the caller to read its

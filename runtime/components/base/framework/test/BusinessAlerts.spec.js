@@ -618,6 +618,8 @@ feature("an alert mail refused before it is sent is recorded as failed, and the 
     },
     then({savedError, runError, messages, states}) {
         savedError == ""
+        // the evaluation itself succeeds: each recipient's failure is on their delivery, tried again from there
+        runError == ""
         messages == 0
         states == "RDA_EQUAL:email:RptDlvFailed,RDA_NEXT:email:RptDlvFailed"
     }

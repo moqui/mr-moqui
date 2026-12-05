@@ -1025,10 +1025,11 @@ owner mode, to one address line.
   `source-failure`, or `not-sent`: the message was refused before it reached any transport, such as no From address, no
   mail server or host, a body or attachment that could not be made, or no recipient in the server's allowed domains,
   which send#EmailTemplate answers as deliveryOutcome `not-sent`) or `uncertain` (the transport does not know whether
-  the message was accepted, or the mail call failed with no answer: errors it added alone never make a delivery failed). One recipient's failure
-  does not stop the others. An occurrence that runs again (a run that ended before its schedule's last run time was
-  kept) sends to nobody whose delivery is `sent` or `uncertain`. One render serves every recipient of a locale (`renderCount`): they share the definition's
-  version and the fingerprint. A data export's message carries its files; a PDF's or a picture's also the dashboard inline.
+  the message was accepted, or the mail call failed with no answer: errors it added alone never make a delivery failed).
+  One recipient's failure does not stop the others. An occurrence that runs again (a run that ended before its
+  schedule's last run time was kept) sends to nobody whose delivery is `sent` or `uncertain`. One render serves every
+  recipient of a locale (`renderCount`): they share the definition's version and the fingerprint. A data export's
+  message carries its files; a PDF's or a picture's also the dashboard inline.
 - **No row keeps a report.** An occurrence and its deliveries are evidence: who, when, which revision and version, what state
   and which reason code. `find#ReportOccurrences` lists the viewer's own schedules' occurrences as status and counters; with
   `received` the deliveries to the viewer; with `administrative`, for a holder of `ADMIN_TRANSFER_VIEW`, every owner's, without

@@ -1452,9 +1452,10 @@ fn record(
 /// The delivery state, reason and message id of one recipient's mail call, from its answer alone (send#EmailTemplate's
 /// messageId and deliveryOutcome): a message id is a send; `not-sent` (refused before any transport) is a failure with
 /// that reason; a rejection, or a server that was not reached, is a failure that may be retried; anything else (a
-/// connection lost after it was made, no answer, a call that failed with no answer) is not known, and is never sent again
-/// without a person's word. The errors a call added decide nothing: a rule that failed after the message went out must
-/// not make it a failure to send again (BOSS INS-UI-001).
+/// connection lost after it was made, an empty answer, a call that failed with no answer) is not known, and is never sent
+/// again without a person's word. The errors a call added decide nothing (BOSS INS-UI-001). The service call's own
+/// failures land so: a commit that failed after the message went out still answers its results, a message id, so Sent;
+/// an error of a post-commit rule makes the call fail with no answer, so not known; neither is a failure to send again.
 fn mail_outcome(mailed: &Result<Parameters, Error>) -> (&'static str, &'static str, Option<&str>) {
     let Ok(mail) = mailed else {
         return (UNCERTAIN, "uncertain", None);
@@ -2212,6 +2213,8 @@ mod tests {
             mail_outcome(&answer(&[("deliveryOutcome", "uncertain")])),
             (UNCERTAIN, "uncertain", None)
         );
+        // an empty answer: what the service call returns when the body failed and recorded its error (no
+        // throwOnError), from before or after the hand-off, so not known
         assert_eq!(mail_outcome(&answer(&[])), (UNCERTAIN, "uncertain", None));
         assert_eq!(
             mail_outcome(&Err(fail("commit failed after the message went out"))),
