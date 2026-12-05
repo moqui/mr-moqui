@@ -785,6 +785,58 @@ fn links_and_tags_resolve_exactly_in_the_memory_index() {
     );
 }
 
+/// A renamed file's root keeps where it was (its `was`, §3.2): the file and each of its items resolve by the old
+/// reference, the items with their ids, in this component or from another.
+#[test]
+fn a_renamed_files_alias_resolves_the_file_and_its_items() {
+    let story = read(
+        ArtifactKind::Hemp,
+        "component://my-site/hemp/story/Fulfil.xml",
+        r#"<process-story title="Fulfil" was="story/FulfilOrder other:story/Older">
+            <activity id="a7k2" actors="Packer"><action>packs</action></activity>
+        </process-story>"#,
+    );
+    assert_eq!(
+        aliases_of(row(&story, "story:my-site:story/Fulfil")),
+        ["my-site:story/FulfilOrder", "other:story/Older"]
+    );
+    assert_eq!(
+        aliases_of(row(&story, "activity:my-site:story/Fulfil#a7k2")),
+        ["my-site:story/FulfilOrder#a7k2", "other:story/Older#a7k2"]
+    );
+    let outline = read(
+        ArtifactKind::Hemp,
+        "component://my-site/hemp/outline/Pack.xml",
+        r#"<screen-outline title="Pack"><section id="s1aa"><element id="e3m9">
+            <link type="designs" ref="story/FulfilOrder#a7k2"/>
+            <link type="target" ref="other:outline/Gone"/>
+        </element></section></screen-outline>"#,
+    );
+    let board = read(
+        ArtifactKind::Board,
+        "component://my-site/hemp/board/Talk.excalidraw",
+        r#"{"elements":[{"link":"hemp:my-site:story/FulfilOrder"}]}"#,
+    );
+    let mut index = crate::index::MemoryIndex::default();
+    for file in [story, outline, board] {
+        index.take_rows("/tmp/x".to_string(), file);
+    }
+    index.resolve_all(&|_| false);
+    let to = |from: &str| -> Vec<Option<&str>> {
+        index
+            .refs
+            .iter()
+            .filter(|(_, row)| row.from == from)
+            .map(|(_, row)| row.to_id.as_deref())
+            .collect()
+    };
+    assert_eq!(
+        to("outline-element:my-site:outline/Pack#e3m9"),
+        [Some("activity:my-site:story/Fulfil#a7k2"), None]
+    );
+    assert_eq!(to("board:my-site:board/Talk"), [Some("story:my-site:story/Fulfil")]);
+}
+
 /// An element's tag is its leading tag comments as the lossless layer's set-tag and remove-tag read them: a tag a blank
 /// line above is no element's, two tag comments directly before an element are both its.
 #[test]

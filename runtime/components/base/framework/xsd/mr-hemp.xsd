@@ -39,6 +39,13 @@ along with this software (see the LICENSE.md file). If not, see
             through it is a warning naming the new reference.</xs:documentation></xs:annotation></xs:attribute>
     </xs:attributeGroup>
 
+    <xs:attributeGroup name="FileAlias">
+        <xs:attribute name="was" type="xs:string"><xs:annotation><xs:documentation>Where a renamed or moved file was, as
+            references to files separated by spaces, the oldest first (story/Old, or other-component:story/Old). Each
+            item of the file was there with its id too. Read only when no file has the reference itself; a link that
+            resolves through it is a warning naming the new reference.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:attributeGroup>
+
     <xs:element name="link">
         <xs:annotation><xs:documentation>A link from the item it is under. Exactly one of ref, artifact and file. Its
             reference type in the artifact index is hemp- and the type.</xs:documentation></xs:annotation>
@@ -110,6 +117,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="objective"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="narrative">
@@ -146,6 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="description"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="actor"/>
             </xs:sequence>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="actor">
@@ -184,6 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:element ref="idea"/>
                 </xs:choice>
             </xs:sequence>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="requirement">
@@ -243,6 +253,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </xs:restriction>
                 </xs:simpleType>
             </xs:attribute>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="activity">
@@ -326,6 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="actor" type="xs:string" use="required"><xs:annotation><xs:documentation>The actor's id;
                 the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="title" type="xs:string"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="paragraph">
@@ -354,6 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story analysed
                 (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="overlap">
@@ -412,6 +425,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="section"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="section">
@@ -485,6 +499,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="statement"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="statement">
@@ -512,6 +527,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="step"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="trigger" type="xs:string">
@@ -542,6 +558,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="field"/>
             </xs:sequence>
             <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="format" type="xs:string">
@@ -565,6 +582,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story tested
                 (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="title" type="xs:string"/>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
 
@@ -578,6 +596,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story reviewed
                 (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attributeGroup ref="FileAlias"/>
         </xs:complexType>
     </xs:element>
     <xs:element name="round">
