@@ -321,6 +321,10 @@ feature("the story editor shows the rows to edit, the selection, the deleted act
         out.includes('"text":"Add"') && out.includes('"text":"Make detailed story"')
         out.includes("moveRow?component=hops-site&rootId=" + ROOT + "&story=Fulfilment&key=a3col&direction=up&hash=" + hash)
         out.includes("Customer places an order.") && out.includes("restoreActivity?")
+        // the derived state's column and filter (P3): the added activity a gap, a3col the least of Returns'
+        out.includes('"fields":["stateLabel"],"title":"State"')
+        out.includes('"gap"') && out.includes('"not analysed"')
+        out.includes('"name":"findState"')
     }
 })
 

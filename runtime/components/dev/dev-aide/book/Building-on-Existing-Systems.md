@@ -37,9 +37,10 @@ system interaction from its descriptions; then designed, once a screen outline e
 interface names a gap or a partial overlap (a data statement alone does not), and implemented once each of those names
 what was built from it (a prototype screen does not count); then the review's marks. A high-level activity takes the
 least advanced state of its detailed story. When one activity is named by several descriptions the partial overlap
-counts first, then the gap, then the overlap, then no system interaction. The story editor shows the state on every row
-and filters by it, and the [Overview](/qapps/dev/Overview) counts the activities of each overlap and gap card, the ones
-not analysed yet, and all of the activities by state.
+counts first, then the gap, then the overlap, then no system interaction. The story editor
+([Requirements](/qapps/dev/Requirements) › [Process Story](/qapps/dev/Requirements/Stories) › Edit) shows the state in
+a column of its rows, and its State filter keeps the activities of one state; the [Overview](/qapps/dev/Overview) counts
+the activities of each overlap and gap card, the ones not analysed yet, and all of the activities by state.
 
 ## Overlap description
 
