@@ -187,31 +187,6 @@ pub(super) fn subscreen_entry(
     Ok(Some(Value::Map(entry)))
 }
 
-/// The walk of `path_names` from `root` when the user may view its target, or None when a JSON error was sent instead:
-/// 404 for a path that names no screen, 403 for a target the user may not view.
-fn resolve_permitted(
-    state: &RenderState,
-    root: &str,
-    path_names: &[String],
-) -> Result<Option<std::sync::Arc<ScreenUrlInfo>>, Error> {
-    let info = match ScreenUrlInfo::resolve(&state.factory, root, path_names, 0) {
-        Ok(info) => info,
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            web::send_json_error(404, &format!("Screen not found for path {path_names:?}"));
-            return Ok(None);
-        }
-        Err(err) => return Err(err),
-    };
-    if !permitted_under(
-        &info.path_defs[..info.path_defs.len().saturating_sub(1)],
-        &info.target_screen,
-    ) {
-        web::send_json_error(403, &format!("View not permitted for path {path_names:?}"));
-        return Ok(None);
-    }
-    Ok(Some(info))
-}
-
 /// The menu data for `path_names`, or None when a JSON error was sent instead: 401 without a user, 404
 /// for a path that names no screen, 403 for a screen the user may not view.
 ///
@@ -231,19 +206,36 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         .first()
         .map(|def| def.location.clone())
         .ok_or_else(|| Error::new("no root screen"))?;
-    let Some(mut info) = resolve_permitted(state, &root, path_names)? else {
+    let info = match ScreenUrlInfo::resolve(&state.factory, &root, path_names, 0) {
+        Ok(info) => info,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            web::send_json_error(404, &format!("Screen not found for path {path_names:?}"));
+            return Ok(None);
+        }
+        Err(err) => return Err(err),
+    };
+    if !permitted_under(
+        &info.path_defs[..info.path_defs.len().saturating_sub(1)],
+        &info.target_screen,
+    ) {
+        web::send_json_error(403, &format!("View not permitted for path {path_names:?}"));
+        return Ok(None);
+    }
+
+    let mut full_path = info.full_path.clone();
+    let extra = info.extra_path.clone();
+    if !extra.is_empty() {
+        full_path.truncate(full_path.len().saturating_sub(extra.len()));
+    }
+    let Some(last_item) = full_path.last().cloned() else {
+        web::send_json_error(404, &format!("Screen not found for path {path_names:?}"));
         return Ok(None);
     };
 
     // A subscreen's own condition reads what the screens above it set in their always-actions (the app root's appRoot,
     // a 360's tab list), as when the page renders; so when a listed subscreen has one, the always-actions of the path
-    // below the root (whose own ran for this transition) run first, as a render runs them. A `conditional-default` (or
-    // a conditional `SubscreensDefault` row) that chose a default of the path reads them too: the path is resolved again
-    // once they ran, so the shell, which loads the menu data's last path, opens the default the app would choose
-    // (CS-UI-003: a shared Customer360 opened its plain default, which Customer Service does not offer).
-    let levels = info.full_path.len().saturating_sub(info.extra_path.len());
-    let conditional_default = !info.reusable;
-    let conditions = needs_conditions(state, &info, levels) || conditional_default;
+    // below the root (whose own ran for this transition) run first, as a render runs them.
+    let conditions = needs_conditions(state, &info, full_path.len());
     if conditions {
         let mut frames = Frames::untracked();
         for (index, def) in info.path_defs.iter().enumerate() {
@@ -274,22 +266,6 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             }
         }
     }
-    if conditional_default {
-        let Some(chosen) = resolve_permitted(state, &root, path_names)? else {
-            return Ok(None);
-        };
-        info = chosen;
-    }
-
-    let mut full_path = info.full_path.clone();
-    let extra = info.extra_path.clone();
-    if !extra.is_empty() {
-        full_path.truncate(full_path.len().saturating_sub(extra.len()));
-    }
-    let Some(last_item) = full_path.last().cloned() else {
-        web::send_json_error(404, &format!("Screen not found for path {path_names:?}"));
-        return Ok(None);
-    };
     // Menu titles may come from values set in pre-actions: they run for every screen except the first two
     // (webroot and the app root), and an error in one is logged and does not stop the menu.
     {
