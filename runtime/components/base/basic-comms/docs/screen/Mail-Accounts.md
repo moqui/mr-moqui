@@ -20,7 +20,7 @@ Settings, Mail accounts, **Add an account** walks through five steps.
    server's folders map to Inbox, Sent, Drafts, Spam, Trash and Archive, and can **Send a test message**. **Continue
    anyway** adds an account that does not work yet; it says what is wrong until it is fixed.
 4. **Options**: the name in the Inbox; how far back to bring in mail (the last 30 days, 3 months, the last year, or all
-   of it); whether its mail goes on customer and supplier records, where an app on this server keeps contacts (only
+   of it); where an app on this server keeps contacts, whether its mail goes on customer and supplier records (only
    what you link, best for your own mail, or every message with a known contact, best for a team address); and for a
    shared account the people who share it, each with **Read**, **Read and send** or **Read, send and manage the
    account**.

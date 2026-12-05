@@ -7,8 +7,8 @@ has the same chat, smaller, on any screen.
 
 The rail lists your rooms, pinned ones first, with unread and mention counts. Its filters: **All**, **Unread**,
 **Mentions**, **Activity** (your mentions, replies to you and reactions to your messages across rooms), **Threads** (the
-threads you started or wrote in), **Direct**, **Rooms** and **Records** (the rooms of records, where an app on this
-server keeps them), and when there are some, **Phone**, **Spam & blocked** and **Archived**.
+threads you started or wrote in), **Direct**, **Rooms** and **Records** (the rooms of records, offered where an app on
+this server keeps them), and when there are some, **Phone**, **Spam & blocked** and **Archived**.
 
 - **New direct message** takes one person, or several for a group message; with a name a group becomes a private room.
   A conversation you already have with them opens again.

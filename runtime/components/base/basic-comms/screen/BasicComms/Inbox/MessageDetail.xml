@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     collapsed. By emailMessageId, or by communicationEventId (an internal message, or the email of one). The message comes
     through get#MessageDetail (org.moqui.comms.InboxServices.run#Operation), which checks the user's accounts and the message's visibility: one the
     user may not see is "not found". Actions: Open in Inbox, Reply, Resend (bounced and system mail, confirmed), Download
-    .eml, Print, Link to a record. -->
+    .eml, Print, Link to a record (only where an app answers the Inbox: linking a message to a record is an app's, as in Mail). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Message" default-menu-include="false">
 
@@ -112,6 +112,10 @@ along with this software (see the LICENSE.md file). If not, see
             fileList = detail ? detail.attachmentList : []
             commEventList = detail ? detail.commEventList : []
             linkList = detail ? detail.linkList : []
+            // linking to a record is an app's (its inbox-source provider answers search#LinkRecords and link#ThreadRecord); a
+            // plain server has none, so the dialog is not offered there
+            recordsAvailable = Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#Providers').parameter('hook', 'inbox-source')
+                    .call()?.providerList || []).length > 0
             sourceText = detail ? [detail.headersText || '', '', detail.text || detail.html || ''].join('\n') : ''
         ]]></script>
     </actions>
@@ -141,7 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="${printUrl}" url-type="plain" text="Print" icon="sym_o_print" link-type="anchor" target-window="_blank" condition="printUrl"/>
                         <link url="resend" text="Resend" icon="sym_o_forward_to_inbox" btn-type="warning" condition="detail.canResend"
                                 confirmation="Send this message again to its recipients?" parameter-map="{emailMessageId:detail.emailMessageId}"/>
-                        <container-dialog id="LinkRecordDialog" button-text="Link to a record" icon="sym_o_add_link" width="520">
+                        <container-dialog id="LinkRecordDialog" condition="recordsAvailable" button-text="Link to a record" icon="sym_o_add_link" width="520">
                             <form-single name="LinkRecordForm" transition="linkRecord">
                                 <field name="emailMessageId" from="detail.emailMessageId"><default-field><hidden/></default-field></field>
                                 <field name="communicationEventId" from="detail.communicationEventId"><default-field><hidden/></default-field></field>

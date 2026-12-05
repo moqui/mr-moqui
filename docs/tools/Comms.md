@@ -167,10 +167,11 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   an encrypted chat, which opens a new encrypted chat that links back to the plain one, and from then on the encrypted
   one opens. New room's Encrypted follows the same rule until you set it. Its messages, reactions and files are encrypted in your browser and read only on the
   devices of its members; the room shows a lock, and the room list says "Encrypted message". It cannot be turned off,
-  and it gives up what needs the server to read it: search, link previews, agents, polls, bridges, forwards, filing on
-  records and Create from; the terminal lists it but cannot read or write it. Set up the key backup in Settings, My
-  devices, and keep the recovery key it shows once: a new browser reads older messages only after Restore with it (or
-  when another of your devices shares the keys). My devices also verifies your devices (compare emoji, or scan a QR
+  and it gives up what needs the server to read it: search, link previews, agents, polls, cards, events, bridges,
+  forwards, filing on records and Create from; the terminal lists it but cannot read or write it. Set up the key backup
+  in Settings, My devices, and keep the recovery key it shows once: a new browser reads older messages only after
+  Restore with it (or when another of your devices shares the keys). My devices also verifies your devices (compare
+  emoji, or scan a QR
   code), and says when it waits for the other device. Search says an encrypted room is not searched. Open the room in any tab: the tab that holds this browser's keys does the work for the others. Every call in an
   encrypted room is end-to-end encrypted, a direct one too: its Room settings show the calls' setting on, and a phone
   or a guest cannot join. With only verified devices on, your message says who cannot read it, with Verify; and a
@@ -273,9 +274,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   and read markers, and the same presence as the web. A room that is end-to-end encrypted in Moqui does not open in an
   XMPP app. Messages two XMPP apps encrypt with OMEMO stay between them: the web shows "Encrypted message (OMEMO)". See
   [XMPP](../interfaces/XMPP.md).
-- <a id="calls"></a>**Calls.** Video and audio calls with one person or several, and a chat room's call that its
-  members join. New call in Calls, or Voice call and Video call in a room's header (in the tray's Chat tab, its menu): a
-  direct room calls the person, a group room starts a call its members join from the room, and an encrypted room's call
+- <a id="calls"></a>**Calls.** Video and audio calls with one person or several, and a chat room's call, which rings
+  its members. New call in Calls, or Voice call and Video call in a room's header (in the tray's Chat tab, its menu): a
+  direct room calls the person, a group room's call rings its members, who can also join it from the room while it
+  lasts, and an encrypted room's call
   is end-to-end encrypted. A call rings in every tab of the callee, with Answer, Answer with
   audio only, Decline and Decline with a message (a few ready texts, or your own, sent to the caller in your direct room)
   in the ring bar, and by Web Push on a device whose page is closed. On a phone the call takes the whole screen: the
@@ -283,13 +285,14 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   the browser can choose), video, switch camera, add people and hang up; on a desktop the call shows in a panel at the
   right of the screen you are on, with Open full size for the grid. Turn on video in a voice call, or turn it off in a
   video call: it is the same call, and the others are asked whether to do the same. Picture in picture puts the call in
-  a small window over your other windows (Chrome and Edge), else in the small window at the bottom right of the page.
+  a small window over your other windows (Chrome and Edge), else in the page's small call window.
   In a call: mute, video,
   share the screen, raise a hand, reactions, the participants, the grid or the speaker view (the one speaking, or a
   screen share, large), and Leave; the host of a group call can end it for everyone. A person whose bandwidth is too low
-  gets audio only, and their tile says so. Going to another screen keeps the call in the small window at the bottom
-  right. **Move to this device:** while you are in a call on another device (or tab), every other page of yours shows it
-  with Move to this device; the call moves without a gap for the others, and the first device leaves once this one is
+  gets audio only, and their tile says so. Going to another screen keeps the call in the small call window (at the
+  bottom right on a narrow screen). **Move to this device:** while you are in a call on another device (or tab), every
+  other page of yours shows it with Move to this device; the call moves without a gap for the others, and the first
+  device leaves once this one is
   connected (a call going straight between two devices first moves to the server, a short gap). **Call waiting:** a
   call that rings while you are in one offers Hold and answer (the first call waits on hold, and the others in it see
   that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Placed, Answered) with Call back (an end-to-end
@@ -559,7 +562,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   recording waits until all have. A phone in the call hears a tone instead, and presses 1 to acknowledge or hangs up to
   withdraw; it hears another tone when captions turn on. Calls, Recordings lists the recordings you made and those of calls you host: play one
   part with everyone's audio and video together, download each file, and delete your own. The terminal lists them with
-  Delete. Recordings are deleted after the server's retention period ([Call recording](../interfaces/Call-Recording.md)).
+  Delete. Where the server keeps recordings for a set time, they are deleted after it ([Call
+  recording](../interfaces/Call-Recording.md)).
 - **Captions.** Where the administrator turned them on (`calls/captions@enabled`) and a speech to text model is set up,
   anyone in a call can press CC. Everyone in the call, including people who join later, sees that captions are on and
   which service hears what they say; each line names its speaker. When the service is slow or down, the captions say
@@ -602,10 +606,14 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   message plays, then `7` deletes it, `9` saves it and `#` skips to the next. The email notice has only a link unless you
   turn on the audio or the transcript in it; turning one on warns that mail cannot be recalled. See
   [Voicemail](../interfaces/Voicemail.md).
-- <a id="call-handling"></a>**Call handling.** Settings, Call handling: do not disturb (calls go straight to
-  voicemail; it is your status, the same as the account menu's), call waiting (off: a call while you are in one goes to
-  voicemail or your busy rule), ring my mobile too (with its number, and only while a schedule is open if you choose),
-  Hide my number, and your rules, read in order: reject callers with no number; reject, accept only, or forward the
+- <a id="call-handling"></a>**Call handling.** Settings, Call handling: do not disturb (your status, the same as the
+  account menu's). On do not disturb a call to your phone number goes to voicemail, once your reject, accept-only and
+  forward-list rules have had their turn; a call from someone here still rings the pages you have open, but rings your
+  other devices (Web Push, the phone app) and your desk and soft phones only from the people in Settings, Chat, Calls
+  that ring through, or as the same person's or number's second call within 3 minutes. The page also has call waiting
+  (off: a call while you are in one goes to voicemail or your busy rule), ring my mobile too (with its number, and only
+  while a schedule is open if you choose), Hide my number, and your rules, read in order: reject callers with no number;
+  reject, accept only, or forward the
   callers on one of your lists; forward all calls; when busy; when not answered. Each goes to a number, a person, a ring
   group, voicemail or a refusal, and can apply only while a schedule is open or closed (business hours, holidays, in the
   schedule's time zone). Your caller lists are numbers, or prefixes ending in `*`. Calls go to outside numbers (your
@@ -662,9 +670,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   of each member it is for, by the room's level (a muted room as Mentions), not once it is read on another device (a
   read there removes the notification), held on do not disturb and sent as one summary per room when it ends, and
   encrypted to the device: the push service sees no text. A missed call and a voicemail push as messages in their
-  room. A reaction to your message shows in the room, never as a push. On do not disturb a call still rings, your
-  apps and your desk and soft phones, from the people in Settings, Chat, Calls that ring through, and as the same
-  person's or number's second call within 3 minutes ([Qvt-Client, Chat push](../ui/Qvt-Client.md#install-and-web-push)).
+  room. A reaction to your message shows in the room, never as a push. What do not disturb does to calls is under
+  [Call handling](#call-handling) ([Qvt-Client, Chat push](../ui/Qvt-Client.md#install-and-web-push)).
 
 ### Whiteboards
 

@@ -29,8 +29,7 @@ list offers it, **Block sender** for whoever manages the account (its mail then 
   is taken), when you have a drive.
 - An invitation shows its event; where an app on this server keeps a calendar, with Yes, Maybe and No.
 - **Link to a record** files the message on a record found by its id or name, and **Create a task**, **a request** or
-  **an event** opens a form for a new one, where an app on this server keeps such records. Where none is installed the
-  items still show, but Link to a record finds no record and Create answers that this is not available here.
+  **an event** opens a form for a new one. They are offered only where an app on this server keeps such records.
 - On a shared account you may only read, only Mark read and unread is offered, and there is no reply.
 
 ### Search

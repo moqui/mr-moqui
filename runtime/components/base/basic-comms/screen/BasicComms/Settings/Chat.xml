@@ -599,7 +599,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-single>
                 </box-body></container-box>
                 <container-box><box-header title="Blocked people"/><box-body>
-                    <label type="p" text="Their messages are hidden from you in shared rooms and do not notify you, their calls do not ring you, and they cannot start a chat with you or add you to a room. They are not told."
+                    <label type="p" text="Their messages are hidden from you in shared rooms and do not notify you, their calls do not ring you, and they cannot start a chat with you or add you to a private room. They are not told."
                             style="text-caption m-muted q-mt-none"/>
                     <section name="NoBlocked" condition="!blockedList.length"><widgets>
                         <label type="p" text="Nobody blocked" style="text-body2"/>
