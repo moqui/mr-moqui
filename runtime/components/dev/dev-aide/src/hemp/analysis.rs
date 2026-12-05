@@ -519,16 +519,21 @@ fn get_analysis(
     let story = super::file_ref(&path).to_string();
     let name = story.strip_prefix("story/").unwrap_or(&story).to_string();
     let analysis_path = format!("analysis/{name}.xml");
+    // the story read and parsed once: its hash, its rows, and what the state reads of it
     let story_file = super::require_file(&context, &set, &path)?;
-    if outline_of(&story_file.text)?.name != "process-story" {
+    let story_outline = outline_of(&story_file.text)?;
+    if story_outline.name != "process-story" {
         return Err(LibError::new(format!("{path} is no process story")));
     }
-    let mut rows: Vec<Row> = catalog
-        .rows(&set.component, &path)
+    let all_rows = super::read::story_rows(&story_outline, &set.component, &|token| {
+        catalog.actor_name(&set.component, token)
+    });
+    let given = super::state::story_of_rows(&set.component, &path, &all_rows);
+    let mut rows: Vec<Row> = all_rows
         .into_iter()
         .filter(|row| row.kind == "activity" && !row.removed)
         .collect();
-    let (loaded_sets, existing) = super::state::load(&context, &catalog.sets);
+    let (loaded_sets, existing) = super::state::load(&context, &catalog.sets, Some(&given));
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
     with_states(&mut rows, &set.component, &path, &states);
     let analysis = read_file(&context, &set, &analysis_path)?;

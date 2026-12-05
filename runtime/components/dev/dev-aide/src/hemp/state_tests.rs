@@ -296,6 +296,34 @@ fn built(component: &str, stories: &[(&str, &[(&str, Option<&str>)])], overlaps:
 }
 
 #[test]
+fn a_story_read_from_its_rows_is_the_story_the_set_reads() {
+    let (_scratch, sets) = sets("rows-story");
+    let outline = super::super::outline_of(&format!("{HEAD}\n{MAIN}\n")).unwrap();
+    let rows = super::super::read::story_rows(&outline, "st-site", &|token| token.to_string());
+    let from_rows = story_of_rows("st-site", "story/Main.xml", &rows);
+    let read = sets[0]
+        .stories
+        .iter()
+        .find(|story| story.reference == "st-site:story/Main")
+        .unwrap();
+    let shape = |story: &Story| -> Vec<(String, Vec<String>, Option<String>)> {
+        story
+            .activities
+            .iter()
+            .map(|activity| {
+                (
+                    activity.reference.clone(),
+                    activity.actors.clone(),
+                    activity.detail.clone(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(from_rows.reference, read.reference);
+    assert_eq!(shape(&from_rows), shape(read));
+}
+
+#[test]
 fn a_story_two_activities_detail_is_the_same_story_both_times() {
     // Mid's two activities both detail Shared, whose one activity is an overlap; m2 itself is not analysed, m1 an
     // overlap. Each is Shared's state, so Mid's least is the overlap, whichever is walked first, and Top's too.

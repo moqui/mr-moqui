@@ -36,8 +36,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
+use super::read::Row;
 use super::Set;
-use crate::overview::{Activity, Analysed, HempSet, IndexJoins, Joins};
+use crate::overview::{Activity, Analysed, HempSet, IndexJoins, Joins, Story};
 use crate::workspace::Context;
 
 /// An activity's derived state, least advanced first: the order is what "least advanced" of a high-level activity
@@ -359,17 +360,40 @@ impl<'a> States<'a> {
 
 /// The sets the state of a service's rows reads: each of `scope` (the sets a reference reaches, [`super::scope`]) read
 /// from its files as the Overview reads them, and which of their [`States::ids`] the index has (`None` while it is not
-/// built).
-pub(crate) fn load(context: &Context, scope: &[Set]) -> (Vec<HempSet>, Option<BTreeSet<String>>) {
+/// built). `given` is a story the caller parsed already for its rows (with [`story_of_rows`]), taken instead of reading
+/// its file again.
+pub(crate) fn load(
+    context: &Context,
+    scope: &[Set],
+    given: Option<&Story>,
+) -> (Vec<HempSet>, Option<BTreeSet<String>>) {
     let sets: Vec<HempSet> = scope
         .iter()
-        .map(|set| crate::overview::read_set(&set.component, &set.component_dir()))
+        .map(|set| crate::overview::read_set_with(&set.component, &set.component_dir(), given))
         .collect();
     let joins = IndexJoins {
         factory: &context.factory,
     };
     let existing = joins.existing(&States::ids(&sets));
     (sets, existing)
+}
+
+/// The story `path` (`story/Fulfil.xml`) of `component` as the state reads it, from its rows as a service read them:
+/// each live activity with an id, its actors and its detailed story with its component.
+pub(crate) fn story_of_rows(component: &str, path: &str, rows: &[Row]) -> Story {
+    let reference = format!("{component}:{}", super::file_ref(path));
+    Story {
+        activities: rows
+            .iter()
+            .filter(|row| row.kind == "activity" && !row.removed && !row.id.is_empty())
+            .map(|row| Activity {
+                reference: format!("{reference}#{}", row.id),
+                actors: row.actors.split_whitespace().map(str::to_string).collect(),
+                detail: Some(row.detail_reference.clone()).filter(|detail| !detail.is_empty()),
+            })
+            .collect(),
+        reference,
+    }
 }
 
 #[cfg(test)]

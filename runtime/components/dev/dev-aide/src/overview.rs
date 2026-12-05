@@ -323,6 +323,12 @@ fn merged(root: &MNode, element: &str, component: &str) -> Item {
 
 /// Reads the HEMP set of `component` from its directory `dir` (the component's), every file kind the Overview counts.
 pub(crate) fn read_set(component: &str, dir: &Path) -> HempSet {
+    read_set_with(component, dir, None)
+}
+
+/// [`read_set`], with `given` taken for the story of its reference instead of reading that file again (a service that
+/// parsed the story for its rows already).
+pub(crate) fn read_set_with(component: &str, dir: &Path, given: Option<&Story>) -> HempSet {
     let hemp = dir.join(HEMP_DIR);
     let mut set = HempSet {
         component: component.to_string(),
@@ -374,7 +380,14 @@ pub(crate) fn read_set(component: &str, dir: &Path) -> HempSet {
         _ => None,
     }) {
         for path in xml_files(&hemp.join(dir)) {
-            let (Some(root), Some(reference)) = (parse(&path), file_ref(&path, dir)) else {
+            let Some(reference) = file_ref(&path, dir) else {
+                continue;
+            };
+            if let Some(story) = given.filter(|story| kind == "story" && story.reference == reference) {
+                set.stories.push(story.clone());
+                continue;
+            }
+            let Some(root) = parse(&path) else {
                 continue;
             };
             match kind {

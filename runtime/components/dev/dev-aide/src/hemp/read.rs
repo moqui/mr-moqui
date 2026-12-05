@@ -668,7 +668,9 @@ fn get_story(
     let mut all = story_rows(&outline, &set.component, &|token| {
         catalog.actor_name(&set.component, token)
     });
-    let (loaded_sets, existing) = super::state::load(&context, &catalog.sets);
+    // the story parsed once: its rows are what the state reads of it
+    let story = super::state::story_of_rows(&set.component, &path, &all);
+    let (loaded_sets, existing) = super::state::load(&context, &catalog.sets, Some(&story));
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
     with_states(&mut all, &set.component, &path, &states);
     let actor = text(parameters, "actor");
