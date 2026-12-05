@@ -2,8 +2,9 @@
 // from the site component, add a list column, find where a service is used, write a spec from a Try in the sim, and
 // try a service as proposed text defines it (F14: an edit, a change set of the user's; another user's change set, a
 // real run over proposed text and a reader's try refused); and two of the HEMP role skills (plans/Dev-HEMP.md §10,
-// §11 P7): an interview written as a process story with its parked idea, and a Screen Outline drafted from gap
-// activities, each element linked, with no board written.
+// §11 P7): an interview written as a process story with its parked idea, a Screen Outline drafted from gap
+// activities, each element linked, with no board written, and a data statement built into the model with its link and
+// its tag in one change set.
 // The example component stands in for the site component for the run (Settings' siteComponents), so the extensions land
 // in a component that is loaded; the files the tasks write are put back after each task. Run with the recorded replies
 // and no model, or with a model (a key from the environment; nightly, and before a phase closes):
@@ -433,6 +434,48 @@ agentSpec({
                 // a board's shapes are made in the browser: the agent writes no board, in hemp/ or anywhere
                 const boards = proposedFiles(run).filter((file) => /\.excalidraw$/.test(file))
                 assert(boards.length == 0, `a board was proposed: ${boards.join(", ")}`)
+            },
+        },
+        {
+            // hemp-data (the System Architect): a data statement built into the model, as Add to data model does it: the
+            // statement's implements link and the tag naming it before the field, in one change set, the field an
+            // extension in the site component since the entity is upstream (plans/Dev-HEMP.md §3.4)
+            name: "add a data statement's field to the model with its link and tag",
+            start: { path: "/apps/dev/TechnicalDesign/DataStatements", parameters: { component: SITE } },
+            say: "In the example component, write the data statement \"User Account has a nickname.\" in a new data " +
+                "concept User Account, for the activity where the group manager assigns tasks to a member of their " +
+                "group, and add it to the data model as a nickname field of user accounts.",
+            approvals: ["approve"],
+            setup() { keepDir(HEMP_DIR); keepDir(ENTITY_DIR) },
+            cleanup() { try { restoreWritten() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "skill", args: { name: "hemp-data" } }, { tool: "propose_edit" }],
+                results: [{ tool: "propose_edit", result: /2 of 2 files written/ }],
+                answer: /nickname/,
+            },
+            verify(run) {
+                noteWritten(run)
+                const concepts = wrote.filter((file) => file.startsWith(`${HEMP_DIR}/data-statement/`) && file.endsWith(".xml"))
+                assert(concepts.length == 1, `one data concept was not written: ${concepts.join(", ")}`)
+                const concept = textOf(concepts[0])
+                assert(idProblems(concept, "d").length == 0, idProblems(concept, "d").join("; "))
+                const statement = itemsOf(concept, "statement").find((item) => /nickname/i.test(item.body))
+                assert(statement, "no statement of the nickname")
+                assert(/<link\s[^>]*type="designs"[^>]*ref="story\/GroupManagerReviewsGroupTasks#ax09q"/.test(statement.body),
+                    "the statement does not design the activity of assigning tasks")
+                assert(/<link\s[^>]*type="implements"[^>]*artifact="field:moqui\.security\.UserAccount\.nickname"/.test(statement.body),
+                    "the statement does not name the field made for it")
+                // the tag names the statement by its reference, with its component, directly before the field
+                const reference = `${SITE}:data-statement/${concepts[0].replace(/^.*\/data-statement\//, "").replace(/\.xml$/, "")}#${attrOf(statement.attrs, "id")}`
+                const entities = wrote.filter((file) => file.startsWith(`${ENTITY_DIR}/`)).map(textOf)
+                assert(entities.some((text) => /<extend-entity\s[^>]*entity-name="(moqui\.security\.)?UserAccount"/.test(text)),
+                    "no extend-entity of UserAccount in an entity file of the site")
+                const tagged = new RegExp(`<!--\\s*hemp:[^>]*${reference.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}[^>]*-->\\s*<field\\s[^>]*name="nickname"`)
+                assert(entities.some((text) => tagged.test(text)), `no tag naming ${reference} directly before the nickname field`)
+                // every file of the change set is the site's: an upstream file is never tagged or edited
+                assert(proposedFiles(run).every((file) => siteLocation(file) != null), "a file outside the site was proposed")
+                assert(!run.calls.some((call) => call.tool == "propose_edit" && /hemp\.(untagged|unlinked)|"proposed":false/.test(String(call.result || ""))),
+                    "the change set left a link without its tag, or a tag without its link")
             },
         },
     ],
