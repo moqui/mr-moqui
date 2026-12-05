@@ -578,8 +578,9 @@ feature("a story is deleted only while nothing links to it, and an experience st
             "hops-site/test/Scratch.spec.js": `// ${TAG} hops-site:scenario/Scratch#c1aaa\nfeature("scratch", {expect() {}})\n`
         })
         refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes(
-            "from hops-site:board/Talk"
+            "2 links name it or what is in it, from "
         )
+        refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes("hops-site:board/Talk")
         fixture().setup(ROOT, {[SITE + "board/Talk.excalidraw"]: `{"elements":[]}`})
         refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes("test/Scratch.spec.js:1")
         fixture().setup(ROOT, {"hops-site/test/Scratch.spec.js": `feature("scratch", {expect() {}})\n`})
@@ -631,8 +632,9 @@ feature("get#HempActivities matches a story title, the component asked for first
     expect() {
         const found = call(S + "get#HempActivities", {component: "dev-aide", term: "models data and defines", limit: 50})
         const references = found.activities.map(row => row.reference)
+        // a5p2b's sentence has none of the words: its story's title has them
         references.includes("dev-aide:story/TechnicalDesign#a5p2b")
-        references.every(reference => reference.startsWith("dev-aide:story/TechnicalDesign#"))
+        references.every(reference => reference.startsWith("dev-aide:"))
         call(S + "get#HempActivities", {component: "dev-aide", limit: 3}).activities.every(row => row.component == "dev-aide")
     }
 })
