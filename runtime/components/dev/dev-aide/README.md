@@ -42,7 +42,8 @@ What is here:
   than one screen uses (`process/`); the screens, those services and the Rust modules of `src/hemp/` carry `hemp:`
   tags. Check it with
   `moqui check --hemp runtime/components/dev/dev-aide`.
-- `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes),
+- `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes,
+  and its HEMP role skills `hemp-*.md`, [plans/Dev-HEMP.md §10](../../../../plans/Dev-HEMP.md#10-agents)),
   `template/site` (the Site template; the other kinds are `runtime/components/dev/template`).
 - **Libraries** in Screen and Service & API lists the active edit component's exports. Use on this screen stages the qvt
   declaration in the same buffer as other edits; for a server library, copy the module call into an action. A
@@ -58,8 +59,8 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
   editors against a throw-away root, the HEMP operations on a throw-away root and one render of the story editor (`HempOps`), the Boards' Draw sketch and
   story flow as data, a board's save and its conflict, and one render of the list and of the board editor's terminal
   form (`HempBoards`), the three-way data load, a hosted root on a scratch repository, Replace, the
-  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links and the
-  Book screen.
+  editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links (the
+  sections the skills name among them) and the Book screen.
 - `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections, the edit buffers, the data load, the
   local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in real-engine run of Run locally needs Docker or Podman.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
