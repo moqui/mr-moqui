@@ -1759,6 +1759,10 @@ fn form_list_views_and_the_markdown_view() {
         "'colors':{'todo':'info','doing':'warning'}",
         "'createTransition':'/newTask'",
         "'modes':['week','month','day','list']",
+        // column-labels with no known columns: the map, which the board's columns of the rows' values take
+        // a title with a quote and a backslash is one string literal
+        r"'columns':[],'flow':{},'columnLabels':{'todo':'Owner\'s \\ part'}",
+        "'columns':[],'flow':{},'columnLabels':{'Ada':'Ada L.'}",
         // range-find: the calendar asks the screen's form request for the rows of the dates it shows
         "'rangeFind':true,'rangeUrl':'/actions/Tasks','listName':'taskList'",
         "<template v-slot:card_0><div class=\"m-card-head row no-wrap\"><div class=\"m-card-title\">",
@@ -1920,6 +1924,66 @@ fn a_status_board_has_the_columns_and_flow_of_the_status_type() {
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
+}
+
+/// A board's column-labels titles the columns it names over their descriptions, an empty column of column-order too, from a
+/// `${}` map, value:title pairs (a `${}` in them expanded) or a `${}` list of pairs; a column it leaves out, or gives an empty
+/// title, keeps its description, a value that names an Object member (constructor) is no title, and an expression that fails
+/// is logged as an error and leaves every column its description.
+#[test]
+fn a_boards_column_labels_title_its_columns() {
+    let context = status_context();
+    let _entered = context.enter();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let out = tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
+        make_render(context.factory())
+            .root_screen(render_dir().join("views-status.xml").to_string_lossy().into_owned())
+            .screen_path("")
+            .render_mode("qvt")
+            .render()
+            .unwrap_or_else(|err| panic!("views-status: {err}"))
+            .body_text()
+    });
+    let logged = lines.lock().unwrap().join("\n");
+    assert!(
+        logged.contains("The column-labels of the view-board of form-list Failed in screen ")
+            && logged.contains("views-status.xml failed, its columns keep their descriptions"),
+        "{logged}"
+    );
+    let members = part_of(&out, r#"<m-list-views id="Members_views""#, ">");
+    for expected in [
+        "{'value':'constructor','label':'constructor','color':''}",
+        "{'value':'toString','label':'Text','color':''}",
+        "{'value':'EsRunning','label':'Going','color':'primary'}",
+        "'columnLabels':{'toString':'Text','EsRunning':'Going'}",
+    ] {
+        assert!(members.contains(expected), "{expected} in {members}");
+    }
+    let labelled = part_of(&out, r#"<m-list-views id="Labelled_views""#, ">");
+    for expected in [
+        // EsNotStarted has no card: the column-order column is titled too
+        "{'value':'EsNotStarted','label':'Draft','color':'grey-7'},{'value':'EsRunning','label':'Released','color':'primary'},\
+         {'value':'EsComplete','label':'Complete','color':'positive'}",
+        "{'value':'ZZ_UNKNOWN','label':'ZZ_UNKNOWN','color':''}",
+        "'columnLabels':{'EsNotStarted':'Draft','EsRunning':'Released'}",
+    ] {
+        assert!(labelled.contains(expected), "{expected} in {labelled}");
+    }
+    let paired = part_of(&out, r#"<m-list-views id="Paired_views""#, ">");
+    for expected in [
+        "{'value':'EsRunning','label':'Going','color':'primary'}",
+        "{'value':'EsComplete','label':'Complete','color':'positive'}",
+        "{'value':'ZZ_UNKNOWN','label':'Unknown','color':''}",
+        "'columnLabels':{'EsRunning':'Going','ZZ_UNKNOWN':'Unknown'}",
+    ] {
+        assert!(paired.contains(expected), "{expected} in {paired}");
+    }
+    let failed = part_of(&out, r#"<m-list-views id="Failed_views""#, ">");
+    assert!(
+        failed.contains("{'value':'EsRunning','label':'Running','color':'primary'}")
+            && !failed.contains("columnLabels"),
+        "{failed}"
+    );
 }
 
 /// `scan-input` (style-guide §8.1, WH-SCAN): an m-scan-input over the screen's scanResolve transition with the form and field

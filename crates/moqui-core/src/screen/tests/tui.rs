@@ -1371,6 +1371,63 @@ fn a_row_selection_condition_and_a_board_move_condition_turn_them_off() {
     assert_eq!(selecting.iter().filter(|(_, on)| *on).count(), 1, "{selecting:?}");
 }
 
+/// A board's column-labels titles the columns it names over their descriptions, an empty column of column-order too, from a
+/// `${}` map, value:title pairs or a `${}` list of pairs; a column it leaves out, or gives an empty title, keeps its
+/// description, a value that names an Object member (constructor) is no title, and an expression that fails leaves every
+/// column its description.
+#[test]
+fn a_boards_column_labels_title_its_columns() {
+    let context = super::qvt::status_context();
+    let _entered = context.enter();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("views-status.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("views-status: {err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let titles = |name: &str| -> Vec<(String, String)> {
+        list_named(&doc, name)["views"]["board"]["groups"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no board groups of {name} in {body}"))
+            .iter()
+            .map(|group| {
+                let text = |key: &str| group[key].as_str().unwrap_or("").to_string();
+                (text("value"), text("label"))
+            })
+            .collect()
+    };
+    let title = |value: &str, label: &str| (value.to_string(), label.to_string());
+    let labelled = titles("Labelled");
+    for expected in [
+        title("EsNotStarted", "Draft"),
+        title("EsRunning", "Released"),
+        title("EsComplete", "Complete"),
+        title("ZZ_UNKNOWN", "ZZ_UNKNOWN"),
+    ] {
+        assert!(labelled.contains(&expected), "{expected:?} in {labelled:?}");
+    }
+    let paired = titles("Paired");
+    for expected in [
+        title("EsRunning", "Going"),
+        title("EsComplete", "Complete"),
+        title("ZZ_UNKNOWN", "Unknown"),
+    ] {
+        assert!(paired.contains(&expected), "{expected:?} in {paired:?}");
+    }
+    let members = titles("Members");
+    for expected in [
+        title("constructor", "constructor"),
+        title("toString", "Text"),
+        title("EsRunning", "Going"),
+    ] {
+        assert!(members.contains(&expected), "{expected:?} in {members:?}");
+    }
+    assert!(titles("Failed").contains(&title("EsRunning", "Running")), "{body}");
+    client_model(&body);
+}
+
 /// The exports of a list are URLs of the screen in the export's mode (with the current parameters, which
 /// `a_list_gives_the_users_saved_finds` shows), and Show All is the screen without a page limit; the column choice lists
 /// the fields that have no column.

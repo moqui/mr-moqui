@@ -290,6 +290,16 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="column-order" type="xs:string"><xs:annotation><xs:documentation>A comma list (or a ${}
                     expression of a list) of the column values in order; each is a column even with no card. A status or an
                     enumeration takes its description as the column label.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="column-labels" type="xs:string"><xs:annotation><xs:documentation>The column titles an app
+                    uses in its own words, over the descriptions: a comma list of value:title pairs (a value up to its first
+                    colon, each title localized; a ${} in the list is expanded, as column-order's is), or one ${} expression
+                    of a map from column value to title, of a list of value:title texts or [value, title] pairs, or of a
+                    value:title text. A column it names takes that title, an empty one (column-order with no card) too; any
+                    other column, or one whose title is empty, keeps its status's or enumeration's description (or its
+                    value). Applies to group-field, as column-order does. An expression that fails to evaluate is logged as
+                    an error and the columns keep their descriptions. In a server-static qvt screen the template evaluates a
+                    ${} expression in the browser over the screen's scope, and a ${} inside the pairs is not expanded. For
+                    example column-labels="WeInPlanning:Draft,WeApproved:Released,WeInProgress:Running".</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="status-type-id" type="xs:string"><xs:annotation><xs:documentation>The status type whose
                     statuses are the columns, when the rows may not show every status.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="status-flow-id" type="xs:string"><xs:annotation><xs:documentation>The status flow whose
