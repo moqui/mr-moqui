@@ -603,25 +603,9 @@ fn hemp_problems(
     text: &str,
     reloaded: bool,
 ) -> Vec<moqui_devkit::Problem> {
-    let Some(component) = root.component_of(&resolved.relative) else {
+    let Some((component, location)) = hemp_place(root, resolved) else {
         return Vec::new();
     };
-    let inner = if component.path.is_empty() {
-        resolved.relative.as_str()
-    } else {
-        match resolved.relative.strip_prefix(&format!("{}/", component.path)) {
-            Some(inner) => inner,
-            None => return Vec::new(),
-        }
-    };
-    let in_set = inner
-        .strip_prefix(moqui_devkit::hemp::HEMP_DIR)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .and_then(moqui_devkit::hemp::registry::file_of_path)
-        .is_some();
-    if !in_set {
-        return Vec::new();
-    }
     let upstream_edits = context.upstream_edits();
     let writable = |name: &str| {
         upstream_edits
@@ -635,12 +619,43 @@ fn hemp_problems(
     moqui_devkit::hemp::check::save_problems(
         &context.factory,
         &resolved.path,
-        &format!("component://{}/{inner}", component.name),
-        &component.name,
+        &location,
+        &component,
         text,
         reloaded,
         &scope,
     )
+}
+
+/// The component and location (`component://<component>/hemp/...`) of a file of a component's HEMP set, or `None` for
+/// any other file.
+fn hemp_place(root: &Root, resolved: &confine::Resolved) -> Option<(String, String)> {
+    let component = root.component_of(&resolved.relative)?;
+    let inner = if component.path.is_empty() {
+        resolved.relative.as_str()
+    } else {
+        resolved.relative.strip_prefix(&format!("{}/", component.path))?
+    };
+    inner
+        .strip_prefix(moqui_devkit::hemp::HEMP_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(moqui_devkit::hemp::registry::file_of_path)?;
+    Some((
+        component.name.clone(),
+        format!("component://{}/{inner}", component.name),
+    ))
+}
+
+/// Why a save of `content` is refused before it is written: a story whose detail links would make a loop of detailed
+/// stories (plans/Dev-HEMP.md §3.5, §8: the save that would make one is refused), named, over the index's rows. A
+/// worktree's files are not in the rows, so a worktree's save is checked after it is written instead.
+fn refused_save(context: &Context, root: &Root, resolved: &confine::Resolved, content: &str) -> Option<String> {
+    if root.worktree_of.is_some() {
+        return None;
+    }
+    let (component, location) = hemp_place(root, resolved)?;
+    moqui_devkit::hemp::check::save_loop(&context.factory, &resolved.path, &location, &component, content)
+        .map(|why| format!("{} is not saved: {why}", resolved.relative))
 }
 
 /// The reload and check of a written file, and its git status, into `out`.
@@ -787,6 +802,9 @@ pub(crate) fn save_text_with(
         }
         None => (false, false),
     };
+    if let Some(why) = refused_save(context, root, resolved, content) {
+        return Err(LibError::new(why));
+    }
     let body = match endings {
         Endings::AsGiven => content.to_string(),
         Endings::File => {

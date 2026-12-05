@@ -288,6 +288,55 @@ fn a_detail_loop_across_two_stories_is_an_error_at_each_stories_link() {
     );
 }
 
+/// A story's new text whose detail would close a loop with the stories the index has is named for the save to refuse
+/// (§3.5); one that does not is not.
+#[test]
+fn a_storys_new_text_that_would_make_a_detail_loop_is_named() {
+    let index = index_of(&[
+        ACTORS,
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Summary.xml",
+            r#"<process-story title="Summary">
+    <activity id="a1sm" actors="Packer" detail="story/Fulfil"><action>fulfils</action></activity>
+</process-story>"#,
+        ),
+        (
+            ArtifactKind::Hemp,
+            "my-site",
+            "hemp/story/Fulfil.xml",
+            r#"<process-story title="Fulfil"><activity id="a2fl" actors="Packer"><action>packs</action></activity>
+            </process-story>"#,
+        ),
+    ]);
+    let source = MemorySource::new(&index);
+    let text_of = |text: &str| {
+        let info = FileInfo {
+            path: "/c/my-site/hemp/story/Fulfil.xml",
+            location: "component://my-site/hemp/story/Fulfil.xml",
+            component: "my-site",
+            kind: ArtifactKind::Hemp,
+        };
+        extract(&info, text).unwrap()
+    };
+    let looping = text_of(
+        r#"<process-story title="Fulfil">
+    <activity id="a2fl" actors="Packer" detail="story/Summary"><action>goes back</action></activity>
+</process-story>"#,
+    );
+    assert_eq!(
+        text_loop(&source, &looping).as_deref(),
+        Some("the detailed stories would loop: my-site:story/Fulfil → my-site:story/Summary → my-site:story/Fulfil")
+    );
+    let fine = text_of(
+        r#"<process-story title="Fulfil">
+    <activity id="a2fl" actors="Packer" detail="story/Other"><action>goes on</action></activity>
+</process-story>"#,
+    );
+    assert_eq!(text_loop(&source, &fine), None);
+}
+
 #[test]
 fn an_alias_names_the_new_reference_and_a_wrong_kind_of_target_is_named() {
     let index = index_of(&[

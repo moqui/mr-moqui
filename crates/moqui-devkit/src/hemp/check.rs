@@ -823,20 +823,27 @@ pub fn save_loop(
         return None;
     }
     let read = located(path, location, component).extract_text(factory, text).ok()?;
+    let source = crate::autodoc::source::DbSource::new(std::sync::Arc::clone(factory));
+    text_loop(&source, &read)
+}
+
+/// The loop of detailed stories the story `read` (a story's rows as its new text has them) would make with the other
+/// stories of `source`, named (`the detailed stories would loop: A → B → A`), or `None`.
+#[must_use]
+pub fn text_loop(source: &dyn DocIndex, read: &crate::index::FileIndex) -> Option<String> {
     let story = read
         .artifacts
         .iter()
         .find(|artifact| artifact.kind == "story")?
         .id
         .clone();
-    // this story's details as the text has them, every other story's as the rows do
+    // this story's details as the text has them, every other story's as the index does
     let own: Vec<String> = read
         .refs
         .iter()
         .filter(|row| row.ref_type == "hemp-detail")
         .map(|row| format!("story:{}", row.to_name))
         .collect();
-    let source = crate::autodoc::source::DbSource::new(std::sync::Arc::clone(factory));
     let details = RefCell::new(HashMap::<String, Vec<String>>::new());
     let details_of = |at: &str| -> Vec<String> {
         if at == story {
@@ -846,7 +853,7 @@ pub fn save_loop(
             .borrow_mut()
             .entry(at.to_string())
             .or_insert_with(|| {
-                story_details(&source, at)
+                story_details(source, at)
                     .into_iter()
                     .filter_map(|entry| entry.to_id)
                     .collect()
