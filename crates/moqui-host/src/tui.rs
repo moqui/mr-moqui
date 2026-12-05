@@ -1171,7 +1171,7 @@ fn outcome_from(output: &RenderOutput) -> Result<TransitionOutcome, LinkError> {
 
 /// The messages of a transition's answer, each once: `send_json_redirect` writes them with their types in `messageInfos`
 /// and `send_json_response` adds them joined as `messages`, so `messages` counts only when there is no `messageInfos`
-/// (ACC-UI-028). The errors are not in `messageInfos` and come from `errors`.
+/// (BOSS ACC-UI-028). The errors are not in `messageInfos` and come from `errors`.
 fn outcome_of(value: &serde_json::Value) -> TransitionOutcome {
     let mut messages = Messages::default();
     let mut typed = false;

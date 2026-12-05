@@ -164,7 +164,7 @@ fn a_failed_transition_is_never_a_navigation_and_keeps_its_errors() {
     assert_eq!(repost.parameters.get("b").map(String::as_str), Some("100%"));
 }
 
-/// ACC-UI-028: a transition's answer carries its messages twice, each in `messageInfos` with its type and all of them
+/// BOSS ACC-UI-028: a transition's answer carries its messages twice, each in `messageInfos` with its type and all of them
 /// joined in `messages` (`send_json_response` adds it), so the history kept each message once from the first and
 /// once more from the second. Each message is in the history once; a warning typed `danger` stays an error.
 #[test]
