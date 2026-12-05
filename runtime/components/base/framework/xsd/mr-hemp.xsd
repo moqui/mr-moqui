@@ -1,0 +1,620 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- HEMP: the requirements and designs of a component, the XML files under its hemp/ directory
+    (plans/Dev-HEMP.md §3). No Java counterpart (MR Moqui). The names are the book's (H1). The link registry, which
+    says what each link type is from and to, its flow and whether a tag mirrors it, is
+    crates/moqui-devkit/src/hemp/registry.rs.
+
+    A reference to a HEMP item is <component>:<dir>/<Name>#<id> (my-site:story/FulfilOrder#a7k2); inside a hemp file
+    the component may be left out for an item of the same component (story/FulfilOrder#a7k2). An implementation
+    artifact is named by its artifact index id, whole (service:mysite.PackServices.pack#Shipment).
+
+    Every item a link can name has an id: a letter for its kind and four random lowercase letters or digits, unique in
+    its file (§3.2). A deleted item stays as a tombstone (removed="true"); a moved one records where it was (was). -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+
+    <!-- ===== Shared ===== -->
+
+    <xs:attributeGroup name="ItemIdentity">
+        <xs:attribute name="id" type="xs:string" use="required"><xs:annotation><xs:documentation>The item's id: its
+            kind's letter and four random lowercase letters or digits, unique in the file and never reused. Made by the
+            operation that adds the item.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="removed" type="xs:boolean" default="false"><xs:annotation><xs:documentation>A tombstone: the
+            item was deleted. Its id stays so that an old link, review or commit trailer resolves to "removed", and
+            Restore can bring it back.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="was" type="xs:string"><xs:annotation><xs:documentation>Where a moved item was, as references
+            separated by spaces, the oldest first. Read only when no item has the id itself; a link that resolves
+            through it is a warning naming the new reference.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:attributeGroup>
+
+    <xs:element name="link">
+        <xs:annotation><xs:documentation>A link from the item it is under. Exactly one of ref, artifact and file. Its
+            reference type in the artifact index is hemp- and the type.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="type" use="required">
+                <xs:annotation><xs:documentation>What the link means; the registry says what it may be from and to.</xs:documentation></xs:annotation>
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="objective"><xs:annotation><xs:documentation>An objective to an activity
+                            that serves it.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="requires"><xs:annotation><xs:documentation>A requirement statement to an
+                            activity that meets it.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="incorporates"><xs:annotation><xs:documentation>An idea to an activity
+                            that incorporates it.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="experience"><xs:annotation><xs:documentation>An experience paragraph to
+                            an activity it tells of.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="analysed"><xs:annotation><xs:documentation>An overlap or gap to an
+                            activity it describes.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="existing"><xs:annotation><xs:documentation>An overlap to an upstream
+                            screen or service that supports the activity.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="designs"><xs:annotation><xs:documentation>A design (outline element,
+                            process outline, interface, data statement) to an activity it is based on.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="target"><xs:annotation><xs:documentation>An outline element's response to
+                            the outline of the screen it goes to: the Screen Flow.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="maps"><xs:annotation><xs:documentation>An outline or interface field to
+                            the entity field it shows or carries: the Data Mapping.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="prototype"><xs:annotation><xs:documentation>An outline to its screen
+                            while that screen is the Functional Wireframe.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="implements"><xs:annotation><xs:documentation>A design to the
+                            implementation artifact built from it.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="code"><xs:annotation><xs:documentation>A design to a Rust, .qvue or
+                            client JavaScript file of the component (file="..."): for finding, never counted.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="spec"><xs:annotation><xs:documentation>A test scenario to the spec file
+                            made from it.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="tests"><xs:annotation><xs:documentation>A scenario step to the activity
+                            it tests.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="reviews"><xs:annotation><xs:documentation>A review item to the activity
+                            it reviews.</xs:documentation></xs:annotation></xs:enumeration>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="ref" type="xs:string"><xs:annotation><xs:documentation>A HEMP item:
+                [component:]dir/Name#id, or a whole file without the id.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="artifact" type="xs:string"><xs:annotation><xs:documentation>An implementation artifact by
+                its index id, whole: screen:component://..., form:component://...#Name, service:pkg.Name.verb#noun,
+                field:entity.field, entity:entity, data:component://....</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="file" type="xs:string"><xs:annotation><xs:documentation>A file of the component that the
+                index does not otherwise read, by its path in the component (src/hemp/story.rs).</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="text" type="xs:string">
+        <xs:annotation><xs:documentation>The item's sentence or prose.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="description" type="xs:string">
+        <xs:annotation><xs:documentation>A note about the file or the item: what it covers, not part of its
+            content.</xs:documentation></xs:annotation>
+    </xs:element>
+
+    <!-- ===== Requirements ===== -->
+
+    <xs:element name="business-case">
+        <xs:annotation><xs:documentation>The Business Case, hemp/business-case.xml: why the organization does what its
+            stories tell. Narrative sections, then general objectives with detailed objectives under them.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="narrative"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="objective"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="narrative">
+        <xs:annotation><xs:documentation>A narrative section of the business case: an origin story, the mission, the
+            vision. Markdown.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:simpleContent>
+                <xs:extension base="xs:string">
+                    <xs:attribute name="title" type="xs:string" use="required"/>
+                </xs:extension>
+            </xs:simpleContent>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="objective">
+        <xs:annotation><xs:documentation>An objective, id o....: a general one at the top, detailed ones under it. Links
+            to the activities that serve it (type objective).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="objective"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="priority" type="xs:string"><xs:annotation><xs:documentation>A value of its own (high,
+                medium, low, or a number), not the order in the file.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="actors">
+        <xs:annotation><xs:documentation>The Actor Definitions, hemp/actors.xml: the glossary of who acts in the
+            component's stories.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="actor"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="actor">
+        <xs:annotation><xs:documentation>An Actor Definition. Its id is its name without spaces (BusinessAnalyst), which
+            an activity's actors attribute names. The system being built is never an actor.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+            </xs:sequence>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>The name as stories
+                show it (Business Analyst); the actor's id is this without spaces.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="removed" type="xs:boolean" default="false"><xs:annotation><xs:documentation>A tombstone,
+                as an item's.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="was" type="xs:string"><xs:annotation><xs:documentation>The actor's earlier ids after a
+                rename, separated by spaces.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="nature" default="person">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="person"/>
+                        <xs:enumeration value="system"><xs:annotation><xs:documentation>Another system, never the one
+                            being built.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="organization"/>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="requirements">
+        <xs:annotation><xs:documentation>Requirement Statements and Ideas to Incorporate, hemp/requirements.xml.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:choice minOccurs="0" maxOccurs="unbounded">
+                    <xs:element ref="requirement"/>
+                    <xs:element ref="idea"/>
+                </xs:choice>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="requirement">
+        <xs:annotation><xs:documentation>A Requirement Statement, id r....: a requirement that does not fit a story
+            sentence. Links to the activities that meet it (type requires).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="idea">
+        <xs:annotation><xs:documentation>An Idea to Incorporate, id i....: a crosscutting idea kept until stories
+            incorporate it. Links to the activities that do (type incorporates).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="status" default="open">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="open"/>
+                        <xs:enumeration value="incorporated"><xs:annotation><xs:documentation>Needs at least one
+                            incorporates link.</xs:documentation></xs:annotation></xs:enumeration>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="process-story">
+        <xs:annotation><xs:documentation>A Process Story, hemp/story/Name.xml (the file's name is the story's identity;
+            title is what is shown). Each sentence is an activity: an actor performing an action. The order is the
+            order in the file.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:choice minOccurs="0" maxOccurs="unbounded">
+                    <xs:element ref="activity"/>
+                    <xs:element ref="alternate"/>
+                    <xs:element ref="break"/>
+                    <xs:element ref="period"/>
+                    <xs:element ref="supporting"/>
+                </xs:choice>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attribute name="kind" default="story">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="story"/>
+                        <xs:enumeration value="time-flow"><xs:annotation><xs:documentation>The time flow (H17): its
+                            activities are grouped under periods.</xs:documentation></xs:annotation></xs:enumeration>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="activity">
+        <xs:annotation><xs:documentation>An activity, id a....: "[condition,] Actor action." A high-level activity names
+            its detailed story (detail). A tombstone has no condition or action.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="condition"/>
+                <xs:element minOccurs="0" ref="action"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="actors" type="xs:string"><xs:annotation><xs:documentation>Actor ids, separated by spaces,
+                each defined in actors.xml (this component's, or component:Actor for another's).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="detail" type="xs:string"><xs:annotation><xs:documentation>The detailed story of a
+                high-level activity: story/Name, or component:story/Name in another component. A loop is
+                refused.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="phase" type="xs:string"><xs:annotation><xs:documentation>For trimming scope: now, next,
+                later, or a name of the team's.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="condition" type="xs:string">
+        <xs:annotation><xs:documentation>When the activity happens ("When all items of the order are picked"); shown in
+            italics before the actor.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="action" type="xs:string">
+        <xs:annotation><xs:documentation>What the actor does, an active verb phrase ("packs the shipment"). The verbs are
+            record and review, not submit, enter or display.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="alternate">
+        <xs:annotation><xs:documentation>An alternate flow, kept next to the primary flow after the activity it
+            branches from.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:choice minOccurs="0" maxOccurs="unbounded">
+                    <xs:element ref="activity"/>
+                    <xs:element ref="break"/>
+                </xs:choice>
+            </xs:sequence>
+            <xs:attribute name="after" type="xs:string" use="required"><xs:annotation><xs:documentation>The id of the
+                activity it follows.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="break">
+        <xs:annotation><xs:documentation>A paragraph break.</xs:documentation></xs:annotation>
+        <xs:complexType/>
+    </xs:element>
+    <xs:element name="period">
+        <xs:annotation><xs:documentation>A period of the time flow and the activities it triggers. daily, weekly,
+            monthly, quarterly and yearly are built in and sort in that order; a named period of the flow's own sorts
+            where the file places it.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:choice minOccurs="0" maxOccurs="unbounded">
+                    <xs:element ref="activity"/>
+                    <xs:element ref="alternate"/>
+                    <xs:element ref="break"/>
+                </xs:choice>
+            </xs:sequence>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>daily, weekly,
+                monthly, quarterly, yearly, or a name ("Fiscal period close").</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="supporting">
+        <xs:annotation><xs:documentation>A supporting document of the story: a form, an example report, a field list,
+            kept under hemp/supporting/. Checked to exist; not an artifact.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="file" type="xs:string" use="required"><xs:annotation><xs:documentation>Its path under
+                hemp/ (supporting/PackSlip.pdf).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="experience-story">
+        <xs:annotation><xs:documentation>An Experience Story, hemp/experience/Actor.xml: an actor's day in prose, in
+            paragraphs linked to the activities they tell of.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="paragraph"/>
+            </xs:sequence>
+            <xs:attribute name="actor" type="xs:string" use="required"><xs:annotation><xs:documentation>The actor's id;
+                the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="paragraph">
+        <xs:annotation><xs:documentation>A paragraph, id p...., linked to activities (type experience).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- ===== Existing System ===== -->
+
+    <xs:element name="analysis">
+        <xs:annotation><xs:documentation>Overlap and Gap Descriptions of one story, hemp/analysis/Story.xml: for an
+            activity or a run of them, how the existing system (the upstream components) supports it or not.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:choice minOccurs="0" maxOccurs="unbounded">
+                    <xs:element ref="overlap"/>
+                    <xs:element ref="gap"/>
+                </xs:choice>
+            </xs:sequence>
+            <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story analysed
+                (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="overlap">
+        <xs:annotation><xs:documentation>An Overlap Description, id n....: the activities (type analysed) the existing
+            system supports, the upstream screens and services that do (type existing), and the instructions an end
+            user would follow.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="extent" default="full">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="full"><xs:annotation><xs:documentation>Overlap.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="partial"><xs:annotation><xs:documentation>Partial overlap: designed and
+                            built for what is missing, as a gap is.</xs:documentation></xs:annotation></xs:enumeration>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="gap">
+        <xs:annotation><xs:documentation>A Gap Description, id n....: the activities (type analysed) the existing system
+            does not support and what is missing, or that need no system at all.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="kind" default="gap">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="gap"/>
+                        <xs:enumeration value="no-system-interaction"><xs:annotation><xs:documentation>The activity
+                            involves no system; the text says why.</xs:documentation></xs:annotation></xs:enumeration>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- ===== User Interface Design ===== -->
+
+    <xs:element name="screen-outline">
+        <xs:annotation><xs:documentation>A Screen Outline, hemp/outline/Screen.xml: the screen's sections and elements,
+            what each shows, the interaction and the response. Its own links name the prototype screen (the
+            Functional Wireframe) and then the Screen it became. An image beside it (outline/Screen.png) is an
+            attached wireframe; outline/Screen.excalidraw is a layout sketch.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="section"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="section">
+        <xs:annotation><xs:documentation>A section of the screen, id s.....</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="element"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="element">
+        <xs:annotation><xs:documentation>An element of a section, id e....: links to the activities it is based on (type
+            designs), the outline its response goes to (type target), and optionally the form or transition made for
+            it (type implements).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="shows"/>
+                <xs:element minOccurs="0" ref="interaction"/>
+                <xs:element minOccurs="0" ref="response"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="field"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="kind" default="label">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="label"/>
+                        <xs:enumeration value="link"/>
+                        <xs:enumeration value="button"/>
+                        <xs:enumeration value="form"/>
+                        <xs:enumeration value="table"/>
+                        <xs:enumeration value="field"/>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="label" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="shows" type="xs:string">
+        <xs:annotation><xs:documentation>What the element shows.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="interaction" type="xs:string">
+        <xs:annotation><xs:documentation>What the user does with it.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="response" type="xs:string">
+        <xs:annotation><xs:documentation>The system's response; its target screen is the element's target link.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="field">
+        <xs:annotation><xs:documentation>A field of an outline element or of a system interface, id f....: its mapping to
+            an entity field (type maps) is the Data Mapping.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="label" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- ===== Technical Design ===== -->
+
+    <xs:element name="data-concept">
+        <xs:annotation><xs:documentation>The Data Statements of one data concept, hemp/data-statement/Concept.xml.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="statement"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="statement">
+        <xs:annotation><xs:documentation>A Data Statement, id d....: two data concepts and a verb ("Party has zero to many
+            Contact Mechanisms."). Links to the activities it comes from (type designs) and to the entity, field,
+            relationship or data file made for it (type implements).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="process-outline">
+        <xs:annotation><xs:documentation>A Process Outline, hemp/process/Name.xml: an automated process's trigger and
+            steps in pseudo code. Its links name its activities (type designs) and the service or ECA rule it became
+            (type implements).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" ref="trigger"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="step"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="trigger" type="xs:string">
+        <xs:annotation><xs:documentation>What starts the process: a time, a user action, a data change.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="step">
+        <xs:annotation><xs:documentation>A step of a process outline (id t....) or of a test scenario (id c....; links to
+            the activities it tests, type tests).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="system-interface">
+        <xs:annotation><xs:documentation>A System Interface, hemp/interface/Name.xml: the format, transport and field
+            mapping of one system-to-system interaction. Its links name its activities (type designs) and the service
+            or REST path it became (type implements).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" ref="format"/>
+                <xs:element minOccurs="0" ref="transport"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="field"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="format" type="xs:string">
+        <xs:annotation><xs:documentation>The message format (JSON, XML, CSV, EDI X12 856).</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="transport" type="xs:string">
+        <xs:annotation><xs:documentation>How it travels (REST call, SFTP file, message queue), and who starts it.</xs:documentation></xs:annotation>
+    </xs:element>
+
+    <!-- ===== Review ===== -->
+
+    <xs:element name="test-scenario">
+        <xs:annotation><xs:documentation>A High Level Test Scenario of one story, hemp/scenario/Story.xml: steps in the
+            story's order. Its links name the spec made from it (type spec).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="step"/>
+            </xs:sequence>
+            <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story tested
+                (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="implementation-review">
+        <xs:annotation><xs:documentation>The Implementation Review of one story, hemp/review/Story.xml: in rounds, an
+            item per activity, marked by the Business Analyst and accepted by the Expert User.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="round"/>
+            </xs:sequence>
+            <xs:attribute name="story" type="xs:string" use="required"><xs:annotation><xs:documentation>The story reviewed
+                (story/Name); the file is named for it and renamed with it.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="round">
+        <xs:annotation><xs:documentation>A round of review, started from a commit.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="item"/>
+            </xs:sequence>
+            <xs:attribute name="started" type="xs:string"><xs:annotation><xs:documentation>When, ISO-8601.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="started-by" type="xs:string"/>
+            <xs:attribute name="commit" type="xs:string"><xs:annotation><xs:documentation>The commit the round reviews.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="item">
+        <xs:annotation><xs:documentation>A review item, id v....: one activity (type reviews), its mark and its
+            acceptance, each with who and when.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" ref="text"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="support">
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="supported"><xs:annotation><xs:documentation>Functionally supported.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="not-supported"/>
+                        <xs:enumeration value="not-applicable"><xs:annotation><xs:documentation>Not applicable
+                            (Coarchy's "Condition not met").</xs:documentation></xs:annotation></xs:enumeration>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="support-by" type="xs:string"/>
+            <xs:attribute name="support-date" type="xs:string"/>
+            <xs:attribute name="accepted" type="xs:boolean"/>
+            <xs:attribute name="accepted-by" type="xs:string"/>
+            <xs:attribute name="accepted-date" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+</xs:schema>

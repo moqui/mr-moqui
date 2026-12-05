@@ -34,6 +34,7 @@ pub mod check;
 pub mod deploy;
 pub mod eca;
 pub mod groovy_convert;
+pub mod hemp;
 pub mod index;
 mod lint_hazards;
 pub mod project;
