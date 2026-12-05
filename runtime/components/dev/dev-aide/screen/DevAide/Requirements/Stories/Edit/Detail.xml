@@ -43,7 +43,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const created = lib.write('create#HempStory', {component, rootId, title: detailTitle || '', name: detailName || ''})
-            if (!ec.message.hasError()) lib.write('set#HempActivityDetail', {component, rootId, story, hash, activityId, detail: created.reference})
+            if (!ec.message.hasError()) {
+                lib.write('set#HempActivityDetail', {component, rootId, story, hash, activityId, detail: created.reference})
+                // the story is made either way: say so when it could not be named, so it is not left unlinked unseen
+                if (ec.message.hasError())
+                    ec.message.addError('The story ' + created.reference + ' was made but is not the detailed story of the activity: reload, then pick it in Detailed story')
+            }
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>
