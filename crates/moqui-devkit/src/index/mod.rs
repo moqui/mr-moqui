@@ -28,9 +28,12 @@ pub use moqui_core::devtools::calls;
 pub mod extract;
 mod family;
 pub mod parameter;
+mod query;
 pub mod resolve;
 pub mod rows;
 mod sources;
+
+pub use self::query::{exact, exact_ids, lookup, type_matches, Lookup};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -669,7 +672,14 @@ impl MemoryIndex {
     /// [`Self::refs`], keeping those whose other side is of `kinds` when not empty, as the database index's [`refs`].
     #[must_use]
     pub fn refs_of_kinds(&self, id: &str, direction: Direction, kinds: &[String]) -> Vec<RefEntry> {
-        let mut entries = self.refs(id, direction);
+        self.refs_filtered(id, direction, kinds, "")
+    }
+
+    /// [`Self::refs_of_kinds`] of the reference types `ref_type` ([`type_matches`]), as the database index's
+    /// [`refs_typed`].
+    #[must_use]
+    pub fn refs_filtered(&self, id: &str, direction: Direction, kinds: &[String], ref_type: &str) -> Vec<RefEntry> {
+        let mut entries = self.refs_of_type(id, direction, ref_type);
         if !kinds.is_empty() {
             entries.retain(|item| item.other.as_ref().is_some_and(|other| kinds.contains(&other.kind)));
         }
@@ -713,6 +723,12 @@ impl MemoryIndex {
     /// What uses `id`, or what it uses; for a screen or entity, its transitions, forms and fields too.
     #[must_use]
     pub fn refs(&self, id: &str, direction: Direction) -> Vec<RefEntry> {
+        self.refs_of_type(id, direction, "")
+    }
+
+    /// [`Self::refs`] of the reference types `ref_type` ([`type_matches`]).
+    #[must_use]
+    pub fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Vec<RefEntry> {
         let parameters = with_parameters(id, &[]);
         let mut ids: HashSet<&str> = HashSet::from([id]);
         ids.extend(
@@ -724,6 +740,7 @@ impl MemoryIndex {
         );
         self.refs
             .iter()
+            .filter(|(_, row)| type_matches(ref_type, &row.ref_type))
             .filter(|(_, row)| match direction {
                 Direction::In => row.to_id.as_deref().is_some_and(|to| ids.contains(to)),
                 Direction::Out => ids.contains(row.from.as_str()) && (parameters || !to_parameter(row)),
@@ -858,6 +875,12 @@ impl RefTable<'_> {
     /// What uses `id`, or what it uses, as [`MemoryIndex::refs`].
     #[must_use]
     pub fn refs(&self, id: &str, direction: Direction) -> Vec<RefEntry> {
+        self.refs_of_type(id, direction, "")
+    }
+
+    /// [`Self::refs`] of the reference types `ref_type` ([`type_matches`]), as [`MemoryIndex::refs_of_type`].
+    #[must_use]
+    pub fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Vec<RefEntry> {
         let parameters = with_parameters(id, &[]);
         let mut ids: Vec<&str> = vec![id];
         if let Some(list) = self.children.get(id) {
@@ -877,6 +900,7 @@ impl RefTable<'_> {
             .filter_map(|id| by.get(id))
             .flatten()
             .copied()
+            .filter(|at| type_matches(ref_type, &self.index.refs[*at].1.ref_type))
             .filter(|at| direction == Direction::In || parameters || !to_parameter(&self.index.refs[*at].1))
             .collect();
         found.sort_unstable();
@@ -3165,7 +3189,22 @@ pub fn refs(
     direction: Direction,
     kinds: &[String],
 ) -> Result<Vec<RefEntry>, Error> {
-    refs_of_ids(factory, &[id], direction, kinds)
+    refs_of_ids_typed(factory, &[id], direction, kinds, "")
+}
+
+/// [`refs`] of the reference types `ref_type` ([`type_matches`]), filtered in the query.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn refs_typed(
+    factory: &Arc<ExecutionContextFactory>,
+    id: &str,
+    direction: Direction,
+    kinds: &[String],
+    ref_type: &str,
+) -> Result<Vec<RefEntry>, Error> {
+    refs_of_ids_typed(factory, &[id], direction, kinds, ref_type)
 }
 
 /// The ids in an `IN` list of one query at most.
@@ -3182,6 +3221,22 @@ pub fn refs_of_ids(
     ids: &[&str],
     direction: Direction,
     kinds: &[String],
+) -> Result<Vec<RefEntry>, Error> {
+    refs_of_ids_typed(factory, ids, direction, kinds, "")
+}
+
+/// [`refs_of_ids`] of the reference types `ref_type` ([`type_matches`]): the rows filtered in the query, the calls
+/// observed (type `observed`) only when the filter takes them.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn refs_of_ids_typed(
+    factory: &Arc<ExecutionContextFactory>,
+    ids: &[&str],
+    direction: Direction,
+    kinds: &[String],
+    ref_type: &str,
 ) -> Result<Vec<RefEntry>, Error> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -3217,15 +3272,15 @@ pub fn refs_of_ids(
     };
     let mut rows: Vec<EntityValue> = Vec::new();
     for chunk in near_list.chunks(IN_CHUNK) {
+        let mut find = facade.find(REF)?.disable_authz().condition(Condition::is_in(
+            near,
+            chunk.iter().map(|id| Value::string(id.as_str())).collect(),
+        ));
+        if let Some(of_type) = query::type_condition(ref_type) {
+            find = find.condition(of_type);
+        }
         rows.extend(
-            facade
-                .find(REF)?
-                .disable_authz()
-                .condition(Condition::is_in(
-                    near,
-                    chunk.iter().map(|id| Value::string(id.as_str())).collect(),
-                ))
-                .order_by("filePath", false)
+            find.order_by("filePath", false)
                 .order_by("lineNumber", false)
                 .list()?
                 .values()
@@ -3245,7 +3300,11 @@ pub fn refs_of_ids(
     for indexed in near_list {
         near_ids.entry(observed_form(&indexed)).or_insert(indexed);
     }
-    let observed_ids: Vec<&String> = near_ids.keys().collect();
+    let observed_ids: Vec<&String> = if type_matches(ref_type, "observed") {
+        near_ids.keys().collect()
+    } else {
+        Vec::new()
+    };
     let mut calls: Vec<EntityValue> = Vec::new();
     for chunk in observed_ids.chunks(IN_CHUNK) {
         calls.extend(

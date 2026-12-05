@@ -176,7 +176,7 @@ moqui lsp
 moqui lsp --server https://dev.example.com
 ```
 
-`moqui refs <name>` is the same index from the command line: `--in` (the default) lists the references to an artifact in every component's files, `--out` those made inside its definition, `--kind k` keeps one kind, `--json` prints one object per line. The name is an artifact id (`service:a.B.run#Thing`, `entity:moqui.example.Example`), a full or short name (`place#Order`, `OrderHeader`), or a file.
+`moqui refs <name>` is the same index from the command line: `--in` (the default) lists the references to an artifact in every component's files, `--out` those made inside its definition, `--kind k` keeps one kind of the other side, `--type t` one reference type or a prefix ending in `-` (`hemp-`), `--json` prints one object per line. The name is an artifact id (`service:a.B.run#Thing`, `entity:moqui.example.Example`), a full or short name (`place#Order`, `OrderHeader`), or a file.
 
 ## Service coverage
 

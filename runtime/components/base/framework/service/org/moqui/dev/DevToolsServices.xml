@@ -113,6 +113,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="artifactId" required="true"/>
             <parameter name="direction" default-value="in"/>
             <parameter name="kinds" type="Object"/>
+            <parameter name="refType"><description>Only references of this type (entity-find, hemp-designs), or of the
+                types a prefix ending in - starts (hemp- for every HEMP link); left out, every type.</description></parameter>
             <parameter name="projectId"><description>An allowed project (DevArtifactProject) by its id, read on any
                 instance with the AIDE_READ permission (or a Dev AIDE one on a dev instance); its own index only, never
                 this server's. An unknown or disallowed id is an error.</description></parameter>

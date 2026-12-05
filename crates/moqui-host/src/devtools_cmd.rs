@@ -696,15 +696,18 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// `moqui refs <name> [--in | --out] [--kind k] [--json]`: what uses an artifact (`--in`, the default) or what it uses
-/// (`--out`), from the artifact index read into memory (plans/archive/design-dev-aide.md 7.1, 13.6). The name is an index id
-/// (`entity:moqui.example.Example`), a full or short name (`OrderHeader`, `place#Order`), or a file; `--kind` keeps the
-/// references whose other side is of that kind (entity, field, service, screen, transition, form, seca, ...).
+/// `moqui refs <name> [--in | --out] [--kind k] [--type t] [--json]`: what uses an artifact (`--in`, the default) or
+/// what it uses (`--out`), from the artifact index read into memory (plans/archive/design-dev-aide.md 7.1, 13.6). The
+/// name is an index id (`entity:moqui.example.Example`), a full or short name (`OrderHeader`, `place#Order`), or a
+/// file; `--kind` keeps the references whose other side is of that kind (entity, field, service, screen, transition,
+/// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`, plans/Dev-HEMP.md
+/// §3.5).
 pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     let mut name = None;
     let mut outgoing = false;
     let mut json = false;
     let mut kinds = Vec::new();
+    let mut ref_type = String::new();
     let mut server = None;
     let mut project = None;
     let mut rest = args.iter();
@@ -720,6 +723,8 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
             }
             "--kind" => kinds.extend(rest.next().cloned()),
             other if let Some(kind) = other.strip_prefix("--kind=") => kinds.push(kind.to_string()),
+            "--type" => ref_type = rest.next().ok_or_else(|| crate::usage::command_usage("refs"))?.clone(),
+            other if let Some(found) = other.strip_prefix("--type=") => ref_type = found.to_string(),
             other if other.starts_with('-') => return Err(crate::usage::command_usage("refs")),
             other if name.is_none() => name = Some(other.to_string()),
             _ => return Err(crate::usage::command_usage("refs")),
@@ -728,7 +733,7 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     let name = name.ok_or_else(|| crate::usage::command_usage("refs"))?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
     if let Some(url) = server {
-        return remote_refs(&url, project.as_ref(), &name, outgoing, json, &kinds);
+        return remote_refs(&url, project.as_ref(), &name, outgoing, json, &kinds, &ref_type);
     }
     let factory = model_only(project.as_ref())?;
     let index = MemoryIndex::build(&factory);
@@ -763,7 +768,7 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut count = 0;
     for target in &targets {
-        for found in index.refs(target, direction) {
+        for found in index.refs_of_type(target, direction, &ref_type) {
             if !kinds.is_empty() {
                 let kind = found
                     .other
@@ -811,6 +816,7 @@ fn remote_refs(
     outgoing: bool,
     json: bool,
     kinds: &[String],
+    ref_type: &str,
 ) -> Result<(), Error> {
     #[cfg(feature = "tui")]
     {
@@ -818,9 +824,9 @@ fn remote_refs(
         let direction = if outgoing { "out" } else { "in" };
         // a file: every artifact it defines
         let answer = if Path::new(name).is_file() {
-            remote.file_refs(Path::new(name), direction)?
+            remote.file_refs(Path::new(name), direction, ref_type)?
         } else {
-            remote.refs(name, direction)?
+            remote.refs(name, direction, ref_type)?
         };
         let mut count = 0;
         for row in answer["refs"].as_array().into_iter().flatten() {
@@ -845,16 +851,21 @@ fn remote_refs(
             );
         }
         eprintln!(
-            "moqui refs: {count} reference{} {} {}",
+            "moqui refs: {count} reference{} {} {}{}",
             if count == 1 { "" } else { "s" },
             if outgoing { "from" } else { "to" },
-            answer["artifact"].as_str().unwrap_or(name)
+            answer["artifact"].as_str().unwrap_or(name),
+            if answer["truncated"].as_bool() == Some(true) {
+                format!(" (the server listed the first of {})", answer["count"])
+            } else {
+                String::new()
+            }
         );
         Ok(())
     }
     #[cfg(not(feature = "tui"))]
     {
-        let _ = (project, name, outgoing, json, kinds);
+        let _ = (project, name, outgoing, json, kinds, ref_type);
         Err(Error::new(format!(
             "moqui refs --server {url} needs the tui feature's client"
         )))

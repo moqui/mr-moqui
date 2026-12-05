@@ -56,7 +56,7 @@ impl Default for ArtifactTool {
             "artifact",
             "The Moqui artifact index: find artifacts by name (find), describe one with its file, line and extensions \
              (describe: an entity's fields, a service's parameters, a screen's transitions and forms), list what uses \
-             it or what it uses (refs), or name what is at a line of a file (at). Ids look like \
+             it or what it uses (refs, of one reference type with refType), or name what is at a line of a file (at). Ids look like \
              entity:mantle.order.OrderHeader, service:a.B.verb#Noun, screen:component://..., form:<screen>#Name. \
              Answers name the site components (siteComponents), where extensions go. With project, about another \
              Moqui project's artifacts.",
@@ -73,6 +73,12 @@ impl Default for ArtifactTool {
                     "kinds",
                     "string",
                     "find, refs: kinds, comma separated (entity, service, screen, form, field ...)",
+                ),
+                Property::optional(
+                    "refType",
+                    "string",
+                    "refs: only references of this type (entity-find, service-call, hemp-designs), or of the types a \
+                     prefix ending in - starts (hemp- for every HEMP link)",
                 ),
                 Property::optional(
                     "file",
@@ -170,10 +176,16 @@ impl Source<'_> {
         })
     }
 
-    fn refs(&self, id: &str, direction: Direction, kinds: &[String]) -> Result<Vec<RefEntry>, ToolError> {
+    fn refs(
+        &self,
+        id: &str,
+        direction: Direction,
+        kinds: &[String],
+        ref_type: &str,
+    ) -> Result<Vec<RefEntry>, ToolError> {
         match self {
-            Self::Own(context) => index::refs(&context.factory, id, direction, kinds).map_err(failed),
-            Self::Project(project) => Ok(project.refs(id, direction, kinds)),
+            Self::Own(context) => index::refs_typed(&context.factory, id, direction, kinds, ref_type).map_err(failed),
+            Self::Project(project) => Ok(project.refs(id, direction, kinds, ref_type)),
         }
     }
 
@@ -316,8 +328,8 @@ fn answer(source: &Source<'_>, action: &str, args: &Json) -> Result<Json, ToolEr
 
 fn describe(source: &Source<'_>, id: &str) -> Result<Json, ToolError> {
     let artifact = source.named(id)?;
-    let users = source.refs(&artifact.id, Direction::In, &[])?;
-    let uses = source.refs(&artifact.id, Direction::Out, &[])?;
+    let users = source.refs(&artifact.id, Direction::In, &[], "")?;
+    let uses = source.refs(&artifact.id, Direction::Out, &[], "")?;
     let extensions: Vec<Json> = users
         .iter()
         .filter(|entry| entry.ref_type == "extend" || entry.ref_type == "anchor")
@@ -355,10 +367,15 @@ fn describe(source: &Source<'_>, id: &str) -> Result<Json, ToolError> {
     Ok(out)
 }
 
-/// `refs` of an artifact (`id`), or of every artifact a file defines (`file` with no `id`).
+/// The references a `refs` answer lists at most; `count` is all of them and `truncated` says when there were more.
+const REFS_LIMIT: usize = 200;
+
+/// `refs` of an artifact (`id`), or of every artifact a file defines (`file` with no `id`), of the reference types
+/// `refType` when given.
 fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
     let direction = Direction::parse(arg(args, "direction").unwrap_or("in"));
     let kinds = list_arg(args, "kinds");
+    let ref_type = arg(args, "refType").unwrap_or("");
     let (named, targets) = match (arg(args, "id").or_else(|| arg(args, "text")), arg(args, "file")) {
         (None, Some(file)) => {
             let path = source.file(file)?;
@@ -379,11 +396,11 @@ fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
     };
     let mut found = Vec::new();
     for target in &targets {
-        found.extend(source.refs(target, direction, &kinds)?);
+        found.extend(source.refs(target, direction, &kinds, ref_type)?);
     }
     let rows: Vec<Json> = found
         .iter()
-        .take(200)
+        .take(REFS_LIMIT)
         .map(|entry| {
             let mut row = json!({"how": entry.ref_type, "file": source.location(&entry.path), "line": entry.line});
             match &entry.other {
@@ -406,7 +423,10 @@ fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
         })
         .collect();
     let mut out = json!({"artifact": named, "direction": if direction == Direction::In { "in" } else { "out" },
-        "count": found.len(), "refs": rows});
+        "count": found.len(), "truncated": found.len() > REFS_LIMIT, "refs": rows});
+    if !ref_type.is_empty() {
+        out["refType"] = json!(ref_type);
+    }
     if targets.first() != Some(&named) {
         out["artifacts"] = json!(targets);
     }

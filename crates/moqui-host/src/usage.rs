@@ -342,7 +342,7 @@ AUTHORS.md (the signature itself); a server that cannot be asked or does not dec
 ";
 
 const REFS: &str = "\
-moqui refs <name> [--in | --out] [--kind k] [--json] [--server URL] [--project DIR | --java DIR]
+moqui refs <name> [--in | --out] [--kind k] [--type t] [--json] [--server URL] [--project DIR | --java DIR]
     What uses an artifact, or what it uses.
 
 name is an artifact id (entity:moqui.example.Example, service:a.B.run#Thing, screen:component://...,
@@ -350,7 +350,9 @@ form:component://...#Name), a full or short name (OrderHeader, place#Order), or 
 default) lists the references to it in every component's files; --out lists the references made
 inside its definition. For a screen or an entity, its transitions, forms and fields count as it.
 --kind keeps the references whose other side is of that kind (entity, field, service, screen,
-transition, form, anchor, seca, eeca, script, data ...). Each prints as path:line: how artifact;
+transition, form, anchor, seca, eeca, script, data ...). --type keeps those of a reference type
+(entity-find, service-call, hemp-designs ...), or of every type a prefix ending in - starts (hemp-
+for every HEMP link). Each prints as path:line: how artifact;
 --json prints one JSON object per line. This does not open a database. --server URL asks a running dev
 instance's artifact index instead (its MCP artifact tool).
 --project DIR reads another Moqui project, its layout told from marker paths (no walk of the tree):

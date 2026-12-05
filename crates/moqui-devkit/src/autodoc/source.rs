@@ -14,8 +14,10 @@
 
 //! The artifact index the docs are read from (plans/archive/Autodoc.md, "Generator"): a memory index (an export and
 //! `moqui autodoc`: the files as they are, references read from them) or a dev server's rows (the Dev AIDE's viewer: one
-//! doc at a time, with the calls observed at run time).
+//! doc at a time, with the calls observed at run time). The HEMP trace reads the same ([`crate::hemp::trace`]), so a
+//! project's memory index answers it too.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
@@ -23,8 +25,15 @@ use moqui_lib::error::Error;
 
 use crate::index::{self, ArtifactRow, Direction, MemoryIndex, RefEntry, RefTable};
 
-/// What the docs read of an index.
+/// What the docs and the HEMP trace read of an index.
 pub trait DocIndex {
+    /// The artifact `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    fn describe(&self, id: &str) -> Result<Option<ArtifactRow>, Error>;
+
     /// Every artifact of `kinds`.
     ///
     /// # Errors
@@ -59,6 +68,35 @@ pub trait DocIndex {
         Ok(entries)
     }
 
+    /// [`DocIndex::refs`] of the reference types `ref_type` ([`index::type_matches`]); a source that reads a database
+    /// filters in the query.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Result<Vec<RefEntry>, Error> {
+        let mut entries = self.refs(id, direction)?;
+        entries.retain(|entry| index::type_matches(ref_type, &entry.ref_type));
+        Ok(entries)
+    }
+
+    /// [`DocIndex::refs_of_type`] of each of `ids`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    fn refs_of_type_ids(&self, ids: &[&str], direction: Direction, ref_type: &str) -> Result<Vec<RefEntry>, Error> {
+        let mut entries = Vec::new();
+        for id in ids {
+            entries.extend(self.refs_of_type(id, direction, ref_type)?);
+        }
+        Ok(entries)
+    }
+
+    /// Whether the component `name` is loaded, so a reference into it that does not resolve is broken rather than not
+    /// verifiable.
+    fn loaded(&self, name: &str) -> bool;
+
     /// What identifies the files read: the same files give the same stamp.
     fn stamp(&self) -> String;
 }
@@ -67,6 +105,8 @@ pub trait DocIndex {
 pub struct MemorySource<'a> {
     index: &'a MemoryIndex,
     table: RefTable<'a>,
+    /// The components the artifacts are in.
+    components: HashSet<&'a str>,
 }
 
 impl<'a> MemorySource<'a> {
@@ -75,6 +115,11 @@ impl<'a> MemorySource<'a> {
         Self {
             index,
             table: index.ref_table(),
+            components: index
+                .artifacts
+                .iter()
+                .map(|artifact| artifact.component.as_str())
+                .collect(),
         }
     }
 }
@@ -94,8 +139,20 @@ impl DocIndex for MemorySource<'_> {
         Ok(self.table.children(id))
     }
 
+    fn describe(&self, id: &str) -> Result<Option<ArtifactRow>, Error> {
+        Ok(self.index.describe(id))
+    }
+
     fn refs(&self, id: &str, direction: Direction) -> Result<Vec<RefEntry>, Error> {
         Ok(self.table.refs(id, direction))
+    }
+
+    fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Result<Vec<RefEntry>, Error> {
+        Ok(self.table.refs_of_type(id, direction, ref_type))
+    }
+
+    fn loaded(&self, name: &str) -> bool {
+        self.components.contains(name)
     }
 
     fn stamp(&self) -> String {
@@ -131,6 +188,22 @@ impl DocIndex for DbSource {
 
     fn refs_of_ids(&self, ids: &[&str], direction: Direction) -> Result<Vec<RefEntry>, Error> {
         index::refs_of_ids(&self.factory, ids, direction, &[])
+    }
+
+    fn describe(&self, id: &str) -> Result<Option<ArtifactRow>, Error> {
+        index::describe(&self.factory, id)
+    }
+
+    fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Result<Vec<RefEntry>, Error> {
+        index::refs_typed(&self.factory, id, direction, &[], ref_type)
+    }
+
+    fn refs_of_type_ids(&self, ids: &[&str], direction: Direction, ref_type: &str) -> Result<Vec<RefEntry>, Error> {
+        index::refs_of_ids_typed(&self.factory, ids, direction, &[], ref_type)
+    }
+
+    fn loaded(&self, name: &str) -> bool {
+        self.factory.components().iter().any(|component| component.name == name)
     }
 
     fn stamp(&self) -> String {

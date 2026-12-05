@@ -1100,7 +1100,7 @@ fn another_project(ann: &Caller, factory: &Arc<ExecutionContextFactory>, address
             .unwrap()
             .with_project(&dir, false);
         std::env::remove_var("MOQUI_LOGIN_KEY");
-        let answer = remote.file_refs(&screen, "out").unwrap();
+        let answer = remote.file_refs(&screen, "out", "").unwrap();
         assert!(
             used(&answer).contains(&"service-call service:create#fp.picklist.PicklistItem".to_string()),
             "{answer}"
