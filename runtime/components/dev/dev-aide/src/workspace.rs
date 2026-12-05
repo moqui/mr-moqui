@@ -593,6 +593,56 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), LibError> {
     })
 }
 
+/// The HEMP checks of a saved file under a component's `hemp/` (plans/Dev-HEMP.md §8): its text's, and with `reloaded`
+/// (the save reloaded it, so the index's rows hold it) its links over the rows. A built-for link's target needs its tag
+/// in a site component, or in any while the upstream lock is off (D17).
+fn hemp_problems(
+    context: &Context,
+    root: &Root,
+    resolved: &confine::Resolved,
+    text: &str,
+    reloaded: bool,
+) -> Vec<moqui_devkit::Problem> {
+    let Some(component) = root.component_of(&resolved.relative) else {
+        return Vec::new();
+    };
+    let inner = if component.path.is_empty() {
+        resolved.relative.as_str()
+    } else {
+        match resolved.relative.strip_prefix(&format!("{}/", component.path)) {
+            Some(inner) => inner,
+            None => return Vec::new(),
+        }
+    };
+    let in_set = inner
+        .strip_prefix(moqui_devkit::hemp::HEMP_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(moqui_devkit::hemp::registry::file_of_path)
+        .is_some();
+    if !in_set {
+        return Vec::new();
+    }
+    let upstream_edits = context.upstream_edits();
+    let writable = |name: &str| {
+        upstream_edits
+            || context
+                .roots
+                .iter()
+                .flat_map(|root| root.components.iter())
+                .any(|component| component.name == name && component.site)
+    };
+    let scope = moqui_devkit::hemp::check::Scope { writable: &writable };
+    moqui_devkit::hemp::check::save_problems(
+        &context.factory,
+        &resolved.path,
+        &format!("component://{}/{inner}", component.name),
+        &component.name,
+        text,
+        reloaded,
+        &scope,
+    )
+}
+
 /// The reload and check of a written file, and its git status, into `out`.
 fn after_write(context: &Context, root: &Root, resolved: &confine::Resolved, text: Option<&str>, out: &mut Parameters) {
     // a worktree is not loaded (21.8, question 19): its files are checked, never reloaded into the server
@@ -607,7 +657,14 @@ fn after_write(context: &Context, root: &Root, resolved: &confine::Resolved, tex
         if resolved.relative.ends_with(".xml") {
             problems.extend(moqui_devkit::check::check_text(&context.factory, &resolved.path, text));
         }
+        problems.extend(hemp_problems(context, root, resolved, text, !paths.is_empty()));
     }
+    // the HEMP links elsewhere whose target this save removed or renamed (plans/Dev-HEMP.md §3.5, H32)
+    problems.extend(
+        moqui_devkit::index::take_broken_links(&context.factory, paths)
+            .iter()
+            .map(moqui_devkit::hemp::check::broken_link_problem),
+    );
     if !root.is_site_path(&resolved.relative) {
         // an edit of an upstream file while the lock is off is a fork; the check says so (D17)
         problems.push(moqui_devkit::Problem {

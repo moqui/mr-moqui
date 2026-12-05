@@ -909,3 +909,68 @@ fn a_hemp_file_link_follows_the_files_tags() {
     update_files(bed.factory(), std::slice::from_ref(&code)).unwrap();
     assert_eq!(link(), (vec![String::new()], vec!["N".to_string()]), "the file gone");
 }
+
+/// A change that removes or renames what a HEMP link names says so (plans/Dev-HEMP.md §3.5, H32): the update answers
+/// the links elsewhere it left with no target, with the file whose change did it and where the target may have moved
+/// (an artifact of its kind and short name the change added), for the save or pull to take once. A link that still
+/// resolves, through the alias of an item moved, is not broken.
+#[test]
+fn removing_an_artifact_a_hemp_link_names_reports_the_link() {
+    let bed = RowsBed::new("hemp-broken");
+    let outline = bed.write(
+        "hemp/outline/Pack.xml",
+        r#"<screen-outline title="Pack">
+    <section id="s1aa"><element id="e1aa">
+        <link type="implements" artifact="form:component://rows/screen/Pack.xml#PackForm"/>
+        <link type="designs" ref="story/F#a1aa"/>
+    </element></section>
+</screen-outline>"#,
+    );
+    let screen = bed.write(
+        "screen/Pack.xml",
+        "<screen><widgets>\n<!-- hemp: rows:outline/Pack#e1aa -->\n<form-single name=\"PackForm\"/></widgets></screen>",
+    );
+    let story = bed.write(
+        "hemp/story/F.xml",
+        r#"<process-story title="F"><activity id="a1aa"><action>packs</action></activity></process-story>"#,
+    );
+    let _enter = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    build_files(bed.factory(), bed.files(), false).unwrap();
+    assert_eq!(
+        bed.ids(
+            REF,
+            "fromArtifactId",
+            "outline-element:rows:outline/Pack#e1aa",
+            "resolved"
+        ),
+        ["Y", "Y"]
+    );
+
+    // the form goes to another screen, the activity to another story with its alias
+    std::fs::write(&screen, "<screen/>").unwrap();
+    let ship = bed.write(
+        "screen/Ship.xml",
+        "<screen><widgets><form-single name=\"PackForm\"/></widgets></screen>",
+    );
+    std::fs::remove_file(&story).unwrap();
+    let other = bed.write(
+        "hemp/story/G.xml",
+        r#"<process-story title="G"><activity id="a1aa" was="story/F#a1aa"><action>packs</action></activity></process-story>"#,
+    );
+    let report = update_files(bed.factory(), &[screen.clone(), ship, story.clone(), other]).unwrap();
+    assert_eq!(report.broken.len(), 1, "{:?}", report.broken);
+    let broken = &report.broken[0];
+    assert_eq!(broken.path, outline.display().to_string());
+    assert_eq!((broken.line, broken.ref_type.as_str()), (3, "hemp-implements"));
+    assert_eq!(broken.target, "form:component://rows/screen/Pack.xml#PackForm");
+    assert_eq!(broken.cause, screen.display().to_string());
+    assert_eq!(broken.moved_to, ["form:component://rows/screen/Ship.xml#PackForm"]);
+    // taken once, by the file whose change broke it
+    assert!(take_broken_links(bed.factory(), std::slice::from_ref(&story)).is_empty());
+    assert_eq!(
+        take_broken_links(bed.factory(), std::slice::from_ref(&screen)),
+        report.broken
+    );
+    assert!(take_broken_links(bed.factory(), std::slice::from_ref(&screen)).is_empty());
+}

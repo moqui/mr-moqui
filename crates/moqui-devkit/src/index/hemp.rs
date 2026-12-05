@@ -30,7 +30,7 @@
 //! - A tag is a `hemp-tag` reference ([`TAG_REF_TYPE`], [`ToKind::Hemp`]) from the artifact of the element it is before,
 //!   or in a file the index reads only for its tags from the artifact `file:<location>` ([`FILE_KIND`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use moqui_lib::node::MNode;
 
@@ -197,8 +197,56 @@ impl<'a> Rows<'a> {
 /// The artifacts and links of a HEMP XML file. A file of no HEMP kind gives nothing; one with two items of one id is
 /// refused, naming the ids (§3.2: the rows would otherwise keep the later definition).
 pub(super) fn xml_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<FileIndex, String> {
+    read_xml(info, text, hash, true).map(|read| read.index)
+}
+
+/// What the check reads of a HEMP XML file ([`checked_xml`]): its rows, the links the extractor leaves out, and its
+/// duplicate ids.
+#[derive(Debug, Default)]
+pub struct CheckedXml {
+    pub index: FileIndex,
+    /// The links that are no reference, with why.
+    pub dropped: Vec<DroppedLink>,
+    /// Each id written more than once, with the line and column of each item that has it.
+    pub duplicates: Vec<(String, Vec<(u32, u32)>)>,
+}
+
+/// Why a link of a HEMP file is no reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// Its `type` is none the registry has, or one that may not be written from its item's kind.
+    Type,
+    /// Its target is not in the attribute its type takes (`ref`, `artifact` or `file`), or it has none or several.
+    Attribute,
+    /// Its target does not read as a reference or a path in the component.
+    Target,
+}
+
+/// A link of a HEMP file the extractor leaves out (§3.3), for the check to report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DroppedLink {
+    pub line: u32,
+    pub column: u32,
+    pub dropped: Dropped,
+    pub message: String,
+}
+
+/// [`xml_file`] for the check (plans/Dev-HEMP.md §3.5, "The check"): the same walk, keeping the links it leaves out
+/// and, rather than refusing the file, its duplicate ids. `None` for a file of no HEMP kind.
+///
+/// # Errors
+///
+/// Returns why when the text does not parse or its root is not its kind's.
+pub fn checked_xml(info: &FileInfo<'_>, text: &str) -> Result<Option<CheckedXml>, String> {
+    if hemp_path(info).and_then(registry::file_of_path).is_none() {
+        return Ok(None);
+    }
+    read_xml(info, text, "", false).map(Some)
+}
+
+fn read_xml(info: &FileInfo<'_>, text: &str, hash: &str, refuse_duplicates: bool) -> Result<CheckedXml, String> {
     let Some(file) = hemp_path(info).and_then(registry::file_of_path) else {
-        return Ok(FileIndex::default());
+        return Ok(CheckedXml::default());
     };
     let path = hemp_path(info).unwrap_or_default().trim_end_matches(".xml");
     let root = MNode::parse_text(info.path, text).map_err(|err| err.to_string())?;
@@ -210,10 +258,10 @@ pub(super) fn xml_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<Fi
         ));
     }
     let duplicates = duplicate_ids(&root, file.root);
-    if !duplicates.is_empty() {
+    if refuse_duplicates && !duplicates.is_empty() {
         return Err(format!(
             "duplicate HEMP ids in {path}: {}",
-            duplicates.into_iter().collect::<Vec<_>>().join(", ")
+            duplicates.into_keys().collect::<Vec<_>>().join(", ")
         ));
     }
     let mut rows = Rows::new(info, hash, "xml");
@@ -242,9 +290,14 @@ pub(super) fn xml_file(info: &FileInfo<'_>, text: &str, hash: &str) -> Result<Fi
         rows,
         root: file.root,
         reference,
+        dropped: Vec::new(),
     };
     walk.children(&root, &file_id, file.kind, true);
-    Ok(walk.rows.index)
+    Ok(CheckedXml {
+        index: walk.rows.index,
+        dropped: walk.dropped,
+        duplicates: duplicates.into_iter().collect(),
+    })
 }
 
 /// The first sentence of an element's `description`.
@@ -264,23 +317,25 @@ fn item_id(node: &MNode, item: &registry::ItemKind) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// The ids written more than once in the file of the root element `root`.
-fn duplicate_ids(root: &MNode, root_name: &str) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
-    let mut duplicates = BTreeSet::new();
+/// The ids written more than once in the file of the root element `root`, each with the line and column of every item
+/// that has it, in file order.
+fn duplicate_ids(root: &MNode, root_name: &str) -> BTreeMap<String, Vec<(u32, u32)>> {
+    let mut seen: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
         for child in node.child_iter() {
             if let Some(id) = registry::item_of_element(root_name, &child.name()).and_then(|item| item_id(&child, item))
             {
-                if !seen.insert(id.clone()) {
-                    duplicates.insert(id);
-                }
+                seen.entry(id).or_default().push((child.line(), child.column()));
             }
             stack.push(child);
         }
     }
-    duplicates
+    seen.retain(|_, at| at.len() > 1);
+    for at in seen.values_mut() {
+        at.sort_unstable();
+    }
+    seen
 }
 
 /// The walk of a HEMP file's elements.
@@ -289,6 +344,8 @@ struct Walk<'a> {
     root: &'static str,
     /// The file's reference, with its component.
     reference: Reference,
+    /// The links left out, for the check ([`checked_xml`]).
+    dropped: Vec<DroppedLink>,
 }
 
 impl Walk<'_> {
@@ -393,27 +450,58 @@ impl Walk<'_> {
                     .reference(from, ToKind::Hemp, target.to_string(), link.ref_type, at);
             }
         }
-        if let (Some(link), Some(detail)) = (
-            registry::link_type("detail", "activity"),
-            node.attribute("detail").and_then(|detail| Reference::parse(&detail)),
-        ) {
-            self.rows.reference(
-                from,
-                ToKind::Hemp,
-                detail.qualified(component).to_string(),
-                link.ref_type,
-                at,
-            );
+        let detail = node.attribute("detail").filter(|detail| !detail.trim().is_empty());
+        if let (Some(link), Some(written)) = (registry::link_type("detail", "activity"), detail) {
+            match Reference::parse(&written) {
+                Some(detail) => self.rows.reference(
+                    from,
+                    ToKind::Hemp,
+                    detail.qualified(component).to_string(),
+                    link.ref_type,
+                    at,
+                ),
+                None => self.drop(
+                    node,
+                    Dropped::Target,
+                    format!("detail \"{written}\" is not a reference"),
+                ),
+            }
         }
+    }
+
+    /// Keep that the link at `node` is left out, and why, for the check.
+    fn drop(&mut self, node: &MNode, dropped: Dropped, message: String) {
+        self.dropped.push(DroppedLink {
+            line: node.line(),
+            column: node.column(),
+            dropped,
+            message,
+        });
     }
 
     /// A `<link>` under the item `from`: a reference when its type may be written there and its target is of the
     /// attribute the type takes.
     fn link(&mut self, node: &MNode, from: &str, from_kind: &str) {
-        let Some(link) = node
-            .attribute("type")
-            .and_then(|name| registry::link_type(name.trim(), from_kind))
-        else {
+        let name = node.attribute("type").unwrap_or_default();
+        let name = name.trim();
+        let Some(link) = registry::link_type(name, from_kind) else {
+            let message = if name.is_empty() {
+                "a link with no type".to_string()
+            } else if registry::LINKS.iter().any(|link| link.name == name) {
+                let from: Vec<&str> = registry::LINKS
+                    .iter()
+                    .filter(|link| link.name == name)
+                    .flat_map(|link| link.from.iter().copied())
+                    .collect();
+                format!(
+                    "a {name} link may not be written in {} {from_kind}, only in {}",
+                    article(from_kind),
+                    from.join(", ")
+                )
+            } else {
+                format!("no link type is named {name}")
+            };
+            self.drop(node, Dropped::Type, message);
             return;
         };
         let component = self.rows.info.component;
@@ -422,25 +510,56 @@ impl Walk<'_> {
         let file = node.attribute("file").filter(|value| !value.trim().is_empty());
         let target = match (link.to, reference, artifact, file) {
             (registry::Target::Hemp(_) | registry::Target::Any, Some(reference), None, None) => {
-                Reference::parse(&reference).map(|reference| (ToKind::Hemp, reference.qualified(component).to_string()))
+                Reference::parse(&reference)
+                    .map(|reference| (ToKind::Hemp, reference.qualified(component).to_string()))
+                    .ok_or_else(|| (Dropped::Target, format!("ref \"{reference}\" is not a reference")))
             }
             (registry::Target::Artifact(_) | registry::Target::Any, None, Some(artifact), None) => {
-                Some((ToKind::Id, artifact.trim().to_string()))
+                Ok((ToKind::Id, artifact.trim().to_string()))
             }
             (registry::Target::File, None, None, Some(file)) => {
-                let file = file.trim().trim_start_matches('/');
+                let path = file.trim().trim_start_matches('/');
                 // a path in the component: no empty, `.` or `..` segment, as a reference's
-                (!file
+                (!path
                     .split('/')
                     .any(|segment| segment.is_empty() || segment == "." || segment == ".."))
-                .then(|| (ToKind::Id, format!("{FILE_KIND}:component://{component}/{file}")))
+                .then(|| (ToKind::Id, format!("{FILE_KIND}:component://{component}/{path}")))
+                .ok_or_else(|| {
+                    (
+                        Dropped::Target,
+                        format!("file \"{file}\" is not a path in the component"),
+                    )
+                })
             }
-            _ => None,
+            (to, ..) => {
+                let takes = match to {
+                    registry::Target::Hemp(_) => "ref",
+                    registry::Target::Artifact(_) => "artifact",
+                    registry::Target::File => "file",
+                    registry::Target::Any => "ref or artifact",
+                };
+                Err((
+                    Dropped::Attribute,
+                    format!("a {name} link takes {takes}, and only that"),
+                ))
+            }
         };
-        if let Some((to_kind, to_name)) = target {
-            self.rows
-                .reference(from, to_kind, to_name, link.ref_type, (node.line(), node.column()));
+        match target {
+            Ok((to_kind, to_name)) => {
+                self.rows
+                    .reference(from, to_kind, to_name, link.ref_type, (node.line(), node.column()));
+            }
+            Err((dropped, message)) => self.drop(node, dropped, message),
         }
+    }
+}
+
+/// `a` or `an` before `word`.
+fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
     }
 }
 
@@ -632,7 +751,7 @@ pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
 /// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`), with
 /// their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
 /// a tag here. Empty unless the text has `hemp:`.
-pub(super) fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
+pub fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
     if !text.contains("hemp:") {
         return Vec::new();
     }
@@ -703,6 +822,40 @@ pub(super) fn scanned_file(info: &FileInfo<'_>, text: &str) -> FileIndex {
         }
     }
     rows.index
+}
+
+/// How a link names `artifact` (§3.1): a HEMP item or file by its reference, any other artifact by its index id.
+#[must_use]
+pub fn link_name(artifact: &ArtifactRow) -> String {
+    if is_hemp_kind(&artifact.kind) {
+        artifact.name.clone()
+    } else {
+        artifact.id.clone()
+    }
+}
+
+/// A HEMP link or tag that a change broke (plans/Dev-HEMP.md §3.5, H32): the artifact it resolved to was removed or
+/// renamed by the change, and nothing answers it now.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenLink {
+    /// The file the link or tag is in.
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    /// Its reference type (`hemp-designs`, `hemp-tag`).
+    pub ref_type: String,
+    /// The artifact it is from.
+    pub from: String,
+    /// What it names, as written.
+    pub to_name: String,
+    /// The id of the artifact it resolved to before the change.
+    pub target: String,
+    /// The file whose change removed the target.
+    pub cause: String,
+    /// The artifacts of the target's kind and short name that the same change added: where it may have moved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved_to: Vec<String>,
 }
 
 #[cfg(test)]

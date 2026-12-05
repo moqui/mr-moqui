@@ -77,6 +77,7 @@ struct CheckArgs {
     paths: Vec<PathBuf>,
     json: bool,
     extensions: bool,
+    hemp: bool,
     agreement: bool,
     server: Option<String>,
     project: Option<ProjectArg>,
@@ -87,6 +88,7 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
         paths: Vec::new(),
         json: false,
         extensions: false,
+        hemp: false,
         agreement: false,
         server: None,
         project: None,
@@ -96,6 +98,7 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
         match arg.as_str() {
             "--json" => parsed.json = true,
             "--extensions" => parsed.extensions = true,
+            "--hemp" => parsed.hemp = true,
             "--agreement" => parsed.agreement = true,
             "--server" => {
                 parsed.server = Some(
@@ -115,17 +118,24 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
     Ok(parsed)
 }
 
-/// `moqui check [paths] [--extensions] [--json]`: the problems of each file, as `path:line:col: severity: message [rule,
-/// skill#section]` or one JSON object per line; with no paths, the XML files git shows as changed under the current
-/// directory. Exit status 1 when there is an error, 0 otherwise (warnings do not fail it).
+/// `moqui check [paths] [--extensions] [--hemp] [--json]`: the problems of each file, as `path:line:col: severity:
+/// message [rule, skill#section]` or one JSON object per line; with no paths, the XML files git shows as changed under
+/// the current directory. With `--hemp`, the HEMP checks instead ([`check_hemp`]). Exit status 1 when there is an error,
+/// 0 otherwise (warnings do not fail it).
 pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
     let args = parse_check(args)?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
     if args.agreement {
         return check_agreement();
     }
+    if args.hemp {
+        if args.server.is_some() {
+            return Err(Error::new("moqui check --hemp runs here, not with --server"));
+        }
+        return check_hemp(&args);
+    }
     let paths = if args.paths.is_empty() && !args.extensions {
-        changed_files()?
+        changed_files(&["xml"])?
     } else {
         args.paths.clone()
     };
@@ -169,9 +179,24 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
             }
         }
     }
+    let files = if args.paths.is_empty() && !args.extensions {
+        format!(
+            "{} changed file{}",
+            paths.len(),
+            if paths.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        format!("{} path{}", paths.len(), if paths.len() == 1 { "" } else { "s" })
+    };
+    report_problems(&problems, args.json, &files)
+}
+
+/// Print `problems`, one a line (or as JSON), and a summary of what was checked (`what`) on stderr; an error when any is
+/// one.
+fn report_problems(problems: &[Problem], json: bool, what: &str) -> Result<(), Error> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    for problem in &problems {
-        if args.json {
+    for problem in problems {
+        if json {
             println!("{}", serde_json::to_string(problem).unwrap_or_default());
         } else {
             println!("{}", line_of(problem, &cwd));
@@ -181,18 +206,9 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         .iter()
         .filter(|problem| problem.severity == Severity::Error)
         .count();
-    if !args.json {
-        let files = if args.paths.is_empty() && !args.extensions {
-            format!(
-                "{} changed file{}",
-                paths.len(),
-                if paths.len() == 1 { "" } else { "s" }
-            )
-        } else {
-            format!("{} path{}", paths.len(), if paths.len() == 1 { "" } else { "s" })
-        };
+    if !json {
         eprintln!(
-            "moqui check: {files}, {errors} error{}, {} warning{}",
+            "moqui check: {what}, {errors} error{}, {} warning{}",
             if errors == 1 { "" } else { "s" },
             problems.len() - errors,
             if problems.len() - errors == 1 { "" } else { "s" }
@@ -205,6 +221,77 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+/// The files git shows as changed that a HEMP check looks at: a HEMP file, a board, and the files that carry tags.
+const HEMP_CHANGED: &[&str] = &["xml", "excalidraw", "rs", "qvue", "js"];
+
+/// `moqui check --hemp [paths]` (plans/Dev-HEMP.md §3.5, "The check"): the components of the paths (each component a
+/// path is in or holds), or with none every component with a `hemp/` set and those of the files git shows as changed;
+/// their HEMP XML files' XML checks (the schema among them), and the HEMP rules of `moqui_devkit::hemp::check` over the
+/// memory index of every loaded component. In the framework's checkout, with no paths or a path at or in `crates/`,
+/// the tags in the framework's Rust too. A component is writable (a built-for link's target there needs its tag)
+/// unless it is in the framework's `base` set. With `--extensions`, the extension checks too.
+fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
+    let factory = model_only(args.project.as_ref())?;
+    let changed = if args.paths.is_empty() {
+        changed_files(HEMP_CHANGED)?
+    } else {
+        Vec::new()
+    };
+    let asked: Vec<PathBuf> = args.paths.iter().map(|path| canonical(path)).collect();
+    let mut components: Vec<String> = Vec::new();
+    for component in factory.components().iter() {
+        let location = canonical(&component.location);
+        let named = if asked.is_empty() {
+            location.join(moqui_devkit::hemp::HEMP_DIR).is_dir()
+                || changed.iter().any(|path| canonical(path).starts_with(&location))
+        } else {
+            asked
+                .iter()
+                .any(|path| path.starts_with(&location) || location.starts_with(path))
+        };
+        if named && !components.contains(&component.name) {
+            components.push(component.name.clone());
+        }
+    }
+    let crates = factory
+        .runtime_dir()
+        .parent()
+        .map(|checkout| canonical(&checkout.join("crates")))
+        .filter(|crates| crates.is_dir() && crates.parent().is_some_and(|top| top.join("Cargo.toml").is_file()))
+        .filter(|crates| {
+            asked.is_empty()
+                || asked
+                    .iter()
+                    .any(|path| path.starts_with(crates) || crates.starts_with(path))
+        });
+    let files: Vec<PathBuf> = moqui_devkit::index::component_files(&factory)
+        .into_iter()
+        .filter(|file| file.kind == moqui_devkit::ArtifactKind::Hemp && components.contains(&file.component))
+        .map(|file| file.path)
+        .collect();
+    let mut problems = check::check_files(&factory, &files);
+    problems.extend(moqui_devkit::hemp::check::check_components(
+        &factory,
+        &components,
+        crates.as_deref(),
+    ));
+    if args.extensions {
+        problems.extend(check::check_extensions(&factory));
+    }
+    let what = format!(
+        "--hemp, {} component{}{}",
+        components.len(),
+        if components.len() == 1 { "" } else { "s" },
+        if crates.is_some() { " and crates/" } else { "" }
+    );
+    report_problems(&problems, args.json, &what)
+}
+
+/// `path` made canonical, or as it is when it cannot be (a path gone).
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// `moqui check --agreement` (F19, plans/archive/design-dev-aide.md 21.7): whether the next commit's author (git's
@@ -387,8 +474,8 @@ fn line_of(problem: &Problem, cwd: &Path) -> String {
     )
 }
 
-/// The XML files git shows as changed (modified, added, renamed, untracked) under the current directory.
-fn changed_files() -> Result<Vec<PathBuf>, Error> {
+/// The files of `extensions` git shows as changed (modified, added, renamed, untracked) under the current directory.
+fn changed_files(extensions: &[&str]) -> Result<Vec<PathBuf>, Error> {
     let top = git(&["rev-parse", "--show-toplevel"])?;
     let top = PathBuf::from(top.trim());
     let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
@@ -407,7 +494,11 @@ fn changed_files() -> Result<Vec<PathBuf>, Error> {
             continue;
         }
         let path = top.join(path);
-        if path.extension().is_some_and(|ext| ext == "xml") && path.is_file() {
+        let wanted = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| extensions.contains(&ext));
+        if wanted && path.is_file() {
             paths.push(path);
         }
     }

@@ -1069,13 +1069,35 @@ struct IndexState {
     loaded: Mutex<Option<(u64, HashMap<String, String>)>>,
     /// How many times a build read the resolver's ids from the rows.
     loads: AtomicU64,
+    /// The HEMP links the last update of each file broke, by that file's path, until the save or pull that changed it
+    /// takes them ([`take_broken_links`]).
+    broken: Mutex<HashMap<String, Vec<hemp::BrokenLink>>>,
 }
+
+/// The most files whose broken HEMP links are kept for their save or pull to take: past it they are forgotten (most
+/// are changes the watcher saw, which no save takes).
+const KEPT_BROKEN: usize = 1000;
 
 impl IndexState {
     /// The rows changed (or are changing): the stamp is made again at the next read.
     fn rows_changed(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         *lock(&self.stamp) = None;
+    }
+
+    /// Keep the HEMP links an update of `paths` broke, by the file whose change broke each, in place of what an earlier
+    /// update of those files left.
+    fn keep_broken(&self, paths: &[String], broken: &[hemp::BrokenLink]) {
+        let mut kept = lock(&self.broken);
+        for path in paths {
+            kept.remove(path);
+        }
+        if kept.len() > KEPT_BROKEN {
+            kept.clear();
+        }
+        for link in broken {
+            kept.entry(link.cause.clone()).or_default().push(link.clone());
+        }
     }
 }
 
@@ -1151,6 +1173,13 @@ fn listen(factory: &Arc<ExecutionContextFactory>) {
             tracing::error!("Artifact index: the update after a reload failed: {err}");
         }
     });
+}
+
+/// Whether the index's rows are kept here and were built, so a query answers from them at once rather than building
+/// them first (a save's checks ask only then).
+#[must_use]
+pub fn is_built(factory: &ExecutionContextFactory) -> bool {
+    enabled(factory) && state(factory).built.load(Ordering::SeqCst)
 }
 
 /// Build the index now unless it was built, as a query's first use does.
@@ -1243,6 +1272,9 @@ pub struct BuildReport {
     /// Writing the rows.
     pub write_millis: u128,
     pub millis: u128,
+    /// The HEMP links and tags elsewhere whose target this update removed or renamed (plans/Dev-HEMP.md §3.5, H32).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub broken: Vec<hemp::BrokenLink>,
 }
 
 /// Read every component file whose hash changed since the rows were written, and remove the rows of files gone.
@@ -1433,10 +1465,39 @@ pub fn update_files(factory: &Arc<ExecutionContextFactory>, paths: &[PathBuf]) -
         files: changes.len(),
         ..BuildReport::default()
     };
+    let changed = change_paths(&changes);
     apply(factory, &facade, &state, changes, &mut report)?;
+    state.keep_broken(&changed, &report.broken);
     refresh_locked(factory, &facade, &state);
     report.millis = started.elapsed().as_millis();
     Ok(report)
+}
+
+/// The path of each change, as its rows have it.
+fn change_paths(changes: &[Change]) -> Vec<String> {
+    changes
+        .iter()
+        .map(|change| match change {
+            Change::Read { file, .. } | Change::Stale { file, .. } => file.path.display().to_string(),
+            Change::Removed(path) => path.clone(),
+        })
+        .collect()
+}
+
+/// The HEMP links and tags that the last update of `paths` broke (plans/Dev-HEMP.md §3.5, H32): those whose target a
+/// save or pull of one of them removed or renamed, each taken once. Empty when the index is not kept here or was not
+/// built yet.
+#[must_use]
+pub fn take_broken_links(factory: &ExecutionContextFactory, paths: &[PathBuf]) -> Vec<hemp::BrokenLink> {
+    let state = state(factory);
+    let mut kept = lock(&state.broken);
+    let mut taken = Vec::new();
+    for path in paths {
+        for key in [path.display().to_string(), canonical(path).display().to_string()] {
+            taken.extend(kept.remove(&key).unwrap_or_default());
+        }
+    }
+    taken
 }
 
 /// Read `files` again, wherever they are, replacing their rows: [`update_files`] for files of no loaded component.
@@ -1458,7 +1519,9 @@ pub fn update_located(factory: &Arc<ExecutionContextFactory>, files: &[Located])
         files: changes.len(),
         ..BuildReport::default()
     };
+    let changed = change_paths(&changes);
     apply(factory, &facade, &state, changes, &mut report)?;
+    state.keep_broken(&changed, &report.broken);
     refresh_locked(factory, &facade, &state);
     report.millis = started.elapsed().as_millis();
     Ok(report)
@@ -1553,6 +1616,8 @@ fn apply(
     let mut patterns_moved = false;
     // ids whose old row is another changed file's: written after that file's rows go, their row deleted first
     let mut moved: HashSet<String> = HashSet::new();
+    // each old row's file, kind and short name, by id: what a HEMP link to it that this change breaks says (H32)
+    let mut gone_from: HashMap<String, (String, String, String)> = HashMap::new();
     {
         let paths: Vec<Value> = changes
             .iter()
@@ -1608,6 +1673,7 @@ fn apply(
                             changed_entities.extend(old.parent.clone());
                         }
                         old_in.insert(old.id.clone(), at);
+                        gone_from.insert(old.id.clone(), (path.clone(), old.kind, old.short_name));
                         gone.insert(old.id);
                     }
                 }
@@ -1790,18 +1856,27 @@ fn apply(
         }
     }
     // a file read only for its tags that is gone: the HEMP links to it, resolved to none while it had no tag, too
-    let files_gone: Vec<String> = changes
+    let files_gone: Vec<(String, String)> = changes
         .iter()
         .filter_map(|change| match change {
-            Change::Removed(path) => locate_indexed(factory, Path::new(path)),
+            Change::Removed(path) => locate_indexed(factory, Path::new(path)).map(|file| (path, file)),
             _ => None,
         })
-        .filter(|file| hemp::is_tag_scanned(file.kind, &file.location))
-        .map(|file| format!("{}:{}", hemp::FILE_KIND, file.location))
+        .filter(|(_, file)| hemp::is_tag_scanned(file.kind, &file.location))
+        .map(|(path, file)| (format!("{}:{}", hemp::FILE_KIND, file.location), path.clone()))
         .collect();
+    let file_ids: Vec<String> = files_gone.iter().map(|(id, _)| id.clone()).collect();
     let exists = |location: &str| location_exists(factory, location);
-    unresolve(facade, &tx, &gone, &files_gone, &changed_paths, &exists)?;
+    let unresolved = unresolve(facade, &tx, &gone, &file_ids, &changed_paths, &exists)?;
     resolve_added(factory, facade, state, &tx, &added, &changed_paths)?;
+    report.broken.extend(broken_links(
+        state,
+        unresolved,
+        &gone_from,
+        &files_gone,
+        &added,
+        &exists,
+    ));
     // nothing to walk again when every file with rows was read now (a full build): each path was walked as it was read
     let read_now = changes
         .iter()
@@ -2646,7 +2721,7 @@ fn file_row(
 /// The references elsewhere to artifacts no file defines any more: unresolved now. A HEMP link to a file whose last tag
 /// went (`file:<location>`, [`ToKind::Id`]) stays resolved, to none, while the file is there, as the resolver has it;
 /// one to a file gone (`files_gone`, the `file:` ids of the files read only for their tags that were removed) that had
-/// no tag is unresolved too.
+/// no tag is unresolved too. Answers the HEMP links and tags among them (H32), each with its file and as it was before.
 fn unresolve(
     facade: &EntityFacade,
     tx: &moqui_core::transaction::TransactionManager,
@@ -2654,7 +2729,8 @@ fn unresolve(
     files_gone: &[String],
     changed: &HashSet<String>,
     exists: &dyn Fn(&str) -> bool,
-) -> Result<(), Error> {
+) -> Result<Vec<(String, RefRow)>, Error> {
+    let mut hemp_refs = Vec::new();
     let ids: Vec<&String> = gone.iter().collect();
     let mut lists = Vec::new();
     for chunk in ids.chunks(500) {
@@ -2689,6 +2765,9 @@ fn unresolve(
                         .strip_prefix(hemp::FILE_KIND)
                         .and_then(|rest| rest.strip_prefix(':'))
                         .is_some_and(exists);
+                if !file_there && text(&row, "refType").starts_with(crate::hemp::REF_TYPE_PREFIX) {
+                    hemp_refs.push((text(&row, "filePath"), ref_of(&row)));
+                }
                 row.set("toArtifactId", Value::Null);
                 row.set("resolved", Value::string(if file_there { "Y" } else { "N" }));
                 row
@@ -2696,7 +2775,65 @@ fn unresolve(
             .collect();
         update_rows(facade, tx, rows, "reference");
     }
-    Ok(())
+    Ok(hemp_refs)
+}
+
+/// The HEMP links and tags an update left unresolved ([`unresolve`]) that nothing answers after the artifacts it added
+/// were known (an item moved keeps its link through its alias): each with the file whose change removed its target
+/// (`gone_from` for an artifact, `files_gone` for a tagged file), and where the target may have moved, the artifacts
+/// of its kind and short name the update added.
+fn broken_links(
+    state: &IndexState,
+    unresolved: Vec<(String, RefRow)>,
+    gone_from: &HashMap<String, (String, String, String)>,
+    files_gone: &[(String, String)],
+    added: &[ArtifactRow],
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<hemp::BrokenLink> {
+    if unresolved.is_empty() {
+        return Vec::new();
+    }
+    let resolver = lock(&state.resolver);
+    let mut broken = Vec::new();
+    for (path, row) in unresolved {
+        let target = row.to_id.clone().unwrap_or_else(|| row.to_name.clone());
+        let mut again = row.clone();
+        resolver.resolve(&mut again, exists);
+        if again.resolved {
+            continue;
+        }
+        let (cause, moved_to) = match gone_from.get(&target) {
+            Some((cause, kind, short_name)) => (
+                cause.clone(),
+                added
+                    .iter()
+                    .filter(|artifact| artifact.kind == *kind && artifact.short_name == *short_name)
+                    .filter(|artifact| artifact.id != target && !hemp::is_removed(artifact))
+                    .map(hemp::link_name)
+                    .collect(),
+            ),
+            None => (
+                files_gone
+                    .iter()
+                    .find(|(id, _)| *id == row.to_name)
+                    .map(|(_, path)| path.clone())
+                    .unwrap_or_default(),
+                Vec::new(),
+            ),
+        };
+        broken.push(hemp::BrokenLink {
+            path,
+            line: row.line,
+            column: row.column,
+            ref_type: row.ref_type,
+            from: row.from,
+            to_name: row.to_name,
+            target,
+            cause,
+            moved_to,
+        });
+    }
+    broken
 }
 
 /// The unresolved references elsewhere that an added artifact may answer: resolved again.

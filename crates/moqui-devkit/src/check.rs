@@ -159,7 +159,10 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
     };
     let mut problems = Vec::new();
     let lines = LineIndex::new(text);
-    if let Some(digest) = schema::digest(&xsd_dir(factory), &root.name()) {
+    let digest = Some(root.name())
+        .filter(|name| schema::root_applies(name, &display))
+        .and_then(|name| schema::digest(&xsd_dir(factory), &name));
+    if let Some(digest) = digest {
         check_schema(&digest, &root, None, &display, &lines, &mut problems);
     }
     check_references(factory, &root, &display, &lines, &mut problems);
@@ -171,10 +174,14 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
 
 /// The schema problems of `root`, a parsed Moqui XML file or a merged conf, against the XSDs in `xsd_dir`: those
 /// [`check_text`] reports, as warnings, with no factory. `text`, when it is the file `root` was parsed from, places each
-/// attribute's problem on its own line; empty places it on its element's. None for a root no XSD defines.
+/// attribute's problem on its own line; empty places it on its element's. None for a root no XSD defines, or a HEMP root
+/// outside a `hemp/` directory ([`schema::root_applies`]).
 #[must_use]
 pub fn schema_problems(xsd_dir: &Path, root: &MNode, path: &str, text: &str) -> Vec<Problem> {
     let mut problems = Vec::new();
+    if !schema::root_applies(&root.name(), path) {
+        return problems;
+    }
     if let Some(digest) = schema::digest(xsd_dir, &root.name()) {
         check_schema(&digest, root, None, path, &LineIndex::new(text), &mut problems);
     }

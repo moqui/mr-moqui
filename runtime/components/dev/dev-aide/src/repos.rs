@@ -105,6 +105,7 @@ fn every_root(
     let mut results = Vec::new();
     let mut failed = 0_usize;
     let mut affected = 0_i64;
+    let mut hemp_affected = 0_i64;
     for root in context.roots.iter().filter(|root| root.kind == RootKind::Git) {
         // a repository with no remote has nothing to fetch or pull: passed over, not a failure
         let remotes = context.git().read(&root.path, &["remote"]).unwrap_or_default();
@@ -126,6 +127,9 @@ fn every_root(
                 if let Some(Value::I64(count)) = out.get("extensionsAffected") {
                     affected += count;
                 }
+                if let Some(Value::I64(count)) = out.get("hempLinksAffected") {
+                    hemp_affected += count;
+                }
                 results.push(json!({ "rootId": root.id, "label": root.label, "ok": true,
                     "output": output.trim().lines().last().unwrap_or("") }));
             }
@@ -140,6 +144,7 @@ fn every_root(
     out.insert("results".into(), json_value(&results));
     out.insert("failed".into(), Value::I64(i64::try_from(failed).unwrap_or(i64::MAX)));
     out.insert("extensionsAffected".into(), Value::I64(affected));
+    out.insert("hempLinksAffected".into(), Value::I64(hemp_affected));
     Ok(out)
 }
 
