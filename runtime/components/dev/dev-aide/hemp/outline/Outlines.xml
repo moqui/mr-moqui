@@ -19,7 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
         elements and fields with their links, Create screen and Finish, and its attached wireframes. Its phase page is
         the Phase page outline.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml"/>
-    <link type="code" file="src/hemp/outline.rs"/>
+    <link type="code" file="src/hemp/outline/mod.rs"/>
+    <link type="code" file="src/hemp/outline/screen.rs"/>
     <section id="sz1yl" title="Head">
         <element id="ez6a0" kind="form" label="Component">
             <shows>the component, the site component unless another is picked; the outlines' directory or the outline's

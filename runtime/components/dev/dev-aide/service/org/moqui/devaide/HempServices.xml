@@ -1139,7 +1139,7 @@ along with this software (see the LICENSE.md file). If not, see
                 (component, or component@rootId for a set that is not indexed), label, component, rootId.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempScreenFlow" type="rust" location="dev_aide::hemp::outline::get_screen_flow" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempScreenFlow" type="rust" location="dev_aide::hemp::outline::flow::get_screen_flow" allow-remote="false" read-only="true">
         <description>The Screen Flow Diagram of a component: its outlines as nodes and the targets of their live
             elements as edges, as Mermaid (a target in another component a node named with it), and the edges as
             rows.</description>
@@ -1154,7 +1154,7 @@ along with this software (see the LICENSE.md file). If not, see
                 external.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::get_screen_parents" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempScreenParents" type="rust" location="dev_aide::hemp::outline::screen::get_screen_parents" allow-remote="false" read-only="true">
         <description>The screens Create screen may make a subscreen of: the screen files of targetComponent (the
             outline's component when none), whose path has term; 50 at most.</description>
         <in-parameters>
@@ -1168,7 +1168,7 @@ along with this software (see the LICENSE.md file). If not, see
                 component), label.</description></parameter>
         </out-parameters>
     </service>
-    <service verb="get" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::get_outline_image" allow-remote="false" read-only="true">
+    <service verb="get" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::images::get_outline_image" allow-remote="false" read-only="true">
         <description>An attached wireframe of an outline: its bytes and content type, for a screen to send with the
             policy that runs nothing in an SVG.</description>
         <in-parameters>
@@ -1180,7 +1180,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bytes" type="Object"/><parameter name="contentType"/><parameter name="name"/>
         </out-parameters>
     </service>
-    <service verb="create" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::create_outline" allow-remote="false">
+    <service verb="create" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::ops::create_outline" allow-remote="false">
         <description>A Screen Outline, outline/(name).xml, the name made from the title when none is given.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>
@@ -1193,7 +1193,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="name"/><parameter name="reference"/>
         </out-parameters>
     </service>
-    <service verb="update" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::update_outline" allow-remote="false">
+    <service verb="update" noun="HempOutline" type="rust" location="dev_aide::hemp::outline::ops::update_outline" allow-remote="false">
         <description>An outline's title and description, when given.</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1203,7 +1203,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="create" noun="HempOutlineSection" type="rust" location="dev_aide::hemp::outline::create_section" allow-remote="false">
+    <service verb="create" noun="HempOutlineSection" type="rust" location="dev_aide::hemp::outline::ops::create_section" allow-remote="false">
         <description>A section of an outline (id s....), below the section after or at the end.</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1217,7 +1217,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
         </out-parameters>
     </service>
-    <service verb="update" noun="HempOutlineSection" type="rust" location="dev_aide::hemp::outline::update_section" allow-remote="false">
+    <service verb="update" noun="HempOutlineSection" type="rust" location="dev_aide::hemp::outline::ops::update_section" allow-remote="false">
         <description>A section's title and description, when given.</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1228,7 +1228,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="create" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::create_element" allow-remote="false">
+    <service verb="create" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::ops::create_element" allow-remote="false">
         <description>An element of a section (id e....), below its element after or at its end: its kind (label, link,
             button, form, table, field), label, what it shows, the interaction and the system's response.</description>
         <in-parameters>
@@ -1245,7 +1245,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
         </out-parameters>
     </service>
-    <service verb="update" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::update_element" allow-remote="false">
+    <service verb="update" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::ops::update_element" allow-remote="false">
         <description>An element's kind, label, shows, interaction and response, when given (an empty text removes it).</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1257,7 +1257,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="create" noun="HempOutlineField" type="rust" location="dev_aide::hemp::outline::create_field" allow-remote="false">
+    <service verb="create" noun="HempOutlineField" type="rust" location="dev_aide::hemp::outline::ops::create_field" allow-remote="false">
         <description>A field of an element (id f....), below its field after or at its end; its Data Mapping is its maps
             links (add#HempLink).</description>
         <in-parameters>
@@ -1273,7 +1273,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
         </out-parameters>
     </service>
-    <service verb="update" noun="HempOutlineField" type="rust" location="dev_aide::hemp::outline::update_field" allow-remote="false">
+    <service verb="update" noun="HempOutlineField" type="rust" location="dev_aide::hemp::outline::ops::update_field" allow-remote="false">
         <description>A field's label and description, when given.</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1284,7 +1284,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="move" noun="HempOutlineItem" type="rust" location="dev_aide::hemp::outline::move_outline_item" allow-remote="false">
+    <service verb="move" noun="HempOutlineItem" type="rust" location="dev_aide::hemp::outline::ops::move_outline_item" allow-remote="false">
         <description>A section, element or field moved up or down among its live siblings of its kind.</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1295,7 +1295,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="create" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::create_outline_screen" allow-remote="false">
+    <service verb="create" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::screen::create_outline_screen" allow-remote="false">
         <description>Create screen: the outline's screen, a subscreen of parentPath in targetComponent, from the gallery's
             archetype (an empty screen for none) with a box for each section and a form for each form or table element,
             in one change set with the outline's prototype link to it, the screen's tag naming the outline, and each
@@ -1320,7 +1320,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="builderUrl"><description>The screen builder on the new screen (Implementation/Screens/Design).</description></parameter>
         </out-parameters>
     </service>
-    <service verb="finish" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::finish_outline_screen" allow-remote="false">
+    <service verb="finish" noun="HempOutlineScreen" type="rust" location="dev_aide::hemp::outline::screen::finish_outline_screen" allow-remote="false">
         <description>Finish: the outline's prototype link made its implements link; refused unless the screen is there.</description>
         <in-parameters>
             <parameter name="hash"/>
@@ -1329,7 +1329,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="link" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::link_outline_element" allow-remote="false">
+    <service verb="link" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::screen::link_outline_element" allow-remote="false">
         <description>Link element: a form or transition of the outline's screen recorded on an element, its optional
             implements link and the element's reference in that part's tag, in one change set.</description>
         <in-parameters>
@@ -1342,7 +1342,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="unlink" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::unlink_outline_element" allow-remote="false">
+    <service verb="unlink" noun="HempOutlineElement" type="rust" location="dev_aide::hemp::outline::screen::unlink_outline_element" allow-remote="false">
         <description>An element's implements link to a form or transition taken out, and its reference out of that
             part's tag (the tag out when it names nothing else), in one change set.</description>
         <in-parameters>
@@ -1354,7 +1354,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/></out-parameters>
     </service>
-    <service verb="upload" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::upload_outline_image" allow-remote="false">
+    <service verb="upload" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::images::upload_outline_image" allow-remote="false">
         <description>An attached wireframe: an image drawn elsewhere kept beside its outline, outline/(Screen).png or
             (Screen)-2.svg and on for another state; PNG, JPEG, GIF, WebP or SVG checked by its first bytes, at most the
             editor's size limit, never over another file.</description>
@@ -1367,7 +1367,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="name"/><parameter name="path"/><parameter name="hash"/></out-parameters>
     </service>
-    <service verb="remove" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::remove_outline_image" allow-remote="false">
+    <service verb="remove" noun="HempOutlineImage" type="rust" location="dev_aide::hemp::outline::images::remove_outline_image" allow-remote="false">
         <description>An attached wireframe taken away (git keeps it), refused when it changed since it was read.</description>
         <in-parameters>
             <parameter name="component"/><parameter name="rootId"/>

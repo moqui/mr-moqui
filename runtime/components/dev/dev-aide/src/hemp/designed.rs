@@ -127,24 +127,13 @@ fn get_designed_by(
             let (kind, reference) = split_id(&designer.id);
             json!({
                 "id": designer.id, "kind": kind, "reference": reference, "how": designer.how.join(", "),
-                "traceUrl": format!("/qapps/dev/Artifacts/Browse?artifactId={}", encode(&designer.id)),
+                "traceUrl": format!("/qapps/dev/Artifacts/Browse?artifactId={}", super::query_value(&designer.id)),
             })
         })
         .collect();
     out.insert("designers".into(), json_value(&rows));
     out.insert("truncated".into(), Value::Bool(truncated));
     Ok(out)
-}
-
-/// `value` for a url's query.
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(byte).to_string(),
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
 }
 
 #[cfg(test)]

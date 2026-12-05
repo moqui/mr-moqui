@@ -12,183 +12,19 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Screen Outlines' operations on an outline's text, Create screen's change set, Finish and Link element
-//! (plans/Dev-HEMP.md §7.2, §3.3, §3.4).
+//! Create screen's text and change set, Finish and Link element (plans/Dev-HEMP.md §7.2, §3.3, §3.4).
 
 use std::collections::HashMap;
 
-use super::super::changes::{run, Disk, Written};
+use super::super::outline_path;
+use super::super::test_support::pack;
 use super::*;
+use crate::hemp::changes::{run, Disk, Written};
+use crate::workspace::sha256;
 
 const SCREEN: &str = "screen:component://site/screen/Site/Pack.xml";
 const LOCATION: &str = "component://site/screen/Site/Pack.xml";
 const TAG: &str = "hemp:";
-
-fn input(kind: &str, label: &str, shows: &str, response: &str) -> ElementInput {
-    ElementInput {
-        kind: Some(kind.into()),
-        label: Some(label.into()),
-        shows: Some(shows.into()),
-        interaction: None,
-        response: Some(response.into()),
-    }
-}
-
-/// An outline of one section with a form element of two fields and a button whose response goes to Ship.
-fn pack() -> String {
-    let text = new_outline_text("Pack");
-    let text = add_section_text(&text, "s1aaa", "Shipment", "", None).unwrap();
-    let text = add_element_text(
-        &text,
-        "s1aaa",
-        None,
-        "e1aaa",
-        &input("form", "Packed quantities", "", ""),
-    )
-    .unwrap();
-    let text = add_field_text(&text, "e1aaa", None, "f1aaa", "Quantity", "ShipmentItem.quantity").unwrap();
-    let text = add_field_text(&text, "e1aaa", None, "f2aaa", "Package", "").unwrap();
-    add_element_text(
-        &text,
-        "s1aaa",
-        None,
-        "e2aaa",
-        &input("button", "Pack", "", "the Ship screen"),
-    )
-    .unwrap()
-}
-
-#[test]
-fn an_outline_takes_sections_elements_and_fields_in_the_schemas_order() {
-    let text = pack();
-    assert!(text.contains(r#"<screen-outline title="Pack""#), "{text}");
-    assert!(
-        text.contains(
-            r#"
-    <section id="s1aaa" title="Shipment">
-        <element id="e1aaa" kind="form" label="Packed quantities">
-            <field id="f1aaa" label="Quantity"><description>ShipmentItem.quantity</description></field>
-            <field id="f2aaa" label="Package"/>
-        </element>
-        <element id="e2aaa" kind="button" label="Pack"><response>the Ship screen</response></element>
-    </section>
-"#
-        ),
-        "{text}"
-    );
-    let children = |text: &str, id: &str| -> Vec<String> {
-        find_id(&outline_of(text).unwrap(), id)
-            .unwrap()
-            .children
-            .iter()
-            .map(|node| node.name.clone())
-            .collect()
-    };
-    // what it shows and the interaction go before the response, and the links after them
-    let text = update_element_text(
-        &text,
-        "e2aaa",
-        &ElementInput {
-            interaction: Some("clicked".into()),
-            shows: Some("Pack".into()),
-            ..ElementInput::default()
-        },
-    )
-    .unwrap();
-    let text = add_link_text(
-        &text,
-        "site",
-        Some("e2aaa"),
-        "target",
-        &LinkTarget::Ref("outline/Ship".into()),
-    )
-    .unwrap();
-    assert_eq!(
-        children(&text, "e2aaa"),
-        vec!["shows", "interaction", "response", "link"],
-        "{text}"
-    );
-    assert!(
-        text.contains("<shows>Pack</shows>") && text.contains("<interaction>clicked</interaction>"),
-        "{text}"
-    );
-    // an emptied text goes; the kind and label are checked
-    let text = update_element_text(
-        &text,
-        "e2aaa",
-        &ElementInput {
-            shows: Some(String::new()),
-            ..ElementInput::default()
-        },
-    )
-    .unwrap();
-    assert!(!text.contains("<shows>"), "{text}");
-    let bad_kind = update_element_text(
-        &text,
-        "e2aaa",
-        &ElementInput {
-            kind: Some("image".into()),
-            ..ElementInput::default()
-        },
-    );
-    assert!(bad_kind.unwrap_err().to_string().contains("image is no element kind"));
-    assert!(add_element_text(&text, "s1aaa", None, "e3aaa", &input("label", " ", "", "")).is_err());
-    assert!(add_element_text(&text, "s9zzz", None, "e3aaa", &input("label", "Title", "", "")).is_err());
-    // an element below another of its section
-    let text = add_element_text(&text, "s1aaa", Some("e1aaa"), "e3aaa", &input("label", "Title", "", "")).unwrap();
-    let order: Vec<String> = outline_of(&text).unwrap().children[0]
-        .children
-        .iter()
-        .filter_map(|node| node.attr("id").map(str::to_string))
-        .collect();
-    assert_eq!(order, vec!["e1aaa", "e3aaa", "e2aaa"]);
-    // a section, retitled and described
-    let text = update_section_text(&text, "s1aaa", Some("Packing"), Some("the open shipment")).unwrap();
-    assert!(
-        text.contains("<section id=\"s1aaa\" title=\"Packing\">\n        <description>the open shipment</description>"),
-        "{text}"
-    );
-    let text = set_outline_text(&text, Some("Pack shipment"), Some("Where a packer packs")).unwrap();
-    assert!(text.contains(r#"title="Pack shipment""#), "{text}");
-    assert!(set_outline_text(&text, Some(""), None).is_err());
-}
-
-#[test]
-fn an_item_moves_among_its_live_siblings_and_not_past_the_ends() {
-    let text = pack();
-    let text = add_element_text(&text, "s1aaa", None, "e3aaa", &input("label", "Note", "", "")).unwrap();
-    // e2 deleted: e3 moved up passes over it
-    let text = super::super::items::tombstone_text(&text, "e2aaa").unwrap();
-    let ids = |text: &str| -> Vec<String> {
-        outline_of(text).unwrap().children[0]
-            .children
-            .iter()
-            .filter_map(|node| node.attr("id").map(str::to_string))
-            .collect()
-    };
-    let moved = move_item_text(&text, "e3aaa", true).unwrap();
-    assert_eq!(ids(&moved), vec!["e3aaa", "e1aaa", "e2aaa"]);
-    let back = move_item_text(&moved, "e3aaa", false).unwrap();
-    assert_eq!(ids(&back), vec!["e1aaa", "e3aaa", "e2aaa"]);
-    assert!(move_item_text(&moved, "e3aaa", true)
-        .unwrap_err()
-        .to_string()
-        .contains("first element"));
-    assert!(move_item_text(&text, "e3aaa", false)
-        .unwrap_err()
-        .to_string()
-        .contains("last element"));
-    assert!(move_item_text(&text, "e2aaa", true)
-        .unwrap_err()
-        .to_string()
-        .contains("removed"));
-    // fields among fields
-    let fields = move_item_text(&text, "f2aaa", true).unwrap();
-    assert!(
-        fields.find("f2aaa").unwrap() < fields.find("f1aaa").unwrap(),
-        "{fields}"
-    );
-}
 
 /// An empty screen as the archetype's text.
 const BASE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -441,75 +277,6 @@ fn create_screen_is_one_change_set_rolled_back_when_a_write_fails() {
     assert_eq!(run(&mut disk, &changes()).unwrap().saved.len(), 2);
     assert_eq!(disk.files["site/screen/Site/Pack.xml"], screen.as_bytes());
     assert_eq!(disk.files["site/hemp/outline/Pack.xml"], new_outline.as_bytes());
-}
-
-#[test]
-fn an_attached_image_is_named_for_its_outline_and_checked_by_its_bytes() {
-    assert!(image_of("Pack", "Pack.png"));
-    assert!(image_of("Pack", "Pack-2.SVG"));
-    assert!(!image_of("Pack", "Pack-x.png"));
-    assert!(!image_of("Pack", "Package.png"));
-    assert!(!image_of("Pack", "Pack.xml"));
-    assert_eq!(next_image_name(&[], "Pack", "png"), "Pack.png");
-    assert_eq!(
-        next_image_name(&["Pack.png".into(), "Pack-2.svg".into()], "Pack", "jpg"),
-        "Pack-3.jpg"
-    );
-    assert_eq!(next_image_name(&["Pack-2.png".into()], "Pack", "png"), "Pack-3.png");
-    assert_eq!(image_extension("a.PNG", b"\x89PNG\r\n\x1a\nrest").unwrap(), "png");
-    assert_eq!(image_extension("a.jpeg", &[0xff, 0xd8, 0xff, 0xe0]).unwrap(), "jpg");
-    assert_eq!(
-        image_extension("a.svg", b"<?xml version=\"1.0\"?><svg/>").unwrap(),
-        "svg"
-    );
-    assert!(image_extension("a.png", b"<svg/>").is_err());
-    assert!(image_extension("a.html", b"<svg/>").is_err());
-}
-
-#[test]
-fn the_screen_flow_is_mermaid_of_the_targets_with_an_outside_screen_named_with_its_component() {
-    let nodes = vec![
-        ("Pack".to_string(), "Pack \"open\"".to_string()),
-        ("Ship".to_string(), "Ship".to_string()),
-    ];
-    let edge = |from: &str, element: &str, to: &str| FlowEdge {
-        from: from.into(),
-        element: element.into(),
-        to: Reference::parse(to).unwrap(),
-    };
-    let edges = vec![
-        edge("Pack", "Pack", "site:outline/Ship"),
-        edge("Ship", "Track ${x}", "base:outline/Track"),
-        edge("Ship", "", "site:outline/Gone"),
-    ];
-    assert_eq!(
-        flow_mermaid("site", &nodes, &edges),
-        "flowchart LR
-    n_Pack[\"Pack #quot;open#quot;\"]
-    n_Ship[\"Ship\"]
-    n_Pack -->|\"Pack\"| n_Ship
-    x_base_Track([\"base: Track\"])
-    n_Ship -->|\"Track {x}\"| x_base_Track
-    n_Gone[\"Gone (not there)\"]
-    n_Ship --> n_Gone"
-    );
-    let summary = summarize(
-        &outline_of(
-            &add_link_text(
-                &pack(),
-                "site",
-                Some("e2aaa"),
-                "target",
-                &LinkTarget::Ref("outline/Ship".into()),
-            )
-            .unwrap(),
-        )
-        .unwrap(),
-        "site",
-    );
-    assert_eq!((summary.sections, summary.elements, summary.fields), (1, 2, 2));
-    assert_eq!(summary.targets.len(), 1);
-    assert_eq!(summary.targets[0].1.to_string(), "site:outline/Ship");
 }
 
 #[test]

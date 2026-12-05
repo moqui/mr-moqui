@@ -214,7 +214,7 @@ link registry validates.
 Screen Flow Diagram (`UiDesign/Flow.xml`, `get#HempScreenFlow`) is derived: a node for each outline of the component and
 an arrow for each live element's `target`, labelled with the element, drawn by `markdown-view`'s Mermaid; a target in
 another component ends at a node named with it. The terminal lists the transitions. The services are in
-`HempServices.xml` (`src/hemp/outline.rs`); each write takes the outline's `hash` as read.
+`HempServices.xml` (`src/hemp/outline/`); each write takes the outline's `hash` as read.
 
 **Designed by.** The entity, service and screen editors, in the browser (`m-dev-designed-by` in
 `screen/devstatic/DevAide.js`, through the Workspace's `designedBy` transition) and in the terminal

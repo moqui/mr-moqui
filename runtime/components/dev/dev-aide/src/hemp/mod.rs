@@ -39,7 +39,7 @@ mod ids;
 mod items;
 mod links;
 mod mapping;
-mod outline;
+pub(crate) mod outline;
 mod process;
 mod read;
 mod rename;
@@ -604,6 +604,17 @@ pub(crate) fn list(parameters: &Parameters, name: &str) -> Vec<String> {
 /// was given.
 pub(crate) fn given(parameters: &Parameters, name: &str) -> bool {
     parameters.get(name).is_some_and(|value| !matches!(value, Value::Null))
+}
+
+/// `value` for a url's query: every byte but the unreserved characters and `/` percent-encoded.
+pub(crate) fn query_value(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 /// Whether `path` is in a `hemp/` directory of one of `sets`.

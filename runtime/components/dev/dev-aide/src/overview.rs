@@ -50,9 +50,6 @@ const ARTIFACT: &str = "moqui.devtools.DevArtifact";
 /// The ids in one `IN` list.
 const IN_CHUNK: usize = 500;
 
-/// The image files that are an outline's attached wireframe (H20): `outline/Pack.png`, `Pack-2.png`.
-const IMAGE_EXTENSIONS: &[&str] = &["png", "svg", "jpg", "jpeg", "webp", "gif"];
-
 // ---------------------------------------------------------------------------------------------------------------------
 // A component's HEMP set, as read from its files.
 
@@ -265,18 +262,12 @@ fn file_names(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Whether a file of `stem` (`Pack`, `Pack-2`) with one of `extensions` is among `names`.
+/// Whether a file of `stem` (`Pack`, `Pack-2`) with one of `extensions` is among `names` (the outlines' own rule,
+/// [`crate::hemp::outline::images::beside`]).
 fn beside(names: &[String], stem: &str, extensions: &[&str]) -> bool {
-    names.iter().any(|file| {
-        let Some((name, ext)) = file.rsplit_once('.') else {
-            return false;
-        };
-        let numbered = name
-            .strip_prefix(stem)
-            .and_then(|rest| rest.strip_prefix('-'))
-            .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()));
-        (name == stem || numbered) && extensions.contains(&ext.to_ascii_lowercase().as_str())
-    })
+    names
+        .iter()
+        .any(|file| crate::hemp::outline::images::beside(stem, file, extensions))
 }
 
 fn story_of(root: &MNode, reference: String, component: &str) -> Story {
@@ -422,7 +413,7 @@ pub(crate) fn read_set_with(component: &str, dir: &Path, given: Option<&Story>) 
                     }
                     let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
                     let names = outline_files.get_or_insert_with(|| file_names(&hemp.join(dir)));
-                    outline.image = beside(names, stem, IMAGE_EXTENSIONS);
+                    outline.image = beside(names, stem, crate::hemp::outline::images::IMAGE_EXTENSIONS);
                     outline.sketch = beside(names, stem, &["excalidraw"]);
                     set.outlines.push(outline);
                 }

@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <description>User Interface Design › Screen Flow Diagram (plans/Dev-HEMP.md §7.2, H26): derived from a component's
         outlines, never edited; a transition is changed on its element in Screen Outlines.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Flow.xml"/>
-    <link type="code" file="src/hemp/outline.rs"/>
+    <link type="code" file="src/hemp/outline/flow.rs"/>
     <section id="sl1ne" title="Head">
         <element id="eb8k0" kind="form" label="Component">
             <shows>the component, the site component unless another is picked, and its outlines' directory</shows>
