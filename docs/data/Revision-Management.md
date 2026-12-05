@@ -398,6 +398,13 @@ The demo data mounts mr-moqui's `plans/` (`PLANS_MOQUI`, `runtime://../plans`, i
 data) for every user to read, with `restrictUpdate` so that only administrators, whose saves write into the source tree,
 change them. A package has no plan folders, and production loads no demo data.
 
+Each component's `docs/` is a space too, in its seed data, so in every instance: `DOCS_BOSS` (`component://mr-boss/docs`,
+mr-boss's `data/BossDocsWikiData.xml`), `DOCS_MANTLE`, `DOCS_MARBLE`, `DOCS_PASS` and `DOCS_L10N`, each readable by everyone,
+with the folder's `README.md` as its home page; mr-moqui's own `docs/` is `DOCS_MOQUI` (`runtime://../docs`, the
+framework's `WikiDocsDemoData.xml`), demo data like the plans, since no package carries it. A component's folder is the
+installed software, which an upgrade replaces, so on a production instance (`instance@purpose`) no one may change a space
+rooted in one (`get#WikiPageAccess` answers no `canUpdate`); on another an administrator's save writes the file in place.
+
 The wiki screens show a page with `sri.baseLinkUrl` set to the space's screen URL (`.../SPACE`), so a relative markdown
 link or image in the page (`[x](Other)`, `![i](img.png)`, `../OTHER/Page`) resolves against the space, as Java's did;
 an absolute one (`/...`, `//host`, `#anchor`, `?query`, `https:`, `mailto:`) and a link in raw HTML stay as written.

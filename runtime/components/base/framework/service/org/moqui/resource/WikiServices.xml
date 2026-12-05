@@ -2363,9 +2363,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="WikiPageAccess">
         <description>What a user may do with a space, or a page of it, by the wiki's rules: canView (restrictView through
             the user's WikiSpaceUser row with allowView or allowAdmin, and a page's through a WikiPageUser row with
-            allowView; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, and
-            restrictUpdate through allowUpdate rows, or canAdmin), canAdmin (allowAdmin Y on the space, or the ADMIN
-            group), and the space's storage. A space or page that is not there is no access. With no user and
+            allowView; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, nor
+            on a production instance a component's folder; and restrictUpdate through allowUpdate rows, or canAdmin),
+            canAdmin (allowAdmin Y on the space, or the ADMIN group), and the space's storage. A space or page that is not there is no access. With no user and
             authorization disabled (internal work) everything but writing to a mirror.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
@@ -2415,6 +2415,9 @@ along with this software (see the LICENSE.md file). If not, see
                 } else {
                     storage = root.startsWith('dbresource://') ? 'db' : /^(file:|runtime:|component:)/.test(root) ? 'files' : 'other'
                 }
+                // a folder of a component (its docs/) is the installed software's, which an upgrade replaces: no user
+                // changes it on a production instance
+                const installed = root.startsWith('component://') && String(ec.factory.getConfValue('instance@purpose') || '') === 'production'
                 if (!userId && authzOff) {
                     canView = true
                     canUpdate = !readOnly
@@ -2444,7 +2447,7 @@ along with this software (see the LICENSE.md file). If not, see
                 canAdmin = spaceUser?.allowAdmin === 'Y' || adminGroup
                 // an administrator of the space (who may give themselves update anyway) or the ADMIN group updates what
                 // they may view; others through restrictUpdate's rows
-                canUpdate = canView && !readOnly && (canAdmin || ((space.restrictUpdate !== 'Y' || spaceUser?.allowUpdate === 'Y') &&
+                canUpdate = canView && !readOnly && !installed && (canAdmin || ((space.restrictUpdate !== 'Y' || spaceUser?.allowUpdate === 'Y') &&
                         (!page || page.restrictUpdate !== 'Y' || pageUser?.allowUpdate === 'Y')))
             } finally {
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
