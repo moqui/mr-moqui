@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Dev AIDE, the assisted IDE (plans/archive/design-dev-aide.md 1): Home (the site's changes, Publish, the reload log), the
     Workspace (the IDE: repositories and directories, files in the editor, changes and commits), Artifacts (search, the
-    references, the site's customizations) and Settings. Mounted under
+    references, the site's customizations), Settings and the Book (the HEMP book, plans/Dev-HEMP.md 9). Mounted under
     apps as dev by the component's MoquiConf.xml; only on a dev instance, for ADMIN, DEV_AIDE_USERS and DEV_AIDE_EXTENDERS
     (the DEV_AIDE_APP artifact group). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <subscreens-item name="Data" menu-title="Data" menu-index="9" location="component://dev-aide/screen/DevAide/Data.xml"/>
         <subscreens-item name="Tasks" menu-title="Tasks" menu-index="10" location="component://dev-aide/screen/DevAide/Tasks.xml"/>
         <subscreens-item name="Settings" menu-title="Settings" menu-index="11" location="component://dev-aide/screen/DevAide/Settings.xml"/>
+        <subscreens-item name="Book" menu-title="Book" menu-index="12" location="component://dev-aide/screen/DevAide/Book.xml"/>
     </subscreens>
     <shell-providers>
         <palette-action label="Dev AIDE Workspace" icon="sym_o_code" screen="dev/Workspace" sequence="70"/>

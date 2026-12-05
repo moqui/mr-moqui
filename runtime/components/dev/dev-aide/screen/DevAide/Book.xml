@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Book (plans/Dev-HEMP.md §9): the HEMP book in the component's book/ directory, a chapter a page. The chapter is the
+    screen's extra path (Book/Gathering-Requirements.md), README.md with none, so the chapters' relative links open the
+    chapters they name here; figures/<name> is the transition that sends a figure, so an image's relative link shows it.
+    The contents beside the text, and Search over the chapters' lines (service/org/moqui/devaide/Book.js). A plain
+    markdown-view, so the terminal reads it too. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Book" default-menu-index="12" allow-extra-path="true" menu-image="sym_o_menu_book" menu-image-type="icon">
+    <parameter name="query"/>
+
+    <!-- a figure of the book by its file name (an image's link in a chapter, figures/<name>), sent inline -->
+    <transition name="figures" method="get" read-only="true">
+        <path-parameter name="figure"/>
+        <actions><script><![CDATA[
+            const location = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Book.js').figureLocation(String(figure || ''))
+            if (!location) ec.web.sendJsonError(404, 'No such figure')
+            else ec.web.sendResourceResponse(location, true)
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="search"><default-response url="."/></transition>
+
+    <actions>
+        <script><![CDATA[
+            const book = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Book.js')
+            const extraPath = sri.getScreenUrlInfo().extraPathNameList || []
+            const file = extraPath.length === 0 ? 'README.md' : extraPath.length === 1 ? String(extraPath[0]) : ''
+            const shown = book.chapter(file)
+            chapterFound = !!shown
+            chapterFile = file || extraPath.join('/')
+            chapterText = shown ? shown.text : ''
+            contents = book.CHAPTERS.map(entry => ({title: entry.title, url: '/qapps/dev/Book/' + entry.file, current: entry.file === file}))
+            searchText = String(query || '').trim()
+            results = searchText ? book.search(searchText, 50).map(found => Object.assign({url: '/qapps/dev/Book/' + found.file}, found)) : []
+            bookVersion = ec.factory.moquiVersion
+            ]]></script>
+    </actions>
+    <widgets>
+        <container style="row q-col-gutter-md" id="BookPage">
+            <container style="col-12 col-md-3" id="BookSide">
+                <form-single name="BookSearch" transition="search" focus-field="query">
+                    <field name="query"><default-field title="Search the book"><text-line size="30"/></default-field></field>
+                    <field name="submitButton"><default-field title="Search"><submit/></default-field></field>
+                </form-single>
+                <label type="strong" text="Contents"/>
+                <section-iterate name="BookContents" list="contents" entry="entry"><widgets>
+                    <container>
+                        <label text="${entry.title}" type="strong" condition="entry.current"/>
+                        <link url="${entry.url}" url-type="plain" text="${entry.title}" link-type="anchor" condition="!entry.current"/>
+                    </container>
+                </widgets></section-iterate>
+                <label type="p" text="Released with MR Moqui ${bookVersion}"/>
+            </container>
+            <container style="col-12 col-md-9" id="BookMain">
+                <section name="BookResults" condition="searchText"><widgets>
+                    <label type="h6" text="${results.length ? (results.length >= 50 ? 'The first 50 lines' : results.length + (results.length == 1 ? ' line' : ' lines')) + ' with ' + searchText : 'No line of the book has ' + searchText}"/>
+                    <section-iterate name="BookResultList" list="results" entry="found"><widgets>
+                        <container>
+                            <link url="${found.url}" url-type="plain" text="${found.label}" link-type="anchor"/>
+                            <label type="p" text="${found.line}"/>
+                        </container>
+                    </widgets></section-iterate>
+                </widgets></section>
+                <section name="BookChapter" condition="chapterFound"><widgets>
+                    <markdown-view id="BookText" text="${chapterText}" base-path="/qapps/dev/Book"/>
+                </widgets></section>
+                <section name="BookMissing" condition="!chapterFound"><widgets>
+                    <label type="p" text="The book has no chapter ${chapterFile}. Pick one from the contents."/>
+                </widgets></section>
+            </container>
+        </container>
+    </widgets>
+</screen>
