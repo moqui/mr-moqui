@@ -119,7 +119,7 @@ mod cluster {
     impl EmbeddedCluster {
         /// Install, initdb, start, and create the `moqui` database.
         ///
-        /// On Unix the socket directory is the data directory and `listen_addresses` is empty.
+        /// On Unix the socket is in the data directory or a short private directory, and `listen_addresses` is empty.
         /// On Windows `listen_addresses` is `127.0.0.1` and the postmaster binds an ephemeral port.
         /// The client uses `NoTls` either way. On every platform each `host` rule of method `password`
         /// is `scram-sha-256` before the client connects.
@@ -155,8 +155,6 @@ mod cluster {
                 std::fs::canonicalize(dir).map_err(|err| Error::new("resolve embedded dir").with_source(err))?,
             );
             let data_dir = dir.join("data");
-            #[cfg(unix)]
-            check_socket_len(&socket_dir_for(&data_dir, &std::env::temp_dir()))?;
             let started = match postmaster_lock(&data_dir)? {
                 Some(lock) if process_live(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
                 _ => {
@@ -305,7 +303,7 @@ mod cluster {
             Ok(())
         }
 
-        /// Data directory. On Unix this is also the socket directory.
+        /// Data directory of the postmaster.
         #[must_use]
         pub fn data_dir(&self) -> &Path {
             &self.data_dir
@@ -679,18 +677,6 @@ mod cluster {
             }
         }
         shared
-    }
-
-    #[cfg(unix)]
-    fn check_socket_len(socket_dir: &Path) -> Result<(), Error> {
-        let socket_file = socket_dir.join(format!(".s.PGSQL.{PORT}"));
-        if socket_file.as_os_str().len() >= 108 {
-            return Err(Error::new(format!(
-                "postgres socket path is {} bytes; unix sockets need fewer than 108",
-                socket_file.as_os_str().len()
-            )));
-        }
-        Ok(())
     }
 
     fn adopt(
@@ -1459,8 +1445,8 @@ mod cluster {
         matches!(postmaster_lock(data_dir), Ok(Some(lock)) if process_live(lock.pid))
     }
 
-    /// The directory of the postmaster's Unix socket: the data directory, unless its path has a character the shell
-    /// would split or interpret. postgresql_embedded passes the socket directory to `pg_ctl` inside its `-o` options
+    /// The directory of the postmaster's Unix socket: the data directory, unless its socket pathname is too long or the shell
+    /// would split or interpret it. postgresql_embedded passes the socket directory to `pg_ctl` inside its `-o` options
     /// string without quoting, and `pg_ctl` runs that string through the shell, so a data directory under "Application
     /// Support" (the desktop app on macOS) or any path with a space would not start. Such a cluster has its socket in
     /// `moqui-pg-<hash of the data directory>` under `temp`, the same directory on each start so a live postmaster is
@@ -1473,7 +1459,9 @@ mod cluster {
                     .all(|b| b.is_ascii_alphanumeric() || b"/._-+@%:,".contains(&b))
             })
         };
-        if shell_safe(data_dir) {
+        let fits =
+            |dir: &Path| std::os::unix::net::SocketAddr::from_pathname(dir.join(format!(".s.PGSQL.{PORT}"))).is_ok();
+        if shell_safe(data_dir) && fits(data_dir) {
             return data_dir.to_path_buf();
         }
         // FNV-1a: stable across builds and toolchains, unlike std's hasher, since a later build must find the socket a
@@ -1485,8 +1473,23 @@ mod cluster {
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
             });
-        let base = if shell_safe(temp) { temp } else { Path::new("/tmp") };
-        base.join(format!("moqui-pg-{hash:016x}"))
+        let name = format!("moqui-pg-{hash:016x}");
+        let under_temp = temp.join(&name);
+        if temp.is_absolute() && shell_safe(temp) && fits(&under_temp) {
+            under_temp
+        } else {
+            Path::new("/tmp").join(name)
+        }
+    }
+
+    /// Remove an empty, external socket directory when the caller discards its stopped scratch cluster.
+    /// The data directory itself and any directory still containing a socket are left alone.
+    #[cfg(unix)]
+    pub fn remove_scratch_socket(data_dir: &Path) {
+        let socket_dir = socket_dir_for(data_dir, &std::env::temp_dir());
+        if socket_dir != data_dir {
+            let _ = std::fs::remove_dir(socket_dir);
+        }
     }
 
     /// `pg_ctl stop -m <mode>` for a live postmaster of `data_dir`, with the `pg_ctl` under `install_dir`. True when
@@ -1782,6 +1785,8 @@ mod cluster {
     mod tests;
 }
 
+#[cfg(all(feature = "embedded-postgres", unix))]
+pub use cluster::remove_scratch_socket;
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{archive, process_live, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]

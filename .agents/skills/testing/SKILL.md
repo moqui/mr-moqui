@@ -16,10 +16,11 @@ description: Where a test goes (the regression or the acceptance suite), what a 
 - Acceptance tests run only when the user asks (a component's, one spec, or all: `./moq accept [component...]`, `./moq accept <component> --spec Name`, `./moq accept-all`), or when you add or change one: then that test alone (`./moq accept <component> --spec Name`). A component's whole acceptance suite (`./moq accept <component>`) or `./moq accept-all` runs only with the user's permission, asked for each run. Never because code it uses changed, never to check your own work, never as part of "done" for a phase.
 - Plans and Done. A phase is done when its regression tests for the rules it added pass, the component's regression suite passes within budget, and `moqui lint --screens` is clean. A plan's "usable when" scenarios become acceptance tests to write (named in the plan), not regression tests, and running them is not part of Done. A brief that wants scenario checks names the acceptance tests to write and the suite of each test it asks for.
 - Android checks on the emulator or a phone (the Android rows of `plans/Testing-Needed.md`): the [android-checks skill](../android-checks/SKILL.md).
-- A disposable runtime (`MOQUI_RUNTIME`) goes under the repository's ignored `target/` (`target/<name>`, linking
-  `runtime/components/base` and `dev` and copying `runtime/conf`), removed afterwards and run on ports no other server
-  holds. Not under a temp or scratch directory: the embedded Postgres socket, `<runtime>/db/embedded/.s.PGSQL.5432`,
-  must be under 108 bytes.
+- Put disposable review runtimes on a disk-backed filesystem, such as the repository's ignored `target/<name>`.
+  Link the needed `runtime/components` sets and copy `runtime/conf`. On Unix, fresh and snapshot test databases
+  live under that runtime's `tmp/`. A RAM-backed runtime keeps every database's files in memory for the life of
+  the run. Reuse a served fixture for compatible checks and stop it when the last reviewer using it finishes.
+  Each regression worker also runs an embedded PostgreSQL cluster. See [UI review](../../../docs/dev/UI-Review.md#prepare-an-isolated-review).
 - A Rust test that runs the `git` CLI (clone, fetch, push) or `ssh` isolates it from the desktop, or a credential
   prompt opens and the test waits on it: `-c credential.helper=`, `GIT_ASKPASS=false`, `SSH_ASKPASS=false`,
   `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, no `XDG_CONFIG_HOME`, a scratch `HOME`,

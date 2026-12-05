@@ -533,7 +533,6 @@ static RELATIVE_CLUSTER_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::A
 /// absolute install/data/socket paths, so a relative dir boots and serves its socket.
 #[test]
 fn relative_cluster_dir_starts_and_serves_its_socket() {
-    // Keep the fixture basename short: macOS allows only 103 bytes in a Unix socket path.
     let name = format!(
         "pg-{}-{}",
         std::process::id(),
@@ -542,16 +541,6 @@ fn relative_cluster_dir_starts_and_serves_its_socket() {
     let rel = PathBuf::from(&name);
     let abs = std::env::current_dir().unwrap().join(&rel);
     let _guard = DirGuard(abs.clone());
-    // Reserve the terminating NUL in sockaddr_un.sun_path (104 bytes on macOS, 108 on Linux).
-    // A deeper checkout can still exceed that limit even with the short fixture basename.
-    let max_socket_path = if cfg!(target_os = "macos") { 103 } else { 107 };
-    if abs.join("data").join(".s.PGSQL.5432").as_os_str().len() > max_socket_path {
-        println!(
-            "skipping live relative boot: socket path too long under {}",
-            abs.display()
-        );
-        return;
-    }
     let (cluster, driver) = EmbeddedCluster::start(&rel, 20).unwrap();
     let data_dir = cluster.data_dir().to_path_buf();
     assert!(
@@ -559,15 +548,19 @@ fn relative_cluster_dir_starts_and_serves_its_socket() {
         "data dir still relative: {}",
         data_dir.display()
     );
+    let socket_dir = socket_dir_for(&data_dir, &std::env::temp_dir());
     assert!(
-        data_dir.join(".s.PGSQL.5432").exists(),
+        socket_dir.join(".s.PGSQL.5432").exists(),
         "socket missing in {}",
-        data_dir.display()
+        socket_dir.display()
     );
     let mut conn = driver.connect_postgres().unwrap();
     let rows = conn.query_once("SELECT 1", &[]).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].columns[0].1, Value::I32(1));
+    drop(conn);
+    drop(cluster);
+    remove_scratch_socket(&data_dir);
 }
 
 #[test]
@@ -1566,6 +1559,23 @@ fn a_shell_safe_data_dir_keeps_its_socket() {
 }
 
 #[test]
+fn a_long_socket_path_uses_a_private_name_that_fits_on_this_platform() {
+    use std::os::unix::net::SocketAddr;
+    let temp = Path::new("/tmp");
+    let mut direct = PathBuf::from("/test");
+    while SocketAddr::from_pathname(direct.join("x/.s.PGSQL.5432")).is_ok() {
+        direct.push("x");
+    }
+    assert_eq!(socket_dir_for(&direct, temp), direct);
+    let long = direct.join("x");
+    let socket = socket_dir_for(&long, temp);
+    assert_eq!(socket.parent(), Some(temp));
+    assert!(SocketAddr::from_pathname(socket.join(".s.PGSQL.5432")).is_ok());
+    assert_eq!(socket_dir_for(&long, &long), socket);
+    assert_ne!(socket_dir_for(&long.join("other"), &long), socket);
+}
+
+#[test]
 fn a_data_dir_with_a_space_has_its_socket_in_temp_under_a_stable_name() {
     let data_dir = Path::new("/Users/x/Library/Application Support/org.moqui.desktop/runtime/db/embedded/data");
     let temp = Path::new("/var/folders/ab/cd/T");
@@ -1595,6 +1605,7 @@ fn a_cluster_under_a_path_with_a_space_starts_with_its_socket_in_temp() {
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     let socket_dir = socket_dir_for(cluster.data_dir(), &std::env::temp_dir());
     let _socket_guard = DirGuard(socket_dir.clone());
+    remove_scratch_socket(cluster.data_dir());
     assert_ne!(socket_dir, cluster.data_dir());
     assert!(
         socket_dir.join(".s.PGSQL.5432").exists(),
@@ -1604,6 +1615,12 @@ fn a_cluster_under_a_path_with_a_space_starts_with_its_socket_in_temp() {
     let mut conn = driver.connect_postgres().unwrap();
     let rows = conn.query_once("SELECT 1", &[]).unwrap();
     assert_eq!(rows[0].columns[0].1, Value::I32(1));
+    let data_dir = cluster.data_dir().to_owned();
+    drop(conn);
+    drop(cluster);
+    remove_scratch_socket(&data_dir);
+    assert!(!socket_dir.exists());
+    assert!(data_dir.is_dir());
 }
 
 /// SEC-DAT-06: the superuser's password file is written `0600` before the setup reads it, and one already there (an
