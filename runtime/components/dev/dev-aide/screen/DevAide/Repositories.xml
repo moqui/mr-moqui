@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>for (const row of done.results || []) {
             if (row.ok) ec.message.addMessage(row.label + ': ' + (row.output || 'up to date'), 'success'); else ec.message.addMessage(row.label + ': ' + row.error, 'warning');
         }
-        if (done.extensionsAffected) ec.message.addMessage('Extensions affected: ' + done.extensionsAffected + ' (Artifacts, Customizations)', 'warning');</script></actions>
+        if (done.extensionsAffected) ec.message.addMessage('Extensions affected: ' + done.extensionsAffected + ' (Implementation › Customization)', 'warning');</script></actions>
         <default-response url="."/></transition>
     <!-- A component got or cloned is offered for loading now when its load needs no restart (plans/archive/design-dev-aide.md
         4.7); otherwise it loads at the next restart, with the reasons said. -->

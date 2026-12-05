@@ -549,10 +549,10 @@
                 editors: [],
                 // the editor setting typeCheck: a server script's tab checked by TypeScript (5.4)
                 typeCheck: false,
-                // the task panel (14): the user's open tasks from their source, and the open issues of the root's
-                // hosted repository (21.6)
                 // the reload log (plans/Dev-HEMP.md H16): what each save or outside edit reloaded, and its problems
                 reloadLog: { rows: [], loading: false, error: "" },
+                // the task panel (14): the user's open tasks from their source, and the open issues of the root's
+                // hosted repository (21.6)
                 taskList: { tasks: [], loading: false, error: "", sourceLabel: "", issues: [], issueProjects: [], numbered: false,
                     repositoryPath: "", issuesError: "" },
                 // git depth (P8): Branches, Tags and Stashes under Advanced; a running network command's last line; the

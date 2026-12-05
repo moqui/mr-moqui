@@ -279,7 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const last = String(out.output || '').trim().split(/\r?\n/).pop()
                     ec.message.addMessage(out.message || (ec.l10n.localize(done[context.command]) + (last ? ': ' + last : '')), 'success')
                     if (out.extensionsAffected) ec.message.addMessage(out.extensionsAffected + ' ' +
-                        ec.l10n.localize('site extensions are affected: see Artifacts › Customizations'), 'warning')
+                        ec.l10n.localize('site extensions are affected: see Implementation › Customization'), 'warning')
                 }
             }
         ]]></script></actions>

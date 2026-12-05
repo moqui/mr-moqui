@@ -193,10 +193,10 @@ impl Context {
         let what = root
             .component_of(&real)
             .map_or_else(|| root.label.clone(), |component| component.name.clone());
-        let site = self
-            .settings
-            .default_site()
-            .map_or_else(|| "a site component (Home: Create one)".to_string(), str::to_string);
+        let site = self.settings.default_site().map_or_else(
+            || "a site component (Repositories: Create site component)".to_string(),
+            str::to_string,
+        );
         Err(LibError::new(format!("{what} is upstream: extend it in {site}")))
     }
 }

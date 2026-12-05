@@ -150,9 +150,9 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 | Workspace guided endpoints and `devstatic` authoring modules | Owned source here; interactions inventoried in [authoring](ui-review-dev-aide-authoring.md), not duplicated |
 | Browser tab/local-draft persistence and `.qvue` Design entry | DEVW-02/03 own tab recovery and disk conflicts; DEVA-12 owns QVue element editing/preview; DEVA-13 owns multi-file guided save and terminal buffer expiry |
 
-Home's restart/new component and Repositories' get/clone/load controls are part of the review. Older statements that
-group-server support is merely proposed do not override current Settings/Workspace controls. The archive's eight
-scratch-repository journeys are historical coverage only.
+The Overview's restart and Publish, and Repositories' create, get, clone and load controls, are part of the review.
+Older statements that group-server support is merely proposed do not override current Settings/Workspace controls. The
+archive's eight scratch-repository journeys are historical coverage only.
 
 ## 4. End-to-end activities
 
