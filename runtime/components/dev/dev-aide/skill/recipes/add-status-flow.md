@@ -10,6 +10,10 @@ surfaces: [drawer]
 aliases: [status, workflow, state machine]
 risk: confirm
 ---
+Before changing an entity or a form, `artifact` trace it (`{action: "trace", id: "<artifact id>"}`): the designs
+and activities it was built for. From a data statement, the change set also writes the statement's `implements` link
+with its tag before the field (moqui-dev, Designs and their code).
+
 ## Steps
 1. Ask the statuses and which moves are allowed.
 2. `propose_edit`: a `statusId` field with a `one` relationship to `moqui.basic.StatusItem` (an `extend-entity` for an
