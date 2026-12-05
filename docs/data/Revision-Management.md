@@ -77,6 +77,13 @@ drive's trash), elFinder's `rm`, and SFTP's remove of a file under a `dbresource
 `ResourceReference.delete()` or a change set stays a delete: internal cleanup, retention and expiry (chat, voicemail,
 agent files, temporary files) take the content for good, as they mean to.
 
+In Commons, open Files → Trash → Records. Removing an attachment from its record panel saves its original
+content row in the trash entry. Restore puts the file, its versions and that
+row back on the original record. The user must still have permission to change that attachment. A retained file from
+before attachment snapshots is marked **File only** for a user with edit access to its original drive path. Restore
+puts its bytes and versions back at that path. Download the restored file from that path and use **Upload** on the original record
+to attach a new copy with the appropriate classification. The old trash entry has no saved content row with the former attachment key, classification and author.
+
 These rows, the content blobs and the objects of `db` git repositories are the `content` entity group, in a database
 of their own ([Run-Deploy](../Run-Deploy.md#content-database)). Only the resource implementations use them, so read and
 write files through `ec.resource` (`ResourceFacade` in Rust), never by finding these entities.

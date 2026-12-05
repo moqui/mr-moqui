@@ -1219,16 +1219,19 @@
             const head = key ? "(" + entry + ", " + key + ", " + idx + ")" : "(" + entry + ", " + idx + ")";
             return '<template v-for="' + e(head + " in " + list) + '" :key="' + idx + '">';
         };
+        // A list row is a slot scope. Vue injection crosses the slot to the screen, so give a scope opened in the row its lexical parent.
+        const rowScopeParent = () => st.inRow ? ' :parent-scope="$scope"' : "";
         const sectionIterateOpen = (n) => {
             const scopes = scopeRef("mqSection_" + at(n, "name"));
             const extra = "(" + scopes + "||[])[" + at(n, "entry") + "_index]";
-            return vFor(n) + '<m-scope :extra="' + e(extra) + '" v-slot="_ctx">';
+            return vFor(n) + '<m-scope' + rowScopeParent() + ' :extra="' + e(extra) + '" v-slot="_ctx">';
         };
 
         // ---- forms ----
 
         // The form around the fields of a form-single: the scope of its map, then the m-form that holds the values.
         const formSingleOpen = (n) => {
+            const parent = rowScopeParent();
             push();
             st.formName = at(n, "name");
             st.fieldForm = at(n, "name");
@@ -1253,7 +1256,7 @@
             if (at(n, "body-parameters")) attrs[":body-parameter-names"] = js_(at(n, "body-parameters").split(",").map((item) => item.trim()).filter((item) => item));
             // a row action of a form-list with row-selection posts the selected rows: the checkbox set is the selection slot's mqSelSet
             if (st.selectedForm && isForm) attrs[":parent-checkbox-set"] = "mqSelSet";
-            w('<m-scope :value="' + e(X(map, n, "map")) + '" :extra="' + e("$scope[" + sq("mqExtra_" + at(n, "name")) + "]") + '" v-slot="_ctx">');
+            w('<m-scope' + parent + ' :value="' + e(X(map, n, "map")) + '" :extra="' + e("$scope[" + sq("mqExtra_" + at(n, "name")) + "]") + '" v-slot="_ctx">');
             w(skipStart ? "" : '<div class="q-my-md"><' + tag + A(attrs) + ">");
             return { skipStart, tag };
         };

@@ -1417,10 +1417,10 @@
     // Gives its slot a scope over the map of a form-single or an entry: names are looked up in extra, then value, then the scope around it.
     component("m-scope", {
         name: "mScope",
-        props: { value: null, extra: null },
+        props: { value: null, extra: null, parentScope: null },
         inject: { mqScope: { default: null } },
         provide() {
-            const scope = qvt.makeScope(() => this.value, this.mqScope, () => this.extra);
+            const scope = qvt.makeScope(() => this.value, this.parentScope || this.mqScope, () => this.extra);
             this.scopeObj = scope;
             return { mqScope: scope };
         },
