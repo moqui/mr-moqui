@@ -65,6 +65,32 @@ feature("a /qapps document render mode goes to the same path and query under /ap
     },
 })
 
+// BOSS UI review: a link to a transition opened in a new tab (a PDF, a download) under /qapps got the shell page, not the
+// transition. A GET of a /qapps path that ends in a transition goes to the same path and query under /apps; a screen's
+// path stays in the shell, and so does /qapps's own transition (clientConfig).
+feature("a /qapps path that ends in a transition goes to the same path and query under /apps", {
+    when() {
+        requireFixture(USER, PASSWORD)
+        const s = formSession(USER, PASSWORD)
+        const transition = s.get("/qapps/system/Operations/SupportSummary/summaryJson?note=a%20b")
+        const followed = s.get("/qapps/system/Operations/SupportSummary/summaryJson", { follow: true })
+        const screen = s.get("/qapps/system/Operations/SupportSummary")
+        const own = s.get("/qapps/clientConfig")
+        return { transition, followed, screen, own }
+    },
+    then({ transition, followed, screen, own }) {
+        transition.status == 302
+        transition.location == "/apps/system/Operations/SupportSummary/summaryJson?note=a%20b"
+        followed.status == 200
+        String(followed.contentType ?? "").includes("application/json")
+        String(followed.header("Content-Disposition") ?? "").includes("attachment")
+        screen.status == 200
+        screen.text.includes("moqui-config")
+        own.status == 200
+        String(own.contentType ?? "").includes("application/json")
+    },
+})
+
 // test_a01_more.py: test_fop_without_login_is_not_a_pdf
 feature("A01 FOP of a screen without a login is not a PDF", {
     when() {
