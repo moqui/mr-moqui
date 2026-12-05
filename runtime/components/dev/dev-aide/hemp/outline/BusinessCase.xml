@@ -19,6 +19,11 @@ along with this software (see the LICENSE.md file). If not, see
         it; and the case read as prose.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase/Links.xml"/>
+    <link type="code" file="src/hemp/read/files.rs"/>
+    <link type="code" file="src/hemp/items.rs"/>
+    <link type="code" file="src/hemp/read/activities.rs"/>
+    <link type="code" file="src/hemp/read/links.rs"/>
+    <link type="code" file="src/hemp/links.rs"/>
     <section id="sk2pt" title="Head">
         <element id="ed6qa" kind="link" label="Read">
             <interaction>clicked</interaction>

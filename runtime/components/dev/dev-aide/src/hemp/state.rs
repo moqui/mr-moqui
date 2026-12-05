@@ -275,7 +275,7 @@ impl<'a> States<'a> {
         }
     }
 
-    // hemp: dev-aide:outline/ExistingSystem
+    // hemp: dev-aide:outline/ExistingSystem dev-aide:process/DerivedState
     /// The derived state of the activity `reference` (with its component): for a high-level activity the least of its
     /// detailed story's.
     pub(crate) fn of(&self, reference: &str) -> State {

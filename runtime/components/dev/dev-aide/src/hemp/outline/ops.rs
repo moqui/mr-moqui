@@ -29,6 +29,7 @@ use crate::hemp::{apply, at_path, attr, child, esc, file_ref, find_id, name_of_t
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
+// hemp: dev-aide:outline/Outlines
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(create_outline), create_outline)?;
     registry.service_function(moqui_core::service_location!(update_outline), update_outline)?;

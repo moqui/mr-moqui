@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <description>Requirements › Process Story › View (plans/Dev-HEMP.md §5): a story read as the book writes one, as prose
         or as a numbered outline, with its detailed stories, and printed.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/View.xml"/>
+    <link type="code" file="src/hemp/read/mod.rs"/>
     <section id="s7lpa" title="Head">
         <element id="ej2ow" kind="link" label="Ways to read">
             <shows>As a numbered outline or As prose, Show or Hide detailed stories, Edit and Print</shows>

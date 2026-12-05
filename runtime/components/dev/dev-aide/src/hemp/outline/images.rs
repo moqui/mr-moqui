@@ -30,6 +30,7 @@ use crate::hemp::{set_of, Set};
 use crate::tier::Tier;
 use crate::workspace::{sha256, text, Context};
 
+// hemp: dev-aide:outline/Outlines
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(get_outline_image), get_outline_image)?;
     registry.service_function(

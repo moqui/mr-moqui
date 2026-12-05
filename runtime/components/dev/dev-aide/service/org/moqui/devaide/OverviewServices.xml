@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The Overview's counts (plans/Dev-HEMP.md 6, H8, H18): the HEMP artifact diagram's cards for one component, read
     from its hemp/ files, with the artifact index for the joins to what is built (src/overview.rs). View tier. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: dev-aide:process/DerivedState -->
     <service verb="get" noun="HempOverview" type="rust" location="dev_aide::overview::get_hemp_overview" allow-remote="false" read-only="true">
         <description>A card per artifact type of the book's diagram for a component (the site component by default, else
             the first with a hemp/ set): its count, its coverage line and, for a site component, its split by component,

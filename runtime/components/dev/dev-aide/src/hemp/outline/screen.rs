@@ -616,7 +616,7 @@ fn get_screen_parents(
     Ok(out)
 }
 
-// hemp: dev-aide:outline/Outlines
+// hemp: dev-aide:outline/Outlines dev-aide:process/BuiltForLink
 /// `create#HempOutlineScreen`: Create screen (§7.2, H20): the outline's screen made as a subscreen of `parentPath` (a
 /// screen file of the component, `screen/MySite.xml`; the new one is `screen/MySite/<name>.xml`) in `targetComponent`
 /// (the outline's own component by default), from the gallery's `archetype` (an empty screen for none) titled

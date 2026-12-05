@@ -17,6 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     <description>Requirements › Process Story › Find (plans/Dev-HEMP.md §5, H18): a component's stories as the tree of
         summary and detailed stories, to any depth and across components, and a new story or time flow.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml"/>
+    <link type="code" file="src/hemp/read/mod.rs"/>
+    <link type="code" file="src/hemp/story.rs"/>
     <section id="s3jtz" title="Head">
         <element id="ewx7b" kind="field" label="Component">
             <shows>the component whose stories are listed, the site component first</shows>

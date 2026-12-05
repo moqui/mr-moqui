@@ -60,6 +60,7 @@ use moqui_lib::xml_edit::{self, Op, OutlineNode};
 use crate::roots::{Root, RootKind};
 use crate::workspace::{text, Context};
 
+// hemp: dev-aide:process/ChangeSetCommit
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     read::register(registry)?;
     story::register(registry)?;

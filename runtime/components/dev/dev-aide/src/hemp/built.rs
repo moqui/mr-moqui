@@ -1100,6 +1100,7 @@ fn design_of(context: &Context, parameters: &Parameters) -> Result<(Set, String,
 }
 
 // hemp: dev-aide:outline/DataStatements dev-aide:outline/ProcessOutlines dev-aide:outline/SystemInterfaces
+// hemp: dev-aide:process/BuiltForLink
 /// `link#HempBuilt`: a built-for link of `type` (implements, prototype, spec, code) from the design item `reference` to
 /// `artifact` (an exact index id) or `file` (a code file of the component, with `line`, the line its tag goes above),
 /// and its tag in the target, in one change set ([`link`]).

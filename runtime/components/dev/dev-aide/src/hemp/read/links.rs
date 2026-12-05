@@ -17,6 +17,7 @@
 
 use super::*;
 
+// hemp: dev-aide:outline/Statements dev-aide:outline/BusinessCase dev-aide:outline/Experience
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(get_links), get_links)
 }

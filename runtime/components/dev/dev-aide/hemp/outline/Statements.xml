@@ -18,6 +18,11 @@ along with this software (see the LICENSE.md file). If not, see
         Requirement Statements and the Ideas to Incorporate, each with the activities it links to.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Statements.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Statements/Links.xml"/>
+    <link type="code" file="src/hemp/read/files.rs"/>
+    <link type="code" file="src/hemp/items.rs"/>
+    <link type="code" file="src/hemp/read/activities.rs"/>
+    <link type="code" file="src/hemp/read/links.rs"/>
+    <link type="code" file="src/hemp/links.rs"/>
     <section id="sh4ok" title="Head">
         <element id="erw2s" kind="button" label="New statement or idea">
             <interaction>Requirement Statement or Idea to Incorporate picked, its text recorded, and Add clicked</interaction>
