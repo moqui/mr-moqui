@@ -27,6 +27,13 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
 
+use std::path::{Path, PathBuf};
+
+use moqui_core::context::ExecutionContextFactory;
+
+use crate::autodoc::source::{DbSource, DocIndex, MemorySource};
+use crate::hemp::trace::{trace_from, Toward, Trace};
+use crate::index::{ArtifactRow, Lookup, MemoryIndex};
 use crate::project::cache::ProjectIndex;
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
@@ -40,6 +47,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_artifact_at)?;
     rust_service!(map, get_artifact_bindings)?;
     rust_service!(map, get_artifact_extensions)?;
+    rust_service!(map, get_hemp_trace)?;
     rust_service!(map, rebuild_artifact_index)?;
     crate::deploy::register(map)?;
     Ok(())
@@ -511,6 +519,176 @@ fn get_artifact_extensions(
             );
         }
     }))
+}
+
+/// `get#HempTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`name`: an id, a HEMP reference, or a file by
+/// its `component://` location or absolute path, for every artifact it defines) `toward` requirements or
+/// implementation (when not given: implementation from a HEMP item or file, requirements from anything else), at most
+/// `limit` artifacts. From the rows, another project's index, or with `components` a memory index of those loaded
+/// components' files read now. Out: `trace` ([`Trace`], each file as its `component://` location), or for a name that
+/// is no artifact's id the `candidates` to offer; `indexStamp` of the rows or the project.
+fn get_hemp_trace(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let name = text_in(parameters, "name").trim().to_string();
+    let toward_text = text_in(parameters, "toward");
+    let toward = if toward_text.trim().is_empty() {
+        None
+    } else {
+        let Some(toward) = Toward::parse(&toward_text) else {
+            ExecutionContext::with_current(|ec| {
+                ec.message()
+                    .add_error(format!("toward {toward_text}: requirements or implementation"));
+            });
+            return Ok(BTreeMap::new());
+        };
+        Some(toward)
+    };
+    let limit = text_in(parameters, "limit")
+        .parse::<usize>()
+        .unwrap_or(crate::hemp::trace::DEFAULT_LIMIT)
+        .clamp(1, 5000);
+    let components = list_in(parameters, "components");
+    let named_project =
+        !text_in(parameters, "project").trim().is_empty() || !text_in(parameters, "projectId").trim().is_empty();
+    if !components.is_empty() && named_project {
+        ExecutionContext::with_current(|ec| {
+            ec.message()
+                .add_error("components is read only without project or projectId".to_string());
+        });
+        return Ok(BTreeMap::new());
+    }
+    Ok(read_index(parameters, facade, false, |project, out| {
+        let answered = match project {
+            Some(project) => Some(project.with_index(|index| {
+                let file = project
+                    .file(&name)
+                    .map(|path| index.in_file(&path.display().to_string()));
+                traced(
+                    &MemorySource::new(index),
+                    file,
+                    || Ok(index.lookup(&name)),
+                    toward,
+                    limit,
+                )
+                .map(|answer| answer.located(|path| project.location_of(Path::new(path))))
+            })),
+            None if !components.is_empty() => with_index(|factory| {
+                let index = memory_of(factory, &components)?;
+                let file = local_file(factory, &name).map(|path| index.in_file(&path.display().to_string()));
+                Ok(traced(
+                    &MemorySource::new(&index),
+                    file,
+                    || Ok(index.lookup(&name)),
+                    toward,
+                    limit,
+                )
+                .map(|answer| answer.located(|path| server_location(factory, path))))
+            }),
+            None => with_index(|factory| {
+                let file = match local_file(factory, &name) {
+                    Some(path) => Some(crate::index::in_file(factory, &path.display().to_string())?),
+                    None => None,
+                };
+                let source = DbSource::new(Arc::clone(factory));
+                Ok(
+                    traced(&source, file, || crate::index::lookup(factory, &name), toward, limit)
+                        .map(|answer| answer.located(|path| server_location(factory, path))),
+                )
+            }),
+        };
+        match answered {
+            Some(Ok(Traced::Trace(trace))) => {
+                out.insert("trace".to_string(), json_value(&trace));
+            }
+            Some(Ok(Traced::Candidates(candidates))) => {
+                out.insert("candidates".to_string(), json_value(&candidates));
+            }
+            Some(Err(err)) => moqui_core::service::util::add_caught(&err),
+            None => {}
+        }
+    }))
+}
+
+/// What a trace request answered: the trace, or the candidates for a name that is no artifact's id.
+enum Traced {
+    Trace(Trace),
+    Candidates(Vec<ArtifactRow>),
+}
+
+impl Traced {
+    /// The answer with each file of the trace and the candidates named by `location` (its `component://` location),
+    /// or kept as it is when that has none (a derived artifact's `derived:` path).
+    fn located(self, location: impl Fn(&str) -> Option<String>) -> Self {
+        let named = |path: &str| location(path).unwrap_or_else(|| path.to_string());
+        match self {
+            Self::Trace(mut trace) => {
+                trace.map_paths(named);
+                Self::Trace(trace)
+            }
+            Self::Candidates(mut candidates) => {
+                for candidate in &mut candidates {
+                    candidate.path = named(&candidate.path);
+                }
+                Self::Candidates(candidates)
+            }
+        }
+    }
+}
+
+/// The `component://` location of the file `path` of a component of this server.
+fn server_location(factory: &ExecutionContextFactory, path: &str) -> Option<String> {
+    crate::index::locate_indexed(factory, Path::new(path)).map(|located| located.location)
+}
+
+/// The trace over `index` from the artifacts `file` defines when the name is a file that defines some, else from the
+/// artifact `lookup` names exactly, `toward` the way given or the one its kind goes ([`Toward::from_kind`]).
+fn traced(
+    index: &dyn DocIndex,
+    file: Option<Vec<ArtifactRow>>,
+    lookup: impl FnOnce() -> Result<Lookup, LibError>,
+    toward: Option<Toward>,
+    limit: usize,
+) -> Result<Traced, LibError> {
+    let starts = match file.filter(|found| !found.is_empty()) {
+        Some(found) => found,
+        None => match lookup()? {
+            Lookup::Found { artifact } => vec![*artifact],
+            Lookup::Missing { candidates } => return Ok(Traced::Candidates(candidates)),
+        },
+    };
+    let Some(first) = starts.first() else {
+        return Ok(Traced::Candidates(Vec::new()));
+    };
+    let toward = toward.unwrap_or_else(|| Toward::from_kind(&first.kind));
+    let ids: Vec<&str> = starts.iter().map(|artifact| artifact.id.as_str()).collect();
+    Ok(match trace_from(index, &ids, toward, limit)? {
+        Some(trace) => Traced::Trace(trace),
+        None => Traced::Candidates(Vec::new()),
+    })
+}
+
+/// The file `name` names on this server: a `component://` location of a loaded component, or an absolute path.
+fn local_file(factory: &ExecutionContextFactory, name: &str) -> Option<PathBuf> {
+    if name.starts_with("component://") {
+        return crate::index::location_file(factory, name);
+    }
+    let path = Path::new(name);
+    (path.is_absolute() && path.is_file()).then(|| path.to_path_buf())
+}
+
+/// A memory index of the loaded `components` (by name), read now. A name that is not loaded is an error.
+fn memory_of(factory: &ExecutionContextFactory, components: &[String]) -> Result<MemoryIndex, LibError> {
+    let mut files = Vec::new();
+    let loaded = factory.components();
+    for name in components {
+        let Some(component) = loaded.iter().find(|component| &component.name == name) else {
+            return Err(LibError::new(format!("components: {name} is not a loaded component")));
+        };
+        files.extend(crate::index::directory_files(&component.name, &component.location));
+    }
+    Ok(MemoryIndex::of_files(factory, &files))
 }
 
 /// `rebuild#ArtifactIndex`: read every file whose hash changed (all of them with `full`), now. Out: `report`.

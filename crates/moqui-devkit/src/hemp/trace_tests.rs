@@ -49,6 +49,10 @@ const SCENARIO: &str = "scenario:my-site:scenario/FulfilOrder";
 const STEP: &str = "scenario-step:my-site:scenario/FulfilOrder#c5jx";
 const SPEC: &str = "script:component://my-site/test/FulfilOrder.spec.js";
 const CODE: &str = "file:component://my-site/src/pack.rs";
+const UNTAGGED: &str = "outline-field:my-site:outline/Pack#f3wt";
+const PROCESS: &str = "process-outline:my-site:process/Reserve";
+const PROCESS_STEP: &str = "process-step:my-site:process/Reserve#t1rs";
+const RESERVE: &str = "file:component://my-site/src/reserve.rs";
 
 const FILES: &[(ArtifactKind, &str, &str)] = &[
     (
@@ -100,6 +104,7 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
             <link type="implements" artifact="form:component://my-site/screen/MySite/Pack.xml#PackForm"/>
             <link type="code" file="src/pack.rs"/>
             <field id="f2rd" label="Quantity"><link type="maps" artifact="field:mantle.shipment.ShipmentItem.quantity"/></field>
+            <field id="f3wt" label="Weight"/>
         </element>
     </section>
 </screen-outline>"#,
@@ -132,6 +137,17 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
 </screen>"#,
     ),
     (
+        ArtifactKind::Hemp,
+        "hemp/process/Reserve.xml",
+        r#"<process-outline title="Reserve"><link type="designs" ref="story/FulfilOrder#a4tc"/>
+    <step id="t1rs"><text>Reserve the stock</text></step></process-outline>"#,
+    ),
+    (
+        ArtifactKind::Rust,
+        "src/reserve.rs",
+        "// hemp: my-site:process/Reserve#t1rs\nfn reserve() {}\n",
+    ),
+    (
         ArtifactKind::Script,
         "test/FulfilOrder.spec.js",
         "feature(\"packs\", { when() { return 1 }, then(found) { found == 1 } })\n",
@@ -139,7 +155,7 @@ const FILES: &[(ArtifactKind, &str, &str)] = &[
 ];
 
 /// The index the extractor and the resolver make of [`FILES`]; `src/pack.rs` is there, with no tag.
-fn index() -> MemoryIndex {
+pub(crate) fn index() -> MemoryIndex {
     let mut index = MemoryIndex::default();
     for (kind, file, text) in FILES {
         let location = format!("component://my-site/{file}");
@@ -379,4 +395,87 @@ fn a_trace_stops_at_its_limit_and_starts_only_from_an_id() {
     assert_eq!(json["toward"], "requirements");
     assert_eq!(json["truncated"], true);
     assert!(json["edges"][0]["refType"].is_string());
+}
+
+/// A file's artifacts start one trace together, each at depth 0, and the trace reads back from its JSON; with no way
+/// given, a HEMP item or file goes toward implementation and code toward requirements.
+#[test]
+fn a_trace_starts_from_several_artifacts_and_reads_back() {
+    let index = index();
+    let source = MemorySource::new(&index);
+    let both = trace_from(
+        &source,
+        &[SCENARIO, OBJECTIVE, "nothing:here"],
+        Toward::Implementation,
+        DEFAULT_LIMIT,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(both.start, SCENARIO);
+    assert_eq!(both.starts, [SCENARIO, OBJECTIVE]);
+    let depth = |id: &str| both.nodes.iter().find(|node| node.id == id).unwrap().depth;
+    assert_eq!((depth(SCENARIO), depth(OBJECTIVE)), (0, 0));
+    assert!(ids(&both).contains(&SPEC) && ids(&both).contains(&SCREEN));
+    let json = serde_json::to_string(&both).unwrap();
+    let back: Trace = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.nodes.len(), both.nodes.len());
+    assert_eq!(back.edges, both.edges);
+    let single = trace(&source, SCREEN, Toward::Requirements, DEFAULT_LIMIT)
+        .unwrap()
+        .unwrap();
+    assert!(single.starts.is_empty());
+    assert!(trace_from(&source, &["nothing:here"], Toward::Requirements, 10)
+        .unwrap()
+        .is_none());
+    for (kind, toward) in [
+        ("activity", Toward::Implementation),
+        ("story", Toward::Implementation),
+        ("outline-element", Toward::Implementation),
+        ("objective", Toward::Implementation),
+        ("screen", Toward::Requirements),
+        ("form", Toward::Requirements),
+        ("file", Toward::Requirements),
+        ("service", Toward::Requirements),
+    ] {
+        assert_eq!(Toward::from_kind(kind), toward, "{kind}");
+    }
+}
+
+/// Toward requirements below the start, a design's parts are walked for their links but shown only when a followed link
+/// leaves from one: the tagged outline shows its designing element, not its untagged field; from the outline itself
+/// every part is shown. A tag on an item reaches the activity its file designs, through the items it is in.
+#[test]
+fn a_reached_design_shows_only_the_parts_that_lead_on_and_an_item_reaches_its_files_links() {
+    let index = index();
+    let source = MemorySource::new(&index);
+    let from_screen = trace(&source, SCREEN, Toward::Requirements, DEFAULT_LIMIT)
+        .unwrap()
+        .unwrap();
+    let found = ids(&from_screen);
+    assert!(found.contains(&ELEMENT) && found.contains(&ACTIVITY), "{found:#?}");
+    assert!(
+        !found.contains(&UNTAGGED),
+        "an untagged field with no followed link: {found:#?}"
+    );
+    let from_outline = trace(&source, OUTLINE, Toward::Requirements, DEFAULT_LIMIT)
+        .unwrap()
+        .unwrap();
+    assert!(
+        ids(&from_outline).contains(&UNTAGGED),
+        "the start's own parts are shown"
+    );
+    let from_code = trace(&source, RESERVE, Toward::Requirements, DEFAULT_LIMIT)
+        .unwrap()
+        .unwrap();
+    let found = ids(&from_code);
+    for expected in [RESERVE, PROCESS_STEP, PROCESS, SIBLING, STORY] {
+        assert!(found.contains(&expected), "{expected} in {found:#?}");
+    }
+    assert!(has_edge(&from_code, RESERVE, "hemp-tag", PROCESS_STEP));
+    assert!(has_edge(&from_code, PROCESS_STEP, PARENT, PROCESS));
+    assert!(has_edge(&from_code, PROCESS, "hemp-designs", SIBLING));
+    assert!(
+        !found.contains(&ACTIVITY),
+        "never a sibling of the designed activity: {found:#?}"
+    );
 }

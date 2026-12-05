@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moqui_core::context::{layout, ExecutionContextFactory};
+use moqui_devkit::autodoc::source::MemorySource;
+use moqui_devkit::hemp::trace::{trace_from, Toward, Trace, DEFAULT_LIMIT};
 use moqui_devkit::index::{Direction, MemoryIndex};
 use moqui_devkit::{check, Problem, Severity};
 use moqui_lib::error::Error;
@@ -696,45 +698,117 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The flags of `moqui refs`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RefsArgs {
+    name: String,
+    outgoing: bool,
+    json: bool,
+    kinds: Vec<String>,
+    ref_type: String,
+    server: Option<String>,
+    project: Option<ProjectArg>,
+    /// `--hemp`: the trace in place of one step's references.
+    hemp: bool,
+    /// `--toward`: the trace's way, when given.
+    toward: Option<Toward>,
+    /// `--limit`: the most artifacts the trace holds.
+    limit: usize,
+}
+
+/// The most artifacts the artifact tool's `trace` holds, which `--server` asks.
+const SERVER_TRACE_LIMIT: usize = 2000;
+
+fn parse_refs(args: &[String]) -> Result<RefsArgs, Error> {
+    let usage = || crate::usage::command_usage("refs");
+    let mut parsed = RefsArgs {
+        limit: DEFAULT_LIMIT,
+        ..RefsArgs::default()
+    };
+    let mut name = None;
+    let toward = |text: &str| {
+        Toward::parse(text)
+            .ok_or_else(|| Error::new(format!("moqui refs: --toward {text}: requirements or implementation")))
+    };
+    let limit = |text: &str| {
+        text.parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| Error::new(format!("moqui refs: --limit {text}: a number of artifacts")))
+    };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--in" => parsed.outgoing = false,
+            "--out" => parsed.outgoing = true,
+            "--json" => parsed.json = true,
+            "--hemp" => parsed.hemp = true,
+            "--server" => parsed.server = Some(rest.next().ok_or_else(usage)?.clone()),
+            other if let Some(url) = other.strip_prefix("--server=") => parsed.server = Some(url.to_string()),
+            other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
+                parsed.project = Some(found.ok_or_else(usage)?);
+            }
+            "--kind" => parsed.kinds.extend(rest.next().cloned()),
+            other if let Some(kind) = other.strip_prefix("--kind=") => parsed.kinds.push(kind.to_string()),
+            "--type" => parsed.ref_type = rest.next().ok_or_else(usage)?.clone(),
+            other if let Some(found) = other.strip_prefix("--type=") => parsed.ref_type = found.to_string(),
+            "--toward" => parsed.toward = Some(toward(rest.next().ok_or_else(usage)?)?),
+            other if let Some(found) = other.strip_prefix("--toward=") => parsed.toward = Some(toward(found)?),
+            "--limit" => parsed.limit = limit(rest.next().ok_or_else(usage)?)?,
+            other if let Some(found) = other.strip_prefix("--limit=") => parsed.limit = limit(found)?,
+            other if other.starts_with('-') => return Err(usage()),
+            other if name.is_none() => name = Some(other.to_string()),
+            _ => return Err(usage()),
+        }
+    }
+    parsed.name = name.ok_or_else(usage)?;
+    if let Some(problem) = moqui_devkit::index::type_filter_problem(&parsed.ref_type) {
+        return Err(Error::new(format!("moqui refs: {problem}")));
+    }
+    if parsed.hemp && (!parsed.kinds.is_empty() || !parsed.ref_type.is_empty() || parsed.outgoing) {
+        return Err(Error::new(
+            "moqui refs: --hemp follows the HEMP links itself; --kind, --type and --out are for one step",
+        ));
+    }
+    if !parsed.hemp && (parsed.toward.is_some() || parsed.limit != DEFAULT_LIMIT) {
+        return Err(Error::new("moqui refs: --toward and --limit are for --hemp"));
+    }
+    if parsed.server.is_some() && parsed.limit > SERVER_TRACE_LIMIT {
+        return Err(Error::new(format!(
+            "moqui refs: --limit {} is over the {SERVER_TRACE_LIMIT} artifacts a server's trace holds at most",
+            parsed.limit
+        )));
+    }
+    Ok(parsed)
+}
+
 /// `moqui refs <name> [--in | --out] [--kind k] [--type t] [--json]`: what uses an artifact (`--in`, the default) or
 /// what it uses (`--out`), from the artifact index read into memory (plans/archive/design-dev-aide.md 7.1, 13.6). The
 /// name is an index id (`entity:moqui.example.Example`), a full or short name (`OrderHeader`, `place#Order`), or a
 /// file; `--kind` keeps the references whose other side is of that kind (entity, field, service, screen, transition,
 /// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`, plans/Dev-HEMP.md
-/// §3.5).
+/// §3.5). With `--hemp`, the trace of plans/Dev-HEMP.md §3.5 in place of one step ([`local_trace`]).
 pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
-    let mut name = None;
-    let mut outgoing = false;
-    let mut json = false;
-    let mut kinds = Vec::new();
-    let mut ref_type = String::new();
-    let mut server = None;
-    let mut project = None;
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--in" => outgoing = false,
-            "--out" => outgoing = true,
-            "--json" => json = true,
-            "--server" => server = Some(rest.next().ok_or_else(|| crate::usage::command_usage("refs"))?.clone()),
-            other if let Some(url) = other.strip_prefix("--server=") => server = Some(url.to_string()),
-            other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
-                project = Some(found.ok_or_else(|| crate::usage::command_usage("refs"))?);
-            }
-            "--kind" => kinds.extend(rest.next().cloned()),
-            other if let Some(kind) = other.strip_prefix("--kind=") => kinds.push(kind.to_string()),
-            "--type" => ref_type = rest.next().ok_or_else(|| crate::usage::command_usage("refs"))?.clone(),
-            other if let Some(found) = other.strip_prefix("--type=") => ref_type = found.to_string(),
-            other if other.starts_with('-') => return Err(crate::usage::command_usage("refs")),
-            other if name.is_none() => name = Some(other.to_string()),
-            _ => return Err(crate::usage::command_usage("refs")),
-        }
-    }
-    let name = name.ok_or_else(|| crate::usage::command_usage("refs"))?;
-    if let Some(problem) = moqui_devkit::index::type_filter_problem(&ref_type) {
-        return Err(Error::new(format!("moqui refs: {problem}")));
-    }
+    let parsed = parse_refs(args)?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
+    let RefsArgs {
+        name,
+        outgoing,
+        json,
+        kinds,
+        ref_type,
+        server,
+        project,
+        hemp,
+        toward,
+        limit,
+    } = parsed;
+    if hemp {
+        return match server {
+            Some(url) => remote_trace(&url, project.as_ref(), &name, toward, limit, json),
+            None => local_trace(project.as_ref(), &name, toward, limit, json),
+        };
+    }
     if let Some(url) = server {
         return remote_refs(&url, project.as_ref(), &name, outgoing, json, &kinds, &ref_type);
     }
@@ -809,6 +883,125 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
         targets.join(", ")
     );
     Ok(())
+}
+
+/// `moqui refs <name> --hemp`: the trace of plans/Dev-HEMP.md §3.5 over a memory index of every loaded component's
+/// files. The name is looked up exactly (a miss prints the candidates and fails); a file, or a `component://` location
+/// of one, starts from every artifact it defines. Toward implementation from a HEMP item or file, toward requirements
+/// from anything else, unless `toward` says. Printed grouped by the step of the process
+/// ([`moqui_devkit::hemp::trace_text`]), or with `json` as the trace's JSON.
+fn local_trace(
+    project: Option<&ProjectArg>,
+    name: &str,
+    toward: Option<Toward>,
+    limit: usize,
+    json: bool,
+) -> Result<(), Error> {
+    let factory = model_only(project)?;
+    let index = MemoryIndex::build(&factory);
+    let file = if Path::new(name).is_file() {
+        std::fs::canonicalize(name).ok()
+    } else {
+        moqui_devkit::index::location_file(&factory, name)
+    };
+    let mut starts = file
+        .map(|path| index.in_file(&path.display().to_string()))
+        .unwrap_or_default();
+    if starts.is_empty() {
+        match index.lookup(name) {
+            moqui_devkit::index::Lookup::Found { artifact } => starts.push(*artifact),
+            moqui_devkit::index::Lookup::Missing { candidates } => return Err(no_such_artifact(name, &candidates)),
+        }
+    }
+    let toward = toward.unwrap_or_else(|| Toward::from_kind(&starts[0].kind));
+    let ids: Vec<&str> = starts.iter().map(|artifact| artifact.id.as_str()).collect();
+    let found = trace_from(&MemorySource::new(&index), &ids, toward, limit)?
+        .ok_or_else(|| Error::new(format!("moqui refs: no artifact is named {name}")))?;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    print_trace(&found, json, &|path: &str| {
+        let path = Path::new(path);
+        path.strip_prefix(&cwd).unwrap_or(path).display().to_string()
+    });
+    Ok(())
+}
+
+/// The error for a name no artifact has as its id, with the candidates printed first.
+fn no_such_artifact(name: &str, candidates: &[moqui_devkit::index::ArtifactRow]) -> Error {
+    if !candidates.is_empty() {
+        eprintln!("moqui refs: {name} is no artifact's id; did you mean:");
+        for candidate in candidates {
+            eprintln!("  {}", candidate.id);
+        }
+    }
+    Error::new(format!(
+        "moqui refs: no artifact is named {name} (a trace starts only from an exact id, a HEMP reference or a file)"
+    ))
+}
+
+/// A trace on standard output (its JSON, or its text) and its counts on standard error.
+fn print_trace(found: &Trace, json: bool, path: &dyn Fn(&str) -> String) {
+    if json {
+        println!("{}", serde_json::to_string(found).unwrap_or_default());
+    } else {
+        print!("{}", moqui_devkit::hemp::trace_text::render(found, path));
+    }
+    let starts = if found.starts.is_empty() {
+        found.start.clone()
+    } else {
+        found.starts.join(", ")
+    };
+    eprintln!(
+        "moqui refs: the trace of {starts} toward {}: {} artifact{}, {} broken, {} not verifiable{}",
+        found.toward.as_str(),
+        found.nodes.len(),
+        if found.nodes.len() == 1 { "" } else { "s" },
+        found.broken.len(),
+        found.unverifiable.len(),
+        if found.truncated {
+            " (truncated: raise --limit)"
+        } else {
+            ""
+        }
+    );
+}
+
+/// `moqui refs <name> --hemp --server URL`: the trace from a running dev instance's artifact index (its MCP artifact
+/// tool's `trace`), its locations shown as the files here.
+fn remote_trace(
+    url: &str,
+    project: Option<&ProjectArg>,
+    name: &str,
+    toward: Option<Toward>,
+    limit: usize,
+    json: bool,
+) -> Result<(), Error> {
+    #[cfg(feature = "tui")]
+    {
+        let remote = remote(url, project)?;
+        let answer = if Path::new(name).is_file() {
+            remote.file_trace(Path::new(name), toward.map(Toward::as_str), limit)?
+        } else {
+            remote.trace(name, toward.map(Toward::as_str), limit)?
+        };
+        let mut found: Trace = serde_json::from_value(answer)
+            .map_err(|err| Error::new(format!("moqui refs --server {url}: the answer is no trace: {err}")))?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        if !json {
+            found.map_paths(|location| {
+                let path = remote.local(location);
+                path.strip_prefix(&cwd).unwrap_or(&path).display().to_string()
+            });
+        }
+        print_trace(&found, json, &|path: &str| path.to_string());
+        Ok(())
+    }
+    #[cfg(not(feature = "tui"))]
+    {
+        let _ = (project, name, toward, limit, json);
+        Err(Error::new(format!(
+            "moqui refs --server {url} needs the tui feature's client"
+        )))
+    }
 }
 
 /// `moqui refs --server URL`: the references from a running dev instance's artifact index.

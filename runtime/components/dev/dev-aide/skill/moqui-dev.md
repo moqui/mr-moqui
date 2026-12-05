@@ -41,6 +41,14 @@ none (`siteNote`), tell the user to name one in Settings or create one in Reposi
 Name a file as `component://<component>/<path>`. Each file is checked before the card shows; a problem comes back with
 its rule and skill section and nothing is proposed.
 
+## Designs and their code
+Before changing a screen, form, service or entity of a component with a `hemp/` set, ask `artifact` for its `trace`
+(`{action: "trace", id: "<artifact id>"}` or `file`): the designs, activities and stories it was built for; from a
+HEMP item (`<component>:story/<Name>#<id>`) the trace lists what is built for it. A design names its code with a link
+(`<link type="implements" artifact="..."/>` in the `hemp/` file) and the code names the design with a tag directly
+before the element (the `set-tag` op: `{op: "set-tag", at: "screen/widgets/form-list[name=Tasks]", refs:
+["my-site:outline/Tasks#e3m9"]}`). Write the link and the tag in one change set.
+
 To see what a service change does before or after you propose it, `try_service` it on the proposed text: `files`
 takes the same list as `propose_edit` (nothing is proposed), and `changeSet` takes the approval id of a change set you
 proposed. It runs in the sim only: the service, and the services it calls, as the proposed service and script files

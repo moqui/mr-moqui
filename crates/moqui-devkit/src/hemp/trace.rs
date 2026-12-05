@@ -22,8 +22,9 @@
 //! first kind forward and the second backward; toward implementation the other way round. Besides the links:
 //!
 //! - toward requirements, the start and every artifact or design reached by a link are walked with everything under
-//!   them (the index's own incoming query stops at direct children), an activity leads to its story, and an artifact
-//!   to the `screen-extend`s of it;
+//!   them (the index's own incoming query stops at direct children; below the start a part is shown only when a
+//!   followed link leaves from it), an activity leads to its story, a design item to the items and the file it is in
+//!   (for the activities they design), and an artifact to the `screen-extend`s of it;
 //! - toward implementation, the start and every item reached are walked with everything under them, except an
 //!   implementation artifact, where the walk ends; a design item leads to the items and the file it is in, for their
 //!   own implementations and tags, never to their other parts.
@@ -36,7 +37,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use moqui_lib::error::Error;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::registry::{self, Flow};
 use super::{Reference, REF_TYPE_PREFIX};
@@ -46,7 +47,7 @@ use crate::index::hemp::is_removed;
 use crate::index::{exact_ids, ArtifactRow, Direction, RefEntry};
 
 /// Which way a trace goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toward {
     /// From code or a design back to the activities, stories and requirements it was built for.
@@ -65,6 +66,27 @@ impl Toward {
             _ => None,
         }
     }
+
+    /// The way a trace from an artifact of `kind` goes when not told: on toward implementation from a HEMP item or
+    /// file (a story, an activity, a design, a requirement), back toward requirements from anything else (a screen, a
+    /// service, a tagged file).
+    #[must_use]
+    pub fn from_kind(kind: &str) -> Self {
+        if role_of(kind) == Role::Implementation {
+            Self::Requirements
+        } else {
+            Self::Implementation
+        }
+    }
+
+    /// `requirements` or `implementation`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Requirements => "requirements",
+            Self::Implementation => "implementation",
+        }
+    }
 }
 
 /// The type of the edge from an item to the item or file it is in, or from an artifact to its parent.
@@ -78,7 +100,7 @@ const EXTEND: &str = "extend";
 pub const DEFAULT_LIMIT: usize = 500;
 
 /// An artifact of a trace.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceNode {
     pub id: String,
@@ -87,29 +109,29 @@ pub struct TraceNode {
     pub component: String,
     pub path: String,
     pub line: u32,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub summary: String,
     /// The links from the start it was reached by; a part of an artifact has the artifact's.
     pub depth: usize,
     /// A tombstone: the item was deleted; the walk does not go on from it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
 }
 
 /// A link of a trace as it is written: `from` the item or artifact it is under, `to` what it names, with the file and
 /// line it is on (none for a [`PARENT`] edge).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceEdge {
     pub from: String,
     pub to: String,
     pub ref_type: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub line: u32,
     /// The reference the link names when it resolved through the target's earlier one (its `was`): the link is stale.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
 }
 
@@ -119,7 +141,7 @@ fn is_zero(line: &u32) -> bool {
 
 /// A link the walk would have followed whose target is no artifact: one that names nothing, or a file of the component
 /// with no tag (which the index has no artifact for).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unresolved {
     pub from: String,
@@ -127,17 +149,21 @@ pub struct Unresolved {
     /// What the link names, as written.
     pub target: String,
     /// The component of the target, when its name tells it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<String>,
     pub path: String,
     pub line: u32,
 }
 
 /// A trace: what was reached, the links between, the links that resolve to nothing, and its counts.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Trace {
+    /// The first artifact it started from.
     pub start: String,
+    /// Every artifact it started from, when there were more than one (a file's).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starts: Vec<String>,
     pub toward: Toward,
     pub nodes: Vec<TraceNode>,
     pub edges: Vec<TraceEdge>,
@@ -148,9 +174,33 @@ pub struct Trace {
     /// Links to a file of the component that is there but has no tag, so no artifact (a design's `code`).
     pub files: Vec<Unresolved>,
     /// The nodes by kind.
+    #[serde(default)]
     pub counts: BTreeMap<String, usize>,
     /// The walk stopped at its limit of nodes.
+    #[serde(default)]
     pub truncated: bool,
+}
+
+impl Trace {
+    /// Every file of the trace (its nodes', edges' and links') as `path` gives it: a location in place of the server's
+    /// path for an agent, the file here of a server's location for the command line.
+    pub fn map_paths(&mut self, path: impl Fn(&str) -> String) {
+        let each = |file: &mut String| {
+            if !file.is_empty() {
+                *file = path(file);
+            }
+        };
+        self.nodes.iter_mut().for_each(|node| each(&mut node.path));
+        self.edges.iter_mut().for_each(|edge| each(&mut edge.path));
+        for link in self
+            .unverifiable
+            .iter_mut()
+            .chain(&mut self.broken)
+            .chain(&mut self.files)
+        {
+            each(&mut link.path);
+        }
+    }
 }
 
 /// The trace from the artifact `start` (an id, or a name that spells one exactly: [`exact_ids`], so a HEMP reference
@@ -161,14 +211,28 @@ pub struct Trace {
 ///
 /// Returns an error when the index cannot be read.
 pub fn trace(index: &dyn DocIndex, start: &str, toward: Toward, limit: usize) -> Result<Option<Trace>, Error> {
-    let mut first = None;
-    for id in exact_ids(start) {
-        if let Some(found) = index.describe(&id)? {
-            first = Some(found);
-            break;
+    trace_from(index, &[start], toward, limit)
+}
+
+/// [`trace`] from several artifacts at once (every artifact a file defines), each at depth 0; `None` when none of
+/// `starts` names an artifact. One that names none is left out.
+///
+/// # Errors
+///
+/// Returns an error when the index cannot be read.
+pub fn trace_from(index: &dyn DocIndex, starts: &[&str], toward: Toward, limit: usize) -> Result<Option<Trace>, Error> {
+    let mut found: Vec<ArtifactRow> = Vec::new();
+    for start in starts {
+        for id in exact_ids(start) {
+            if let Some(artifact) = index.describe(&id)? {
+                if !found.iter().any(|known| known.id == artifact.id) {
+                    found.push(artifact);
+                }
+                break;
+            }
         }
     }
-    let Some(first) = first else {
+    let Some(first) = found.first().map(|artifact| artifact.id.clone()) else {
         return Ok(None);
     };
     let mut walk = Walk {
@@ -190,19 +254,30 @@ pub fn trace(index: &dyn DocIndex, start: &str, toward: Toward, limit: usize) ->
         queue: VecDeque::new(),
         truncated: false,
     };
-    walk.add_node(&first, 0);
-    walk.queue.push_back(Step {
-        id: first.id.clone(),
-        depth: 0,
-        mode: Mode::Whole,
-    });
+    for artifact in &found {
+        if walk.nodes.len() >= walk.limit {
+            walk.truncated = true;
+            break;
+        }
+        walk.add_node(artifact, 0);
+        walk.queue.push_back(Step {
+            id: artifact.id.clone(),
+            depth: 0,
+            mode: Mode::Whole,
+        });
+    }
     walk.run()?;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for node in &walk.nodes {
         *counts.entry(node.kind.clone()).or_default() += 1;
     }
     Ok(Some(Trace {
-        start: first.id,
+        start: first,
+        starts: if found.len() > 1 {
+            found.into_iter().map(|artifact| artifact.id).collect()
+        } else {
+            Vec::new()
+        },
         toward,
         nodes: walk.nodes,
         edges: walk.edges,
@@ -239,7 +314,7 @@ const REQUIREMENT_ROOTS: &[&str] = &["business-case", "requirements", "experienc
 
 /// Whether `kind` is a requirement-side file or item (an objective, a requirement statement, an idea, an experience
 /// paragraph, or their files).
-fn requirement_side(kind: &str) -> bool {
+pub(crate) fn requirement_side(kind: &str) -> bool {
     registry::item_of_kind(kind)
         .map(|item| item.root)
         .or_else(|| registry::file_of_kind(kind).map(|file| file.root))
@@ -248,7 +323,7 @@ fn requirement_side(kind: &str) -> bool {
 
 /// What an artifact is to the walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
+pub(crate) enum Role {
     Activity,
     Story,
     /// An actor, the actors file or a board: the walk never goes through one.
@@ -259,7 +334,7 @@ enum Role {
     Implementation,
 }
 
-fn role_of(kind: &str) -> Role {
+pub(crate) fn role_of(kind: &str) -> Role {
     match kind {
         "activity" => Role::Activity,
         "story" => Role::Story,
@@ -369,34 +444,44 @@ impl Walk<'_> {
                     }
                 }
             }
-            (Toward::Implementation, Role::Hemp) => {
-                // a design item's own file and the items it is in, for their implementations and tags
-                let mut child = artifact.id.clone();
-                let mut parent = artifact.parent.clone();
-                while let Some(at) = parent {
-                    let Some(found) = self.describe(&at)? else {
-                        break;
-                    };
-                    if role_of(&found.kind) != Role::Hemp {
-                        break;
-                    }
-                    self.parent_edge(&child, &found.id, depth)?;
-                    self.queue.push_back(Step {
-                        id: found.id.clone(),
-                        depth,
-                        mode: Mode::Links,
-                    });
-                    child = found.id;
-                    parent = found.parent;
-                }
-            }
+            // a design item's own file and the items it is in: toward implementation for their implementations and
+            // tags, toward requirements for the activities they design (a tag on an element reaches the designs link
+            // of its outline, a process step that of its process outline); a requirement's file leads nowhere further
+            (Toward::Implementation, Role::Hemp) => self.parents(artifact, depth)?,
+            (Toward::Requirements, Role::Hemp) if !requirement_side(&artifact.kind) => self.parents(artifact, depth)?,
             _ => {}
         }
         Ok(parts)
     }
 
-    /// Everything under `id`, recorded as its parts: those of the code (a screen's forms and their fields) shown only
-    /// when a link reaches them, HEMP items (a story's activities, an outline's elements) shown at once.
+    /// The HEMP items and the file `artifact` is in, each a node by a [`PARENT`] edge, their links read and never their
+    /// other parts.
+    fn parents(&mut self, artifact: &ArtifactRow, depth: usize) -> Result<(), Error> {
+        let mut child = artifact.id.clone();
+        let mut parent = artifact.parent.clone();
+        while let Some(at) = parent {
+            let Some(found) = self.describe(&at)? else {
+                break;
+            };
+            if role_of(&found.kind) != Role::Hemp {
+                break;
+            }
+            self.parent_edge(&child, &found.id, depth)?;
+            self.queue.push_back(Step {
+                id: found.id.clone(),
+                depth,
+                mode: Mode::Links,
+            });
+            child = found.id;
+            parent = found.parent;
+        }
+        Ok(())
+    }
+
+    /// Everything under `id`, recorded as its parts, whose links are read with it: those of the code (a screen's forms
+    /// and their fields) shown only when a link reaches them; HEMP items (a story's activities, an outline's elements)
+    /// shown at once under the start and toward implementation, and toward requirements below the start only when a
+    /// followed link leaves from one (so a tagged outline shows the elements that lead to an activity, not every field).
     ///
     /// Read a level at a time ([`DocIndex::children_of_ids`]: one query a level on a server), at most
     /// [`PARTS_PER_NODE`] for each node the trace may hold; past that the trace is truncated.
@@ -431,8 +516,10 @@ impl Walk<'_> {
             }
             level = next;
         }
-        for item in &items {
-            self.shown(item)?;
+        if depth == 0 || self.toward == Toward::Implementation {
+            for item in &items {
+                self.shown(item)?;
+            }
         }
         Ok(found)
     }
@@ -666,4 +753,4 @@ const PARTS_PER_NODE: usize = 8;
 
 #[cfg(test)]
 #[path = "trace_tests.rs"]
-mod tests;
+pub(crate) mod tests;
