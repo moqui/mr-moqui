@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The board editor in the terminal (plans/Dev-HEMP.md 7.6): a board has no drawing there, so this shows its name, its
+    text elements and its links, each with what it names and Open, and the board's link for the browser, where it is
+    drawn. Board.tui.json loads it with the board's component, root and path. -->
+<!-- hemp: dev-aide:outline/BoardEditor -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="path"/>
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            found = path ? lib.board(component, rootId, path) : {error: 'Open a board from the Boards list'}
+            boardError = found.error || ''
+            textRows = (found.texts || []).map(text => ({text}))
+            linkRows = boardError ? [] : lib.linkInfos(found.links || []).map(info => Object.assign({}, info,
+                {labelText: info.label + (info.missing ? ' (not there: a broken link)' : ''), kindText: info.kind === 'hemp' ? 'HEMP item' : 'Artifact'}))
+            browserUrl = found.boardUrl || '/qapps/dev/Boards/List'
+            ]]></script>
+    </actions>
+    <widgets>
+        <label text="${found.name || 'Board'}" type="h2"/>
+        <label type="p" text="${boardError}" style="text-negative" condition="boardError"/>
+        <section name="BoardFound" condition="!boardError"><widgets>
+            <label type="p" text="${found.kind == 'sketch' ? 'Layout sketch of ' + found.outlineReference : 'Board'} · ${found.rootPath}" style="text-caption m-muted"/>
+            <label type="p" text="Not saved yet: a board is drawn in the browser, and its first Save makes the file." condition="found.missing"/>
+            <label type="p" text="Read only: ${found.readOnlyReason}" style="text-warning" condition="found.readOnly"/>
+            <label type="p" text="Draw it in the browser: ${browserUrl}" id="BoardBrowserLink"/>
+            <label type="h6" text="Links"/>
+            <label type="p" text="Its shapes link to nothing yet." style="m-muted" condition="!linkRows.length"/>
+            <form-list name="BoardLinks" list="linkRows" skip-form="true" paginate="false">
+                <field name="labelText"><conditional-field condition="url" title="Links to"><link url="${url}" url-type="plain" text="${labelText}" link-type="anchor"/></conditional-field>
+                    <default-field title="Links to"><display/></default-field></field>
+                <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+                <field name="reference"><default-field title="Reference"><display/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="labelText"/></column>
+                    <column><field-ref name="reference"/></column>
+                </columns>
+            </form-list>
+            <label type="h6" text="Text on the board"/>
+            <label type="p" text="No text yet." style="m-muted" condition="!textRows.length"/>
+            <form-list name="BoardTexts" list="textRows" skip-form="true" paginate="false">
+                <field name="text"><default-field title="Text"><display/></default-field></field>
+            </form-list>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -36,6 +36,11 @@ to those screens and the reference the dev agent's skills will cite.
 - Chapter 3 says, after each artifact's section, how it is done in Dev AIDE's Requirements screens: the screen, the file
   under `hemp/`, the links to write, the checks a save runs and what the Overview counts; and, after "Writing and
   reviewing: the how", the order of that work on the screens.
+- The two figures, the artifact diagram and the wireframe of the appendix, are boards redrawn from the original
+  drawings (`figures/HempArtifactDiagram.excalidraw`, `figures/GroupMilestoneWireframe1.excalidraw`), with the SVG of
+  each beside it, which the chapters show; the wireframe is also the example component's layout sketch of its outline.
+- Chapter 5 says how a layout sketch is drawn on a board from a screen outline, and how a story is put on a board for a
+  design review; chapters 1 and 8 say that boards are there.
 - Chapter 4 says how the overlaps and gaps are recorded in Existing System: the analysis file of a story, its links to
   the activities and to the upstream screens and services, the state derived for each activity, and what the checks and
   the Overview show.
@@ -94,5 +99,5 @@ plan, `plans/Dev-HEMP.md` §4, describes it.
 | Low Level (Task) Test Scenario | [Quality assurance](Implementation.md#quality-assurance) | [Review](/qapps/dev/Review) › Test Scenario | planned |
 | Implementation Review | [2. The Story of HEMP](The-Story-of-HEMP.md), its sixth activity | [Review](/qapps/dev/Review) › Implementation Review | planned |
 | End User Documentation, Deployment and Migration Plan | [Business implementation](Implementation.md#business-implementation) | none | later |
-| Board (Dev AIDE's: a drawing kept with the designs) | | [Boards](/qapps/dev/Boards) | planned |
+| Board (Dev AIDE's: a drawing kept with the designs), layout sketch | [Wireframe and prototype](User-Interface-Design.md#wireframe-and-prototype) | [Boards](/qapps/dev/Boards) › [Boards](/qapps/dev/Boards/List) | |
 | The tools | [8. Tools and Systems](Tools-and-Systems.md) | [Workspace](/qapps/dev/Workspace), [Repositories](/qapps/dev/Repositories), [Artifacts](/qapps/dev/Artifacts), [Tasks](/qapps/dev/Tasks), [Settings](/qapps/dev/Settings) | |

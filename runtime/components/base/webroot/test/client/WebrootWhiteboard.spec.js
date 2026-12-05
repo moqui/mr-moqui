@@ -84,17 +84,20 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
     }
 })
 
+// The host's pieces of a file board (Dev AIDE's board editor uses them): ready with the API, link-selected, a Mermaid
+// frame placed with its nodes' links and replaced by its key, skeletons added to the right, and a small preview.
 feature("a file board saves a readable scene and hands a declared element link back to its screen", {
     expect() {
         const page=browser.newPage()
         page.setContent(`<!doctype html><html><body><div id="app">
-            <m-whiteboard ref="board" :skeleton="shapes" :link-schemes="['hemp']" @open-link="link=$event" save-url="/save"></m-whiteboard></div>
+            <m-whiteboard ref="board" :skeleton="shapes" :link-schemes="['hemp']" @open-link="link=$event" save-url="/save"
+                :preview-options="{skipInliningFonts: true, files: {}}" @ready="ready++" @link-selected="selected=$event"></m-whiteboard></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             const req=window.fetch;
             window.fetch=(u,o)=>{if(String(u).endsWith('/save')){window.saved=JSON.parse(o.body);return Promise.resolve(new Response('{}'))}
                 return req(u,o)};
-            const app=Vue.createApp({data:()=>({link:'',shapes:[{type:'rectangle',x:25,y:30,width:150,height:70,link:'hemp:story/1',label:{text:'Story'}}]})});
+            const app=Vue.createApp({data:()=>({link:'',ready:0,selected:'',shapes:[{type:'rectangle',x:25,y:30,width:150,height:70,link:'hemp:story/1',label:{text:'Story'}}]})});
             app.use(Quasar);Object.entries(moqui.qvt.components).forEach(([k,v])=>app.component(k,v));window.vm=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => !!vm.$refs.board?.api?.getSceneElements().length)
@@ -114,6 +117,22 @@ feature("a file board saves a readable scene and hands a declared element link b
         assert.equal(page.evaluate(() => vm.link), "hemp:story/1")
         assert.equal(page.evaluate(() => JSON.parse(saved.scene).elements[0].link), "hemp:story/1")
         assert.equal(page.evaluate(() => saved.preview.includes("<svg") && !window.Yjs), true)
+        assert.equal(page.evaluate(() => !saved.preview.includes("@font-face")), true)
+        assert.deepEqual(page.evaluate(() => ({ready: vm.ready, selected: vm.selected})), {ready: 1, selected: "hemp:story/1"})
+        const placed = page.evaluate(async () => {
+            const editor = vm.$refs.board
+            const options = {links: {A: "hemp:x:story/S#a1"}, labels: {A: "One"}, customData: {hempFrame: "story:x"}, replaceKey: "hempFrame"}
+            await editor.placeFrame("flowchart LR\n    A[One] --> B[Two]", options)
+            const again = await editor.placeFrame("flowchart LR\n    A[One] --> B[Two]", options)
+            const shown = editor.api.getSceneElements()
+            const frames = shown.filter(e => e.type === "frame" && e.customData && e.customData.hempFrame === "story:x")
+            const right = Math.max(...shown.map(e => e.x + e.width))
+            const added = editor.addElements([{type: "rectangle", x: 0, y: 0, width: 40, height: 40, link: "hemp:x:outline/O#e1"}], {placement: "right"})
+            return {frames: frames.length, same: frames[0].id === again.id, source: frames[0].customData.mermaid.startsWith("flowchart"),
+                linked: shown.filter(e => e.frameId === again.id && e.link === "hemp:x:story/S#a1").length,
+                right: added.length === 1 && added[0].x > right && added[0].link === "hemp:x:outline/O#e1"}
+        })
+        assert.deepEqual(placed, {frames: 1, same: true, source: true, linked: 1, right: true})
         assert.equal(page.evaluate(() => performance.getEntriesByType("resource").every(r =>
             !/^https?:/.test(r.name) || new URL(r.name).origin === location.origin)), true)
     }

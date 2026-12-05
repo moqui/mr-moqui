@@ -95,9 +95,12 @@
         props: {
             wikiPageId: String, scene: [Object, String], readOnly: Boolean, filesUrl: String, uploadUrl: String,
             saveUrl: String, previewUrl: String, linkSchemes: Array, libraries: Array, skeleton: Array,
+            // options of the SVG preview Save exports ({skipInliningFonts: true, files: {}} keeps it small)
+            previewOptions: Object,
             stage: Boolean, follow: String, socketClient: Object, legId: String, meetingId:String, guestFiles:Object, userName:String
         },
-        emits: ["editors", "saved", "open-link", "unfollow", "error"],
+        // ready: the Excalidraw API, once the board draws; link-selected: the declared link of the one element selected, or ""
+        emits: ["editors", "saved", "open-link", "unfollow", "error", "ready", "link-selected"],
         data() {
             return { ready: false, canEdit: false, error: "", failed: false, source: null, editingFrame: "",
                 selectedMermaid: null, selectedLink: "", previewText: "", converting: false };
@@ -198,6 +201,7 @@
                         this.api = root.Vue.markRaw(api);
                         this.ready = true;
                         if (this.doc) this.remote(); else this.loadFiles(this.metaFiles);
+                        this.$emit("ready", this.api);
                     },
                     onChange: (els, state, files) => this.changed(els, state, files),
                     onPointerUpdate: ({pointer, button}) => {
@@ -267,7 +271,8 @@
                 const picked = els.filter(e => !e.isDeleted && state.selectedElementIds[e.id]);
                 const frame = picked.find(e => e.type === "frame") || els.find(e => picked.some(p => p.frameId === e.id));
                 this.selectedMermaid = frame && frame.customData && frame.customData.mermaid ? frame.id : null;
-                this.selectedLink = picked.length === 1 && this.customLink(picked[0].link) ? picked[0].link : "";
+                const link = picked.length === 1 && this.customLink(picked[0].link) ? picked[0].link : "";
+                if (link !== this.selectedLink) { this.selectedLink = link; this.$emit("link-selected", link); }
                 if (this.awareness && this.previousSelection !== state.selectedElementIds) {
                     this.previousSelection = state.selectedElementIds;
                     this.awareness.setLocalStateField("selection", state.selectedElementIds);
@@ -367,7 +372,8 @@
                     }
                 }
                 const scene = this.sceneText();
-                const preview = new XMLSerializer().serializeToString(await root.MoquiBoardEditor.exportToSvg(this.exportArgs()));
+                const preview = new XMLSerializer().serializeToString(await root.MoquiBoardEditor.exportToSvg(
+                    Object.assign(this.exportArgs(), this.previewOptions || {})));
                 const data = await fetchJson(this.saveUrl, { method: "POST", headers: Object.assign({"Content-Type":"application/json"}, this.token()),
                     body: JSON.stringify({wikiPageId: this.wikiPageId, note: note || "", scene, preview}) });
                 this.$emit("saved", data);
@@ -413,25 +419,64 @@
                 if (!this.source || this.converting || this.readOnly || !this.canEdit) return;
                 this.converting = true;
                 try {
-                    const source = this.source;
-                    const previous = this.api.getSceneElements().find(e => e.id === this.editingFrame);
-                    const converted = await (await board.converter()).parseMermaidToExcalidraw(source);
-                    const E = root.MoquiBoardEditor;
-                    const children = E.convertToExcalidrawElements(converted.elements);
-                    if (!children.length) throw Error(this.t("The diagram is empty"));
-                    const [x, y, r, b] = E.getCommonBounds(children);
-                    const frameId = crypto.randomUUID();
-                    const state = this.api.getAppState();
-                    const fx = previous ? previous.x : -state.scrollX + 40, fy = previous ? previous.y : -state.scrollY + 40;
-                    const frame = E.convertToExcalidrawElements([{type:"frame", id:frameId, name:"Mermaid",
-                        x:fx, y:fy, width:r-x+48, height:b-y+48, children:[]}], {regenerateIds:false})[0];
-                    Object.assign(frame, {x:fx,y:fy,width:r-x+48,height:b-y+48,customData:{mermaid:source}});
-                    if (converted.files) this.api.addFiles(Object.values(converted.files));
-                    const remove = previous ? this.api.getSceneElements().filter(e => e.id === previous.id || e.frameId === previous.id).map(e => e.id) : [];
-                    this.replaceElements(remove, [...children.map(e => ({...e,x:fx+24+e.x-x,y:fy+24+e.y-y,frameId:frame.id})),frame]);
+                    await this.placeFrame(this.source, {replaceId: this.editingFrame});
                     this.source = null;
                 } catch (err) { this.report(err); }
                 finally { this.converting = false; }
+            },
+            /**
+             * Converts Mermaid into a frame that keeps its source (customData.mermaid). options: links and labels give a
+             * link to the shape of a node by its node id, or by its label where the converter renamed it; customData is
+             * added to the frame's; the frame replaces the one with id replaceId, or the one whose customData[replaceKey]
+             * equals this frame's (with its shapes). Answers the frame.
+             */
+            async placeFrame(source, options) {
+                if (!this.api || this.readOnly || !this.canEdit) throw Error(this.t("The board cannot be changed"));
+                const opts = options || {};
+                const converted = await (await board.converter()).parseMermaidToExcalidraw(source);
+                const E = root.MoquiBoardEditor;
+                const plain = text => String(text || "").replace(/\s+/g, " ").trim();
+                const links = opts.links || {};
+                const byLabel = {};
+                for (const [id, label] of Object.entries(opts.labels || {})) if (links[id]) byLabel[plain(label)] = links[id];
+                const skeleton = converted.elements.map(e => {
+                    const link = links[e.id] || (e.label && byLabel[plain(e.label.text)]) || (e.type === "text" && byLabel[plain(e.text)]);
+                    return link ? {...e, link} : e;
+                });
+                const children = E.convertToExcalidrawElements(skeleton);
+                if (!children.length) throw Error(this.t("The diagram is empty"));
+                const [x, y, r, b] = E.getCommonBounds(children);
+                const customData = {...(opts.customData || {}), mermaid: source};
+                const shown = this.api.getSceneElements();
+                const previous = shown.find(e => e.type === "frame" && (opts.replaceId ? e.id === opts.replaceId :
+                    opts.replaceKey && e.customData && e.customData[opts.replaceKey] === customData[opts.replaceKey]));
+                const state = this.api.getAppState();
+                const fx = previous ? previous.x : -state.scrollX + 40, fy = previous ? previous.y : -state.scrollY + 40;
+                const frame = E.convertToExcalidrawElements([{type:"frame", id:crypto.randomUUID(), name:opts.name || "Mermaid",
+                    x:fx, y:fy, width:r-x+48, height:b-y+48, children:[]}], {regenerateIds:false})[0];
+                Object.assign(frame, {x:fx,y:fy,width:r-x+48,height:b-y+48,customData});
+                if (converted.files) this.api.addFiles(Object.values(converted.files));
+                const remove = previous ? shown.filter(e => e.id === previous.id || e.frameId === previous.id).map(e => e.id) : [];
+                this.replaceElements(remove, [...children.map(e => ({...e,x:fx+24+e.x-x,y:fy+24+e.y-y,frameId:frame.id})),frame]);
+                return frame;
+            },
+            /**
+             * Adds element skeletons (shapes, text, frames with their children) to the board. options.placement: "right"
+             * puts them to the right of what is drawn, top-aligned with it; anything else keeps their coordinates.
+             * Answers the elements added.
+             */
+            addElements(skeleton, options) {
+                if (!this.api || this.readOnly || !this.canEdit) throw Error(this.t("The board cannot be changed"));
+                const E = root.MoquiBoardEditor;
+                let added = E.convertToExcalidrawElements(skeleton || []);
+                const shown = this.api.getSceneElements();
+                if ((options || {}).placement === "right" && added.length && shown.length) {
+                    const [, top, right] = E.getCommonBounds(shown);
+                    const [left, upper] = E.getCommonBounds(added);
+                    added = added.map(e => ({...e, x: e.x - left + right + 80, y: e.y - upper + top}));
+                }
+                this.replaceElements([], added);
+                return added;
             }
         },
         render() {

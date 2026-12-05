@@ -291,5 +291,5 @@ assurance.
 far the work on it has gone, so it needs no upkeep of its own; each card opens the screen where the artifact is made.
 The screen flow diagram will be made from the screen outlines rather
 than drawn. A drawing that helps a conversation, such as a layout still being worked out or the notes of an interview,
-will go on a board in `hemp/`, its shapes linked to the artifacts they show, so the text stays the record and a broken
+goes on a board in `hemp/`, its shapes linked to the artifacts they show, so the text stays the record and a broken
 link says when the drawing has fallen behind it.

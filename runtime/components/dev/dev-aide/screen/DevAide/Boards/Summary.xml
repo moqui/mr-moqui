@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Boards' page (plans/Dev-HEMP.md 4, 7.6, H23 to H26): what a board is in a HEMP set, the drawings kept with the
+    designs, and its kinds. The component's boards are the list beside it (List.xml), and a board opens in the editor
+    (Board.xml). Plain labels and a list, so the terminal shows it. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Summary" default-menu-index="1">
+    <actions>
+        <set field="boardKinds" from="[
+            {name: 'Layout sketch', text: 'A screen layout drawn beside its Screen Outline (outline/Screen.excalidraw), each shape linked to an element of the outline, while the layout is still open. Draw sketch starts one from the outline.'},
+            {name: 'Design or interview board', text: 'Notes and drawings from a design session or an interview with Expert User (board/Name.excalidraw), linked to the activities and designs written from them.'},
+            {name: 'Story on a board', text: 'A process story laid out as a flow, a lane per actor, to talk it through: a copy for discussion, made again from the story by Regenerate.'},
+            {name: 'Figure', text: 'A figure of the book, such as the artifact diagram or the wireframe of the appendix.'}]"/>
+    </actions>
+    <widgets>
+        <label type="p" text="A board is a drawing kept with the designs: an Excalidraw file in the component's hemp/ directory, saved and committed like any file, whose shapes may link to the HEMP artifacts and the entities, services and screens they show."/>
+        <label type="p" text="Who: anyone working on the designs. A board is an aid for talking about a design; the HEMP artifacts it shows stay the record. A board is one person's at a time: a Save after someone else's is refused, never written over."/>
+        <label type="h6" text="Kinds of board"/>
+        <form-list name="BoardKinds" list="boardKinds" skip-form="true" paginate="false">
+            <field name="name"><default-field title="Board"><display/></default-field></field>
+            <field name="text"><default-field title="What it is"><display/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="name"/></column>
+                <column><field-ref name="text"/></column>
+            </columns>
+        </form-list>
+        <container id="BoardsFoot" style="q-mt-md">
+            <link url="/qapps/dev/Boards/List" url-type="plain" text="The component's boards" link-type="anchor" icon="sym_o_draw" id="BoardsListLink"/>
+            <link url="/qapps/dev/Book/User-Interface-Design.md#wireframe-and-prototype" url-type="plain" text="About Boards" link-type="anchor" icon="sym_o_menu_book" id="BoardsAbout"/>
+        </container>
+    </widgets>
+</screen>

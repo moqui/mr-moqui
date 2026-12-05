@@ -292,7 +292,8 @@ const ABOUT = {
     "High Level Test Scenario": "Implementation.md#quality-assurance",
     "Low Level (Task) Test Scenario": "Implementation.md#quality-assurance",
     "End User Documentation": "Implementation.md#business-implementation",
-    "Deployment and Migration Plan": "Implementation.md#business-implementation"
+    "Deployment and Migration Plan": "Implementation.md#business-implementation",
+    Board: "User-Interface-Design.md#wireframe-and-prototype"
 }
 
 // The help link of an artifact's screen, named for the artifact (plans/Dev-HEMP.md 9, "Help on the screens"): its title
@@ -302,7 +303,8 @@ const HELP_TITLES = {
     "Actor Definition": "About Actor Definitions",
     "Requirement Statement": "About Requirement Statements",
     "Experience Story": "About Experience Stories",
-    "Business Case": "About the Business Case"
+    "Business Case": "About the Business Case",
+    Board: "About Boards"
 }
 function help(name) {
     const about = ABOUT[name]
