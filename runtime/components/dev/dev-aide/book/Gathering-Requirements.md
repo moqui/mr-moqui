@@ -465,4 +465,7 @@ then **Make a detailed story**, which leaves the high-level activity in its plac
 (`hemp.story.verb` for submit, enter and display). For a review, Process Story › View prints the stories as prose or as
 an outline; a reviewer's comments are made where the team keeps them, and the business analyst's changes are commits,
 so who changed what, and when, is the story's history in git. The approval of the requirements is a commit or a merge
-of them, by whoever approves.
+of them, by whoever approves. In the Assist drawer, Dev Assist's `hemp-interview` skill does the business analyst's
+writing as the expert user talks: it writes the activities by this chapter's rules, parks the ideas to incorporate,
+proposes the splits into detailed stories and asks what is missing, and on a story it is given it finds what the save's
+checks cannot, a passive sentence, a why or a design idea, each fix a change set to accept.

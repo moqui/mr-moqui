@@ -83,7 +83,9 @@ An element's Activities picks the activities it is based on from the sentences o
 gap or a partial overlap that an element designs is "designed" in its state. Goes to names the outline the element's
 response goes to (`target`), which is the screen flow. A field's Data mapping picks the entity fields it shows or records
 from the artifact index, by their exact ids (`maps`, `field:mantle.order.OrderHeader.statusId`): that is the screen's
-data mapping, which [Technical Design](/qapps/dev/TechnicalDesign) reads by entity.
+data mapping, which [Technical Design](/qapps/dev/TechnicalDesign) reads by entity. Dev Assist's `hemp-outline` skill
+drafts outlines from the gap activities, each element linked to the activities it designs; it makes no layout sketch,
+since a board's shapes are made in the browser, and says to use Draw sketch.
 
 ```xml
 <screen-outline title="Pack">
@@ -299,4 +301,4 @@ added to it in the screen builder, so the UI Designer can show each response as 
 in the outline and then in the prototype in the screen builder, and a change to the requirements is made first in the
 story on [Requirements](/qapps/dev/Requirements) › [Process Story](/qapps/dev/Requirements/Stories), whose activities the
 outline's elements name. Every change is in git, so the history of a design and the diff between two reviews are its
-commits.
+commits. Dev Assist's `hemp-review` skill lists the differences between the screen and the outline it was made from.

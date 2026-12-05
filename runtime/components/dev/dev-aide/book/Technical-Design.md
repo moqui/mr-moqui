@@ -144,7 +144,9 @@ an `extend-entity` there (made, or the one there extended) with the new field, s
 The link and the tag in the entities file are written in one change, and the entity modeler opens on the entity to
 finish it. A field the upstream entity has already is refused: nothing is built for the statement there, and its use is
 a data mapping. A statement alone never counts an activity as designed: the activity is designed by its screen outline,
-process outline or system interface.
+process outline or system interface. Dev Assist's `hemp-data` skill writes statements from the activities and the
+outlines' fields, proposes their mapping, and proposes the model's extensions with each statement's link and tag in one
+change set.
 
 ```xml
 <data-concept title="Party">

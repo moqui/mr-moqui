@@ -16,7 +16,7 @@ published; every change since is a commit of its own.
 
 Dev AIDE shows it in its Book ([/qapps/dev/Book](/qapps/dev/Book) on a dev instance). The chapter about each HEMP
 artifact Dev AIDE has a screen for says how its step is done there, so that the book is the guide to those screens and
-the reference the dev agent's skills will cite.
+the reference the dev agent's skills cite (`skill/hemp-*.md` of Dev AIDE, which read its sections as they need them).
 
 ## Changed since revision 1.0
 
@@ -60,6 +60,9 @@ the reference the dev agent's skills will cite.
   implementation review, the high level test scenario and the low level (task) test scenario, each with how it is done
   in Dev AIDE's Review screens: the review file's rounds, marks and acceptance and the state they give each activity,
   Create scenario and Save as spec with its tags, and the component's specs; chapter 2's Review paragraph names them.
+- Chapters 2 to 7 say, where a step is one Dev Assist can do or draft, which of its skills does it: the interview, the
+  analysis, the screen outlines, the data statements and the review of an implementation, and the recipes that start
+  from a design.
 
 ## Contents
 

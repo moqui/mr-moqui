@@ -24,6 +24,10 @@ will be involved to produce quality software. If the requirements are correct an
 and accurately based on the requirements, then an implementation based on the design will satisfy the needs of the
 organization to manage and automate its activities.
 
+**In Dev AIDE.** Dev Assist's recipes, such as adding a field and showing it, start from a design, a data statement
+and an outline element, and before changing an artifact the agent asks for its trace, so the change is made for the
+activity and the design it serves and writes their links with their tags.
+
 ## Quality assurance
 
 Whichever tools and methods you use for testing, the basis of the tests is the same requirement and design artifacts
