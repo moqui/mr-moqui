@@ -34,6 +34,37 @@ feature("A01 the sample echopath screen is not served", {
     },
 })
 
+// BOSS MNT-UI-001: /qapps renders only the shell, so a print or export URL built under it (a screen's JSON, a link opened
+// in a new tab) answered the empty wrapper. A GET with a document render mode goes to the same path and query under
+// /apps, a path of this server whatever the request's path holds; the shell's own modes and a POST stay.
+feature("a /qapps document render mode goes to the same path and query under /apps", {
+    when() {
+        requireFixture(USER, PASSWORD)
+        const anon = session()
+        const print = anon.get("/qapps/system/Operations/SupportSummary?renderMode=html-print&lastStandalone=true&note=a%20b")
+        const csv = anon.get("/qapps/tools/Home?pageNoLimit=true&renderMode=csv")
+        const doubled = anon.get("/qapps//evil.example/x?renderMode=xsl-fo")
+        const s = formSession(USER, PASSWORD)
+        const shell = s.get("/qapps/system/Operations/SupportSummary?renderMode=html")
+        const followed = s.get("/qapps/system/Operations/SupportSummary?renderMode=html-print", { follow: true })
+        return { print, csv, doubled, shell, followed }
+    },
+    then({ print, csv, doubled, shell, followed }) {
+        print.status == 302
+        print.location == "/apps/system/Operations/SupportSummary?renderMode=html-print&lastStandalone=true&note=a%20b"
+        csv.status == 302
+        csv.location == "/apps/tools/Home?pageNoLimit=true&renderMode=csv"
+        doubled.status == 302
+        doubled.location.startsWith("/apps/")
+        shell.status == 200
+        shell.text.includes("moqui-config")
+        followed.status == 200
+        followed.url.includes("/apps/system/Operations/SupportSummary?renderMode=html-print")
+        followed.text.includes("@page")
+        !followed.text.includes("moqui-config")
+    },
+})
+
 // test_a01_more.py: test_fop_without_login_is_not_a_pdf
 feature("A01 FOP of a screen without a login is not a PDF", {
     when() {

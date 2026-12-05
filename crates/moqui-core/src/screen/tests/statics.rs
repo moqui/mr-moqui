@@ -607,6 +607,28 @@ fn the_qvt_fixture_screens_become_templates_that_compile() {
             );
             assert!(html.contains(r#"class="q-my-sm big-row""#), "{html}");
             assert!(html.contains(r#"class="big-row-item""#), "{html}");
+            // a dynamic-options transition declared method="get" is asked with GET
+            assert_eq!(html.matches(r#"options-method="get""#).count(), 1, "{html}");
+        }
+        if name == "lists" {
+            // Find Options with a find field and no header-field submit gets a Find submit of its own (Dialog, DefaultSubmit);
+            // one that declares a header-field submit keeps its own alone (FindSubmit)
+            assert_eq!(html.matches(r#"class="m-find-submit""#).count(), 2, "{html}");
+            // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+            assert!(html.contains("XLSX"), "{html}");
+            assert!(!html.contains("XLS'") && !html.contains("XLS&#39;"), "{html}");
+            // an unpaginated list whose only tool is an export has its Export menu in its nav slot (COM-UI-006)
+            let list = &html[html
+                .find(r#"<m-static-form-list name="ExportOnly""#)
+                .expect("ExportOnly")..];
+            let nav = &list[..list.find(r#"<template v-slot:header"#).expect("its header slot")];
+            assert!(nav.contains("nv.exportUrl('csv')"), "{nav}");
+            // a row's default-field submit is no header-field submit: the Find submit is written (DefaultSubmit)
+            let row_submit = &html[html
+                .find(r#"<m-static-form-list name="DefaultSubmit""#)
+                .expect("DefaultSubmit")..];
+            let row_submit = &row_submit[..row_submit.find("</m-form-link>").unwrap()];
+            assert!(row_submit.contains(r#"class="m-find-submit""#), "{row_submit}");
         }
         if name == "cells" {
             assert!(

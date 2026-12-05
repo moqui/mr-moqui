@@ -151,7 +151,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- END   form-single[@name=UpdateSele
     },
     "headerFields": [
         {"name": "id", "title": () => ec.l10n.localize("ID"),
-                                    "orderBy": "case-insensitive", "dialogAction": false, "dialogField": () => {
+                                    "orderBy": "case-insensitive", "dialogAction": false, "findField": true, "dialogField": () => {
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {

@@ -264,6 +264,15 @@
     const post = (url, params) => request(url, {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: queryString(Object.assign({ moquiSessionToken: sessionToken() }, params))
     });
+    // A remote of the page (options, a default, a display's text): a POST, or for a transition declared method="get", which
+    // answers no POST (data-method="get", ScreenHtml.js remote), a GET with the parameters in the query.
+    const ask = (node, url, params) => {
+        if (node.dataset.method !== "get") return post(url, params);
+        const query = queryString(params);
+        return request(query ? url + (url.indexOf("?") >= 0 ? "&" : "?") + query : url);
+    };
+    const askJson = (node, url, params) => ask(node, url, params).then((response) => (response.ok ? response.text() : Promise.reject(new Error(response.status + " " + response.statusText))))
+        .then((text) => parseJson(text, text));
     const postJson = (url, params) => post(url, params).then((response) => (response.ok ? response.text() : Promise.reject(new Error(response.status + " " + response.statusText))))
         .then((text) => parseJson(text, text));
 
@@ -428,7 +437,7 @@
     const fetchOptions = (node, term) => {
         const params = dependsParams(parseJson(node.dataset.depends, []), readValue, node.hasAttribute("data-optional"));
         if (!params) return Promise.resolve(null);
-        return postJson(node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }))
+        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }))
             .then((data) => optionList(data, node.dataset.value, node.dataset.label === "load" ? "label" : node.dataset.label));
     };
 
@@ -624,7 +633,7 @@
         const fill = () => {
             const params = dependsParams(parseJson(input.dataset.depends, []), readValue, input.hasAttribute("data-optional"));
             if (!params) return;
-            post(input.dataset.url, Object.assign({}, parseJson(input.dataset.params, {}), params)).then((r) => r.text()).then((text) => { input.value = text; });
+            ask(input, input.dataset.url, Object.assign({}, parseJson(input.dataset.params, {}), params)).then((r) => r.text()).then((text) => { input.value = text; });
         };
         onDepends(input, fill);
         fill();
@@ -731,7 +740,7 @@
         const fill = () => {
             const params = dependsParams(parseJson(marker.dataset.depends, []), readValue, marker.hasAttribute("data-optional"));
             if (!params) return;
-            post(marker.dataset.url, Object.assign({}, parseJson(marker.dataset.params, {}), params)).then((r) => r.text()).then((text) => {
+            ask(marker, marker.dataset.url, Object.assign({}, parseJson(marker.dataset.params, {}), params)).then((r) => r.text()).then((text) => {
                 let label = text;
                 let value = text;
                 const data = parseJson(text, null);

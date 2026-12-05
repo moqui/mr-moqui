@@ -1,7 +1,7 @@
 <screen require-authentication="false">
     <transition name="save"><default-response type="none"/></transition>
     <transition name="find"><default-response type="none"/></transition>
-    <transition name="options"><default-response type="none"/></transition>
+    <transition name="options" method="get"><default-response type="none"/></transition>
     <transition name="open"><default-response type="none"/></transition>
     <actions>
         <set field="fv" from="{firstName: 'Ada &lt;L>', email: 'a@b.c', status: 'A', multi: 'A,B', kind: 'Y', flag: 'Y', stamp: ec.l10n.parseTimestamp('2024-03-05 14:07'),

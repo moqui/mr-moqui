@@ -266,6 +266,8 @@
             deps.forEach((dep) => { delete params[dep[1]]; });
             return {
                 "data-url": url.url,
+                // a transition declared method="get" answers GET alone, so moqui-html.js asks it with GET
+                "data-method": typeof url.getTransitionMethod === "function" && url.getTransitionMethod() === "get" ? "get" : null,
                 "data-params": json(params),
                 "data-depends": deps.length ? JSON.stringify(deps.map((dep) => [fidByName(dep[0]), dep[1]])) : null,
                 "data-optional": at(holder, "depends-optional") === "true" ? true : null
@@ -1165,7 +1167,10 @@
                 (!at(n, "paginate-always-show") || at(n, "paginate-always-show") === "true" || maxIndex > 0);
             const savedFinds = cfg.savedFinds;
             const selectColumns = cfg.selectColumns;
-            if (!(cfg.headerDialog || savedFinds || selectColumns || paginated) || ec.context.get("hideNav") === "true") return;
+            // an export alone is a tool too (COM-UI-006, as ScreenQvt.js nav)
+            const exports = ["show-csv-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true") ||
+                (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"));
+            if (!(cfg.headerDialog || savedFinds || selectColumns || paginated || exports) || ec.context.get("hideNav") === "true") return;
             let out = '<tr class="nav-row"><th colspan="' + Math.max(cols.length, 1) + '"><nav>';
             if (savedFinds) {
                 const finds = sri.getUserFormListFinds(at(n, "name"));
@@ -1219,7 +1224,7 @@
             }
             if (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx")) {
                 const xlsx = sri.getScreenUrlInstance().cloneUrlInstance().addParameter("renderMode", "xlsx").addParameter("pageNoLimit", "true").addParameter("lastStandalone", "true").addParameter("saveFilename", at(n, "name") + ".xlsx");
-                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLS")) + "</a>";
+                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLSX")) + "</a>";
             }
             if (at(n, "show-text-button") === "true") {
                 out += "<button" + A({ type: "button", "data-dialog": formId + "_TextDialog", title: L("Text") }) + '><i class="fa fa-share"></i> ' + e(L("Text")) + "</button>";
@@ -1290,6 +1295,12 @@
                 st.owner = cfg.headerFormId;
                 st.fieldForm = cfg.headerFormId;
                 (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find) f.dialogField(); });
+                // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md).
+                // headerSubmit is the header-field's alone: submit falls back to the default-field, a row's submit.
+                const findFields = cfg.summaryFields || cols.flat();
+                if (!findFields.some((f) => f.headerSubmit) && findFields.some((f) => f.findField)) {
+                    w('<div class="field"><span class="label"></span><div class="widget"><button type="submit" data-btn="primary">' + e(L("Find")) + "</button></div></div>");
+                }
                 st.owner = "";
                 st.fieldForm = "";
                 w("</fieldset></form>");
@@ -2158,6 +2169,8 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "submit": ${!!(header && child(header, "submit"))},
+                "headerSubmit": ${!!(headerField && child(headerField, "submit"))},
+                "findField": ${S.headerFindField(field)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
                 ${hide ? `"hide": () => (${raw(hide)}),` : ""}
                 "title": () => ${titleCode(header)},

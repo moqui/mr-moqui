@@ -197,7 +197,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
     },
     "headerFields": [
         {"name": "id", "title": () => ec.l10n.localize("ID"),
-                                    "orderBy": "true", "dialogAction": false, "dialogField": () => {
+                                    "orderBy": "true", "dialogAction": false, "findField": true, "dialogField": () => {
         $v.fieldBox(null, "", false, "id");
         sri.pushContext();
         try {

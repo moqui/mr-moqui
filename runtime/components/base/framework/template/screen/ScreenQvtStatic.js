@@ -426,7 +426,9 @@
             const found = sri.staticUrl(transition, "transition");
             const deps = {};
             kids(holder, "depends-on").forEach((dep) => { deps[at(dep, "parameter") || at(dep, "field")] = at(dep, "field"); });
-            return { url: found.path, params: allParams(holder, null, withInline(found, found.parameters)), dependsOn: js_(deps) };
+            // a transition declared method="get" answers GET alone, so the drop-down asks with GET (ScreenQvt.js remote)
+            return { url: found.path, params: allParams(holder, null, withInline(found, found.parameters)), dependsOn: js_(deps),
+                method: found.method === "get" ? "get" : null };
         };
 
         // ---- the values a field starts with ----
@@ -552,7 +554,7 @@
                 Object.assign(out, {
                     name, form: owner(), "allow-empty": true, "server-search": true, "server-min-length": at(n, "ac-min-length") || null,
                     "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null, "options-url": info.url,
-                    ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
+                    "options-method": info.method, ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
                 });
                 labelAttr(n, out);
                 tipOf(n, out);
@@ -809,7 +811,7 @@
             if (dyn) {
                 const info = remote(dyn, at(dyn, "transition"));
                 Object.assign(out, {
-                    "options-url": info.url, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
+                    "options-url": info.url, "options-method": info.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": info.dependsOn, ":options-parameters": info.params,
                     "server-search": at(dyn, "server-search") === "true" ? true : null, ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
                     "options-load-init": dyn.children.length > 1 || undefined
@@ -1476,7 +1478,7 @@
             if (at(n, "encode") === "false") note("encode-false", n, "button-menu with encode=false writes text as html");
             let out = (at(n, "condition") ? '<template v-if="' + e(X(at(n, "condition"), n, "condition")) + '">' : "") +
                 // the menu's name for assistive technology: its text (Quasar names a slot-labelled dropdown "Expand"; ACC-UI-041)
-                "<q-btn-dropdown" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
+                "<q-btn-dropdown" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, "content-class": "m-button-menu",
                     ":toggle-aria-label": text ? textOf(n) : at(n, "tooltip") ? exp(at(n, "tooltip"), n, "tooltip", true) : "ec.l10n.localize('Menu')" },
                     btnKindOf(n, at(n, "style") || null))) + "><template v-slot:label>";
             if (at(n, "tooltip")) out += '<q-tooltip><span v-text="' + e(exp(at(n, "tooltip"), n, "tooltip", true)) + '"></span></q-tooltip>';
@@ -1489,8 +1491,9 @@
             return out + "</template><q-list>";
         };
         // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu.
-        // the row is no second focus stop around its button or link (ACC-UI-041)
-        const buttonMenuItem = (kid) => "<q-item clickable tabindex=\"-1\"" + (at(kid, "condition") ? ' v-if="' + e(X(at(kid, "condition"), kid, "condition")) + '"' : "") + "><q-item-section>";
+        // The row is a plain one around its button or link, the one entry of the action, and the menu's keyboard moves
+        // between those (ACC-UI-041, ScreenQvt.js buttonMenuMacro).
+        const buttonMenuItem = (kid) => "<q-item class=\"m-button-menu-item\"" + (at(kid, "condition") ? ' v-if="' + e(X(at(kid, "condition"), kid, "condition")) + '"' : "") + "><q-item-section>";
         const buttonMenuClose = (n) => "</q-list></q-btn-dropdown>" + (at(n, "condition") ? "</template>" : "") + "\n";
 
         // An XML condition element as one expression, as XmlActions.js writes it for an if: and, or and not join their parts, an expression
@@ -1676,15 +1679,18 @@
             formSingleClose(opened);
         };
 
+        const NOT_FIND_WIDGETS = new Set(["set", "hidden", "ignored", "submit", "reset", "label", "link", "image", "display", "display-entity"]);
         // A column: the fields it holds as {name, align, ...} with the pieces of the head and the cell.
         const columnOf = (n, fields) => fields.map((field) => {
             const header = first(field, "header-field") || first(field, "default-field") || kids(field, "conditional-field")[0];
             const headerField = first(field, "header-field");
             const orderBy = header && (at(header, "show-order-by") === "true" || at(header, "show-order-by") === "case-insensitive") ? at(header, "show-order-by") : "";
             const finds = headerField && headerField.children.filter((x) => x.name !== "set").length && !kids(headerField, "hidden").length && !kids(headerField, "ignored").length;
+            // one the user fills in to find, as ScreenSupport's headerFindField
+            const findField = !!finds && !kids(headerField, "submit").length && headerField.children.some((x) => !NOT_FIND_WIDGETS.has(x.name));
             return {
                 name: at(field, "name"), align: at(field, "align"), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
-                submit: !!(header && kids(header, "submit").length), title: titleExpr(header), field,
+                submit: !!(header && kids(header, "submit").length), findField, title: titleExpr(header), field,
                 find: finds ? () => { fieldBoxHeader(headerField); } : null
             };
         });
@@ -1725,7 +1731,7 @@
             if (flags.csv || flags.xlsx || flags.text || flags.pdf) {
                 w('<q-btn-dropdown dense flat no-caps icon="download"' + A({ ":label": loc("Export") }) + "><q-list dense>");
                 if (flags.csv) w(exportItem("nv.exportUrl('csv')", "CSV"));
-                if (flags.xlsx) w(exportItem("nv.exportUrl('xlsx')", "XLS"));
+                if (flags.xlsx) w(exportItem("nv.exportUrl('xlsx')", "XLSX"));
                 if (flags.text) textExportDialog(name);
                 if (flags.pdf) w(exportItem("nv.printUrl()", "Print", "_blank"));
                 w("</q-list></q-btn-dropdown>");
@@ -1786,6 +1792,10 @@
             w('</div><div class="m-find-sort"><m-drop-down' + A({ name: "orderByField", id: name + "_header_orderByField", ":label": loc("Order By"), multiple: true, "allow-empty": true, ":options": "[" + orderOptions.join(",") + "]", "v-model": "formProps.fields.orderByField" }) + '></m-drop-down></div><div class="m-dialog-actions">');
             w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm"' + A({ ":label": loc("Clear Parameters") }) + "></q-btn>");
             fields.forEach((f) => { if (f.find && f.submit) f.find(); });
+            // find fields and no header-field submit: a Find submit of its own, styled as a declared one (plans/Parity-Diffs.md)
+            if (!fields.some((f) => f.find && f.submit) && fields.some((f) => f.findField)) {
+                w('<q-btn dense :outline="!formProps.hasFieldsChanged" :unelevated="formProps.hasFieldsChanged" no-caps color="primary" class="m-find-submit" type="submit"' + A({ ":label": loc("Find") }) + "></q-btn>");
+            }
             w("</div></m-form-link></div>");
             pop();
         };

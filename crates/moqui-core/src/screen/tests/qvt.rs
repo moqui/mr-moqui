@@ -87,17 +87,20 @@ fn containers_links_and_labels() {
     let out = check("containers", &[]);
     // data is text and not an interpolation
     assert!(!out.contains("{{"), "{out}");
-    // a button-menu is named by its text, not Quasar's "Expand", and its rows are no focus stop around their controls
-    // (ACC-UI-041)
+    // a button-menu is named by its text, not Quasar's "Expand"; its rows are plain rows around their controls, so each
+    // action is one entry (a clickable row was a second button of the same name), and its menu has the keyboard of
+    // m-button-menu (ACC-UI-041)
     assert!(
-        out.contains(r#"<q-btn-dropdown dense unelevated no-caps toggle-aria-label="Actions""#),
+        out.contains(
+            r#"<q-btn-dropdown dense unelevated no-caps toggle-aria-label="Actions" content-class="m-button-menu""#
+        ),
         "{out}"
     );
     assert!(
-        out.contains(r#"<q-item clickable tabindex="-1"><q-item-section>"#),
+        out.contains(r#"<q-item class="m-button-menu-item"><q-item-section>"#),
         "{out}"
     );
-    assert!(!out.contains("<q-item clickable><q-item-section>"), "{out}");
+    assert!(!out.contains("<q-item clickable"), "{out}");
     // a container-dialog's tooltip, expanded; a hidden-form-link is a flat button with its text at the left, and its
     // background-* attributes are the m-form's submit-* properties, as a form-single's
     for expected in [
@@ -160,6 +163,10 @@ fn form_single_with_every_field_type() {
     for raw in ["<q-input", "<q-select", "<q-date", "<q-time", "<q-field"] {
         assert!(!out.contains(raw), "{raw} in {out}");
     }
+    // a dynamic-options transition declared method="get" answers no POST, so the drop-down is told to ask with GET; the
+    // ac-transition of method any is asked as before
+    assert_eq!(out.matches(r#"options-method="get""#).count(), 1, "{out}");
+    assert!(out.contains(r#"options-url="/options" options-method="get""#), "{out}");
 }
 
 /// `context` is an m-screen-context with the request's values (a title localized and encoded, an expression that comes to
@@ -499,6 +506,32 @@ fn form_lists() {
         assert_eq!(link.contains("aria-current=\"true\""), current, "{link}");
         assert!(link.contains(&format!("title=\"{label}\"")), "{link}");
     }
+    // Find Options with find fields and no header-field submit gets a Find submit of its own (Dialog), so it can be
+    // applied; FindSubmit declares its own and gets no second
+    let find = r#"class="m-find-submit" type="submit" label="Find""#;
+    let dialog = &out[out.find(r#"id="Dialog_header""#).expect("Dialog's find form")..];
+    let dialog = &dialog[..dialog.find("</m-form-link>").unwrap()];
+    assert!(dialog.contains(find), "{dialog}");
+    let declared = &out[out.find(r#"id="FindSubmit_header""#).expect("FindSubmit's find form")..];
+    let declared = &declared[..declared.find("</m-form-link>").unwrap()];
+    assert!(!declared.contains("m-find-submit"), "{declared}");
+    assert_eq!(declared.matches(r#"type="submit""#).count(), 1, "{declared}");
+    // a row's default-field submit is no header-field submit: the Find submit is written (DefaultSubmit)
+    let row_submit = &out[out
+        .find(r#"id="DefaultSubmit_header""#)
+        .expect("DefaultSubmit's find form")..];
+    let row_submit = &row_submit[..row_submit.find("</m-form-link>").unwrap()];
+    assert!(row_submit.contains(find), "{row_submit}");
+    // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+    assert!(out.contains("<q-item-section>XLSX</q-item-section>"), "{out}");
+    assert!(!out.contains(">XLS<"), "{out}");
+    // an unpaginated list whose only tool is an export still has its Export menu, in the nav row before its table
+    // (COM-UI-006)
+    let table_at = out.find(r#"id="ExportOnly_table""#).expect("ExportOnly's table");
+    let before = &out[..table_at];
+    let nav = &before[before.rfind("form-list-nav-row").expect("a nav row")..];
+    assert!(nav.contains(r#"label="Export""#), "{nav}");
+    assert!(nav.contains("saveFilename=ExportOnly.csv"), "{nav}");
 }
 
 /// An anchor to a transition that only redirects is a link to that screen. A transition with actions, and
