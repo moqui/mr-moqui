@@ -441,7 +441,8 @@ pub(crate) fn read_set_with(component: &str, dir: &Path, given: Option<&Story>) 
                 "review" => set.reviews.extend(items(&root, "item").iter().map(|node| Review {
                     activities: links(node, component).activities,
                     support: node.attribute("support").unwrap_or_default(),
-                    accepted: node.attribute_is("accepted", "true"),
+                    // an xs:boolean: "true" or "1"
+                    accepted: matches!(node.attribute("accepted").as_deref().map(str::trim), Some("true" | "1")),
                 })),
                 _ => {}
             }

@@ -587,9 +587,14 @@ overlap and an activity with no system interaction need nothing built, so they s
 several analysis items naming one activity, the partial overlap, then the gap, then the overlap, then no system
 interaction (the Overview's rule, moved there). "Broken" is an overlap, full or partial, of the kind taken, that names a
 screen or service the index does not have; while the index is not built nothing is verified. The newest review item of
-an activity (rounds in file order) decides over the analysis: not supported, else accepted when the Expert User accepted,
-else functionally supported or not applicable. A high-level activity whose detailed story has no live activity keeps
-its own state; a loop ends at the story already visited. The state reads every loaded set, so an item of any component
+an activity decides over the analysis: not supported, else accepted when the Expert User accepted (`accepted` an
+xs:boolean, "true" or "1"), else functionally supported or not applicable. "Newest" is by file order: there is one
+review file per story (`review/<Story>.xml`), its rounds and items in the order written, so the later item of an
+activity is its newer mark. A high-level activity whose detailed story is in a component not loaded, or is not there,
+is unknown; one whose detailed story has no live activity keeps its own state. The walk's visited set is the path of
+detailed stories from the activity asked about, so a story two activities detail is the same story to both, and the
+activity that closes a loop keeps its own state; a story's state that no loop cut is kept, so each story is walked
+once. The state reads every loaded set, so an item of any component
 may name an activity; the Overview's overlap and gap cards count each activity's own analysis by the same rule, and its
 list adds the counts by state.
 

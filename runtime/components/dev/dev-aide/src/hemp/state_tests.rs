@@ -124,7 +124,7 @@ const OTHERS: [(&str, &str); 5] = [
         "review/Main.xml",
         r#"<implementation-review story="story/Main">
         <round started="2026-12-01"><item id="v1aaa" support="supported"><link type="reviews" ref="story/Main#r1aaa"/></item>
-            <item id="v2aaa" support="supported" accepted="true"><link type="reviews" ref="story/Main#r2aaa"/></item>
+            <item id="v2aaa" support="supported" accepted="1"><link type="reviews" ref="story/Main#r2aaa"/></item>
             <item id="v3aaa" support="supported" accepted="true"><link type="reviews" ref="story/Main#r3aaa"/></item></round>
         <round started="2026-12-04"><item id="v4aaa" support="not-supported"><link type="reviews" ref="story/Main#r3aaa"/></item>
             <item id="v5aaa" support="not-applicable"><link type="reviews" ref="story/Main#r4aaa"/></item></round>
@@ -209,7 +209,7 @@ fn each_row_of_the_table_is_derived_from_the_analysis_the_designs_and_the_review
     assert_eq!(of("a0aaa"), State::NoSystemInteraction);
     // a process outline built and an interface not: each design that names it has to be built
     assert_eq!(of("b1aaa"), State::Designed);
-    // the review: the newest item of an activity
+    // the review: the newest item of an activity; accepted is an xs:boolean, "1" as well as "true"
     assert_eq!(of("r1aaa"), State::Supported);
     assert_eq!(of("r2aaa"), State::Accepted);
     assert_eq!(of("r3aaa"), State::NotSupported);
