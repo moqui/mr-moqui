@@ -639,10 +639,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   the lock is on comes back as a problem with nothing proposed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
-- `vcs` (git reads and writes, each write an approval) and **`hosting`**: a connected group server's merge requests,
-  review threads, checks, a job's log and failed tests, and an issue, as untrusted data; it opens a merge request,
-  comments and replies only by your approval, never approves, merges, re-runs, resolves or signs, and is refused the
-  diff of a merge request whose authors have not signed.
+- `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
+  activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
+  connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
+  untrusted data; it opens a merge request, comments and replies only by your approval, never approves, merges,
+  re-runs, resolves or signs, and is refused the diff of a merge request whose authors have not signed.
 
 **Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
 under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work

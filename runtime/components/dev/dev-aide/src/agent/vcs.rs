@@ -14,7 +14,8 @@
 
 //! `vcs` (plans/archive/design-dev-aide.md 13.2): a root's git status, a file's diff and the log (reads); a commit of named
 //! files with its message (a write the user approves, the card naming the files); and a push (EXTERNAL, the card naming
-//! the remote and the commits). For the extend tier the push is Publish of the site component. Each runs the dev-aide's
+//! the remote and the commits). For the extend tier the push is Publish of the site component, which may name the
+//! activities its commit delivers (plans/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the dev-aide's
 //! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold.
 
 use std::collections::BTreeMap;
@@ -39,7 +40,8 @@ impl Default for VcsTool {
         let mut spec = ToolSpec::new(
             "vcs",
             "Git in the Workspace's roots: status, diff (a file's), log; commit named files with a summary (the user \
-             approves); push the current branch (the user approves; for a site extender this is Publish).",
+             approves); push the current branch (the user approves; for a site extender this is Publish, which commits \
+             the site's changes and may name the activities they deliver).",
             object(&[
                 Property::required("action", "string", "status, diff, log, commit or push"),
                 Property::required("root", "string", "The root's id (a repository: my-site, mr-mantle ...)"),
@@ -47,6 +49,12 @@ impl Default for VcsTool {
                 Property::optional("files", "array", "commit: the paths to commit"),
                 Property::optional("summary", "string", "commit: the message's first line"),
                 Property::optional("body", "string", "commit: the message's body"),
+                Property::optional(
+                    "activities",
+                    "array",
+                    "push as Publish (a site extender): the activities the commit delivers, each \
+                     <component>:story/<Name>#<id>, written as Activity: lines",
+                ),
             ]),
             Classification::Read,
         )
@@ -143,11 +151,17 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
             Ok(ask(ctx, &request))
         }
         "push" => {
+            let publish = context.tier == Tier::Extend;
+            let activities = activities_arg(args, publish)?;
             let status = service("get#Status", &[("rootId", root.clone())])?;
             let branch = status["branch"].as_str().unwrap_or("").to_string();
             let ahead = status["ahead"].as_i64().unwrap_or(0);
-            let publish = context.tier == Tier::Extend;
-            let what = if publish {
+            let what = if publish && !activities.is_empty() {
+                format!(
+                    "Publish the site's changes in {root} (commit them, delivering {}, and push)",
+                    activities.join(", ")
+                )
+            } else if publish {
                 format!("Publish the site's changes in {root} (commit them and push)")
             } else {
                 format!(
@@ -159,7 +173,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 target_kind: TargetKind::Tool,
                 target_name: format!("git push in {root}"),
                 classification: Classification::External,
-                args: json!({"action": if publish { "publish" } else { "push" }, "root": root}),
+                args: json!({"action": if publish { "publish" } else { "push" }, "root": root,
+                    "activities": activities}),
                 summary: what,
                 ..ApprovalRequest::default()
             };
@@ -170,6 +185,28 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
             format!("{other}: the action is status, diff, log, commit or push."),
         )),
     }
+}
+
+/// The `activities` of a push, checked before the user is asked as publish#Site checks them ([`crate::vcs::activities`]:
+/// each an activity's reference with its component, each once). Only Publish (`publish`, the extend tier) makes a commit
+/// to name them in; a plain push refuses them.
+fn activities_arg(args: &Json, publish: bool) -> Result<Vec<String>, ToolError> {
+    let written = list_arg(args, "activities");
+    if written.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !publish {
+        return Err(ToolError::new(
+            "bad_arguments",
+            "activities are named only by Publish, the push of a site extender, which makes the commit they go in.",
+        ));
+    }
+    let mut parameters = moqui_core::native::Parameters::new();
+    parameters.insert(
+        "activities".into(),
+        Value::List(written.iter().map(Value::string).collect()),
+    );
+    crate::vcs::activities(&parameters).map_err(|err| ToolError::new("bad_arguments", err.to_string()))
 }
 
 fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
@@ -206,7 +243,18 @@ fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOu
                 )
             })
         }
-        "publish" => service("publish#Site", &[("rootId", root.clone())]),
+        "publish" => {
+            let activities: Vec<&str> = args["activities"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .collect();
+            service(
+                "publish#Site",
+                &[("rootId", root.clone()), ("activities", activities.join(","))],
+            )
+        }
         "push" => service("push#Remote", &[("rootId", root.clone())]),
         other => Err(ToolError::new("bad_action", format!("{other} is not run"))),
     };
@@ -223,3 +271,7 @@ fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOu
 }
 
 moqui_llm::submit_tool!(VcsTool);
+
+#[cfg(test)]
+#[path = "vcs_tests.rs"]
+mod tests;
