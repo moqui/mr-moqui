@@ -866,7 +866,7 @@ sentence, a "why" in a story, a design idea in a requirement) is the agents' (§
   MR Moqui and points to the repository's version (`Cargo.toml`, `[workspace.package]`, 0.1.0 now), and the Book
   screen shows the running version, as the component does (`version="${moqui_version}"` in `DA/component.xml`). What
   changed between releases is the repository's history of `DA/book/`.
-- The figures are the wireframe (`diagrams/GroupMilestoneWireframe1.png`) and the artifact diagram, both redrawn as
+- The figures are the wireframe (`diagrams/GroupMilestoneWireframe1.svg`) and the artifact diagram, both redrawn as
   boards (`DA/book/figures/*.excalidraw`, with the SVG each exports beside it, which the chapters show); the cover
   image is left out. The wireframe figure's board is also the example set's layout sketch beside its outline, linked to the
   outline's elements (H25), with the prototype screen as its Functional Wireframe.
