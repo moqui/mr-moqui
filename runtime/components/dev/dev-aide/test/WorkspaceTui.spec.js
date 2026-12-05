@@ -274,15 +274,23 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
 feature("Existing System lists a story's activities with their state and describes the selected", {
     when() {
         const page = devAide().render("ExistingSystem/Analysis", {component: "example"}, null)
-        return {page, out: String(page.output)}
+        const out = String(page.output)
+        // the State column's cells: its render-mode text alone in a cell, between the template's comments
+        const stateCells = [...out.matchAll(/<td><div>(?:<!--[^>]*-->)?([a-z ,]+)(?:<!--[^>]*-->)?<\/div><\/td>/g)].map(
+            match => match[1]
+        )
+        return {page, out, stateCells}
     },
-    then({page, out}) {
+    then({page, out, stateCells}) {
         page.status == 200
         page.errorMessages.length == 0
         !out.includes("Error rendering")
         out.includes("Group Manager reviews group tasks")
         out.includes("reviews tasks assigned to all members of their group")
-        out.includes("gap")
+        // each row's state in its cell (this mode's text of the chip): gaps, the example component having no analysis,
+        // and designed where its outline's element names the activity
+        stateCells.includes("gap")
+        stateCells.includes("designed")
         out.includes("hemp/analysis/GroupManagerReviewsGroupTasks.xml (made by the first description)")
         out.includes("Describe the selected")
         out.includes("About Overlap and Gap Descriptions")
