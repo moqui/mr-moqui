@@ -175,7 +175,8 @@ feature("the figures transition sends a figure of the book and nothing else", {
         const figure = test.render("Book/figures/HempArtifactDiagram.svg", null, null)
         const traversal = test.render("Book/figures/..%2FREADME.md", null, null)
         figure.status == 200
-        String(figure.header("Content-Type")).startsWith("image/png")
+        String(figure.header("Content-Type")).startsWith("image/svg+xml")
+        String(figure.header("Content-Security-Policy")).includes("sandbox")
         traversal.status == 404
     }
 })

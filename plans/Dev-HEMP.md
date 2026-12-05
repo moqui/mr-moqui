@@ -241,7 +241,8 @@ tree for the implementation also found:
 - The one-operation-per-submit services follow `edit_file` in `DA/src/screens.rs` (read, apply through the XML layer,
   `save_text`), not the guided editors, which stage edits in buffers (`DA/src/buffers.rs`) until Save.
 - The book's figures as boards are made in P4 with the Boards screen, so that they are drawn and exported with the
-  tool; until then the chapters show the original images.
+  tool; until then the chapters show SVGs converted from the original OmniGraffle sheets ("New Artifact Flow" and
+  "Group Milestone Wireframe" in `diagrams/HempArtifactAndExampleDiagrams.graffle`).
 
 ---
 
@@ -866,7 +867,7 @@ sentence, a "why" in a story, a design idea in a requirement) is the agents' (§
   MR Moqui and points to the repository's version (`Cargo.toml`, `[workspace.package]`, 0.1.0 now), and the Book
   screen shows the running version, as the component does (`version="${moqui_version}"` in `DA/component.xml`). What
   changed between releases is the repository's history of `DA/book/`.
-- The figures are the wireframe (`diagrams/GroupMilestoneWireframe1.svg`) and the artifact diagram, both redrawn as
+- The figures are the wireframe (`diagrams/GroupMilestoneWireframe1.png`) and the artifact diagram, both redrawn as
   boards (`DA/book/figures/*.excalidraw`, with the SVG each exports beside it, which the chapters show); the cover
   image is left out. The wireframe figure's board is also the example set's layout sketch beside its outline, linked to the
   outline's elements (H25), with the prototype screen as its Functional Wireframe.

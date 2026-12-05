@@ -22,8 +22,9 @@ const CHAPTERS = [
     {file: "Examples.md", title: "Appendix: Examples"}
 ]
 
-// A figure's file name: no directory, an image's extension.
-const FIGURE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*\.(png|jpg)$/
+// A figure's file name: no directory, an image's extension. An SVG is sent with a policy that runs nothing in it (the
+// figures transition in Book.xml).
+const FIGURE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*\.(svg|png|jpg)$/
 
 // The chapter of a file name of the contents, with its text; null for any other name.
 function chapter(file) {
