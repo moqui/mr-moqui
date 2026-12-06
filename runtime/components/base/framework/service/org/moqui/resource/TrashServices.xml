@@ -55,6 +55,20 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('restoreItem', context))</script></actions>
     </service>
 
+    <service verb="restore" noun="DriveItem" allow-remote="false">
+        <description>Internal: move an item of a drive's trash back to the path it had (on the database tree with its
+            history; on a git drive the version before the delete written back in one commit), delete its ResourceTrash row
+            and index the path again. Refused while something else is at that path, and for an item of no drive. The caller
+            has locked the trash row and checked the right to restore it: FileServices.restore#Resource the drive's edit
+            permission, a records drive's restoreServiceName its record and content policy. This checks no access.</description>
+        <in-parameters><parameter name="trashId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('restoreDriveItem', context))</script></actions>
+    </service>
+
     <service verb="delete" noun="Item">
         <description>Delete an item of a trash for good: its trash copy with its history (on a git drive there is none; the
             file stays in the repository's history), then its row.</description>

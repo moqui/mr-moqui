@@ -159,6 +159,15 @@ function restoreDriveItem(trash, drive) {
   return {driveId, path}
 }
 
+/** restore#DriveItem: the item of a drive's trash back to its path, for a caller that has locked the trash row and checked
+ * the right (FileServices.restore#Resource, an app's restoreServiceName). */
+function restoreDriveTrashItem(parameters) {
+  const trash = find(TRASH).condition('trashId', parameters.trashId).forUpdate(true).one()
+  const drive = trash && trash.driveId ? find(DRIVE).condition('driveId', trash.driveId).one() : null
+  if (drive == null) refuse('Not in the trash')
+  return restoreDriveItem(trash, drive) || {}
+}
+
 /** list#Items: the root trash (no drive), newest first. */
 function listItems() {
   const days = trashDays()
@@ -268,7 +277,7 @@ function purgeTrash(p) {
   return {deletedCount}
 }
 
-const operations = {trashLocation, listItems, restoreItem, deleteItem, emptyTrash, purgeTrash}
+const operations = {trashLocation, listItems, restoreItem, restoreDriveItem: restoreDriveTrashItem, deleteItem, emptyTrash, purgeTrash}
 
 function execute(op, parameters) {
   const operation = operations[op]
@@ -282,4 +291,4 @@ function execute(op, parameters) {
   }
 }
 
-;({execute, restoreDriveItem})
+;({execute})

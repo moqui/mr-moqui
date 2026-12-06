@@ -1920,8 +1920,9 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
-            const restored = ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').restoreDriveItem(trash, access.drive)
-            if (restored) { driveId = restored.driveId; path = restored.path }
+            const restored = ec.service.sync().name('org.moqui.resource.TrashServices.restore#DriveItem').parameter('trashId', trashId)
+                    .disableAuthz().call()
+            if (!ec.message.hasError()) { driveId = restored?.driveId ?? null; path = restored?.path ?? null }
         ]]></script></actions>
     </service>
 

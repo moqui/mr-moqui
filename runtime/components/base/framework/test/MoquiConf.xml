@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- For moqui test runs only (docs/Build-Test.md, "Files and order"): the services of the framework's specs that stand in
     for a component's, which no production file may hold. The MapsConfig spec's map adapter
-    (test/service/org/moqui/mapstest/MapsTestServices.xml).
+    (test/service/org/moqui/mapstest/MapsTestServices.xml), and the ResourceTrash spec's owner restore
+    (test/service/org/moqui/trashtest/TrashTestServices.xml).
     The password hash cost of a test run is argon2's minimum (19 MiB, 2 passes), not the shipped 64 MiB and 3 passes:
     the specs sign in hundreds of times, and at the shipped cost the framework's specs took 59.5 s of feature time
     where they take 32 s at this one (test/budget). The shipped cost and the rehash of a cheaper stored hash are
@@ -22,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <service-facade>
         <service-file location="component://framework/test/service/org/moqui/mapstest/MapsTestServices.xml"/>
+        <service-file location="component://framework/test/service/org/moqui/trashtest/TrashTestServices.xml"/>
     </service-facade>
     <user-facade><password argon2-memory-kib="19456" argon2-passes="2"/></user-facade>
 </moqui-conf>
