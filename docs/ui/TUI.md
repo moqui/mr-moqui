@@ -358,6 +358,11 @@ search drop-down over its screen's `scanResolve` transition: the code typed or s
 and the form posts the id with a scan id the screen made when it rendered ([Qvt-Client](Qvt-Client.md#scan-input)). In the date
 picker the arrows move a day or a week, PgUp and PgDn a month, Home is today and Enter picks.
 
+A `date-period` field is a period choice, then from and thru. The choice lists the common periods by the range each
+names ("Today", "Last 30 Days", "Last Month", "Last 90 Days"; `ec.user.getPeriodLabel`), and the field's own when it is
+another; with one chosen the form posts `_period`, `_poffset` and `_pdate`, and the from and thru are not drawn. The first
+choice, "Range", is from and thru, each with the date picker on F4.
+
 A list draws its column titles unless it has `skip-header`; a column of submit buttons has none, as in the browser. A
 column whose field has `align="right"`, or that shows numbers, is right-aligned, its title too; `align="left"` keeps a
 number column left. The paging footer names the find's values (`Find: Status = Approved`), a drop-down's, radio's or

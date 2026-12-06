@@ -1154,9 +1154,13 @@ pub enum Widget {
         #[serde(default)]
         thru: String,
     },
-    /// Posts `name_period`, `name_poffset`, `name_pdate`, `name_from` and `name_thru`.
+    /// Posts `name_period`, `name_poffset`, `name_pdate`, `name_from` and `name_thru`. Its period part (`id#period`) is
+    /// a choice of `choices`, each value `period:offset` (`30d:-1`) with the range it names as its label; with none
+    /// chosen the from and thru parts make the range.
     #[serde(rename_all = "camelCase")]
     DatePeriod {
+        #[serde(default)]
+        choices: Vec<Choice>,
         #[serde(default)]
         period: String,
         #[serde(default)]

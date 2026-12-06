@@ -666,6 +666,8 @@ fn every_phase_two_widget_and_region_is_a_node_the_client_reads() {
     parameters.insert("descr_not".to_string(), Value::string("Y"));
     parameters.insert("amount_from".to_string(), Value::string("5"));
     parameters.insert("flag".to_string(), Value::string("N"));
+    parameters.insert("period_period".to_string(), Value::string("30D"));
+    parameters.insert("period_poffset".to_string(), Value::string("-3"));
     parameters.insert(
         "body".to_string(),
         Value::string("<p>Hello <b>world</b></p><p>Two&nbsp;lines</p>"),
@@ -717,6 +719,19 @@ fn every_phase_two_widget_and_region_is_a_node_the_client_reads() {
     assert_eq!(field("descr")["w"]["not"], json!(true));
     assert_eq!(field("when")["w"]["kind"], json!("dateFind"));
     assert_eq!(field("period")["w"]["kind"], json!("datePeriod"));
+    // the period choices name their ranges; the field's own choice is among them, and the empty one is a range of dates
+    let choices = field("period")["w"]["choices"].as_array().cloned().unwrap_or_default();
+    let label_of = |value: &str| {
+        choices
+            .iter()
+            .find(|choice| choice["value"] == json!(value))
+            .map(|choice| choice["label"].clone())
+    };
+    assert_eq!(label_of(""), Some(json!("Range")), "{choices:?}");
+    assert_eq!(label_of("30d:-1"), Some(json!("Last 30 Days")), "{choices:?}");
+    assert_eq!(label_of("30d:-3"), Some(json!("Last 90 Days")), "{choices:?}");
+    assert_eq!(label_of("month:-1"), Some(json!("Last Month")), "{choices:?}");
+    assert_eq!(field("period")["w"]["period"], json!("30d"));
     assert_eq!(field("amount")["w"]["from"], json!("5"));
     assert_eq!(field("upload")["w"]["multiple"], json!(true));
     assert_eq!(field("shown")["w"]["text"], json!("Shown"));

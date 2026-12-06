@@ -1841,6 +1841,13 @@ impl Session {
                 let date = forms::date_of(self.buffer(&item.key), &format, &date_type);
                 self.overlays.push(Overlay::Picker(Picker { key: item.key, date }));
             }
+            // F4 on a date period's period part lists the periods; on its from or thru, the calendar
+            Some(Widget::DatePeriod { .. }) if item.key.ends_with("#period") => self.open_dropdown(&item.key),
+            Some(Widget::DatePeriod { time, .. }) => {
+                let date_type = if time { "date-time" } else { "date" };
+                let date = forms::date_of(self.buffer(&item.key), "", date_type);
+                self.overlays.push(Overlay::Picker(Picker { key: item.key, date }));
+            }
             Some(Widget::TextArea { editor_type, .. }) if editor_type == "md" => {
                 // F4 on a Markdown text area shows its preview, and again its source (D12).
                 if !self.previews.remove(&item.key) {

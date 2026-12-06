@@ -234,6 +234,21 @@ const $plainCell = ($cell) => {
     return $cell == null ? "" : $cell;
 };
 const $range = ($from, $thru) => ($from && $thru ? $from + " – " + $thru : $from ? $from + " –" : $thru ? "– " + $thru : "");
+// A date period's choices: the common periods, each period:offset with the range it names ("Last 30 Days"), and the
+// field's own when it is another. The empty choice is a range of dates (from and thru).
+const $periodChoices = ($period, $poffset) => {
+    const $common = ["day:0", "day:-1", "weeks:0", "week:-1", "7d:-1", "30d:-1", "month:0", "month:-1", "30d:-3", "months:-3",
+        "quarter:0", "quarter:-1", "year:0", "year:-1", "7d:0", "30d:0"];
+    const $own = $period ? String($period).toLowerCase() + ":" + ($poffset || "0") : "";
+    if ($own && !$common.includes($own)) $common.push($own);
+    return [{ value: "", label: ec.l10n.localize("Range") }].concat($common.map(($value) => {
+        const [$p, $o] = $value.split(":");
+        return { value: $value, label: ec.user.getPeriodLabel($p, $o) };
+    }));
+};
+// A date period's text: the period's description, else its range of dates.
+const $periodText = ($period, $poffset, $pdate, $from, $thru) =>
+    ($period ? ec.user.getPeriodDescription(String($period).toLowerCase(), String($poffset || "0"), $pdate || "") : $range($from, $thru));
 // A list of ids: an array, a list, or a comma list.
 const $ids = ($value) => {
     if ($value == null) return [];
@@ -577,7 +592,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             return `{kind:"dateFind",type:${jsString(attr(widget, "type") || "timestamp")},format:${jsString(format)},from:${formatted("_from", attr(widget, "default-value-from"))},thru:${formatted("_thru", attr(widget, "default-value-thru"))}}`;
         }
         if (widget.name === "date-period") {
-            return `{kind:"datePeriod",period:${findValue(field, "_period")}.toLowerCase(),poffset:${findValue(field, "_poffset")},pdate:${findValue(field, "_pdate")},from:${findValue(field, "_from")},thru:${findValue(field, "_thru")},allowEmpty:${attr(widget, "allow-empty") !== "false"},time:${flag(widget, "time")}}`;
+            return `{kind:"datePeriod",choices:$periodChoices(${findValue(field, "_period")}, ${findValue(field, "_poffset")}),period:${findValue(field, "_period")}.toLowerCase(),poffset:${findValue(field, "_poffset")},pdate:${findValue(field, "_pdate")},from:${findValue(field, "_from")},thru:${findValue(field, "_thru")},allowEmpty:${attr(widget, "allow-empty") !== "false"},time:${flag(widget, "time")}}`;
         }
         if (widget.name === "range-find") {
             return `{kind:"rangeFind",from:${findValue(field, "_from", jsString(attr(widget, "default-value-from")))},thru:${findValue(field, "_thru", jsString(attr(widget, "default-value-thru")))}}`;
@@ -801,7 +816,8 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             const formatted = (suffix) => `(() => { const $raw = ${findValue(field, suffix)}; if (!$raw) return ""; try { return String(ec.l10n.format($raw, ${jsString(format)})); } catch ($err) { return $raw; } })()`;
             return `$range(${formatted("_from")}, ${formatted("_thru")})`;
         }
-        if (widget.name === "date-period" || widget.name === "range-find") return `$range(${findValue(field, "_from")}, ${findValue(field, "_thru")})`;
+        if (widget.name === "date-period") return `$periodText(${findValue(field, "_period")}, ${findValue(field, "_poffset")}, ${findValue(field, "_pdate")}, ${findValue(field, "_from")}, ${findValue(field, "_thru")})`;
+        if (widget.name === "range-find") return `$range(${findValue(field, "_from")}, ${findValue(field, "_thru")})`;
         if (widget.name === "label") {
             const condition = attr(widget, "condition");
             return condition ? `((${condition}) ? String(${S.labelTextExpr(widget)} || "") : "")` : `String(${S.labelTextExpr(widget)} || "")`;
