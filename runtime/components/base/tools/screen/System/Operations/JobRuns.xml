@@ -80,6 +80,9 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-row-big><field-ref name="jobName"/><field-ref name="state"/><field-ref name="startTime"/><field-ref name="submitButton"/></field-row-big>
                     </field-layout>
                 </form-single>
+                <!-- a period longer than the service reads at a time is cut to its last rangeDays days: say so -->
+                <label type="p" style="text-caption text-warning" condition="periodFrom != null &amp;&amp; found?.fromDate &amp;&amp; periodFrom &lt; Date.parse(found.fromDate)"
+                        text="Only the last ${found.rangeDays} days of this period are shown, from ${ec.l10n.format(found.fromDate, 'yyyy-MM-dd')}."/>
                 <label type="p" style="m-muted" condition="!runs.length" text="No run matches."/>
                 <form-list name="RunList" list="runs" skip-form="true" paginate="true">
                     <field name="jobRunId">

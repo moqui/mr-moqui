@@ -73,7 +73,7 @@ feature("A period label names the range: counts multiplied out, singular periods
 
 feature("A period description is the label, the basis date and the dates it covers, the end inclusive", {
     expect() {
-        assert.equal(plain(ec.user.getPeriodDescription('30d', '-3', '2026-10-17')), 'Last 90 Days from 2026-10-17 (2026-07-19 to 2026-10-17)');
+        assert.equal(plain(ec.user.getPeriodDescription('30d', '-3', '2026-10-17')), 'Last 90 Days from 2026-10-17 (2026-07-20 to 2026-10-17)');
         assert.equal(plain(ec.user.getPeriodDescription('month', '-3', '2026-10-17')), '3 Months Ago from 2026-10-17 (2026-07-01 to 2026-07-31)');
         assert.equal(plain(ec.user.getPeriodDescription('months', '-3', '2026-10-17')), 'Last 3 Months from 2026-10-17 (2026-08-01 to 2026-10-31)');
     }
@@ -92,5 +92,19 @@ feature("A period range by base name is [from, thru) in Timestamps: a thru day t
         // a chosen period wins over from and thru
         assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_period: "month", d_pdate: "2026-10-17", d_from: "2026-01-01" })),
             [at("2026-10-01 00:00:00.000"), at("2026-11-01 00:00:00.000")])
+    }
+});
+
+feature("A period's last date is its last instant's, over a 23-hour day too", {
+    expect() {
+        const zone = ec.user.timeZone
+        try {
+            ec.user.setTimeZone("America/Chicago")
+            // 2026-03-08 is the spring change of clocks in Chicago: the day is 23 hours long
+            assert.equal(plain(ec.user.getPeriodDescription("day", "0", "2026-03-08")), "Today from 2026-03-08 (2026-03-08 to 2026-03-08)")
+            assert.equal(plain(ec.user.getPeriodDescription("7d", "-1", "2026-03-08")), "Last 7 Days from 2026-03-08 (2026-03-02 to 2026-03-08)")
+        } finally {
+            if (zone) ec.user.setTimeZone(zone)
+        }
     }
 });

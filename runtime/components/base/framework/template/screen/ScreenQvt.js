@@ -2063,7 +2063,7 @@
                 if (period) {
                     const offset = String(ec.context.get(name + "_poffset") ?? "0");
                     const date = ctx(name + "_pdate") || "";
-                    // "Last 90 Days (2026-07-19 to 2026-10-17)": the label and its dates, the end date inclusive
+                    // "Last 90 Days (2026-07-20 to 2026-10-17)": the label and its dates, the end date inclusive
                     return ec.user.getPeriodDescription(period, offset, date);
                 }
             }

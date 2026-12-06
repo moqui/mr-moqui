@@ -14617,7 +14617,7 @@
               ]), 1040, ["label", "prefix", "model-value", "onUpdate:modelValue", "type", "for", "name", "size", "maxlength", "form", "loading", "rules", "disable", "bg-color", "mask", "fill-mask", "reverse-fill-mask", "autocomplete"]))
             }
         } },
-        "m-time-range": { hash: "714a32d1", make: function (Vue) {
+        "m-time-range": { hash: "4dde9a37", make: function (Vue) {
             const { createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, withModifiers: _withModifiers, withKeys: _withKeys, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -14656,6 +14656,10 @@
                   class: "cursor-pointer",
                   style: {"min-width":"14em"},
                   tabindex: "0",
+                  role: "button",
+                  "aria-haspopup": "dialog",
+                  "aria-expanded": _ctx.open ? 'true' : 'false',
+                  "aria-label": _ctx.labels.choose + (_ctx.rangeText ? ': ' + _ctx.rangeText : ''),
                   onKeydown: [
                     _withKeys(_withModifiers($event => (_ctx.open = true), ["prevent"]), ["enter"]),
                     _withKeys(_withModifiers($event => (_ctx.open = true), ["prevent"]), ["space"])
@@ -14670,9 +14674,8 @@
                   control: _withCtx(() => [
                     _createElementVNode("div", {
                       id: _ctx.id,
-                      class: "self-center no-outline",
-                      "aria-label": _ctx.labels.choose
-                    }, _toDisplayString(_ctx.rangeText), 9, ["id", "aria-label"])
+                      class: "self-center no-outline"
+                    }, _toDisplayString(_ctx.rangeText), 9, ["id"])
                   ]),
                   append: _withCtx(() => [
                     _createVNode(_component_q_icon, { name: "arrow_drop_down" })
@@ -14795,7 +14798,7 @@
                     }, 8, ["modelValue", "onUpdate:modelValue", "onBeforeShow"])
                   ]),
                   _: 1
-                }, 8, ["label", "for", "onKeydown"])
+                }, 8, ["label", "for", "aria-expanded", "aria-label", "onKeydown"])
               ]))
             }
         } },

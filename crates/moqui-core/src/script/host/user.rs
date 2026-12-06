@@ -234,9 +234,9 @@ const USER_JS: &str = r#"(function (proto, hidden) {
         const range = this.getPeriodRange(period, poffset, pdate ?? "");
         let text = this.getPeriodLabel(period, poffset);
         if (pdate) text += " " + l10n.localize("from##period") + " " + pdate;
-        const day = 24 * 60 * 60 * 1000;
+        // the last instant of the range: a day before its end is two calendar days back over a 23-hour day
         const from = l10n.format(this.timestampMillis(range[0]), "yyyy-MM-dd");
-        const thru = l10n.format(this.timestampMillis(range[1]) - day, "yyyy-MM-dd");
+        const thru = l10n.format(this.timestampMillis(range[1]) - 1, "yyyy-MM-dd");
         return text + " (" + from + " " + l10n.localize("to##period") + " " + thru + ")";
     };
     // Java's getNowCalendar, as a Date of the effective time

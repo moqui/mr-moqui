@@ -339,6 +339,11 @@ impl Session {
     }
 
     pub(super) fn submit_on_select(&mut self, field: &str) {
+        // a date period's from and thru are shown and focused only with no period chosen
+        if field.ends_with("#period") && matches!(self.field_widget(field), Some(Widget::DatePeriod { .. })) {
+            self.rebuild_focus();
+            return;
+        }
         // a time range's quick range (`from|thru`) fills its two texts
         if let Some(id) = field.strip_suffix("#range") {
             if matches!(self.field_widget(field), Some(Widget::TimeRange { .. })) {

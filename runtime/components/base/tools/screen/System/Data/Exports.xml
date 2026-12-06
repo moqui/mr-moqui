@@ -107,6 +107,9 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-row-big><field-ref name="kind"/><field-ref name="targetId"/><field-ref name="state"/><field-ref name="startedDate"/><field-ref name="submitButton"/></field-row-big>
                     </field-layout>
                 </form-single>
+                <!-- a period longer than the service reads at a time is cut to its last rangeDays days: say so -->
+                <label type="p" style="text-caption text-warning" condition="periodFrom != null &amp;&amp; found?.fromDate &amp;&amp; periodFrom &lt; Date.parse(found.fromDate)"
+                        text="Only the last ${found.rangeDays} days of this period are shown, from ${ec.l10n.format(found.fromDate, 'yyyy-MM-dd')}."/>
                 <label type="p" style="text-warning" condition="!!unansweredText" text="Not answered just now, so not listed: ${unansweredText}."/>
                 <label type="p" style="m-muted" condition="!runs.length" text="No export or delivery matches."/>
                 <form-list name="ExportList" list="runs" skip-form="true" paginate="true">

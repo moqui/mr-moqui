@@ -3159,10 +3159,10 @@
         const days = /^(\d+)([dr])$/.exec(period);
         if (days && days[2] === "d") {
             const count = Number(days[1]);
-            range = offset < 0 ? [addDays(basis, offset * count), addDays(basis, 1)] : [basis, addDays(basis, (offset + 1) * count)];
+            range = offset < 0 ? [addDays(basis, offset * count + 1), addDays(basis, 1)] : [basis, addDays(basis, (offset + 1) * count)];
         } else if (days) {
             const around = Math.max(Math.abs(offset), 1) * Number(days[1]);
-            range = [addDays(basis, -around), addDays(basis, around)];
+            range = [addDays(basis, -around), addDays(basis, around + 1)];
         } else if (period === "week") {
             const from = addDays(weekStart(basis), offset * 7);
             range = [from, addDays(from, 7)];
@@ -3263,7 +3263,12 @@
             }
         },
         methods: {
-            toggleMode() { this.fromThruMode = !this.fromThruMode; },
+            // one mode at a time: the server reads a period before from and thru, so the mode left is cleared
+            toggleMode() {
+                this.fromThruMode = !this.fromThruMode;
+                const cleared = this.fromThruMode ? ["_period", "_poffset", "_pdate"] : ["_from", "_thru"];
+                cleared.forEach((suffix) => { this.fields[this.name + suffix] = null; });
+            },
             hideDate() { if (this.$refs.qDateProxy) this.$refs.qDateProxy.hide(); },
             clearAll() { ["_pdate", "_poffset", "_period", "_from", "_thru"].forEach((suffix) => { this.fields[this.name + suffix] = null; }); },
             changed(name) { return moqui.equalsOrPlaceholder(this.fields[name], this.fieldsOriginal[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1"); }
@@ -3288,9 +3293,10 @@
                 '<input type="hidden" :name="fromName" :value="fields[fromName] || \'\'" :form="form">' +
                 '<input type="hidden" :name="thruName" :value="fields[thruName] || \'\'" :form="form">' +
                 '<q-field dense outlined stack-label :label="label" :for="id" class="cursor-pointer" style="min-width:14em" tabindex="0"' +
+                        ' role="button" aria-haspopup="dialog" :aria-expanded="open ? \'true\' : \'false\'" :aria-label="labels.choose + (rangeText ? \': \' + rangeText : \'\')"' +
                         ' @keydown.enter.prevent="open = true" @keydown.space.prevent="open = true">' +
                     '<template v-slot:prepend><q-icon name="schedule" size="xs"></q-icon></template>' +
-                    '<template v-slot:control><div :id="id" class="self-center no-outline" :aria-label="labels.choose">{{rangeText}}</div></template>' +
+                    '<template v-slot:control><div :id="id" class="self-center no-outline">{{rangeText}}</div></template>' +
                     '<template v-slot:append><q-icon name="arrow_drop_down"></q-icon></template>' +
                     '<q-tooltip v-if="tooltip || rangeDetail">{{tooltip || rangeDetail}}</q-tooltip>' +
                     '<q-menu v-model="open" class="m-time-range-menu" @before-show="reset">' +
@@ -3352,8 +3358,9 @@
             dayOf(text) { return /^\d{4}-\d\d-\d\d/.test(String(text || "")) ? String(text).slice(0, 10) : null; },
             choose(range) { this.fields[this.fromName] = range.from; this.fields[this.thruName] = range.thru; },
             apply() {
-                this.fields[this.fromName] = String(this.drafts.from || "").trim() || "now-7d";
-                this.fields[this.thruName] = String(this.drafts.thru || "").trim() || "now";
+                // a text left empty keeps what the field had
+                this.fields[this.fromName] = String(this.drafts.from || "").trim() || this.fields[this.fromName] || "now-7d";
+                this.fields[this.thruName] = String(this.drafts.thru || "").trim() || this.fields[this.thruName] || "now";
                 this.open = false;
             }
         }

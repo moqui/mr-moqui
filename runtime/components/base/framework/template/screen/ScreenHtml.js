@@ -504,12 +504,14 @@
             const list = id + "_times";
             const hint = tip(n) || L("A time such as now-7d, now/d or 2026-11-01");
             const common = { type: "text", size: "16", list, title: hint, form: owner(), autocomplete: "off" };
+            // each text named with the field's title, so two ranges on a form read apart ("First range From")
+            const title = at(n.parent, "title") ? x(at(n.parent, "title")) + " " : "";
             const times = [["now", L("Now")], ["now-1h", L("1 hour ago")], ["now-24h", L("24 hours ago")], ["now-7d", L("7 days ago")],
                 ["now-30d", L("30 days ago")], ["now-90d", L("90 days ago")], ["now/d", L("Today")], ["now-1d/d", L("Yesterday")],
                 ["now/w", L("This week")], ["now/M", L("This month")], ["now/y", L("This year")]];
             w('<span class="find time-range"><datalist' + A({ id: list }) + ">" + times.map((time) => "<option" + A({ value: time[0], label: time[1] }) + "></option>").join("") +
-                "</datalist><label><span>" + e(L("From")) + "</span> <input" + A(Object.assign({ name: names[0], id: id + "_from", value: value(names[0], at(n, "default-from") || "now-7d") }, common)) +
-                "></label> <label><span>" + e(L("Through")) + "</span> <input" + A(Object.assign({ name: names[1], id: id + "_thru", value: value(names[1], at(n, "default-thru") || "now") }, common)) +
+                "</datalist><label><span>" + e(L("From")) + "</span> <input" + A(Object.assign({ name: names[0], id: id + "_from", "aria-label": title + L("From"), value: value(names[0], at(n, "default-from") || "now-7d") }, common)) +
+                "></label> <label><span>" + e(L("Through")) + "</span> <input" + A(Object.assign({ name: names[1], id: id + "_thru", "aria-label": title + L("Through"), value: value(names[1], at(n, "default-thru") || "now") }, common)) +
                 "></label></span>");
         };
 
@@ -1696,7 +1698,7 @@
                 if (period) {
                     const offset = String(ec.context.get(name + "_poffset") ?? "0");
                     const date = ec.context.get(name + "_pdate") || "";
-                    // "Last 90 Days (2026-07-19 to 2026-10-17)": the label and its dates, the end date inclusive
+                    // "Last 90 Days (2026-07-20 to 2026-10-17)": the label and its dates, the end date inclusive
                     return ec.user.getPeriodDescription(period, offset, date);
                 }
             }
