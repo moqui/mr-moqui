@@ -27,8 +27,10 @@ is left, by stream; the designs are in the archived plan and the interface guide
 **Left out of the built steps:**
 - **Speech.** `speech-local` (Whisper on candle) is a stub; captions and voicemail use the `moqui-llm` endpoint. Nothing
   transcribes a call recording yet (voicemail's transcription is the model). No text to speech: phone prompts, the IVR
-  and queue places are tones or the admin's recordings.
-- **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export; the quota can pass
+  and queue places are tones or the admin's recordings. Planned in [Machine-Learning](Machine-Learning.md): built-in
+  speech to text and text to speech, transcripts of recordings, prompts from text.
+- **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export (planned in
+  [Media §2.4](Media.md#24-call-recordings)); the quota can pass
   by what the drive gained since the last stored segment (an exact reservation would count the open recording in
   uploads).
 - **Captions**: the terminal call shows whether they are on, not the lines (the server keeps none unless
@@ -413,8 +415,8 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   resources and prompts (medium to large, `mcp/client.rs`, `tools/mcp_client.rs`).
 - **Gateway**: protocol translation, Chat Completions to a Responses or Anthropic Messages model and back (large,
   `gateway.rs`); cluster-wide requests per minute, now counted per node in memory (needs a design and a shared store,
-  `usage.rs`); the legacy `/completions`, files, batches, images, audio and stored-response APIs (medium each,
-  `gateway.rs`).
+  `usage.rs`); the legacy `/completions`, files, batches, images and stored-response APIs (medium each,
+  `gateway.rs`); the audio routes are planned in [Machine-Learning §2.6](Machine-Learning.md#26-speech-on-the-server).
 - **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
@@ -437,7 +439,8 @@ archived plan:
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
 - **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
   computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
-- **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker.
+- **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
+  over and widened by [Machine-Learning §2.8](Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.
 - **AP9, the browser in the host's desktop app** (§2.15) and **AP10, control of a desktop or a phone** (§2.16,
   research: a spike, then a plan of its own).

@@ -81,6 +81,19 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 **3D**
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
+**Media and machine learning**
+- [Media.md](Media.md): files, photos and recordings the framework can show, play and convert (plan, 2026-12-05, not
+  built): HEIC and HEIF by a pure-Rust decoder in the image module; FFmpeg in `mr-gpl-helper`'s `media` subcommand
+  behind a typed protocol and presets; media jobs and variants on the server; call recordings exported as audio and as
+  a composited video; previews, playback variants and phone audio for business media; groundwork for streaming in
+  mr-home; phases M0a, M0c, M1 to M4 and M10.
+- [Machine-Learning.md](Machine-Learning.md): a built-in ML engine as an alternative to an external one (plan,
+  2026-12-05, not built): candle in a crate `moqui-ml`, each model a JavaScript model script on `ec.ml` with PyTorch's
+  names; built-in models as a `local` protocol of the LLM facade, set up in System › LLM and Agents › Models with a
+  catalog, models added from disk and the hardware found; embeddings for Semantic Find and classification models
+  first, then speech to text and text to speech, the built-in speech worker, Assist in calls, transcripts of calls in
+  Knowledge or Files, the desktop and Android apps, and small chat models; phases M0b, M5, M5a, M5b, M6 to M9 and M11.
+
 **Comms as a messaging app**
 - [JMP-Chat2.md](JMP-Chat2.md): a JMP (jmp.chat) number after [JMP-Chat](archive/JMP-Chat.md) (plan, Dec 2, 2026): the XMPP client adapter (J6) ready for a live account (self-service for a JID elsewhere, files out by the account's HTTP upload, texts from the person's own phone, catch-up across a restart, refused sends failing their deliveries, the bot's commands over the session), Jingle calls over that session (STUN, DTMF, the ring timeout), and the live run on a real number; phases JC0 to JC5.
 
