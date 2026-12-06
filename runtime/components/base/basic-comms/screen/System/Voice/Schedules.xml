@@ -85,10 +85,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="commsScheduleId"><default-field title="Schedule"><drop-down><list-options list="scheduleOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="ruleTypeEnumId"><default-field title="Kind"><drop-down><list-options list="typeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="dayOfWeek"><default-field title="Day (weekly)"><drop-down allow-empty="true"><list-options list="dayOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                    <field name="fromTime"><default-field title="From (HH:mm)"><text-line size="6"/></default-field></field>
-                    <field name="thruTime"><default-field title="Until (HH:mm)"><text-line size="6"/></default-field></field>
-                    <field name="onDate"><default-field title="On (yyyy-MM-dd)"><text-line size="12"/></default-field></field>
-                    <field name="thruDate"><default-field title="Through (yyyy-MM-dd)"><text-line size="12"/></default-field></field>
+                    <field name="fromTime"><default-field title="From"><date-time type="time" format="HH:mm"/></default-field></field>
+                    <field name="thruTime"><default-field title="Until"><date-time type="time" format="HH:mm"/></default-field></field>
+                    <field name="onDate"><default-field title="On"><date-time type="date"/></default-field></field>
+                    <field name="thruDate"><default-field title="Through"><date-time type="date"/></default-field></field>
                     <field name="repeatYearly"><default-field title="Each year"><check><option key="Y" text="The same dates each year"/></check></default-field></field>
                     <field name="description"><default-field title="Note"><text-line size="30"/></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>

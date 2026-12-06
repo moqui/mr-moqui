@@ -1625,6 +1625,7 @@ test("the times offered follow the user's zone, not the device's: tomorrow and M
         assert.equal(later[3].at, Date.UTC(2026, 10, 22, 19, 0), "Monday 08:00 in Auckland");
         assert.equal(chat.whenChoices("remind", now)[2].at, Date.UTC(2026, 10, 20, 20, 0), "tomorrow at 9:00 there");
         assert.equal(chat.wallTime("2026-11-21T08:30"), Date.UTC(2026, 10, 20, 19, 30), "a picked time is read in the user's zone");
+        assert.equal(chat.wallTime("2026-11-21 08:30"), Date.UTC(2026, 10, 20, 19, 30), "m-date-time's text is read the same");
         assert.ok(Number.isNaN(chat.wallTime("tomorrow")));
     } finally {
         moqui.l10n.setTimeZone(null);
