@@ -339,6 +339,17 @@ impl Session {
     }
 
     pub(super) fn submit_on_select(&mut self, field: &str) {
+        // a time range's quick range (`from|thru`) fills its two texts
+        if let Some(id) = field.strip_suffix("#range") {
+            if matches!(self.field_widget(field), Some(Widget::TimeRange { .. })) {
+                let chosen = self.buffer(field).to_string();
+                if let Some((from, thru)) = chosen.split_once('|') {
+                    self.set_buffer(&format!("{id}#from"), from.to_string());
+                    self.set_buffer(&format!("{id}#thru"), thru.to_string());
+                }
+                return;
+            }
+        }
         if matches!(
             self.field_widget(field),
             Some(Widget::DropDown {

@@ -496,6 +496,23 @@
                 A({ type: "date", name: name + "_pdate", id: id + "_pdate", value: date, form: owner() }) + "></span>");
         };
 
+        // A time-range: a from and a through text of date math, each offered the common times by a datalist.
+        const timeRange = (n) => {
+            const id = fid(n);
+            const names = [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
+            const value = (name, fallback) => { const v = ec.context.get(name); return v === null || v === undefined || v === "" ? x(fallback) : String(v); };
+            const list = id + "_times";
+            const hint = tip(n) || L("A time such as now-7d, now/d or 2026-11-01");
+            const common = { type: "text", size: "16", list, title: hint, form: owner(), autocomplete: "off" };
+            const times = [["now", L("Now")], ["now-1h", L("1 hour ago")], ["now-24h", L("24 hours ago")], ["now-7d", L("7 days ago")],
+                ["now-30d", L("30 days ago")], ["now-90d", L("90 days ago")], ["now/d", L("Today")], ["now-1d/d", L("Yesterday")],
+                ["now/w", L("This week")], ["now/M", L("This month")], ["now/y", L("This year")]];
+            w('<span class="find time-range"><datalist' + A({ id: list }) + ">" + times.map((time) => "<option" + A({ value: time[0], label: time[1] }) + "></option>").join("") +
+                "</datalist><label><span>" + e(L("From")) + "</span> <input" + A(Object.assign({ name: names[0], id: id + "_from", value: value(names[0], at(n, "default-from") || "now-7d") }, common)) +
+                "></label> <label><span>" + e(L("Through")) + "</span> <input" + A(Object.assign({ name: names[1], id: id + "_thru", value: value(names[1], at(n, "default-thru") || "now") }, common)) +
+                "></label></span>");
+        };
+
         const rangeFind = (n) => {
             const name = fnm(n);
             const id = fid(n);
@@ -1903,7 +1920,7 @@
 
         const h = {
             reset, enter, leave, e, lib, fid, fnm,
-            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, rangeFind, textFind,
+            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display, displayEntity,
             image, label, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
             subscreensMenu, subscreensPanel, formOpen, formClose, fieldOpen, fieldClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
@@ -2500,6 +2517,7 @@
         "check": widget("check"),
         "date-find": widget("dateFind", false),
         "date-period": widget("datePeriod", false),
+        "time-range": widget("timeRange", false),
         "date-time": widget("dateTime", false),
         "display": widget("display", true),
         "display-entity": widget("displayEntity", false),

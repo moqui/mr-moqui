@@ -30,6 +30,7 @@
             <field name="at"><default-field><date-time type="time" default-value="12:00"/></default-field></field>
             <field name="between"><default-field><date-find type="date"/></default-field></field>
             <field name="period"><default-field><date-period/></default-field></field>
+            <field name="window"><default-field><time-range from-name="windowFrom" default-from="now-24h"/></default-field></field>
             <field name="range"><default-field><range-find size="6"/></default-field></field>
             <field name="amount"><default-field><display currency-unit-field="uom"/></default-field></field>
             <field name="shown"><default-field><display text="Total ${total}" also-hidden="false"/></default-field></field>

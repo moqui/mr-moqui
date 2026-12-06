@@ -1841,6 +1841,11 @@ impl Session {
                 let date = forms::date_of(self.buffer(&item.key), &format, &date_type);
                 self.overlays.push(Overlay::Picker(Picker { key: item.key, date }));
             }
+            // F4 on any part of a time range lists its quick ranges
+            Some(Widget::TimeRange { .. }) => {
+                let field = item.key.split('#').next().unwrap_or(&item.key).to_string();
+                self.open_dropdown(&format!("{field}#range"));
+            }
             // F4 on a date period's period part lists the periods; on its from or thru, the calendar
             Some(Widget::DatePeriod { .. }) if item.key.ends_with("#period") => self.open_dropdown(&item.key),
             Some(Widget::DatePeriod { time, .. }) => {

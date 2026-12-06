@@ -3275,6 +3275,90 @@
         }
     });
 
+    // A time range of two date math texts (now-7d, now/d, a date): one labeled field named by the range ("Last 7 days", or the two
+    // texts), whose menu has the quick ranges (moqui.timeRanges, as the dashboard's time picker) and the From and Through texts to
+    // type, each with a calendar. It posts fields[fromName] and fields[thruName]; the server resolves them (search/time.rs).
+    component("m-time-range", {
+        name: "mTimeRange",
+        props: { fields: { type: Object, required: true }, name: String, id: String, fromName: { type: String, default: "from" },
+            thruName: { type: String, default: "thru" }, form: String, tooltip: String, label: String },
+        data() { return { open: false, drafts: { from: "", thru: "" } }; },
+        template:
+            '<div class="m-time-range row no-wrap items-center">' +
+                '<input type="hidden" :name="fromName" :value="fields[fromName] || \'\'" :form="form">' +
+                '<input type="hidden" :name="thruName" :value="fields[thruName] || \'\'" :form="form">' +
+                '<q-field dense outlined stack-label :label="label" :for="id" class="cursor-pointer" style="min-width:14em" tabindex="0"' +
+                        ' @keydown.enter.prevent="open = true" @keydown.space.prevent="open = true">' +
+                    '<template v-slot:prepend><q-icon name="schedule" size="xs"></q-icon></template>' +
+                    '<template v-slot:control><div :id="id" class="self-center no-outline" :aria-label="labels.choose">{{rangeText}}</div></template>' +
+                    '<template v-slot:append><q-icon name="arrow_drop_down"></q-icon></template>' +
+                    '<q-tooltip v-if="tooltip || rangeDetail">{{tooltip || rangeDetail}}</q-tooltip>' +
+                    '<q-menu v-model="open" class="m-time-range-menu" @before-show="reset">' +
+                        '<div class="row no-wrap q-pa-sm q-gutter-md">' +
+                            '<div class="column q-gutter-y-sm" style="min-width:15em">' +
+                                '<div class="text-caption text-weight-medium">{{labels.custom}}</div>' +
+                                '<template v-for="part in parts" :key="part.key">' +
+                                    '<q-input dense outlined stack-label :label="part.label" v-model="drafts[part.key]" :class="\'m-time-range-\' + part.key"' +
+                                            ' @keydown.enter.prevent="apply">' +
+                                        '<template v-slot:append>' +
+                                            '<q-btn flat round dense size="sm" icon="event" :aria-label="part.pick" @click.stop>' +
+                                                '<q-popup-proxy cover transition-show="scale" transition-hide="scale">' +
+                                                    '<q-date :model-value="dayOf(drafts[part.key])" mask="YYYY-MM-DD" today-btn' +
+                                                        ' @update:model-value="(day) => { drafts[part.key] = day; }" v-close-popup></q-date>' +
+                                                '</q-popup-proxy>' +
+                                            '</q-btn>' +
+                                        '</template>' +
+                                    '</q-input>' +
+                                '</template>' +
+                                '<div class="text-caption text-grey-7">{{labels.hint}}</div>' +
+                                '<q-btn dense unelevated no-caps color="primary" class="m-time-range-apply" :label="labels.apply" @click="apply"></q-btn>' +
+                            '</div>' +
+                            '<div class="column">' +
+                                '<div class="text-caption text-weight-medium">{{labels.quick}}</div>' +
+                                '<q-list dense class="m-time-range-quick" style="columns:2">' +
+                                    '<q-item v-for="range in quickRanges" :key="range.from + \'|\' + range.thru" clickable v-close-popup' +
+                                            ' :active="range.from === fields[fromName] && range.thru === (fields[thruName] || \'now\')" @click="choose(range)">' +
+                                        '<q-item-section>{{range.text}}</q-item-section>' +
+                                    '</q-item>' +
+                                '</q-list>' +
+                            '</div>' +
+                        '</div>' +
+                    '</q-menu>' +
+                '</q-field>' +
+            '</div>',
+        computed: {
+            labels() {
+                return { choose: fieldControlLabel("Choose a time range for {field}", this.label, this.name), custom: locText("From and through"),
+                    quick: locText("Quick ranges"), apply: locText("Apply time range"), hint: locText("A time such as now-7d, now/d or 2026-11-01") };
+            },
+            parts() {
+                return [{ key: "from", label: locText("From"), pick: fieldControlLabel("Choose a from date for {field}", this.label, this.name) },
+                    { key: "thru", label: locText("Through"), pick: fieldControlLabel("Choose a through date for {field}", this.label, this.name) }];
+            },
+            quickRanges() { return moqui.timeRanges.map((range) => Object.assign({ text: moqui.timeRangeName(range) }, range)); },
+            // "Last 7 days", or the two texts
+            rangeText() {
+                const from = this.fields[this.fromName], thru = this.fields[this.thruName];
+                if (!from && !thru) return "";
+                return moqui.timeRangeName({ from, thru }) || (from || "") + " – " + (thru || "now");
+            },
+            rangeDetail() {
+                const from = this.fields[this.fromName], thru = this.fields[this.thruName];
+                return from && moqui.timeRangeName({ from, thru }) ? from + " – " + (thru || "now") : "";
+            }
+        },
+        methods: {
+            reset() { this.drafts.from = this.fields[this.fromName] || ""; this.drafts.thru = this.fields[this.thruName] || ""; },
+            dayOf(text) { return /^\d{4}-\d\d-\d\d/.test(String(text || "")) ? String(text).slice(0, 10) : null; },
+            choose(range) { this.fields[this.fromName] = range.from; this.fields[this.thruName] = range.thru; },
+            apply() {
+                this.fields[this.fromName] = String(this.drafts.from || "").trim() || "now-7d";
+                this.fields[this.thruName] = String(this.drafts.thru || "").trim() || "now";
+                this.open = false;
+            }
+        }
+    });
+
     // The display of a value: the text, or with label-wrapper a read-only field with the label. With value-url the text is fetched
     // from a transition when the fields it depends on change.
     component("m-display", {

@@ -86,12 +86,11 @@
                     <drop-down allow-empty="true"><list-options list="datasetChoices" key="${key}" text="${text}"/></drop-down>
                 </default-field>
             </field>
-            <field name="from"><default-field title="From" tooltip="A date or a relative time such as now-30d"><text-line size="16"/></default-field></field>
-            <field name="thru"><default-field title="Through"><text-line size="16"/></default-field></field>
+            <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
             <field name="queryString"><default-field title="Query" tooltip="Field:value terms, as in Explore"><text-line size="30"/></default-field></field>
             <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
             <field-layout>
-                <field-row-big><field-ref name="datasetId"/><field-ref name="from"/><field-ref name="thru"/>
+                <field-row-big><field-ref name="datasetId"/><field-ref name="timeRange"/>
                     <field-ref name="queryString"/><field-ref name="submitButton"/></field-row-big>
             </field-layout>
         </form-single>

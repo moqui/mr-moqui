@@ -500,6 +500,7 @@ fn key_line(paint: &mut Painter, session: &Session, row: u16, width: u16) {
                     Widget::DateTime { .. }
                         | Widget::DateFind { .. }
                         | Widget::DatePeriod { .. }
+                        | Widget::TimeRange { .. }
                         | Widget::TextFind { .. }
                 )
             ) {
@@ -1066,6 +1067,48 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
                 let used = input(paint, session, &thru, thru_x, y, half, false, false);
                 after(paint, used + usize::from(thru_x - x), &thru);
             }
+        }
+        Widget::TimeRange { choices, .. } => {
+            // the range's name ("Last 7 days", or "Custom" for texts no quick range has), then from – thru
+            let key = format!("{id}#range");
+            let from = format!("{id}#from");
+            let thru = format!("{id}#thru");
+            let current = format!("{}|{}", session.buffer(&from), session.buffer(&thru));
+            let label = choices
+                .iter()
+                .find(|choice| choice.value == current)
+                .map_or_else(|| "Custom".to_string(), |choice| choice.label.clone());
+            paint.spot(&key, x, y);
+            let inner = PERIOD_WIDTH.saturating_sub(4);
+            let shown = format!(
+                "[{:<inner$} {}]",
+                truncate_width(&label, inner),
+                paint.theme.glyph(Glyph::DropDown)
+            );
+            let used = paint.text(
+                x,
+                y,
+                &shown,
+                Look::role(Role::Field).focused(focus_key == key.as_str()),
+                PERIOD_WIDTH,
+            );
+            after(paint, used, &key);
+            let rest_x = x + u16::try_from(PERIOD_WIDTH + 2).unwrap_or(0);
+            let half = width.saturating_sub(PERIOD_WIDTH + 2).saturating_sub(3) / 2;
+            paint.spot(&from, rest_x, y);
+            let used = input(paint, session, &from, rest_x, y, half, false, false);
+            after(paint, used + usize::from(rest_x - x), &from);
+            let thru_x = rest_x + u16::try_from(half + 3).unwrap_or(0);
+            paint.text(
+                rest_x + u16::try_from(half + 1).unwrap_or(0),
+                y,
+                "–",
+                Look::role(Role::Muted),
+                1,
+            );
+            paint.spot(&thru, thru_x, y);
+            let used = input(paint, session, &thru, thru_x, y, half, false, false);
+            after(paint, used + usize::from(thru_x - x), &thru);
         }
         Widget::DateFind { .. } | Widget::RangeFind { .. } => {
             let half = width.saturating_sub(3) / 2;

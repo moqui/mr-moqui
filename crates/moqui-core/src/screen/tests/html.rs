@@ -86,6 +86,19 @@ fn form_single_with_every_field_type() {
     // ac-transition of method any is posted as before
     assert_eq!(out.matches(r#"data-method="get""#).count(), 1, "{out}");
     assert!(out.contains(r#"data-url="/options" data-method="get""#), "{out}");
+    // a time-range is two texts of date math sharing a list of the common times
+    assert!(
+        out.contains(r#"<datalist id="Everything_window_times"><option value="now" label="Now">"#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"name="windowFrom" id="Everything_window_from" value="now-24h""#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"name="thru" id="Everything_window_thru" value="now""#),
+        "{out}"
+    );
 }
 
 #[test]

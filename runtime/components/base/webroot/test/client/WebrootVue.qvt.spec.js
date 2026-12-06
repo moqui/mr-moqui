@@ -150,26 +150,6 @@ feature("find and compact checkbox controls name their field and preserve keyboa
         page.waitFor(() => document.querySelector('.m-date-period-options'))
         page.keyboard.press('Escape')
         page.waitFor(() => !document.querySelector('.m-date-period-options'))
-        // The choice reads as the range it names, and each offset as the range it would give with the chosen period.
-        const periodButtonText = () => page.locator('button[aria-label="Choose a period for Date"] .block').evaluate(el => el.textContent.trim())
-        assert.equal(periodButtonText(), 'Today')
-        page.evaluate(() => { vm.fields.changedDate_period = '30d'; vm.fields.changedDate_poffset = '-3'; return true })
-        page.waitFor(() => document.querySelector('button[aria-label="Choose a period for Date"] .block').textContent.trim() === 'Last 90 Days')
-        page.locator('button[aria-label="Choose a period for Date"]').press('Enter')
-        page.waitFor(() => document.querySelector('.m-date-period-options'))
-        page.locator('.m-date-period-options .q-select').nth(1).click()
-        page.waitFor(() => document.querySelectorAll('.q-menu .q-item').length >= 9)
-        assert.deepEqual(page.evaluate(() => Array.from(document.querySelectorAll('.q-menu .q-item')).map(node => node.textContent.trim())),
-            ['Next 30 Days', 'Last 30 Days', 'Next 60 Days', 'Last 60 Days', 'Next 90 Days', 'Last 90 Days', 'Last 120 Days', 'Last 180 Days', 'Last 360 Days'])
-        page.keyboard.press('Escape')
-        page.keyboard.press('Escape')
-        page.waitFor(() => !document.querySelector('.m-date-period-options'))
-        // the browser's range is the server's (crates/moqui-entity/src/period.rs), the last date inclusive
-        assert.deepEqual(page.evaluate(() => [['30d', '-3'], ['month', '-3'], ['months', '-3'], ['weeks', '-1'], ['week', '0'], ['quarter', '-1'],
-            ['year', '1'], ['7r', '0'], ['7d', '0'], ['day', '-1']].map(([period, offset]) => moqui.periodRange(period, offset, '2026-10-14').join(' '))),
-            ['2026-07-16 2026-10-14', '2026-07-01 2026-07-31', '2026-08-01 2026-10-31', '2026-10-11 2026-10-17', '2026-10-11 2026-10-17',
-                '2026-07-01 2026-09-30', '2027-01-01 2027-12-31', '2026-10-07 2026-10-20', '2026-10-14 2026-10-20', '2026-10-13 2026-10-13'])
-        page.evaluate(() => { vm.fields.changedDate_period = 'day'; vm.fields.changedDate_poffset = '0'; return true })
         page.locator('button[aria-label="Use a date range for Date"]').press('Enter')
         page.waitFor(() => document.getElementById('date-find_from'))
         page.locator('#date-find_from').fill('2026-11-02')

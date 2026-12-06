@@ -905,6 +905,13 @@ impl Index {
                 _ => &[],
             };
         }
+        // a time range's range part (`id#range`) chooses from its quick ranges
+        if let Some(id) = field_id.strip_suffix("#range") {
+            return match self.fields.get(id).map(|field| &field.widget) {
+                Some(Widget::TimeRange { choices, .. }) => choices,
+                _ => &[],
+            };
+        }
         match self.fields.get(field_id).map(|field| &field.widget) {
             Some(Widget::DropDown { options, .. } | Widget::Radio { options, .. } | Widget::Check { options, .. }) => {
                 options
@@ -982,6 +989,11 @@ fn focus_parts(id: &str, widget: &Widget) -> Vec<(String, FocusKind)> {
             (format!("{id}#from"), FocusKind::Text),
             (format!("{id}#thru"), FocusKind::Text),
         ],
+        Widget::TimeRange { .. } => vec![
+            (format!("{id}#range"), FocusKind::DropDown),
+            (format!("{id}#from"), FocusKind::Text),
+            (format!("{id}#thru"), FocusKind::Text),
+        ],
         Widget::DatePeriod { .. } => vec![
             (format!("{id}#period"), FocusKind::DropDown),
             (format!("{id}#from"), FocusKind::Text),
@@ -1035,6 +1047,11 @@ fn initial_parts(id: &str, widget: &Widget) -> Vec<(String, String)> {
         Widget::DateFind { from, thru, .. } | Widget::RangeFind { from, thru } => {
             vec![part("from", from), part("thru", thru)]
         }
+        Widget::TimeRange { from, thru, .. } => vec![
+            part("range", &format!("{from}|{thru}")),
+            part("from", from),
+            part("thru", thru),
+        ],
         Widget::DatePeriod {
             period,
             poffset,
@@ -1114,6 +1131,10 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
             (format!("{name}_from"), part("from")),
             (format!("{name}_thru"), part("thru")),
         ],
+        // the two texts; the range part only fills them
+        Widget::TimeRange {
+            from_name, thru_name, ..
+        } => vec![(from_name.clone(), part("from")), (thru_name.clone(), part("thru"))],
         // a chosen period (`30d:-1`) is the range, counted from the date the field came with; else from and thru
         Widget::DatePeriod { pdate, .. } => {
             let chosen = part("period");
@@ -1430,6 +1451,49 @@ mod tests {
         );
         let day = jiff::civil::date(2026, 10, 21);
         assert_eq!(date_text(day, "2026-10-20 14:30", "", "date-time"), "2026-10-21 14:30");
+    }
+
+    #[test]
+    fn a_time_range_posts_its_two_texts_by_their_names() {
+        let widget = Widget::TimeRange {
+            from_name: "from".to_string(),
+            thru_name: "until".to_string(),
+            from: "now-7d".to_string(),
+            thru: "now".to_string(),
+            choices: Vec::new(),
+        };
+        let keys: Vec<String> = focus_parts("t", &widget).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, ["t#range", "t#from", "t#thru"]);
+        assert_eq!(
+            initial_parts("t", &widget)[0],
+            ("t#range".to_string(), "now-7d|now".to_string())
+        );
+        let field = FieldInfo {
+            id: "t".to_string(),
+            name: "window".to_string(),
+            title: String::new(),
+            form: None,
+            list: None,
+            required: false,
+            maxlength: 0,
+            rules: Vec::new(),
+            tooltip: String::new(),
+            visible_when: None,
+            require_when: None,
+            widget,
+        };
+        let posted = field_parameters(&field, &|key: &str| match key {
+            "t#from" => "2026-11-01".to_string(),
+            "t#thru" => "now/d".to_string(),
+            _ => "now-1h|now".to_string(),
+        });
+        assert_eq!(
+            posted,
+            [
+                ("from".to_string(), "2026-11-01".to_string()),
+                ("until".to_string(), "now/d".to_string())
+            ]
+        );
     }
 
     #[test]

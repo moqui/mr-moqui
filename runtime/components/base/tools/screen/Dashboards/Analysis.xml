@@ -74,15 +74,14 @@
                             <drop-down allow-empty="true"><list-options list="analysisView.options.filterFields" key="${value}" text="${label}"/></drop-down>
                         </default-field></field>
                         <field name="filterValue"><default-field title="Is"><text-line size="16"/></default-field></field>
-                        <field name="from"><default-field title="From"><text-line size="12"/></default-field></field>
-                        <field name="thru"><default-field title="Through"><text-line size="12"/></default-field></field>
+                        <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
                         <field name="run"><default-field><submit text="Run"/></default-field></field>
                         <field-layout>
                             <field-row><field-ref name="datasetId"/><field-ref name="aggregate"/></field-row>
                             <field-row><field-ref name="measureField"/><field-ref name="timeGrain"/></field-row>
                             <field-row><field-ref name="groupBy"/><field-ref name="groupBy2"/></field-row>
                             <field-row><field-ref name="filterField"/><field-ref name="filterValue"/></field-row>
-                            <field-row><field-ref name="from"/><field-ref name="thru"/></field-row>
+                            <field-row><field-ref name="timeRange"/></field-row>
                             <field-row-big><field-ref name="run"/></field-row-big>
                         </field-layout>
                     </form-single>

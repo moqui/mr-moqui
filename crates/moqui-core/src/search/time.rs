@@ -3,8 +3,9 @@
 //! The syntax is Elastic date math as Grafana uses it: an anchor (`now`, or an absolute time followed by `||`), then
 //! any sequence of `+N<unit>`, `-N<unit>` and `/<unit>` (rounding), so `now-1M/M`, `now/d+8h` and
 //! `2026-01-01T00:00:00Z||+1M/w` all read. Units are `s m h d w M y`, `H` for hours, and `fy` (rounding only) for the
-//! fiscal year. Weeks start on `<report week-start>` (0 Sunday, 1 Monday, up to 6 Saturday) and the fiscal year on
-//! `<report fiscal-start-month fiscal-start-day>`.
+//! fiscal year. A time with no math may also be a date, the whole day in the user's zone (`2026-11-01`), or a date and
+//! time of day there (`2026-11-01 08:30`). Weeks start on `<report week-start>` (0 Sunday, 1 Monday, up to 6 Saturday)
+//! and the fiscal year on `<report fiscal-start-month fiscal-start-day>`.
 //!
 //! [`parse`] rounds down. [`parse_up`] rounds up as Elastic does for an `lte` or `gt` bound: a rounding then gives
 //! the last millisecond of its unit, and any math after it applies from there. [`parse_thru`] is for an exclusive
@@ -65,7 +66,7 @@ fn eval(text: &str, now: i64, up: bool, week: Option<Weekday>) -> Result<(i64, b
     } else if let Some((anchor, rest)) = text.split_once("||") {
         (absolute(anchor)?, rest)
     } else {
-        return Ok((absolute(text)?, false));
+        return given(text, up);
     };
     let zone = crate::l10n::time_zone();
     let mut time = Timestamp::from_millisecond(anchor)
@@ -116,6 +117,36 @@ fn eval(text: &str, now: i64, up: bool, week: Option<Weekday>) -> Result<(i64, b
         }
     }
     Ok((time.timestamp().as_millisecond(), rounded))
+}
+
+/// A time given without math: an absolute time ([`absolute`]), a date in the user's zone, which is the whole day (so a
+/// thru of `2026-11-01` takes in that day), or a date and time of day there (`2026-11-01 08:00`, `2026-11-01T08:00:30`).
+fn given(text: &str, up: bool) -> Result<(i64, bool), Error> {
+    // jiff reads a date and time as its date too: only a text with no time part is a whole day
+    let timed = text.contains(['T', ' ']);
+    if let Some(date) = (!timed).then(|| text.parse::<Date>().ok()).flatten() {
+        let zone = crate::l10n::time_zone();
+        let start = date.at(0, 0, 0, 0).to_zoned_datetime(zone).map_err(fail)?;
+        if !up {
+            return Ok((start.timestamp().as_millisecond(), true));
+        }
+        let last = start
+            .checked_add(Span::new().days(1))
+            .and_then(|next| next.checked_sub(Span::new().milliseconds(1)))
+            .map_err(fail)?;
+        return Ok((last.timestamp().as_millisecond(), true));
+    }
+    // a time with an offset (Z, +01:00, -05:00) is that instant; one without is a time of day in the user's zone
+    if let Ok(at) = absolute(text) {
+        return Ok((at, false));
+    }
+    if timed {
+        if let Ok(local) = text.parse::<jiff::civil::DateTime>() {
+            let zoned = local.to_zoned_datetime(crate::l10n::time_zone()).map_err(fail)?;
+            return Ok((zoned.timestamp().as_millisecond(), false));
+        }
+    }
+    Ok((absolute(text)?, false))
 }
 
 fn absolute(text: &str) -> Result<i64, Error> {
@@ -209,6 +240,38 @@ mod tests {
     #[test]
     fn accepts_absolute_times() {
         assert_eq!(parse("2024-01-01T00:00:00Z", 0).unwrap(), 1_704_067_200_000);
+    }
+    #[test]
+    fn a_date_is_its_whole_day_and_a_local_time_is_in_the_users_zone() {
+        // with no user, the zone is the server's; the test compares with the same zone
+        let zone = crate::l10n::time_zone();
+        let local = |text: &str| {
+            text.parse::<jiff::civil::DateTime>()
+                .unwrap()
+                .to_zoned_datetime(zone.clone())
+                .unwrap()
+                .timestamp()
+                .as_millisecond()
+        };
+        let day = local("2026-11-01T00:00");
+        let next = local("2026-11-02T00:00");
+        assert_eq!(parse("2026-11-01", 0).unwrap(), day);
+        assert_eq!(parse_up("2026-11-01", 0).unwrap(), next - 1);
+        assert_eq!(
+            parse_thru("2026-11-01", 0).unwrap(),
+            next,
+            "a thru date takes in the whole day"
+        );
+        assert_eq!(parse("2026-11-01 08:30", 0).unwrap(), local("2026-11-01T08:30"));
+        assert_eq!(parse("2026-11-01T08:30:15", 0).unwrap(), local("2026-11-01T08:30:15"));
+        assert_eq!(parse_thru("2026-11-01 08:30", 0).unwrap(), local("2026-11-01T08:30"));
+        assert_eq!(
+            parse("2026-11-01T08:30:00-05:00", 0).unwrap(),
+            1_793_539_800_000,
+            "an offset is kept"
+        );
+        assert!(parse("2026-13-01", 0).is_err());
+        assert!(parse("yesterday", 0).is_err());
     }
     fn at(text: &str) -> i64 {
         text.parse::<Timestamp>().unwrap().as_millisecond()

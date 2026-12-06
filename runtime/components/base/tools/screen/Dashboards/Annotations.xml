@@ -21,8 +21,8 @@
         <container-dialog id="NewAnnotation" button-text="Add annotation">
             <form-single name="NewAnnotation" transition="create">
                 <field name="annotationText"><default-field title="Note"><text-area rows="4" cols="80"/></default-field></field>
-                <field name="annotationTime"><default-field title="Start (ISO time, empty = now)"><text-line/></default-field></field>
-                <field name="annotationEnd"><default-field title="End (optional ISO time)"><text-line/></default-field></field>
+                <field name="annotationTime"><default-field title="Start (empty = now)" tooltip="A time such as now-1h, 2026-11-01 08:30 or an ISO time"><text-line/></default-field></field>
+                <field name="annotationEnd"><default-field title="End (optional)" tooltip="A time such as now, 2026-11-01 17:00 or an ISO time"><text-line/></default-field></field>
                 <field name="annotationTags"><default-field title="Tags (comma separated)"><text-line/></default-field></field>
                 <field name="annotationScope"><default-field title="Scope"><drop-down allow-empty="true"><option key="service"/><option key="instance"/><option key="dashboard"/><option key="panel"/></drop-down></default-field></field>
                 <field name="serviceName"><default-field title="Service"><text-line/></default-field></field>

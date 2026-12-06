@@ -497,6 +497,8 @@
                 out[name + "_thru"] = fmt(ctx(name + "_thru") || at(widget, "default-value-thru"));
             } else if (kind === "date-period") {
                 ["_poffset", "_period", "_pdate", "_from", "_thru"].forEach((suffix) => { out[name + suffix] = blank(ctx(name + suffix)) ? null : String(ctx(name + suffix)); });
+            } else if (kind === "time-range") {
+                Object.assign(out, timeRangeValues(widget));
             } else if (kind === "date-time") {
                 const type = at(widget, "type");
                 const format = at(widget, "format") || (type === "date" ? "yyyy-MM-dd" : type === "time" ? "HH:mm" : "yyyy-MM-dd HH:mm");
@@ -744,6 +746,13 @@
             }, bindOnly(name, value))) + "></m-date-time>");
         };
 
+        const timeRangeNames = (n) => [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
+        const timeRangeValues = (n) => {
+            const names = timeRangeNames(n);
+            const value = (name, fallback) => (blank(ctx(name)) ? x(fallback) : String(ctx(name)));
+            return { [names[0]]: value(names[0], at(n, "default-from") || "now-7d"), [names[1]]: value(names[1], at(n, "default-thru") || "now") };
+        };
+
         const formatted = (value, format) => {
             if (value === null || value === undefined || value === "") return "";
             try {
@@ -776,6 +785,15 @@
                 name, id: fid(n), "allow-empty": at(n, "allow-empty") !== "false", "from-thru-type": at(n, "time") === "true" ? "date-time" : "date",
                 label: label(n), ":fields": st.inForm ? "formProps.fields" : js_(values), form: owner(), tooltip: tip(n)
             }) + "></m-date-period>");
+        };
+
+        // A time-range: the from and thru texts (date math) it posts, as asked for, else its defaults.
+        const timeRange = (n) => {
+            const names = timeRangeNames(n);
+            w("<m-time-range" + A({
+                name: fnm(n), id: fid(n), "from-name": names[0], "thru-name": names[1], label: label(n),
+                ":fields": st.inForm ? "formProps.fields" : js_(timeRangeValues(n)), form: owner(), tooltip: tip(n)
+            }) + "></m-time-range>");
         };
 
         const rangeFind = (n) => {
@@ -2454,7 +2472,7 @@
 
         const h = {
             reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st,
-            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, rangeFind, textFind,
+            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display: displayWidget, displayEntity,
             image, label: labelWidget, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
             subscreensTabs, subscreensPanel, formOpen, formClose, fieldBox, rowOpen, colOpen, fieldGroup, fieldGroupClose,
@@ -3158,6 +3176,7 @@
         "check": widget("check"),
         "date-find": widget("dateFind", false),
         "date-period": widget("datePeriod", false),
+        "time-range": widget("timeRange", false),
         "date-time": widget("dateTime", false),
         "display": widget("display", true),
         "display-entity": widget("displayEntity", false),

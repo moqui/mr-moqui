@@ -44,7 +44,7 @@
     ];
     const formElements = [
         "form-single", "form-list", "row-actions", "field", "header-field", "first-row-field", "second-row-field",
-        "last-row-field", "default-field", "conditional-field", "check", "date-find", "date-period", "date-time",
+        "last-row-field", "default-field", "conditional-field", "check", "date-find", "date-period", "time-range", "date-time",
         "display", "display-entity", "drop-down", "dynamic-options", "editable", "file", "hidden", "ignored",
         "lookup", "password", "radio", "range-find", "reset", "submit", "text-area", "text-find", "text-line", "scan-input",
         "entity-options", "list-options", "option", "depends-on", "field-layout", "field-group", "field-accordion",

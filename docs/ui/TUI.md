@@ -363,6 +363,9 @@ names ("Today", "Last 30 Days", "Last Month", "Last 90 Days"; `ec.user.getPeriod
 another; with one chosen the form posts `_period`, `_poffset` and `_pdate`, and the from and thru are not drawn. The first
 choice, "Range", is from and thru, each with the date picker on F4.
 
+A `time-range` field is its quick range by name ("Last 7 days", or "Custom") and its from and through texts of date
+math, which are typed. F4 on any of them lists the quick ranges, and a choice fills both texts.
+
 A list draws its column titles unless it has `skip-header`; a column of submit buttons has none, as in the browser. A
 column whose field has `align="right"`, or that shows numbers, is right-aligned, its title too; `align="left"` keeps a
 number column left. The paging footer names the find's values (`Find: Status = Approved`), a drop-down's, radio's or

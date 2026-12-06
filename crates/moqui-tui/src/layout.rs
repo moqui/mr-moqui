@@ -1707,6 +1707,8 @@ fn lay_field(id: &str, title: &str, widget: &Widget, mode: LabelMode, label_widt
         // the period choice and, for a range, from – thru
         Widget::DatePeriod { .. } => 50,
         Widget::RangeFind { .. } => 24,
+        // the range's name and its two texts
+        Widget::TimeRange { .. } => 56,
         Widget::Check { options, .. } | Widget::Radio { options, .. } => options
             .iter()
             .map(|choice| display_width(&choice.label) + 6)
