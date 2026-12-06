@@ -70,6 +70,8 @@ pub struct Exposure {
     pub classification: Option<Classification>,
     pub expose_assistant: bool,
     pub expose_mcp: bool,
+    /// How an MCP call of it is approved (`mcpApprovalModeEnumId`); empty is ask.
+    pub mcp_approval: super::ApprovalMode,
     pub preview: PreviewMode,
     pub lock_version: i64,
     pub disabled: bool,
@@ -96,6 +98,10 @@ impl Exposure {
             None => PreviewMode::OnDemand,
             Some(text) => PreviewMode::parse(&text).ok_or(format!("{text} is not none, on-demand or always"))?,
         };
+        let mcp_approval = match text_of(row, "mcpApprovalModeEnumId") {
+            None => super::ApprovalMode::Ask,
+            Some(text) => super::ApprovalMode::parse(&text).ok_or(format!("{text} is not an approval mode"))?,
+        };
         let schema_override = match text_of(row, "schemaOverrideJson") {
             None => None,
             Some(text) => match serde_json::from_str::<Json>(&text) {
@@ -114,6 +120,7 @@ impl Exposure {
             // a row opts a service in for the assistant unless it says otherwise
             expose_assistant: flag_of(row, "exposeAssistant") != Some(false),
             expose_mcp: flag_of(row, "exposeMcp") == Some(true),
+            mcp_approval,
             preview,
             lock_version: int_of(row, "lockVersion").unwrap_or(0),
             disabled: flag_of(row, "disabled") == Some(true),
@@ -338,7 +345,7 @@ impl Catalog {
         });
         for exposure in rows {
             let offered = if mcp {
-                exposure.expose_mcp
+                exposure.expose_mcp && exposure.mcp_approval != super::ApprovalMode::Never
             } else {
                 exposure.expose_assistant
             };

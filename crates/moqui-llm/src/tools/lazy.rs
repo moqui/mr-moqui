@@ -931,6 +931,9 @@ fn run_service(
     if let Err(error) = set_write_rule(ctx, entry) {
         return error.outcome();
     }
+    ctx.approvals.mcp_policy = (ctx.surface == crate::prompt::Surface::Mcp
+        && exposure.mcp_approval == super::ApprovalMode::Policy)
+        .then(|| format!("AgentToolExposure {}", exposure.tool_name));
     let facade = match facade() {
         Ok(facade) => facade,
         Err(error) => return error.outcome(),
