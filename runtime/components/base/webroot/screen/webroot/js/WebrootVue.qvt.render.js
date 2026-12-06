@@ -7115,7 +7115,7 @@
                   ], 8, ["id"]))
             }
         } },
-        "m-drop-down": { hash: "b3c92f4e", make: function (Vue) {
+        "m-drop-down": { hash: "72dcac29", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createVNode: _createVNode, renderSlot: _renderSlot, mergeProps: _mergeProps, createSlots: _createSlots } = Vue
 
             return function render(_ctx, _cache) {
@@ -7145,7 +7145,7 @@
                 "map-options": "",
                 behavior: "menu",
                 "new-value-mode": _ctx.combo ? 'add-unique' : undefined,
-                rules: [val => _ctx.allowEmpty||_ctx.multiple||_ctx.combo||val===''||(val&&val.length)||_ctx.t('Please select an option')],
+                rules: [val => (_ctx.required ? _ctx.hasValue(val) : (_ctx.allowEmpty||_ctx.multiple||_ctx.combo||val===''||(val&&val.length)))||_ctx.t('Please select an option')],
                 "stack-label": "",
                 "hide-bottom-space": "",
                 "no-error-icon": "",
