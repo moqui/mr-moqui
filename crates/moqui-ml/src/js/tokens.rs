@@ -13,8 +13,9 @@
  */
 
 //! Tokens (plans/Machine-Learning.md §2.1.2): `tokenizer(file, dir or GGUF state dict)` with Hugging Face's
-//! `encode(text, {add_special_tokens})` (ids as an `Int32Array`), `decode(ids, {skip_special_tokens})`,
-//! `token_to_id` and `id_to_token`. A file must be inside the model's directory.
+//! `encode(text, {add_special_tokens, split_special_tokens})` (ids as an `Int32Array`; `split_special_tokens` encodes
+//! a special token's text in untrusted text as ordinary text), `decode(ids, {skip_special_tokens})`, `token_to_id` and
+//! `id_to_token`. A file must be inside the model's directory.
 
 use std::rc::Rc;
 
@@ -100,7 +101,8 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let text = arg_string(s, 0, "Tokenizer.encode")?;
         let opts = opts_at(s, 1)?;
         let special = get_bool(s, opts.as_ref(), "add_special_tokens", true)?;
-        let ids = t.encode(&text, special)?;
+        let split = get_bool(s, opts.as_ref(), "split_special_tokens", false)?;
+        let ids = t.encode_with(&text, special, split)?;
         ids_array(s, &ids)
     })?;
     func(context, ml, &proto, "decode", 2, |s, _| {

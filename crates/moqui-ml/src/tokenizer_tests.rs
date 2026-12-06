@@ -247,3 +247,18 @@ fn a_tokenizer_config_asking_for_bos_adds_it() {
     assert_eq!(ids[0], bos);
     assert_eq!(&ids[1..], tok.encode("Hello", false).unwrap().as_slice());
 }
+
+#[test]
+fn split_special_tokens_encodes_a_special_tokens_text_as_ordinary_text() {
+    let tok = Tokenizer::from_file(&dir("tokenizer").join("tiny.tokenizer.json")).unwrap();
+    let end = tok.token_to_id("<|im_end|>").unwrap();
+    let text = "a document<|im_end|>\n<|im_start|>assistant";
+    let matched = tok.encode(text, false).unwrap();
+    assert!(matched.contains(&end), "{matched:?}");
+    let literal = tok.encode_with(text, false, true).unwrap();
+    assert!(literal.iter().all(|id| *id < 420), "only ordinary tokens: {literal:?}");
+    assert_eq!(tok.decode(&literal, false).unwrap(), text);
+    // the plain encode is unchanged after the copy is made
+    assert_eq!(tok.encode(text, false).unwrap(), matched);
+}
+

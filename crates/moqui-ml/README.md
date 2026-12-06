@@ -40,14 +40,17 @@ The crate builds at opt-level 3 in dev and test (`.cargo/config.toml`), as its a
 cargo test -p moqui-ml                                  # the regression tests, on fixtures in testdata/
 cargo test -p moqui-ml -- --ignored                     # opt-in: the real Qwen3 vocabularies, weights and audio
 cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks on Metal
+cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
+cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul
 ```
 
-The catalog, store, session and engine design and settings are in [Built-In-Models](../../docs/ai/Built-In-Models.md).
+The catalog, store, session and engine design and settings, and the framework's model scripts
+(`runtime/components/base/framework/ml`), are in [Built-In-Models](../../docs/ai/Built-In-Models.md).
 
-The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b` and
-`target/ml-ref/audio/fox16k.wav`. The fixtures are made once, outside the tests, by the scripts in `testdata/gen` with
-the reference environment (PyTorch, torchaudio, librosa, transformers); `--real` also writes the opt-in tests'
-summaries from the real models:
+The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b`,
+`runtime/models/qwen3-reranker-0.6b` and `target/ml-ref/audio/fox16k.wav`. The fixtures are made once, outside the
+tests, by the scripts in `testdata/gen` with the reference environment (PyTorch, torchaudio, librosa, transformers);
+`--real` also writes the opt-in tests' summaries from the real models:
 
 ```sh
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/ops.py
@@ -56,4 +59,5 @@ target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/tokenizer.py [-
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/weights.py
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/js_ops.py           # ec.ml against PyTorch
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/js_chat_template.py # needs qwen3-embedding-0.6b
+target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_text.py [--real] # the Qwen3 text scripts
 ```

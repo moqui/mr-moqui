@@ -27,8 +27,8 @@
 //!
 //! The modules: `tensor` (the Tensor class and its methods), `create` (making tensors), `functional` (`ec.ml.F`), `nn`
 //! (`ec.ml.nn`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `audio`,
-//! `tokens` (`tokenizer`), `memory` (`scope`, `dispose`, `memory`), `library` (`require`), `convert` (arguments and
-//! typed arrays).
+//! `tokens` (`tokenizer`), `files` (`read_text`, `read_json`), `memory` (`scope`, `dispose`, `memory`), `library`
+//! (`require`), `convert` (arguments and typed arrays).
 //! docs/dev/JS-ML.md is the reference.
 
 /// A candle error as an operation's error naming `$name` and its operands, as a closure for `map_err`: the operands
@@ -42,6 +42,7 @@ macro_rules! op_err {
 mod audio;
 mod convert;
 mod create;
+mod files;
 mod functional;
 mod generate;
 mod library;
@@ -399,6 +400,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
     weights::install(context, &ml, &ml_obj)?;
     generate::install(context, &ml, &ml_obj)?;
     tokens::install(context, &ml, &ml_obj)?;
+    files::install(context, &ml, &ml_obj)?;
     let audio_obj = context.new_object()?;
     audio::install(context, &ml, &audio_obj)?;
     define(context, &ml_obj, "audio", Value::Object(audio_obj))?;

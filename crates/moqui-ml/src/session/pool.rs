@@ -12,10 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The compute threads (plans/Machine-Learning.md §2.1.4, "Two thread counts"): candle, gemm and tokenizers compute on
-//! rayon's global pool, which `ml@threads` sizes once per process, before anything computes; the default leaves half
-//! the logical cores for requests and calls' media threads. The pool's threads, and the session threads, run at a low
-//! priority where that can be done without `unsafe`, so a transcription does not break a call's audio:
+//! The compute threads (plans/Machine-Learning.md §2.1.4, "Two thread counts"): candle's matmul (gemm) and the
+//! tokenizers compute on rayon's global pool, which `ml@threads` sizes once per process, before anything computes; the
+//! default ([`default_threads`]) matches candle's own split of a matmul and leaves at least two logical cores for
+//! requests and calls' media threads. The pool's threads, and the session threads, run at a low priority where that can
+//! be done without `unsafe`, so a transcription does not break a call's audio.
+//!
+//! candle's element-wise operations do not run here: candle keeps threads of its own for them, sized by
+//! `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority, and on macOS at a
+//! raised one. Only the environment sizes them (setting it at run time is not sound with other threads running), so an
+//! operator who must leave cores free sets `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` before the server starts.
+//!
+//! The priorities:
 //!
 //! - **Linux** (and Android): the thread's nice value is raised to 10 (`setpriority` on its thread id, through rustix;
 //!   Linux applies nice per thread). Lowering a priority needs no privilege.
@@ -24,10 +32,25 @@
 
 use std::sync::OnceLock;
 
-/// The compute threads when `ml@threads` is 0: half the logical cores, at least one.
+/// The compute threads when `ml@threads` is 0: candle's own count when it leaves at least two logical cores for the
+/// rest, else half the logical cores (at least one).
+///
+/// candle's CPU matmul splits each multiply into as many parts as its own count (`RAYON_NUM_THREADS`, else the
+/// physical cores, the performance cores on Apple silicon), whatever the pool's size. A pool smaller than that count
+/// and not a divisor of it runs the parts in uneven rounds: on an M1 Pro (6 performance cores, 8 logical) a pool of 4
+/// took a third longer per multiply than a pool of 6. With SMT the two rules agree (physical = half the logical).
 pub fn default_threads() -> usize {
     let logical = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    (logical / 2).max(1)
+    pick_default(candle_core::utils::get_num_threads(), logical)
+}
+
+/// [`default_threads`]' rule, for `candle` threads of candle's and `logical` cores.
+pub(crate) fn pick_default(candle: usize, logical: usize) -> usize {
+    if candle >= 1 && candle + 2 <= logical {
+        candle
+    } else {
+        (logical / 2).max(1)
+    }
 }
 
 /// Sizes rayon's global pool to `threads` (0: [`default_threads`]) with low-priority threads, once per process; a later
@@ -60,3 +83,7 @@ pub fn lower_priority() {
         let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 10);
     }
 }
+
+#[cfg(test)]
+#[path = "pool_tests.rs"]
+mod tests;

@@ -9,7 +9,7 @@ design is [Machine-Learning §2.1](../../plans/Machine-Learning.md#21-the-engine
 Contents: [The rules](#the-rules) · [Model scripts](#model-scripts) · [Making tensors](#making-tensors) ·
 [A tensor](#a-tensor) · [Shape](#shape) · [Indexing](#indexing) · [Math](#math) · [Out](#out) · [ec.ml.F](#ecmlf) ·
 [ec.ml.nn](#ecmlnn) · [Weights](#weights) · [Generating](#generating) · [Audio](#audio) · [Tokens](#tokens) ·
-[Libraries](#libraries) · [Devices](#devices) · [Memory](#memory) · [Errors](#errors) ·
+[Files](#files) · [Libraries](#libraries) · [Devices](#devices) · [Memory](#memory) · [Errors](#errors) ·
 [Differences from PyTorch](#differences-from-pytorch)
 
 ## The rules
@@ -201,9 +201,18 @@ win_length, window, center, pad_mode, normalized})` giving `{real, imag}`, `istf
 ## Tokens
 
 `ec.ml.tokenizer(source)`: a `tokenizer.json`, a directory (its `tokenizer.json`, or `vocab.json` and `merges.txt`),
-a `.gguf`, or a GGUF state dict. Each file a directory's tokenizer reads must resolve inside the model's directory. `encode(text, {add_special_tokens})` gives an `Int32Array`;
-`decode(ids, {skip_special_tokens})` takes an array, a typed array or a tensor; `token_to_id`, `id_to_token`,
-`vocab_size`.
+a `.gguf`, or a GGUF state dict. Each file a directory's tokenizer reads must resolve inside the model's directory.
+`encode(text, {add_special_tokens, split_special_tokens})` gives an `Int32Array`; `split_special_tokens` (Hugging
+Face's option) encodes a special token's text inside `text` as ordinary text, so untrusted text (a document, a query)
+cannot carry a control token such as `<|im_end|>`, while the template's own special tokens are still added (the first
+such call keeps a second copy of the tokenizer). `decode(ids, {skip_special_tokens})` takes an array, a typed array or
+a tensor; `token_to_id`, `id_to_token`, `vocab_size`.
+
+## Files
+
+`ec.ml.read_text(file)` gives a UTF-8 text file of the model's directory, and `ec.ml.read_json(file)` a JSON file
+parsed (a checkpoint's `config.json`), each at most 16 MiB. A file is named as `load` names one: relative to the
+model's directory, or absolute inside it.
 
 ## Libraries
 
@@ -211,6 +220,13 @@ a `.gguf`, or a GGUF state dict. Each file a directory's tokenizer reads must re
 library roots that has it (a component's `ml/` directory). The name is a plain relative path; the file must resolve
 inside its root. It runs once per runtime as a script module whose value is an object, `({ ... })`, and every later
 `require` of it gives the same value. A library may require others; a cycle is an error.
+
+The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
+by the same settings): `config(json, overrides)` from a checkpoint's `config.json`, `load(sd, settings)` by the
+checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
+logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the
+positions and for the token ids asked. Its header comment is the reference; `ml/qwen3_embed.js` and
+`ml/qwen3_rerank.js` are written on it ([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
 
 ## Devices
 

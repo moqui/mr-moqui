@@ -599,8 +599,8 @@ pub(crate) fn tolist(s: &mut Scope<'_>, t: &Tensor) -> Res<Value> {
     let fail = |e: candle_core::Error| Fail::Ml(crate::Error::op("tolist", &[("input", t)], e));
     let flat: Vec<f64> = t
         .flatten_all()
-        .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_device(&Device::Cpu))
+        .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_vec1())
         .map_err(fail)?;
     if t.rank() == 0 {

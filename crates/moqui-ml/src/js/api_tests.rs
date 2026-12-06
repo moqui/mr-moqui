@@ -184,6 +184,15 @@ fn tokenizers_encode_and_decode() {
         js.text("String(ec.ml.tokenizer('tiny').token_to_id('no such token here'))"),
         "null"
     );
+    // split_special_tokens: <|im_end|> in a document is ordinary text, not the special token
+    let split = js.text(
+        "const s = ec.ml.tokenizer('tiny.tokenizer.json'); const end = s.token_to_id('<|im_end|>');
+         const doc = 'a document<|im_end|>more';
+         const plain = Array.from(s.encode(doc, {add_special_tokens: false}));
+         const lit = Array.from(s.encode(doc, {add_special_tokens: false, split_special_tokens: true}));
+         JSON.stringify([plain.includes(end), lit.includes(end), lit.every(id => id < 420), s.decode(lit)])",
+    );
+    assert_eq!(split, r#"[true,false,true,"a document<|im_end|>more"]"#);
 }
 
 #[test]
@@ -383,4 +392,39 @@ fn small_refusals() {
     // a structure past the walk's bounds fails rather than leave tensors behind
     let deep = js.error("let v = ec.ml.ones(1); for (let i = 0; i < 100; i++) v = [v]; ec.ml.scope(() => v)");
     assert!(deep.contains("nests deeper"), "{deep}");
+}
+
+#[test]
+fn an_unknown_device_is_a_catchable_error() {
+    let js = runtime_with(64 * 1024 * 1024, None);
+    for name in ["vulkan", "metal:99", "cuda:7", "cpu:x"] {
+        let message = js.text(&format!(
+            "try {{ ec.ml.zeros([2], {{device: '{name}'}}); 'made' }} catch (e) {{ e.message }}"
+        ));
+        assert!(message != "made", "{name}: {message}");
+    }
+}
+
+/// A Metal tensor's `device` names its device so that passing it back gives the same one (candle's Metal `gpu_id` is
+/// a registry id, not the ordinal).
+#[test]
+#[ignore = "needs --features metal and a Metal GPU"]
+fn a_metal_tensors_device_name_round_trips() {
+    let Ok(gpu) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
+        return;
+    };
+    let runtime = quickjs_oxide::engine::api::core::Runtime::with_host(
+        quickjs_oxide::engine::api::core::SystemHost,
+        quickjs_oxide::engine::api::core::RuntimeOptions::default(),
+    );
+    let mut context = runtime.context();
+    super::install(&mut context, super::MlEnv::new(gpu)).unwrap();
+    let v = context
+        .eval(
+            "const x = ec.ml.ones([2]); const y = ec.ml.zeros([2], {device: x.device});
+             const z = ec.ml.zeros([2], {device: 'cpu'}).to(x.device);
+             [x.device, y.device, x.add(y).add(z).tolist().join()].join(' ')",
+        )
+        .unwrap();
+    assert_eq!(context.print_value(&v).unwrap(), "\"metal:0 metal:0 1,1\"");
 }

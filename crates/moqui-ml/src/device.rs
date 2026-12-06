@@ -114,27 +114,50 @@ pub fn device(kind: DeviceKind) -> Result<Device> {
     }
 }
 
-/// The name of a device as [`DeviceKind::parse`] reads it (`cpu`, `metal:0`, `cuda:1`).
+/// The name of a device as [`DeviceKind::parse`] reads it (`cpu`, `metal:0`, `cuda:1`), so that a name passed back
+/// gives the same device. A GPU is named by the ordinal it was opened with: candle's own `gpu_id` for Metal is the
+/// device's registry id, not its ordinal.
 pub fn device_name(device: &Device) -> String {
-    match device.location() {
-        candle_core::DeviceLocation::Cpu => "cpu".to_string(),
-        candle_core::DeviceLocation::Metal { gpu_id } => format!("metal:{gpu_id}"),
-        candle_core::DeviceLocation::Cuda { gpu_id } => format!("cuda:{gpu_id}"),
+    let opened = gpus()
+        .iter()
+        .find(|(_, d)| d.same_device(device))
+        .map(|(kind, _)| *kind);
+    match (device.location(), opened) {
+        (candle_core::DeviceLocation::Cpu, _) => "cpu".to_string(),
+        (_, Some(DeviceKind::Metal(n))) => format!("metal:{n}"),
+        (_, Some(DeviceKind::Cuda(n))) => format!("cuda:{n}"),
+        (candle_core::DeviceLocation::Metal { gpu_id }, _) => format!("metal:{gpu_id}"),
+        (candle_core::DeviceLocation::Cuda { gpu_id }, _) => format!("cuda:{gpu_id}"),
     }
+}
+
+fn kind_name(kind: DeviceKind) -> String {
+    match kind {
+        DeviceKind::Cpu => "cpu".to_string(),
+        DeviceKind::Metal(n) => format!("metal:{n}"),
+        DeviceKind::Cuda(n) => format!("cuda:{n}"),
+        DeviceKind::Auto => "auto".to_string(),
+    }
+}
+
+/// The GPU devices opened so far, by kind and ordinal.
+fn gpus() -> std::sync::MutexGuard<'static, HashMap<DeviceKind, Device>> {
+    static GPUS: OnceLock<Mutex<HashMap<DeviceKind, Device>>> = OnceLock::new();
+    GPUS.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One device per GPU and ordinal for the whole process. candle gives each `Device::new_*` an id of its own, and tensors
 /// on two of them do not mix, so every session and the weight cache (keyed by the device's name) must get the same one.
+/// candle panics on an ordinal past the devices there are; that is an error here.
 fn shared_gpu(kind: DeviceKind, make: impl FnOnce() -> Result<Device>) -> Result<Device> {
-    static GPUS: OnceLock<Mutex<HashMap<DeviceKind, Device>>> = OnceLock::new();
-    let mut gpus = GPUS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut gpus = gpus();
     if let Some(device) = gpus.get(&kind) {
         return Ok(device.clone());
     }
-    let device = make()?;
+    let device = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make))
+        .unwrap_or_else(|_| Err(Error::Device(format!("{} is not a device here", kind_name(kind)))))?;
     gpus.insert(kind, device.clone());
     Ok(device)
 }

@@ -1,0 +1,133 @@
+{
+  "format": 1,
+  "models": [
+    {
+      "id": "qwen3-embedding-0.6b",
+      "mode": "embed",
+      "name": "Qwen3 Embedding 0.6B",
+      "description": "Text embeddings in over 100 languages, for Semantic Find: 1024 dimensions, last-token pooling.",
+      "script": "component://framework/ml/qwen3_embed.js",
+      "settings": {
+        "task": "Given a web search query, retrieve relevant passages that answer the query",
+        "max_tokens": 8192,
+        "batch_tokens": 4096
+      },
+      "repository": "Qwen/Qwen3-Embedding-0.6B",
+      "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/resolve/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3/config.json",
+          "sha256": "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9",
+          "size": 727
+        },
+        {
+          "path": "model.safetensors",
+          "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/resolve/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3/model.safetensors",
+          "sha256": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
+          "size": 1191586416
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/resolve/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3/tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+          "size": 11423705
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Qwen3-Embedding-0.6B by the Qwen team, Alibaba Cloud (Apache-2.0)",
+      "languages": [
+        "en",
+        "zh",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "ru",
+        "ja",
+        "ko",
+        "ar",
+        "hi",
+        "id",
+        "vi",
+        "th",
+        "tr",
+        "nl",
+        "pl",
+        "sv",
+        "cs"
+      ],
+      "embedding": {
+        "dims": 1024,
+        "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+        "document_prefix": ""
+      },
+      "working_memory_mb": 1024
+    },
+    {
+      "id": "qwen3-reranker-0.6b",
+      "mode": "classify",
+      "name": "Qwen3 Reranker 0.6B",
+      "description": "Classification by labels or a yes or no question: the reranker's probability of yes for each.",
+      "script": "component://framework/ml/qwen3_rerank.js",
+      "settings": {
+        "max_tokens": 8192,
+        "batch_tokens": 4096
+      },
+      "repository": "Qwen/Qwen3-Reranker-0.6B",
+      "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/config.json",
+          "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0",
+          "size": 727
+        },
+        {
+          "path": "model.safetensors",
+          "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/model.safetensors",
+          "sha256": "27cd75a405b9c1b46b59abfd88aaa209e6fed2a1972cde9b70e7659537c5e65b",
+          "size": 1191588280
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+          "size": 11422654
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Qwen3-Reranker-0.6B by the Qwen team, Alibaba Cloud (Apache-2.0)",
+      "languages": [
+        "en",
+        "zh",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "ru",
+        "ja",
+        "ko",
+        "ar",
+        "hi",
+        "id",
+        "vi",
+        "th",
+        "tr",
+        "nl",
+        "pl",
+        "sv",
+        "cs"
+      ],
+      "working_memory_mb": 1024
+    }
+  ]
+}

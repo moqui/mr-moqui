@@ -23,6 +23,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use candle_core::quantized::gguf_file::Value;
 use tokenizers::decoders::DecoderWrapper;
@@ -163,6 +164,8 @@ pub struct AddedTokenSpec {
 /// A text tokenizer.
 pub struct Tokenizer {
     inner: tokenizers::Tokenizer,
+    /// A copy that matches no special token in the text (Hugging Face's `split_special_tokens`), made at its first use.
+    literal: OnceLock<tokenizers::Tokenizer>,
 }
 
 fn tok_err(what: &str, e: impl std::fmt::Display) -> Error {
@@ -170,6 +173,13 @@ fn tok_err(what: &str, e: impl std::fmt::Display) -> Error {
 }
 
 impl Tokenizer {
+    fn wrap(inner: tokenizers::Tokenizer) -> Self {
+        Tokenizer {
+            inner,
+            literal: OnceLock::new(),
+        }
+    }
+
     /// From a `tokenizer.json`.
     pub fn from_file(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
@@ -179,7 +189,7 @@ impl Tokenizer {
     /// From the bytes of a `tokenizer.json`.
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
         let inner = tokenizers::Tokenizer::from_bytes(bytes).map_err(|e| tok_err("tokenizer.json", e))?;
-        Ok(Tokenizer { inner })
+        Ok(Tokenizer::wrap(inner))
     }
 
     /// From a model directory: its `tokenizer.json`, or else its `vocab.json`, `merges.txt` and (when there is one)
@@ -303,7 +313,7 @@ impl Tokenizer {
                 )));
             }
         }
-        Ok(Tokenizer { inner })
+        Ok(Tokenizer::wrap(inner))
     }
 
     /// From a GGUF's own vocabulary (`tokenizer.ggml.*`): its `gpt2` model, byte-level BPE, with the split its
@@ -387,8 +397,23 @@ impl Tokenizer {
 
     /// The ids of `text`; `add_special_tokens` applies the tokenizer's template (a `tokenizer.json`'s post processor).
     pub fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>> {
-        let encoding = self
-            .inner
+        self.encode_with(text, add_special_tokens, false)
+    }
+
+    /// As [`Tokenizer::encode`]; with `split_special_tokens`, a special token's text in `text` (`<|im_end|>` in a
+    /// document) is encoded as ordinary text, not as the token, as Hugging Face's `split_special_tokens` does. The
+    /// template's own special tokens are still added. The first such call makes a copy of the tokenizer that it keeps.
+    pub fn encode_with(&self, text: &str, add_special_tokens: bool, split_special_tokens: bool) -> Result<Vec<u32>> {
+        let tokenizer = if split_special_tokens {
+            self.literal.get_or_init(|| {
+                let mut copy = self.inner.clone();
+                copy.set_encode_special_tokens(true);
+                copy
+            })
+        } else {
+            &self.inner
+        };
+        let encoding = tokenizer
             .encode(text, add_special_tokens)
             .map_err(|e| tok_err("encode", e))?;
         Ok(encoding.get_ids().to_vec())

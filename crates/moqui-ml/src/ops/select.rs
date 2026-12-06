@@ -200,9 +200,9 @@ pub fn cumsum(x: &Tensor, dim: isize) -> Result<Tensor> {
     let moved = x.transpose(dim, last).and_then(|t| t.contiguous()).op(OP, &operands)?;
     let n = x.dim(dim).op(OP, &operands)?;
     let data: Vec<f64> = moved
-        .to_dtype(DType::F64)
-        .and_then(|t| t.flatten_all())
+        .flatten_all()
         .and_then(|t| t.to_device(&Device::Cpu))
+        .and_then(|t| t.to_dtype(DType::F64))
         .and_then(|t| t.to_vec1())
         .op(OP, &operands)?;
     let mut out = Vec::with_capacity(data.len());

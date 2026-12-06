@@ -2271,7 +2271,8 @@ interface MoquiMlStateDict {
 
 interface MoquiMlTokenizer {
     readonly vocab_size: number;
-    encode(text: string, options?: { add_special_tokens?: boolean }): Int32Array;
+    /** `split_special_tokens`: a special token's text in `text` is encoded as ordinary text (untrusted text). */
+    encode(text: string, options?: { add_special_tokens?: boolean; split_special_tokens?: boolean }): Int32Array;
     decode(ids: MoquiMlNumberList, options?: { skip_special_tokens?: boolean }): string;
     token_to_id(token: string): number | null;
     id_to_token(id: number): string | null;
@@ -2465,6 +2466,11 @@ interface MoquiMl {
     chat_template(template: string, messages: Record<string, unknown>[], options?: { tools?: unknown[]; add_generation_prompt?: boolean; [extra: string]: unknown }): string;
     // tokens
     tokenizer(source: string | MoquiMlStateDict): MoquiMlTokenizer;
+    // files
+    /** A UTF-8 text file of the model's directory (at most 16 MiB). */
+    read_text(file: string): string;
+    /** A JSON file of the model's directory (a checkpoint's `config.json`), parsed. */
+    read_json(file: string): any;
     // memory
     /** Runs `fn`; every tensor made meanwhile is freed when it returns, except those in its result (in arrays and plain objects). */
     scope<T>(fn: () => T): T;

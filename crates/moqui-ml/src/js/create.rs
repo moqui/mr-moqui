@@ -73,6 +73,11 @@ fn full(value: f64, dims: &[usize], dtype: DType, device: &Device, name: &str) -
         Tensor::zeros(dims, dtype, device)
     } else if value == 1.0 {
         Tensor::ones(dims, dtype, device)
+    } else if device.is_metal() {
+        // made at f64 on the CPU and then moved: Metal has no f64
+        Tensor::full(value, dims, &Device::Cpu)
+            .and_then(|t| t.to_dtype(dtype))
+            .and_then(|t| t.to_device(device))
     } else {
         Tensor::full(value, dims, device).and_then(|t| t.to_dtype(dtype))
     };
