@@ -96,6 +96,22 @@ fn front_hosts(front: &Gate) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
+/// Whether this host routes the loopback address `source`: Linux routes all of 127/8 to lo, macOS only 127.0.0.1 unless
+/// lo0 has an alias, so off Linux an address it does not route is said on stderr and its checks are skipped (as the SSH
+/// test's `connect_from` does). On Linux a failed bind fails the test.
+fn routes(source: [u8; 4]) -> bool {
+    let socket = std::net::TcpListener::bind(SocketAddr::from((source, 0)));
+    match socket {
+        Ok(_) => true,
+        Err(err) if cfg!(not(target_os = "linux")) && err.kind() == std::io::ErrorKind::AddrNotAvailable => {
+            let [a, b, c, d] = source;
+            eprintln!("skipping the checks from {a}.{b}.{c}.{d}: this host does not route it ({err})");
+            false
+        }
+        Err(err) => panic!("{source:?}: {err}"),
+    }
+}
+
 /// An SMTP connection to `port` on loopback from `source`: the greeting, and the connection for more.
 fn smtp_from(
     rt: &tokio::runtime::Runtime,
@@ -214,6 +230,19 @@ fn a_front_passes_smtp_to_an_edge_member_with_the_clients_address() {
         ],
     )
     .unwrap();
+    if !routes([127, 0, 0, 2]) {
+        // no second client address here: the front still reaches the member's listener, which refuses the client the
+        // front names, 127.0.0.1, as not allowed
+        let through = std::cell::RefCell::new(None);
+        wait_until(CHECK, "SMTP through the front", || {
+            *through.borrow_mut() =
+                smtp_from(&rt, [127, 0, 0, 1], smtp_port).filter(|(greeting, _)| greeting.starts_with("554 "));
+            through.borrow().is_some()
+        });
+        let (refused, _) = through.into_inner().unwrap();
+        assert!(refused.starts_with("554 5.7.1"), "{refused}");
+        return;
+    }
     // the member's listener sees the client the front names: 127.0.0.2 is taken, 127.0.0.1 refused as not allowed
     let through = std::cell::RefCell::new(None);
     wait_until(CHECK, "SMTP through the front", || {
