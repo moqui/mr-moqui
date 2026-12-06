@@ -12,88 +12,71 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! macOS readings (plans/Machine-Learning.md §2.4): `sysctl` for the CPU and total memory, Mach's VM statistics for
-//! what is available.
+//! macOS readings (plans/Machine-Learning.md §2.4): the system's own `sysctl` and `vm_stat` commands, read without
+//! `unsafe` (the sysctl and Mach calls have no safe binding in the tree). The CPU and the total memory do not change and
+//! are read once; the available memory is read on each call (a few milliseconds, at each admission check of a load).
 
-use std::ffi::CString;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Duration;
 
-use super::Memory;
+use super::{run_for, Memory};
 
-/// A `sysctl` by name read into `size` bytes (`None` when it fails).
-fn sysctl_bytes(name: &str, size: usize) -> Option<Vec<u8>> {
-    let name = CString::new(name).ok()?;
-    let mut buf = vec![0u8; size];
-    let mut len = size;
-    // SAFETY: `buf` has `len` writable bytes and sysctlbyname writes at most `len`, updating it to what it wrote; the
-    // name is a NUL-terminated string that outlives the call; no new value is set.
-    let rc = unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            buf.as_mut_ptr().cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
+const LIMIT: Duration = Duration::from_secs(3);
+
+/// `sysctl -n` of the names, one line each: brand string, physical cores, memory size.
+fn static_readings() -> &'static (Option<String>, Option<usize>, Option<u64>) {
+    static READINGS: OnceLock<(Option<String>, Option<usize>, Option<u64>)> = OnceLock::new();
+    READINGS.get_or_init(|| {
+        let text = run_for(
+            Path::new("/usr/sbin/sysctl"),
+            &["-n", "machdep.cpu.brand_string", "hw.physicalcpu", "hw.memsize"],
+            LIMIT,
         )
-    };
-    if rc != 0 {
-        return None;
-    }
-    buf.truncate(len);
-    Some(buf)
+        .unwrap_or_default();
+        parse_sysctl(&text)
+    })
 }
 
-fn sysctl_string(name: &str) -> Option<String> {
-    let bytes = sysctl_bytes(name, 256)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let text = text.trim_end_matches('\0').trim();
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-/// An integer `sysctl`, 4 or 8 bytes in the machine's order.
-fn sysctl_u64(name: &str) -> Option<u64> {
-    let bytes = sysctl_bytes(name, 8)?;
-    match bytes.len() {
-        8 => Some(u64::from_ne_bytes(bytes.try_into().ok()?)),
-        4 => Some(u64::from(u32::from_ne_bytes(bytes.try_into().ok()?))),
-        _ => None,
-    }
+/// The three lines of [`static_readings`]'s command.
+pub(crate) fn parse_sysctl(text: &str) -> (Option<String>, Option<usize>, Option<u64>) {
+    let mut lines = text.lines().map(str::trim);
+    let model = lines.next().filter(|l| !l.is_empty()).map(str::to_string);
+    let physical = lines.next().and_then(|l| l.parse().ok());
+    let total = lines.next().and_then(|l| l.parse().ok());
+    (model, physical, total)
 }
 
 pub(super) fn cpu() -> (Option<String>, Option<usize>) {
-    let model = sysctl_string("machdep.cpu.brand_string");
-    let physical = sysctl_u64("hw.physicalcpu").and_then(|n| usize::try_from(n).ok());
-    (model, physical)
+    let (model, physical, _) = static_readings();
+    (model.clone(), *physical)
 }
 
 pub(super) fn memory() -> Memory {
+    let available = run_for(Path::new("/usr/bin/vm_stat"), &[], LIMIT).and_then(|text| parse_vm_stat(&text));
     Memory {
-        total_bytes: sysctl_u64("hw.memsize"),
-        available_bytes: available(),
+        total_bytes: static_readings().2,
+        available_bytes: available,
     }
 }
 
-/// Free and inactive pages (inactive pages are reclaimed before anything swaps; `free_count` includes the speculative
-/// ones), as Mach's `host_statistics64` counts them.
-#[allow(deprecated)] // libc points Mach at the mach2 crate; these two calls are all that is needed of it
-fn available() -> Option<u64> {
-    // SAFETY: a zeroed vm_statistics64 is a valid out buffer of HOST_VM_INFO64_COUNT integers, which is the count
-    // passed; mach_host_self has no preconditions.
-    let (rc, stats) = unsafe {
-        let mut stats: libc::vm_statistics64 = std::mem::zeroed();
-        let mut count = libc::HOST_VM_INFO64_COUNT;
-        let rc = libc::host_statistics64(
-            libc::mach_host_self(),
-            libc::HOST_VM_INFO64,
-            std::ptr::addr_of_mut!(stats).cast(),
-            &mut count,
-        );
-        (rc, stats)
+/// Free, speculative and inactive pages (inactive pages are reclaimed before anything swaps) times the page size
+/// `vm_stat` states in its first line.
+pub(crate) fn parse_vm_stat(text: &str) -> Option<u64> {
+    let first = text.lines().next()?;
+    let page: u64 = first
+        .split("page size of ")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let pages = |name: &str| -> Option<u64> {
+        let line = text.lines().find(|l| l.starts_with(name))?;
+        line[name.len()..].trim().trim_end_matches('.').parse().ok()
     };
-    if rc != libc::KERN_SUCCESS {
-        return None;
-    }
-    // SAFETY: sysconf has no preconditions.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    let page = u64::try_from(page).ok().filter(|p| *p > 0)?;
-    Some((u64::from(stats.free_count) + u64::from(stats.inactive_count)) * page)
+    let free = pages("Pages free:")?;
+    let inactive = pages("Pages inactive:")?;
+    let speculative = pages("Pages speculative:").unwrap_or(0);
+    free.checked_add(inactive)?.checked_add(speculative)?.checked_mul(page)
 }

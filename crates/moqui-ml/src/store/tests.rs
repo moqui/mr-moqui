@@ -256,7 +256,11 @@ fn a_fetch_needs_the_disk_space_first() {
         ),
         "{err}"
     );
-    assert!(err.to_string().starts_with("model 'big': not enough disk space: the fetch needs"), "{err}");
+    assert!(
+        err.to_string()
+            .starts_with("model 'big': not enough disk space: the fetch needs"),
+        "{err}"
+    );
     assert!(fake.requests.borrow().is_empty());
     // A part already there counts toward what is needed.
     scratch.write("models/big/model.gguf.part", &big[..950]);
@@ -409,4 +413,60 @@ fn the_hf_layout_verifies_against_a_catalog_entry() {
         "{} for a file of {file}",
         need.weights_bytes
     );
+}
+
+/// A fetch that tries to fetch the same model again from inside its own body.
+struct Reentrant<'a> {
+    store: &'a Store,
+    entry: &'a CatalogEntry,
+    inner: FakeFetch,
+    second: RefCell<Option<String>>,
+}
+
+impl Fetch for Reentrant<'_> {
+    fn get(&self, url: &str, offset: u64, sink: &mut dyn Sink) -> Result<(), String> {
+        if self.second.borrow().is_none() {
+            let again = self.store.fetch(self.entry, &self.inner, &mut |_| true);
+            *self.second.borrow_mut() = Some(again.map_or_else(|e| e.to_string(), |()| "fetched".to_string()));
+        }
+        self.inner.get(url, offset, sink)
+    }
+}
+
+#[test]
+fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
+    let scratch = Scratch::new("partlink");
+    let store = store(&scratch);
+    let body = b"merges".to_vec();
+    let files: [(&str, &[u8]); 1] = [("merges.txt", &body)];
+    let model = entry("linked-part", &files);
+    let target = scratch.write("outside.txt", b"keep me");
+    std::fs::create_dir_all(scratch.path().join("models/linked-part")).expect("dir");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, scratch.path().join("models/linked-part/merges.txt.part")).expect("link");
+    store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect("fetches");
+    assert_eq!(
+        std::fs::read(&target).expect("target"),
+        b"keep me",
+        "the link was not written through"
+    );
+    store.verify(&model).expect("verifies");
+    store.remove("linked-part").expect("rm");
+    let reentrant = Reentrant {
+        store: &store,
+        entry: &model,
+        inner: FakeFetch::new(&files),
+        second: RefCell::new(None),
+    };
+    store.fetch(&model, &reentrant, &mut |_| true).expect("the first fetch");
+    let second = reentrant.second.borrow().clone().expect("tried");
+    assert!(second.contains("already running"), "{second}");
+    // A file's hash is memoized by its identity, and a change of it is seen.
+    let path = store.file_path("linked-part", "merges.txt").expect("path");
+    assert_eq!(sha256_memo(&path).expect("memo"), sha(&body));
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    std::fs::write(&path, b"MERGES").expect("changed");
+    assert_eq!(sha256_memo(&path).expect("memo"), sha(b"MERGES"));
 }

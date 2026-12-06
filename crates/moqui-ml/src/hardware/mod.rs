@@ -17,7 +17,7 @@
 //!
 //! - The CPU: its model, physical and logical cores, and the SIMD features candle's kernels use (AVX2, AVX-512, NEON
 //!   and the rest), by `std::arch`'s runtime detection.
-//! - Memory, total and available: `sysctl` and Mach's VM statistics on macOS, `/proc/meminfo` on Linux, each held to a
+//! - Memory, total and available: the `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` on Linux held to a
 //!   cgroup v2 limit when the process runs under one. Other systems report none (`None`, never zero).
 //! - GPUs: the Metal device in a metal build (through candle), Apple's GPU otherwise on Apple silicon, NVIDIA cards by
 //!   `nvidia-smi` when it is on the `PATH`, and the DRM cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
@@ -29,7 +29,7 @@
 // Its parsers are tested on every system; only Linux reads the files.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux;
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos;
 
 use std::path::{Path, PathBuf};
@@ -252,7 +252,7 @@ fn nvidia_smi(cuda: bool) -> Vec<Gpu> {
 pub(crate) fn parse_nvidia_smi(text: &str, cuda: bool) -> Vec<Gpu> {
     let mib = |field: Option<&str>| -> Option<u64> {
         let field = field?.trim().trim_end_matches("MiB").trim();
-        field.parse::<u64>().ok().map(|n| n * 1024 * 1024)
+        field.parse::<u64>().ok().and_then(|n| n.checked_mul(1024 * 1024))
     };
     text.lines()
         .filter(|line| !line.trim().is_empty())

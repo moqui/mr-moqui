@@ -115,13 +115,19 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    and an interrupt that answers the call's deadline, or a stop that was not heeded within the grace.
 2. `ec` is installed with only `ec.ml` and `ec.logger`: no transaction, entity, resource or network access.
 3. The script is evaluated; its value is an object of functions, as a script module is written.
-4. `load(weights, conf)` runs once, with `weights` as `{dir, files: {"<path>": "<absolute path>"}}` (the model's
+4. The catalog's SHA-256 of each file is checked first (once per file identity, so a file copied in by hand is
+   checked before its first use), and a script confirmed by an admin must still have its confirmed SHA-256.
+5. `load(weights, conf)` runs once, with `weights` as `{dir, files: {"<path>": "<absolute path>"}}` (the model's
    directory and its files by the catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` may open, only inside
    `dir`) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
    the session lives.
 
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
-request's own channel, and stop. The options given at open are every call's defaults under its own. The contracts:
+request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request
+cannot outlive its session. A stop reaches only the calls sent before it. A session let go stops what it still runs,
+and its thread stays counted as busy until that call has ended and the model has a fresh state for the next caller:
+the script's `reset(model)` when it has one, `load` again otherwise. A callback a script kept is inert once its call
+has returned. The contracts:
 
 | Mode | Script functions | Request → response |
 | --- | --- | --- |
@@ -137,7 +143,8 @@ A contract function may be `async`; its promise is settled before the response. 
 - an exception answers the request with the script's error and stack, naming the model and mode, and the session goes
   on;
 - the call's deadline (and a stop not heeded within the grace) interrupts the script, and the session goes on;
-- a panic in native code poisons the runtime: that request is answered, the session ends, and no other is touched.
+- a panic in native code poisons the runtime: that request is answered, the session ends, and no other is touched;
+- an array a script returns may claim at most 16 777 216 elements (a `length` is the script's to set).
 
 ## The engine and its settings
 
@@ -158,28 +165,30 @@ A contract function may be `async`; its promise is settled before the response. 
 | `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has). |
 | `isolation` | `in-process`; `worker` (a child process of the same binary) is later. |
 
-- **Queues.** When every session thread is busy, a caller waits in its mode's queue, which has a bounded depth and a
-  share per caller (the key the caller passes: a call, a user); past either, or after the queue timeout, it is
-  refused as busy. When a thread frees, the modes take turns, and within a mode the caller holding the fewest sessions
+- **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
+  caller waits in its mode's queue, which has a bounded depth and a share per caller (the key the caller passes: a
+  call, a user); past either, or after the queue timeout, it is refused as busy. When a thread frees, the modes take turns, and within a mode the caller holding the fewest sessions
   is served, then the one served longest ago.
 - **Admission**, before a load: the model's need (its weights at the dtype it runs in, from the safetensors headers,
-  plus its working memory; only the working memory when its weights are already loaded, since the weight cache shares
-  them) against the free memory and `max-memory-mb` less what loaded models hold. Idle models are unloaded to make
+  plus its working memory; only the working memory when the same weights at the same dtype and device are already
+  loaded, since the weight cache shares them) against the free memory less what loads under way will take, and
+  `max-memory-mb` less what loaded models hold. A need estimated before a download is measured again from the files. Idle models are unloaded to make
   room; a model that still does not fit is refused with the numbers. System's fit mark (fits, tight, too large) is the
   same check.
 - **Load at first use, shared, unloaded when idle.** A session whose caller lets it go stays loaded for the next caller
   of the same model, script and settings, and is unloaded after `idle-unload-minutes` or when its thread or memory is
   wanted.
-- **Low priority.** The compute threads and the session threads run below normal priority, so a transcription does
-  not break a call's audio: on Linux a nice value of 10 per thread, on macOS the utility QoS class (efficiency cores
-  preferred on Apple silicon); other systems leave the normal priority.
+- **Low priority.** On Linux the compute threads and the session threads run at a nice value of 10, so a
+  transcription does not break a call's audio. macOS and other systems leave the normal priority (macOS's thread QoS
+  has no safe binding); there the bounded compute pool is what leaves cores for requests and calls.
+- **Shutdown** closes every session for good: a load or call running is interrupted, a later call refused.
 
 ## Hardware
 
 System's Built-in page shows what the server found: the CPU's model, physical and logical cores and SIMD features
-(AVX2, AVX-512, NEON, dot product, i8mm and the rest, by run-time detection); total and available memory (`sysctl` and
-Mach's VM statistics on macOS, `/proc/meminfo` held to a cgroup v2 limit on Linux); each GPU with its memory and whether
-this build uses it (the Metal device in a metal build, Apple's GPU on Apple silicon otherwise, NVIDIA cards by
+(AVX2, AVX-512, NEON, dot product, i8mm and the rest, by run-time detection); total and available memory (the
+`sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` held to a cgroup v2 limit on Linux); each GPU with its memory
+and whether this build uses it (the Metal device in a metal build, Apple's GPU on Apple silicon otherwise, NVIDIA cards by
 `nvidia-smi`, the DRM cards of `/sys/class/drm` on Linux); what the binary was built with (`cpu`, `metal`, `cuda`,
 `accelerate`); and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA build, an Apple GPU by a
 metal build, and an AMD or Intel GPU is not used (candle has no backend for them).

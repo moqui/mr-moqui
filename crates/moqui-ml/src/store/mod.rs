@@ -30,11 +30,12 @@
 pub mod hand;
 pub mod need;
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -129,6 +130,10 @@ pub enum StoreError {
         path: PathBuf,
         message: String,
     },
+    /// A fetch of the model is already running in this process.
+    Busy {
+        id: String,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -165,6 +170,7 @@ impl fmt::Display for StoreError {
                 path.display()
             ),
             StoreError::NoModel { path, message } => write!(f, "{}: {message}", path.display()),
+            StoreError::Busy { id } => write!(f, "model '{id}': a fetch of it is already running"),
         }
     }
 }
@@ -397,6 +403,7 @@ impl Store {
         progress: &mut dyn FnMut(&Progress) -> bool,
     ) -> Result<(), StoreError> {
         let dir = self.model_dir(&entry.id)?;
+        let _running = FetchGuard::take(&dir, &entry.id)?;
         for file in &entry.files {
             catalog::check_file_kind(&file.path, file.size).map_err(|reason| StoreError::Refused {
                 path: file.path.clone(),
@@ -452,19 +459,26 @@ impl Store {
         progress: &mut dyn FnMut(&Progress) -> bool,
     ) -> Result<(), StoreError> {
         let part = part_path(path);
+        // A link or a directory at the part's name is not ours to write through: it goes, and the fetch starts over.
+        if fs::symlink_metadata(&part).is_ok_and(|m| !m.file_type().is_file()) {
+            fs::remove_file(&part)
+                .or_else(|_| fs::remove_dir_all(&part))
+                .map_err(io_error(&part))?;
+        }
         let mut offset = part_len(path);
         if offset > file.size {
             fs::remove_file(&part).map_err(io_error(&part))?;
             offset = 0;
         }
         if offset < file.size {
-            let out = OpenOptions::new()
+            let mut out = OpenOptions::new()
                 .create(true)
-                .append(false)
                 .write(true)
                 .truncate(false)
                 .open(&part)
                 .map_err(io_error(&part))?;
+            out.set_len(offset).map_err(io_error(&part))?;
+            out.seek(SeekFrom::Start(offset)).map_err(io_error(&part))?;
             let mut sink = PartSink {
                 out,
                 offset,
@@ -602,8 +616,60 @@ fn part_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The bytes of a regular `.part` file (a link counts as none).
 fn part_len(path: &Path) -> u64 {
-    fs::metadata(part_path(path)).map_or(0, |m| m.len())
+    fs::symlink_metadata(part_path(path)).map_or(0, |m| if m.file_type().is_file() { m.len() } else { 0 })
+}
+
+/// The model directories being fetched in this process: a second fetch of one is refused while the first runs.
+fn fetching() -> &'static Mutex<HashSet<PathBuf>> {
+    static FETCHING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    FETCHING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct FetchGuard(PathBuf);
+
+impl FetchGuard {
+    fn take(dir: &Path, id: &str) -> Result<FetchGuard, StoreError> {
+        let mut running = fetching().lock().unwrap_or_else(PoisonError::into_inner);
+        if !running.insert(dir.to_path_buf()) {
+            return Err(StoreError::Busy { id: id.to_string() });
+        }
+        Ok(FetchGuard(dir.to_path_buf()))
+    }
+}
+
+impl Drop for FetchGuard {
+    fn drop(&mut self) {
+        fetching()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+/// The SHA-256 of a file, computed once for each resolved path, size and modified time in the process: the check a
+/// catalog model's files pass before a session first loads them.
+pub fn sha256_memo(path: &Path) -> Result<String, StoreError> {
+    type Memo = HashMap<(PathBuf, u64, u128), String>;
+    static MEMO: OnceLock<Mutex<Memo>> = OnceLock::new();
+    let real = path.canonicalize().map_err(io_error(path))?;
+    let meta = fs::metadata(&real).map_err(io_error(&real))?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let key = (real.clone(), meta.len(), modified);
+    let memo = MEMO.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hash) = memo.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        return Ok(hash.clone());
+    }
+    let hash = sha256_file(&real)?;
+    memo.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, hash.clone());
+    Ok(hash)
 }
 
 /// Files under `dir` with paths relative to the model directory; hidden entries left out, links not followed.
@@ -653,19 +719,8 @@ pub fn sha256_file(path: &Path) -> Result<String, StoreError> {
 pub fn free_space(dir: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
-        use std::os::unix::ffi::OsStrExt;
-        let name = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
-        // SAFETY: a zeroed statvfs is a valid out buffer, and the name is a NUL-terminated path that outlives the call.
-        let (rc, stat) = unsafe {
-            let mut stat: libc::statvfs = std::mem::zeroed();
-            let rc = libc::statvfs(name.as_ptr(), &mut stat);
-            (rc, stat)
-        };
-        if rc != 0 {
-            return None;
-        }
-        #[allow(clippy::useless_conversion)] // the field widths differ between systems
-        Some(u64::from(stat.f_bavail).saturating_mul(u64::from(stat.f_frsize)))
+        let stat = rustix::fs::statvfs(dir).ok()?;
+        Some(stat.f_bavail.saturating_mul(stat.f_frsize))
     }
     #[cfg(not(unix))]
     {

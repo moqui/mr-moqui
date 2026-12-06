@@ -41,7 +41,7 @@ pub struct Need {
 
 impl Need {
     pub fn total(&self) -> u64 {
-        self.weights_bytes + self.working_bytes
+        self.weights_bytes.saturating_add(self.working_bytes)
     }
 }
 
@@ -68,7 +68,7 @@ pub fn weight_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64, 
             let mut total = 0;
             for shard in shards {
                 crate::catalog::check_relative_path(shard).map_err(|e| bad(path, format!("shard {shard}: {e}")))?;
-                total += safetensors_bytes(&dir.join(shard), dtype, cpu)?;
+                total = u64::saturating_add(total, safetensors_bytes(&dir.join(shard), dtype, cpu)?);
             }
             Ok(total)
         }
@@ -114,8 +114,8 @@ fn safetensors_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64,
             .and_then(serde_json::Value::as_array)
             .ok_or_else(|| bad(path, format!("{name} has no shape")))?
             .iter()
-            .map(|d| d.as_u64().unwrap_or(0))
-            .product();
+            .try_fold(1u64, |n, d| n.checked_mul(d.as_u64()?))
+            .ok_or_else(|| bad(path, format!("{name} has a shape too large to be real")))?;
         let (own, float) = match kind {
             "F64" | "I64" | "U64" => (8, kind == "F64"),
             "F32" | "I32" | "U32" => (4, kind == "F32"),
@@ -126,7 +126,7 @@ fn safetensors_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64,
             Some(target) if float => target,
             _ => own,
         };
-        total += numel * size;
+        total = total.saturating_add(numel.saturating_mul(size));
     }
     Ok(total)
 }
@@ -147,9 +147,9 @@ impl Store {
                 .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == file.size))
                 .and_then(|p| weight_bytes(&p, entry.dtype.as_deref(), cpu).ok());
             match measured {
-                Some(bytes) => need.weights_bytes += bytes,
+                Some(bytes) => need.weights_bytes = need.weights_bytes.saturating_add(bytes),
                 None => {
-                    need.weights_bytes += file.size;
+                    need.weights_bytes = need.weights_bytes.saturating_add(file.size);
                     need.exact = false;
                 }
             }
@@ -167,7 +167,7 @@ pub fn need_of_files(
 ) -> Result<Need, StoreError> {
     let mut weights_bytes = 0;
     for file in files {
-        weights_bytes += weight_bytes(file, dtype, cpu)?;
+        weights_bytes = u64::saturating_add(weights_bytes, weight_bytes(file, dtype, cpu)?);
     }
     Ok(Need {
         weights_bytes,

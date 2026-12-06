@@ -23,6 +23,13 @@ use quickjs_oxide::engine::api::core::{
 /// How deep a value is followed when it is read as JSON.
 const MAX_DEPTH: usize = 64;
 
+/// The most elements an array from a script may claim: a `length` is the script's to set (`{length: 1e15}`,
+/// `new Array(4e9)`), so it is refused past this rather than trusted.
+pub(super) const MAX_ELEMENTS: usize = 16 * 1024 * 1024;
+
+/// What is set aside before an array's elements are read: its real size grows the vector past this.
+const PREALLOCATE: usize = 65536;
+
 pub(super) type Text = String;
 
 pub(super) fn text_error(err: RuntimeError) -> Text {
@@ -185,7 +192,7 @@ pub(super) fn js_f32s(js: &mut impl Js, value: &Value, scale: Scale) -> Result<V
     }
     if js.is_array_object(object).map_err(text_error)? {
         let length = array_length(js, object)?;
-        let mut out = Vec::with_capacity(length);
+        let mut out = Vec::with_capacity(length.min(PREALLOCATE));
         for index in 0..length {
             let item = js
                 .get_property(object, &PropertyKey::index(index as u32))
@@ -202,11 +209,16 @@ pub(super) fn js_f32s(js: &mut impl Js, value: &Value, scale: Scale) -> Result<V
 
 pub(super) fn array_length(js: &mut impl Js, object: &ObjectRef) -> Result<usize, Text> {
     let length = js.get_property(object, &key("length")?).map_err(text_error)?;
-    length
+    let length = length
         .as_number()
         .filter(|n| *n >= 0.0 && n.fract() == 0.0)
-        .map(|n| n as usize)
-        .ok_or_else(|| "an array without a length".to_string())
+        .ok_or_else(|| "an array without a length".to_string())?;
+    if length > MAX_ELEMENTS as f64 {
+        return Err(format!(
+            "an array of {length} elements, over the {MAX_ELEMENTS} the engine reads"
+        ));
+    }
+    Ok(length as usize)
 }
 
 /// The elements of an array.
@@ -217,7 +229,7 @@ pub(super) fn js_array(js: &mut impl Js, value: &Value) -> Result<Vec<Value>, Te
         .ok_or_else(|| format!("a {} where an array was expected", kind_of(js, value)))?
         .clone();
     let length = array_length(js, &object)?;
-    let mut out = Vec::with_capacity(length);
+    let mut out = Vec::with_capacity(length.min(PREALLOCATE));
     for index in 0..length {
         out.push(
             js.get_property(&object, &PropertyKey::index(index as u32))
@@ -256,7 +268,7 @@ fn to_json(js: &mut impl Js, value: &Value, depth: usize) -> Result<serde_json::
             }
             if js.is_array_object(object).map_err(text_error)? {
                 let items = js_array(js, value)?;
-                let mut out = Vec::with_capacity(items.len());
+                let mut out = Vec::with_capacity(items.len().min(PREALLOCATE));
                 for item in &items {
                     out.push(to_json(js, item, depth + 1)?);
                 }

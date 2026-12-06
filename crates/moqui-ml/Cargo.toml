@@ -38,8 +38,8 @@ tracing = { workspace = true }
 rayon = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# sysctl and Mach's VM statistics on macOS, a thread's priority, statvfs for the store's free-space check.
-libc = "0.2"
+# The store's free-space check (statvfs), and on Linux a compute thread's lower priority (its thread id's nice value).
+rustix = { workspace = true, features = ["fs", "process", "thread"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # The Metal device's name and working set in the hardware report, in a metal build (src/hardware).

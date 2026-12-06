@@ -432,7 +432,10 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
         voices: raw.voices,
         embedding: raw.embedding,
         dtype: raw.dtype,
-        working_bytes: raw.working_memory_mb.unwrap_or(DEFAULT_WORKING_MB) * 1024 * 1024,
+        working_bytes: raw
+            .working_memory_mb
+            .unwrap_or(DEFAULT_WORKING_MB)
+            .saturating_mul(1024 * 1024),
         source: source.to_string(),
     })
 }

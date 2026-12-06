@@ -92,12 +92,28 @@ fn spec(scratch: &Scratch, id: &str, mode: Mode, script: &str, need_mb: u64) -> 
         settings: serde_json::json!({"dims": 3}),
         dir: scratch.path().join("models").join(id),
         files: vec!["config.json".to_string()],
+        script_sha256: None,
+        file_sha256: Vec::new(),
         need: Need {
             weights_bytes: need_mb * 1024 * 1024,
             working_bytes: 1024 * 1024,
             exact: true,
         },
+        dtype: None,
         device: None,
+    }
+}
+
+/// Waits until no session is held, loading or releasing (a release finishes on the session's thread).
+fn settled(engine: &Engine) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while engine.loaded().iter().any(|m| m.busy > 0) {
+        assert!(
+            Instant::now() < deadline,
+            "a release did not finish: {:?}",
+            engine.loaded()
+        );
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -154,12 +170,17 @@ fn an_embed_session_loads_once_and_answers_float_vectors() {
     );
     let short = embed(&session, &["short", "b"]).expect_err("one vector for two");
     assert!(short.to_string().contains("1 vectors for 2 texts"), "{short}");
-    // Let go, the session stays loaded and the next caller reuses it without a load.
+    // Let go, the session stays loaded for the next caller, its model made fresh by `load` (the script has no
+    // `reset`): the next caller does not see the last one's state.
     drop(session);
+    settled(&engine);
     assert_eq!(engine.loaded()[0].idle, 1);
+    assert_eq!(log.lines().len(), 2, "load ran again at the release: {:?}", log.lines());
     let again = engine.open(&model, "caller-b", serde_json::json!({})).expect("reopens");
-    assert_eq!(log.lines().len(), 1, "no second load");
+    assert_eq!(embed(&again, &["x"]).expect("fresh"), [vec![1.1, 2.1, 3.1]]);
+    assert_eq!(log.lines().len(), 2, "reuse itself does not load");
     drop(again);
+    settled(&engine);
     assert_eq!(engine.unload_idle(Instant::now() + Duration::from_secs(3600)), 1);
     assert!(engine.loaded().is_empty());
 }
@@ -632,6 +653,7 @@ fn admission_refuses_with_the_numbers_and_unloads_idle_models_for_room() {
         "{text}"
     );
     drop((a, b));
+    settled(&limited);
     let c = limited
         .open(&other, "c", serde_json::json!({}))
         .expect("the idle model made room");
@@ -668,5 +690,270 @@ fn shutdown_interrupts_and_refuses() {
     assert!(matches!(err.kind, ErrorKind::Interrupted(_)), "{err}");
     let refused = engine.open(&model, "b", serde_json::json!({})).expect_err("shut down");
     assert!(matches!(refused.kind, ErrorKind::Closed(_)), "{refused}");
+    // The close is for good: a later call on the session is refused, not run.
+    let later = embed(&session, &["a"]).expect_err("closed");
+    assert!(matches!(later.kind, ErrorKind::Closed(_)), "{later}");
     let _ = LogLevel::Info;
+}
+
+const SLOW: &str = r"
+({
+  load(weights, conf) { const t = Date.now(); while (Date.now() - t < conf.ms) {} return {}; },
+  embed(model, texts) { return texts.map(() => new Float32Array(1)); },
+})
+";
+
+fn slow(scratch: &Scratch, id: &str, ms: u64, need_mb: u64) -> ModelSpec {
+    let mut model = spec(scratch, id, Mode::Embed, SLOW, need_mb);
+    model.settings = serde_json::json!({ "ms": ms });
+    model
+}
+
+#[test]
+fn a_session_let_go_mid_call_keeps_its_thread_until_the_call_ends() {
+    let scratch = Scratch::new("letgo");
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            stop_grace: Duration::from_millis(300),
+            ..config()
+        },
+        Log::default().hooks(None),
+    );
+    // A script that ignores a stop: its call runs until the grace interrupts it.
+    let deaf =
+        r"({load() { return {} }, speak(model, text, opts, onFrame) { for (;;) onFrame(new Float32Array(1), null); }})";
+    let model = spec(&scratch, "busy", Mode::Tts, deaf, 1);
+    let other = Arc::new(spec(&scratch, "next", Mode::Embed, EMBED, 1));
+    let session = engine.open(&model, "A", serde_json::json!({})).expect("opens");
+    let mut pending = session.send(Request::Speak {
+        text: "x".to_string(),
+        voice: None,
+        rate: None,
+    });
+    assert!(matches!(pending.next(), Some(Event::Chunk(_))), "the call runs");
+    drop(pending);
+    drop(session);
+    // Its thread still runs the call (stopped, then interrupted after the grace): the slot stays busy, so B waits.
+    assert_eq!(engine.loaded()[0].busy, 1);
+    let (waiter, next) = (engine.clone(), Arc::clone(&other));
+    let b = std::thread::spawn(move || {
+        waiter
+            .open(&next, "B", serde_json::json!({}))
+            .map(|s| s.model().to_string())
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while engine.queued(Mode::Embed) == 0 {
+        assert!(!b.is_finished(), "B was served while A's call still ran");
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(b.join().expect("joined").expect("served once the call ended"), "next");
+    settled(&engine);
+    let loaded: Vec<String> = engine.loaded().into_iter().map(|m| m.id).collect();
+    assert_eq!(loaded, ["next"], "one thread in all");
+}
+
+#[test]
+fn a_stop_reaches_only_the_calls_it_was_meant_for() {
+    let scratch = Scratch::new("generations");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "gen-tts", Mode::Tts, TTS, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let speak = |text: &str| Request::Speak {
+        text: text.to_string(),
+        voice: None,
+        rate: None,
+    };
+    let mut first = session.send(speak("endless"));
+    let second = session.send(Request::Voices);
+    assert!(matches!(first.next(), Some(Event::Chunk(_))));
+    first.stop();
+    let Response::Spoken { stopped, .. } = first.wait().expect("stopped") else {
+        panic!("spoken");
+    };
+    assert!(stopped);
+    assert!(
+        matches!(second.wait(), Ok(Response::Voices(_))),
+        "the call after it ran"
+    );
+    // A stop after the calls ended does not reach the next one.
+    session.stop();
+    assert_eq!(
+        session.call(speak("short")).expect("spoke"),
+        Response::Spoken {
+            frames: 3,
+            stopped: false
+        }
+    );
+}
+
+#[test]
+fn an_array_claiming_billions_of_elements_is_refused() {
+    let scratch = Scratch::new("huge");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let huge = "({load() { return {} }, embed(model, texts) { const a = []; a.length = 4e9; \
+                return texts[0] === 'outer' ? a : [a]; }})";
+    let model = spec(&scratch, "huge", Mode::Embed, huge, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    for text in ["outer", "inner"] {
+        let err = embed(&session, &[text]).expect_err("refused");
+        assert!(err.to_string().contains("over the 16777216"), "{err}");
+    }
+}
+
+#[test]
+fn a_confirmed_script_that_changed_is_refused_even_warm() {
+    let scratch = Scratch::new("confirmed");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "by-hand", Mode::Embed, EMBED, 1);
+    model.script_sha256 = Some(super::worker::sha256_hex(EMBED.as_bytes()));
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("as confirmed");
+    drop(session);
+    settled(&engine);
+    assert_eq!(engine.loaded()[0].idle, 1);
+    scratch.write("by-hand.js", format!("{EMBED}\n// changed").as_bytes());
+    let err = engine.open(&model, "a", serde_json::json!({})).expect_err("changed");
+    assert!(matches!(err.kind, ErrorKind::Load(_)), "{err}");
+    assert!(err.to_string().contains("confirm it again"), "{err}");
+    assert!(engine.loaded().is_empty(), "the warm session is not kept");
+}
+
+#[test]
+fn a_file_that_is_not_the_catalogs_is_refused_before_it_is_used() {
+    let scratch = Scratch::new("corrupt");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "copied", Mode::Embed, EMBED, 1);
+    model.file_sha256 = vec![("config.json".to_string(), super::worker::sha256_hex(b"{}"))];
+    drop(
+        engine
+            .open(&model, "a", serde_json::json!({}))
+            .expect("the catalog's file"),
+    );
+    settled(&engine);
+    engine.unload("copied");
+    std::thread::sleep(Duration::from_millis(5));
+    scratch.write("models/copied/config.json", b"[]");
+    let err = engine.open(&model, "a", serde_json::json!({})).expect_err("corrupted");
+    assert!(
+        err.to_string().contains("config.json: SHA-256") && err.to_string().contains("verify the model"),
+        "{err}"
+    );
+}
+
+#[test]
+fn loads_under_way_count_against_the_free_memory() {
+    let scratch = Scratch::new("concurrent");
+    // 3 GiB free; two 2 GiB models loading at once cannot both fit.
+    let engine = Engine::new(config(), Log::default().hooks(Some(3 << 30)));
+    let first = Arc::new(slow(&scratch, "slow-a", 300, 2048));
+    let second = slow(&scratch, "slow-b", 0, 2048);
+    let (loader, model) = (engine.clone(), Arc::clone(&first));
+    let a = std::thread::spawn(move || {
+        loader
+            .open(&model, "a", serde_json::json!({}))
+            .map(|s| s.model().to_string())
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let err = engine
+        .open(&second, "b", serde_json::json!({}))
+        .expect_err("no room while the first loads");
+    assert!(matches!(err.kind, ErrorKind::Admission(_)), "{err}");
+    assert_eq!(a.join().expect("joined").expect("the first loads"), "slow-a");
+}
+
+#[test]
+fn shutdown_reaches_a_session_still_loading() {
+    let scratch = Scratch::new("shutload");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = Arc::new(slow(&scratch, "slow-load", 10_000, 1));
+    let (loader, spec) = (engine.clone(), Arc::clone(&model));
+    let started = Instant::now();
+    let a = std::thread::spawn(move || {
+        loader
+            .open(&spec, "a", serde_json::json!({}))
+            .map(|s| s.model().to_string())
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    engine.shutdown();
+    let err = a.join().expect("joined").expect_err("closed while loading");
+    assert!(err.to_string().contains("closed"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_kept_callback_is_inert_and_a_reset_hook_replaces_the_reload() {
+    let scratch = Scratch::new("inert");
+    let log = Log::default();
+    let engine = Engine::new(config(), log.hooks(None));
+    let keeper = "({load() { return {} }, \
+                  speak(model, text, opts, onFrame) { model.kept = onFrame; onFrame(new Float32Array(1), null); }, \
+                  voices(model) { return [{id: String(model.kept(new Float32Array(1), null))}]; }})";
+    let model = spec(&scratch, "keeper", Mode::Tts, keeper, 1);
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let spoken = session.call(Request::Speak {
+        text: "x".to_string(),
+        voice: None,
+        rate: None,
+    });
+    assert_eq!(
+        spoken.expect("spoke"),
+        Response::Spoken {
+            frames: 1,
+            stopped: false
+        }
+    );
+    let events: Vec<Event> = session.send(Request::Voices).collect();
+    assert_eq!(events.len(), 1, "no chunk from the kept callback: {events:?}");
+    let Some(Event::Done(Ok(Response::Voices(voices)))) = events.first() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(voices[0]["id"], "false");
+    drop(session);
+    let counter =
+        "({load() { ec.logger.info('load'); return {n: 0} }, reset(model) { ec.logger.info('reset'); model.n = 0; }, \
+                   embed(model, texts) { model.n++; return texts.map(() => new Float32Array([model.n])); }})";
+    let model = spec(&scratch, "counter", Mode::Embed, counter, 1);
+    let first = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    embed(&first, &["x"]).expect("one");
+    assert_eq!(embed(&first, &["x"]).expect("two"), [vec![2.0]]);
+    drop(first);
+    settled(&engine);
+    let second = engine.open(&model, "b", serde_json::json!({})).expect("reused");
+    assert_eq!(embed(&second, &["x"]).expect("fresh"), [vec![1.0]]);
+    let lines: Vec<String> = log.lines().into_iter().filter(|l| l.starts_with("counter")).collect();
+    assert_eq!(lines, ["counter Info load", "counter Info reset"]);
+}
+
+#[test]
+fn one_caller_cannot_hold_every_thread() {
+    let scratch = Scratch::new("share");
+    let engine = Engine::new(
+        EngineConfig {
+            max_concurrent: 3,
+            ..config()
+        },
+        Log::default().hooks(None),
+    );
+    let model = Arc::new(spec(&scratch, "shared", Mode::Embed, EMBED, 1));
+    let a1 = engine.open(&model, "A", serde_json::json!({})).expect("one");
+    let _a2 = engine.open(&model, "A", serde_json::json!({})).expect("two");
+    let (waiter, spec_a) = (engine.clone(), Arc::clone(&model));
+    let a3 = std::thread::spawn(move || {
+        waiter
+            .open(&spec_a, "A", serde_json::json!({}))
+            .map(|s| s.model().to_string())
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while engine.queued(Mode::Embed) == 0 {
+        assert!(Instant::now() < deadline, "A's third did not wait");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let b = engine
+        .open(&model, "B", serde_json::json!({}))
+        .expect("the thread left for others");
+    assert_eq!(embed(&b, &["x"]).expect("serves").len(), 1);
+    assert_eq!(engine.queued(Mode::Embed), 1, "A still waits");
+    drop(a1);
+    assert_eq!(a3.join().expect("joined").expect("A's turn came"), "shared");
 }

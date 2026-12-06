@@ -17,7 +17,7 @@
 //! deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and its
 //! `load(weights, conf)` called once. Then each message is a contract call under `catch_unwind`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -45,14 +45,24 @@ pub(super) const STACK: usize = 8 * 1024 * 1024;
 
 const NONE: u64 = u64::MAX;
 
-/// The running call's deadline and stop, shared by the session's handle (any thread) and its runtime's interrupt.
+/// A session thread's calls and its life, shared by the engine, the session's handle (any thread) and its runtime's
+/// interrupt. Each call has a sequence number, so a stop meant for one call never reaches a later one, and `closed` is
+/// sticky: once the engine closes a session, every call and every load on it is interrupted.
 pub(super) struct Control {
     base: Instant,
     deadline_ms: AtomicU64,
+    /// The running call's sequence number; 0 when none runs.
+    current: AtomicU64,
+    /// Calls up to this sequence number are to stop.
+    stop_upto: AtomicU64,
+    /// When the latest stop was asked for.
     stop_ms: AtomicU64,
+    next: AtomicU64,
     grace: Duration,
-    /// The session thread has ended (a failed load, a panic): its slot is not reused.
+    /// The session thread has ended (a failed load, a panic, a poisoned runtime): its slot is not reused.
     dead: AtomicBool,
+    /// The engine closed the session (shutdown, a load that ran out of time).
+    closed: AtomicBool,
 }
 
 impl Control {
@@ -60,9 +70,13 @@ impl Control {
         Control {
             base: Instant::now(),
             deadline_ms: AtomicU64::new(NONE),
+            current: AtomicU64::new(0),
+            stop_upto: AtomicU64::new(0),
             stop_ms: AtomicU64::new(NONE),
+            next: AtomicU64::new(0),
             grace,
             dead: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -70,29 +84,38 @@ impl Control {
         u64::try_from(self.base.elapsed().as_millis()).unwrap_or(NONE - 1)
     }
 
-    /// A new call starts with `limit` to run and no stop.
-    fn start(&self, limit: Duration) {
+    /// A new sequence number for a call (or a load).
+    pub(super) fn next_seq(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Call `seq` starts with `limit` to run.
+    fn start(&self, seq: u64, limit: Duration) {
         let limit = u64::try_from(limit.as_millis()).unwrap_or(NONE - 1);
-        self.stop_ms.store(NONE, Ordering::SeqCst);
+        self.current.store(seq, Ordering::SeqCst);
         self.deadline_ms
             .store(self.now_ms().saturating_add(limit).min(NONE - 1), Ordering::SeqCst);
     }
 
     fn finish(&self) {
+        self.current.store(0, Ordering::SeqCst);
         self.deadline_ms.store(NONE, Ordering::SeqCst);
     }
 
-    /// Asks the running call to stop: callbacks answer `false` at once, and the script is interrupted if it has not
-    /// returned within the grace.
-    pub(super) fn stop(&self) {
-        let _ = self
-            .stop_ms
-            .compare_exchange(NONE, self.now_ms(), Ordering::SeqCst, Ordering::SeqCst);
+    /// Asks the calls up to `seq` to stop: their callbacks answer `false` at once, a call not started yet is not run,
+    /// and a running one is interrupted if it has not returned within the grace. A later call is not touched.
+    pub(super) fn stop_upto(&self, seq: u64) {
+        self.stop_ms.store(self.now_ms(), Ordering::SeqCst);
+        self.stop_upto.fetch_max(seq, Ordering::SeqCst);
     }
 
-    /// Interrupts the running call now (shutdown, idle unload of a session that is somehow busy).
+    /// Closes the session for good: the running call or load is interrupted now, and every later one refused.
     pub(super) fn kill(&self) {
-        self.deadline_ms.store(0, Ordering::SeqCst);
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     pub(super) fn dead(&self) -> bool {
@@ -103,19 +126,28 @@ impl Control {
         self.dead.store(true, Ordering::SeqCst);
     }
 
+    fn stopped_seq(&self, seq: u64) -> bool {
+        seq != 0 && seq <= self.stop_upto.load(Ordering::SeqCst)
+    }
+
+    /// Whether the running call was asked to stop.
     pub(super) fn stopped(&self) -> bool {
-        self.stop_ms.load(Ordering::SeqCst) != NONE
+        self.stopped_seq(self.current.load(Ordering::SeqCst))
     }
 
     /// Why the script should be interrupted now, if it should.
     fn reason(&self) -> Option<&'static str> {
+        if self.closed() {
+            return Some("the session was closed");
+        }
         let now = self.now_ms();
         if now >= self.deadline_ms.load(Ordering::SeqCst) {
             return Some("the call's deadline passed");
         }
-        let stop = self.stop_ms.load(Ordering::SeqCst);
         let grace = u64::try_from(self.grace.as_millis()).unwrap_or(0);
-        (stop != NONE && now >= stop.saturating_add(grace)).then_some("it was stopped and did not return")
+        let since = self.stop_ms.load(Ordering::SeqCst);
+        (self.stopped() && since != NONE && now >= since.saturating_add(grace))
+            .then_some("it was stopped and did not return")
     }
 }
 
@@ -131,12 +163,14 @@ impl Host for SessionHost {
 /// What a session thread is told.
 pub(super) enum ToWorker {
     Call {
+        seq: u64,
         request: Request,
         options: serde_json::Value,
         timeout: Duration,
         reply: Sender<Event>,
     },
-    /// The caller let the session go: drop the stream it had, so the next caller starts clean.
+    /// The caller let the session go: drop its stream, give the model a fresh state (`reset(model)` when the script
+    /// has one, `load` again otherwise), then tell the engine through `Start::released`.
     Release,
 }
 
@@ -145,17 +179,26 @@ pub(super) struct Start {
     pub model: String,
     pub mode: Mode,
     pub script: PathBuf,
+    /// The SHA-256 its script was confirmed with (a model added by hand): a script that differs is not run.
+    pub script_sha256: Option<String>,
     pub settings: serde_json::Value,
     pub dir: PathBuf,
     pub files: Vec<String>,
+    /// The catalog's SHA-256 of files, checked (memoized by file identity) before the first load.
+    pub file_sha256: Vec<(String, String)>,
     pub device: candle_core::Device,
     pub heap_bytes: usize,
     pub load_timeout: Duration,
     pub logger: ScriptLogger,
+    /// Called after a release with whether the session can serve again.
+    pub released: Released,
 }
 
 /// Where a session's `ec.logger` writes.
 pub(super) type ScriptLogger = Arc<dyn Fn(LogLevel, &str) + Send + Sync>;
+
+/// The engine's hook for a finished release.
+pub(super) type Released = Box<dyn Fn(bool) + Send>;
 
 /// A session's runtime and the script's objects; the runtime drops last.
 struct Loaded {
@@ -166,8 +209,8 @@ struct Loaded {
     runtime: Runtime,
 }
 
-/// The session thread's body: start, report the load on `loaded`, then serve messages until the channel closes or a
-/// panic ends the session.
+/// The session thread's body: start, report the load on `loaded`, then serve messages until the channel closes or the
+/// session ends (a panic, a poisoned runtime, a failed reset).
 pub(super) fn run(
     start: Start,
     control: Arc<Control>,
@@ -179,13 +222,19 @@ pub(super) fn run(
     let model = start.model.clone();
     let mode = start.mode;
     let fail = |kind| SessionError::new(&model, mode, kind);
-    control.start(start.load_timeout);
+    control.start(control.next_seq(), start.load_timeout);
     let made = catch_unwind(AssertUnwindSafe(|| load(&start, &control)));
     control.finish();
     let mut session = match made {
-        Ok(Ok(session)) => {
+        Ok(Ok(session)) if !control.closed() => {
             let _ = loaded.send(Ok(()));
             session
+        }
+        Ok(Ok(_)) => {
+            control.mark_dead();
+            let closed = ErrorKind::Closed("the session was closed while loading".to_string());
+            let _ = loaded.send(Err(fail(closed)));
+            return;
         }
         Ok(Err(kind)) => {
             control.mark_dead();
@@ -203,15 +252,40 @@ pub(super) fn run(
         match message {
             ToWorker::Release => {
                 session.stream = None;
+                control.start(control.next_seq(), start.load_timeout);
+                let fresh = !control.closed()
+                    && matches!(
+                        catch_unwind(AssertUnwindSafe(|| reset(&mut session, &start, &control))),
+                        Ok(Ok(()))
+                    );
+                control.finish();
                 let _ = session.runtime.run_gc();
+                if !fresh {
+                    control.mark_dead();
+                }
+                (start.released)(fresh);
+                if !fresh {
+                    return;
+                }
             }
             ToWorker::Call {
+                seq,
                 request,
                 options,
                 timeout,
                 reply,
             } => {
-                control.start(timeout);
+                if control.closed() {
+                    let closed = ErrorKind::Closed("the session was closed".to_string());
+                    let _ = reply.send(Event::Done(Err(fail(closed))));
+                    continue;
+                }
+                if control.stopped_seq(seq) {
+                    let text = "it was stopped before it started".to_string();
+                    let _ = reply.send(Event::Done(Err(fail(ErrorKind::Interrupted(text)))));
+                    continue;
+                }
+                control.start(seq, timeout);
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     call(&mut session, &start, &control, request, &options, &reply)
                 }));
@@ -219,6 +293,9 @@ pub(super) fn run(
                 match outcome {
                     Ok(result) => {
                         let _ = reply.send(Event::Done(result.map_err(fail)));
+                        if control.dead() {
+                            return;
+                        }
                     }
                     Err(panic) => {
                         let text = panic_text(&panic);
@@ -244,17 +321,54 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-/// An engine error as a session error's kind: an interrupt as such, a thrown error with its message and stack.
+/// An engine error as a session error's kind: an interrupt as such, a thrown error with its message and stack. A
+/// poisoned runtime ends the session.
 fn script_error(js: &mut impl Js, control: &Control, err: RuntimeError) -> ErrorKind {
     match err {
         RuntimeError::Interrupted => ErrorKind::Interrupted(control.reason().unwrap_or("interrupted").to_string()),
-        RuntimeError::Poisoned => ErrorKind::Closed("the runtime is poisoned".to_string()),
+        RuntimeError::Poisoned => {
+            control.mark_dead();
+            ErrorKind::Closed("the runtime is poisoned".to_string())
+        }
         RuntimeError::OutOfMemory => ErrorKind::Script("out of memory: the session's heap cap was reached".to_string()),
         other => ErrorKind::Script(exception_text(js, other)),
     }
 }
 
+/// The SHA-256 of bytes, lower case hex.
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The checks before anything runs: the catalog's hashes of the model's files (memoized by file identity, so a file
+/// copied in by hand is checked once before its first use), and the script's confirmed hash.
+fn checked_source(start: &Start) -> Result<String, ErrorKind> {
+    for (file, expected) in &start.file_sha256 {
+        let path = start.dir.join(file);
+        let actual = crate::store::sha256_memo(&path).map_err(|e| ErrorKind::Load(e.to_string()))?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(ErrorKind::Load(format!(
+                "{file}: SHA-256 {actual} is not the catalog's {expected}; verify the model"
+            )));
+        }
+    }
+    let shown = start.script.display();
+    let bytes = std::fs::read(&start.script).map_err(|e| ErrorKind::Load(format!("{shown}: {e}")))?;
+    if let Some(expected) = &start.script_sha256 {
+        let actual = sha256_hex(&bytes);
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(ErrorKind::Load(format!(
+                "{shown}: the script changed since it was confirmed (SHA-256 {actual}, confirmed {expected}); \
+                 confirm it again"
+            )));
+        }
+    }
+    String::from_utf8(bytes).map_err(|e| ErrorKind::Load(format!("{shown}: {e}")))
+}
+
 fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
+    let source = checked_source(start)?;
     let options = RuntimeOptions {
         heap: HeapLimits {
             max_bytes: start.heap_bytes,
@@ -269,8 +383,6 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         logger: Arc::clone(&start.logger),
     };
     js::install(&mut context, env).map_err(|e| ErrorKind::Load(format!("installing ec: {e}")))?;
-    let source = std::fs::read_to_string(&start.script)
-        .map_err(|e| ErrorKind::Load(format!("{}: {e}", start.script.display())))?;
     let filename = start.script.display().to_string();
     let value = context
         .eval_with_filename(&source, &filename)
@@ -281,16 +393,7 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
             kind_of(&mut context.clone(), &value)
         )));
     };
-    let load =
-        function(&mut context.clone(), &script, "load").map_err(|e| ErrorKind::Load(format!("{filename}: {e}")))?;
-    let weights = weights_value(&mut context.clone(), start).map_err(ErrorKind::Load)?;
-    let conf = json_to_js(&mut context.clone(), &start.settings).map_err(ErrorKind::Load)?;
-    let mut cx = context.clone();
-    let model = cx
-        .call(&load, Value::Object(script.clone()), &[weights, conf])
-        .map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))?;
-    let model =
-        settle(&runtime, &mut cx, model).map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))?;
+    let model = call_load(&runtime, &context, &script, start, control)?;
     Ok(Loaded {
         context,
         script,
@@ -298,6 +401,48 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         stream: None,
         runtime,
     })
+}
+
+/// The script's `load(weights, conf)`.
+fn call_load(
+    runtime: &Runtime,
+    context: &Context,
+    script: &ObjectRef,
+    start: &Start,
+    control: &Control,
+) -> Result<Value, ErrorKind> {
+    let filename = start.script.display().to_string();
+    let mut cx = context.clone();
+    let load = function(&mut cx, script, "load").map_err(|e| ErrorKind::Load(format!("{filename}: {e}")))?;
+    let weights = weights_value(&mut cx, start).map_err(ErrorKind::Load)?;
+    let conf = json_to_js(&mut cx, &start.settings).map_err(ErrorKind::Load)?;
+    let model = cx
+        .call(&load, Value::Object(script.clone()), &[weights, conf])
+        .map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))?;
+    settle(runtime, &mut cx, model).map_err(|e| ErrorKind::Load(error_text(&mut context.clone(), control, e)))
+}
+
+/// A fresh model state for the next caller: `reset(model)` when the script has it, else `load` again (cheap by the
+/// contract: the weights are the process's already).
+fn reset(session: &mut Loaded, start: &Start, control: &Control) -> Result<(), ErrorKind> {
+    let mut cx = session.context.clone();
+    if let Ok(reset) = function(&mut cx, &session.script, "reset") {
+        let value = cx
+            .call(
+                &reset,
+                Value::Object(session.script.clone()),
+                std::slice::from_ref(&session.model),
+            )
+            .and_then(|v| settle(&session.runtime, &mut cx, v))
+            .map_err(|e| script_error(&mut cx, control, e))?;
+        // A reset may give the model back, or a new one; anything else keeps the one it reset.
+        if value.as_object().is_some() {
+            session.model = value;
+        }
+        return Ok(());
+    }
+    session.model = call_load(&session.runtime, &session.context, &session.script, start, control)?;
+    Ok(())
 }
 
 fn error_text(js: &mut impl Js, control: &Control, err: RuntimeError) -> String {
@@ -422,15 +567,18 @@ fn call(
     };
     let frames = Rc::new(Cell::new(0usize));
     let stopped = Rc::new(Cell::new(false));
+    // The callback's way to the caller, taken away when the call returns: a callback the script kept is inert.
+    let channel = Rc::new(RefCell::new(Some(reply.clone())));
     let mut args = args;
     if matches!(request, Request::Speak { .. } | Request::Generate { .. }) {
-        let callback = stream_callback(&mut cx, &request, reply, control, &frames, &stopped).map_err(contract)?;
+        let callback = stream_callback(&mut cx, &request, &channel, control, &frames, &stopped).map_err(contract)?;
         args.push(callback);
     }
     let result = cx
         .call(&callable, this, &args)
-        .and_then(|value| settle(&session.runtime, &mut cx, value))
-        .map_err(|e| script_error(&mut cx, control, e))?;
+        .and_then(|value| settle(&session.runtime, &mut cx, value));
+    channel.borrow_mut().take();
+    let result = result.map_err(|e| script_error(&mut cx, control, e))?;
     let name = request.function();
     let shape = |text: String| ErrorKind::Contract(format!("'{name}' returned {text}"));
     Ok(match request {
@@ -548,17 +696,17 @@ fn arguments(
 }
 
 /// `onFrame(pcm24k, timings)` or `onToken(token)`: each call sends a chunk on the request's channel and answers
-/// `false` (stop the loop) once the caller asked to stop or went away.
+/// `false` (stop the loop) once the caller asked to stop or went away, or its call has returned.
 fn stream_callback(
     cx: &mut Context,
     request: &Request,
-    reply: &Sender<Event>,
+    channel: &Rc<RefCell<Option<Sender<Event>>>>,
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
 ) -> Result<Value, String> {
     let speak = matches!(request, Request::Speak { .. });
-    let reply = reply.clone();
+    let channel = Rc::clone(channel);
     let count = Rc::clone(count);
     let stopped = Rc::clone(stopped);
     let control = Arc::clone(control);
@@ -567,6 +715,9 @@ fn stream_callback(
         .new_function(
             FunctionOptions::new(name).length(if speak { 2 } else { 1 }),
             move |scope: &mut Scope<'_>| {
+                if channel.borrow().is_none() {
+                    return Ok(Value::Bool(false));
+                }
                 if stopped.get() || control.stopped() {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
@@ -585,7 +736,11 @@ fn stream_callback(
                     Chunk::Token { token }
                 };
                 count.set(count.get() + 1);
-                if reply.send(Event::Chunk(chunk)).is_err() {
+                let sent = channel
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|reply| reply.send(Event::Chunk(chunk)).is_ok());
+                if !sent {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
                 }

@@ -15,13 +15,12 @@
 //! The compute threads (plans/Machine-Learning.md §2.1.4, "Two thread counts"): candle, gemm and tokenizers compute on
 //! rayon's global pool, which `ml@threads` sizes once per process, before anything computes; the default leaves half
 //! the logical cores for requests and calls' media threads. The pool's threads, and the session threads, run at a low
-//! priority, so a transcription does not break a call's audio:
+//! priority where that can be done without `unsafe`, so a transcription does not break a call's audio:
 //!
-//! - **Linux**: the thread's nice value is raised to 10 (`setpriority` on its thread id; Linux applies nice per
-//!   thread). Lowering a priority needs no privilege.
-//! - **macOS**: the thread's QoS class is set to utility (`pthread_set_qos_class_self_np`), which the scheduler runs
-//!   below the default and user-interactive classes and, on Apple silicon, prefers to place on efficiency cores.
-//! - **Other systems** (Windows): left at the normal priority.
+//! - **Linux** (and Android): the thread's nice value is raised to 10 (`setpriority` on its thread id, through rustix;
+//!   Linux applies nice per thread). Lowering a priority needs no privilege.
+//! - **macOS and others**: left at the normal priority (macOS's per-thread QoS class has no safe binding); the bounded
+//!   pool is what leaves cores for the rest.
 
 use std::sync::OnceLock;
 
@@ -57,14 +56,7 @@ pub fn init_compute_pool(threads: usize) -> usize {
 /// ignored.
 pub fn lower_priority() {
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: gettid and setpriority have no memory preconditions; the result is only a status.
-    unsafe {
-        let tid = libc::gettid();
-        let _ = libc::setpriority(libc::PRIO_PROCESS as _, tid as libc::id_t, 10);
-    }
-    #[cfg(target_vendor = "apple")]
-    // SAFETY: sets the calling thread's own QoS class; no memory is passed.
-    unsafe {
-        let _ = libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    {
+        let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), 10);
     }
 }

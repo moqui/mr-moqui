@@ -13,6 +13,7 @@
  */
 
 use super::linux::{parse_cpuinfo, parse_meminfo};
+use super::macos::{parse_sysctl, parse_vm_stat};
 use super::*;
 
 #[test]
@@ -100,4 +101,19 @@ fn linux_proc_files_parse() {
     let memory = parse_meminfo("MemTotal:       16384000 kB\nMemFree:  100 kB\nMemAvailable:    8192000 kB\n");
     assert_eq!(memory.total_bytes, Some(16_384_000 * 1024));
     assert_eq!(memory.available_bytes, Some(8_192_000 * 1024));
+}
+
+#[test]
+fn macos_command_output_parses() {
+    let vm_stat =
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               10.\n\
+                   Pages active:                            500.\nPages inactive:                           20.\n\
+                   Pages speculative:                         5.\n";
+    assert_eq!(parse_vm_stat(vm_stat), Some(35 * 16384));
+    assert_eq!(parse_vm_stat("no header\n"), None);
+    assert_eq!(
+        parse_sysctl("Apple M1 Pro\n8\n34359738368\n"),
+        (Some("Apple M1 Pro".to_string()), Some(8), Some(34_359_738_368))
+    );
+    assert_eq!(parse_sysctl(""), (None, None, None));
 }
