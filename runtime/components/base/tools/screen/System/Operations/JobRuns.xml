@@ -23,13 +23,16 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Job runs" default-menu-index="2" menu-image="sym_o_history" menu-image-type="icon">
     <parameter name="jobName"/>
     <parameter name="state"/>
-    <parameter name="fromDate"/>
-    <parameter name="thruDate"/>
+    <parameter name="startTime_period"/><parameter name="startTime_poffset"/><parameter name="startTime_pdate"/>
+    <parameter name="startTime_from"/><parameter name="startTime_thru"/>
     <parameter name="pageIndex"/>
 
     <actions>
+        <!-- the date-period's range, [from, thru) as millis, which the service reads -->
+        <script>const periodRange = ec.user.getPeriodRange('startTime', context); periodFrom = periodRange[0] == null ? null : ec.user.timestampMillis(periodRange[0])
+            periodThru = periodRange[1] == null ? null : ec.user.timestampMillis(periodRange[1])</script>
         <service-call name="org.moqui.admin.OperationServices.find#JobRuns" out-map="found" transaction="force-new" ignore-error="true"
-                in-map="{jobName:(jobName || null), state:(state || null), fromDate:(fromDate || null), thruDate:(thruDate || null),
+                in-map="{jobName:(jobName || null), state:(state || null), fromDate:periodFrom, thruDate:periodThru,
                     pageIndex:(pageIndex || 0), pageSize:50}"/>
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.runList"/>
@@ -49,7 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
             runsPageRangeLow = runsCount ? runsPageIndex * runsPageSize + 1 : 0
             runsPageRangeHigh = Math.min((runsPageIndex + 1) * runsPageSize, runsCount)
             stateOptions = Array.from(found?.stateList || []).map(row => ({value: row.state, label: row.text}))
-            findValues = {jobName: jobName, state: state || 'all', fromDate: fromDate, thruDate: thruDate}
+            findValues = {jobName: jobName, state: state || 'all', startTime_period: startTime_period,
+                startTime_poffset: startTime_poffset, startTime_pdate: startTime_pdate, startTime_from: startTime_from,
+                startTime_thru: startTime_thru}
         ]]></script>
     </actions>
     <widgets>
@@ -69,11 +74,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="state">
                         <default-field title="State"><drop-down><list-options list="stateOptions" key="${value}" text="${label}"/></drop-down></default-field>
                     </field>
-                    <field name="fromDate"><default-field title="From" tooltip="Empty shows the last ${found.defaultDays} days; at most ${found.rangeDays} days at a time"><date-time type="date"/></default-field></field>
-                    <field name="thruDate"><default-field title="Before"><date-time type="date"/></default-field></field>
+                    <field name="startTime"><default-field title="Started" tooltip="Empty shows the last ${found.defaultDays} days; at most ${found.rangeDays} days at a time"><date-period/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout>
-                        <field-row-big><field-ref name="jobName"/><field-ref name="state"/><field-ref name="fromDate"/><field-ref name="thruDate"/><field-ref name="submitButton"/></field-row-big>
+                        <field-row-big><field-ref name="jobName"/><field-ref name="state"/><field-ref name="startTime"/><field-ref name="submitButton"/></field-row-big>
                     </field-layout>
                 </form-single>
                 <label type="p" style="m-muted" condition="!runs.length" text="No run matches."/>

@@ -29,15 +29,18 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="kind"/>
     <parameter name="targetId"/>
     <parameter name="state"/>
-    <parameter name="fromDate"/>
-    <parameter name="thruDate"/>
+    <parameter name="startedDate_period"/><parameter name="startedDate_poffset"/><parameter name="startedDate_pdate"/>
+    <parameter name="startedDate_from"/><parameter name="startedDate_thru"/>
     <parameter name="pageIndex"/>
 
     <actions>
+        <!-- the date-period's range, [from, thru) as millis, which the service reads -->
+        <script>const periodRange = ec.user.getPeriodRange('startedDate', context); periodFrom = periodRange[0] == null ? null : ec.user.timestampMillis(periodRange[0])
+            periodThru = periodRange[1] == null ? null : ec.user.timestampMillis(periodRange[1])</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <!-- a refusal is shown as its reason (AdminCalls.read; ignore-error would clear it) -->
         <set field="called" from="ec.resource.script('component://framework/service/org/moqui/admin/AdminCalls.js').read('org.moqui.admin.DataTransferServices.find#ExportRuns',
-                {kind:(kind || null), targetId:(targetId || null), state:(state || null), fromDate:(fromDate || null), thruDate:(thruDate || null),
+                {kind:(kind || null), targetId:(targetId || null), state:(state || null), fromDate:periodFrom, thruDate:periodThru,
                     pageIndex:Math.max(Number(pageIndex) || 0, 0)}, 'they could not be read')"/>
         <set field="found" from="called.out"/>
         <set field="failure" from="called.failure"/>
@@ -60,7 +63,8 @@ along with this software (see the LICENSE.md file). If not, see
             // path by its url and parameters. A link carries what its target declares of this screen's context, so this
             // screen's own find values are sent empty
             const mountLib = ec.resource.script('component://tools/template/AdminMount.js')
-            const ownEmpty = {kind: '', targetId: '', state: '', fromDate: '', thruDate: '', pageIndex: ''}
+            const ownEmpty = {kind: '', targetId: '', state: '', startedDate_period: '', startedDate_poffset: '',
+                startedDate_pdate: '', startedDate_from: '', startedDate_thru: '', pageIndex: ''}
             const ownerLink = target => {
                 const link = (!target.exportHere && target.ownerRoute ? mountLib.link(mount.routes, target.ownerRoute) : null) || {}
                 return {ownerHref: link.plain ? link.href : '', ownerUrl: link.plain ? '' : link.url || '',
@@ -75,7 +79,9 @@ along with this software (see the LICENSE.md file). If not, see
             kindOptions = Array.from(found?.kindList || []).map(row => ({value: row.kind, label: row.text}))
             stateOptions = Array.from(found?.stateList || []).map(row => ({value: row.state, label: row.text}))
             unansweredText = Array.from(found?.unansweredTargetList || []).map(target => target.title).join(', ')
-            findValues = {kind: kind, targetId: targetId, state: state, fromDate: fromDate, thruDate: thruDate}
+            findValues = {kind: kind, targetId: targetId, state: state, startedDate_period: startedDate_period,
+                startedDate_poffset: startedDate_poffset, startedDate_pdate: startedDate_pdate, startedDate_from: startedDate_from,
+                startedDate_thru: startedDate_thru}
         ]]></script>
     </actions>
     <widgets>
@@ -95,11 +101,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="state">
                         <default-field title="State"><drop-down allow-empty="true"><list-options list="stateOptions" key="${value}" text="${label}"/></drop-down></default-field>
                     </field>
-                    <field name="fromDate"><default-field title="From" tooltip="Empty shows the last ${found.defaultDays} days; at most ${found.rangeDays} days at a time"><date-time type="date"/></default-field></field>
-                    <field name="thruDate"><default-field title="Before"><date-time type="date"/></default-field></field>
+                    <field name="startedDate"><default-field title="Started" tooltip="Empty shows the last ${found.defaultDays} days; at most ${found.rangeDays} days at a time"><date-period/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout>
-                        <field-row-big><field-ref name="kind"/><field-ref name="targetId"/><field-ref name="state"/><field-ref name="fromDate"/><field-ref name="thruDate"/><field-ref name="submitButton"/></field-row-big>
+                        <field-row-big><field-ref name="kind"/><field-ref name="targetId"/><field-ref name="state"/><field-ref name="startedDate"/><field-ref name="submitButton"/></field-row-big>
                     </field-layout>
                 </form-single>
                 <label type="p" style="text-warning" condition="!!unansweredText" text="Not answered just now, so not listed: ${unansweredText}."/>
