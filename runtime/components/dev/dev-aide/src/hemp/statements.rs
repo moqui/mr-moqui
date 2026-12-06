@@ -543,8 +543,7 @@ fn statement_row(
         "reference": format!("{}:{DIR}/{name}#{}", set.component, statement.id),
         "text": statement.text, "removed": statement.removed,
         "activities": activities,
-        "activitiesText": activities.iter().map(|a| a["sentence"].as_str().unwrap_or_default().to_string())
-            .collect::<Vec<_>>().join("; "),
+        "activitiesText": super::join_sentences(activities.iter().map(|a| a["sentence"].as_str().unwrap_or_default())),
         "implements": statement.implements, "code": statement.code,
         "implementsText": statement.implements.iter().chain(statement.code.iter()).cloned().collect::<Vec<_>>().join(", "),
     })

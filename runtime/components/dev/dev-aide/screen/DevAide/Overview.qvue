@@ -52,8 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
         </q-banner>
         <div v-if="notes.length" class="text-caption m-muted q-mb-xs" id="OverviewNotes">{{ notes.join(' ') }}</div>
         <div v-if="error" role="alert" class="text-negative q-pa-sm">{{ error }}</div>
-        <div v-if="!ready && !error" class="q-pa-md m-muted" id="DevOverviewLoading">{{ t('Loading the Overview…') }}</div>
-        <m-pan-zoom v-if="ready" ref="layer" class="m-dev-overview-map" height="calc(100vh - 13rem)" controls :min-zoom="0.2" :max-zoom="2"
+        <!-- the map shows once both its places and the counts are in, so it never shows its cards without counts -->
+        <div v-if="!showMap && !error" class="q-pa-md m-muted" id="DevOverviewLoading">{{ t('Loading the Overview…') }}</div>
+        <m-pan-zoom v-if="showMap" ref="layer" class="m-dev-overview-map" height="calc(100vh - 13rem)" controls :min-zoom="0.2" :max-zoom="2"
             :aria-label="t('The HEMP artifacts of') + ' ' + hemp.component">
             <template v-slot:under>
                 <svg width="1" height="1" aria-hidden="true" class="m-dev-overview-lines">
@@ -106,13 +107,14 @@ along with this software (see the LICENSE.md file). If not, see
 module.exports = {
     inject: { mScreen: { default: null } },
     data() {
-        return { ready: false, loaded: false, error: '', busy: '', component: '', hemp: {}, groups: [], siteRoots: [], hasSite: true,
+        return { ready: false, loaded: false, loading: false, error: '', busy: '', component: '', hemp: {}, groups: [], siteRoots: [], hasSite: true,
             restart: { needed: false }, map: null, requestNumber: 0 };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || '/qapps/dev/Overview'; },
         asked() { return ((this.mScreen && this.mScreen.parameters) || {}).component || ''; },
         narrow() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
+        showMap() { return this.ready && this.loaded; },
         listUrl() {
             const shown = this.component || this.asked;
             return this.base.replace(/Overview$/, 'OverviewList') + (shown ? '?component=' + encodeURIComponent(shown) : '');
@@ -136,23 +138,32 @@ module.exports = {
             return notes;
         }
     },
+    // The counts load on mount whichever form shows first, and again on a wide form that has none (a load that failed or
+    // was lost to a quick narrow and wide switch); the map's scripts load only for the wide form. Neither waits on the other.
     watch: {
-        asked() { if (this.ready) this.load(); },
-        narrow(now) { if (!now) this.start(); }
+        asked() { this.load(); },
+        narrow(now) {
+            if (now) return;
+            this.start();
+            if (!this.loaded && !this.loading) this.load();
+            else if (this.showMap) this.$nextTick(() => this.fitWidth());
+        },
+        showMap(now) { if (now) this.$nextTick(() => this.fitWidth()); }
     },
     mounted() {
         this.addStyle();
+        this.load();
         if (!this.narrow) this.start();
     },
     methods: {
-        // the map's places and m-pan-zoom (/devstatic/DevAide.js, /js/WebrootCode.js), once, then the counts
+        // the map's places and m-pan-zoom (/devstatic/DevAide.js, /js/WebrootCode.js), once; the counts load by themselves
         start() {
             const moqui = window.moqui;
             if (this.starting) return;
             this.starting = true;
             moqui.loadScript('/devstatic/DevAide.js', null, () => !!(moqui.devAide && moqui.devAide.pure && moqui.devAide.pure.hempMap))
                 .then(() => moqui.loadScript('/js/WebrootCode.js', null, () => !!(moqui.codeEditor && moqui.codeEditor.components)))
-                .then(() => { this.map = moqui.devAide.pure.hempMap; this.ready = true; return this.load(); })
+                .then(() => { this.map = moqui.devAide.pure.hempMap; this.ready = true; })
                 .catch((err) => { this.error = this.t('The Overview could not load:') + ' ' + ((err && err.message) || err); });
         },
         t(text) { return window.moqui.l10n ? window.moqui.l10n.localize(text) : text; },
@@ -178,6 +189,7 @@ module.exports = {
         async load() {
             const serial = ++this.requestNumber;
             this.error = '';
+            this.loading = true;
             try {
                 const result = await window.moqui.request(this.url('overview'), { params: this.asked ? { component: this.asked } : {} });
                 if (serial !== this.requestNumber) return;
@@ -189,10 +201,17 @@ module.exports = {
                 this.restart = data.restart || { needed: false };
                 this.component = this.hemp.component || '';
                 this.loaded = true;
-                this.$nextTick(() => this.fitWidth());
+                if (this.showMap) this.$nextTick(() => this.fitWidth());
             } catch (err) {
-                if (serial === this.requestNumber) this.error = this.pure().errorText(err);
+                if (serial === this.requestNumber) this.error = this.errorText(err);
+            } finally {
+                if (serial === this.requestNumber) this.loading = false;
             }
+        },
+        // DevAide.js's errorText once it is loaded; the counts may fail before the map's scripts are in
+        errorText(err) {
+            const devAide = window.moqui.devAide;
+            return devAide && devAide.pure ? devAide.pure.errorText(err) : (err && err.message) || String(err);
         },
         pick(value) {
             if (!value || value === this.asked) return;

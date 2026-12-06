@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     whose message has the line "Activity: <the activity>" (VcsServices.get#ActivityCommits, read by whole line), newest
     first, whoever made them: Publish, an agent or a terminal. A list only: a commit is not walked by the trace and
     changes no state. -->
+<!-- hemp: dev-aide:outline/StoryEditor -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" standalone="true">
     <parameter name="activity" required="true"/>

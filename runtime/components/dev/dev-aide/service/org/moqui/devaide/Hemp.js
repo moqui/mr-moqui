@@ -274,6 +274,8 @@ const ABOUT = {
     "Business Case": "Gathering-Requirements.md#business-case",
     "Overlap Description": "Building-on-Existing-Systems.md#overlap-description",
     "Gap Description": "Building-on-Existing-Systems.md#gap-description",
+    // the help of the Overlaps and Gaps screen, which edits both: the whole chapter
+    "Overlap and Gap Description": "Building-on-Existing-Systems.md",
     "Screen Outline": "User-Interface-Design.md#screen-outline",
     "Functional Wireframe": "User-Interface-Design.md#wireframe-and-prototype",
     "Screen Flow Diagram": "User-Interface-Design.md#screen-flow-and-menu-structure",
@@ -304,6 +306,7 @@ const HELP_TITLES = {
     "Requirement Statement": "About Requirement Statements",
     "Experience Story": "About Experience Stories",
     "Business Case": "About the Business Case",
+    "Overlap and Gap Description": "About Overlap and Gap Descriptions",
     Board: "About Boards",
     "Screen Outline": "About Screen Outlines",
     "Screen Flow Diagram": "About the Screen Flow Diagram",
@@ -329,8 +332,35 @@ function rowOf([name, role, text, path]) {
     return {name, role, text, url: path ? DEV + path : "", screenNote: path ? "" : "no screen yet", bookUrl: BOOK + ABOUT[name]}
 }
 
+// Artifact rows with each one's counts from get#HempOverview (src/overview.rs), its cards by the artifact's name: a row
+// gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed, and its screen's url
+// carries the component counted, so the screen opens on it. An artifact the answer has no card for keeps empty counts.
+function withCounts(rows, hemp) {
+    const cards = {}
+    for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
+    const component = (hemp && hemp.component) || ""
+    return rows.map(row => {
+        const card = cards[row.name] || {}
+        return Object.assign({}, row, {
+            url: componentUrl(row.url, component),
+            count: card.count == null ? "" : String(card.count),
+            countText: card.countText || "",
+            coverageText: card.coverageText || "",
+            splitText: card.splitText || "",
+            dimmed: !!card.dimmed
+        })
+    })
+}
+
+// url with the component as its component parameter; url as it is when either is empty.
+function componentUrl(url, component) {
+    if (!url || !component) return url
+    return url + (url.includes("?") ? "&" : "?") + "component=" + encodeURIComponent(component)
+}
+
 // A phase by its key (Requirements, ExistingSystem, ...), with its artifacts as rows and its links; null for another key.
-function phase(key) {
+// Given get#HempOverview's answer, each artifact has its counts (plans/Dev-HEMP.md 4: "its artifacts with counts").
+function phase(key, hemp) {
     const found = PHASES.find(item => item.key === key)
     if (!found) return null
     return {
@@ -341,7 +371,7 @@ function phase(key) {
         book: found.book,
         bookUrl: BOOK + found.book,
         url: DEV + found.key,
-        artifacts: found.artifacts.map(rowOf)
+        artifacts: withCounts(found.artifacts.map(rowOf), hemp)
     }
 }
 
@@ -358,26 +388,9 @@ function groups() {
     }))
 }
 
-// The Overview's groups with each artifact's counts from get#HempOverview (src/overview.rs), its cards by the artifact's
-// name: a row gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed. An
-// artifact the answer has no card for keeps empty counts.
+// The Overview's groups with each artifact's counts from get#HempOverview (withCounts).
 function overview(hemp) {
-    const cards = {}
-    for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
-    return groups().map(group =>
-        Object.assign({}, group, {
-            artifacts: group.artifacts.map(row => {
-                const card = cards[row.name] || {}
-                return Object.assign({}, row, {
-                    count: card.count == null ? "" : String(card.count),
-                    countText: card.countText || "",
-                    coverageText: card.coverageText || "",
-                    splitText: card.splitText || "",
-                    dimmed: !!card.dimmed
-                })
-            })
-        })
-    )
+    return groups().map(group => Object.assign({}, group, {artifacts: withCounts(group.artifacts, hemp)}))
 }
 
 ;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, HELP_TITLES, phase, groups, overview, help})

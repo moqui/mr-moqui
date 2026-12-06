@@ -64,7 +64,8 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Book** | `Book` | The HEMP book, a chapter a page |
 
 A phase's page quotes the high-level activity chapter 2 of the book gives it, says who does it, lists its artifacts
-(each linking its screen where Dev AIDE has one) and links its chapter in the Book (About). The artifacts' own screens
+(each linking its screen where Dev AIDE has one, with its count and coverage line for the component picked, the
+Overview's; a worktree's set counts as its component) and links its chapter in the Book (About). The artifacts' own screens
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
@@ -120,7 +121,7 @@ written and the index's own counts wait.
 | Screen | outlines with a finished screen | |
 | Service & API | the component's services (index) | |
 | High Level Test Scenario | scenarios | stories with one |
-| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | specs a scenario names |
+| Low Level (Task) Test Scenario | the component's regression specs, `test/` and `test/client/` (index) | |
 
 ### Requirements
 
@@ -260,7 +261,8 @@ only, its actions shown disabled with the reason.
   rule for where an edit goes), writes the link and its tag in one change set, and opens the entity modeler on it.
 - **Data Mapping** (`TechnicalDesign/DataMapping.xml`): by entity, every screen outline and system interface field that
   maps (`maps`) to one of its fields, read from the HEMP files of the sets in scope (at most 500, an entity to narrow
-  them), each opening its outline or interface, a field the index no longer has marked.
+  them), each opening its outline or interface, a field the index no longer has marked "not in the model", and one
+  whose package is not loaded "not verifiable: package ... is not loaded" (nothing to check it against).
 - **Process Outline** (`TechnicalDesign/ProcessOutlines.xml`): `hemp/process/<Name>.xml`, a trigger and steps in pseudo
   code (`t....`), edited in rows, moved, deleted and restored, with Activities and Built as: the service, or an ECA rule
   with an `id`, it became (a process a job runs names the job's service).
@@ -639,10 +641,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   the lock is on comes back as a problem with nothing proposed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
-- `vcs` (git reads and writes, each write an approval) and **`hosting`**: a connected group server's merge requests,
-  review threads, checks, a job's log and failed tests, and an issue, as untrusted data; it opens a merge request,
-  comments and replies only by your approval, never approves, merges, re-runs, resolves or signs, and is refused the
-  diff of a merge request whose authors have not signed.
+- `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
+  activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
+  connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
+  untrusted data; it opens a merge request, comments and replies only by your approval, never approves, merges,
+  re-runs, resolves or signs, and is refused the diff of a merge request whose authors have not signed.
 
 **Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
 under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work

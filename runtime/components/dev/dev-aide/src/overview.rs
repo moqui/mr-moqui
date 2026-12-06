@@ -1180,7 +1180,6 @@ pub(crate) fn count(
     ));
     let mut scenarios = Tally::default();
     let mut tested: BTreeSet<&str> = BTreeSet::new();
-    let mut named_specs: BTreeSet<&str> = BTreeSet::new();
     for set in &counted.sets {
         for scenario in &set.scenarios {
             let reached = counted.stories.contains(&scenario.story);
@@ -1191,7 +1190,6 @@ pub(crate) fn count(
             if reached {
                 tested.insert(scenario.story.as_str());
             }
-            named_specs.extend(scenario.specs.iter().filter(|id| found(id)).map(String::as_str));
         }
     }
     let story_total = stories.total();
@@ -1205,15 +1203,14 @@ pub(crate) fn count(
             format!("{} of {story_total} stories with one", tested.len()),
         ),
     ));
-    let mut specs = index_card(
+    // the component's regression specs, with no coverage line: a scenario's spec is in the acceptance suite (§7.5,
+    // amended 2026-12-05), so "specs a scenario names" would always read 0 (§6, amended 2026-12-05)
+    cards.push(index_card(
         "Low Level (Task) Test Scenario",
         built.map(|built| built.specs),
         "spec",
         "specs",
-    );
-    specs.coverage = Some(named_specs.len());
-    specs.coverage_text = format!("{} a scenario names", plural(named_specs.len(), "spec", "specs"));
-    cards.push(specs);
+    ));
     for name in [
         "Graphic Design",
         "End User Documentation",

@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/AddActivity.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Detail.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Objectives.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Commits.xml"/>
     <link type="code" file="src/hemp/read/mod.rs"/>
     <link type="code" file="src/hemp/story.rs"/>
     <link type="code" file="src/hemp/clipboard.rs"/>
@@ -117,6 +118,16 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#a08v4"/>
             <link type="designs" ref="story/GatherRequirements#av2ln"/>
             <link type="designs" ref="story/GatherRequirements#ajs4m"/>
+        </element>
+        <element id="ec7mt" kind="button" label="Commits of an activity">
+            <shows>on the row of an activity that commits name in an Activity: line, how many; the column only when some
+                row has one</shows>
+            <interaction>clicked</interaction>
+            <response>a dialog lists those commits of every repository, newest first, whoever made them</response>
+            <link type="designs" ref="story/Implement#ar4da"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <field id="fk3wd" label="Commit"><description>its short id and subject</description></field>
+            <field id="fr6ty" label="Author and date"><description>who made it and when, and its repository</description></field>
         </element>
         <element id="e63rh" kind="table" label="Deleted activities">
             <shows>the activities deleted, each with its sentence as it was</shows>

@@ -377,8 +377,8 @@ fn file_row(kind: &Kind, catalog: &Catalog<'_>, set: &Set, name: &str, outline: 
         "itemCount": outline.children.iter()
             .filter(|node| node.name == kind.item && node.attr("removed") != Some("true")).count(),
         "activities": activities(catalog, &designs),
-        "activitiesText": designs.iter().map(|reference| Reference::parse(reference)
-            .and_then(|r| catalog.activity_text(&r)).unwrap_or_else(|| reference.clone())).collect::<Vec<_>>().join("; "),
+        "activitiesText": super::join_sentences(designs.iter().map(|reference| Reference::parse(reference)
+            .and_then(|r| catalog.activity_text(&r)).unwrap_or_else(|| reference.clone()))),
         "implements": implements, "code": code,
         "implementsText": links_of(outline, "implements", &set.component).into_iter()
             .chain(links_of(outline, "code", &set.component)).collect::<Vec<_>>().join(", "),

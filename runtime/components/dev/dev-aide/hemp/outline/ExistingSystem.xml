@@ -33,7 +33,6 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the help link named for the screen's artifacts</shows>
             <interaction>clicked</interaction>
             <response>the Book opens at chapter 4, Building on Existing Systems</response>
-            <link type="target" ref="outline/Book"/>
         </element>
         <element id="e0ffy" kind="label" label="File">
             <shows>the story's analysis file under hemp/, that the first description makes it, and why it is read only

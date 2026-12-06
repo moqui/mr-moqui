@@ -469,6 +469,24 @@ pub(crate) fn child_text(node: &OutlineNode, name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Sentences joined into one line, as `joinSentences` in `HempScreens.js` does: a sentence that ends with its own stop
+/// (`.`, `!`, `?`) is followed by a space, any other text by "; ", and empty ones are skipped, so that a list of
+/// activity sentences never reads "budgets.; Business Analyst ...".
+pub(crate) fn join_sentences<S: AsRef<str>>(texts: impl IntoIterator<Item = S>) -> String {
+    let mut out = String::new();
+    for text in texts {
+        let text = text.as_ref().trim();
+        if text.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if out.ends_with(['.', '!', '?']) { " " } else { "; " });
+        }
+        out.push_str(text);
+    }
+    out
+}
+
 /// The first child of `node` named `name`.
 pub(crate) fn child<'a>(node: &'a OutlineNode, name: &str) -> Option<&'a OutlineNode> {
     node.children.iter().find(|child| child.name == name)
@@ -640,3 +658,6 @@ pub(crate) fn query_value(value: &str) -> String {
 pub(crate) fn in_hemp_dir(sets: &[Set], path: &Path) -> bool {
     sets.iter().any(|set| path.starts_with(set.hemp_dir()))
 }
+
+#[cfg(test)]
+mod tests;

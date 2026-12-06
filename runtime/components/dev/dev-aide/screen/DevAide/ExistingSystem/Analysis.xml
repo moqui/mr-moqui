@@ -13,7 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Overlaps and Gaps (plans/Dev-HEMP.md 7.1, H11, H34): the Business Analyst's Overlap and Gap Descriptions of a story
-    with the existing system, which is the upstream components. Pick the component and the story; its activities are in
+    with the existing system, which is the upstream components. The HEMP screens' head (template/HempParts.xml HempHead:
+    the component picker, the help, the file with Text, why it is read only), then the story; its activities are in
     order, each with its descriptions and its derived state (3.6); select rows to describe them as an overlap (full or
     partial, with the instructions an end user would follow), a gap (what is missing) or no system interaction (why);
     each description is edited, given the upstream screens and services that do it (picked from the artifact index,
@@ -61,14 +62,17 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
-        <service-call name="org.moqui.devaide.HempServices.get#HempComponents" out-map="picker"/>
-        <set field="componentOptions" from="(picker.components || []).filter((row) => !rootId || row.rootId == rootId || row.indexed)"/>
-        <set field="componentShown" from="component || picker.siteComponent || ((picker.components || []).find((row) => row.hasHemp) || {}).component || ''"/>
-        <set field="analysis" from="{}"/>
-        <if condition="componentShown">
-            <service-call name="org.moqui.devaide.HempServices.get#HempAnalysis" in-map="{component: componentShown, rootId: rootId, story: story}" out-map="analysis"/>
-        </if>
-        <set field="storyShown" from="analysis.story || ''"/>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            analysis = pick.component ? lib.read('get#HempAnalysis', {component: pick.component, rootId: pick.rootId, story: story || ''}) : {}
+            // the analysis file is shown with Text once its first description made it
+            hempHead = lib.head(pick, Object.assign({}, analysis, {path: analysis.exists ? analysis.path : ''}), '', 'Overlap and Gap Description')
+            componentShown = hempHead.component
+            rootId = hempHead.rootId
+            storyShown = analysis.story || ''
+            storyOptions = (analysis.stories || []).map(item => ({value: item.name, label: item.title}))
+            ]]></script>
         <set field="readOnly" from="!!analysis.readOnly" type="Boolean"/>
         <!-- a read only set's actions are shown disabled with why (Practices-App-Dev 5), and the services refuse them -->
         <set field="readOnlyMessage" from="analysis.readOnlyReason || 'This component is read only for you'"/>
@@ -86,30 +90,23 @@ along with this software (see the LICENSE.md file). If not, see
             'not-applicable': 'positive', supported: 'positive', accepted: 'positive'}"/>
     </actions>
     <widgets>
-        <container id="ExistingSystemHead">
-            <form-single name="ExistingSystemComponent" transition=".">
-                <field name="component" from="componentShown"><default-field title="Component"><drop-down>
-                    <list-options list="componentOptions" key="${component}" text="${label}${site ? ' (site)' : ''}"/></drop-down></default-field></field>
-                <field name="rootId"><default-field><hidden/></default-field></field>
-                <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
-            </form-single>
-            <section name="ExistingSystemStoryPicker" condition="(analysis.stories || []).length"><widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+        <label type="p" text="Nothing to analyse yet: ${componentShown || 'the component'} has no Process Story. Write its stories under Requirements first."
+                condition="!storyShown &amp;&amp; !hempHead.error" style="m-muted" id="ExistingSystemEmpty"/>
+
+        <section name="ExistingSystemStoryShown" condition="storyShown"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="ExistingSystemHead">
                 <form-single name="ExistingSystemStory" transition=".">
                     <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
                     <field name="rootId"><default-field><hidden/></default-field></field>
                     <field name="story" from="storyShown"><default-field title="Story"><drop-down>
-                        <list-options list="analysis.stories" key="${name}" text="${title}"/></drop-down></default-field></field>
+                        <list-options list="storyOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+                    <field-layout><field-row-big><field-ref name="story"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
-            </widgets></section>
-            <link url="/qapps/dev/Book/Building-on-Existing-Systems.md" url-type="plain" text="About Overlap and Gap Descriptions"
-                    link-type="anchor" icon="sym_o_menu_book" id="ExistingSystemAbout" tooltip="Chapter 4 of the HEMP book, Building on Existing Systems"/>
-        </container>
-        <label type="p" text="Nothing to analyse yet: ${componentShown || 'the component'} has no Process Story. Write its stories under Requirements first." condition="!storyShown" style="m-muted" id="ExistingSystemEmpty"/>
-
-        <section name="ExistingSystemStoryShown" condition="storyShown"><widgets>
-            <label type="p" text="${analysis.path}${analysis.exists ? '' : ' (made by the first description)'}" style="m-dev-mono m-muted" id="ExistingSystemFile"/>
-            <label type="p" text="Read only: ${analysis.readOnlyReason}" condition="readOnly" style="m-muted" id="ExistingSystemReadOnly"/>
+            </container>
+            <label type="p" text="${analysis.path} is made when the first description is saved." condition="!analysis.exists"
+                    style="text-caption m-muted" id="ExistingSystemFile"/>
 
             <label type="h6" text="Activities of ${analysis.title}"/>
             <!-- a row selection's action has no disabled form: for a read only set the selection is left out and its

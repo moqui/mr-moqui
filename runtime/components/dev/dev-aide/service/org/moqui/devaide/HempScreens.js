@@ -472,7 +472,7 @@ function actorsMarkdown(actors, component, rootId) {
 
 // Texts as one line: a sentence that ends in its own stop is followed by a space, any other text by "; ".
 function joinSentences(texts) {
-    const parts = (texts || []).filter(text => text)
+    const parts = (texts || []).map(text => String(text == null ? "" : text).trim()).filter(text => text)
     return parts.map((text, index) => (index < parts.length - 1 && !/[.!?]$/.test(text) ? text + ";" : text)).join(" ")
 }
 

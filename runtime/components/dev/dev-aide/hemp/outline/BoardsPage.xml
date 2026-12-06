@@ -44,7 +44,6 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e6dfa" kind="link" label="About Boards">
             <interaction>clicked</interaction>
             <response>the Book at Wireframe and prototype</response>
-            <link type="target" ref="outline/Book"/>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
         </element>
     </section>

@@ -30,14 +30,19 @@ along with this software (see the LICENSE.md file). If not, see
         <span v-if="board" class="text-caption m-muted">{{ kindText }} · {{ board.rootPath }}</span>
         <q-space></q-space>
         <template v-if="board">
-            <q-btn v-if="board.outline && !board.missing" flat dense no-caps icon="sym_o_add_box" :label="t('Add what it lacks')"
-                :disable="!canEdit || !api" :loading="busy === 'sketch'" @click="addLacking" id="DevBoardAddLacking">
-                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></q-btn>
-            <q-btn v-if="frameSource" flat dense no-caps icon="sym_o_refresh" :label="t('Regenerate the flow')"
-                :disable="!canEdit || !api" :loading="busy === 'frame'" @click="regenerate" id="DevBoardRegenerate">
-                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></q-btn>
-            <q-btn flat dense no-caps icon="sym_o_link" :label="t('Link to')" :disable="!canEdit || !api" @click="openLinkTo" id="DevBoardLinkTo">
-                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></q-btn>
+            <!-- on a read-only set each edit action is disabled with why, as the framework's disable-message is: a
+                disabled button takes no pointer, so the reason is the tooltip of a focusable note around it -->
+            <span v-if="board.outline && !board.missing" v-bind="disabledNote('Add what it lacks')">
+                <q-btn flat dense no-caps icon="sym_o_add_box" :label="t('Add what it lacks')"
+                    :disable="!canEdit || !api" :loading="busy === 'sketch'" @click="addLacking" id="DevBoardAddLacking"></q-btn>
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></span>
+            <span v-if="frameSource" v-bind="disabledNote('Regenerate the flow')">
+                <q-btn flat dense no-caps icon="sym_o_refresh" :label="t('Regenerate the flow')"
+                    :disable="!canEdit || !api" :loading="busy === 'frame'" @click="regenerate" id="DevBoardRegenerate"></q-btn>
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></span>
+            <span v-bind="disabledNote('Link to')">
+                <q-btn flat dense no-caps icon="sym_o_link" :label="t('Link to')" :disable="!canEdit || !api" @click="openLinkTo" id="DevBoardLinkTo"></q-btn>
+                <q-tooltip v-if="!canEdit">{{ board.readOnlyReason }}</q-tooltip></span>
             <q-btn v-if="board.textUrl" flat dense no-caps icon="sym_o_code" :label="t('Text')" @click="go(board.textUrl)"></q-btn>
         </template>
         <q-btn flat dense no-caps icon="sym_o_menu_book" :label="t('About Boards')" @click="go(aboutUrl)" id="DevBoardAbout"></q-btn>
@@ -131,6 +136,11 @@ module.exports = {
     mounted() { this.load(); },
     methods: {
         t(text) { return window.moqui.l10n ? window.moqui.l10n.localize(text) : text; },
+        // the attributes of the note around an edit action: focusable and named with why while the set is read only
+        disabledNote(label) {
+            if (this.canEdit || !this.board) return {};
+            return { tabindex: 0, role: 'note', 'aria-label': this.t(label) + ': ' + this.board.readOnlyReason };
+        },
         url(name) { return this.base + '/' + name; },
         go(url) { if (url) this.$root.setUrl(url); },
         // an error of this page, in the shell's messages

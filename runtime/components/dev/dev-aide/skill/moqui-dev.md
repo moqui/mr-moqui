@@ -49,7 +49,8 @@ HEMP item (`<component>:story/<Name>#<id>`) the trace lists what is built for it
 (`<link type="implements" artifact="..."/>` in the `hemp/` file) and the code names the design with a tag directly
 before the element (the `set-tag` op: `{op: "set-tag", at: "screen/widgets/form-list[name=Tasks]", refs:
 ["my-site:outline/Tasks#e3m9"]}`). Write the link and the tag in one change set. A commit that delivers an activity
-names it in a trailer, one a line with the component: `Activity: my-site:story/FulfilOrder#a7k2`.
+names it in a trailer, one a line with the component: `Activity: my-site:story/FulfilOrder#a7k2`. As a site
+extender, Publish with the `vcs` tool's `push` and its `activities` to put those trailers in the commit.
 
 The requirements and designs are XML files under `hemp/` (`story/`, `actors.xml`, `requirements.xml`, `analysis/`,
 `outline/`, `data-statement/`, `process/`, `interface/`), changed with `propose_edit` as any file; the `hemp-*` skills
