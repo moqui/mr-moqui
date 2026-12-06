@@ -1,0 +1,102 @@
+{
+ "fb_htk": {
+  "offset": 13408,
+  "shape": [
+   65,
+   16
+  ]
+ },
+ "fb_htk_band": {
+  "offset": 14448,
+  "shape": [
+   65,
+   16
+  ]
+ },
+ "fb_slaney": {
+  "offset": 15488,
+  "shape": [
+   65,
+   16
+  ]
+ },
+ "fb_slaney_torch": {
+  "offset": 16528,
+  "shape": [
+   65,
+   16
+  ]
+ },
+ "irfft": {
+  "offset": 13358,
+  "shape": [
+   50
+  ]
+ },
+ "istft": {
+  "offset": 8158,
+  "shape": [
+   1000
+  ]
+ },
+ "melspec": {
+  "offset": 17568,
+  "shape": [
+   16,
+   126
+  ]
+ },
+ "rfft_im": {
+  "offset": 13332,
+  "shape": [
+   26
+  ]
+ },
+ "rfft_re": {
+  "offset": 13306,
+  "shape": [
+   26
+  ]
+ },
+ "signal": {
+  "offset": 0,
+  "shape": [
+   4000
+  ]
+ },
+ "stft_im": {
+  "offset": 6079,
+  "shape": [
+   33,
+   63
+  ]
+ },
+ "stft_plain_im": {
+  "offset": 11232,
+  "shape": [
+   17,
+   122
+  ]
+ },
+ "stft_plain_re": {
+  "offset": 9158,
+  "shape": [
+   17,
+   122
+  ]
+ },
+ "stft_re": {
+  "offset": 4000,
+  "shape": [
+   33,
+   63
+  ]
+ },
+ "whisper": {
+  "offset": 19584,
+  "shape": [
+   128,
+   25
+  ]
+ }
+}

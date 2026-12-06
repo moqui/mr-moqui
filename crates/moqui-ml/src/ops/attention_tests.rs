@@ -1,0 +1,194 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Attention against PyTorch's `F.scaled_dot_product_attention` (testdata/gen/ops.py); f32, within 1e-5 absolute and
+//! relative.
+
+use candle_core::{DType, Device, Tensor};
+
+use super::*;
+use crate::testdata::{assert_close, tensor};
+
+fn t(name: &str) -> Tensor {
+    tensor("ops", name)
+}
+
+fn sdpa(q: &str, k: &str, v: &str, opts: &SdpaOptions) -> Tensor {
+    scaled_dot_product_attention(&t(q), &t(k), &t(v), opts).unwrap()
+}
+
+#[test]
+fn matches_pytorch_plain_causal_and_scaled() {
+    let plain = sdpa("sdpa_q", "sdpa_k", "sdpa_v", &SdpaOptions::default());
+    assert_close(&plain, &t("sdpa_plain"), 1e-5, 1e-5, "plain");
+    let causal = sdpa(
+        "sdpa_q",
+        "sdpa_k",
+        "sdpa_v",
+        &SdpaOptions {
+            causal: Causal::TopLeft,
+            ..Default::default()
+        },
+    );
+    assert_close(&causal, &t("sdpa_causal"), 1e-5, 1e-5, "causal");
+    let scaled = sdpa(
+        "sdpa_q",
+        "sdpa_k",
+        "sdpa_v",
+        &SdpaOptions {
+            scale: Some(0.5),
+            ..Default::default()
+        },
+    );
+    assert_close(&scaled, &t("sdpa_scale"), 1e-5, 1e-5, "scale");
+}
+
+#[test]
+fn matches_pytorch_grouped_query_and_masks() {
+    let gqa = sdpa(
+        "sdpa_q",
+        "sdpa_kg",
+        "sdpa_vg",
+        &SdpaOptions {
+            causal: Causal::TopLeft,
+            ..Default::default()
+        },
+    );
+    assert_close(&gqa, &t("sdpa_gqa_causal"), 1e-5, 1e-5, "grouped-query causal");
+    let mask = t("sdpa_float_mask");
+    let float = sdpa(
+        "sdpa_q",
+        "sdpa_k",
+        "sdpa_v",
+        &SdpaOptions {
+            attn_mask: Some(&mask),
+            ..Default::default()
+        },
+    );
+    assert_close(&float, &t("sdpa_float"), 1e-5, 1e-5, "float mask");
+    let bool_mask = t("sdpa_bool_mask").to_dtype(DType::U8).unwrap();
+    let boolean = sdpa(
+        "sdpa_q",
+        "sdpa_k",
+        "sdpa_v",
+        &SdpaOptions {
+            attn_mask: Some(&bool_mask),
+            ..Default::default()
+        },
+    );
+    assert_close(&boolean, &t("sdpa_bool"), 1e-5, 1e-5, "boolean mask");
+    // Two queries at the end of six keys: the causal diagonal shifted by 4, as with a cache.
+    let offset = sdpa(
+        "sdpa_q2",
+        "sdpa_k6",
+        "sdpa_v6",
+        &SdpaOptions {
+            causal: Causal::BottomRight,
+            ..Default::default()
+        },
+    );
+    assert_close(&offset, &t("sdpa_offset"), 1e-5, 1e-5, "causal offset");
+}
+
+#[test]
+fn takes_three_dims_and_half_precision() {
+    let q = t("sdpa_q").squeeze(0).unwrap();
+    let k = t("sdpa_k").squeeze(0).unwrap();
+    let v = t("sdpa_v").squeeze(0).unwrap();
+    let out = scaled_dot_product_attention(&q, &k, &v, &SdpaOptions::default()).unwrap();
+    assert_close(&out, &t("sdpa_plain").squeeze(0).unwrap(), 1e-5, 1e-5, "3-d");
+    let bf = |x: &Tensor| x.to_dtype(DType::BF16).unwrap();
+    let out = scaled_dot_product_attention(&bf(&q), &bf(&k), &bf(&v), &SdpaOptions::default()).unwrap();
+    assert_eq!(out.dtype(), DType::BF16);
+    assert_close(&out, &t("sdpa_plain").squeeze(0).unwrap(), 3e-2, 3e-2, "bf16");
+}
+
+#[test]
+fn errors_name_the_operation_shapes_and_dtypes() {
+    let q = Tensor::zeros((1, 3, 5, 8), DType::F32, &Device::Cpu).unwrap();
+    let k = Tensor::zeros((1, 2, 5, 8), DType::F32, &Device::Cpu).unwrap();
+    let err = scaled_dot_product_attention(&q, &k, &k, &SdpaOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.starts_with("scaled_dot_product_attention (query [1, 3, 5, 8] f32, key [1, 2, 5, 8] f32"),
+        "{err}"
+    );
+    assert!(err.contains("not a multiple"), "{err}");
+}
+
+#[test]
+fn integer_masks_are_boolean_and_offsets_match_bottom_right() {
+    for dtype in [DType::I64, DType::U32] {
+        let mask = t("sdpa_bool_mask").to_dtype(dtype).unwrap();
+        let out = sdpa(
+            "sdpa_q",
+            "sdpa_k",
+            "sdpa_v",
+            &SdpaOptions {
+                attn_mask: Some(&mask),
+                ..Default::default()
+            },
+        );
+        assert_close(&out, &t("sdpa_bool"), 1e-5, 1e-5, "integer mask");
+    }
+    let opts = SdpaOptions {
+        causal: Causal::Offset(4),
+        ..Default::default()
+    };
+    assert_close(
+        &sdpa("sdpa_q2", "sdpa_k6", "sdpa_v6", &opts),
+        &t("sdpa_offset"),
+        1e-5,
+        1e-5,
+        "offset 4",
+    );
+    assert_eq!(Causal::BottomRight.diagonal(2, 6), Some(4));
+    assert_eq!(Causal::TopLeft.diagonal(2, 6), Some(0));
+}
+
+/// A left-padded batch with a causal and a padding mask: the padded rows have every key masked. Two attention calls
+/// stay finite, and the real rows give what the same sequence gives alone.
+#[test]
+fn a_left_padded_batch_stays_finite_through_two_layers() {
+    let dev = Device::Cpu;
+    let x = Tensor::randn(0f32, 1.0, (2, 2, 4, 8), &dev).unwrap();
+    // Batch 0 has two padding positions on the left; batch 1 none.
+    let pad = Tensor::new(&[[0u8, 0, 1, 1], [1, 1, 1, 1]], &dev)
+        .unwrap()
+        .reshape((2, 1, 1, 4))
+        .unwrap();
+    let opts = SdpaOptions {
+        attn_mask: Some(&pad),
+        causal: Causal::TopLeft,
+        ..Default::default()
+    };
+    let one = scaled_dot_product_attention(&x, &x, &x, &opts).unwrap();
+    let two = scaled_dot_product_attention(&one, &one, &one, &opts).unwrap();
+    let all: Vec<f32> = two.flatten_all().unwrap().to_vec1().unwrap();
+    assert!(
+        all.iter().all(|v| v.is_finite()),
+        "a padded row spread non-finite values"
+    );
+
+    let real = x.narrow(0, 0, 1).unwrap().narrow(2, 2, 2).unwrap();
+    let causal = SdpaOptions {
+        causal: Causal::TopLeft,
+        ..Default::default()
+    };
+    let alone_one = scaled_dot_product_attention(&real, &real, &real, &causal).unwrap();
+    let alone_two = scaled_dot_product_attention(&alone_one, &alone_one, &alone_one, &causal).unwrap();
+    let padded_real = two.narrow(0, 0, 1).unwrap().narrow(2, 2, 2).unwrap();
+    assert_close(&padded_real, &alone_two, 1e-5, 1e-5, "real rows of the padded batch");
+}

@@ -150,7 +150,8 @@ yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00
 
 # As in the repository's workspace and target/moqui-app: a debug build leaves the framework and component crates at
 # opt-level 0 with full debug info and optimizes the other dependencies (.cargo/config.toml). Here they are not
-# workspace members, so they are named.
+# workspace members, so they are named. moqui-ml is left off this list on purpose: its STFT, mel and sampling loops build
+# at level 3 as the repository's profile has it (plans/Machine-Learning.md §2.1), which `*` gives it here.
 [profile.dev.package.moqui-app]
 opt-level = 0
 debug = true

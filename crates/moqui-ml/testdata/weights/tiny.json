@@ -1,0 +1,29 @@
+{
+ "model.layers.0.weight": [
+  [
+   0.5,
+   -1.25,
+   3.0
+  ],
+  [
+   2.0,
+   -0.125,
+   1024.0
+  ]
+ ],
+ "model.layers.0.bias": [
+  1.5,
+  -2.5
+ ],
+ "model.norm.weight": [
+  0.1,
+  0.2,
+  0.3,
+  0.4
+ ],
+ "model.position_ids": [
+  0,
+  1,
+  2
+ ]
+}

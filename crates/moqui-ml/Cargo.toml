@@ -1,0 +1,33 @@
+# The machine learning engine's native core (plans/Machine-Learning.md §2.1, §2.1.1, phase M5): candle's tensors, the
+# safetensors and GGUF loaders with a process-wide weight cache, tokenizers, the fused blocks a model script would make
+# too many calls for (attention, RoPE, the norms, softmax, sampling, a key/value cache) and audio analysis (FFT, STFT,
+# mel). No framework dependency, so the server, the desktop app and the Android app all link it; the `ec.ml` bindings
+# sit on top of this API.
+
+[package]
+name = "moqui-ml"
+description = "The machine learning engine's native core: candle, weights, tokenizers, fused blocks and audio analysis."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# GPU and BLAS backends, forwarded to candle (plans/Machine-Learning.md §2.1.1, Hardware). The packages CI builds are CPU
+# only (D19). `mkl` is never on: Intel's licence is not an open one.
+metal = ["candle-core/metal", "candle-nn/metal"]
+cuda = ["candle-core/cuda", "candle-nn/cuda"]
+accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
+
+[dependencies]
+candle-core = { workspace = true }
+candle-nn = { workspace = true }
+tokenizers = { workspace = true }
+realfft = { workspace = true }
+serde_json = { workspace = true }
+# A weight file's identity: a hash of its header, or of the whole file when asked (src/weights/cache.rs).
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

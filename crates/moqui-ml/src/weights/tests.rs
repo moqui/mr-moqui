@@ -1,0 +1,364 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Weights: a safetensors file the reference writer made (testdata/gen/weights.py), sharded checkpoints and GGUF files
+//! written here, the cache's sharing and identity, and the refusals.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use candle_core::quantized::gguf_file::{self, Value};
+use candle_core::quantized::{GgmlDType, QTensor};
+use candle_core::{DType, Device, Module, Tensor};
+
+use super::*;
+use crate::testdata::{assert_close, dir};
+
+/// A fresh directory under the system's temporary one, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("moqui-ml-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Scratch(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tiny() -> PathBuf {
+    dir("weights").join("tiny.safetensors")
+}
+
+fn values(t: &Tensor) -> Vec<f32> {
+    t.to_dtype(DType::F32)
+        .unwrap()
+        .flatten_all()
+        .unwrap()
+        .to_vec1()
+        .unwrap()
+}
+
+#[test]
+fn reads_the_reference_writers_file_at_f32() {
+    let sd = load(&[tiny()], &LoadOptions::default()).unwrap();
+    assert_eq!(sd.format(), Format::Safetensors);
+    assert_eq!(sd.dtype(), DType::F32);
+    assert_eq!(
+        sd.keys(),
+        [
+            "model.layers.0.bias",
+            "model.layers.0.weight",
+            "model.norm.weight",
+            "model.position_ids"
+        ]
+    );
+    let w = sd.get("model.layers.0.weight").unwrap();
+    assert_eq!((w.dims(), w.dtype()), ([2usize, 3].as_slice(), DType::F32));
+    assert_eq!(values(&w), [0.5, -1.25, 3.0, 2.0, -0.125, 1024.0]);
+    assert_eq!(values(&sd.get("model.layers.0.bias").unwrap()), [1.5, -2.5]);
+    let ids = sd.get("model.position_ids").unwrap();
+    assert_eq!(ids.dtype(), DType::I64, "integer tensors keep their dtype");
+    assert_eq!(sd.meta()["format"], "pt");
+    assert_eq!(sd.meta_value("source").unwrap(), "gen/weights.py");
+}
+
+#[test]
+fn a_prefix_view_reads_by_the_short_names() {
+    let sd = load(&[tiny()], &LoadOptions::default()).unwrap();
+    let layer = sd.prefix("model.layers.0");
+    assert_eq!(layer.keys(), ["bias", "weight"]);
+    assert!(layer.has("weight") && !layer.has("model.norm.weight"));
+    assert_eq!(sd.prefix("model").prefix("layers.0.").keys(), ["bias", "weight"]);
+    let err = layer.get("gamma").unwrap_err().to_string();
+    assert_eq!(err, "no tensor named 'model.layers.0.gamma'");
+    assert!(layer.same_load(&sd));
+}
+
+#[test]
+fn loads_at_a_requested_dtype_as_a_separate_copy() {
+    let f32s = load(&[tiny()], &LoadOptions::default()).unwrap();
+    let opts = LoadOptions {
+        dtype: Some(DType::BF16),
+        ..Default::default()
+    };
+    let bf16 = load(&[tiny()], &opts).unwrap();
+    assert_eq!(bf16.get("model.norm.weight").unwrap().dtype(), DType::BF16);
+    assert!(!bf16.same_load(&f32s));
+    assert!(
+        load(&[tiny()], &opts).unwrap().same_load(&bf16),
+        "a second load of the same files is shared"
+    );
+}
+
+#[test]
+fn shards_are_read_through_their_index() {
+    let scratch = Scratch::new("shards");
+    let d = &scratch.0;
+    let a = Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &Device::Cpu).unwrap();
+    let b = Tensor::new(&[5f32, 6.0, 7.0], &Device::Cpu).unwrap();
+    candle_core::safetensors::save(
+        &HashMap::from([("a.weight", a.clone())]),
+        d.join("model-00001-of-00002.safetensors"),
+    )
+    .unwrap();
+    candle_core::safetensors::save(
+        &HashMap::from([("b.weight", b)]),
+        d.join("model-00002-of-00002.safetensors"),
+    )
+    .unwrap();
+    let index = serde_json::json!({
+        "metadata": {"total_size": 28},
+        "weight_map": {"a.weight": "model-00001-of-00002.safetensors", "b.weight": "model-00002-of-00002.safetensors"}
+    });
+    let index_path = d.join("model.safetensors.index.json");
+    std::fs::write(&index_path, index.to_string()).unwrap();
+    let sd = load(std::slice::from_ref(&index_path), &LoadOptions::default()).unwrap();
+    assert_eq!(sd.keys(), ["a.weight", "b.weight"]);
+    assert_eq!(sd.files().len(), 2);
+    assert_close(&sd.get("a.weight").unwrap(), &a, 0.0, 0.0, "shard a");
+    assert_eq!(sd.size_in_bytes(), 7 * 4);
+
+    assert!(sd
+        .files()
+        .iter()
+        .all(|f| f.is_absolute() && *f == f.canonicalize().unwrap()));
+
+    for bad in [
+        "../elsewhere.safetensors",
+        "C:model.safetensors",
+        "/abs/model.safetensors",
+        "./x.safetensors",
+    ] {
+        let escape = serde_json::json!({"weight_map": {"a.weight": bad}});
+        std::fs::write(&index_path, escape.to_string()).unwrap();
+        let err = load(std::slice::from_ref(&index_path), &LoadOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("is not a plain relative .safetensors path"),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn the_cache_shares_frees_and_sees_a_changed_file() {
+    let scratch = Scratch::new("cache");
+    let path = scratch.0.join("model.safetensors");
+    let first = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
+    candle_core::safetensors::save(&HashMap::from([("w", first)]), &path).unwrap();
+    let files = [path.clone()];
+    let opts = LoadOptions::default();
+    let one = load(&files, &opts).unwrap();
+    let two = load(&files, &opts).unwrap();
+    assert!(one.same_load(&two));
+    assert!(cache::is_cached(&files, &opts));
+    drop((one, two));
+    assert!(!cache::is_cached(&files, &opts), "freed when the last holder lets go");
+
+    let held = load(&files, &opts).unwrap();
+    let changed = Tensor::new(&[3f32, 4.0, 5.0], &Device::Cpu).unwrap();
+    candle_core::safetensors::save(&HashMap::from([("w", changed)]), &path).unwrap();
+    let fresh = load(
+        &files,
+        &LoadOptions {
+            verify: Verify::Sha256,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(values(&fresh.get("w").unwrap()), [3.0, 4.0, 5.0]);
+    assert_eq!(
+        values(&held.get("w").unwrap()),
+        [1.0, 2.0],
+        "the old load stays with its holder"
+    );
+    let again = load(&files, &opts).unwrap();
+    assert!(!again.same_load(&held), "a changed header is a new identity");
+}
+
+#[test]
+fn pickles_and_bad_files_are_refused() {
+    let err = load(&[PathBuf::from("/models/x/pytorch_model.bin")], &LoadOptions::default()).unwrap_err();
+    assert!(matches!(err, Error::Refused { .. }), "{err}");
+    assert!(refuse_pickle(std::path::Path::new("a.PTH")).is_err());
+    let scratch = Scratch::new("bad");
+    let path = scratch.0.join("broken.safetensors");
+    std::fs::write(&path, [16u8, 0, 0, 0, 0, 0, 0, 0, b'{', b'}']).unwrap();
+    let err = load(&[path], &LoadOptions::default()).unwrap_err().to_string();
+    assert!(err.contains("bad safetensors header length 16"), "{err}");
+}
+
+#[test]
+fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
+    let scratch = Scratch::new("gguf");
+    let path = scratch.0.join("tiny.gguf");
+    let dense: Vec<f32> = (0..4 * 256).map(|i| ((i * 37 % 101) as f32 - 50.0) / 25.0).collect();
+    let w = Tensor::from_vec(dense, (4, 256), &Device::Cpu).unwrap();
+    let q4k = QTensor::quantize(&w, GgmlDType::Q4K).unwrap();
+    let q8 = QTensor::quantize(&w.narrow(1, 0, 64).unwrap().contiguous().unwrap(), GgmlDType::Q8_0).unwrap();
+    let norm = QTensor::quantize(
+        &Tensor::new(&[1f32, 2.0, 3.0, 4.0], &Device::Cpu).unwrap(),
+        GgmlDType::F32,
+    )
+    .unwrap();
+    let arch = Value::String("qwen3".to_string());
+    let ctx = Value::U32(32768);
+    let list = Value::Array(vec![Value::I32(1), Value::I32(2)]);
+    let mut file = std::fs::File::create(&path).unwrap();
+    gguf_file::write(
+        &mut file,
+        &[
+            ("general.architecture", &arch),
+            ("qwen3.context_length", &ctx),
+            ("test.list", &list),
+        ],
+        &[
+            ("blk.0.ffn_up.weight", &q4k),
+            ("blk.0.attn_q.weight", &q8),
+            ("output_norm.weight", &norm),
+        ],
+    )
+    .unwrap();
+    drop(file);
+
+    let sd = load(&[path], &LoadOptions::default()).unwrap();
+    assert_eq!(sd.format(), Format::Gguf);
+    assert!(matches!(
+        sd.weight("blk.0.ffn_up.weight").unwrap(),
+        Weight::Quantized(_)
+    ));
+    assert!(matches!(sd.weight("output_norm.weight").unwrap(), Weight::Dense(_)));
+    assert_eq!(sd.weight("blk.0.ffn_up.weight").unwrap().dims(), [4, 256]);
+    assert_eq!(values(&sd.get("output_norm.weight").unwrap()), [1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(sd.meta_value("qwen3.context_length").unwrap(), 32768);
+    assert_eq!(sd.meta()["test.list"], serde_json::json!([1, 2]));
+    assert_eq!(sd.meta()["general.architecture"], "qwen3");
+
+    // x @ w.T through the quantized weight, against the same with the dequantized weight.
+    let x = Tensor::from_vec(
+        (0..2 * 256).map(|i| (i % 7) as f32 / 7.0).collect(),
+        (2, 256),
+        &Device::Cpu,
+    )
+    .unwrap();
+    let mm = sd.matmul("blk.0.ffn_up.weight").unwrap();
+    assert!(matches!(mm, candle_core::quantized::QMatMul::QTensor(_)));
+    let quantized = mm.forward(&x).unwrap();
+    let reference = x.matmul(&sd.get("blk.0.ffn_up.weight").unwrap().t().unwrap()).unwrap();
+    assert_eq!(quantized.dims(), [2, 4]);
+    assert_close(&quantized, &reference, 0.5, 0.02, "q4k matmul");
+}
+
+#[test]
+#[ignore = "needs runtime/models/qwen3-embedding-0.6b"]
+fn loads_qwen3_embedding_bf16_as_f32_once() {
+    let path = dir("weights").join("../../../../runtime/models/qwen3-embedding-0.6b/model.safetensors");
+    let sd = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    let embed = sd.get("embed_tokens.weight").unwrap();
+    assert_eq!(embed.dims(), [151669, 1024]);
+    assert_eq!(embed.dtype(), DType::F32);
+    let layer = sd.prefix("layers.0");
+    assert!(layer.has("self_attn.q_proj.weight") && layer.has("self_attn.q_norm.weight"));
+    assert!(load(&[path], &LoadOptions::default()).unwrap().same_load(&sd));
+}
+
+#[test]
+fn what_sessions_share_crosses_threads() {
+    fn shared<T: Send + Sync>() {}
+    shared::<StateDict>();
+    shared::<crate::tokenizer::Tokenizer>();
+    shared::<crate::ops::KVCache>();
+}
+
+#[test]
+fn every_file_must_resolve_inside_the_root() {
+    let scratch = Scratch::new("root");
+    let model = scratch.0.join("model");
+    let outside = scratch.0.join("outside");
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let w = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
+    candle_core::safetensors::save(&HashMap::from([("w", w)]), outside.join("real.safetensors")).unwrap();
+    let rooted = LoadOptions {
+        root: Some(model.clone()),
+        ..Default::default()
+    };
+    let err = load(&[outside.join("real.safetensors")], &rooted).unwrap_err();
+    assert!(matches!(err, Error::Refused { .. }), "{err}");
+    // A shard that is a symlink out of the model's directory is refused once resolved.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("real.safetensors"), model.join("model-1.safetensors")).unwrap();
+        let index = model.join("model.safetensors.index.json");
+        std::fs::write(
+            &index,
+            serde_json::json!({"weight_map": {"w": "model-1.safetensors"}}).to_string(),
+        )
+        .unwrap();
+        let err = load(std::slice::from_ref(&index), &rooted).unwrap_err().to_string();
+        assert!(err.contains("outside the model's directory"), "{err}");
+        assert!(load(&[index], &LoadOptions::default()).is_ok(), "allowed with no root");
+    }
+}
+
+#[test]
+fn no_dtype_on_the_cpu_is_the_f32_load_and_sha256_is_a_check() {
+    let scratch = Scratch::new("keys");
+    let path = scratch.0.join("model.safetensors");
+    let w = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
+    candle_core::safetensors::save(&HashMap::from([("w", w)]), &path).unwrap();
+    let files = [path];
+    let plain = load(&files, &LoadOptions::default()).unwrap();
+    let f32s = load(
+        &files,
+        &LoadOptions {
+            dtype: Some(DType::F32),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(plain.same_load(&f32s));
+    assert!(plain.sha256().is_none());
+    let verified = load(
+        &files,
+        &LoadOptions {
+            verify: Verify::Sha256,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        verified.same_load(&plain),
+        "verifying checks the same load, it is not another one"
+    );
+    let hash = verified.sha256().unwrap()[0].clone();
+    assert_eq!(hash.len(), 64);
+    let again = load(
+        &files,
+        &LoadOptions {
+            verify: Verify::Sha256,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(again.same_load(&plain) && again.sha256().unwrap()[0] == hash);
+}
