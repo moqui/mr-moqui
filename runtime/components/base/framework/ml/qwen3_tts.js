@@ -40,25 +40,29 @@
 //   code predictor the same without the penalty), each overridable by a setting or a call's option of the same name
 //   (`do_sample: false` or `temperature: 0` is greedy; `subtalker_*` for the predictor). A `seed` makes a run
 //   reproducible: one ec.ml.Sampler draws every code of a call.
-// - Streaming: every `push_frames` frames (and at the end) the codes go through the codec's stream, one causal pass
-//   over the whole utterance, and each frame's 1920 samples go to `onFrame(pcm, {frame, start, end})`, start and end in
-//   seconds of audio. The model gives no word or phoneme timings. An `onFrame` that returns false stops at once, with
-//   no further talker step; frames already made but not sent are dropped.
+// - Streaming: the first `first_push_frames` frames, then every `push_frames` frames (and at the end), the codes go
+//   through the codec's stream, one causal pass over the whole utterance, and each frame's 1920 samples go to
+//   `onFrame(pcm, {frame, start, end})`, start and end in seconds of audio. The model gives no word or phoneme timings.
+//   An `onFrame` that returns false stops at once, with no further talker step; frames already made but not sent are
+//   dropped. The last frame `max_frames` allows takes no talker step after it.
 // - `rate`: the model has no speed control and resampling would change the pitch, so a rate other than 1 is not
 //   supported: it is logged and the speech keeps the model's pace.
 // - `instruct` (a style instruction) is the 1.7B models' only; the 0.6B ignores it, as the reference does.
 // - Memory: each step runs in ec.ml.scope and keeps only the talker's hidden state; the talker's key/value cache grows
-//   by one position a frame (about 230 KB in f32) and is freed when the call returns.
-// - speak returns {frames, steps, stopped, reason (end, max_frames, stopped)} and its timings in milliseconds
-//   (prefill_ms, talker_ms, predictor_ms, codec_ms, first_audio_ms, total_ms); a function `on_codes(codes, frame)` in
-//   the options (a test's or a tool's, from a script that requires this one) sees each frame's 16 codes. `score(model, text, opts,
-//   codes)` runs the same steps fed given codes (teacher forcing) and gives the raw logits' top five at each, the
-//   check against the reference (crates/moqui-ml/tests/qwen3_tts.rs).
+//   by one position a frame (224 KiB in f32) and is freed when the call returns. Its bound is the prompt (at most
+//   `max_text_tokens` and about 10 more) and the frames, at most 60 + 8 a text token and `max_frames`: about 640 MiB
+//   in f32 at the defaults' worst case (docs/ai/Built-In-Models.md). A blank text speaks no frames.
+// - speak returns {frames, steps, stopped, reason (end, max_frames, stopped, empty), pushes, words, max_frames} and its
+//   timings in milliseconds (prefill_ms, talker_ms, predictor_ms, codec_ms, first_audio_ms, total_ms); a function
+//   `on_codes(codes, frame)` in the options (a test's or a tool's, from a script that requires this one) sees each
+//   frame's 16 codes.
+//   `score(model, text, opts, codes)` runs the same steps fed given codes (teacher forcing) and gives the raw logits'
+//   top five at each, the check against the reference (crates/moqui-ml/tests/qwen3_tts.rs).
 //
 // Settings (the catalog's `settings`, a call's options over them): `voice` (ryan), `language` (auto: an ISO code such
-// as `en` or the model's name such as `english`), `push_frames` (4), `max_frames` (the reference's max_new_tokens,
-// 8192, and at most 60 + 20 a text token), `max_text_tokens` (4096), the sampling names above, `dtype` (the talker's
-// for ec.ml.load; none: f32 on a CPU) and `codec_dtype` (float32).
+// as `en` or the model's name such as `english`), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400, 192 s;
+// never over the reference's max_new_tokens, and at most 60 + 8 a text token), `max_text_tokens` (512), the sampling
+// names above, `dtype` (the talker's for ec.ml.load; none: f32 on a CPU) and `codec_dtype` (float32).
 
 // Its helpers stay in a function of their own: the libraries it requires share the global scope.
 ;(() => {
@@ -114,6 +118,11 @@
         return v !== undefined && v !== null
     }
 
+    // Whether `key` is an own property of `table`: a name such as `constructor` or `__proto__` is not a voice.
+    function own(table, key) {
+        return Object.hasOwn(table, key)
+    }
+
     // The first of the values that is given.
     function pick(...values) {
         for (const v of values) if (given(v)) return v
@@ -158,12 +167,12 @@
         const c = model.conf
         const value = name => pick(o[name], c[name], model.generation[name], SAMPLING[name])
         const voice = String(pick(o.voice, c.voice, model.default_voice)).toLowerCase()
-        if (!(voice in model.spk_id)) {
+        if (!own(model.spk_id, voice)) {
             throw new Error(`qwen3_tts: no voice '${voice}' (the voices are ${Object.keys(model.spk_id).join(", ")})`)
         }
         let language = String(pick(o.language, c.language, "auto")).toLowerCase()
-        language = LANGUAGES[language] || language
-        if (language !== "auto" && !(language in model.language_id)) {
+        if (own(LANGUAGES, language)) language = LANGUAGES[language]
+        if (language !== "auto" && !own(model.language_id, language)) {
             throw new Error(
                 `qwen3_tts: no language '${language}' (the languages are auto, ${Object.keys(model.language_id).join(", ")})`
             )
@@ -176,9 +185,10 @@
             instruct: pick(o.instruct, c.instruct, ""),
             rate: pick(o.rate, 1),
             seed: pick(o.seed, c.seed),
+            first_push_frames: Math.max(1, Math.floor(pick(o.first_push_frames, c.first_push_frames, 1))),
             push_frames: Math.max(1, Math.floor(pick(o.push_frames, c.push_frames, 4))),
-            max_frames: Math.max(1, Math.floor(pick(o.max_frames, c.max_frames, value("max_new_tokens")))),
-            max_text_tokens: pick(o.max_text_tokens, c.max_text_tokens, 4096),
+            max_frames: Math.max(1, Math.floor(Math.min(pick(o.max_frames, c.max_frames, 2400), value("max_new_tokens")))),
+            max_text_tokens: pick(o.max_text_tokens, c.max_text_tokens, 512),
             talker: {
                 temperature: greedy ? 0 : value("temperature"),
                 top_k: value("top_k"),
@@ -204,8 +214,10 @@
         }
         const s = model.special
         let language_id = o.language === "auto" ? null : model.language_id[o.language]
-        const dialect = model.spk_dialect[o.voice]
-        if (dialect && (o.language === "auto" || o.language === "chinese")) language_id = model.language_id[dialect]
+        const dialect = own(model.spk_dialect, o.voice) ? model.spk_dialect[o.voice] : false
+        if (dialect && own(model.language_id, dialect) && (o.language === "auto" || o.language === "chinese")) {
+            language_id = model.language_id[dialect]
+        }
         const tags =
             language_id === null ? [s.nothink, s.think_bos, s.think_eos] : [s.think, s.think_bos, language_id, s.think_eos]
         const codec = codec_embeds(model, [...tags, model.spk_id[o.voice], s.pad, s.bos])
@@ -264,9 +276,9 @@
         cache.length = 0
     }
 
-    // The five highest logits and their ids, on the CPU (topk on Metal converts through f64, which Metal lacks).
+    // The five highest logits and their ids.
     function top5(logits) {
-        const [values, indices] = logits.float().to("cpu").topk(5)
+        const [values, indices] = logits.topk(5)
         return {ids: Array.from(indices.int().to_array()), values: Array.from(values.float().to_array())}
     }
 
@@ -362,10 +374,10 @@
         },
 
         voices(model) {
-            const languages = Object.values(LANGUAGES).filter(l => l in model.language_id)
+            const languages = Object.values(LANGUAGES).filter(l => own(model.language_id, l))
             const iso = Object.keys(LANGUAGES).filter(k => languages.includes(LANGUAGES[k]))
             return Object.keys(model.spk_id).map(id => {
-                const known = SPEAKERS[id] || {}
+                const known = own(SPEAKERS, id) ? SPEAKERS[id] : {}
                 const v = {id, name: known.name || id, language: known.language || null, languages: iso}
                 if (known.gender) v.gender = known.gender
                 if (known.dialect) v.dialect = known.dialect
@@ -380,16 +392,22 @@
             const started = Date.now()
             if (o.rate !== 1) ec.logger.info(`qwen3_tts: rate ${o.rate} is not supported; the speech keeps the model's pace`)
             if (o.instruct && !model.instruct) o.instruct = ""
+            if (!String(text === undefined || text === null ? "" : text).trim()) {
+                return Object.assign({frames: 0, steps: 0, stopped: false, reason: "empty", total_ms: 0}, clock)
+            }
             const {embeds, words} = ec.ml.scope(() => prefill(model, text, o))
-            const max_frames = Math.min(o.max_frames, 60 + 20 * words)
+            const max_frames = Math.min(o.max_frames, 60 + 8 * words)
             const cache = T.new_cache(model.talker, embeds.shape[1] + max_frames + 1)
             const sampler = new ec.ml.Sampler(given(o.seed) ? o.seed : Math.floor(Math.random() * 4294967296))
             const eos_index = model.codebook
+            // the distinct codebook-0 codes so far, for the repetition penalty (which counts each code once)
+            const seen = new Set()
             const history = []
             const stream = model.codec.stream()
             const hop = model.codec.hop
             const seconds = hop / model.codec.sample_rate
             let pending = []
+            let pushes = 0
             let sent = 0
             let steps = 0
             let stopped = false
@@ -401,6 +419,7 @@
                 const flat = new Int32Array(model.groups * n)
                 pending.forEach((codes, f) => codes.forEach((c, g) => (flat[g * n + f] = c)))
                 pending = []
+                pushes++
                 const t0 = Date.now()
                 // int64 made on the CPU: the codec takes int64 codes, and Metal cannot convert int32 to them
                 const pcm = ec.ml.scope(() => stream.push(ec.ml.tensor(flat, {dtype: "int64", shape: [model.groups, n]})))
@@ -432,14 +451,20 @@
                         const allowed = f < 2 ? logits.narrow(0, 0, eos_index) : logits
                         const k = sampler.sample(allowed, Object.assign({history}, o.talker))
                         if (k === eos_index) return {end: true}
-                        history.push(k)
+                        if (!seen.has(k)) {
+                            seen.add(k)
+                            history.push(k)
+                        }
                         const t1 = Date.now()
                         clock.talker_ms += t1 - t0
                         const {codes, sum} = predict(model, h, k, logits => sampler.sample(logits, o.predictor))
                         clock.predictor_ms += Date.now() - t1
                         if (on_codes) on_codes(Array.from(codes), f)
                         pending.push(codes)
-                        if (pending.length >= o.push_frames && !flush()) return {stop: true}
+                        const due = pushes === 0 ? o.first_push_frames : o.push_frames
+                        if (pending.length >= due && !flush()) return {stop: true}
+                        // the last allowed frame needs no talker step after it
+                        if (f === max_frames - 1) return {last: true}
                         steps++
                         const t2 = Date.now()
                         const next = talk(model, cache, sum)
@@ -455,6 +480,7 @@
                         reason = "stopped"
                         break
                     }
+                    if (step.last) break
                     h.dispose()
                     h = ec.ml.keep(step.h)
                 }
@@ -468,7 +494,10 @@
                 stream.reset()
                 release(cache)
             }
-            return Object.assign({frames: sent, steps, stopped, reason, total_ms: Date.now() - started}, clock)
+            return Object.assign(
+                {frames: sent, steps, pushes, words, max_frames, stopped, reason, total_ms: Date.now() - started},
+                clock
+            )
         },
 
         // Teacher forcing: the steps of speak fed `codes` (frames of 16), giving at each frame the raw logits' top five

@@ -27,8 +27,9 @@
 // - `pad(rows, {pad_id, side})`: token id rows (`Int32Array`s) as one `(batch, seq)` uint32 id tensor and its uint32
 //   attention mask (1 for a token, 0 for padding), left or right padded.
 // - `forward(model, ids, {inputs_embeds, attention_mask, positions, cache, logits_at, vocab_rows, hidden})`: a prefill
-//   or a decode step, of token ids or of `inputs_embeds` `(batch, seq, hidden_size)` in their place (ids `null`). `attention_mask` covers the cache and the new tokens, `(batch, past + seq)`; positions follow from it (each
-//   row counts from its first token), or from the cache length. `logits_at` picks the positions to compute logits for,
+//   or a decode step, of token ids or of `inputs_embeds` `(batch, seq, hidden_size)` in their place (ids `null`).
+//   `attention_mask` covers the cache and the new tokens, `(batch, past + seq)`; positions follow from it (each row
+//   counts from its first token), or from the cache length. `logits_at` picks the positions to compute logits for,
 //   `'last'` (left padding) or a `(batch,)` index tensor (right padding: `last_index(mask)`), and `vocab_rows` limits
 //   the logits to those token ids: full-vocabulary logits are never computed for every position. `hidden_at` picks
 //   positions the same way for `hidden_at`, the final norm's output there, `(batch, hidden_size)`. Gives

@@ -508,6 +508,57 @@ fn the_tiny_model_lists_its_voices_and_speaks_frames_of_a_hop() {
         })
         .expect_err("no such voice");
     assert!(err.to_string().contains("no voice 'nobody'"), "{err}");
+    // an inherited property is not a voice or a language
+    for voice in ["constructor", "__proto__", "toString"] {
+        let err = session
+            .call(Request::Speak {
+                text: "x".to_string(),
+                voice: Some(voice.to_string()),
+                rate: None,
+            })
+            .expect_err("not a voice");
+        assert!(
+            err.to_string()
+                .contains(&format!("no voice '{}'", voice.to_lowercase())),
+            "{err}"
+        );
+    }
+    drop(session);
+    let session = engine
+        .open(&base, "test", json!({"language": "constructor"}))
+        .expect("opens");
+    let err = session
+        .call(Request::Speak {
+            text: "x".to_string(),
+            voice: None,
+            rate: None,
+        })
+        .expect_err("not a language");
+    assert!(err.to_string().contains("no language 'constructor'"), "{err}");
+    drop(session);
+    let session = engine
+        .open(&base, "test", json!({"max_text_tokens": 3}))
+        .expect("opens");
+    // A blank text speaks nothing; a text over max_text_tokens is refused.
+    for blank in ["", "  \n\t "] {
+        let (frames, done) = speak(&session, blank, None);
+        assert!(frames.is_empty());
+        assert_eq!(
+            done,
+            Response::Spoken {
+                frames: 0,
+                stopped: false
+            }
+        );
+    }
+    let err = session
+        .call(Request::Speak {
+            text: "Hello there, and audio, and more audio.".to_string(),
+            voice: None,
+            rate: None,
+        })
+        .expect_err("too long");
+    assert!(err.to_string().contains("over max_text_tokens (3)"), "{err}");
     drop(session);
 
     // Each voice, language and text is a prompt of its own: the logits differ, fed the same codes.
@@ -538,6 +589,37 @@ fn the_tiny_model_lists_its_voices_and_speaks_frames_of_a_hop() {
     // a dialect speaker's tag is its dialect's, whether Chinese is asked for or no language
     assert_eq!(score("dylan", "zh", "Hello"), score("dylan", "auto", "Hello"));
     assert_ne!(score("dylan", "en", "Hello"), score("dylan", "auto", "Hello"));
+}
+
+#[test]
+fn pushes_frames_bounds_and_the_last_frame() {
+    let (dir, model) = tiny("pushes", false);
+    let log = Log::default();
+    let engine = engine(&log, DeviceKind::Cpu);
+    let run = |settings: Value, options: Value| {
+        let probed = spec("tiny-tts", probe(&dir), &model, settings, 64);
+        let session = engine.open(&probed, "test", options).expect("opens");
+        let (frames, _) = speak(&session, "Hello there", None);
+        let result = log.results().pop().expect("probe")["result"].clone();
+        assert_eq!(result["frames"].as_u64(), Some(frames.len() as u64), "{result}");
+        result
+    };
+    // One frame first, then pushes of three: 1 + 3 + 3 for seven frames; the default is one first, then four.
+    let r = run(
+        json!({"first_push_frames": 1, "push_frames": 3}),
+        json!({"seed": 1, "max_frames": 7}),
+    );
+    assert_eq!((r["frames"].as_u64(), r["pushes"].as_u64()), (Some(7), Some(3)), "{r}");
+    assert_eq!(r["steps"], 6, "no talker step after the last allowed frame: {r}");
+    assert_eq!(r["reason"], "max_frames");
+    let r = run(json!({}), json!({"seed": 1, "max_frames": 9}));
+    assert_eq!(r["pushes"], 3, "1 + 4 + 4: {r}");
+    // With no max_frames, at most 60 + 8 a text token.
+    let r = run(json!({}), json!({"seed": 1}));
+    let words = r["words"].as_u64().unwrap();
+    assert!(words > 0);
+    assert_eq!(r["max_frames"].as_u64(), Some(60 + 8 * words), "{r}");
+    assert_eq!(r["frames"], r["max_frames"], "{r}");
 }
 
 #[test]
@@ -576,7 +658,13 @@ fn a_false_return_stops_within_one_push() {
     let (dir, model) = tiny("stop", false);
     let log = Log::default();
     let engine = engine(&log, DeviceKind::Cpu);
-    let probed = spec("tiny-tts", probe(&dir), &model, json!({"push_frames": 4}), 64);
+    let probed = spec(
+        "tiny-tts",
+        probe(&dir),
+        &model,
+        json!({"first_push_frames": 4, "push_frames": 4}),
+        64,
+    );
     let session = engine
         .open(&probed, "test", json!({"seed": 1, "max_frames": 40, "stop_after": 3}))
         .expect("opens");
@@ -849,12 +937,13 @@ fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
     let text = "Hello, this is the built-in voice of the server. Your meeting starts in five minutes.";
     let out = crate_dir().join("../../target/qwen3_tts");
     for (name, device, settings) in devices() {
-        for push in [2, 4] {
+        for (lead, push) in [(4, 4), (2, 4), (1, 4)] {
             let dir = scratch("real-speak");
             let log = Log::default();
             let engine = engine(&log, device);
             let mut settings = settings.clone();
             settings["push_frames"] = json!(push);
+            settings["first_push_frames"] = json!(lead);
             let model = real(&dir, settings);
             let started = Instant::now();
             let session = engine.open(&model, "test", json!({"seed": 7})).expect("opens");
@@ -885,10 +974,10 @@ fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
             let rms = (pcm.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / pcm.len().max(1) as f64).sqrt();
             let probe = log.results().pop().expect("probe");
             let r = &probe["result"];
-            let file = out.join(format!("ryan-{}-push{push}.wav", name.replace(' ', "-")));
+            let file = out.join(format!("ryan-{}-first{lead}-push{push}.wav", name.replace(' ', "-")));
             write_wav(&file, &pcm, 24000);
             println!(
-                "{name}, push {push}: load {loaded:?}; {seconds:.2} s of speech in {wall:.2} s (real-time factor \
+                "{name}, first push {lead}, then {push}: load {loaded:?}; {seconds:.2} s of speech in {wall:.2} s (real-time factor \
                  {:.2}), first audio {:?}; {} frames ({}): prefill {} ms, talker {} ms, code predictor {} ms, codec {} \
                  ms; RMS {rms:.4}; {}",
                 wall / seconds,

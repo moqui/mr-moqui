@@ -678,7 +678,15 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
     let later = std::fs::read_to_string(crate_dir().join("testdata/qwen3_audio/catalog_entries.json")).expect("later");
     let later = Catalog::parse(&later, "later").expect("parses");
     assert!(later.problems.is_empty(), "{:?}", later.problems);
-    assert_eq!(later.models.len(), 1);
+    assert!(
+        later.models.len() <= 1,
+        "{:?}",
+        later.models.iter().map(|m| &m.id).collect::<Vec<_>>()
+    );
+    assert!(
+        later.models.iter().all(|m| m.id != "qwen3-tts-0.6b-customvoice"),
+        "the TTS entry is in the catalog, not waiting"
+    );
 }
 
 // The opt-in tests on the real models.
