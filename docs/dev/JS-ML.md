@@ -246,7 +246,9 @@ by the same settings): `config(json, overrides)` from a checkpoint's `config.jso
 checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
 logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the
 positions and for the token ids asked. Its header comment is the reference; `ml/qwen3_embed.js` and
-`ml/qwen3_rerank.js` are written on it ([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
+`ml/qwen3_rerank.js` are written on it, and `ml/qwen3_asr.js` on it and `lib/audio_encoder.js` (a prefill over
+embeddings it makes itself: a view of the model whose `embed.forward` gives them)
+([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
 
 ## Devices
 

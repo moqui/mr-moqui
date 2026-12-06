@@ -17,6 +17,9 @@
 //! only file, already in the gate's store), `LlmModel` and `LlmFeatureBinding` rows bind `embed` to it on the local
 //! endpoint, and embeddings come back through the facade and through Semantic Find's embedder. A catalog model whose
 //! files are not in the store answers not downloaded, and the readiness check names its feature.
+//!
+//! An opt-in test (`--ignored`) binds `transcribe` to the framework's Qwen3-ASR with `ml@models-location` at the
+//! checkout's `runtime/models` and transcribes an Ogg Opus file through `SpeechServices.transcribe#Audio`.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "ml"))]
 
@@ -163,5 +166,61 @@ fn a_feature_bound_to_a_catalog_model_on_the_local_endpoint_runs_on_the_built_in
             ("llm.localModels.classify", "warning", Some("NOT_DOWNLOADED")),
             ("llm.localModels.embed", "ready", None),
         ]
+    );
+}
+
+const ASR_DATA: &str = r#"<entity-facade-xml type="seed">
+    <moqui.llm.LlmModel modelId="ml-asr" endpointId="local" providerModel="qwen3-asr-0.6b"/>
+    <moqui.llm.LlmFeatureBinding featureId="transcribe" modelId="ml-asr" reasoningLevel="none"/>
+</entity-facade-xml>"#;
+
+/// The framework's speech to text model (`qwen3-asr-0.6b`, `ml/qwen3_asr.js`; plans §2.6, D32) bound to `transcribe`,
+/// with `ml@models-location` at the checkout's `runtime/models`, through `SpeechServices.transcribe#Audio` on
+/// moqui-ml's Ogg Opus fixture.
+#[test]
+#[ignore = "needs runtime/models/qwen3-asr-0.6b"]
+fn transcribe_bound_to_the_framework_speech_model_runs_on_the_built_in_engine() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let models = root
+        .ancestors()
+        .map(|dir| dir.join("runtime/models"))
+        .find(|dir| dir.join("qwen3-asr-0.6b/model.safetensors").is_file())
+        .expect("runtime/models/qwen3-asr-0.6b");
+    let models = models.canonicalize().unwrap();
+    let audio = std::fs::read(root.join("crates/moqui-ml/testdata/fox16k.opus")).unwrap();
+    let gate = start_with_files(
+        "ml-engine-asr",
+        Some(ASR_DATA),
+        &[("moqui_conf__ml__models_location", models.to_str().unwrap())],
+        &[],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let parameters = std::collections::BTreeMap::from([
+        ("audio".to_string(), Value::Bytes(audio)),
+        ("mediaType".to_string(), Value::string("audio/ogg")),
+        ("purpose".to_string(), Value::string("test")),
+        ("timeoutSeconds".to_string(), Value::I32(300)),
+    ]);
+    let started = std::time::Instant::now();
+    let out = moqui_core::service::call::sync("org.moqui.call.SpeechServices.transcribe#Audio", &parameters).unwrap();
+    println!(
+        "transcribe#Audio on qwen3-asr-0.6b: {:?} in {:?}",
+        out,
+        started.elapsed()
+    );
+    assert!(
+        out.get("reasonCode").and_then(Value::as_str).is_none_or(str::is_empty),
+        "{out:?}"
+    );
+    let text = out.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
+    assert!(
+        text.to_lowercase().contains("quick brown fox jumps over the lazy dog"),
+        "{text}"
     );
 }
