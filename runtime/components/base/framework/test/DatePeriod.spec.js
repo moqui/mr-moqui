@@ -1,4 +1,4 @@
-// Date-period value text for the HTML and QVT runtimes. Moved from template/screen/DatePeriod.test.js; no database.
+// Date-period text: the labels and descriptions of ec.user (host/user.rs) and the HTML and QVT filter summaries that use them.
 spec({ database: false });
 
 function readModule(file) {
@@ -10,21 +10,21 @@ function support() {
     return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: readModule('ScreenSupport.js')({}).parseOrder };
 }
 
-function datePeriodSummary(mode, values, expectedRangeArgs) {
+function datePeriodSummary(mode, values, expectedArgs) {
     const factory = readModule(`Screen${mode}.js`);
     const module = factory({ stmt: fn => fn, noops: () => ({}) }, support());
     const context = { ec: {
         context: { get: key => values[key] ?? null },
         l10n: {
-            localize: text => ({ 'from##period': 'from', 'to##period': 'to', Week: 'Woche' })[text] || text,
+            localize: text => ({ 'from##period': 'from', 'to##period': 'to' })[text] || text,
             format: (value, format) => {
                 assert.equal(format, 'yyyy-MM-dd');
                 return new Date(value).toISOString().slice(0, 10);
             }
         },
-        user: { getPeriodRange: (...args) => {
-            assert.deepEqual(args, expectedRangeArgs);
-            return [Date.UTC(2026, 6, 19), Date.UTC(2026, 9, 18)];
+        user: { getPeriodDescription: (...args) => {
+            assert.deepEqual(args, expectedArgs);
+            return 'described';
         } }
     } };
     runInContext(module.runtime, context);
@@ -33,21 +33,10 @@ function datePeriodSummary(mode, values, expectedRangeArgs) {
     } });
 }
 
-function datePeriodJavaDescription(mode) {
-    assert.equal(datePeriodSummary(mode, { entryDate_period: '30D', entryDate_poffset: '-3' }, ['30d', '-3', '']),
-        '-3 30 Days (2026-07-19 to 2026-10-17)');
-}
-
-function datePeriodOffsetWords(mode) {
-    const periods = { day: 'Day', '7d': '7 Days', '30d': '30 Days', week: 'Woche', weeks: 'Weeks',
-        month: 'Month', months: 'Months', quarter: 'Quarter', year: 'Year', '7r': '+/-7d', '30r': '+/-30d' };
-    for (const [period, label] of Object.entries(periods)) {
-        for (const [offset, prefix] of [['0', 'This'], ['-1', 'Last'], ['1', 'Next'], ['2', '2']]) {
-            assert.equal(datePeriodSummary(mode, { entryDate_period: period, entryDate_poffset: offset, entryDate_pdate: '2026-10-17' },
-                [period, offset, '2026-10-17']), `${prefix} ${label} from 2026-10-17 (2026-07-19 to 2026-10-17)`);
-        }
-    }
-    assert.match(datePeriodSummary(mode, { entryDate_period: 'month' }, ['month', '0', '']), /^This Month /);
+// The summary is ec.user.getPeriodDescription's text, with the period lower-cased and a missing offset as 0.
+function datePeriodDescribed(mode) {
+    assert.equal(datePeriodSummary(mode, { entryDate_period: '30D', entryDate_poffset: '-3' }, ['30d', '-3', '']), 'described');
+    assert.equal(datePeriodSummary(mode, { entryDate_period: 'month', entryDate_pdate: '2026-10-17' }, ['month', '0', '2026-10-17']), 'described');
 }
 
 function datePeriodAbsent(mode) {
@@ -56,9 +45,36 @@ function datePeriodAbsent(mode) {
         'From 2026-01-01 to 2026-01-31');
 }
 
-feature("Html: date-period summary uses Java's description and inclusive end date", { expect() { datePeriodJavaDescription("Html"); } });
-feature("Qvt: date-period summary uses Java's description and inclusive end date", { expect() { datePeriodJavaDescription("Qvt"); } });
-feature("Html: offset words, period labels, basis date and localization", { expect() { datePeriodOffsetWords("Html"); } });
-feature("Qvt: offset words, period labels, basis date and localization", { expect() { datePeriodOffsetWords("Qvt"); } });
+// with no database a `##period` suffix may stay on the words: the text has no message row to read
+const plain = (text) => text.replace(/##period/g, '');
+
+feature("Html: date-period summary is the period's description", { expect() { datePeriodDescribed("Html"); } });
+feature("Qvt: date-period summary is the period's description", { expect() { datePeriodDescribed("Qvt"); } });
 feature("Html: absent period falls through to explicit date bounds, not null/undefined text", { expect() { datePeriodAbsent("Html"); } });
 feature("Qvt: absent period falls through to explicit date bounds, not null/undefined text", { expect() { datePeriodAbsent("Qvt"); } });
+
+feature("A period label names the range: counts multiplied out, singular periods ago or in", {
+    expect() {
+        const label = (period, offset) => ec.user.getPeriodLabel(period, offset);
+        const expected = [
+            ['30d', '-3', 'Last 90 Days'], ['30d', '-1', 'Last 30 Days'], ['7d', '-2', 'Last 14 Days'],
+            ['7d', '0', 'Next 7 Days'], ['30d', '1', 'Next 60 Days'], ['30d', '2', 'Next 90 Days'],
+            ['7r', '0', '±7 Days'], ['30r', '-3', '±90 Days'],
+            ['weeks', '-1', 'This Week'], ['weeks', '0', 'This Week'], ['weeks', '-3', 'Last 3 Weeks'], ['months', '-12', 'Last 12 Months'],
+            ['months', '2', 'Next 2 Months'],
+            ['day', '0', 'Today'], ['day', '-1', 'Yesterday'], ['day', '1', 'Tomorrow'], ['day', '-3', '3 Days Ago'], ['day', '2', 'In 2 Days'],
+            ['', '-1', 'Yesterday'],
+            ['week', '-1', 'Last Week'], ['month', '0', 'This Month'], ['quarter', '1', 'Next Quarter'], ['year', '-1', 'Last Year'],
+            ['month', '-3', '3 Months Ago'], ['quarter', '-2', '2 Quarters Ago'], ['year', '2', 'In 2 Years'], ['MONTH', null, 'This Month']
+        ];
+        for (const [period, offset, text] of expected) assert.equal(label(period, offset), text, `${period} ${offset}`);
+    }
+});
+
+feature("A period description is the label, the basis date and the dates it covers, the end inclusive", {
+    expect() {
+        assert.equal(plain(ec.user.getPeriodDescription('30d', '-3', '2026-10-17')), 'Last 90 Days from 2026-10-17 (2026-07-19 to 2026-10-17)');
+        assert.equal(plain(ec.user.getPeriodDescription('month', '-3', '2026-10-17')), '3 Months Ago from 2026-10-17 (2026-07-01 to 2026-07-31)');
+        assert.equal(plain(ec.user.getPeriodDescription('months', '-3', '2026-10-17')), 'Last 3 Months from 2026-10-17 (2026-08-01 to 2026-10-31)');
+    }
+});

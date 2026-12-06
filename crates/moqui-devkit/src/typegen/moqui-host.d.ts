@@ -974,7 +974,9 @@ interface MoquiUserFacade {
     serverGrant(purpose: string, subject: string, ttlSeconds?: number | null): string;
     /** Whether the token is a serverGrant of this purpose and subject that has not expired; false for a null token. */
     checkServerGrant(purpose: string, subject: string, token: string | null): boolean;
-    /** Such as "This Month (2026-11-01 to 2026-11-30)". */
+    /** The range a period choice gives, in words: "Last 90 Days" for 30d at -3, "This Month", "2 Quarters Ago"; localized. */
+    getPeriodLabel(period: string, poffset?: string | number | null): string;
+    /** The label, the date it counts from and its dates: "Last 90 Days from 2026-10-17 (2026-07-19 to 2026-10-17)". */
     getPeriodDescription(period: string, poffset?: string | number | null, pdate?: string | null): string;
     /** The effective time as a Date. */
     getNowCalendar(): Date;

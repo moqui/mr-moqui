@@ -2045,15 +2045,8 @@
                 if (period) {
                     const offset = String(ec.context.get(name + "_poffset") ?? "0");
                     const date = ctx(name + "_pdate") || "";
-                    const range = ec.user.getPeriodRange(period, offset, date);
-                    const periods = { day: L("Day"), "7d": "7 " + L("Days"), "30d": "30 " + L("Days"),
-                        week: L("Week"), weeks: L("Weeks"), month: L("Month"), months: L("Months"),
-                        quarter: L("Quarter"), year: L("Year"), "7r": "+/-7d", "30r": "+/-30d" };
-                    const offsets = { "0": L("This"), "-1": L("Last"), "1": L("Next") };
-                    return (offsets[offset] || offset) + " " + (periods[period] || "") +
-                        (date ? " " + L("from##period") + " " + date : "") + " (" +
-                        formatted(range[0], "yyyy-MM-dd") + " " + L("to##period") + " " +
-                        formatted(range[1] - 1, "yyyy-MM-dd") + ")";
+                    // "Last 90 Days (2026-07-19 to 2026-10-17)": the label and its dates, the end date inclusive
+                    return ec.user.getPeriodDescription(period, offset, date);
                 }
             }
             if (type === "date-find" || type === "date-period" || type === "range-find") {

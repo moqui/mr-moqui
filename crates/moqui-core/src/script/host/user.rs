@@ -144,6 +144,7 @@ pub(super) static USER: HostClass = HostClass {
         "getVisitUserId",
         "currencyUomId",
         "setCurrencyUomId",
+        "getPeriodLabel",
         "getPeriodDescription",
         "getNowCalendar",
     ],
@@ -201,18 +202,37 @@ const USER_JS: &str = r#"(function (proto, hidden) {
             if (account) { account.set("currencyUomId", uomId == null ? null : String(uomId)); account.update(); }
         } finally { if (!already) ec.artifactExecution.enableAuthz(); }
     };
-    // Java's getPeriodDescription: "This Month (2026-11-01 to 2026-11-30)", the end date inclusive
+    // The name of a period choice, the range of getPeriodRange in words: "Last 90 Days" for 30d at -3, "This Month",
+    // "2 Quarters Ago", "Next 14 Days", "±30 Days". Each phrase is one localized text with {0} for the count. The same
+    // rules are moqui.periodLabel in the browser (WebrootVue.qvt.js); crates/moqui-entity/src/period.rs is the range.
+    proto.getPeriodLabel = function (period, poffset) {
+        const l10n = globalThis.ec.l10n;
+        const T = (text, count) => l10n.localize(text).split("{0}").join(String(count));
+        period = String(period ?? "").trim().toLowerCase() || "day";
+        const offset = Number.parseInt(String(poffset ?? "0").trim() || "0", 10) || 0;
+        const days = /^(\d+)([dr])$/.exec(period);
+        if (days) {
+            const count = Number(days[1]);
+            if (days[2] === "r") return T("±{0} Days", Math.max(Math.abs(offset), 1) * count);
+            return offset < 0 ? T("Last {0} Days", -offset * count) : T("Next {0} Days", (offset + 1) * count);
+        }
+        const units = { day: "Day", week: "Week", weeks: "Week", month: "Month", months: "Month", quarter: "Quarter", year: "Year" };
+        const unit = units[period] || "Day";
+        if (period === "weeks" || period === "months") {
+            if (offset >= -1 && offset <= 1) return T("This " + unit);
+            return offset < 0 ? T("Last {0} " + unit + "s", -offset) : T("Next {0} " + unit + "s", offset);
+        }
+        if (unit === "Day" && offset >= -1 && offset <= 1) return T(["Yesterday", "Today", "Tomorrow"][offset + 1]);
+        if (offset >= -1 && offset <= 1) return T(["Last ", "This ", "Next "][offset + 1] + unit);
+        return offset < 0 ? T("{0} " + unit + "s Ago", -offset) : T("In {0} " + unit + "s", offset);
+    };
+    // Java's getPeriodDescription: "This Month (2026-11-01 to 2026-11-30)", "Last 90 Days from 2026-10-17 (...)", the end
+    // date inclusive
     proto.getPeriodDescription = function (period, poffset, pdate) {
         const ec = globalThis.ec, l10n = ec.l10n;
-        period = String(period ?? ""); poffset = String(poffset ?? "0");
+        period = String(period ?? "").toLowerCase(); poffset = String(poffset ?? "0");
         const range = this.getPeriodRange(period, poffset, pdate ?? "");
-        const offsets = { "0": "This", "-1": "Last", "1": "Next" };
-        const periods = { day: "Day", week: "Week", weeks: "Weeks", month: "Month", months: "Months",
-            quarter: "Quarter", year: "Year" };
-        let text = (offsets[poffset] ? l10n.localize(offsets[poffset]) : poffset) + " ";
-        if (period === "7d" || period === "30d") text += period.slice(0, -1) + " " + l10n.localize("Days");
-        else if (period === "7r" || period === "30r") text += "+/-" + period.slice(0, -1) + "d";
-        else if (periods[period]) text += l10n.localize(periods[period]);
+        let text = this.getPeriodLabel(period, poffset);
         if (pdate) text += " " + l10n.localize("from##period") + " " + pdate;
         const day = 24 * 60 * 60 * 1000;
         const from = l10n.format(this.timestampMillis(range[0]), "yyyy-MM-dd");

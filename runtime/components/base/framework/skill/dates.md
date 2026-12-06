@@ -22,4 +22,6 @@ The week starts on the day the tail's `now` line names.
 - On a screen's find, a date field has `From` and `Thru` fields (`orderDate_from`, `orderDate_thru`).
 - A date-period find field has a period (`_period`: day, week, month, quarter, year), an offset from the current one
   (`_poffset`: 0 this, -1 last, 1 next) and a date it counts from (`_pdate`); `_from` and `_thru` set the range
-  directly. Prefer the period for "last month" and the range for named dates.
+  directly. Prefer the period for "last month" and the range for named dates. With `7d` or `30d` the offset counts
+  periods back through today (`30d` and -3 is the last 90 days); with `weeks` or `months` it counts periods ending
+  with the current one (`months` and -3 is this month and the two before it).

@@ -188,7 +188,8 @@ the user services call.
 | `totpUri(label, issuer, secret)` | The `otpauth://totp/` URI an authenticator app scans; null when the secret or label is not valid |
 | `getPeriodRange(period, poffset, pdate)` | `[from, thru]` of a period (`day`, `week`, `month`, `quarter`, `year`, `7d`, `30d`, ...) offset by `poffset` from `pdate` or today |
 | `getPeriodRange(baseName, inputs)` | The range of `{baseName}_period`, `_poffset` and `_pdate` of the inputs map, else its `{baseName}_from` and `_thru` |
-| `getPeriodDescription(period, poffset, pdate)` | Such as `This Month (2026-11-01 to 2026-11-30)`, the end date inclusive |
+| `getPeriodLabel(period, poffset)` | The range a period choice gives, in words: `Last 90 Days` for `30d` at -3, `This Month`, `2 Quarters Ago`, `±30 Days`; localized |
+| `getPeriodDescription(period, poffset, pdate)` | The label, the date it counts from and the dates it covers: `Last 90 Days from 2026-10-17 (2026-07-19 to 2026-10-17)`, the end date inclusive |
 
 ## `ec.message`
 

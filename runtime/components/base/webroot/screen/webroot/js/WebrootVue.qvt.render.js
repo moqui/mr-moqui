@@ -6541,7 +6541,7 @@
               ], 10, ["id", "data-stacked"]))
             }
         } },
-        "m-date-period": { hash: "7e6e9c", make: function (Vue) {
+        "m-date-period": { hash: "5cc75b5e", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -6687,7 +6687,7 @@
                           default: _withCtx(() => [
                             _createVNode(_component_q_tooltip, null, {
                               default: _withCtx(() => [
-                                _createTextVNode(_toDisplayString(_ctx.controlLabels.choosePeriod), 1)
+                                _createTextVNode(_toDisplayString(_ctx.periodDates || _ctx.controlLabels.choosePeriod), 1)
                               ]),
                               _: 1
                             }),
@@ -6706,11 +6706,12 @@
                                     name: _ctx.name+'_period',
                                     "bg-color": _ctx.changed(_ctx.name+'_period'),
                                     "stack-label": "",
-                                    label: "Period",
-                                    options: _ctx.datePeriods,
+                                    label: _ctx.controlLabels.period,
+                                    options: _ctx.periodOptions,
+                                    clearable: _ctx.allowEmpty,
                                     form: _ctx.form,
                                     behavior: "menu"
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "options", "form"]),
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "label", "options", "clearable", "form"]),
                                   _createVNode(_component_q_select, {
                                     dense: "",
                                     outlined: "",
@@ -6723,11 +6724,12 @@
                                     name: _ctx.name+'_poffset',
                                     "bg-color": _ctx.changed(_ctx.name+'_poffset'),
                                     "stack-label": "",
-                                    label: "Offset",
-                                    options: _ctx.dateOffsets,
+                                    label: _ctx.controlLabels.offset,
+                                    options: _ctx.offsetOptions,
+                                    clearable: _ctx.allowEmpty,
                                     form: _ctx.form,
                                     behavior: "menu"
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "options", "form"])
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "label", "options", "clearable", "form"])
                                 ])
                               ]),
                               _: 1

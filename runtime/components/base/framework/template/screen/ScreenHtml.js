@@ -479,12 +479,19 @@
             const empty = at(n, "allow-empty") !== "false" ? "<option value=\"\"></option>" : "";
             const option = (value, text, current) => "<option" + A({ value, selected: current === value ? true : null }) + ">" + e(text) + "</option>";
             const common = { title: tip(n), form: owner() };
-            const offsets = [["0", L("This")], ["-1", L("Last")], ["1", L("Next")], ["-2", "-2"], ["2", "+2"], ["-3", "-3"], ["-4", "-4"], ["-6", "-6"], ["-12", "-12"]];
-            const periods = [["day", L("Day")], ["7d", "7 " + L("Days")], ["30d", "30 " + L("Days")], ["week", L("Week")], ["weeks", L("Weeks")],
-                ["month", L("Month")], ["months", L("Months")], ["quarter", L("Quarter")], ["year", L("Year")], ["7r", "+/-7d"], ["30r", "+/-30d"]];
+            // Each offset reads as the range it gives with the period ("Last 90 Days" for -3 with 30 Days); the period select carries the
+            // labels for every period, and moqui-html.js relabels the offsets when it changes.
+            const offsetValues = ["0", "-1", "1", "-2", "2", "-3", "-4", "-6", "-12"];
+            const offsetWord = (value) => { const count = Number(value); return Math.abs(count) <= 1 ? L(["Last", "This", "Next"][count + 1]) :
+                L(count < 0 ? "{0} Back" : "{0} Ahead").split("{0}").join(String(Math.abs(count))); };
+            const periods = [["day", L("Day")], ["7d", L("7 Days")], ["30d", L("30 Days")], ["week", L("Week")], ["weeks", L("Weeks")],
+                ["month", L("Month")], ["months", L("Months")], ["quarter", L("Quarter")], ["year", L("Year")], ["7r", L("±7 Days")], ["30r", L("±30 Days")]];
+            const offsetLabels = { "": offsetValues.map(offsetWord) };
+            periods.forEach((item) => { offsetLabels[item[0]] = offsetValues.map((value) => ec.user.getPeriodLabel(item[0], value)); });
+            const offsets = offsetValues.map((value, index) => [value, (offsetLabels[period] || offsetLabels[""])[index]]);
             w('<span class="find date-period"><select' + A(Object.assign({ name: name + "_poffset", id: id + "_poffset" }, common)) + ">" + empty +
                 offsets.map((item) => option(item[0], item[1], offset)).join("") + "</select><select" +
-                A(Object.assign({ name: name + "_period", id: id + "_period" }, common)) + ">" + empty +
+                A(Object.assign({ name: name + "_period", id: id + "_period", "data-offset-labels": JSON.stringify(offsetLabels) }, common)) + ">" + empty +
                 periods.map((item) => option(item[0], item[1], period)).join("") + "</select><input" +
                 A({ type: "date", name: name + "_pdate", id: id + "_pdate", value: date, form: owner() }) + "></span>");
         };
@@ -1672,15 +1679,8 @@
                 if (period) {
                     const offset = String(ec.context.get(name + "_poffset") ?? "0");
                     const date = ec.context.get(name + "_pdate") || "";
-                    const range = ec.user.getPeriodRange(period, offset, date);
-                    const periods = { day: L("Day"), "7d": "7 " + L("Days"), "30d": "30 " + L("Days"),
-                        week: L("Week"), weeks: L("Weeks"), month: L("Month"), months: L("Months"),
-                        quarter: L("Quarter"), year: L("Year"), "7r": "+/-7d", "30r": "+/-30d" };
-                    const offsets = { "0": L("This"), "-1": L("Last"), "1": L("Next") };
-                    return (offsets[offset] || offset) + " " + (periods[period] || "") +
-                        (date ? " " + L("from##period") + " " + date : "") + " (" +
-                        formatted(range[0], "yyyy-MM-dd") + " " + L("to##period") + " " +
-                        formatted(range[1] - 1, "yyyy-MM-dd") + ")";
+                    // "Last 90 Days (2026-07-19 to 2026-10-17)": the label and its dates, the end date inclusive
+                    return ec.user.getPeriodDescription(period, offset, date);
                 }
             }
             if (type === "date-find" || type === "date-period" || type === "range-find") {

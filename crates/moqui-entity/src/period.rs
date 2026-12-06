@@ -24,7 +24,8 @@ use moqui_lib::object::{basic_convert, Value};
 use crate::error::Error;
 
 /// The range for `period` (`day`, `week`, `weeks`, `month`, `months`, `quarter`, `year`, `7d`,
-/// `30r`, and so on), shifted by `offset` periods from `basis`, or from today when `basis` is empty.
+/// `30r`, and so on), shifted by `offset` periods from `basis`, or from today when `basis` is empty. A `r` period is
+/// plus or minus `offset` (at least one) counts of days around `basis`.
 ///
 /// # Errors
 ///
@@ -117,9 +118,11 @@ fn range_dates(period: &str, offset: i32, basis: Date) -> Result<(Date, Date), E
     }
     if let Some(count) = period.strip_suffix('r').filter(|_| numbered) {
         let days = days_of(&period, count)?;
+        // an offset of 0 is the same as 1, plus or minus one count of days, not an empty range
         let around = offset
             .checked_abs()
             .ok_or_else(|| offset_error(offset))?
+            .max(1)
             .saturating_mul(days);
         return Ok((add_days(basis, -around)?, add_days(basis, around)?));
     }
@@ -270,6 +273,11 @@ mod tests {
         );
         assert_eq!(range("7d", 0, "2026-10-14"), ("2026-10-14".into(), "2026-10-21".into()));
         assert_eq!(range("7r", 1, "2026-10-14"), ("2026-10-07".into(), "2026-10-21".into()));
+        assert_eq!(range("7r", 0, "2026-10-14"), range("7r", 1, "2026-10-14"));
+        assert_eq!(
+            range("30r", -3, "2026-10-14"),
+            ("2026-07-16".into(), "2027-01-12".into())
+        );
         assert_eq!(
             range("months", -2, "2026-10-14"),
             ("2026-09-01".into(), "2026-11-01".into())
