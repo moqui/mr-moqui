@@ -606,6 +606,8 @@ pub(crate) struct Overview {
     pub reached: Vec<String>,
     /// The components a `detail` link names that are not loaded: their stories are not counted.
     pub not_loaded: Vec<String>,
+    /// The process stories counted, upstream ones included (the Process Story card's words, and the Overview's total).
+    pub stories: usize,
     pub activities: usize,
     pub upstream_activities: usize,
     pub cards: Vec<Card>,
@@ -1232,6 +1234,7 @@ pub(crate) fn count(
         indexed: existing.is_some(),
         reached: counted.sets.iter().map(|set| set.component.clone()).collect(),
         not_loaded: counted.not_loaded.iter().cloned().collect(),
+        stories: story_total,
         activities: total,
         upstream_activities: scope.upstream_count(&acts),
         cards,

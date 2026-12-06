@@ -377,26 +377,56 @@
         });
     };
 
-    // One hop of the book diagram. Preserve the joint input (and its dashed branch) when following the AND gate.
+    // The roles a phase panel of the Overview badges (Hemp.js PHASES' roles, by name): the book's legend and the QA
+    // Technician, who reviews the implementation when there is one but makes no artifact of the diagram, so it is not
+    // in hempMap's legend.
+    pure.hempRoles = pure.hempMap.roles.concat([{ key: "QA", name: "QA Technician", fill: "#e6eef9", ink: "#3e628d" }]);
+
+    // The Overview's Relationships tab: one hop of the book diagram from the artifact in focus, its inputs (incoming)
+    // or its outputs. An arrow into the AND gate is followed through it: an input that reaches the focus with another
+    // is joint, with the other inputs as its partners, and an output reached through it is joint with the focus's
+    // partners; an arrow dashed before or after the gate is dashed. The words are the page's, so it can localize them.
+    // hemp: dev-aide:outline/Overview#e42hw
     pure.hempConnections = (arrows, focus, incoming) => {
         const source = incoming ? "to" : "from";
         const target = incoming ? "from" : "to";
+        const inputs = arrows.filter((item) => item.to === "and").map((item) => item.from);
         const connections = [];
         for (const edge of arrows.filter((item) => item[source] === focus)) {
             if (edge[target] !== "and") {
-                connections.push({name: edge[target], dashed: !!edge.dashed});
+                connections.push({ name: edge[target], dashed: !!edge.dashed, joint: false, partners: [] });
                 continue;
             }
-            const partners = arrows.filter((item) => item.to === "and" && item.from !== focus).map((item) => item.from);
             for (const branch of arrows.filter((item) => item[source] === "and")) {
-                connections.push({name: branch[target], dashed: !!(edge.dashed || branch.dashed),
-                    joint: incoming ? "AND" : "With " + partners.join(" + ")});
+                const name = branch[target];
+                connections.push({ name, dashed: !!(edge.dashed || branch.dashed), joint: true,
+                    partners: inputs.filter((input) => input !== (incoming ? name : focus)) });
             }
         }
         return connections;
     };
 
-    // The six questions use the same raw counts as the cards. A missing count is distinct from a measured zero.
+    // The Overview's url for a component, view and focus: the default view (phases) and a focus outside Relationships
+    // are left off, so the url of the landing page stays the bare path.
+    pure.overviewUrl = (base, { component, view, focus } = {}) => {
+        const query = new URLSearchParams();
+        if (component) query.set("component", component);
+        if (view && view !== "phases") query.set("view", view);
+        if (view === "relationships" && focus) query.set("focus", focus);
+        const text = query.toString();
+        return base + (text ? "?" + text : "");
+    };
+
+    // url with the component as its component parameter (Hemp.js's componentUrl); url as it is when either is empty.
+    pure.withComponent = (url, component) => {
+        if (!url || !component) return url;
+        return url + (url.includes("?") ? "&" : "?") + "component=" + encodeURIComponent(component);
+    };
+
+    // The Overview's Coverage tab and its phase panels' footnotes: one question a phase, from the same counts as the
+    // cards. A missing count (null) is distinct from a measured zero; a fraction only where the total is positive and
+    // the measure is one of progress (not "without analysis" or "without a mapping", which count what is left).
+    // hemp: dev-aide:outline/Overview#ect62
     pure.hempMeasures = (cards) => {
         const card = (name) => cards.find((item) => item.name === name) || {};
         const measures = [

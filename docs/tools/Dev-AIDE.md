@@ -84,9 +84,22 @@ same arrows, dashes and joint inputs as the full diagram. **Coverage** (`?view=c
 activity states and one measure for each phase, with links to their owning screens. Progress bars show a proportion
 when the total is positive. Counts that depend on the index show their pending state.
 
-**Full artifact diagram** (`?view=diagram`) opens the book's role-coloured cards, arrows and legend on the pan-and-zoom
-layer. Its List link opens `OverviewList.xml`, the grouped artifact list also shown in the terminal. A book-only
-artifact links to its chapter. See the [Overview design](../../plans/Dev-HEMP.md#6-overview-and-trace).
+**Full artifact diagram** (`?view=diagram`) draws the book's artifact diagram on a pan-and-zoom layer: Requirements top
+left, the Gap and Overlap Descriptions to its right, Design below right, Implementation below left, Business
+Implementation under it, Test Definition at the bottom and the role legend top right, with the book's arrows, dashed
+where the book dashes them. Each card is in its role's colours and carries the role's short form, which the legend
+spells out; it shows the artifact's count and one coverage line, and opens the artifact's screen, or its section of
+the book where Dev AIDE has no screen yet. Graphic Design, End User Documentation and the Deployment and Migration Plan
+are dimmed, and the other views list them under **In the book**. Its List link opens `OverviewList.xml`, the list
+twin the terminal shows: a heading per group and a row per card with its count, coverage, split by component, maker
+and About. See the [Overview design](../../plans/Dev-HEMP.md#6-overview-and-trace).
+
+Every view reads one answer, the `overview` transition of `Overview.xml`: the counts, `Hemp.js`'s phases (with each
+phase's roles) and the diagram's groups, and the activity states' colours, which the Overlaps and Gaps chips share. In
+`screen/devstatic/DevAide.js`, `pure.hempMap` holds the diagram's fixed places (checked by the client spec), and
+`pure.hempConnections` (one hop of its arrows, through the AND gate) and `pure.hempMeasures` (a measure a phase) are
+Relationships' and Coverage's, tested with the url helper `pure.overviewUrl` in `test/client/pages/DevAide.page.js`.
+The diagram's own script, `m-pan-zoom`, loads only when the diagram is shown.
 
 The counts are one call, `OverviewServices.get#HempOverview` (`src/overview.rs`, view tier), for the component picked
 (the site component by default; the picker offers the components with a `hemp/` set). It reads the component's `hemp/`

@@ -14,9 +14,11 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Overview" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Dev AIDE's landing page for one component. Phases, Relationships and Coverage share the artifact
-        counts and header. The full artifact diagram opens the book's fixed map. The terminal opens the grouped list,
-        which is also linked from the full diagram.</description>
+    <description>Dev AIDE's landing page for one component (plans/Dev-HEMP.md §6, H8, H16): Phases (the default),
+        Relationships and Coverage, and the book's artifact diagram, all from one answer, with what Home had in its
+        header. The page is Overview.xml with Overview.qvue, the diagram's places and the views' helpers in
+        devstatic/DevAide.js, the phases in Hemp.js and the counts from src/overview.rs; the list of the diagram's cards
+        by group is its twin (OverviewList.xml), which the terminal shows and the diagram links to.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Overview.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList/Publish.xml"/>
@@ -24,9 +26,9 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="screen/devstatic/DevAide.js"/>
     <link type="code" file="src/overview.rs"/>
     <section id="ss90c" title="Header">
-        <element id="e4svj" kind="label" label="Introduction">
-            <shows>the artifacts of HEMP by group in the order the work goes: requirements, the existing system, the designs,
-                what is built, and its review; the menu follows the same order</shows>
+        <element id="e4svj" kind="label" label="Process overview">
+            <shows>the page's title, over the views of the artifacts of HEMP in the order the work goes: requirements,
+                the existing system, the designs, what is built, and its review; the menu follows the same order</shows>
             <link type="designs" ref="story/HempProcess#a55og"/>
             <link type="designs" ref="story/HempProcess#ash91"/>
             <link type="designs" ref="story/HempProcess#as0if"/>
@@ -46,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
         <element id="ed6nc" kind="link" label="List">
-            <shows>on the map only: the list twin of the same cards</shows>
+            <shows>with the full artifact diagram only: the list twin of the same cards</shows>
             <interaction>clicked</interaction>
             <response>the list opens for the same component</response>
             <link type="designs" ref="story/HempProcess#a55og"/>
@@ -56,7 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/HempProcess#a5pzm"/>
             <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
-        <element id="e78pa" kind="link" label="About HEMP">
+        <element id="e78pa" kind="link" label="HEMP book">
+            <shows>in every view, beside Full artifact diagram and Boards</shows>
             <interaction>clicked</interaction>
             <response>the Book opens at chapter 2, The Story of HEMP</response>
             <link type="designs" ref="story/HempProcess#a55og"/>
@@ -115,29 +118,94 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
     </section>
     <section id="sp3wx" title="Process overview">
+        <description>three views as tabs, each keeping the component picked and its url (view=, and focus= for
+            Relationships), and the links every view keeps</description>
         <element id="e9p32" kind="link" label="Phases">
-            <shows>six phase panels with roles, artifact counts, coverage and links to the phase summary and each working screen</shows>
-            <interaction>expand a phase on a phone or open an artifact</interaction>
-            <response>the phase expands in place or the artifact opens for the selected component</response>
+            <shows>the default view: six phase panels in the menu's order, each with its roles' badges, its artifacts
+                with their counts, and its measure; on a phone the headings only, one panel opening at a time</shows>
+            <interaction>a phase's title, an artifact, or on a phone a heading and then Phase summary or an artifact,
+                clicked</interaction>
+            <response>the phase's page or the artifact's screen opens for the component picked; on a phone the heading
+                opens its panel in place</response>
+            <link type="target" ref="outline/PhasePage"/>
             <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="eib4n" kind="label" label="Roles">
+            <shows>under the phase panels: each role a badge names, the book's legend and the QA Technician</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
         <element id="e42hw" kind="field" label="Relationships">
-            <shows>the selected artifact between its inputs and outputs in the book diagram, with joint inputs and dashed arrows</shows>
-            <interaction>choose another focus, select a neighbour, open the artifact or follow Full artifact diagram</interaction>
-            <response>show the new focus or open the chosen destination</response>
+            <shows>the artifact in focus (Screen Outline by default) between its inputs and outputs in the book's
+                diagram, an input it shares with another through the AND gate marked joint, dashed where the book
+                dashes</shows>
+            <interaction>another focus picked, an input or output clicked, or Open artifact clicked</interaction>
+            <response>the new focus shows, and Back returns to the last; Open artifact opens its screen, or the Book at
+                its section</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
             <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
         <element id="ect62" kind="link" label="Coverage">
-            <shows>story, activity and outline totals, activity states and one measure per phase</shows>
-            <interaction>open the artifact that owns a measure</interaction>
-            <response>its screen opens for the selected component</response>
+            <shows>the totals of stories, activities and outlines, the activities by state, and a measure a phase with
+                its part of the whole where it is one of progress; a count the index has not made yet is pending</shows>
+            <interaction>a measure's artifact clicked</interaction>
+            <response>the artifact's screen opens for the component picked</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="ebq7d" kind="link" label="Full artifact diagram">
+            <shows>in every view</shows>
+            <interaction>clicked</interaction>
+            <response>the book's diagram (the Map below) opens for the same component</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="efd2k" kind="link" label="Boards">
+            <shows>in every view</shows>
+            <interaction>clicked</interaction>
+            <response>the component's boards open</response>
+            <link type="target" ref="outline/BoardList"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+        </element>
+        <element id="erk5w" kind="link" label="In the book">
+            <shows>under Phases, Relationships and Coverage: the artifacts Dev AIDE has no screen for yet</shows>
+            <interaction>one clicked</interaction>
+            <response>the Book opens at its section</response>
+            <link type="target" ref="outline/Book"/>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
             <link type="designs" ref="story/HempProcess#ahcod"/>
         </element>
     </section>
     <section id="sujzd" title="Map">
         <description>the book's artifact diagram on a pan-and-zoom layer, at fixed places: the group boxes (Requirements
             top left, the gap and overlap cards to its right, Design below right, Implementation below left, Business
-            Implementation under it, Test Definition at the bottom), the role legend top right and a link to the grouped list</description>
+            Implementation under it, Test Definition at the bottom), the role legend top right, and the List link above
+            it</description>
         <element id="ef10e" kind="label" label="Start with a Process Story">
             <shows>only when the component has no activity yet: that it starts with a Process Story, and Requirements</shows>
             <link type="designs" ref="story/HempProcess#a55og"/>

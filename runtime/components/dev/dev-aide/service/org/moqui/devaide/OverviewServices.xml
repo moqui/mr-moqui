@@ -37,6 +37,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="indexed" type="Boolean"/>
             <parameter name="reached" type="List"/>
             <parameter name="notLoaded" type="List"/>
+            <parameter name="stories" type="Integer"><description>The process stories counted, upstream ones
+                included.</description></parameter>
             <parameter name="activities" type="Integer"/>
             <parameter name="upstreamActivities" type="Integer"/>
             <parameter name="cards" type="List"/>

@@ -124,21 +124,6 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.ok(!dashed.includes("Process Story > and"));
     assert.equal(pure.hempArrowPath({ points: [[0, 0], [10, 0], [10, 5]] }), "M0 0 L10 0 L10 5");
     assert.equal(pure.hempJoinPath({ x: 0, y: 0, width: 72, height: 80 }), "M0 0 L32 0 A40 40 0 0 1 32 80 L0 80 Z");
-    assert.deepEqual(pure.hempConnections(map.arrows, "Screen Outline", true), [
-        { name: "Process Story", dashed: false, joint: "AND" }, { name: "Gap Description", dashed: true, joint: "AND" }
-    ]);
-    assert.ok(pure.hempConnections(map.arrows, "Process Story", false).some((edge) =>
-        edge.name === "Screen Outline" && edge.joint === "With Gap Description"));
-    assert.deepEqual(pure.hempConnections(map.arrows, "Deployment and Migration Plan", false), []);
-    const measures = pure.hempMeasures([
-        { name: "Screen Outline", count: 4, coverage: 0, coverageOf: 0 }, { name: "Screen", count: 2 },
-        { name: "Gap Description", coverage: 0, coverageOf: 11 }
-    ]);
-    assert.equal(measures.find((row) => row.name === "Screen").fraction, 0.5);
-    assert.equal(measures.find((row) => row.name === "Screen Outline").fraction, null);
-    assert.equal(measures.find((row) => row.name === "Gap Description").fraction, null);
-    assert.equal(measures.find((row) => row.name === "Gap Description").value, 0);
-    assert.equal(measures.find((row) => row.name === "Data Mapping").value, undefined);
     // a card moved onto another, an arrow off its card, a role the legend lacks
     const broken = JSON.parse(JSON.stringify(map));
     broken.cards[1].x = broken.cards[3].x;
@@ -162,6 +147,50 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.equal(story.countText, "2 stories, 11 activities");
     assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
     assert.equal(cards.find((card) => card.name === "Graphic Design").dimmed, true);
+});
+
+// The Overview's views (Overview.qvue, plans/Dev-HEMP.md 6): Relationships follows the book's arrows one hop, through
+// the AND gate; Coverage asks one question a phase; every view's url keeps the component, and only Relationships a
+// focus.
+test("the Overview's views: one hop of the diagram, a measure a phase, and their urls", () => {
+    const arrows = pure.hempMap.arrows;
+    // the Screen Outline's two inputs reach it together, the Gap Description's arrow dashed
+    assert.deepEqual(pure.hempConnections(arrows, "Screen Outline", true), [
+        { name: "Process Story", dashed: false, joint: true, partners: ["Gap Description"] },
+        { name: "Gap Description", dashed: true, joint: true, partners: ["Process Story"] }
+    ]);
+    const outputs = pure.hempConnections(arrows, "Process Story", false);
+    assert.ok(outputs.some((edge) => edge.name === "Screen Outline" && edge.joint &&
+        edge.partners.join() === "Gap Description"), JSON.stringify(outputs));
+    assert.ok(outputs.some((edge) => !edge.joint && edge.partners.length === 0), JSON.stringify(outputs));
+    assert.deepEqual(pure.hempConnections(arrows, "Deployment and Migration Plan", false), []);
+    // a fraction only for a measure of progress with a positive total; a missing count is not a zero
+    const measures = pure.hempMeasures([
+        { name: "Screen Outline", count: 4, coverage: 0, coverageOf: 0 }, { name: "Screen", count: 2 },
+        { name: "Gap Description", coverage: 0, coverageOf: 11 }
+    ]);
+    assert.deepEqual(measures.map((row) => row.phase),
+        ["Requirements", "ExistingSystem", "UiDesign", "TechnicalDesign", "Implementation", "Review"]);
+    assert.equal(measures.find((row) => row.name === "Screen").fraction, 0.5);
+    assert.equal(measures.find((row) => row.name === "Screen Outline").fraction, null);
+    assert.equal(measures.find((row) => row.name === "Gap Description").fraction, null);
+    assert.equal(measures.find((row) => row.name === "Gap Description").value, 0);
+    assert.equal(measures.find((row) => row.name === "Data Mapping").value, undefined);
+    // the urls: the default view and a focus outside Relationships are left off, and names are encoded
+    const base = "/qapps/dev/Overview";
+    assert.equal(pure.overviewUrl(base), base);
+    assert.equal(pure.overviewUrl(base, { view: "phases", focus: "Screen" }), base);
+    assert.equal(pure.overviewUrl(base, { component: "my-site", view: "coverage", focus: "Screen" }),
+        base + "?component=my-site&view=coverage");
+    assert.equal(pure.overviewUrl(base, { component: "my-site", view: "relationships", focus: "Service & API" }),
+        base + "?component=my-site&view=relationships&focus=Service+%26+API");
+    assert.equal(pure.withComponent("/qapps/dev/Boards", "my site"), "/qapps/dev/Boards?component=my%20site");
+    assert.equal(pure.withComponent("/qapps/dev/Review/TestScenarios?at=specs", "x"),
+        "/qapps/dev/Review/TestScenarios?at=specs&component=x");
+    assert.equal(pure.withComponent("/qapps/dev/Boards", ""), "/qapps/dev/Boards");
+    // a phase's roles are badged from the legend's, and the QA Technician's, which the legend does not draw
+    assert.deepEqual(pure.hempRoles.map((role) => role.key), ["BA", "UI", "SA", "SD", "EU", "QA"]);
+    assert.ok(!pure.hempMap.roles.some((role) => role.key === "QA"));
 });
 
 test("a selection follows to its element in the outline an edit answers", () => {
