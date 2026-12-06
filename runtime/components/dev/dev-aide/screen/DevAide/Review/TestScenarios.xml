@@ -118,8 +118,10 @@ along with this software (see the LICENSE.md file). If not, see
                 stepsText: row.stepCount == 1 ? '1 step' : (row.stepCount || 0) + ' steps', specText: row.specText || 'no spec yet'}))
             storyOptions = (found.stories || []).map(story => ({value: story.name, label: story.title + (story.title != story.name ? ' (' + story.name + ')' : '')}))
             scenarioHash = shown.hash || ''
+            // a step that tests one activity opens it in its story (HEMP-UI-004); several are each opened from Activities
             stepRows = (found.steps || []).map(step => Object.assign({}, step, {stepId: step.id, briefText: lib.brief(step.text),
-                domId: String(step.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
+                domId: String(step.id || '').replace(/[^A-Za-z0-9]/g, '_'),
+                testsUrl: (step.tests || []).length == 1 ? lib.storyUrl(step.tests[0], pick.component, 'Edit', found.rootId || pick.rootId) : ''}))
             removedSteps = found.removedSteps || []
             specRows = (found.specs || []).map(spec => Object.assign({}, spec, {
                 suiteText: spec.suite + (spec.client ? ', client' : ''), url: lib.workspaceUrl(found.rootId || pick.rootId, spec.rootPath),
@@ -223,7 +225,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton">
                     <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
                     <default-field title=""><display text=""/></default-field></field>
-                <field name="testsText"><default-field title="Tests"><display/></default-field></field>
+                <field name="testsText">
+                    <conditional-field condition="testsUrl" title="Tests"><link url="${testsUrl}" url-type="plain" text="${testsText}" link-type="anchor"
+                            tooltip="The activity in its story"/></conditional-field>
+                    <default-field title="Tests"><display/></default-field></field>
                 <field name="inSpecText"><default-field title="In the spec" tooltip="Whether the spec has a feature tagged with this step"><display/></default-field></field>
                 <field name="rowActions" align="right"><default-field title="">
                     <container style="row no-wrap justify-end items-center">

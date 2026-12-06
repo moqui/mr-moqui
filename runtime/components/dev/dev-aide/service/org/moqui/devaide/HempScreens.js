@@ -215,10 +215,13 @@ function setOf(choice, component, rootId) {
 }
 
 // The url of a story's Edit or View: rootId is the root of the set of component, the one the reference is read in; a
-// story of another component carries none, its indexed set.
+// story of another component carries none, its indexed set. An activity's reference (story/Name#id) opens the editor at
+// that activity (its onlyActivity parameter: the row and its alternate flows, with Show every row).
 function storyUrl(reference, component, screen, rootId) {
     const target = storyOf(reference, component)
     const root = target.component === component && rootId ? "&rootId=" + encodeURIComponent(rootId) : ""
+    const hash = String(reference || "").indexOf("#")
+    const activity = hash >= 0 ? String(reference).slice(hash + 1) : ""
     return (
         STORIES +
         (screen || "Edit") +
@@ -226,8 +229,26 @@ function storyUrl(reference, component, screen, rootId) {
         encodeURIComponent(target.component) +
         root +
         "&story=" +
-        encodeURIComponent(target.story)
+        encodeURIComponent(target.story) +
+        (activity ? "&onlyActivity=" + encodeURIComponent(activity) : "")
     )
+}
+
+// The rows of the story editor (editorRows) narrowed to one activity, `activity` its id, and its alternate flows below
+// it, each keeping its number: {rows, text}, text saying which (or that the story has no such activity).
+function activityRows(rows, activity) {
+    const at = rows.findIndex(row => row.rowKind === "activity" && row.id === activity)
+    if (at < 0) return {rows: [], text: "The story has no activity " + activity + "."}
+    const depth = rows[at].depth || 0
+    const kept = [rows[at]]
+    for (const row of rows.slice(at + 1)) {
+        if (row.rowKind !== "activity" || (row.depth || 0) <= depth) break
+        kept.push(row)
+    }
+    return {
+        rows: kept,
+        text: "Only activity " + rows[at].number + (kept.length > 1 ? " and its alternate flows" : "") + ": rows are added and pasted with no filter."
+    }
 }
 
 // The story editor's rows (§5, H34) from get#HempStory: each row as the service gives it with its number in the primary
@@ -653,6 +674,7 @@ function after(value) {
     storyUrl,
     treeRows,
     editorRows,
+    activityRows,
     commitsOf,
     stateOptions,
     storyView,

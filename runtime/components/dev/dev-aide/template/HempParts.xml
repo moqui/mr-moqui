@@ -137,8 +137,10 @@ along with this software (see the LICENSE.md file). If not, see
                 const found = lib.read('get#HempLinks', {component, rootId, reference})
                 linksError = found.error
                 linksSummary = found.summary || reference
+                // an activity opens in its story editor at its row
                 linkRows = (found.outgoing || []).filter(link => link.type == linkType)
-                    .map(link => ({summary: link.summary || link.target, target: link.target, reference: link.reference}))
+                    .map(link => ({summary: link.summary || link.target, target: link.target, reference: link.reference,
+                        openUrl: /(^|:)story\/[^#]+#/.test(String(link.target || '')) ? lib.storyUrl(link.target, component, 'Edit', rootId) : ''}))
                 linksMayWrite = !found.error && !found.readOnly
                 linkParams = Object.assign({component, rootId, reference, linkType, linkHash: found.hash || ''}, linkCarry || {})
                 ]]></script>
@@ -149,8 +151,11 @@ along with this software (see the LICENSE.md file). If not, see
             <form-list name="LinkedActivities" list="linkRows" skip-form="true" paginate="false">
                 <field name="summary"><default-field title="Activity"><display/></default-field></field>
                 <field name="remove" align="right"><default-field title="">
-                    <link url="removeLink" text="Remove" link-type="hidden-form" condition="linksMayWrite"
-                            parameter-map="Object.assign({linkRef: target}, linkParams)"/></default-field></field>
+                    <container style="row no-wrap justify-end items-center">
+                        <link url="${openUrl}" url-type="plain" text="Open" link-type="anchor" condition="openUrl" tooltip="The activity in its story"/>
+                        <link url="removeLink" text="Remove" link-type="hidden-form" condition="linksMayWrite"
+                                parameter-map="Object.assign({linkRef: target}, linkParams)"/>
+                    </container></default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="summary"/></column>
                     <column><field-ref name="remove"/></column>

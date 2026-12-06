@@ -573,7 +573,7 @@ function hempUrl(reference, components) {
     const at = "?component=" + q(ref.component)
     switch (ref.dir) {
         case "story":
-            return DEV + "Requirements/Stories/Edit" + at + "&story=" + q(ref.name)
+            return DEV + "Requirements/Stories/Edit" + at + "&story=" + q(ref.name) + (ref.id ? "&onlyActivity=" + q(ref.id) : "")
         case "actors":
             return DEV + "Requirements/Actors" + at
         case "requirements":
