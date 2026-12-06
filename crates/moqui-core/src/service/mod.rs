@@ -89,7 +89,7 @@ pub(crate) mod semaphore;
 pub mod shell;
 mod sign_in_policy;
 mod sip_credential;
-mod speech;
+pub mod speech;
 #[cfg(feature = "xlsx")]
 pub mod spreadsheet;
 #[cfg(not(feature = "xlsx"))]

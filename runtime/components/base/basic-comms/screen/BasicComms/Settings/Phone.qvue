@@ -46,6 +46,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn v-if="box.hasGreeting" flat no-caps icon="sym_o_delete" :label="t('Use the default greeting')" :disable="busy" @click="deleteGreeting"></q-btn>
             </div>
             <div class="text-caption m-muted q-mt-xs">{{t('A WAV or Ogg Opus file of up to a minute.')}}</div>
+            <q-input v-if="!box.hasGreeting" v-model="form.greetingText" class="q-mt-sm" dense outlined autogrow type="textarea" maxlength="900"
+                :label="t('Or your greeting as text, spoken by the server')" style="max-width:600px"></q-input>
+            <q-btn v-if="!box.hasGreeting" class="q-mt-xs" flat no-caps icon="sym_o_record_voice_over" :label="t('Save the text')" :disable="busy" @click="saveSettings"></q-btn>
         </q-card-section>
         <q-separator></q-separator>
         <q-card-section>
@@ -104,7 +107,7 @@ module.exports = {
     name: 'PhoneSettings',
     data() {
         return { loaded: false, box: {}, myNumbers: [], accessNumbers: [], ringSeconds: 45, ringSecondsEach: 6, maxRings: 10,
-            pinMinDigits: 6, transcribeOn: false, phoneSupported: true, form: { notifyEmail: '', attachAudio: false, attachTranscript: false, rings: '' },
+            pinMinDigits: 6, transcribeOn: false, phoneSupported: true, form: { notifyEmail: '', attachAudio: false, attachTranscript: false, rings: '', greetingText: '' },
             pin: '', recording: false, recordSeconds: 0, busy: false, stamp: Date.now() };
     },
     computed: {
@@ -133,7 +136,7 @@ module.exports = {
             if (!box) return;
             this.box = box;
             this.form = { notifyEmail: box.notifyEmail || '', attachAudio: !!box.attachAudio, attachTranscript: !!box.attachTranscript,
-                rings: box.rings ? String(box.rings) : '' };
+                rings: box.rings ? String(box.rings) : '', greetingText: box.greetingText || '' };
             this.stamp = Date.now();
         },
         load() {
@@ -150,7 +153,7 @@ module.exports = {
         },
         saveSettings() {
             this.request('saveSettings', { notifyEmail: this.form.notifyEmail || '', attachAudio: String(!!this.form.attachAudio),
-                attachTranscript: String(!!this.form.attachTranscript), rings: this.form.rings || '' }, 'POST').then((json) => {
+                attachTranscript: String(!!this.form.attachTranscript), rings: this.form.rings || '', greetingText: this.form.greetingText || '' }, 'POST').then((json) => {
                 if (json.errors) return;
                 this.apply(json.box);
                 if (json.warning) moqui.notifyMessages([{ message: json.warning, type: 'warning' }]);

@@ -237,7 +237,8 @@ along with this software (see the LICENSE.md file). If not, see
             (a ring group's box, ringGroupId, V3, is shared by its members: any of them reads it, and a message one of them
             heard is heard for all). pinHash is the PIN for phone access
             (argon2, salted; empty: no phone access). greetingLocation is the user's own greeting, under
-            dbresource://moqui/call/voicemail/greeting/ (empty: the default greeting). notifyEmail: an address told of each new
+            dbresource://moqui/call/voicemail/greeting/; greetingText, the greeting as text spoken by the model bound to
+            speak when there is no recording (both empty: the default greeting). notifyEmail: an address told of each new
             voicemail, with a link to it; attachAudio and attachTranscript put the audio and the transcript in that message
             (off by default: mail cannot be recalled). rings: how many rings (6 seconds each) before a call goes to
             voicemail (empty: calls@ring-seconds). The pin* fields are the box's failed PIN entries over the phone: past the
@@ -250,6 +251,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="greetingLocation" type="text-medium"/>
         <field name="greetingContentType" type="text-short"/>
         <field name="greetingDurationMs" type="number-integer"/>
+        <field name="greetingText" type="text-long"/>
         <field name="notifyEmail" type="text-medium"/>
         <field name="attachAudio" type="text-indicator" default="'N'"/>
         <field name="attachTranscript" type="text-indicator" default="'N'"/>
@@ -603,8 +605,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="IvrMenu" package="moqui.call" use="configuration" cache="never">
         <description>An auto attendant menu: a number routed to it (PhoneNumber PnrIvr), an option or a queue's fallback plays
-            its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; without one a tone
-            pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
+            its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; else promptText,
+            spoken by the model bound to speak and cached, plans/Machine-Learning.md §2.6; else a tone pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
             timeoutSeconds plays it again, up to maxRetries times, then the timeout target runs; a key no option has runs the
             invalid target (without one it counts as a retry). Outside its schedule (commsScheduleId) the closed target runs
             instead. Each target is a CallTarget (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat,
@@ -613,6 +615,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="name" type="text-medium"/>
         <field name="description" type="text-medium"/>
         <field name="promptLocation" type="text-medium"/>
+        <field name="promptText" type="text-long"><description>The prompt as text, spoken when there is no
+            promptLocation</description></field>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="maxRetries" type="number-integer"/>
         <field name="maxDigits" type="number-integer"/>
@@ -640,13 +644,15 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="IvrOption" package="moqui.call" use="configuration" cache="never">
-        <description>A key (or keys, for a menu of several digits) of a menu and where it goes; promptLocation, when set, plays
-            before the call goes there ("connecting you to sales").</description>
+        <description>A key (or keys, for a menu of several digits) of a menu and where it goes; promptLocation (else
+            promptText, spoken), when set, plays before the call goes there ("connecting you to sales").</description>
         <field name="ivrMenuId" type="id" is-pk="true"/>
         <field name="digits" type="text-short" is-pk="true"/>
         <field name="targetTypeEnumId" type="id"/>
         <field name="targetId" type="text-medium"/>
         <field name="promptLocation" type="text-medium"/>
+        <field name="promptText" type="text-long"><description>The prompt as text, spoken when there is no
+            promptLocation</description></field>
         <field name="description" type="text-medium"/>
         <relationship type="one" related="moqui.call.IvrMenu" short-alias="menu"/>
         <relationship type="one" title="CallTarget" related="moqui.basic.Enumeration" short-alias="targetType">
@@ -684,6 +690,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="announceSeconds" type="number-integer"/>
         <field name="holdMusicLocation" type="text-medium"/>
         <field name="positionPromptLocation" type="text-medium"/>
+        <field name="positionPromptText" type="text-long"><description>The position prompt as text, spoken when there is
+            no positionPromptLocation</description></field>
         <field name="fallbackTypeEnumId" type="id"/>
         <field name="fallbackId" type="text-medium"/>
         <field name="commsScheduleId" type="id"/>

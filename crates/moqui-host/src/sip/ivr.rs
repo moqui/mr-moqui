@@ -28,6 +28,9 @@
 //!
 //! Prompts and music are the admin's uploaded audio (`dbresource://moqui/call/prompt/`), else the deployment's
 //! `calls@hold-music-location`, else tone patterns that are plainly synthetic. Moqui ships no recorded speech or music.
+//! A menu's, an option's and a queue's prompt may instead be text (`promptText`, `sayText`, `positionPromptText` in the
+//! services' answers): spoken by the model bound to `speak` and cached ([`super::prompt::text_audio`],
+//! plans/Machine-Learning.md §2.6), with the tones in its place when it cannot be spoken. A recording wins over text.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,6 +56,8 @@ const MAX_DIGITS: usize = 10;
 pub(crate) struct Menu {
     pub(crate) id: String,
     pub(crate) prompt: Option<String>,
+    /// Text spoken when there is no recording.
+    pub(crate) prompt_text: Option<String>,
     pub(crate) timeout_secs: u64,
     pub(crate) retries: u32,
     pub(crate) max_digits: usize,
@@ -73,6 +78,7 @@ impl Menu {
         Menu {
             id: text(answer, "ivrMenuId"),
             prompt: Some(text(answer, "promptLocation")).filter(|p| !p.is_empty()),
+            prompt_text: Some(text(answer, "promptText")).filter(|p| !p.trim().is_empty()),
             timeout_secs: number(answer, "timeoutSeconds").unwrap_or(5).clamp(1, 60),
             retries: number(answer, "maxRetries").unwrap_or(2).min(5) as u32,
             max_digits: (number(answer, "maxDigits").unwrap_or(1) as usize).clamp(1, MAX_DIGITS),
@@ -103,10 +109,12 @@ impl RouteKind {
 /// What a menu asks of the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Play the menu's prompt (its audio, else its tones), the refusal tones first when `refused`; `Played(tag)` at its end.
+    /// Play the menu's prompt (its audio, else its text spoken, else its tones), the refusal tones first when
+    /// `refused`; `Played(tag)` at its end.
     Play {
         tag: u32,
         prompt: Option<String>,
+        prompt_text: Option<String>,
         refused: bool,
     },
     /// A key cut the prompt short.
@@ -181,6 +189,7 @@ impl Machine {
         vec![Action::Play {
             tag: self.tag,
             prompt: self.menu.prompt.clone(),
+            prompt_text: self.menu.prompt_text.clone(),
             refused,
         }]
     }
@@ -438,6 +447,20 @@ fn location_audio(
     }
 }
 
+/// A prompt's audio: the recording at `location`, else `text` spoken ([`super::prompt::text_audio`]); none when
+/// neither plays (the caller plays its tones).
+fn prompt_audio(
+    factory: &Arc<moqui_core::context::ExecutionContextFactory>,
+    leg: &str,
+    location: Option<&str>,
+    text: Option<&str>,
+    purpose: &str,
+) -> Option<Vec<i16>> {
+    location
+        .and_then(|location| location_audio(factory, leg, location))
+        .or_else(|| text.and_then(|text| super::prompt::text_audio(factory, text, MAX_AUDIO_SECONDS, None, purpose)))
+}
+
 impl Engine {
     /// Answers an inbound call for the IVR or a queue (receive#PhoneCall's `ivr`), then does what the services said.
     pub(super) fn start_ivr(&mut self, leg: &str, answer: Json) {
@@ -454,9 +477,9 @@ impl Engine {
         if !self.legs.contains_key(leg) {
             return;
         }
-        let say = text(answer, "sayLocation");
-        if !say.is_empty() {
-            self.say(leg, say);
+        let (say, say_text) = (text(answer, "sayLocation"), text(answer, "sayText"));
+        if !say.is_empty() || !say_text.trim().is_empty() {
+            self.say(leg, say, say_text);
         }
         let mode = text(answer, "mode");
         if mode != "queue" && mode != "done" {
@@ -532,12 +555,23 @@ impl Engine {
         for action in actions {
             let Some(call) = self.ivr.get(leg) else { return };
             match action {
-                Action::Play { tag, prompt, refused } => {
+                Action::Play {
+                    tag,
+                    prompt,
+                    prompt_text,
+                    refused,
+                } => {
                     let (factory, commands, leg) = (Arc::clone(&self.factory), self.commands.clone(), leg.to_string());
                     tokio::spawn(async move {
                         let owner_leg = leg.clone();
                         let built = tokio::task::spawn_blocking(move || {
-                            let audio = prompt.as_deref().and_then(|p| location_audio(&factory, &owner_leg, p));
+                            let audio = prompt_audio(
+                                &factory,
+                                &owner_leg,
+                                prompt.as_deref(),
+                                prompt_text.as_deref(),
+                                "prompt:ivr",
+                            );
                             menu_prompt(audio.as_deref(), refused)
                         })
                         .await;
@@ -653,11 +687,18 @@ impl Engine {
             return;
         }
         let intro = text(answer, "positionPromptLocation");
+        let intro_text = text(answer, "positionPromptText");
         let (factory, commands, leg) = (Arc::clone(&self.factory), self.commands.clone(), leg.to_string());
         let owner_leg = leg.clone();
         tokio::spawn(async move {
             let built = tokio::task::spawn_blocking(move || {
-                let intro = location_audio(&factory, &owner_leg, &intro);
+                let intro = prompt_audio(
+                    &factory,
+                    &owner_leg,
+                    Some(intro.as_str()),
+                    Some(intro_text.as_str()).filter(|text| !text.trim().is_empty()),
+                    "prompt:queue",
+                );
                 let folder = moqui_core::context::conf_env::setting("calls/queue@prompt-location")
                     .trim()
                     .trim_end_matches('/')
@@ -680,12 +721,21 @@ impl Engine {
         });
     }
 
-    /// An option's prompt ("connecting you to sales"), mixed over what plays next.
-    fn say(&self, leg: &str, location: String) {
+    /// An option's prompt ("connecting you to sales"), its recording else its text spoken, mixed over what plays next.
+    fn say(&self, leg: &str, location: String, say_text: String) {
         let (factory, commands, leg) = (Arc::clone(&self.factory), self.commands.clone(), leg.to_string());
         let owner_leg = leg.clone();
         tokio::spawn(async move {
-            let built = tokio::task::spawn_blocking(move || location_audio(&factory, &owner_leg, &location)).await;
+            let built = tokio::task::spawn_blocking(move || {
+                prompt_audio(
+                    &factory,
+                    &owner_leg,
+                    Some(location.as_str()).filter(|location| !location.is_empty()),
+                    Some(say_text.as_str()).filter(|text| !text.trim().is_empty()),
+                    "prompt:ivr",
+                )
+            })
+            .await;
             if let Ok(Some(pcm)) = built {
                 let _ = commands.send(Command::Prompt {
                     leg,

@@ -321,6 +321,37 @@ catalogs; one that does not start is logged, and local models answer `notBuiltIn
   false, or an engine that failed to start, with why), `NOT_IN_CATALOG` or `NOT_DOWNLOADED` (naming `moqui models
   fetch`, or with `ml@download` `never` the directory to copy into).
 
+### Text to speech: the `speak` binding
+
+`speak` is the text to speech feature (plans §2.6; `crates/moqui-llm/src/speak.rs`). Bound to a built-in `tts` model
+(`<bind feature="speak" model="tts"/>` with `<model id="tts" endpoint="local" name="qwen3-tts-0.6b-customvoice"/>`) it
+speaks on the engine; bound to a model on an OpenAI-compatible endpoint it is `POST <url>/v1/audio/speech` (`model`,
+`input`, `voice`, `response_format` `wav`, `speed`), whose WAV answer is read as it comes, with the address and key
+rules of every model call. A model's `api-config` may name its default `voice` (one of the model's: the Qwen3 model's
+nine speakers, `ryan` by default), and an endpoint model's `response_format` `pcm` (with `sample_rate`, 24000 by default)
+for a server that answers raw PCM, or `send_language` true to send the `language` asked for.
+
+- **Who calls it.** `org.moqui.call.SpeechServices.speak#Text` (text, voice, language, format `ogg-opus`, `wav` or
+  `pcm`, rate, speed; out the `audio` bytes, `mediaType`, `rate`, `durationMs`, `providerLabel`, `local`),
+  `stream#Speech` for a screen transition that streams the audio as it is made (the Built-in page's Hear the speak
+  binding), `get#TextPrompt` and the phone's prompts from text ([SIP](../interfaces/SIP.md#prompts-from-text)), and the
+  gateway's `/audio/speech` ([Gateway](Gateway.md)). Rust reaches it through `moqui_core::llm_hooks::speak` (the
+  server's call, encoded) or `moqui_llm::speak::speak_with` (24 kHz frames from one model).
+- **Rules.** At most 4000 characters a call, and at most ten minutes of audio (a model or endpoint that goes on fails
+  the call; a caller may bound it lower, as the phone's prompts do); a voice is an id; the speed 0.25 to 4; a rate
+  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once and stops the model when the
+  client goes away or takes nothing for 30 seconds. The call is refused to an external
+  user and with a transaction open (unless the caller opts in with `allowInTransaction`, then made with it suspended),
+  counts against the user's `api` quota, and is kept as an `LlmCall` with its use estimated (the text at four
+  characters a token, the audio at ten tokens a second) and no price on the built-in engine. The reasons it answers are
+  `notConfigured` (nothing bound, or a built-in model not downloaded), `notBuiltIn`, `invalid`, `refused`, `quota`,
+  `timeout` and `failed`.
+- **Formats.** The model's 24 kHz frames become Ogg Opus at 48 kHz, a page at a time, or a WAV or raw PCM at the rate
+  asked for (8 to 48 kHz, resampled with the filter's delay taken out, so the output is as long as the speech). A
+  streamed WAV's header names no length; a whole one has its lengths.
+- **Readiness.** A `speak` binding to a built-in model that is not downloaded is named under "Needs attention" as any
+  other feature's.
+
 ### `moqui models`
 
 The catalog and the store from the command line, with no server running (the runtime's conf and components as the

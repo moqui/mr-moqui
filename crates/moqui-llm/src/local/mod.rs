@@ -284,6 +284,12 @@ pub trait LocalEngine: Send + Sync {
     /// Whether `model` is known, downloaded and loaded.
     fn status(&self, model: &ModelConf) -> ModelStatus;
 
+    /// What names the installed files of `model`, so audio made by it is made again when they change (its catalog
+    /// revision, or a hand model's hash); `None` when the engine cannot tell.
+    fn revision(&self, _model: &ModelConf) -> Option<String> {
+        None
+    }
+
     /// One vector per text, in order.
     ///
     /// # Errors
@@ -377,6 +383,15 @@ pub fn set_engine(engine: Box<dyn LocalEngine>) -> Result<(), Box<dyn LocalEngin
 /// The registered engine, if any.
 pub fn engine() -> Option<&'static dyn LocalEngine> {
     ENGINE.get().map(|engine| &**engine)
+}
+
+/// The revision of `model`'s files on its engine ([`LocalEngine::revision`]); empty when there is no engine or it cannot
+/// tell.
+pub fn revision(model: &ModelConf) -> String {
+    engine_for(model)
+        .ok()
+        .and_then(|engine| engine.revision(model))
+        .unwrap_or_default()
 }
 
 /// Whether `name` (a model's provider name) is the fake engine's: `fake`, or `fake:` and anything.

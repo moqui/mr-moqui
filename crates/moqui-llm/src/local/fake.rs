@@ -26,7 +26,8 @@
 //!   spread evenly. A stream answers the same over the audio pushed, with the text so far as its partial.
 //! - **speak**: a 440 Hz tone of 60 ms per character (at least one frame), in frames of 80 ms at 24 kHz, the words timed
 //!   evenly over it; it stops at the first frame the callback refuses, and with a timeout error at the first frame past
-//!   the call's deadline (a cancel likewise). `rate` 2 halves the length.
+//!   the call's deadline (a cancel likewise). `rate` 2 halves the length. `api-config` `frame_ms` waits that long
+//!   before each frame (a slow model, for the tests of timeouts), and `fail` true fails the call (`failed`).
 //! - **voices**: `fake-a` and `fake-b`; `status`: built in, downloaded and loaded.
 
 use serde_json::Value as Json;
@@ -262,7 +263,7 @@ impl LocalEngine for FakeEngine {
 
     fn speak(
         &self,
-        _model: &ModelConf,
+        model: &ModelConf,
         text: &str,
         options: &SpeakOptions,
         on_frame: &mut dyn FnMut(&[f32], &[Timing]) -> bool,
@@ -276,7 +277,21 @@ impl LocalEngine for FakeEngine {
         let frames = ((seconds * TTS_RATE as f32) as usize).div_ceil(FRAME_SAMPLES).max(1);
         let timings = spread(text, (frames * FRAME_SAMPLES) as f32 / TTS_RATE as f32);
         let frame_seconds = FRAME_SAMPLES as f32 / TTS_RATE as f32;
+        if config(model, "fail").and_then(Json::as_bool) == Some(true) {
+            return Err(LocalError::Failed("the fake engine was set to fail".to_string()));
+        }
+        let pause = config(model, "frame_ms")
+            .and_then(Json::as_u64)
+            .map(|millis| std::time::Duration::from_millis(millis.min(10_000)));
         for frame in 0..frames {
+            if let Some(pause) = pause {
+                // a slow model: the wait ends early at the call's deadline
+                let until = std::time::Instant::now() + pause;
+                while std::time::Instant::now() < until {
+                    call.check()?;
+                    std::thread::sleep(pause.min(std::time::Duration::from_millis(10)));
+                }
+            }
             call.check()?;
             let start = frame * FRAME_SAMPLES;
             let pcm: Vec<f32> = (start..start + FRAME_SAMPLES)

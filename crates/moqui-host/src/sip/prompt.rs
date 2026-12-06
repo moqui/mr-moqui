@@ -15,11 +15,20 @@
 //! A call's notices to a phone leg (docs/interfaces/SIP.md, "Notices"): what a browser sees as an `rtc` frame (the
 //! recording, captions) a phone hears as a prompt. The voice services ask for one with `send#SipControl` (action
 //! `prompt`, from `VoiceServices.notify#PhoneLeg`); each is a tone pattern of its own, then the deployment's recorded
-//! audio when a property names a WAV file (`calls/recording@prompt-audio`, `calls/captions@prompt-audio`).
+//! audio when a setting names a WAV file (`calls/recording@prompt-audio`, `calls/captions@prompt-audio`), else its text
+//! spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`).
+//!
+//! **Prompts from text** (plans/Machine-Learning.md §2.6): [`text_audio`] speaks a text by the model bound to `speak`
+//! into the 48 kHz WAV the engine plays, through `moqui_core::service::speech::text_prompt`, which keeps it under
+//! `runtime/tmp/speech-prompts` by text, voice (`calls@prompt-voice`) and model version, so it is spoken once and again
+//! only when the model or voice changes. A text that cannot be spoken (nothing bound, a model not downloaded, a
+//! failure) is logged as a warning and the prompt plays as it would without it: never a broken call.
 
 use std::sync::Arc;
 
 use super::leg::Prompt;
+
+use moqui_core::context::ExecutionContextFactory;
 
 /// The rate prompts play at.
 const RATE: u32 = 48_000;
@@ -65,6 +74,14 @@ impl Notice {
             Notice::Captions => "calls/captions@prompt-audio",
         }
     }
+
+    /// The setting of its text, spoken when it has no recorded audio.
+    pub(crate) fn text_property(self) -> &'static str {
+        match self {
+            Notice::Recording | Notice::RecordingAck => "calls/recording@prompt-text",
+            Notice::Captions => "calls/captions@prompt-text",
+        }
+    }
 }
 
 pub(crate) fn tone(hz: f64, millis: u32, out: &mut Vec<i16>) {
@@ -93,4 +110,55 @@ pub(crate) fn notice_prompt(notice: Notice, audio: Option<&[i16]>) -> Prompt {
 /// (moqui-audio's reader, plans/Machine-Learning.md §2.1.1).
 pub(crate) fn wav_pcm48(bytes: &[u8]) -> Result<Vec<i16>, String> {
     moqui_audio::wav::read_48k(bytes, MAX_AUDIO_SECONDS)
+}
+
+/// How long a live call waits for a text to be spoken when `calls@prompt-speak-seconds` does not say.
+const SPEAK_SECONDS: u64 = 15;
+
+/// `text` spoken as a prompt (48 kHz mono, at most `max_seconds`), on this blocking thread in an execution context of
+/// its own: from the prompt cache, else spoken now by the model bound to `speak`, within `calls@prompt-speak-seconds`
+/// (15 by default). A live call never waits for another: a prompt being spoken for another call, or one that failed in
+/// the last few minutes, answers at once. `user_id` is whom the speaking counts against (a box owner's greeting); none
+/// is the framework's own (an admin's menu text). `None` when it cannot be spoken (logged as a warning): the caller
+/// plays its tones or recording instead.
+pub(crate) fn text_audio(
+    factory: &Arc<ExecutionContextFactory>,
+    text: &str,
+    max_seconds: usize,
+    user_id: Option<&str>,
+    purpose: &str,
+) -> Option<Vec<i16>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let seconds = moqui_core::context::conf_env::setting("calls@prompt-speak-seconds")
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(SPEAK_SECONDS)
+        .min(120);
+    let request = moqui_core::service::speech::PromptRequest {
+        text,
+        user_id: user_id.filter(|id| !id.is_empty()),
+        purpose,
+        timeout: Some(std::time::Duration::from_secs(seconds)),
+        max_seconds: Some(u32::try_from(max_seconds).unwrap_or(u32::MAX)),
+        wait: false,
+        ..Default::default()
+    };
+    let spoken = moqui_core::service::speech::text_prompt(factory, &request)
+        .map_err(|error| error.to_string())
+        .and_then(|prompt| moqui_audio::wav::read_48k(&prompt.wav, max_seconds));
+    match spoken {
+        Ok(pcm) if !pcm.is_empty() => Some(pcm),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!("SIP: a prompt's text ({purpose}) was not spoken, it plays without it: {error}");
+            None
+        }
+    }
 }

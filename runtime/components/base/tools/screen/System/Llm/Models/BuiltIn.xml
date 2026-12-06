@@ -86,6 +86,17 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- text spoken by the model bound to the speak feature, streamed as Ogg Opus as it is made (SpeechServices
+        stream#Speech, plans/Machine-Learning.md §2.6): the page's Hear the speak binding posts to it (the text in the body,
+        not the URL) and opens it in a new tab -->
+    <transition name="speakStream" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            if (!ec.user.hasPermission('AgentAdmin')) ec.web.sendJsonError(403, 'AgentAdmin is required')
+            else ec.service.sync().name('org.moqui.call.SpeechServices.stream#Speech').parameters({text: String(text || '').substring(0, 500),
+                voice: voice || null, purpose: 'System Built-in'}).call()
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
 
     <actions>
         <service-call name="org.moqui.agent.LocalModelServices.get#BuiltInModels" out-map="context"/>
@@ -162,6 +173,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <render-mode>
                     <text type="qvt"><![CDATA[<div class="q-mb-sm"><span class="m-muted q-mr-sm">${ec.l10n.localize('Last spoken')}</span><audio controls preload="none" src="tryAudio"></audio></div>]]></text>
                     <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The last Try of a text to speech model plays in the browser")})}]]></text>
+                </render-mode>
+            </widgets></section>
+            <section name="SpeakSection"><widgets>
+                <render-mode>
+                    <text type="qvt"><![CDATA[<form class="row items-center q-gutter-sm q-mb-sm" method="post" action="speakStream" target="_blank"><input type="hidden" name="moquiSessionToken" value="${ec.web.sessionToken || ''}"><span class="m-muted">${ec.l10n.localize('Hear the speak binding')}</span><input name="text" maxlength="500" size="40" class="q-pa-xs" placeholder="${ec.l10n.localize('A sentence to speak')}"><input name="voice" maxlength="64" size="10" class="q-pa-xs" placeholder="${ec.l10n.localize('Voice')}"><button type="submit" class="q-btn q-btn--flat q-px-sm">${ec.l10n.localize('Speak')}</button></form>]]></text>
+                    <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The speak binding plays in the browser")})}]]></text>
                 </render-mode>
             </widgets></section>
             <section name="InstalledSection" condition="installedRows.length"><widgets>

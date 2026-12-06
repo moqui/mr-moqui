@@ -163,8 +163,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="update" noun="VoicemailSettings">
         <description>The current user's voicemail notices and rings: notifyEmail (empty: no email), attachAudio and
             attachTranscript (each off unless set, and only with an address), rings (1 to 10, empty for calls@ring-seconds).
-            Turning an attachment on answers a warning: mail cannot be recalled. With ringGroupId, the ring group's box (voice
-            admins only; it has no rings of its own: the group rings by its seconds).</description>
+            Turning an attachment on answers a warning: mail cannot be recalled. greetingText, when given, is the greeting as
+            text (at most 900 characters, about a spoken minute; empty clears it), spoken by the model bound to speak when the
+            box has no recorded greeting, and spoken ahead in the background so calls find it ready (plans/Machine-Learning.md §2.6). With ringGroupId, the ring group's box (voice admins only; it has no
+            rings of its own: the group rings by its seconds).</description>
         <in-parameters>
             <parameter name="ringGroupId"><description>A ring group's box in place of the user's own: for voice admins
                 (VoiceAdmin) only, another user gets notFound; made on first use</description></parameter>
@@ -172,6 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="attachAudio"/>
             <parameter name="attachTranscript"/>
             <parameter name="rings"/>
+            <parameter name="greetingText"/>
         </in-parameters>
         <out-parameters>
             <parameter name="box" type="Map"/>
@@ -253,7 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (the SIP engine): an inbound call goes to voicemail, reason noAnswer, busy, declined or access
             (the access number). The call moves there (CallServices, Calls.js phoneToVoicemail: the users rung missed it) and
             the answer is mode deposit with the box of the user it rang (made with the defaults when they have none): its
-            greetingLocation, hasPin, maxSeconds (voicemail@max-seconds), and the caller's fromNumber and fromName; or mode
+            greetingLocation (else greetingText), hasPin, maxSeconds (voicemail@max-seconds), and the caller's fromNumber and fromName; or mode
             access. V3: a call with a handling plan (CallHandlingServices, CallRoute) goes to its next step instead when it has
             one: mode ring with ringSeconds (a ring group's next member, a forward; the engine rings on with a new timer), or the
             plan's box (a ring group's shares it among its members); noRoute when the plan ends with no box (the call ends).
@@ -270,6 +273,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mode"/>
             <parameter name="voicemailBoxId"/>
             <parameter name="greetingLocation"/>
+            <parameter name="greetingText"><description>The box's greeting as text, spoken when it has no greetingLocation</description></parameter>
+            <parameter name="greetingUserId"><description>The box's user, whom speaking greetingText counts against (empty for a ring group's box)</description></parameter>
             <parameter name="hasPin" type="Boolean"/>
             <parameter name="maxSeconds" type="Integer"/>
             <parameter name="fromNumber"/>

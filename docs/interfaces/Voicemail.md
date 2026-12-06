@@ -131,6 +131,20 @@ stereo, 8 to 48 kHz, at most a minute. A file that is missing plays the tones on
 | `no-messages.wav` | No new messages, or no more | 600 Hz |
 | `goodbye.wav` | Before the engine hangs up | 880, 660, 440 Hz |
 
+### Prompts from text
+
+A greeting may be text instead of a recording (plans/Machine-Learning.md §2.6): the box's own (`greetingText`, at most
+900 characters, about the greeting's minute when spoken; set under Settings, Phone, beside Record, when the box has no
+recorded greeting, and spoken ahead then, counted against the box's user) and the deployment's default
+(`voicemail@greeting-text`, when there is no `greeting.wav`). The greeting played is the first of: the box's recording,
+the box's text, `greeting.wav`, `voicemail@greeting-text`. A text is spoken by the model bound to the `speak` feature
+(an endpoint's `/v1/audio/speech` or a built-in model, [Built-In-Models](../ai/Built-In-Models.md)) in the voice
+`calls@prompt-voice` (empty: the model's default), into the 48 kHz WAV the engine plays, and kept under
+`runtime/tmp/speech-prompts/` by its text, voice and the model's version (endpoint, name, `api-config`, revision), so it
+is spoken once and again only when the model or voice changes; one no call played for 30 days is removed. With nothing
+bound to `speak`, or a model that cannot answer, the warning is logged and the greeting plays as it would without the
+text. A call waits at most `calls@prompt-speak-seconds` for it ([SIP, Prompts from text](SIP.md#prompts-from-text)). The other prompts (`enter-box.wav` and the rest) have no text form.
+
 ## Greetings
 
 Recorded in the browser (Settings, Phone, Record: MediaRecorder, then the page decodes what it recorded and sends a
@@ -189,12 +203,14 @@ the default.
 | `voicemail@transcribe` | `false` | Send each message to the speech provider for a transcript |
 | `voicemail@transcribe-language` | empty | An ISO 639-1 code; empty lets the model tell |
 | `voicemail@pin-min-digits` | `6` | The fewest digits a new PIN has, 4 to 12 |
+| `voicemail@greeting-text` | empty | The default greeting as text ([Prompts from text](#prompts-from-text)) |
+| `calls@prompt-voice` | empty | The voice of every prompt given as text; empty is the `speak` model's default |
 | `calls@ring-seconds` | `45` | How long a call rings before voicemail when the box has no `rings` |
 
 ## Not yet
 
-- **Speech from text.** The default prompts are tones and the deployment's recordings; no text-to-speech endpoint is
-  called (moqui-llm has none yet).
+- **Speech from text** covers the greetings only; the phone access prompts are tones and the deployment's recordings.
+  An edge node's fallback greeting is the recording only.
 - **The `external` room.** A voicemail is not yet an event in the number pair's `external` room: those rooms come with
   C1.
 - **Ring groups.** A group's box has no PIN and no phone access.

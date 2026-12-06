@@ -24,6 +24,7 @@ fn registry(binds: &str) -> Registry {
             <endpoint id="remote" protocol="fake" url="http://x"/>
             <model id="fake-embed" endpoint="local" name="fake:embed"/>
             <model id="real" endpoint="local" name="qwen3-embedding-0.6b"/>
+            <model id="real-tts" endpoint="local" name="qwen3-tts-0.6b-customvoice"/>
             <model id="chat" endpoint="remote" name="chat-1"/>
             {binds}
         </llm-facade>"#
@@ -50,6 +51,22 @@ fn a_feature_bound_to_a_local_model_that_cannot_answer_needs_attention() {
         check.message.contains("Feature embed is bound to qwen3-embedding-0.6b"),
         "{}",
         check.message
+    );
+}
+
+/// Text to speech's binding is checked as any other (plans/Machine-Learning.md §2.6, "Not bound, or not downloaded").
+#[test]
+fn a_speak_binding_to_a_built_in_model_that_cannot_answer_needs_attention() {
+    let checks = checks(&registry(r#"<bind feature="speak" model="real-tts"/>"#));
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(checks[0].key, "llm.localModels.speak");
+    assert_eq!(checks[0].state, "warning");
+    assert!(
+        checks[0]
+            .message
+            .contains("Feature speak is bound to qwen3-tts-0.6b-customvoice"),
+        "{}",
+        checks[0].message
     );
 }
 

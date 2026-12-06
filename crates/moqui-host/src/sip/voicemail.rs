@@ -30,7 +30,10 @@
 //!
 //! The prompts are tone patterns; the deployment's recorded speech plays after each when `voicemail@prompt-location`
 //! names a folder with `greeting.wav`, `enter-box.wav`, `enter-pin.wav`, `pin-refused.wav`, `menu.wav`,
-//! `no-messages.wav` and `goodbye.wav` (any resource location; 16-bit PCM WAV). Moqui ships no recorded speech.
+//! `no-messages.wav` and `goodbye.wav` (any resource location; 16-bit PCM WAV). Moqui ships no recorded speech. A
+//! greeting may be text (plans/Machine-Learning.md §2.6): the box's `greetingText` when it has no recording, and the
+//! deployment's `voicemail@greeting-text` when there is no `greeting.wav`, spoken by the model bound to `speak`
+//! ([`super::prompt::text_audio`]); one that cannot be spoken plays as before.
 //!
 //! [`Machine`] is the call's state, with no I/O, so its tests need no SIP; the engine runs its actions (`impl Engine`
 //! below) and the leg's thread plays and records (`leg.rs`).
@@ -541,6 +544,8 @@ pub(super) struct VmCall {
     /// The box: the call's (a deposit), or the one the PIN opened.
     box_id: Option<String>,
     greeting: Option<String>,
+    /// The box's greeting as text, spoken when it has no recording, and the box owner it counts against.
+    greeting_text: Option<GreetingText>,
     max_ms: u64,
     target: Json,
 }
@@ -609,8 +614,42 @@ pub(super) fn call_audio_job(
     }
 }
 
-/// The audio a `Say` plays besides its tones, read and decoded on a blocking thread; none is tones only.
+/// A box's greeting as text, and whom speaking it counts against (the box's user; none for a ring group's box).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GreetingText {
+    pub(crate) text: String,
+    pub(crate) user_id: Option<String>,
+}
+
+/// The audio a `Say` plays besides its tones, read and decoded (or spoken) on a blocking thread; none is tones only. The
+/// greeting is the box's recording, else the box's text spoken, else the deployment's `greeting.wav`, else its
+/// `voicemail@greeting-text` spoken.
 fn audio_for(
+    factory: &Arc<moqui_core::context::ExecutionContextFactory>,
+    say: &Say,
+    greeting: Option<&str>,
+    greeting_text: Option<&GreetingText>,
+    call: &str,
+) -> Option<Vec<i16>> {
+    if !matches!(say, Say::Greeting) || greeting.is_some() {
+        return recorded_audio_for(factory, say, greeting, call);
+    }
+    let spoken = |text: &str, user_id: Option<&str>| {
+        super::prompt::text_audio(factory, text, audio::MAX_GREETING_SECONDS, user_id, "prompt:voicemail")
+    };
+    if let Some(audio) = greeting_text.and_then(|own| spoken(&own.text, own.user_id.as_deref())) {
+        return Some(audio);
+    }
+    recorded_audio_for(factory, say, None, call).or_else(|| {
+        let deployment = moqui_core::context::conf_env::setting("voicemail@greeting-text");
+        Some(deployment.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .and_then(|text| spoken(text, None))
+    })
+}
+
+/// The recorded audio of a `Say`: a message, the box's greeting, or the deployment's file for it.
+fn recorded_audio_for(
     factory: &Arc<moqui_core::context::ExecutionContextFactory>,
     say: &Say,
     greeting: Option<&str>,
@@ -743,6 +782,12 @@ impl Engine {
             room: room.clone(),
             box_id: Some(text(&out, "voicemailBoxId")).filter(|b| !b.is_empty()),
             greeting: Some(text(&out, "greetingLocation")).filter(|g| !g.is_empty()),
+            greeting_text: Some(text(&out, "greetingText"))
+                .filter(|g| !g.trim().is_empty())
+                .map(|text_given| GreetingText {
+                    text: text_given,
+                    user_id: Some(text(&out, "greetingUserId")).filter(|id| !id.is_empty()),
+                }),
             max_ms,
             target: serde_json::json!({"voicemailBoxId": text(&out, "voicemailBoxId"), "callSessionId": call_id,
                 "fromNumber": from_number, "fromName": text(&out, "fromName"), "toNumber": dialed}),
@@ -841,12 +886,14 @@ impl Engine {
                 Action::Play { tag, says } => {
                     let factory = Arc::clone(&self.factory);
                     let commands = self.commands.clone();
-                    let greeting = call.greeting.clone();
+                    let (greeting, greeting_text) = (call.greeting.clone(), call.greeting_text.clone());
                     let room = call.room.clone();
                     let leg = leg.to_string();
                     tokio::spawn(async move {
                         let built = tokio::task::spawn_blocking(move || {
-                            render(&says, &mut |say| audio_for(&factory, say, greeting.as_deref(), &room))
+                            render(&says, &mut |say| {
+                                audio_for(&factory, say, greeting.as_deref(), greeting_text.as_ref(), &room)
+                            })
                         })
                         .await;
                         if let Ok(pcm) = built {

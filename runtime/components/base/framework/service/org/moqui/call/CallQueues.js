@@ -222,7 +222,8 @@ function queueAnswer(queue, entry, atMs, announce) {
   }
   return {
     mode: 'queue', callQueueEntryId: entry.callQueueEntryId, holdMusicLocation: queue.holdMusicLocation || null,
-    positionPromptLocation: queue.positionPromptLocation || null, tickSeconds: tickSeconds(), position: place,
+    positionPromptLocation: queue.positionPromptLocation || null, positionPromptText: queue.positionPromptText || null,
+    tickSeconds: tickSeconds(), position: place,
     announce: !!announce && place > 0,
   }
 }
@@ -415,7 +416,8 @@ function queueView(queue, atMs) {
     strategyEnumId: queue.strategyEnumId || 'CqsLongestIdle', ringSeconds: limit(queue, 'ringSeconds'),
     maxWaitSeconds: limit(queue, 'maxWaitSeconds'), maxLength: limit(queue, 'maxLength'), wrapUpSeconds: limit(queue, 'wrapUpSeconds'),
     announceSeconds: limit(queue, 'announceSeconds'), hasHoldMusic: !blank(queue.holdMusicLocation),
-    hasPositionPrompt: !blank(queue.positionPromptLocation), fallbackTypeEnumId: queue.fallbackTypeEnumId || null,
+    hasPositionPrompt: !blank(queue.positionPromptLocation), positionPromptText: queue.positionPromptText || null,
+    fallbackTypeEnumId: queue.fallbackTypeEnumId || null,
     fallbackId: queue.fallbackId || null, fallbackName: name(queue.fallbackTypeEnumId, queue.fallbackId),
     commsScheduleId: queue.commsScheduleId || null,
     scheduleName: queue.commsScheduleId ? one(SCHEDULE, { commsScheduleId: queue.commsScheduleId })?.name || null : null,
@@ -454,9 +456,11 @@ function storeQueue(p) {
     if (value == null || value < low || value > high) return refuse('badQueue', `${key} is ${low} to ${high}`)
     fields[key] = value
   }
-  for (const key of ['name', 'description', 'strategyEnumId', 'fallbackTypeEnumId', 'fallbackId', 'commsScheduleId']) {
+  for (const key of ['name', 'description', 'strategyEnumId', 'fallbackTypeEnumId', 'fallbackId', 'commsScheduleId', 'positionPromptText']) {
     if (p[key] !== undefined && p[key] !== null) fields[key] = blank(p[key]) ? null : String(p[key]).trim()
   }
+  if (fields.positionPromptText && fields.positionPromptText.length > 4000) return refuse('badText', 'A prompt is at most 4000 characters')
+  if (fields.positionPromptText) ivr('warmPrompt', { text: fields.positionPromptText })
   if (fields.fallbackTypeEnumId === 'CtgEnd') fields.fallbackId = null
   if (!queue) {
     queue = ec.entity.makeValue(QUEUE)
@@ -516,12 +520,24 @@ function deleteAgent(p) {
   return {}
 }
 
-/** A queue's hold music (kind music) or position prompt (kind position): uploaded, or removed (remove true). */
+/**
+ * A queue's hold music (kind music) or position prompt (kind position): uploaded, or removed (remove true); for the
+ * position prompt, promptText with no file sets it as text (spoken by the model bound to speak when there is no upload;
+ * empty clears it).
+ */
 function storeQueueAudio(p) {
   const denied = notAdmin()
   if (denied) return denied
   const queue = one(QUEUE, { callQueueId: p.callQueueId })
   if (!queue) return refuse('notFound', 'Queue not found')
+  if (p.kind === 'position' && !p.file && p.remove !== true && p.remove !== 'true' && p.promptText !== undefined && p.promptText !== null) {
+    const text = String(p.promptText).trim()
+    if (text.length > 4000) return refuse('badText', 'A prompt is at most 4000 characters')
+    queue.set('positionPromptText', text || null)
+    queue.update()
+    if (text) ivr('warmPrompt', { text })
+    return {}
+  }
   const field = p.kind === 'position' ? 'positionPromptLocation' : 'holdMusicLocation'
   if (p.remove === true || p.remove === 'true') {
     ivr('deleteLocation', { location: queue[field] })

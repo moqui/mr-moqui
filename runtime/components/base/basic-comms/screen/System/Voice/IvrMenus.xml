@@ -54,6 +54,15 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="."/>
     </transition>
+    <!-- the prompt as text, spoken by the model bound to speak when there is no upload (plans/Machine-Learning.md §2.6) -->
+    <transition name="speakPrompt">
+        <actions><script><![CDATA[
+            ec.service.sync().name('org.moqui.call.IvrServices.store#IvrPrompt').parameters({ivrMenuId: ec.web.parameters.ivrMenuId,
+                digits: ec.web.parameters.digits || null, promptText: ec.web.parameters.promptText || ''}).call()
+            if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('Prompt saved'), 'success')
+        ]]></script></actions>
+        <default-response url="."/>
+    </transition>
     <transition name="removePrompt">
         <service-call name="org.moqui.call.IvrServices.store#IvrPrompt" in-map="{ivrMenuId:ivrMenuId, digits:digits || null, remove:true}"/>
         <default-response url="."/>
@@ -69,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         const targetText = (name, type) => name || (type ? type : L('Nothing set'))
         const encode = (type, id) => type ? type + ':' + (id || '') : null
         menuList = menus.map((m) => Object.assign({}, m, {
-            promptText: m.hasPrompt ? L('Uploaded') : L('Tones'),
+            promptLabel: m.hasPrompt ? L('Uploaded') : m.promptText ? L('Text') : L('Tones'),
             keysText: m.maxDigits > 1 ? m.maxDigits + ' ' + L('keys, then #') : L('One key'),
             optionsText: m.optionList.map((o) => o.digits + ': ' + (o.targetName || o.targetTypeEnumId)).join(', ') || L('No options yet'),
             invalidText: m.invalidTypeEnumId ? targetText(m.invalidName, m.invalidTypeEnumId) : L('Play the menu again'),
@@ -80,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
             closedTarget: encode(m.closedTypeEnumId, m.closedId)}))
         optionList = []
         for (const m of menus) for (const o of m.optionList) optionList.push(Object.assign({menuName: m.name, targetText: o.targetName || o.targetTypeEnumId,
-            promptText: o.hasPrompt ? L('Uploaded') : ''}, o))
+            promptLabel: o.hasPrompt ? L('Uploaded') : o.promptText ? L('Text') : ''}, o))
         newMenu = {timeoutSeconds: 5, maxRetries: 2, maxDigits: 1}
     ]]></script></actions>
     <widgets>
@@ -110,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="timeoutText"><default-field title="No key"><display/></default-field></field>
                 <field name="invalidText"><default-field title="A wrong key"><display/></default-field></field>
                 <field name="closedText"><default-field title="Closed"><display/></default-field></field>
-                <field name="promptText"><default-field title="Prompt"><display/></default-field></field>
+                <field name="promptLabel"><default-field title="Prompt"><display/></default-field></field>
                 <field name="numbersText"><default-field title="Numbers"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditMenuDialog_${ivrMenuId}" button-text="Edit" icon="sym_o_edit" width="640" title="${ec.l10n.localize('Edit')} ${name}">
@@ -146,6 +155,12 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Upload"><submit/></default-field></field>
                         </form-single>
                         <link url="removePrompt" text="Remove the prompt" link-type="hidden-form-link" parameter-map="{ivrMenuId:ivrMenuId}" condition="hasPrompt"/>
+                        <label type="p" text="Or as text, spoken by the model bound to the speak feature when there is no upload (the tones play when it cannot be spoken)." style="m-muted q-mt-md"/>
+                        <form-single name="SpeakPrompt" transition="speakPrompt">
+                            <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
+                            <field name="promptText" from="promptText"><default-field title="Text"><text-area rows="3" cols="50" maxlength="4000"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
                     </container-dialog>
                     <link url="deleteMenu" link-type="hidden-form-link" icon="sym_o_delete" text="" tooltip="Remove" style="m-btn-flat" btn-type="danger"
                             confirmation="Remove the menu ${name} and its options?" parameter-map="{ivrMenuId:ivrMenuId}"/>
@@ -165,7 +180,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="digits"><default-field title="Key"><display style="text-weight-medium"/></default-field></field>
                 <field name="targetText"><default-field title="Goes to"><display/></default-field></field>
                 <field name="description"><default-field title="Description"><display/></default-field></field>
-                <field name="promptText"><default-field title="Prompt"><display/></default-field></field>
+                <field name="promptLabel"><default-field title="Prompt"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="OptionPromptDialog_${ivrMenuId}_${digits}" button-text="Prompt" icon="sym_o_record_voice_over" width="520" title="Before ${digits} goes on">
                         <label type="p" text="Plays as the call goes on (for example, connecting you to sales). A WAV or Ogg Opus file of at most a minute." style="m-muted"/>
@@ -174,6 +189,14 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="digits" from="digits"><default-field><hidden/></default-field></field>
                             <field name="promptFile"><default-field title="Audio"><file size="30"/></default-field></field>
                             <field name="submitButton"><default-field title="Upload"><submit/></default-field></field>
+                        </form-single>
+                        <link url="removePrompt" text="Remove the prompt" link-type="hidden-form-link" parameter-map="{ivrMenuId:ivrMenuId, digits:digits}" condition="hasPrompt"/>
+                        <label type="p" text="Or as text, spoken when there is no upload." style="m-muted q-mt-md"/>
+                        <form-single name="SpeakOptionPrompt" transition="speakPrompt">
+                            <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
+                            <field name="digits" from="digits"><default-field><hidden/></default-field></field>
+                            <field name="promptText" from="promptText"><default-field title="Text"><text-area rows="2" cols="50" maxlength="4000"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
                     <link url="deleteOption" link-type="hidden-form-link" icon="sym_o_delete" text="" tooltip="Remove" style="m-btn-flat" btn-type="danger"
