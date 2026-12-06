@@ -188,3 +188,31 @@ feature("refused: the dbresource root, a location in a trash, nothing there; oth
         plain.error == "" && plain.trashId == null && plainLeft == null
     }
 })
+
+// A record attachment's trash (BOSS DC-UI-047): a location that must be kept for recovery is refused, before storage
+// changes, unless it is under a drive of the kind asked for; and a records-drive row that names its owner's restore
+// service is restored by that service, not by the drive's own move.
+feature("a recoverable trash refuses storage outside the drive kind asked for, and a records row restores through its owner", {
+    when() {
+        ec.resource.getLocationReference(TMP + "/kept.txt").putText("kept")
+        ec.resource.getLocationReference(ROOT + "/loose.md").putText("loose")
+        const plain = invoke(T + "trash#Location", {location: TMP + "/kept.txt", requiredDriveKindEnumId: "RdkRecords"})
+        const outside = invoke(T + "trash#Location", {location: ROOT + "/loose.md", requiredDriveKindEnumId: "RdkRecords"})
+        const records = invoke(F + "create#Drive", {driveName: "Trash spec records", driveKindEnumId: "RdkRecords"})
+        ec.resource.getLocationReference(records.rootLocation + "/attachment.txt").putText("attached")
+        const trashed = invoke(T + "trash#Location", {location: records.rootLocation + "/attachment.txt", requiredDriveKindEnumId: "RdkRecords"})
+        const trash = row(trashed.trashId)
+        trash.restoreServiceName = "org.moqui.trashtest.TrashTestServices.restore#Owned"
+        trash.update()
+        const restored = invoke(F + "restore#Resource", {trashId: trashed.trashId})
+        return {plain, plainLeft: textAt(TMP + "/kept.txt"), outside, outsideLeft: textAt(ROOT + "/loose.md"), records, trashed, restored,
+            stillTrashed: row(trashed.trashId) != null, notMoved: textAt(records.rootLocation + "/attachment.txt")}
+    },
+    then({plain, plainLeft, outside, outsideLeft, records, trashed, restored, stillTrashed, notMoved}) {
+        plain.error.includes("cannot retain") && plainLeft == "kept"
+        outside.error.includes("outside the drive") && outsideLeft == "loose"
+        records.error == "" && trashed.error == "" && trashed.driveId == records.driveId
+        restored.error == "" && restored.driveId == records.driveId && restored.path == "owner:attachment.txt"
+        stillTrashed && notMoved == null
+    }
+})

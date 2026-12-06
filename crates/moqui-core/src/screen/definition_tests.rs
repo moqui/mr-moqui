@@ -413,6 +413,30 @@ fn sections_forms_trees_includes_and_settings_are_read() {
 }
 
 #[test]
+fn a_screen_with_empty_widgets_is_not_server_static() {
+    // a redirect in always-actions runs only on a dynamic render (MKT-UI-004)
+    let context = ExecutionContextFactory::test_context();
+    let facade = ScreenFacade::of(context.factory());
+    let node = MNode::parse_text(
+        "R.xml",
+        "<screen><always-actions><set field=\"a\" value=\"b\"/></always-actions><widgets/></screen>",
+    )
+    .unwrap();
+    let def = ScreenDef::build(
+        &facade,
+        context.factory(),
+        &node,
+        "R.xml",
+        0,
+        Extended::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(!def.server_static_auto);
+    assert!(!def.is_server_static("qvt"));
+}
+
+#[test]
 fn a_screen_of_only_subscreens_placeholders_is_server_static() {
     let context = ExecutionContextFactory::test_context();
     let facade = ScreenFacade::of(context.factory());

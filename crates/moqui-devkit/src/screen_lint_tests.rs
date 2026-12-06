@@ -18,6 +18,31 @@ fn names(text: &str) -> Vec<&'static str> {
     classify(text).into_iter().map(|(idiom, _)| idiom.name()).collect()
 }
 
+/// BOSS PR-UI-041: a form field named `tagName` replaced the form element's `tagName`, which Vue reads, so the Release
+/// dialog never opened. A form's field of such a name fails; a `skip-form` list's column and an ordinary name do not.
+#[test]
+fn a_form_field_named_for_an_element_property_fails() {
+    let text = r#"<screen><widgets>
+    <form-single name="Tag" transition="t">
+        <field name="tagName"><default-field><text-line/></default-field></field>
+        <field name="releaseTagName"><default-field><text-line/></default-field></field>
+    </form-single>
+    <form-list name="Rows" list="rows" skip-form="true">
+        <field name="style"><default-field><display/></default-field></field>
+    </form-list>
+    <form-list name="Edit" list="rows">
+        <field name="className"><default-field><display/></default-field></field>
+    </form-list>
+</widgets></screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Fields.xml"), text)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        file.shadowing_fields,
+        [(3, "tagName".to_string()), (10, "className".to_string())]
+    );
+}
+
 #[test]
 fn unnamed_containers_are_listed_as_anchors_a_screen_extend_cannot_use() {
     let text = r#"<screen><widgets>

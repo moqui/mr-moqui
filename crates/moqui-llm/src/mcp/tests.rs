@@ -1209,3 +1209,80 @@ fn a_state_opens_under_any_key_that_still_verifies() {
     assert_eq!(state::open_any(&[new.clone(), old], &sealed, &expect), Ok(claims));
     assert_eq!(state::open_any(&[new], &sealed, &expect), Err(state::Refused::Tampered));
 }
+
+/// Set `enum_update`'s `mcpApprovalModeEnumId`.
+fn set_mcp_approval(bed: &Bed, mode: &str) {
+    bed.facade
+        .find(crate::tools::catalog::EXPOSURE)
+        .unwrap()
+        .eq("toolName", Value::string("enum_update"))
+        .disable_authz()
+        .update_all([("mcpApprovalModeEnumId".to_string(), Value::string(mode))])
+        .unwrap();
+}
+
+#[test]
+fn a_write_of_an_exposure_with_mcp_approval_policy_runs_at_once_as_a_policy_approval() {
+    let bed = bed("");
+    set_mcp_approval(&bed, "AgamPolicy");
+    let _entered = bed.ctx.enter();
+    let (key, _) = ready(&bed);
+    let listed = rpc(&bed, &key, "tools/list", json!({"_meta": meta(json!({}))})).1;
+    let update = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "enum_update");
+    let text = update.unwrap()["description"].as_str().unwrap();
+    assert!(text.contains("runs at once") && !text.contains("approval"), "{text}");
+    // no URL elicitation needed: nobody is asked
+    let (status, ran) = rpc(
+        &bed,
+        &key,
+        "tools/call",
+        json!({"name": "enum_update", "arguments": {"enumId": "MCP_E1", "description": "New"},
+            "_meta": meta(json!({}))}),
+    );
+    assert_eq!(status, 200, "{ran}");
+    assert_eq!(ran["result"]["isError"], false, "{ran}");
+    assert_eq!(description(&bed, "MCP_E1").as_deref(), Some("New"));
+    let approvals = bed
+        .facade
+        .find("moqui.agent.AgentApproval")
+        .unwrap()
+        .disable_authz()
+        .list()
+        .unwrap();
+    let [approval] = approvals.values() else {
+        panic!("one approval: {approvals:?}")
+    };
+    let approval_id = crate::text_of(approval, "approvalId").unwrap();
+    let view = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    assert_eq!(view.status, ApprovalStatus::Executed);
+    assert_eq!(view.decision_channel.as_deref(), Some(Channel::Policy.as_str()));
+    assert_eq!(view.policy.as_deref(), Some("AgentToolExposure enum_update"));
+    let done = run::load_run(&bed.facade, &view.run_id).unwrap().unwrap();
+    assert_eq!(
+        (done.state, done.surface),
+        (RunState::Completed, crate::prompt::Surface::Mcp)
+    );
+}
+
+#[test]
+fn an_exposure_with_mcp_approval_never_is_not_offered() {
+    let bed = bed("");
+    set_mcp_approval(&bed, "AgamNever");
+    let _entered = bed.ctx.enter();
+    let (key, _) = ready(&bed);
+    let (_, listed) = rpc(&bed, &key, "tools/list", json!({"_meta": meta(json!({}))}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"enum_find") && !names.contains(&"enum_update"),
+        "{names:?}"
+    );
+}

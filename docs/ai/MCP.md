@@ -176,6 +176,12 @@ authenticated request counts against the AT_LLM tarpit before anything is built 
 `mcp:tools/call` for every call whatever tool it names; 120 a minute by default); a caller over it gets 429 with
 `Retry-After` and `-31429`. A retry's wait counts with the user's A2A waits and streams (16 at once).
 
+An exposure's `mcpApprovalModeEnumId` (`AgentApprovalMode`) sets how its MCP writes are approved. Empty or `AgamAsk`
+is the flow above. With `AgamPolicy` a write runs at once as the caller: no link, and the client needs no URL
+elicitation. It is still a run of the `mcp` surface, and its approval is recorded as approved by the policy
+`AgentToolExposure <toolName>`. With `AgamNever` the tool is not offered over MCP. The other checks stay: `exposeMcp`,
+the caller's permissions, the MCP role group, the agent's classification ceiling and `allowDestructive`.
+
 ## The documents
 
 All public, cacheable for an hour, readable from any origin, 404 while the server is off:

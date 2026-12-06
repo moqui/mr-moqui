@@ -120,6 +120,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="classificationEnumId" type="id"/>
         <field name="exposeAssistant" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
+        <field name="mcpApprovalModeEnumId" type="id"><description>AgentApprovalMode of an MCP write: empty or AgamAsk
+            waits for approval, AgamPolicy runs at once, AgamNever is not offered (docs/ai/MCP.md)</description></field>
         <field name="previewMode" type="text-short"/>
         <field name="lockVersion" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>

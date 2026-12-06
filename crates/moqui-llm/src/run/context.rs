@@ -319,6 +319,8 @@ pub struct Approvals<'a> {
     /// The user turned this call's tool off for agents in Assist settings: an approved write of it never begins
     /// ([`crate::approval::begin`] fails the approval), whatever the approval said when its call resumed.
     pub turned_off: bool,
+    /// The exposure that approves this MCP call by policy: its `mcpApprovalModeEnumId` is policy.
+    pub mcp_policy: Option<String>,
     _run: PhantomData<&'a ()>,
 }
 
@@ -333,6 +335,7 @@ impl Approvals<'_> {
             },
             ttl_minutes: 30,
             turned_off: false,
+            mcp_policy: None,
             _run: PhantomData,
         }
     }

@@ -372,6 +372,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `trash#Location` | `location*` → `trashId`, `driveId`: into its drive's trash under a drive's root, else `dbresource://.trash`; other storage is deleted. The caller checks the user may delete it |
 | `list#Items` | → `trashList` (`trashId`, `location`, `name`, `isDirectory`, `size`, `trashedDate`, `expiresDate`, `trashedByUserId`), `trashDays`: the root trash |
 | `restore#Item`, `delete#Item` | `trashId*` → `location` |
+| `restore#DriveItem` | `trashId*` → `driveId`, `path`: an item of a drive's trash back to its path. Internal (`allow-remote="false"`): the caller has locked the trash row and checked the right, as `FileServices.restore#Resource` and a records drive's `restoreServiceName` do |
 | `empty#Trash` | → `deletedCount`: the root trash |
 | `purge#Trash` | `daysToKeep` (`resource-facade@trash-days`), `maxSeconds` → `deletedCount`: every trash, the job's |
 
