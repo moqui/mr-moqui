@@ -15,10 +15,11 @@
 //! The OpenAI-compatible gateway's routes, `/llm/v1` and under it (`moqui_llm::gateway`, docs/ai/Gateway.md). The
 //! body is read whole (at most 16 MiB) and the request is served on a request worker, which authenticates and checks
 //! it; the model call runs on a thread of its own, counted with the A2A server's waits and streams (at most 256 on a
-//! node, 16 of one user), and answers with a whole reply or a `text/event-stream` written into the response body as it
-//! comes. A caller that goes away ends the call: a whole call's handler is dropped, which cancels it, and a stream's
-//! next write fails, or waits no longer than the idle limit when the caller stops reading; either way the call drops its
-//! upstream request and its endpoint slot. `/llm/v1` is exempt from the request deadline: the gateway's own `timeout`
+//! node, 16 of one user), and answers with a whole reply, or a `text/event-stream` or audio (`/audio/speech`) written
+//! into the response body as it comes; a body that fails part way is aborted, not ended as if whole. A caller that
+//! goes away ends the call: a whole call's handler is dropped, which cancels it, and a stream's next write fails, or
+//! waits no longer than the idle limit when the caller stops reading; either way the call drops its upstream request
+//! and its endpoint slot. `/llm/v1` is exempt from the request deadline: the gateway's own `timeout`
 //! bounds a call and answers 504 in the OpenAI shape.
 
 use std::net::SocketAddr;
@@ -42,10 +43,11 @@ use crate::http::{read_body, secure_request, ClientAddr, Closing, HttpState, Tls
 /// The largest request body (embeddings of many texts).
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
-/// How a call's thread answers: a whole reply, or the start of a stream.
+/// How a call's thread answers: a whole reply, or the start of a body written as it comes (an event stream, or audio)
+/// with its content type.
 enum Head {
     Reply(Reply),
-    Stream(mpsc::Receiver<Chunk>),
+    Stream(mpsc::Receiver<Chunk>, String),
 }
 
 /// The host's side of [`Respond`]: the first answer goes to the waiting handler, a stream's pieces into its body.
@@ -65,21 +67,29 @@ impl Respond for HostRespond {
     }
 
     fn start(&mut self) -> bool {
+        self.start_bytes("text/event-stream; charset=utf-8")
+    }
+
+    fn send(&mut self, text: &str, deadline: Instant) -> bool {
+        self.send_bytes(text.as_bytes(), deadline)
+    }
+
+    fn start_bytes(&mut self, content_type: &str) -> bool {
         let Some(head) = self.head.take() else {
             return false;
         };
         let (tx, rx) = mpsc::channel::<Chunk>(64);
         self.body = Some(tx);
-        head.send(Head::Stream(rx)).is_ok()
+        head.send(Head::Stream(rx, content_type.to_string())).is_ok()
     }
 
     /// The piece goes into the body's channel by `deadline`: a caller whose connection does not take what is written
     /// (it stopped reading) is gone once the channel stays full that long.
-    fn send(&mut self, text: &str, deadline: Instant) -> bool {
+    fn send_bytes(&mut self, bytes: &[u8], deadline: Instant) -> bool {
         let Some(body) = &self.body else {
             return false;
         };
-        let mut chunk = Ok(Bytes::from(text.to_string()));
+        let mut chunk = Ok(Bytes::copy_from_slice(bytes));
         loop {
             if *self.closing.borrow() {
                 self.gone.cancel();
@@ -96,6 +106,30 @@ impl Respond for HostRespond {
                         tracing::warn!("a gateway caller took no stream data for its idle limit; the call is dropped");
                         self.gone.cancel();
                         return false;
+                    }
+                    chunk = back;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    }
+
+    /// An error chunk after what was sent: the body is aborted (a chunked body left without its last chunk, an HTTP/2
+    /// stream reset), waiting at most a few seconds for room in the channel.
+    fn fail_bytes(&mut self) {
+        let Some(body) = self.body.take() else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut chunk: Chunk = Err(std::io::Error::other("the gateway's audio failed part way"));
+        loop {
+            match body.try_send(chunk) {
+                Ok(()) | Err(TrySendError::Closed(_)) => return,
+                Err(TrySendError::Full(back)) => {
+                    if Instant::now() >= deadline || *self.closing.borrow() {
+                        tracing::warn!("a gateway caller took no audio while its call failed; the body is dropped");
+                        self.gone.cancel();
+                        return;
                     }
                     chunk = back;
                     std::thread::sleep(Duration::from_millis(10));
@@ -280,12 +314,12 @@ pub(crate) async fn handle(
     }
     match first.await {
         Ok(Head::Reply(reply)) => response_of(reply),
-        Ok(Head::Stream(rx)) => {
+        Ok(Head::Stream(rx, content_type)) => {
             // the stream's body notices a caller that goes away from here on
             cancel_on_drop.0 = None;
             Response::builder()
                 .status(200)
-                .header("content-type", "text/event-stream; charset=utf-8")
+                .header("content-type", content_type)
                 .header("cache-control", "no-cache, no-store")
                 .header("x-accel-buffering", "no")
                 .body(axum::body::Body::new(ChannelBody::new(rx)))

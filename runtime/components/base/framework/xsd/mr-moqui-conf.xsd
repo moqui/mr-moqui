@@ -2876,6 +2876,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="store" type="xs:string" default="false"/>
                     <xs:attribute name="retention-days" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The days a caption kept by store is kept: expire#Recordings removes older ones; 0 keeps them.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="prompt-audio" type="xs:string"/>
+                    <xs:attribute name="prompt-text" type="xs:string" default=""><xs:annotation><xs:documentation>The captions notice as text, spoken by the model bound to speak when prompt-audio is empty.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="queue"><xs:complexType>
                     <xs:attribute name="tick-seconds" type="xs:string" default="5"/>
@@ -2891,12 +2892,16 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="segment-minutes" type="xs:string" default="30"/>
                     <xs:attribute name="max-mb" type="xs:string" default="2048"/>
                     <xs:attribute name="prompt-audio" type="xs:string"/>
+                    <xs:attribute name="prompt-text" type="xs:string" default=""><xs:annotation><xs:documentation>The recording notice as text, spoken by the model bound to speak when prompt-audio is empty.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="ring-seconds" type="xs:string" default="45"/>
             <xs:attribute name="guest-joins-per-minute" type="xs:string" default="20"/>
             <xs:attribute name="transfer-ring-seconds" type="xs:string" default="30"/>
             <xs:attribute name="hold-music-location" type="xs:string"/>
+            <xs:attribute name="prompt-voice" type="xs:string" default=""><xs:annotation><xs:documentation>The voice prompts given as text are spoken in, one of the speak model's; empty is its default.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prompt-speak-seconds" type="xs:string" default="15"><xs:annotation><xs:documentation>How long a call waits for a prompt's text to be spoken (1 to 120) before it plays the recording or tones instead.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prompt-cache-mb" type="xs:string" default="256"><xs:annotation><xs:documentation>The most the prompts spoken from text keep under runtime/tmp/speech-prompts, in MB; the oldest played go first. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="direct-path" type="xs:string" default="true"/>
             <xs:attribute name="forward-ring-seconds" type="xs:string" default="30"/>
             <xs:attribute name="forward-max-hops" type="xs:string" default="5"/>
@@ -2911,6 +2916,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="transcribe" type="xs:string" default="false"/>
             <xs:attribute name="transcribe-language" type="xs:string"/>
             <xs:attribute name="pin-min-digits" type="xs:string" default="6"/>
+            <xs:attribute name="greeting-text" type="xs:string" default=""><xs:annotation><xs:documentation>The default greeting as text, spoken by the model bound to speak when there is no greeting.wav.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="pass-authority">

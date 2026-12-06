@@ -55,6 +55,7 @@ pub mod screen;
 mod script;
 pub(crate) mod services;
 pub mod skills;
+pub mod speak;
 pub mod speech;
 pub mod testkit;
 pub mod tokens;
@@ -81,6 +82,7 @@ moqui_core::llm_hooks::submit! {
         script_paths: script::PATHS,
         transcribe: speech::transcribe,
         speech_provider: speech::provider,
+        speak: speak::speak,
     }
 }
 

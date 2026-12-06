@@ -86,7 +86,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="CallQueue">
         <description>Add or change a queue: name, description, strategyEnumId (CqsLongestIdle, CqsRoundRobin,
             CqsAllAtOnce), ringSeconds (5 to 120), maxWaitSeconds (10 to 7200), maxLength (1 to 500), wrapUpSeconds (0 to 600),
-            announceSeconds (0, off, to 600), the fallback (fallbackTypeEnumId and fallbackId; targets are CallTarget enums (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat, CtgEnd) with their id) and commsScheduleId.</description>
+            announceSeconds (0, off, to 600), the fallback (fallbackTypeEnumId and fallbackId; targets are CallTarget enums (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat, CtgEnd) with their id), commsScheduleId and positionPromptText (the position prompt as text, spoken by
+            the model bound to speak when there is no uploaded one).</description>
         <in-parameters>
             <parameter name="callQueueId"/>
             <parameter name="name"/>
@@ -100,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fallbackTypeEnumId"/>
             <parameter name="fallbackId"/>
             <parameter name="commsScheduleId"/>
+            <parameter name="positionPromptText"/>
         </in-parameters>
         <out-parameters>
             <parameter name="callQueueId"/>
@@ -146,12 +148,15 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="store" noun="CallQueueAudio">
         <description>A queue's hold music (kind music) or position prompt (kind position, played before the caller's
-            place): an uploaded WAV or Ogg Opus file, kept as Ogg Opus; remove true takes it away.</description>
+            place): an uploaded WAV or Ogg Opus file, kept as Ogg Opus; remove true takes it away. For kind position,
+            promptText with no file sets the prompt as text (at most 4000 characters; empty clears it), spoken by the model
+            bound to speak and cached when there is no uploaded one.</description>
         <in-parameters>
             <parameter name="callQueueId" required="true"/>
             <parameter name="kind"/>
             <parameter name="file" type="FileItem"/>
             <parameter name="remove" type="Boolean"/>
+            <parameter name="promptText"/>
         </in-parameters>
         <out-parameters>
             <parameter name="location"/>

@@ -30,6 +30,12 @@
 //!   passed on only when the caller asked for it. Responses is sent with `store: false`.
 //! - No tool runs here: function tool definitions pass through to the model and its tool calls back to the caller; any
 //!   other tool type (hosted search, code interpreter, MCP) is 400.
+//! - Audio (plans/Machine-Learning.md §2.6, "The gateway"): `POST /audio/transcriptions` takes OpenAI's
+//!   `multipart/form-data` form ([`prepare_transcription`]: a `file`, at most the assist `max-audio-bytes`, and a few
+//!   short text fields) and `POST /audio/speech` OpenAI's JSON, for a model on a `chat-completions` or `responses`
+//!   endpoint (its `/v1/audio/...`, a form or JSON the gateway builds, never the caller's) or on the built-in engine
+//!   (the `local` protocol: WAV or Ogg Opus in; WAV, PCM or Ogg Opus out, PCM streamed as the model speaks). Their use
+//!   is estimated at a token a kilobyte of audio, plus the prompt or the text.
 //! - Auth is `Authorization: Bearer <login key or app password>` (what OpenAI clients send) or HTTP Basic with an app
 //!   password, over TLS, a believed proxy's https or loopback; the user needs `LlmGatewayUse`. An app password (made
 //!   for DAV, SFTP or git) opens the gateway only when an `LlmApiClient` with the `gateway` scope names it, whatever
@@ -87,6 +93,14 @@ pub trait Respond {
     fn start(&mut self) -> bool;
     /// Write one piece of the stream by `deadline`; false when the caller is gone or did not take it in time.
     fn send(&mut self, text: &str, deadline: Instant) -> bool;
+    /// Start a `200` body of `content_type` (audio) written a piece at a time with [`Respond::send_bytes`]; false when
+    /// the caller is gone. The body ends when the call's work ends.
+    fn start_bytes(&mut self, content_type: &str) -> bool;
+    /// Write one piece of a body [`Respond::start_bytes`] started, by `deadline`; false as [`Respond::send`].
+    fn send_bytes(&mut self, bytes: &[u8], deadline: Instant) -> bool;
+    /// End a body [`Respond::start_bytes`] started as failed, so the caller sees it cut short (a chunked body without
+    /// its last chunk, an HTTP/2 reset), never as whole audio.
+    fn fail_bytes(&mut self);
     /// Set by the host when the caller goes away.
     fn gone(&self) -> CancelToken;
 }
@@ -180,6 +194,10 @@ pub enum Kind {
     Chat,
     Responses,
     Embeddings,
+    /// `POST /audio/transcriptions`, a multipart form ([`prepare_transcription`]).
+    Transcriptions,
+    /// `POST /audio/speech`: text in, audio out.
+    Speech,
 }
 
 impl Kind {
@@ -229,6 +247,17 @@ impl Kind {
                 "user",
             ],
             Kind::Embeddings => &["model", "input", "encoding_format", "dimensions", "user"],
+            // the form's parts: `file` is the audio, the others short text fields
+            Kind::Transcriptions => &[
+                "model",
+                "file",
+                "language",
+                "prompt",
+                "response_format",
+                "temperature",
+                "timestamp_granularities[]",
+            ],
+            Kind::Speech => &["model", "input", "voice", "response_format", "speed"],
         }
     }
 
@@ -237,27 +266,190 @@ impl Kind {
             Kind::Chat => "/chat/completions",
             Kind::Responses => "/responses",
             Kind::Embeddings => "/embeddings",
+            Kind::Transcriptions => "/audio/transcriptions",
+            Kind::Speech => "/audio/speech",
         }
     }
 
-    /// Whether an endpoint of `protocol` takes this API.
+    /// Whether an endpoint of `protocol` takes this API: embeddings and audio go to the `/v1/...` of an OpenAI-shaped
+    /// server (a `chat-completions` or `responses` endpoint) or to the built-in engine.
     fn takes(self, protocol: ProtocolId) -> bool {
         match self {
             Kind::Chat => protocol == ProtocolId::ChatCompletions,
             Kind::Responses => protocol == ProtocolId::Responses,
-            Kind::Embeddings => matches!(
+            Kind::Embeddings | Kind::Transcriptions | Kind::Speech => matches!(
                 protocol,
                 ProtocolId::ChatCompletions | ProtocolId::Responses | ProtocolId::Local
             ),
         }
     }
 
-    /// The fields whose text the model reads: the prompt, for the estimate of its tokens.
+    /// The fields whose text the model reads: the prompt, for the estimate of its tokens. A transcription's audio is
+    /// not a prompt; its `prompt` is, and the text a speech call speaks.
     fn prompt_fields(self) -> &'static [&'static str] {
         match self {
             Kind::Chat => &["messages", "tools"],
             Kind::Responses => &["input", "instructions", "tools"],
-            Kind::Embeddings => &["input"],
+            Kind::Embeddings | Kind::Speech => &["input"],
+            Kind::Transcriptions => &["prompt"],
+        }
+    }
+}
+
+/// The most parts of a transcription form.
+pub const MAX_FORM_PARTS: usize = 16;
+/// The longest text field of a transcription form, in bytes.
+pub const MAX_FORM_FIELD: usize = 4096;
+/// The bytes of a transcription form's text fields (and part names) together.
+pub const MAX_FORM_FIELDS: usize = 16 * 1024;
+/// The audio types an OpenAI-shaped server takes (OpenAI's list); the built-in engine reads WAV and Ogg Opus only.
+pub const UPSTREAM_AUDIO: &str = "flac, mp3, mp4, m4a, ogg, wav or webm";
+/// About a token a kilobyte of audio, as [`crate::speech::transcribe`] estimates an endpoint's use.
+const AUDIO_BYTES_PER_TOKEN: u64 = 1000;
+/// Spoken audio is about 60 ms a character, at 24 kHz 16-bit about 2.9 KB: the reserve of a speech call's output.
+const SPEECH_TOKENS_PER_CHAR: u64 = 3;
+
+/// A transcription's audio: the file's bytes, the media type its first bytes show ([`audio_signature`]; only that
+/// decides where it may go), and the type its part declared (for the log).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Audio {
+    pub bytes: Vec<u8>,
+    pub media_type: Option<String>,
+    pub declared: String,
+}
+
+impl std::fmt::Debug for Audio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Audio")
+            .field("bytes", &self.bytes.len())
+            .field("media_type", &self.media_type)
+            .field("declared", &self.declared)
+            .finish()
+    }
+}
+
+impl Audio {
+    /// The built-in engine reads it: a WAV or an Ogg file.
+    fn local_readable(&self) -> bool {
+        matches!(self.media_type.as_deref(), Some("audio/wav" | "audio/ogg"))
+    }
+
+    /// The tokens it is estimated at.
+    fn tokens(&self) -> u64 {
+        (self.bytes.len() as u64 / AUDIO_BYTES_PER_TOKEN).max(1)
+    }
+}
+
+/// The media type of an audio file by its first bytes: WAV, Ogg, FLAC, MP3, WebM or MP4. A part's declared type is
+/// not believed: a file with none of these signatures goes nowhere.
+fn audio_signature(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        Some("audio/wav")
+    } else if bytes.starts_with(b"OggS") {
+        Some("audio/ogg")
+    } else if bytes.starts_with(b"fLaC") {
+        Some("audio/flac")
+    } else if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0) {
+        Some("audio/mpeg")
+    } else if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Some("audio/webm")
+    } else if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        Some("audio/mp4")
+    } else {
+        None
+    }
+}
+
+/// The file name extension sent upstream for a media type.
+fn audio_extension(media_type: &str) -> &'static str {
+    match media_type {
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => "wav",
+        "audio/ogg" | "audio/opus" => "ogg",
+        "audio/flac" | "audio/x-flac" => "flac",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => "m4a",
+        "audio/webm" | "video/webm" => "webm",
+        _ => "bin",
+    }
+}
+
+/// A speech call's audio format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechFormat {
+    /// 24 kHz mono 16-bit WAV (the default).
+    Wav,
+    /// 24 kHz mono 16-bit little-endian samples with no header, streamed from the built-in engine as it speaks.
+    Pcm,
+    /// Ogg Opus.
+    Opus,
+    /// Passed to an endpoint only (the built-in engine does not encode them).
+    Mp3,
+    Aac,
+    Flac,
+}
+
+impl SpeechFormat {
+    fn parse(value: Option<&Json>) -> Result<Self, Reply> {
+        Ok(match value.and_then(Json::as_str) {
+            None if value.is_none_or(Json::is_null) => SpeechFormat::Wav,
+            Some("wav") => SpeechFormat::Wav,
+            Some("pcm") => SpeechFormat::Pcm,
+            Some("opus") => SpeechFormat::Opus,
+            Some("mp3") => SpeechFormat::Mp3,
+            Some("aac") => SpeechFormat::Aac,
+            Some("flac") => SpeechFormat::Flac,
+            _ => {
+                return Err(invalid(
+                    Some("response_format"),
+                    "unsupported_value",
+                    "response_format is wav (the default), pcm, opus, or for a model on an endpoint mp3, aac or flac",
+                ))
+            }
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpeechFormat::Wav => "wav",
+            SpeechFormat::Pcm => "pcm",
+            SpeechFormat::Opus => "opus",
+            SpeechFormat::Mp3 => "mp3",
+            SpeechFormat::Aac => "aac",
+            SpeechFormat::Flac => "flac",
+        }
+    }
+
+    /// The formats the built-in engine's speech is given in.
+    fn local(self) -> bool {
+        matches!(self, SpeechFormat::Wav | SpeechFormat::Pcm | SpeechFormat::Opus)
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            SpeechFormat::Wav => "audio/wav",
+            SpeechFormat::Pcm => "audio/pcm",
+            SpeechFormat::Opus => "audio/ogg; codecs=opus",
+            SpeechFormat::Mp3 => "audio/mpeg",
+            SpeechFormat::Aac => "audio/aac",
+            SpeechFormat::Flac => "audio/flac",
+        }
+    }
+}
+
+/// A transcription's answer format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextFormat {
+    Json,
+    Text,
+    Verbose,
+}
+
+impl TextFormat {
+    fn of(fields: &Map<String, Json>) -> Self {
+        match fields.get("response_format").and_then(Json::as_str) {
+            Some("text") => TextFormat::Text,
+            Some("verbose_json") => TextFormat::Verbose,
+            _ => TextFormat::Json,
         }
     }
 }
@@ -276,6 +468,8 @@ pub struct Prepared {
     pub fields: Map<String, Json>,
     /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools).
     pub prompt_chars: usize,
+    /// A transcription's audio.
+    pub audio: Option<Audio>,
 }
 
 impl Prepared {
@@ -300,11 +494,11 @@ impl Prepared {
     /// The most the call may use: its prompt and its output limit, with their cost at the model's prices.
     pub fn reserve(&self, target: &Target) -> Reserve {
         let usage = Usage {
-            input: self.prompt_tokens(target),
-            output: if self.kind == Kind::Embeddings {
-                0
-            } else {
-                self.max_output(target)
+            input: self.prompt_tokens(target) + self.audio.as_ref().map_or(0, Audio::tokens),
+            output: match self.kind {
+                Kind::Embeddings => 0,
+                Kind::Speech => speech_tokens(self.prompt_chars, &self.fields),
+                _ => self.max_output(target),
             },
             ..Usage::default()
         };
@@ -313,6 +507,16 @@ impl Prepared {
             cost: usage::cost(&target.model.prices, &usage).unwrap_or_default(),
         }
     }
+}
+
+/// The tokens of a speech call's audio estimated from its text: about 3 a character at speed 1, fewer when faster.
+fn speech_tokens(chars: usize, fields: &Map<String, Json>) -> u64 {
+    let speed = fields
+        .get("speed")
+        .and_then(Json::as_f64)
+        .unwrap_or(1.0)
+        .clamp(0.25, 4.0);
+    ((chars as f64 * SPEECH_TOKENS_PER_CHAR as f64) / speed).ceil() as u64
 }
 
 /// The characters of the strings in `value`.
@@ -504,6 +708,14 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Prepared, Reply> {
                 return Err(invalid(Some("input"), "invalid_value", "input must be text or a list"));
             }
         }
+        Kind::Speech => check_speech(&fields)?,
+        Kind::Transcriptions => {
+            return Err(invalid(
+                None,
+                "invalid_value",
+                "a transcription is a multipart/form-data request",
+            ))
+        }
     }
     if let Some(tools) = fields.get("tools") {
         check_tools(kind, tools)?;
@@ -511,7 +723,7 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Prepared, Reply> {
     let level = match kind {
         Kind::Chat => level_of(fields.get("reasoning_effort")),
         Kind::Responses => level_of(fields.get("reasoning").and_then(|reasoning| reasoning.get("effort"))),
-        Kind::Embeddings => None,
+        Kind::Embeddings | Kind::Transcriptions | Kind::Speech => None,
     };
     let prompt_chars = kind
         .prompt_fields()
@@ -533,6 +745,287 @@ pub fn prepare(kind: Kind, body: &[u8]) -> Result<Prepared, Reply> {
         level,
         fields,
         prompt_chars,
+        audio: None,
+    })
+}
+
+/// A speech request's fields, held to `speak#Text`'s own limits: the text to speak (at most
+/// [`crate::speak::MAX_TEXT_CHARS`] characters), a voice's name ([`crate::speak::plain_voice`]), a format and a speed
+/// from 0.25 to 4.
+fn check_speech(fields: &Map<String, Json>) -> Result<(), Reply> {
+    let input = fields
+        .get("input")
+        .and_then(Json::as_str)
+        .filter(|text| !text.trim().is_empty());
+    let Some(input) = input else {
+        return Err(invalid(
+            Some("input"),
+            "invalid_value",
+            "input must be the text to speak",
+        ));
+    };
+    let max = crate::speak::MAX_TEXT_CHARS;
+    if input.chars().count() > max {
+        return Err(invalid(
+            Some("input"),
+            "invalid_value",
+            &format!("input is at most {max} characters"),
+        ));
+    }
+    match fields.get("voice") {
+        None | Some(Json::Null) => {}
+        Some(Json::String(voice)) if crate::speak::plain_voice(voice) => {}
+        Some(_) => {
+            return Err(invalid(
+                Some("voice"),
+                "invalid_value",
+                "voice must name a voice: 1 to 64 letters, digits, '.', '_' or '-'",
+            ))
+        }
+    }
+    SpeechFormat::parse(fields.get("response_format"))?;
+    match fields.get("speed") {
+        None | Some(Json::Null) => Ok(()),
+        Some(speed) if speed.as_f64().is_some_and(|speed| (0.25..=4.0).contains(&speed)) => Ok(()),
+        Some(_) => Err(invalid(
+            Some("speed"),
+            "invalid_value",
+            "speed is a number from 0.25 to 4",
+        )),
+    }
+}
+
+/// The text fields of a transcription form, as JSON: `language` (a plain tag), `prompt`, `response_format` (`json`,
+/// `text` or `verbose_json`), `temperature` (0 to 1) and `timestamp_granularities` (`segment`, `word`).
+fn transcription_fields(form: &[(String, String)]) -> Result<Map<String, Json>, Reply> {
+    let mut fields = Map::new();
+    let mut granularities = Vec::new();
+    for (name, value) in form {
+        if name == "timestamp_granularities[]" {
+            if !matches!(value.as_str(), "segment" | "word") {
+                return Err(invalid(
+                    Some(name),
+                    "invalid_value",
+                    "timestamp_granularities[] is segment or word",
+                ));
+            }
+            granularities.push(Json::String(value.clone()));
+            continue;
+        }
+        if fields.contains_key(name) {
+            return Err(invalid(Some(name), "invalid_value", &format!("{name} is given twice")));
+        }
+        let value = value.trim();
+        let checked = match name.as_str() {
+            "language" if crate::speech::plain_language(value) => Json::String(value.to_string()),
+            "language" => {
+                return Err(invalid(
+                    Some(name),
+                    "invalid_value",
+                    "language is a language tag such as en or pt-BR",
+                ))
+            }
+            "response_format" if matches!(value, "json" | "text" | "verbose_json") => Json::String(value.to_string()),
+            "response_format" => {
+                return Err(invalid(
+                    Some(name),
+                    "unsupported_value",
+                    "response_format is json (the default), text or verbose_json",
+                ))
+            }
+            "temperature" => match value.parse::<f64>() {
+                Ok(temperature) if (0.0..=1.0).contains(&temperature) => json!(temperature),
+                _ => {
+                    return Err(invalid(
+                        Some(name),
+                        "invalid_value",
+                        "temperature is a number from 0 to 1",
+                    ))
+                }
+            },
+            "file" => {
+                return Err(invalid(
+                    Some(name),
+                    "invalid_value",
+                    "file must be a file part (an audio file), not a text field",
+                ))
+            }
+            _ => Json::String(value.to_string()),
+        };
+        fields.insert(name.clone(), checked);
+    }
+    if !granularities.is_empty() {
+        fields.insert("timestamp_granularities".to_string(), Json::Array(granularities));
+    }
+    Ok(fields)
+}
+
+/// The times `needle` is in `haystack`, counted up to `most`.
+fn delimiters(haystack: &[u8], needle: &[u8], most: usize) -> usize {
+    let Some((&first, _)) = needle.split_first() else {
+        return 0;
+    };
+    let (mut found, mut at) = (0, 0);
+    while found < most {
+        let Some(offset) = haystack
+            .get(at..)
+            .and_then(|rest| rest.iter().position(|byte| *byte == first))
+        else {
+            break;
+        };
+        at += offset;
+        if haystack[at..].starts_with(needle) {
+            found += 1;
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
+/// Check a transcription request: a `multipart/form-data` body (`content_type` its header) of at most
+/// [`MAX_FORM_PARTS`] parts, its text fields of the allowlist ([`Kind::fields`]) each at most [`MAX_FORM_FIELD`] bytes
+/// and together [`MAX_FORM_FIELDS`], a `model`, and one `file` part of at most `max_audio` bytes. The file's type is
+/// checked against the model once its alias is resolved.
+///
+/// # Errors
+///
+/// The 400 reply naming what is wrong (413 for a file over `max_audio`).
+pub fn prepare_transcription(content_type: Option<&str>, body: &[u8], max_audio: u64) -> Result<Prepared, Reply> {
+    use moqui_core::web::multipart::{MultipartError, MultipartReader, Spool};
+    let content_type = content_type.unwrap_or_default();
+    if !content_type
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("multipart/form-data")
+    {
+        return Err(invalid(
+            None,
+            "invalid_value",
+            "a transcription is a multipart/form-data request with the audio in its file part",
+        ));
+    }
+    // all in memory (the host read the body whole, within its limit), with the form's own small limits on text
+    let limits = Spool {
+        dir: std::path::PathBuf::new(),
+        memory_limit: usize::MAX,
+        field_limit: MAX_FORM_FIELD,
+        fields_total: MAX_FORM_FIELDS,
+        memory_total: usize::MAX,
+        max_total: u64::MAX,
+    };
+    // the parts counted before the parse, so a form of many parts is refused at once; the parse is fed a piece at a
+    // time, so the reader's buffer stays small
+    if let Some(boundary) = moqui_core::web::multipart::boundary_of(content_type) {
+        if delimiters(body, format!("\r\n--{boundary}").as_bytes(), MAX_FORM_PARTS + 2) > MAX_FORM_PARTS + 1 {
+            return Err(invalid(
+                None,
+                "invalid_value",
+                &format!("the form has more than {MAX_FORM_PARTS} parts"),
+            ));
+        }
+    }
+    let parsed = MultipartReader::new(content_type, Some(limits))
+        .and_then(|mut reader| {
+            for piece in body.chunks(64 * 1024) {
+                reader.feed(piece)?;
+            }
+            reader.finish()
+        })
+        .map_err(|problem| match problem {
+            MultipartError::FieldTooLarge(name, limit) => invalid(
+                Some(&name),
+                "invalid_value",
+                &format!("the form's text is over {limit} bytes at {name}"),
+            ),
+            MultipartError::TooManyParts => invalid(
+                None,
+                "invalid_value",
+                &format!("the form has more than {MAX_FORM_PARTS} parts"),
+            ),
+            other => invalid(None, "invalid_multipart", &other.to_string()),
+        })?;
+    if parsed.fields.len() + parsed.files.len() > MAX_FORM_PARTS {
+        return Err(invalid(
+            None,
+            "invalid_value",
+            &format!("the form has more than {MAX_FORM_PARTS} parts"),
+        ));
+    }
+    let allowed = Kind::Transcriptions.fields();
+    let names = parsed
+        .fields
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain(parsed.files.iter().map(|file| file.field_name.as_str()));
+    for name in names {
+        if !allowed.contains(&name) {
+            let shown: String = name.chars().take(60).collect();
+            return Err(invalid(
+                Some(&shown),
+                "unsupported_parameter",
+                &format!("{shown} is not passed through by the gateway"),
+            ));
+        }
+    }
+    let mut files = parsed.files.iter().filter(|file| file.field_name == "file");
+    let (Some(file), None) = (files.next(), files.next()) else {
+        return Err(invalid(
+            Some("file"),
+            "invalid_value",
+            "the form needs one file part named file: the audio",
+        ));
+    };
+    if let Some(other) = parsed.files.iter().find(|file| file.field_name != "file") {
+        return Err(invalid(
+            Some(&other.field_name),
+            "invalid_value",
+            &format!("{} is a text field, not a file", other.field_name),
+        ));
+    }
+    if file.size() > max_audio {
+        return Err(error(
+            413,
+            "invalid_request_error",
+            Some("file_too_large"),
+            Some("file"),
+            &format!("the audio is over {max_audio} bytes"),
+        ));
+    }
+    if file.size() == 0 {
+        return Err(invalid(Some("file"), "invalid_value", "the audio file is empty"));
+    }
+    let bytes = file
+        .read_bytes()
+        .map_err(|problem| invalid(Some("file"), "invalid_value", problem.message()))?;
+    let mut fields = transcription_fields(&parsed.fields)?;
+    let alias = match fields.remove("model") {
+        Some(Json::String(alias)) if !alias.trim().is_empty() => alias.trim().to_string(),
+        _ => {
+            return Err(invalid(
+                Some("model"),
+                "missing_required_parameter",
+                "model must name a model",
+            ))
+        }
+    };
+    let prompt_chars = fields.get("prompt").map_or(0, string_chars);
+    let media_type = audio_signature(&bytes).map(str::to_string);
+    let declared: String = file.content_type.chars().take(100).collect();
+    Ok(Prepared {
+        kind: Kind::Transcriptions,
+        alias,
+        stream: false,
+        include_usage: false,
+        level: None,
+        fields,
+        prompt_chars,
+        audio: Some(Audio {
+            bytes,
+            media_type,
+            declared,
+        }),
     })
 }
 
@@ -567,7 +1060,7 @@ pub fn upstream_body(prepared: &Prepared, target: &Target, level: Option<Reasoni
             body.insert("stream".to_string(), Json::Bool(prepared.stream));
             body.insert("store".to_string(), Json::Bool(false));
         }
-        Kind::Embeddings => {}
+        Kind::Embeddings | Kind::Transcriptions | Kind::Speech => {}
     }
     Json::Object(body)
 }
@@ -943,6 +1436,8 @@ fn route(method: &str, path: &str) -> Result<Route, Reply> {
         "/chat/completions" => (Route::Call(Kind::Chat), "POST"),
         "/responses" => (Route::Call(Kind::Responses), "POST"),
         "/embeddings" => (Route::Call(Kind::Embeddings), "POST"),
+        "/audio/transcriptions" => (Route::Call(Kind::Transcriptions), "POST"),
+        "/audio/speech" => (Route::Call(Kind::Speech), "POST"),
         _ => match path
             .strip_prefix("/models/")
             .filter(|id| !id.is_empty() && !id.contains('/'))
@@ -955,7 +1450,7 @@ fn route(method: &str, path: &str) -> Result<Route, Reply> {
                     Some("unknown_url"),
                     None,
                     &format!(
-                        "the gateway has no {path:?}; it serves /models, /chat/completions, /responses and /embeddings"
+                        "the gateway has no {path:?}; it serves /models, /chat/completions, /responses, /embeddings, /audio/transcriptions and /audio/speech"
                     ),
                 ))
             }
@@ -1027,7 +1522,7 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest, open
             Some(alias) => Answer::Reply(Reply::json(200, &model_json(alias))),
             None => Answer::Reply(not_found(&id)),
         },
-        Route::Call(kind) => match call(factory, &facade, &registry, &caller, kind, &request.body, open) {
+        Route::Call(kind) => match call(factory, &facade, &registry, &caller, kind, request, open) {
             Ok(answer) | Err(answer) => answer,
         },
     }
@@ -1085,11 +1580,19 @@ fn call(
     registry: &Registry,
     caller: &Caller,
     kind: Kind,
-    body: &[u8],
+    request: &HttpRequest,
     open: Open<'_>,
 ) -> Result<Answer, Answer> {
-    let prepared = prepare(kind, body).map_err(Answer::Reply)?;
     let llm = super::facade(factory);
+    let prepared = match kind {
+        Kind::Transcriptions => prepare_transcription(
+            request.header("content-type"),
+            &request.body,
+            llm.conf().assist.max_audio_bytes,
+        ),
+        _ => prepare(kind, &request.body),
+    }
+    .map_err(Answer::Reply)?;
     let alias = aliases(&llm.conf().gateway, facade)
         .into_iter()
         .find(|alias| alias.name == prepared.alias && caller.allows(&alias.name))
@@ -1110,6 +1613,7 @@ fn call(
             ),
         )));
     }
+    check_audio(&prepared, &target, &alias.name).map_err(Answer::Reply)?;
     // a model server on the private network that fetches a content part's url would fetch it from there for the caller:
     // only inline (data:) content goes to one (SEC-AI-100)
     if target.endpoint.local || target.endpoint.allow_private_network {
@@ -1165,6 +1669,55 @@ fn call(
             }
         }),
     })
+}
+
+/// What the model's place takes of an audio call: the built-in engine reads WAV or Ogg Opus and speaks WAV, PCM or Ogg
+/// Opus; an OpenAI-shaped server takes the audio types of [`UPSTREAM_AUDIO`] (a file of another type is refused here,
+/// so nothing is sent that it could not read) and gives every format of [`SpeechFormat`].
+fn check_audio(prepared: &Prepared, target: &Target, alias: &str) -> Result<(), Reply> {
+    let local = crate::local::is_local(target);
+    match prepared.kind {
+        Kind::Transcriptions => {
+            let Some(audio) = &prepared.audio else {
+                return Err(invalid(Some("file"), "invalid_value", "there is no audio"));
+            };
+            if local && !audio.local_readable() {
+                return Err(invalid(
+                    Some("file"),
+                    "invalid_value",
+                    &format!("model {alias} is on the built-in engine, which reads WAV or Ogg Opus audio"),
+                ));
+            }
+            if !local
+                && audio
+                    .media_type
+                    .as_deref()
+                    .is_none_or(|kind| audio_extension(kind) == "bin")
+            {
+                return Err(invalid(
+                    Some("file"),
+                    "invalid_value",
+                    &format!("the file is not audio of a type model {alias} takes: {UPSTREAM_AUDIO}"),
+                ));
+            }
+            Ok(())
+        }
+        Kind::Speech => {
+            let format = SpeechFormat::parse(prepared.fields.get("response_format"))?;
+            if local && !format.local() {
+                return Err(invalid(
+                    Some("response_format"),
+                    "unsupported_value",
+                    &format!(
+                        "model {alias} is on the built-in engine, which speaks wav, pcm or opus, not {}",
+                        format.as_str()
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The quotas of the user and the client with what the call may use at most (`reserve`), admitted and reserved for
@@ -1416,13 +1969,28 @@ struct Outcome {
     response: Option<String>,
     /// The whole reply, sent once the call is logged, so a caller that reads its usage finds it.
     reply: Option<Reply>,
+    /// Whole audio (its content type and bytes), sent once the call is logged.
+    audio: Option<(String, Vec<u8>)>,
+    /// The usage is the gateway's estimate (audio calls).
+    estimated: bool,
 }
 
 impl Upstream<'_> {
     fn run(&self, respond: &mut dyn Respond) {
-        let body = upstream_body(self.prepared, self.target, self.level);
+        let body = match self.prepared.kind {
+            Kind::Speech => speech_body(self.prepared, self.target),
+            // the form's text fields as sent (no api-config: that is a chat model's)
+            Kind::Transcriptions => {
+                let mut fields = self.prepared.fields.clone();
+                fields.insert("model".to_string(), Json::String(self.target.model.name.clone()));
+                Json::Object(fields)
+            }
+            _ => upstream_body(self.prepared, self.target, self.level),
+        };
         let url = match self.prepared.kind {
             Kind::Embeddings => super::embed::embeddings_url(&self.target.endpoint),
+            Kind::Transcriptions => super::embed::api_url(&self.target.endpoint, "audio/transcriptions"),
+            Kind::Speech => super::embed::api_url(&self.target.endpoint, "audio/speech"),
             Kind::Chat | Kind::Responses => self.target.endpoint.request_url(),
         };
         let mut record = CallRecord::new(CallSource::Gateway, self.target);
@@ -1430,19 +1998,29 @@ impl Upstream<'_> {
         record.client_id = self.caller.client.as_ref().map(|client| client.client_id.clone());
         let log_content = self.llm.conf().content_log.enabled;
         if log_content {
-            record.request_json = Some(body.to_string());
+            // a transcription's audio is not logged: its type and size are
+            let mut logged = body.clone();
+            if let (Some(audio), Json::Object(map)) = (&self.prepared.audio, &mut logged) {
+                map.insert(
+                    "file".to_string(),
+                    json!({"type": audio.media_type, "declared": audio.declared, "bytes": audio.bytes.len()}),
+                );
+            }
+            record.request_json = Some(logged.to_string());
         }
         let started = Instant::now();
         let cancel = respond.gone();
-        let mut outcome = if self.prepared.stream {
-            self.stream(&url, &body, respond, started, &cancel)
-        } else {
-            self.whole(&url, &body, started, &cancel)
+        let mut outcome = match self.prepared.kind {
+            Kind::Transcriptions => self.transcription(&url, started, &cancel),
+            Kind::Speech => self.speech(&url, &body, respond, started, &cancel),
+            _ if self.prepared.stream => self.stream(&url, &body, respond, started, &cancel),
+            _ => self.whole(&url, &body, started, &cancel),
         };
         record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         record.http_status = outcome.status;
         record.first_token_ms = outcome.first_byte_ms;
         record.usage = outcome.usage;
+        record.usage_estimated = outcome.estimated && !record.usage.is_zero();
         // the model read the prompt and wrote what was passed on even when no usage came (a cut stream): estimate it,
         // so the quotas count it
         if record.usage.is_zero() && outcome.status.is_some_and(|status| (200..300).contains(&status)) {
@@ -1473,6 +2051,15 @@ impl Upstream<'_> {
         }
         if let Some(reply) = outcome.reply.take() {
             respond.reply(reply);
+        } else if let Some((content_type, bytes)) = outcome.audio.take() {
+            let idle = Duration::from_secs(self.target.endpoint.idle_timeout.max(1));
+            if respond.start_bytes(&content_type) {
+                for piece in bytes.chunks(64 * 1024) {
+                    if !respond.send_bytes(piece, Instant::now() + idle) {
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -1714,6 +2301,618 @@ impl Upstream<'_> {
             outcome.error = Some(error);
         }
         outcome
+    }
+}
+
+/// The text of a transcription as the caller asked for it: the JSON, or its `text` as `text/plain`.
+fn transcription_reply(json: &Json, format: TextFormat) -> Reply {
+    match format {
+        TextFormat::Text => Reply {
+            status: 200,
+            headers: vec![
+                ("content-type".to_string(), "text/plain; charset=utf-8".to_string()),
+                ("cache-control".to_string(), "no-store".to_string()),
+            ],
+            body: format!("{}\n", json.get("text").and_then(Json::as_str).unwrap_or_default()),
+        },
+        TextFormat::Json | TextFormat::Verbose => Reply::json(200, json),
+    }
+}
+
+/// The OpenAI shape of a built-in engine's transcript: `{text, usage}`, or with `verbose_json` the language, duration,
+/// segments and (asked for) words.
+fn transcript_json(
+    transcript: &crate::local::Transcript,
+    seconds: f32,
+    format: TextFormat,
+    words: bool,
+    asked_language: Option<&str>,
+) -> Json {
+    let text = transcript.text();
+    let usage = json!({"type": "duration", "seconds": seconds.ceil() as u64});
+    if format != TextFormat::Verbose {
+        return json!({"text": text, "usage": usage});
+    }
+    let segments: Vec<Json> = transcript
+        .segments
+        .iter()
+        .enumerate()
+        .map(|(id, segment)| {
+            json!({"id": id, "seek": 0, "start": segment.start, "end": segment.end, "text": segment.text,
+                "tokens": [], "temperature": 0.0, "avg_logprob": 0.0, "compression_ratio": 0.0, "no_speech_prob": 0.0})
+        })
+        .collect();
+    let mut out = json!({
+        "task": "transcribe",
+        "language": transcript.language.as_deref().or(asked_language).unwrap_or_default(),
+        "duration": seconds,
+        "text": text,
+        "segments": segments,
+        "usage": usage,
+    });
+    if words {
+        out["words"] = transcript
+            .segments
+            .iter()
+            .flat_map(|segment| &segment.words)
+            .map(|word| json!({"word": word.text, "start": word.start, "end": word.end}))
+            .collect();
+    }
+    out
+}
+
+/// The use an OpenAI-shaped server reports for a transcription (`usage` of type `tokens`), if it does.
+fn transcription_usage(json: &Json) -> Option<Usage> {
+    let usage = json.get("usage")?;
+    let input = usage.get("input_tokens").and_then(Json::as_u64)?;
+    Some(Usage {
+        input,
+        output: usage.get("output_tokens").and_then(Json::as_u64).unwrap_or(0),
+        ..Usage::default()
+    })
+}
+
+/// The keys of a model's `api-config` a speech call takes as its defaults; any other (a chat model's `max_tokens`,
+/// `reasoning`) is not sent.
+const SPEECH_CONFIG: [&str; 4] = ["voice", "speed", "instructions", "sample_rate"];
+
+/// The body of a speech call to an endpoint: the speech keys of the model's `api-config` ([`SPEECH_CONFIG`]: a voice
+/// it speaks in by default), the request's fields over them, the format (`wav` when the request names none) and the
+/// provider's model name.
+fn speech_body(prepared: &Prepared, target: &Target) -> Json {
+    let mut body: Map<String, Json> = match &target.model.api_config {
+        Some(Json::Object(config)) => config
+            .iter()
+            .filter(|(key, _)| SPEECH_CONFIG.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        _ => Map::new(),
+    };
+    for (key, value) in &prepared.fields {
+        if !value.is_null() {
+            body.insert(key.clone(), value.clone());
+        }
+    }
+    let format = SpeechFormat::parse(prepared.fields.get("response_format")).unwrap_or(SpeechFormat::Wav);
+    body.insert("response_format".to_string(), Json::String(format.as_str().to_string()));
+    body.insert("model".to_string(), Json::String(target.model.name.clone()));
+    Json::Object(body)
+}
+
+/// A multipart form of `fields` and one file, with a boundary that is in neither (so no text of the caller's can end a
+/// part or start one).
+fn multipart_form(fields: &[(&str, String)], file: &[u8], file_name: &str, media_type: &str) -> (String, Vec<u8>) {
+    let mut serial = run_serial();
+    let boundary = loop {
+        let boundary = format!("moqui-gateway-{serial:016x}");
+        let inside = |bytes: &[u8]| {
+            bytes
+                .windows(boundary.len())
+                .any(|window| window == boundary.as_bytes())
+        };
+        if !inside(file) && !fields.iter().any(|(_, value)| inside(value.as_bytes())) {
+            break boundary;
+        }
+        serial = serial.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    };
+    let mut body = Vec::with_capacity(file.len() + 1024);
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\nContent-Type: {media_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(file);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+/// A number that differs from call to call, for a boundary.
+fn run_serial() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos() as u64);
+    now ^ NEXT
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
+/// What the speech route asks of a model on the built-in engine.
+pub(crate) struct SpeakAsk<'a> {
+    pub text: &'a str,
+    /// A voice of the model; `None` is its default (its `api-config` may name one).
+    pub voice: Option<&'a str>,
+    /// 1.0 is the model's own.
+    pub speed: Option<f32>,
+}
+
+/// `ask` spoken by a model on the built-in engine through the speak routing ([`crate::speak::speak_with`], which
+/// `speak#Text` shares: its checks, the engine's places, frames of at most 80 ms): `on_frame` gets each piece of 24 kHz
+/// mono audio as the model makes it and returns false to stop, which ends the call with `Ok`.
+///
+/// # Errors
+///
+/// The routing's [`moqui_core::llm_hooks::SpeechError`] as a provider error with its code: `invalid` (the caller's
+/// request) a refusal, `timeout` a timeout, `notBuiltIn`, `notConfigured` and `failed` the server's.
+pub(crate) fn speak_on_engine(
+    target: &Target,
+    ask: &SpeakAsk<'_>,
+    call: &crate::local::Call<'_>,
+    on_frame: &mut dyn FnMut(&[f32]) -> bool,
+) -> Result<(), ProviderError> {
+    let speech = crate::speak::Speech {
+        text: ask.text,
+        voice: ask.voice,
+        language: None,
+        speed: ask.speed,
+    };
+    crate::speak::speak_with(target, &speech, on_frame, call)
+        .map(drop)
+        .map_err(|error| {
+            let class = match error.code {
+                "invalid" => ErrorClass::BadRequest,
+                "timeout" => ErrorClass::Timeout,
+                _ => ErrorClass::Server,
+            };
+            let mut out = ProviderError::new(class, error.message);
+            out.code = Some(error.code.to_string());
+            out
+        })
+}
+
+/// 24 kHz mono samples in -1..1 as 16-bit little-endian bytes.
+fn pcm_bytes(pcm: &[f32]) -> Vec<u8> {
+    pcm.iter()
+        .flat_map(|sample| moqui_audio::to_i16(*sample).to_le_bytes())
+        .collect()
+}
+
+impl Upstream<'_> {
+    /// A transcription: on the built-in engine in this process, else a form to the endpoint's
+    /// `/v1/audio/transcriptions`.
+    fn transcription(&self, url: &str, started: Instant, cancel: &CancelToken) -> Outcome {
+        let mut outcome = Outcome {
+            estimated: true,
+            ..Outcome::default()
+        };
+        let Some(audio) = &self.prepared.audio else {
+            outcome.reply = Some(invalid(Some("file"), "invalid_value", "there is no audio"));
+            return outcome;
+        };
+        let format = TextFormat::of(&self.prepared.fields);
+        let words = self
+            .prepared
+            .fields
+            .get("timestamp_granularities")
+            .and_then(Json::as_array)
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("word")));
+        let language = self.prepared.fields.get("language").and_then(Json::as_str);
+        let estimator = super::tokens::Estimator::for_model(&self.target.model);
+        let local = crate::local::is_local(self.target);
+        let answered = if local {
+            let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel));
+            self.transcribe_on_engine(audio, format, words, language, &call)
+        } else {
+            self.transcribe_upstream(url, audio, format, words, started, cancel, &mut outcome)
+        };
+        match answered {
+            Ok(Some(json)) => {
+                outcome.status = Some(200);
+                outcome
+                    .first_byte_ms
+                    .get_or_insert(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+                let text = json.get("text").and_then(Json::as_str).unwrap_or_default();
+                outcome.usage = match transcription_usage(&json) {
+                    Some(usage) => {
+                        outcome.estimated = false;
+                        usage
+                    }
+                    None => Usage {
+                        input: audio.tokens() + self.prepared.prompt_tokens(self.target),
+                        output: estimator.tokens_of_chars(text.chars().count()),
+                        ..Usage::default()
+                    },
+                };
+                outcome.finish = Some("stop".to_string());
+                outcome.response = Some(json.to_string());
+                outcome.reply = Some(transcription_reply(&json, format));
+            }
+            Ok(None) => outcome.finish = Some("canceled".to_string()),
+            // the caller's audio (it does not decode, or is too long) is told why
+            Err(error) if local && error.code.as_deref() == Some("invalid") => {
+                outcome.reply = Some(invalid(Some("file"), "invalid_value", &error.message));
+                outcome.error = Some(error);
+            }
+            Err(error) if local && error.code.as_deref() == Some("canceled") => {
+                outcome.finish = Some("canceled".to_string());
+            }
+            Err(error) => self.fail(&mut outcome, error),
+        }
+        outcome
+    }
+
+    /// The transcript of a model on the built-in engine, as the OpenAI JSON.
+    fn transcribe_on_engine(
+        &self,
+        audio: &Audio,
+        format: TextFormat,
+        words: bool,
+        language: Option<&str>,
+        call: &crate::local::Call<'_>,
+    ) -> Result<Option<Json>, ProviderError> {
+        let heard = crate::local::engine_for(&self.target.model).and_then(|engine| {
+            crate::local::with_permit(call, || {
+                let pcm = crate::local::pcm16k(&audio.bytes, crate::local::DEFAULT_AUDIO_SECONDS)?;
+                let seconds = pcm.len() as f32 / crate::local::STT_RATE as f32;
+                let options = crate::local::TranscribeOptions {
+                    language: language.map(str::to_string),
+                    timestamps: words,
+                };
+                Ok((engine.transcribe(&self.target.model, &pcm, &options, call)?, seconds))
+            })
+        });
+        match heard {
+            Ok((transcript, seconds)) => Ok(Some(transcript_json(&transcript, seconds, format, words, language))),
+            Err(error) => Err(error.to_provider()),
+        }
+    }
+
+    /// The JSON an endpoint answers a transcription form with (`verbose_json` when the caller asked for it, else
+    /// `json`); `None` when the caller went away first.
+    #[allow(clippy::too_many_arguments)]
+    fn transcribe_upstream(
+        &self,
+        url: &str,
+        audio: &Audio,
+        format: TextFormat,
+        words: bool,
+        started: Instant,
+        cancel: &CancelToken,
+        outcome: &mut Outcome,
+    ) -> Result<Option<Json>, ProviderError> {
+        let media_type = audio.media_type.as_deref().unwrap_or("application/octet-stream");
+        let mut fields: Vec<(&str, String)> = vec![
+            ("model", self.target.model.name.clone()),
+            (
+                "response_format",
+                if format == TextFormat::Verbose {
+                    "verbose_json"
+                } else {
+                    "json"
+                }
+                .to_string(),
+            ),
+        ];
+        for key in ["language", "prompt"] {
+            if let Some(value) = self.prepared.fields.get(key).and_then(Json::as_str) {
+                fields.push((key, value.to_string()));
+            }
+        }
+        if let Some(temperature) = self.prepared.fields.get("temperature") {
+            fields.push(("temperature", temperature.to_string()));
+        }
+        if format == TextFormat::Verbose {
+            fields.push(("timestamp_granularities[]", "segment".to_string()));
+            if words {
+                fields.push(("timestamp_granularities[]", "word".to_string()));
+            }
+        }
+        let file_name = format!("audio.{}", audio_extension(media_type));
+        let (content_type, body) = multipart_form(&fields, &audio.bytes, &file_name, media_type);
+        let limits = pump::Limits::new(self.timeout, Some(started + self.timeout));
+        let Some((status, headers, stream)) = provider::open_body(
+            self.target,
+            url,
+            bytes::Bytes::from(body),
+            &content_type,
+            "application/json",
+            &limits,
+            cancel,
+        )?
+        else {
+            return Ok(None);
+        };
+        outcome.status = Some(status);
+        outcome.first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+        let (text, end) = provider::read_capped(stream, &limits, cancel, provider::MAX_JSON_BODY);
+        match end {
+            pump::End::Done | pump::End::Stopped => {}
+            pump::End::Canceled => return Ok(None),
+            pump::End::Failed(message) => return Err(ProviderError::new(ErrorClass::Network, message)),
+            end => {
+                return Err(ProviderError::new(
+                    ErrorClass::Timeout,
+                    format!("the response of the model server did not end in time ({end:?})"),
+                ))
+            }
+        }
+        if !(200..300).contains(&status) {
+            outcome.response = Some(text.clone());
+            let mut error = provider::classify::classify_http(status, &headers, &text);
+            error.status = Some(status);
+            return Err(error);
+        }
+        let json: Json = serde_json::from_str(&text).map_err(|problem| {
+            ProviderError::new(ErrorClass::Server, format!("the response is not JSON: {problem}"))
+        })?;
+        if !json.get("text").is_some_and(Json::is_string) {
+            return Err(ProviderError::new(ErrorClass::Server, "the response has no text"));
+        }
+        Ok(Some(json))
+    }
+
+    /// A speech call: on the built-in engine in this process, else the endpoint's `/v1/audio/speech`.
+    fn speech(
+        &self,
+        url: &str,
+        body: &Json,
+        respond: &mut dyn Respond,
+        started: Instant,
+        cancel: &CancelToken,
+    ) -> Outcome {
+        let mut outcome = Outcome {
+            estimated: true,
+            ..Outcome::default()
+        };
+        let format = SpeechFormat::parse(self.prepared.fields.get("response_format")).unwrap_or(SpeechFormat::Wav);
+        // the audio's use by its length, whatever its format: a token a kilobyte of its 24 kHz 16-bit samples when they
+        // are made here, else estimated from the text
+        let (output, made) = if crate::local::is_local(self.target) {
+            let samples = self.speak_here(format, respond, started, cancel, &mut outcome);
+            (
+                samples * 2 / AUDIO_BYTES_PER_TOKEN,
+                json!({"format": format.as_str(), "samples": samples}),
+            )
+        } else {
+            let bytes = self.speak_upstream(url, body, format, respond, started, cancel, &mut outcome);
+            (
+                speech_tokens(self.prepared.prompt_chars, &self.prepared.fields),
+                json!({"format": format.as_str(), "bytes": bytes}),
+            )
+        };
+        if outcome.status.is_some_and(|status| (200..300).contains(&status)) {
+            outcome.usage = Usage {
+                input: self.prepared.prompt_tokens(self.target),
+                output: output.max(1),
+                ..Usage::default()
+            };
+            outcome.response = Some(made.to_string());
+        }
+        outcome
+    }
+
+    /// Speech of a model on the built-in engine: PCM written to the caller as the model speaks it, WAV and Ogg Opus made
+    /// whole and sent once the call is logged. A failure after the PCM started aborts its body. The samples made.
+    fn speak_here(
+        &self,
+        format: SpeechFormat,
+        respond: &mut dyn Respond,
+        started: Instant,
+        cancel: &CancelToken,
+        outcome: &mut Outcome,
+    ) -> u64 {
+        let call = crate::local::Call::new(Some(started + self.timeout), Some(cancel));
+        let fields = &self.prepared.fields;
+        let ask = SpeakAsk {
+            text: fields.get("input").and_then(Json::as_str).unwrap_or_default(),
+            voice: fields.get("voice").and_then(Json::as_str),
+            speed: fields.get("speed").and_then(Json::as_f64).map(|speed| speed as f32),
+        };
+        let idle = Duration::from_secs(self.target.endpoint.idle_timeout.max(1));
+        let call_deadline = started + self.timeout;
+        let mut samples: Vec<i16> = Vec::new();
+        let (mut made, mut body_started, mut gone) = (0_u64, false, false);
+        let mut first_byte_ms = None;
+        let spoken = speak_on_engine(self.target, &ask, &call, &mut |pcm| {
+            first_byte_ms.get_or_insert(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+            made += pcm.len() as u64;
+            if format != SpeechFormat::Pcm {
+                samples.extend(pcm.iter().map(|sample| moqui_audio::to_i16(*sample)));
+                return true;
+            }
+            if !body_started {
+                if !respond.start_bytes(format.content_type()) {
+                    gone = true;
+                    return false;
+                }
+                body_started = true;
+            }
+            if !respond.send_bytes(&pcm_bytes(pcm), (Instant::now() + idle).min(call_deadline)) {
+                gone = true;
+                return false;
+            }
+            true
+        });
+        outcome.first_byte_ms = first_byte_ms;
+        if body_started {
+            // what was sent is counted, however the call ends
+            outcome.status = Some(200);
+        }
+        if gone || cancel.is_canceled() {
+            outcome.finish = Some("canceled".to_string());
+            return made;
+        }
+        if let Err(error) = spoken {
+            if body_started {
+                // the audio so far went out; the body is aborted, so it is not taken as whole, and the call logged failed
+                tracing::warn!(
+                    "the gateway's speech of model {} failed after it started: {}",
+                    self.target.model.id,
+                    error.message
+                );
+                respond.fail_bytes();
+                outcome.error = Some(error);
+            } else if error.code.as_deref() == Some("invalid") {
+                outcome.reply = Some(invalid(None, "invalid_value", &error.message));
+                outcome.error = Some(error);
+            } else {
+                self.fail(outcome, error);
+            }
+            return made;
+        }
+        outcome.status = Some(200);
+        outcome.finish = Some("stop".to_string());
+        match format {
+            SpeechFormat::Pcm if !body_started => {
+                // no frame at all: an empty body
+                let _ = respond.start_bytes(format.content_type());
+            }
+            SpeechFormat::Pcm => {}
+            SpeechFormat::Opus => {
+                let pcm48 = moqui_audio::resample::resample(&samples, crate::local::TTS_RATE, 48_000);
+                match moqui_audio::ogg::encode_opus(&pcm48, (run_serial() & 0xffff_ffff) as u32) {
+                    Ok(bytes) => outcome.audio = Some((format.content_type().to_string(), bytes)),
+                    Err(problem) => {
+                        self.fail(
+                            outcome,
+                            ProviderError::new(ErrorClass::Server, format!("the speech was not encoded: {problem}")),
+                        );
+                        outcome.status = None;
+                    }
+                }
+            }
+            _ => {
+                let bytes = moqui_audio::wav::write(&samples, crate::local::TTS_RATE);
+                outcome.audio = Some((format.content_type().to_string(), bytes));
+            }
+        }
+        made
+    }
+
+    /// Speech of a model on an endpoint: its audio written to the caller as it comes, with its content type; a body that
+    /// fails part way (or ends short of its `Content-Length`) is aborted. The bytes passed on.
+    #[allow(clippy::too_many_arguments)]
+    fn speak_upstream(
+        &self,
+        url: &str,
+        body: &Json,
+        format: SpeechFormat,
+        respond: &mut dyn Respond,
+        started: Instant,
+        cancel: &CancelToken,
+        outcome: &mut Outcome,
+    ) -> u64 {
+        let idle = Duration::from_secs(self.target.endpoint.idle_timeout.max(1));
+        let call_deadline = started + self.timeout;
+        let limits = pump::Limits::new(idle, Some(call_deadline));
+        let (status, headers, stream) = match provider::open_json(self.target, url, body, "audio/*", &limits, cancel) {
+            Ok(Some(opened)) => opened,
+            Ok(None) => {
+                outcome.finish = Some("canceled".to_string());
+                return 0;
+            }
+            Err(error) => {
+                self.fail(outcome, error);
+                return 0;
+            }
+        };
+        outcome.first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+        if !(200..300).contains(&status) {
+            let (text, _) = provider::read_capped(stream, &limits, cancel, provider::MAX_ERROR_BODY);
+            let mut error = provider::classify::classify_http(status, &headers, &text);
+            error.status = Some(status);
+            outcome.status = Some(status);
+            outcome.response = Some(text);
+            self.fail(outcome, error);
+            return 0;
+        }
+        let upstream_type = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.trim().to_ascii_lowercase());
+        let content_type = match upstream_type {
+            Some(kind) if kind.starts_with("audio/") && kind.len() <= 80 && !kind.contains(['\r', '\n']) => kind,
+            Some(kind) if kind.contains("json") || kind.starts_with("text/") => {
+                let (text, _) = provider::read_capped(stream, &limits, cancel, provider::MAX_ERROR_BODY);
+                outcome.response = Some(text);
+                self.fail(
+                    outcome,
+                    ProviderError::new(
+                        ErrorClass::Server,
+                        format!("the model server answered {kind}, not audio"),
+                    ),
+                );
+                return 0;
+            }
+            _ => format.content_type().to_string(),
+        };
+        outcome.status = Some(status);
+        if !respond.start_bytes(&content_type) {
+            outcome.finish = Some("canceled".to_string());
+            return 0;
+        }
+        let (mut sent, mut gone) = (0_u64, false);
+        let end = stream.pump(&limits, cancel, |bytes| {
+            if respond.send_bytes(bytes, (Instant::now() + idle).min(call_deadline)) {
+                sent += bytes.len() as u64;
+                true
+            } else {
+                gone = true;
+                false
+            }
+        });
+        if gone || cancel.is_canceled() || end == pump::End::Canceled {
+            outcome.finish = Some("canceled".to_string());
+            return sent;
+        }
+        let declared = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<u64>().ok());
+        let failed = match end {
+            pump::End::Failed(message) => Some(ProviderError::new(ErrorClass::Network, message)),
+            pump::End::Done if declared.is_some_and(|length| sent < length) => Some(ProviderError::new(
+                ErrorClass::Network,
+                format!(
+                    "the model server's audio ended at {sent} of {} bytes",
+                    declared.unwrap_or_default()
+                ),
+            )),
+            pump::End::Idle => Some(ProviderError::new(
+                ErrorClass::Timeout,
+                format!("no bytes from the model for {} s", idle.as_secs()),
+            )),
+            pump::End::Deadline => Some(ProviderError::new(
+                ErrorClass::Timeout,
+                "the call passed the gateway's timeout",
+            )),
+            _ => None,
+        };
+        match failed {
+            // the audio so far went out; the body is aborted, so it is not taken as whole, and the call logged failed
+            Some(error) => {
+                respond.fail_bytes();
+                outcome.error = Some(error);
+            }
+            None => outcome.finish = Some("stop".to_string()),
+        }
+        sent
     }
 }
 

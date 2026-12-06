@@ -237,7 +237,7 @@ function begin(p) {
     moving.update()
   }
   return { mode: 'deposit', voicemailBoxId: box.voicemailBoxId, greetingLocation: box.greetingLocation || null,
-    maxSeconds: maxSeconds(), fromNumber: number, fromName: name, hasPin: !blank(box.pinHash) }
+    greetingText: box.greetingText || null, greetingUserId: box.userId || null, maxSeconds: maxSeconds(), fromNumber: number, fromName: name, hasPin: !blank(box.pinHash) }
 }
 
 /**
@@ -878,6 +878,24 @@ function expireItem(p) {
 
 // ---------- settings ----------
 
+/** The longest greeting as text: what fits the greeting's minute (voicemail.rs MAX_GREETING_SECONDS) when spoken. */
+const MAX_GREETING_TEXT = 900
+
+/**
+ * Speaks a text just saved in the background (SpeechServices get#TextPrompt), so a call finds it in the prompt cache rather
+ * than waiting for it; counted against the user who saved it. One that fails is logged there, and the call plays the
+ * recording or tones.
+ */
+function warmPrompt(text, purpose) {
+  if (blank(text)) return
+  try {
+    ec.service.async().name('org.moqui.call.SpeechServices.get#TextPrompt')
+      .parameters({ text: String(text), purpose, userId: ec.user.userId || null, maxSeconds: 60 }).call()
+  } catch (err) {
+    ec.logger.warn(`The greeting text was not spoken ahead: ${err && err.message ? err.message : err}`)
+  }
+}
+
 function settingsView(box) {
   return {
     voicemailBoxId: box ? box.voicemailBoxId : null,
@@ -885,6 +903,7 @@ function settingsView(box) {
     hasGreeting: !!box && !blank(box.greetingLocation),
     greetingContentType: box ? box.greetingContentType || null : null,
     greetingDurationMs: box && box.greetingDurationMs ? Number(box.greetingDurationMs) : null,
+    greetingText: box ? box.greetingText || '' : '',
     notifyEmail: box ? box.notifyEmail || '' : '',
     attachAudio: !!box && yes(box.attachAudio),
     attachTranscript: !!box && yes(box.attachTranscript),
@@ -918,10 +937,15 @@ function updateSettings(p) {
   const before = { audio: yes(box.attachAudio), transcript: yes(box.attachTranscript) }
   const attachAudio = yes(p.attachAudio) && !!email
   const attachTranscript = yes(p.attachTranscript) && !!email
+  // the greeting as text, spoken when there is no recording; left as it is when not given
+  const greetingText = p.greetingText === undefined || p.greetingText === null ? undefined : String(p.greetingText).trim()
+  // what fits the greeting's minute when spoken (about 15 characters a second)
+  if (greetingText && greetingText.length > MAX_GREETING_TEXT) return refuse('badText', 'A greeting is at most ' + MAX_GREETING_TEXT + ' characters')
   // a ring group's box rings by the group's own seconds: it has no rings of its own
-  box.setFields({ notifyEmail: email || null, attachAudio: attachAudio ? 'Y' : 'N', attachTranscript: attachTranscript ? 'Y' : 'N',
-    rings: box.ringGroupId ? null : rings }, true, null, null)
+  box.setFields(Object.assign({ notifyEmail: email || null, attachAudio: attachAudio ? 'Y' : 'N', attachTranscript: attachTranscript ? 'Y' : 'N',
+    rings: box.ringGroupId ? null : rings }, greetingText === undefined ? {} : { greetingText: greetingText || null }), true, null, null)
   box.update()
+  if (greetingText) warmPrompt(greetingText, 'prompt:voicemail')
   const turnedOn = (attachAudio && !before.audio) || (attachTranscript && !before.transcript)
   return { box: settingsView(box),
     warning: turnedOn ? ec.l10n.localize('Email cannot be recalled: the audio or the transcript of each new voicemail goes to that address and stays there.') : null }

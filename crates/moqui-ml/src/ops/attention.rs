@@ -27,13 +27,26 @@
 //! - A row with every key masked does not give NaN, as PyTorch's does: the scores are floored at the dtype's lowest
 //!   finite value before the softmax, so such a row (a left-padded position) attends evenly, as transformers' eager
 //!   attention does, and nothing non-finite reaches the next layer.
+//! - A decoder step's cost is in its operations, not its arithmetic (§2.1.3, "When a script is too slow"). A few
+//!   queries of f32 on the CPU ([`FEW_QUERIES`] or fewer) are computed here directly, reading the keys and values
+//!   where they are (a key/value cache's view) and making no tensor but the output: the same arithmetic in the same
+//!   order as the general path, within f32 rounding of it. The general path (a GPU, half precision, a prefill)
+//!   multiplies by a cache's view in place where the backend takes its strides, makes no causal mask when every query
+//!   sees every key (a step over a cache), and no floor when nothing is masked.
 
-use candle_core::{DType, Device, Tensor};
+use candle_core::{CpuStorage, DType, Device, Layout, Storage, Tensor};
+use rayon::prelude::*;
 
 use super::compute_dtype;
 use crate::error::{Error, OpContext, Result};
 
 const OP: &str = "scaled_dot_product_attention";
+
+/// The most queries per head the direct path takes.
+pub const FEW_QUERIES: usize = 4;
+
+/// Below this many multiply-adds the direct path stays on the calling thread.
+const PARALLEL_FROM: usize = 1 << 17;
 
 /// Which keys a causal mask keeps for each query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,6 +85,11 @@ pub struct SdpaOptions<'a> {
 
 /// `softmax(q @ k.T * scale + mask) @ v`, with grouped-query heads and an optional causal mask.
 pub fn scaled_dot_product_attention(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions) -> Result<Tensor> {
+    sdpa(q, k, v, opts, true)
+}
+
+/// [`scaled_dot_product_attention`], by the direct path where it applies when `direct`.
+fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) -> Result<Tensor> {
     let operands = [("query", q), ("key", k), ("value", v)];
     let fail = |m: String| Error::op(OP, &operands, m);
     let rank = q.rank();
@@ -106,40 +124,235 @@ pub fn scaled_dot_product_attention(q: &Tensor, k: &Tensor, v: &Tensor, opts: &S
     let scale = opts.scale.unwrap_or(1.0 / (d as f64).sqrt());
     let dtype = q.dtype();
     let work = compute_dtype(dtype);
+    let mut all = operands.to_vec();
+    if let Some(mask) = opts.attn_mask {
+        all.push(("attn_mask", mask));
+    }
+    let shape = Dims {
+        b,
+        hq,
+        hkv,
+        sq,
+        skv,
+        d,
+        dv,
+    };
+    if direct && sq <= FEW_QUERIES && few_queries_apply(&q4, &k4, &v4) {
+        let out = few_queries(&q4, &k4, &v4, opts.attn_mask, opts.causal, scale, shape).op(OP, &all)?;
+        return if rank == 3 {
+            out.squeeze(0).op(OP, &all)
+        } else {
+            Ok(out)
+        };
+    }
 
     let compute = || -> candle_core::Result<Tensor> {
         // Query heads of one key/value head side by side: (b, hkv, groups * sq, d), so one batched matmul serves the
         // group without repeating keys and values.
         let qg = q4.contiguous()?.reshape((b, hkv, groups * sq, d))?;
-        let scores = qg.matmul(&k4.transpose(2, 3)?.contiguous()?)?;
+        let scores = matmul_strided(&qg, &k4.transpose(2, 3)?)?;
         let mut scores = (scores.to_dtype(work)? * scale)?.reshape((b, hq, sq, skv))?;
-        if let Some(diagonal) = opts.causal.diagonal(sq, skv) {
+        // a causal mask every query sees all the keys under (a decode step's) changes nothing, and is not made
+        let causal = opts
+            .causal
+            .diagonal(sq, skv)
+            .filter(|&diagonal| diagonal < skv as isize - 1);
+        if let Some(diagonal) = causal {
             scores = scores.broadcast_add(&causal_mask(sq, skv, diagonal, work, q.device())?)?;
         }
         if let Some(mask) = opts.attn_mask {
             scores = scores.broadcast_add(&additive_mask(mask, work)?)?;
         }
-        // Floored at the lowest finite value, so a fully masked row is even, not NaN.
-        let floor = if work == DType::F64 {
-            f64::MIN
-        } else {
-            f64::from(f32::MIN)
-        };
-        let scores = scores.maximum(floor)?;
+        if causal.is_some() || opts.attn_mask.is_some() {
+            // Floored at the lowest finite value, so a fully masked row is even, not NaN.
+            let floor = if work == DType::F64 {
+                f64::MIN
+            } else {
+                f64::from(f32::MIN)
+            };
+            scores = scores.maximum(floor)?;
+        }
         let probs = candle_nn::ops::softmax_last_dim(&scores.contiguous()?)?;
         let probs = probs.to_dtype(dtype)?.reshape((b, hkv, groups * sq, skv))?;
-        let out = probs.matmul(&v4.contiguous()?)?.reshape((b, hq, sq, dv))?;
+        let out = matmul_strided(&probs, &v4)?.reshape((b, hq, sq, dv))?;
         if rank == 3 {
             out.squeeze(0)
         } else {
             Ok(out)
         }
     };
-    let mut all = operands.to_vec();
-    if let Some(mask) = opts.attn_mask {
-        all.push(("attn_mask", mask));
-    }
     compute().op(OP, &all)
+}
+
+/// `a.matmul(b)` with `b` as it is (a key/value cache's view, or its transpose), which the backends' multiplies read
+/// through its strides; copied first only when the backend refuses its layout.
+fn matmul_strided(a: &Tensor, b: &Tensor) -> candle_core::Result<Tensor> {
+    match a.matmul(b) {
+        Ok(out) => Ok(out),
+        Err(_) => a.matmul(&b.contiguous()?),
+    }
+}
+
+/// The sizes of an attention: batch, query and key/value heads, query and key positions, key and value widths.
+#[derive(Debug, Clone, Copy)]
+struct Dims {
+    b: usize,
+    hq: usize,
+    hkv: usize,
+    sq: usize,
+    skv: usize,
+    d: usize,
+    dv: usize,
+}
+
+/// Whether the direct path takes these: f32 on the CPU.
+fn few_queries_apply(q: &Tensor, k: &Tensor, v: &Tensor) -> bool {
+    [q, k, v]
+        .iter()
+        .all(|t| t.dtype() == DType::F32 && matches!(t.device(), Device::Cpu))
+}
+
+/// A strided f32 tensor of four dims on the CPU: its elements and where element `(i, j, k, l)` is.
+struct View<'a> {
+    data: &'a [f32],
+    start: usize,
+    stride: [usize; 4],
+}
+
+impl<'a> View<'a> {
+    fn new(storage: &'a Storage, layout: &Layout) -> candle_core::Result<View<'a>> {
+        let Storage::Cpu(CpuStorage::F32(data)) = storage else {
+            candle_core::bail!("expected f32 on the CPU")
+        };
+        let s = layout.stride();
+        if s.len() != 4 {
+            candle_core::bail!("expected four dims")
+        }
+        Ok(View {
+            data,
+            start: layout.start_offset(),
+            stride: [s[0], s[1], s[2], s[3]],
+        })
+    }
+
+    /// The `n` elements of row `(i, j, k)` along the last dim, copied only when they are not adjacent.
+    fn row<'s>(&'s self, i: usize, j: usize, k: usize, n: usize, scratch: &'s mut Vec<f32>) -> &'s [f32] {
+        let at = self.start + i * self.stride[0] + j * self.stride[1] + k * self.stride[2];
+        if self.stride[3] == 1 || n <= 1 {
+            &self.data[at..at + n]
+        } else {
+            scratch.clear();
+            scratch.extend((0..n).map(|l| self.data[at + l * self.stride[3]]));
+            scratch
+        }
+    }
+}
+
+/// The attention of a few queries, computed in place: per query, the scores over the keys (scaled, the causal mask and
+/// `mask` applied, floored at f32's lowest), their softmax, and the values weighted by it; `(b, hq, sq, dv)`.
+fn few_queries(
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    mask: Option<&Tensor>,
+    causal: Causal,
+    scale: f64,
+    n: Dims,
+) -> candle_core::Result<Tensor> {
+    let Dims {
+        b,
+        hq,
+        hkv,
+        sq,
+        skv,
+        d,
+        dv,
+    } = n;
+    let groups = hq / hkv;
+    let diagonal = causal.diagonal(sq, skv);
+    // the mask as f32, broadcast to (b, hq, sq, skv) without copying; an integer one keeps where it is non-zero
+    let (mask, mask_is_float) = match mask {
+        Some(m) => (
+            Some(m.to_dtype(DType::F32)?.broadcast_as((b, hq, sq, skv))?),
+            m.dtype().is_float(),
+        ),
+        None => (None, false),
+    };
+    let q = q.contiguous()?;
+    let (q_storage, q_layout) = q.storage_and_layout();
+    let (k_storage, k_layout) = k.storage_and_layout();
+    let (v_storage, v_layout) = v.storage_and_layout();
+    let qv = View::new(&q_storage, q_layout)?;
+    let kv = View::new(&k_storage, k_layout)?;
+    let vv = View::new(&v_storage, v_layout)?;
+    let mask_guard = mask.as_ref().map(|m| m.storage_and_layout());
+    let mv = match &mask_guard {
+        Some((storage, layout)) => Some(View::new(storage, layout)?),
+        None => None,
+    };
+    let scale = scale as f32;
+    if b * hq * sq * dv == 0 {
+        return Tensor::zeros((b, hq, sq, dv), DType::F32, &Device::Cpu);
+    }
+    let mut out = vec![0f32; b * hq * sq * dv];
+    // one task per (batch, head): its sq rows of the output
+    let head = |(bh, rows): (usize, &mut [f32])| {
+        let (bi, h) = (bh / hq, bh % hq);
+        let g = h / groups;
+        let mut scores = vec![0f32; skv];
+        let mut scratch = Vec::new();
+        let mut scratch_k = Vec::new();
+        for (i, row) in rows.chunks_mut(dv).enumerate() {
+            let qi = qv.row(bi, h, i, d, &mut scratch).to_vec();
+            for (j, score) in scores.iter_mut().enumerate() {
+                let mut s = super::linear::dot(&qi, kv.row(bi, g, j, d, &mut scratch_k)) * scale;
+                if let Some(diag) = diagonal {
+                    if j as isize > i as isize + diag {
+                        s = f32::NEG_INFINITY;
+                    }
+                }
+                if let Some(m) = &mv {
+                    let value =
+                        m.data[m.start + bi * m.stride[0] + h * m.stride[1] + i * m.stride[2] + j * m.stride[3]];
+                    s += if mask_is_float {
+                        value
+                    } else if value != 0.0 {
+                        0.0
+                    } else {
+                        f32::NEG_INFINITY
+                    };
+                }
+                *score = s.max(f32::MIN);
+            }
+            let max = scores.iter().copied().fold(f32::MIN, f32::max);
+            let mut sum = 0f32;
+            for s in scores.iter_mut() {
+                *s = (*s - max).exp();
+                sum += *s;
+            }
+            row.fill(0.0);
+            for (j, s) in scores.iter().enumerate() {
+                let p = *s / sum;
+                for (o, x) in row.iter_mut().zip(vv.row(bi, g, j, dv, &mut scratch_k)) {
+                    *o = super::linear::madd(p, *x, *o);
+                }
+            }
+        }
+    };
+    let work = b * hq * sq * skv * (d + dv);
+    if work < PARALLEL_FROM {
+        out.chunks_mut(sq * dv).enumerate().for_each(head);
+    } else {
+        out.par_chunks_mut(sq * dv).enumerate().for_each(head);
+    }
+    Tensor::from_vec(out, (b, hq, sq, dv), &Device::Cpu)
+}
+
+/// The general path of [`scaled_dot_product_attention`] for operands the direct path would take, for the tests that
+/// hold the two to each other.
+#[cfg(test)]
+pub(crate) fn general_path(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions) -> Result<Tensor> {
+    sdpa(q, k, v, opts, false)
 }
 
 /// A `(sq, skv)` mask of 0 where key `j <= i + diagonal` and `-inf` elsewhere, made on `device`.

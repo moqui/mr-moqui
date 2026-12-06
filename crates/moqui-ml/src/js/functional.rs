@@ -69,6 +69,9 @@ pub(crate) fn linear(x: &Tensor, w: &Tensor, b: Option<&Tensor>) -> Res<Tensor> 
         operands.push(("bias", b));
     }
     let e = op_err!("linear", &operands);
+    if let Some(mut y) = ops::linear::few_rows(x, &[&ops::Linear::dense(w.clone(), b.cloned())])? {
+        return Ok(y.remove(0));
+    }
     let wt = w.t().map_err(&e)?;
     let y = if x.rank() > 2 {
         let dims = x.dims().to_vec();

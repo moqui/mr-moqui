@@ -20,6 +20,7 @@ fn menu(id: &str, options: &[&str], max_digits: usize, has_invalid: bool) -> Men
     Menu {
         id: id.to_string(),
         prompt: Some(format!("dbresource://moqui/call/prompt/menu/{id}/prompt.ogg")),
+        prompt_text: None,
         timeout_secs: 5,
         retries: 2,
         max_digits,
@@ -213,6 +214,31 @@ fn a_menu_reads_from_the_services_answer() {
     assert_eq!(menu.max_digits, 3);
     assert_eq!(menu.options, vec!["1".to_string(), "22".to_string()]);
     assert!(menu.has_invalid);
+    assert_eq!(menu.prompt_text, None);
+}
+
+/// A menu's prompt may be text (plans/Machine-Learning.md §2.6): it goes with the play; with no model bound to `speak`
+/// it is not spoken, and the menu plays its tones as it would with neither.
+#[test]
+fn a_menu_s_text_prompt_goes_with_its_play_and_falls_back_to_the_tones() {
+    let answer = serde_json::json!({"mode": "menu", "ivrMenuId": "M8", "promptText": "Press 1 for sales.",
+        "optionList": [{"digits": "1"}]});
+    let menu = Menu::from_json(&answer);
+    assert_eq!(menu.prompt_text.as_deref(), Some("Press 1 for sales."));
+    let (_, actions) = Machine::start(menu);
+    assert!(
+        matches!(&actions[0], Action::Play { prompt: None, prompt_text: Some(text), .. } if text.starts_with("Press 1")),
+        "{actions:?}"
+    );
+    moqui_core::script::clear_context_stack();
+    let context = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><llm-facade enabled="true"/></moqui-conf>"#,
+    );
+    context.factory().set_entity(moqui_core::testing::open());
+    let factory = std::sync::Arc::clone(context.factory());
+    let audio = prompt_audio(&factory, "L1", None, Some("Press 1 for sales."), "prompt:test");
+    assert_eq!(audio, None);
+    assert_eq!(menu_prompt(audio.as_deref(), false), menu_prompt(None, false));
 }
 
 #[test]

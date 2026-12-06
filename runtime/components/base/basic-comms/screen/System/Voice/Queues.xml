@@ -53,6 +53,11 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="."/>
     </transition>
+    <!-- the position prompt as text, spoken by the model bound to speak when there is no upload (plans/Machine-Learning.md §2.6) -->
+    <transition name="speakPositionPrompt">
+        <service-call name="org.moqui.call.CallQueueServices.store#CallQueueAudio" in-map="{callQueueId:callQueueId, kind:'position', promptText:promptText || ''}"/>
+        <default-response url="."/>
+    </transition>
     <transition name="removeAudio">
         <service-call name="org.moqui.call.CallQueueServices.store#CallQueueAudio" in-map="{callQueueId:callQueueId, kind:kind, remove:true}"/>
         <default-response url="."/>
@@ -76,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
                 q.agentsAvailable + ' ' + L('of') + ' ' + q.agentsLoggedIn + ' ' + L('agents free'),
             limitsText: L('rings') + ' ' + q.ringSeconds + ' s, ' + L('waits') + ' ' + q.maxWaitSeconds + ' s, ' + L('at most') + ' ' + q.maxLength + ', ' +
                 L('wrap-up') + ' ' + q.wrapUpSeconds + ' s',
-            fallbackText: q.fallbackName || L('End the call'), audioText: (q.hasHoldMusic ? L('Own music') : L('Tones')) + (q.hasPositionPrompt ? ', ' + L('position prompt') : ''),
+            fallbackText: q.fallbackName || L('End the call'), audioText: (q.hasHoldMusic ? L('Own music') : L('Tones')) + (q.hasPositionPrompt ? ', ' + L('position prompt') : q.positionPromptText ? ', ' + L('position prompt as text') : ''),
             numbersText: q.numberList.join(', '),
             fallbackTarget: q.fallbackTypeEnumId && q.fallbackTypeEnumId !== 'CtgNumber' ? q.fallbackTypeEnumId + ':' + (q.fallbackId || '') : null,
             fallbackNumber: q.fallbackTypeEnumId === 'CtgNumber' ? q.fallbackId : null}))
@@ -150,6 +155,12 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                         <link url="removeAudio" text="Remove the hold music" link-type="hidden-form-link" parameter-map="{callQueueId:callQueueId, kind:'music'}" condition="hasHoldMusic"/>
                         <link url="removeAudio" text="Remove the position prompt" link-type="hidden-form-link" parameter-map="{callQueueId:callQueueId, kind:'position'}" condition="hasPositionPrompt"/>
+                        <label type="p" text="Or the position prompt as text, spoken by the model bound to the speak feature when there is no upload." style="m-muted q-mt-md"/>
+                        <form-single name="SpeakPositionPrompt" transition="speakPositionPrompt">
+                            <field name="callQueueId" from="callQueueId"><default-field><hidden/></default-field></field>
+                            <field name="promptText" from="positionPromptText"><default-field title="Text"><text-area rows="2" cols="50" maxlength="4000"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
                     </container-dialog>
                     <link url="deleteQueue" link-type="hidden-form-link" icon="sym_o_delete" text="" tooltip="Remove" style="m-btn-flat" btn-type="danger"
                             confirmation="Remove the queue ${name} and its agents?" parameter-map="{callQueueId:callQueueId}"/>

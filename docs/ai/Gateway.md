@@ -63,6 +63,8 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint |
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false` |
 | `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
+| `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |
+| `POST /audio/speech` | Text to speech, OpenAI's JSON, audio back ([Audio](#audio)), to the `/v1/audio/speech` of such an endpoint or to a model on the built-in engine |
 
 - **Auth**: `Authorization: Bearer <login key>` or `Bearer <app password>` (what OpenAI clients send), or HTTP Basic
   with an app password (or a login key as the password, never the account password); only over TLS, a believed proxy's
@@ -101,6 +103,73 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   of a request is its status (400, 409, 413, 422), its rate limit 429 with its `Retry-After`, a refusal of the central
   key, a failure or a bad response 502, a timeout 504. `/llm/v1` is exempt from the webapp's `request-timeout`: the
   gateway's own `timeout` bounds a call and answers 504 in this shape.
+
+## Audio
+
+The two audio routes serve endpoint models and models on the built-in engine alike ([Machine-Learning](../../plans/Machine-Learning.md)
+§2.6), so a desktop in client mode, an agent, another node or another server uses this server's speech with its own key,
+client and quotas. The code is `prepare_transcription`, `check_audio` and the audio half of `Upstream` in
+`crates/moqui-llm/src/gateway.rs`.
+
+**`POST /audio/transcriptions`** takes a `multipart/form-data` body: `file` (the audio), `model` (an alias), and
+optionally `language` (a tag such as `en` or `pt-BR`), `prompt`, `response_format` (`json`, the default, `text` or
+`verbose_json`), `temperature` (0 to 1) and `timestamp_granularities[]` (`segment`, `word`). Any other part is 400
+`unsupported_parameter`; `srt` and `vtt` are 400 `unsupported_value`.
+
+- **Limits**: the file at most the assist `max-audio-bytes` (10 MiB by default; 413 `file_too_large`), within the
+  gateway's 16 MiB body; at most 16 parts (counted before the form is parsed), each text field at most 4 KiB and all
+  of them 16 KiB; a body that does not follow its boundary is 400 `invalid_multipart`. The form is read in memory with
+  the framework's multipart reader, a piece at a time.
+- **Types**: the file's type is found from its first bytes only (the part's `Content-Type` is kept in the log, not
+  believed); a file with no audio signature is refused. A model on the built-in engine reads WAV and Ogg Opus (decoded to 16 kHz, at most 10 minutes); any other type is 400
+  `invalid_value` naming them. A model on an endpoint is sent the types OpenAI takes (FLAC, MP3, MP4/M4A, Ogg, WAV,
+  WebM); a file of another type is refused here rather than sent.
+- **On an endpoint** the gateway builds its own form: the provider's model name, `response_format` `json` (or
+  `verbose_json` when asked, with its granularities), `language`, `prompt`, `temperature`, and the file named
+  `audio.<ext>` (never the caller's name), with the central key; the model's `api-config` is not applied (it is a
+  chat model's). The server's JSON is passed back as it is (its `verbose_json` segments included); `text` is its
+  `text` as `text/plain`. Its `usage` of type `tokens` is logged as the call's use.
+- **On the built-in engine** the answer is `{"text", "usage": {"type": "duration", "seconds"}}`, or with
+  `verbose_json` the language, duration, segments and (with `word`) the words. `prompt` and `temperature` are taken
+  and ignored there (the engine has neither).
+
+```sh
+curl https://erp.example.com/llm/v1/audio/transcriptions -H "Authorization: Bearer $KEY" \
+  -F model=stt -F language=en -F file=@note.wav
+```
+
+**`POST /audio/speech`** takes JSON: `model`, `input` (the text, at most 4,000 characters), and optionally `voice`
+(a name of 1 to 64 letters, digits, `.`, `_` or `-`; else the model's `api-config` voice), held to `speak#Text`'s
+limits (`speak::MAX_TEXT_CHARS`, `speak::plain_voice`), `response_format` and
+`speed` (0.25 to 4). Any other field (`stream`, `instructions`) is 400 `unsupported_parameter`. The answer is the audio
+itself with its content type; an error is JSON in the OpenAI shape.
+
+- **Formats**: `wav` (the default, where OpenAI's is mp3), `pcm` (24 kHz mono 16-bit little-endian, no header) and
+  `opus` (Ogg Opus); `mp3`, `aac` and `flac` only for a model on an endpoint (on the built-in engine they are 400
+  `unsupported_value`).
+- **On the built-in engine** the speech goes through the speak routing `speak#Text` shares (`speak::speak_with`);
+  `pcm` is written to the caller as the model speaks it (a chunked body, about 80 ms a
+  piece), each piece within the endpoint's `idle-timeout`; `wav` and `opus` are made whole and sent once the call is
+  logged.
+- **On an endpoint** the body is the speech keys of the model's `api-config` (`voice`, `speed`, `instructions`,
+  `sample_rate`; a chat model's keys are not sent) with the request's fields over them, `response_format` (`wav` when
+  none was asked for) and the provider's model name; the server's audio is passed on as it comes, with its `audio/*`
+  content type. An answer that is JSON or text is a failure (502).
+- **A body that fails part way** (the engine or the server fails, or the server's audio ends short of its
+  `Content-Length`) is aborted: a chunked body is left without its last chunk (an HTTP/2 stream is reset), so a client
+  never takes it as whole audio. The call is logged with its error.
+
+```sh
+curl https://erp.example.com/llm/v1/audio/speech -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "tts", "input": "Your order has shipped.", "response_format": "wav"}' -o spoken.wav
+```
+
+**Use.** Audio calls are admitted and logged as the others ([Limits and usage](#limits-and-usage)), one `LlmCall` of
+source `gateway` each. Their use is estimated (`usageEstimated="Y"`) unless the server reports tokens: a transcription
+at a token a kilobyte of audio (as the server's own transcriptions are) plus its prompt in, its text out; a speech call
+its text in and, out, a token a kilobyte of its 24 kHz 16-bit samples on the built-in engine (whatever the format
+sent) or about 3 tokens a character of its text (divided by `speed`) on an endpoint, which is also its reserve. The content log keeps
+a transcription's fields and the file's type and size, never the audio.
 
 ## Limits and usage
 
@@ -176,4 +245,5 @@ run with openai 3.36.1.
 
 - Chat Completions to a model on a Responses or Anthropic Messages endpoint (and Responses to a Chat Completions one):
   the gateway passes each API through to its own protocol only, so such an alias is 400 `unsupported_model`.
-- The legacy `/completions`, files, batches, images, audio and the stored-response APIs.
+- The legacy `/completions`, files, batches, images, audio translations, streamed transcriptions and the
+  stored-response APIs.

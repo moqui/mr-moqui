@@ -219,6 +219,10 @@ impl LocalEngine for Dispatch {
         Self::engine(model).map_or_else(|_| ModelStatus::default(), |engine| engine.status(model))
     }
 
+    fn revision(&self, model: &ModelConf) -> Option<String> {
+        Self::engine(model).ok().and_then(|engine| engine.revision(model))
+    }
+
     fn embed(
         &self,
         model: &ModelConf,
@@ -885,6 +889,35 @@ impl BuiltIn {
 }
 
 impl LocalEngine for BuiltIn {
+    /// A catalog model's pinned revision (else its files' hashes) with its settings row; a hand model's location,
+    /// script hash and settings.
+    fn revision(&self, model: &ModelConf) -> Option<String> {
+        let settings = |row: Option<&LocalModelRow>| {
+            row.and_then(|row| row.settings.as_ref())
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        };
+        match self.named(&model.name)? {
+            Named::Catalog(entry, row) => {
+                let files = entry.revision.clone().unwrap_or_else(|| {
+                    entry
+                        .files
+                        .iter()
+                        .map(|file| file.sha256.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                });
+                Some(format!("{}@{files}|{}", entry.id, settings(row.as_ref())))
+            }
+            Named::Hand(row) => Some(format!(
+                "{}|{}|{}",
+                row.location.as_deref().unwrap_or_default(),
+                row.script_sha256.as_deref().unwrap_or_default(),
+                settings(Some(&row))
+            )),
+        }
+    }
+
     fn status(&self, model: &ModelConf) -> ModelStatus {
         let loaded = |id: &str| self.engine.loaded().iter().any(|loaded| loaded.id == id);
         match self.named(&model.name) {

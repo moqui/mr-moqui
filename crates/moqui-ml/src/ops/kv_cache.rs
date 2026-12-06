@@ -92,6 +92,32 @@ impl KVCache {
         Ok((k_all, v_all))
     }
 
+    /// The bytes an append of `add` positions of keys and values shaped as `like` (one of them, any length along the
+    /// dim) in `dtype` allocates: the new buffers when it passes the buffers' capacity (or follows a truncate), else
+    /// none. The old buffers are freed once the new ones are filled.
+    pub fn append_bytes(&self, like: &[usize], add: usize, dtype: candle_core::DType) -> usize {
+        let capacity = self.k.as_ref().and_then(|b| b.dim(self.dim).ok()).unwrap_or(0);
+        let needed = self.len + add;
+        let same = self.k.as_ref().is_some_and(|b| b.dtype() == dtype);
+        if !self.fresh_buffers && same && capacity >= needed {
+            return 0;
+        }
+        let new_capacity = needed
+            .max(capacity * 2)
+            .max(FIRST.min(self.max_len))
+            .min(self.max_len.max(needed));
+        let rest: usize = like
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != self.dim)
+            .map(|(_, d)| *d)
+            .product();
+        2usize
+            .saturating_mul(new_capacity)
+            .saturating_mul(rest)
+            .saturating_mul(dtype.size_in_bytes())
+    }
+
     /// The keys so far, `None` when empty.
     pub fn k(&self) -> Result<Option<Tensor>> {
         self.view(self.k.as_ref())
@@ -107,6 +133,11 @@ impl KVCache {
             Some(t) if self.len > 0 => Ok(Some(t.narrow(self.dim, 0, self.len).op("KVCache", &[("buffer", t)])?)),
             _ => Ok(None),
         }
+    }
+
+    /// The dim keys and values are appended along.
+    pub fn dim(&self) -> usize {
+        self.dim
     }
 
     /// The positions held.
