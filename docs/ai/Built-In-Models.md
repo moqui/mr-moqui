@@ -7,10 +7,11 @@ settings. The design is [plans/Machine-Learning.md](../../plans/Machine-Learning
 
 The code: `crates/moqui-ml/src/catalog` (the catalog), `src/store` (the store, a model added by hand, the memory
 estimate), `src/session` (sessions, the engine, the compute pool) and `src/hardware` (detection); the facade's side is
-`crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`) and `moqui models` is
+`crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`, and the Built-in page's `admin.rs`,
+`admin_engine.rs` and `rows.rs`) and `moqui models` is
 `crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml`; `cargo test -p moqui-llm --features ml --lib
 local::` (the engine through the facade's contract on tiny scripts); the host's `ml_engine` test (a booted server with
-a binding to a catalog model); the opt-in `cargo test -p moqui-ml -- --ignored the_hf_layout` verifies a model
+a binding to a catalog model); `./moq test tools --spec LlmBuiltInModels` (the Built-in page); the opt-in `cargo test -p moqui-ml -- --ignored the_hf_layout` verifies a model
 downloaded with `hf` against a catalog entry.
 
 ## The catalog
@@ -70,13 +71,14 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen3 text defaults (plans §2.3, D30, D31), each at its
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen3 defaults (plans §2.3, D30 to D32), each at its
 pinned revision with only the files its script reads:
 
 | Id | Mode | Script | Settings |
 | --- | --- | --- | --- |
 | `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
+| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -95,10 +97,28 @@ pinned revision with only the files its script reads:
   in absolute terms (about 0.1 for the best label on that trial), since each is the probability that the text answers
   its own question with yes; `scores_mode` `softmax` gives a softmax over the labels' log-odds instead, which ranks
   the same and sums to 1.
-- Qwen3-ASR and Qwen3-TTS join the catalog with their scripts in the speech phase (M5b); until then their entries are
-  kept, unloaded, in `crates/moqui-ml/testdata/qwen3_audio/catalog_entries.json`.
+- **Speech to text** (`transcribe` and `transcribe-live`, D32) follows the reference's `qwen_asr`: the chat template's
+  prompt with one `<|audio_pad|>` per audio token (13 a second) replaced by `lib/audio_encoder.js`'s rows, greedy
+  decoding to `<|im_end|>`, and its output `language English<asr_text>...` parsed into a language (an ISO code) and
+  the text. A language the caller gives (`en`, or a name) is forced as the reference forces it; `context` (the system
+  turn) is a setting only. Audio past `max_chunk_seconds` is cut at its quietest 100 ms within 5 s either side of each
+  cut (the reference's cut), so a piece can reach `max_chunk_seconds` + 5 s, which is what the memory must allow; the
+  reference's 1200 s limit is lowered to 30 s to bound it. Each piece is a segment with its times, and the texts are
+  joined with a space except between Chinese or Japanese (the reference joins with nothing). No word timings: those
+  need Qwen's forced aligner, not ported.
+- **A stream** gathers its audio and transcribes all of it again after each `partial_ms` of new audio, or after as
+  much audio as the last partial took to compute, whichever is longer, so pushes never back up. From the third partial
+  on, the previous output less its last 5 tokens is fed back as the start of the answer (the reference's streaming), so
+  the decode only continues it. Past `stream_max_seconds` it commits the audio before a quiet point as a segment of its
+  own (whose text may differ from what the partials showed) and drops it; `finish` gives the whole transcript.
+- Qwen3-TTS joins the catalog with its script in the speech phase (M5b); until then its entry is kept, unloaded, in
+  `crates/moqui-ml/testdata/qwen3_audio/catalog_entries.json`.
 
-Tests: `cargo test -p moqui-ml --test qwen3_text` runs both text scripts on a tiny Qwen3 with the checkpoints' tensor
+Tests: `cargo test -p moqui-ml --test qwen3_asr` runs the speech script on a tiny Qwen3-ASR (the checkpoint's names)
+whose text model follows a fixed chain of tokens, for the prompt's layout, the decode's end, the parse, long audio and a
+stream's partials; `-- --ignored --nocapture` runs the real model against `qwen_asr`'s tokens and text
+(`testdata/gen/qwen3_asr.py`), on WAV, 24 kHz and Ogg Opus input (`testdata/fox16k.opus`), and prints the real-time
+factor and a stream's partial latency. `cargo test -p moqui-ml --test qwen3_text` runs both text scripts on a tiny Qwen3 with the checkpoints' tensor
 names against what transformers computes on the same weights, checks batching and that live tensors do not grow, and
 parses the catalog. `-- --ignored --nocapture` runs the real models against references made with sentence-transformers
 and the model card's code (`testdata/gen/qwen3_text.py --real`), and prints their speed; `--features metal,accelerate`
@@ -206,7 +226,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | Setting | |
 | --- | --- |
 | `enabled` | Off, no engine runs and every model on the local endpoint (but the fake) answers `notBuiltIn`. |
-| `models-location`, `model-roots` | The store (relative to the runtime, or absolute), and a comma list of other directories a model may be added from by hand. |
+| `models-location`, `model-roots` | The store (relative to the runtime, or absolute), and a comma list of other directories a model may be added from by hand. A model root holds model files and nothing else: the Built-in page lists and measures what is there, and a model's script may read any file in its model's directory. |
 | `download` | `ask`, `auto` or `never` (above). |
 | `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
 | `max-concurrent` | Session threads, busy or idle. |
@@ -295,6 +315,67 @@ resumes at the next fetch), and the server's shutdown closes one in flight at on
 model's `.fetch.lock`, so the server and `moqui models fetch` never write the same parts; the other answers that a
 fetch is already running. Downloads run on a thread with no request's trace, so no `traceparent` goes to the model's
 host.
+
+## The Built-in page
+
+System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Models/BuiltIn.xml`), beside the endpoint list
+(plans §2.4, D16), is where built-in models are set up. Its services are `org.moqui.agent.LocalModelServices`
+(`crates/moqui-llm/src/local/admin.rs` and `admin_engine.rs`); the rows are `LlmLocalModel` and `LlmLocalModelSpeed`
+(`local/rows.rs`).
+
+| Box | What it shows and does |
+| --- | --- |
+| Hardware | What the server found (below), and the models' store and roots. |
+| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds, the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
+| Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), Download or Try again, and a fit mark. |
+| Add from disk | A model added by hand (below). |
+
+- **Who.** Every service needs `AgentAdmin`, as the endpoint models do. Download, Remove, Add from disk and Confirm also
+  need `ML_MODEL_ADMIN`: they change what is on the server's disk, or let a script brought with a model run, which
+  chooses code the server runs. It is sealed (only a holder grants it) and seeded on `ADMIN_ADV`, as `CONF_EDIT` is.
+  Without it the page shows Add from disk and Download disabled, saying why.
+- **The fit mark** is the engine's admission check (§2.1.4, `Engine::fit`) against this machine now: fits, tight (more
+  than 80% of what is free, or only once other models are unloaded) or too large (more than the machine or
+  `ml@max-memory-mb` has). With the engine off it is the same check with nothing loaded.
+- **Download** starts the engine's background fetch (the path `ml@download` `auto` uses), whatever `ml@download` but
+  `never`; a failed one is forgotten and tried at once. Refresh the page to see its progress.
+- **Remove** unloads the model and deletes a catalog model's files (its settings stay); it is refused while the model
+  downloads. For a model added from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint
+  and their `LlmModelCapability` rows), and its files only when its directory is one of `ml@models-location`'s own and
+  no catalog model's. It is refused while a feature binding (as the model or the fallback) or a gateway alias names one
+  of those `LlmModel` rows, and while another model added from disk is in the directory it would delete (a catalog
+  model's too).
+- **Settings per model** are an `LlmLocalModel` row, for a catalog model a row with no location: `contextLength` (the
+  script's `max_tokens`), `device` and `dtype` (the memory need measured again at them), `idleUnloadMinutes` (unloads
+  the model sooner than `ml@idle-unload-minutes`; a reaper looks every 30 s) and `settingsJson`, merged over the catalog
+  entry's settings, the `conf` of the script's `load`. They are on the row rather than the `LlmModel`'s `api-config`,
+  which is each session's options: several `LlmModel`s may name one built-in model, and the settings are the model's.
+- **Try it** calls the model once and times it, a first call with its load: an embedder gets text (a text a line) and
+  answers its dimensions and the first values of a vector; a classifier text and labels; speech to text a recording
+  (WAV or Ogg Opus); text to speech a sentence, which plays on the page (the last one per user, under the runtime's
+  `tmp/ml-try/`, named by a hash of the user id; a Try removes the user's last file and any file there older than a
+  day); chat is not built yet. The rate (texts a second, or times real time) is kept per model and device
+  (`LlmLocalModelSpeed`) and shown in Installed. A model named `fake` or `fake:<mode>` is tried on the fake engine.
+- **Bind** writes the `LlmFeatureBinding` the Models page edits, to the `LlmModel` on the local endpoint that names the
+  model, made with the model's id (else `local-<id>`) when there is none.
+
+### A model added from disk
+
+The admin gives an id, a directory or a weight file, a mode and a script (D13). The id is lower case letters, digits,
+`.`, `_` and `-` of at most 40, and not a catalog model's. The directory is held to `ml@models-location` and
+`ml@model-roots` with symbolic links resolved, so a link out of them is refused. The script is a component's model
+script (each component's `ml/*.js`), or the name of a `.js` file directly in the model's directory (a link to a file
+elsewhere is refused). The Confirm dialog shows the file's text (its first 64 KiB, saying so when there is more; a
+script over 4 MiB is refused) and the SHA-256 of the same read, and Confirm script, by a holder of `ML_MODEL_ADMIN`,
+pins the model to it: Confirm is given the hash shown and is refused when the file is not those bytes now. Until then, and
+after the file changes, a call of the model answers `notBuiltIn` saying so; the session checks the hash again at every
+open.
+
+The engine resolves such a model by its `LlmLocalModel` row (through the entity cache, at each call): its files are the
+safetensors and GGUF files of the directory (only the file given, when a file was given) and the JSON and text files
+beside them, three levels down (a link to a file elsewhere is no file of the model); its working memory is its
+settings' `working_memory_mb`, else 256 MiB. Its spec is kept while its row and the size and time of its location,
+directory and script are unchanged; the session hashes the script bytes it runs at every open.
 
 ## Hardware
 

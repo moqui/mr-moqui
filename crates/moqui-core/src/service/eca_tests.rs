@@ -419,7 +419,7 @@ fn a_group_and_a_permission_a_conf_adds_by_element_are_guarded_beside_the_defaul
     );
     let sealed = crate::service::sealed_permissions();
     assert!(
-        sealed.contains("APP_GLOBAL") && sealed.contains("ADMIN_ACCESS_MANAGE"),
+        sealed.contains("APP_GLOBAL") && sealed.contains("ADMIN_ACCESS_MANAGE") && sealed.contains("ML_MODEL_ADMIN"),
         "{sealed:?}"
     );
 }

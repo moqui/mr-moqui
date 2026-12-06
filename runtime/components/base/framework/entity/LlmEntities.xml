@@ -127,6 +127,47 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="fallbackModelId" related="modelId"/></relationship>
     </entity>
 
+    <entity entity-name="LlmLocalModel" package="moqui.llm" use="configuration" cache="true">
+        <description>A model of the built-in engine (the local endpoint) beyond its catalog entry (plans/Machine-Learning.md
+            §2.3 "A model added by hand", §2.4, D13; crates/moqui-llm/src/local/rows.rs). localModelId is the engine's name
+            of it, which LlmModel.providerModel on the local endpoint names. A model added by hand has its location (a
+            directory or a weight file under ml@models-location or ml@model-roots, resolved), its mode and its script: a
+            component's model script (component://...) or a .js file in the model's own directory, which runs only when
+            confirmed by a holder of ML_MODEL_ADMIN with the SHA-256 shown to them, and not after the file changes. A
+            catalog model's row has no location: only its settings. The settings, for either: settingsJson (merged over
+            the catalog entry's settings, the conf of the script's load), contextLength (the script's max_tokens), device
+            and dtype (where and at what the weights run), idleUnloadMinutes (shorter than ml@idle-unload-minutes unloads
+            it sooner).</description>
+        <field name="localModelId" type="id" is-pk="true"/>
+        <field name="description" type="text-medium"/>
+        <field name="location" type="text-long"><description>The directory or weight file of a model added by hand,
+            resolved; empty for a catalog model</description></field>
+        <field name="mode" type="text-short"><description>embed, classify, stt, tts, vad or chat</description></field>
+        <field name="scriptLocation" type="text-long"><description>component://... or the path of a .js file in the
+            model's directory</description></field>
+        <field name="scriptSha256" type="id-long"><description>The SHA-256 the script was confirmed with</description></field>
+        <field name="confirmedByUserId" type="id"/>
+        <field name="confirmedDate" type="date-time"/>
+        <field name="settingsJson" type="text-long"/>
+        <field name="contextLength" type="number-integer"/>
+        <field name="device" type="text-short"><description>cpu, metal, cuda or auto; empty is ml@device</description></field>
+        <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
+        <field name="idleUnloadMinutes" type="number-integer"/>
+        <field name="lastUpdatedByUserId" type="id"/>
+    </entity>
+
+    <entity entity-name="LlmLocalModelSpeed" package="moqui.llm" use="configuration" cache="never">
+        <description>What a built-in model did here when an admin last tried it in System › LLM and Agents › Models ›
+            Built-in, on one device: texts a second (embed, classify), times real time (stt, tts) or tokens a second
+            (chat).</description>
+        <field name="localModelId" type="id" is-pk="true"/>
+        <field name="device" type="text-short" is-pk="true"/>
+        <field name="rate" type="number-decimal"/>
+        <field name="rateUnit" type="text-short"><description>texts/s, x real time or tokens/s</description></field>
+        <field name="triedDate" type="date-time"/>
+        <field name="triedByUserId" type="id"/>
+    </entity>
+
     <entity entity-name="LlmModelAlias" package="moqui.llm" use="configuration" cache="true">
         <description>A model name the OpenAI-compatible gateway answers to (/llm/v1), and the model it calls, or the
             feature whose binding (with its fallback and reasoning level) it follows when modelId is empty. A row

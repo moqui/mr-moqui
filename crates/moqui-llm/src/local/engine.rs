@@ -34,13 +34,25 @@
 //!   woken when the call ends). A first load once started runs to its end, so the model is there for the next call. A
 //!   speech frame the callback refuses stops the request and ends the call with `Ok`. A restart or shutdown during a
 //!   call answers `notBuiltIn`.
+//! - **A model added by hand or with settings of its own** has an `LlmLocalModel` row ([`super::rows`]), which the
+//!   engine reads by the name through [`Rows`] (the entity cache) at each call. A row with a location is a model added
+//!   from disk (D13): its directory or weight file held to `ml@models-location` and `ml@model-roots` (symbolic links
+//!   resolved), its files the safetensors, GGUF and data files there, and its script a component's model script or a
+//!   `.js` file directly in its directory, which runs only once confirmed and pinned to the SHA-256 it was confirmed
+//!   with (the session checks it again at every open). Any row's settings apply over the catalog entry's: its
+//!   `settingsJson`, `contextLength` as the script's `max_tokens`, `device`, `dtype` (the memory need measured again at
+//!   it), and `idleUnloadMinutes`, which unloads an idle model sooner than `ml@idle-unload-minutes` ([`install`]'s
+//!   reaper looks every 30 s).
+//! - **System's Built-in page** ([`super::admin`]) asks the engine for a model's fit mark ([`BuiltIn::fit_of`]), starts
+//!   a download with progress ([`BuiltIn::start_download`], [`BuiltIn::fetch_state`]), loads and unloads a model
+//!   ([`BuiltIn::warm`], [`BuiltIn::unload`]) and forgets a cached spec when a row changes ([`BuiltIn::forget`]).
 //! - **One per process.** [`install`] registers a dispatcher with [`super::set_engine`] once, and points it at the
 //!   engine made from the factory's conf; a later start (a restart in the same process) shuts the old engine down and
 //!   takes its place. An engine that does not start, or `ml@enabled` false, is logged, and local models answer
 //!   [`LocalError::NotBuiltIn`] with why.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -49,15 +61,18 @@ use moqui_lib::sync::{lock, read, write};
 use serde_json::Value as Json;
 
 use moqui_ml::catalog::{Catalog, CatalogEntry, Mode};
+use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{
     self as ml, Chunk, DownloadPolicy, Engine, EngineHooks, ErrorKind, Event, ModelSpec, OpenBounds, Pcm, Request,
     Response, Session, SessionError,
 };
+use moqui_ml::store::need::{need_of_files, Need};
 use moqui_ml::store::{mib, Fetch, Progress, Status, Store, StoreError};
 
 use moqui_core::context::ExecutionContextFactory;
 
 use super::models::{HttpFetch, MlSettings, Sources};
+use super::rows::LocalModelRow;
 use super::{
     Call, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions, Timing,
     TranscribeOptions, TranscribeStream, Transcript, Voice,
@@ -72,6 +87,13 @@ const FETCH_RETRY: Duration = Duration::from_secs(60);
 const FETCH_RETRY_MAX: Duration = Duration::from_secs(6 * 3600);
 /// How often a call's cancel token is looked at while the engine works.
 const CANCEL_POLL: Duration = Duration::from_millis(20);
+/// How often the reaper looks for models idle past their own `idleUnloadMinutes`.
+const REAP_EVERY: Duration = Duration::from_secs(30);
+/// The working memory of a model added by hand whose settings name none (`working_memory_mb`), as a catalog entry's.
+const HAND_WORKING_BYTES: u64 = 256 * 1024 * 1024;
+
+/// How the engine reads the `LlmLocalModel` row of a model's name ([`super::rows`]); `None` when there is none.
+pub type Rows = Arc<dyn Fn(&str) -> Option<LocalModelRow> + Send + Sync>;
 
 /// The engine of this process, or why there is none.
 static ACTIVE: RwLock<Result<Arc<BuiltIn>, String>> = RwLock::new(Err(String::new()));
@@ -102,6 +124,7 @@ pub fn install(factory: &ExecutionContextFactory) {
                 |stop| Arc::new(HttpFetch::stopped_by(stop)),
                 EngineHooks::default(),
             )
+            .with_rows(rows_of(factory))
         }));
         match started {
             Ok(engine) => {
@@ -111,7 +134,9 @@ pub fn install(factory: &ExecutionContextFactory) {
                     download = settings.download_name(),
                     "the built-in engine is ready"
                 );
-                Ok(Arc::new(engine))
+                let engine = Arc::new(engine);
+                reap_in_background(&engine);
+                Ok(engine)
             }
             Err(_) => {
                 tracing::error!("the built-in engine did not start (it panicked); local models answer notBuiltIn");
@@ -123,6 +148,42 @@ pub fn install(factory: &ExecutionContextFactory) {
         Err("the built-in engine is off (ml@enabled false)".to_string())
     };
     *write(&ACTIVE) = next;
+}
+
+/// The rows of the factory's database, through the entity cache; a row that does not read is logged and left out.
+fn rows_of(factory: &ExecutionContextFactory) -> Rows {
+    let entity = factory.entity();
+    Arc::new(move |name| {
+        let facade = entity.as_ref()?;
+        super::rows::read(facade, name).unwrap_or_else(|error| {
+            tracing::error!(
+                model = name,
+                "the LlmLocalModel row of a built-in model was not read: {error}"
+            );
+            None
+        })
+    })
+}
+
+/// Unloads, every [`REAP_EVERY`], the models idle past their own `idleUnloadMinutes`, until the engine is let go or
+/// stops.
+fn reap_in_background(engine: &Arc<BuiltIn>) {
+    let weak = Arc::downgrade(engine);
+    let started = std::thread::Builder::new()
+        .name("ml-idle-reaper".to_string())
+        .spawn(move || loop {
+            std::thread::sleep(REAP_EVERY);
+            let Some(engine) = weak.upgrade() else {
+                return;
+            };
+            if engine.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            engine.unload_idle_models();
+        });
+    if let Err(error) = started {
+        tracing::error!("the reaper of the built-in models' own idle times did not start: {error}");
+    }
 }
 
 /// Sets the process's engine state, for a test of what callers see without one.
@@ -228,6 +289,25 @@ enum Fetching {
     },
 }
 
+/// How the download of a catalog model stands, for System ([`BuiltIn::fetch_state`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FetchState {
+    /// Running: its progress once the first bytes arrived.
+    Running(Option<Progress>),
+    /// The last try failed: why, and when it is tried again by itself (`None`: not until an administrator fetches it).
+    Failed {
+        message: String,
+        retry_in: Option<Duration>,
+    },
+}
+
+/// What a model's name resolves to: a catalog entry (with the row of its settings, when there is one), or a model
+/// added by hand.
+enum Named<'a> {
+    Catalog(&'a CatalogEntry, Option<LocalModelRow>),
+    Hand(LocalModelRow),
+}
+
 /// The wait before the next try after `failures` failed ones: [`FETCH_RETRY`] doubling, at most [`FETCH_RETRY_MAX`].
 fn retry_after(failures: u32) -> Duration {
     let doublings = failures.saturating_sub(1).min(16);
@@ -257,8 +337,12 @@ pub struct BuiltIn {
     fetch: Arc<dyn Fetch + Send + Sync>,
     /// Whether the weights run on the CPU (the memory estimate's dtype).
     cpu: bool,
-    /// The spec of each model that was ready once.
-    specs: Mutex<HashMap<String, ModelSpec>>,
+    /// The spec of each catalog model that was ready once, with the fingerprint of the row it was made with.
+    specs: Mutex<HashMap<String, (String, ModelSpec)>>,
+    /// The `LlmLocalModel` row of a name; none once the engine is shut down (its factory's database let go).
+    rows: RwLock<Rows>,
+    /// When each model was last opened, for its own idle unload.
+    used: Mutex<HashMap<String, Instant>>,
     fetches: Arc<Mutex<HashMap<String, Fetching>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -294,9 +378,29 @@ impl BuiltIn {
             fetch: fetch(Arc::clone(&stopping)),
             cpu,
             specs: Mutex::new(HashMap::new()),
+            rows: RwLock::new(Arc::new(|_| None)),
+            used: Mutex::new(HashMap::new()),
             fetches: Arc::new(Mutex::new(HashMap::new())),
             stopping,
         }
+    }
+
+    /// The same engine reading the `LlmLocalModel` rows through `rows` (the server's database; a test's own).
+    #[must_use]
+    pub fn with_rows(self, rows: Rows) -> BuiltIn {
+        *write(&self.rows) = rows;
+        self
+    }
+
+    /// The `LlmLocalModel` row of `name`.
+    pub fn row(&self, name: &str) -> Option<LocalModelRow> {
+        let rows = Arc::clone(&*read(&self.rows));
+        rows(name)
+    }
+
+    /// The components' model files: catalogs, scripts and script libraries.
+    pub fn sources(&self) -> &Sources {
+        &self.sources
     }
 
     pub fn engine(&self) -> &Engine {
@@ -323,6 +427,105 @@ impl BuiltIn {
         }
     }
 
+    /// How the download of `id` stands: running (with its progress), or failed; `None` when there is none.
+    pub fn fetch_state(&self, id: &str) -> Option<FetchState> {
+        match lock(&self.fetches).get(id)? {
+            Fetching::Running(progress) => Some(FetchState::Running(progress.clone())),
+            Fetching::Failed { message, at, retry, .. } => Some(FetchState::Failed {
+                message: message.clone(),
+                retry_in: retry.map(|retry| retry.saturating_sub(at.elapsed())),
+            }),
+        }
+    }
+
+    /// An administrator's Download of catalog model `id` (System, whatever `ml@download` but `never`): a failed fetch
+    /// is forgotten and a fetch started in the background, whose progress [`BuiltIn::fetch_state`] gives. Answers how
+    /// it stands.
+    ///
+    /// # Errors
+    ///
+    /// A model in no catalog, or `ml@download` `never`.
+    pub fn start_download(&self, id: &str) -> Result<String, String> {
+        let entry = self.catalog.get(id).ok_or_else(|| {
+            format!("{id} is in no model catalog (a component's ml/catalog.json), so there is nothing to download")
+        })?;
+        if self.download == DownloadPolicy::Never {
+            return Err(format!(
+                "ml@download is never on this server: copy the files of {id} into {}",
+                self.store.location().join(id).display()
+            ));
+        }
+        if self.store.status(entry) == Status::Present {
+            return Ok(format!("{id} is downloaded"));
+        }
+        self.retry_fetch(id);
+        Ok(self.fetch_in_background(entry))
+    }
+
+    /// The mode of the model `name` names: its catalog entry's, or its row's for a model added by hand.
+    pub fn mode_of(&self, name: &str) -> Option<Mode> {
+        match self.named(name)? {
+            Named::Catalog(entry, _) => Some(entry.mode),
+            Named::Hand(row) => row.mode.as_deref().and_then(Mode::parse),
+        }
+    }
+
+    /// What model `name` needs in memory here: a catalog model's files as they are in the store (their catalog sizes
+    /// for those not fetched), a model added by hand's files, each at the dtype and on the device its row names.
+    pub fn need_of(&self, name: &str) -> Option<Need> {
+        need_for(&self.store, &self.catalog, name, self.row(name).as_ref(), self.cpu)
+    }
+
+    /// The fit mark of model `name` on this machine now (§2.1.4's admission check), when its need is known.
+    pub fn fit_of(&self, name: &str) -> Option<moqui_ml::session::Fit> {
+        let need = self.need_of(name)?;
+        Some(self.engine.fit(name, &need))
+    }
+
+    /// Opens a session of model `name` and lets it go, so it is loaded for the next caller (System's Load).
+    ///
+    /// # Errors
+    ///
+    /// As a call's: not built in, not downloaded, a script not confirmed, does not fit, the call's bound.
+    pub fn warm(&self, model: &ModelConf, call: &Call<'_>) -> Result<(), LocalError> {
+        let mode = self.mode_of(&model.name).ok_or_else(|| self.unknown(model))?;
+        self.session(model, mode, Json::Null, call).map(drop)
+    }
+
+    /// Unloads the idle sessions of model `name` (System's Unload); answers how many were unloaded.
+    pub fn unload(&self, name: &str) -> usize {
+        lock(&self.used).remove(name);
+        self.engine.unload(name)
+    }
+
+    /// Forgets the spec kept for model `name`, so the next call makes it again from its row (a row changed).
+    pub fn forget(&self, name: &str) {
+        lock(&self.specs).remove(name);
+    }
+
+    /// Unloads the models idle past their own `idleUnloadMinutes` (the reaper's tick).
+    pub fn unload_idle_models(&self) {
+        // copied out, so no row is read while the lock every call takes is held
+        let used: Vec<(String, Instant)> = lock(&self.used).iter().map(|(id, last)| (id.clone(), *last)).collect();
+        let due: Vec<String> = used
+            .into_iter()
+            .filter(|(id, last)| {
+                self.row(id)
+                    .and_then(|row| row.idle_unload_minutes)
+                    .is_some_and(|minutes| last.elapsed() >= Duration::from_secs(minutes.saturating_mul(60)))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in due {
+            if self.engine.unload(&id) > 0 {
+                tracing::info!(model = %id, "unloaded a built-in model idle past its own idleUnloadMinutes");
+            }
+            if !self.engine.loaded().iter().any(|loaded| loaded.id == id) {
+                lock(&self.used).remove(&id);
+            }
+        }
+    }
+
     /// Forgets a failed automatic fetch of `id`, so the next call tries again at once (an administrator's action).
     pub fn retry_fetch(&self, id: &str) {
         let mut fetches = lock(&self.fetches);
@@ -335,21 +538,41 @@ impl BuiltIn {
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.engine.shutdown();
+        // the rows reader holds the factory's database: a replaced engine reads it no more
+        *write(&self.rows) = Arc::new(|_| None);
     }
 
-    /// The catalog entry `model` names.
-    fn entry(&self, model: &ModelConf) -> Result<&CatalogEntry, LocalError> {
-        self.catalog.get(&model.name).ok_or_else(|| {
-            LocalError::NotBuiltIn(format!(
-                "model {} names {}, which is in no model catalog (a component's ml/catalog.json)",
-                model.id, model.name
-            ))
-        })
+    /// What `name` resolves to: a catalog entry first, else a model added by hand.
+    fn named(&self, name: &str) -> Option<Named<'_>> {
+        let row = self.row(name);
+        if let Some(entry) = self.catalog.get(name) {
+            return Some(Named::Catalog(entry, row.filter(|row| !row.is_hand())));
+        }
+        row.filter(LocalModelRow::is_hand).map(Named::Hand)
     }
 
-    /// What a session of `model` in `mode` runs: its entry, checked for the mode and its files.
+    /// The answer for a name that is neither a catalog model nor one added here.
+    fn unknown(&self, model: &ModelConf) -> LocalError {
+        LocalError::NotBuiltIn(format!(
+            "model {} names {}, which is in no model catalog (a component's ml/catalog.json) and was not added from \
+             disk",
+            model.id, model.name
+        ))
+    }
+
+    /// Whether the weights run on the CPU on `device` (`None`: the engine's own).
+    fn cpu_for(&self, device: Option<DeviceKind>) -> bool {
+        cpu_on(device, self.cpu)
+    }
+
+    /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
+    /// settings; or a model added by hand.
     fn spec(&self, model: &ModelConf, mode: Mode) -> Result<ModelSpec, LocalError> {
-        let entry = self.entry(model)?;
+        let (entry, row) = match self.named(&model.name) {
+            None => return Err(self.unknown(model)),
+            Some(Named::Hand(row)) => return self.cached_hand_spec(model, &row, mode),
+            Some(Named::Catalog(entry, row)) => (entry, row),
+        };
         if entry.mode != mode {
             return Err(LocalError::Invalid(format!(
                 "model {} ({}) is a {} model, not {mode}",
@@ -360,17 +583,140 @@ impl BuiltIn {
             Status::Present => {}
             status => return Err(self.not_downloaded(model, entry, status)),
         }
+        let fingerprint = row.as_ref().map(LocalModelRow::fingerprint).unwrap_or_default();
         let mut specs = lock(&self.specs);
-        if let Some(spec) = specs.get(&entry.id) {
-            return Ok(spec.clone());
+        if let Some((made_with, spec)) = specs.get(&entry.id) {
+            if *made_with == fingerprint {
+                return Ok(spec.clone());
+            }
         }
         let failed = |why: String| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id));
         let script = self.sources.script(&entry.script).map_err(failed)?;
         let mut spec =
             ModelSpec::from_catalog(entry, &self.store, script, self.cpu).map_err(|error| failed(error.to_string()))?;
         spec.lib_roots.clone_from(&self.lib_roots);
-        specs.insert(entry.id.clone(), spec.clone());
+        if let Some(row) = &row {
+            spec.settings = merged_settings(&spec.settings, row);
+            spec.device = device_of(row).map_err(failed)?;
+            if row.dtype.is_some() {
+                spec.dtype.clone_from(&row.dtype);
+            }
+            if row.dtype.is_some() || row.device.is_some() {
+                let weights: Vec<PathBuf> = entry
+                    .weight_files()
+                    .filter_map(|file| self.store.file_path(&entry.id, &file.path).ok())
+                    .collect();
+                let cpu = self.cpu_for(spec.device);
+                spec.need = need_of_files(&weights, spec.dtype.as_deref(), cpu, spec.need.working_bytes)
+                    .map_err(|error| failed(error.to_string()))?;
+            }
+        }
+        specs.insert(entry.id.clone(), (fingerprint, spec.clone()));
         Ok(spec)
+    }
+
+    /// [`BuiltIn::hand_spec`], kept while the row and the file metadata of its location, directory and script are
+    /// those it was made with ([`hand_key`]), so a call does not inspect, hash and read headers again; the session
+    /// still checks the hash of the exact script bytes it runs.
+    fn cached_hand_spec(&self, model: &ModelConf, row: &LocalModelRow, mode: Mode) -> Result<ModelSpec, LocalError> {
+        let key = hand_key(row);
+        if let Some((made_with, spec)) = lock(&self.specs).get(&row.id) {
+            if *made_with == key {
+                if spec.mode != mode {
+                    return Err(LocalError::Invalid(format!(
+                        "model {} ({}, added from disk) is a {} model, not {mode}",
+                        model.id, row.id, spec.mode
+                    )));
+                }
+                return Ok(spec.clone());
+            }
+        }
+        let spec = self.hand_spec(model, row, Some(mode))?;
+        lock(&self.specs).insert(row.id.clone(), (key, spec.clone()));
+        Ok(spec)
+    }
+
+    /// What a session of a model added by hand runs (D13): its directory or file held to the store's roots, its files
+    /// found there, and its script, a component's or a confirmed one of its own directory pinned to its hash. With
+    /// `mode`, the row's mode must be it.
+    fn hand_spec(&self, model: &ModelConf, row: &LocalModelRow, mode: Option<Mode>) -> Result<ModelSpec, LocalError> {
+        let what = format!("model {} ({}, added from disk)", model.id, row.id);
+        let row_mode = row
+            .mode
+            .as_deref()
+            .and_then(Mode::parse)
+            .ok_or_else(|| LocalError::NotBuiltIn(format!("{what} has no mode")))?;
+        if let Some(mode) = mode.filter(|mode| *mode != row_mode) {
+            return Err(LocalError::Invalid(format!("{what} is a {row_mode} model, not {mode}")));
+        }
+        let location = row.location.as_deref().unwrap_or_default();
+        let found = self
+            .store
+            .inspect_hand_model(Path::new(location))
+            .map_err(|error| LocalError::NotDownloaded(format!("{what}: {error}")))?;
+        let (script, script_sha256) = self.hand_script(&what, row, &found.dir)?;
+        let device = device_of(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
+        let need = need_of_files(
+            &found.weights,
+            row.dtype.as_deref(),
+            self.cpu_for(device),
+            working_bytes(row),
+        )
+        .map_err(|error| LocalError::Failed(format!("{what}: {error}")))?;
+        let given_file = (found.path != found.dir).then_some(found.path.as_path());
+        Ok(ModelSpec {
+            id: row.id.clone(),
+            mode: row_mode,
+            script,
+            script_sha256,
+            settings: merged_settings(&Json::Object(serde_json::Map::new()), row),
+            files: hand_files(&found.dir, given_file),
+            dir: found.dir,
+            file_sha256: Vec::new(),
+            need,
+            dtype: row.dtype.clone(),
+            device,
+            lib_roots: self.lib_roots.clone(),
+        })
+    }
+
+    /// The script of a model added by hand: a component's, or a `.js` file directly in its directory, confirmed, and
+    /// still the file it was confirmed as.
+    fn hand_script(
+        &self,
+        what: &str,
+        row: &LocalModelRow,
+        dir: &Path,
+    ) -> Result<(PathBuf, Option<String>), LocalError> {
+        let location = row
+            .script_location
+            .as_deref()
+            .ok_or_else(|| LocalError::NotBuiltIn(format!("{what} has no script")))?;
+        if location.starts_with("component://") {
+            let script = self
+                .sources
+                .script(location)
+                .map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
+            return Ok((script, None));
+        }
+        let path = own_script_path(&self.store, dir, location)
+            .map_err(|why| LocalError::NotBuiltIn(format!("{what}: {why}")))?;
+        let (true, Some(sha256)) = (row.confirmed(), row.script_sha256.as_deref()) else {
+            return Err(LocalError::NotBuiltIn(format!(
+                "{what}: its script {} is not confirmed; a holder of ML_MODEL_ADMIN confirms it in System › LLM and \
+                 Agents › Models › Built-in",
+                path.display()
+            )));
+        };
+        match self.store.check_confirmed(&path, sha256) {
+            Ok(()) => Ok((path, Some(sha256.to_string()))),
+            Err(StoreError::Unconfirmed { actual, .. }) => Err(LocalError::NotBuiltIn(format!(
+                "{what}: its script {} changed since it was confirmed (SHA-256 {actual}, confirmed as {sha256}); it does \
+                 not run until it is confirmed again",
+                path.display()
+            ))),
+            Err(error) => Err(LocalError::NotBuiltIn(format!("{what}: {error}"))),
+        }
     }
 
     /// The answer for a model whose files are not all here, starting a fetch first with `ml@download` `auto`.
@@ -497,6 +843,7 @@ impl BuiltIn {
     fn session(&self, model: &ModelConf, mode: Mode, extra: Json, call: &Call<'_>) -> Result<Session, LocalError> {
         call.check()?;
         let spec = self.spec(model, mode)?;
+        lock(&self.used).insert(spec.id.clone(), Instant::now());
         let mut options = match &model.api_config {
             Some(Json::Object(config)) => config.clone(),
             _ => serde_json::Map::new(),
@@ -539,13 +886,22 @@ impl BuiltIn {
 
 impl LocalEngine for BuiltIn {
     fn status(&self, model: &ModelConf) -> ModelStatus {
-        let Some(entry) = self.catalog.get(&model.name) else {
-            return ModelStatus::default();
-        };
-        ModelStatus {
-            built_in: true,
-            downloaded: self.store.status(entry) == Status::Present,
-            loaded: self.engine.loaded().iter().any(|loaded| loaded.id == entry.id),
+        let loaded = |id: &str| self.engine.loaded().iter().any(|loaded| loaded.id == id);
+        match self.named(&model.name) {
+            None => ModelStatus::default(),
+            Some(Named::Catalog(entry, _)) => ModelStatus {
+                built_in: true,
+                downloaded: self.store.status(entry) == Status::Present,
+                loaded: loaded(&entry.id),
+            },
+            Some(Named::Hand(row)) => ModelStatus {
+                built_in: true,
+                downloaded: row
+                    .location
+                    .as_deref()
+                    .is_some_and(|location| self.store.inspect_hand_model(Path::new(location)).is_ok()),
+                loaded: loaded(&row.id),
+            },
         }
     }
 
@@ -761,6 +1117,203 @@ impl TranscribeStream for Stream {
             ))),
         }
     }
+}
+
+/// `base` (a catalog entry's settings) with a row's over it: its `settingsJson`, `contextLength` as `max_tokens` and
+/// `dtype`.
+fn merged_settings(base: &Json, row: &LocalModelRow) -> Json {
+    let mut settings = base.as_object().cloned().unwrap_or_default();
+    if let Some(Json::Object(own)) = &row.settings {
+        for (key, value) in own {
+            settings.insert(key.clone(), value.clone());
+        }
+    }
+    if let Some(tokens) = row.context_length {
+        settings.insert("max_tokens".to_string(), Json::from(tokens));
+    }
+    if let Some(dtype) = &row.dtype {
+        settings.insert("dtype".to_string(), Json::from(dtype.clone()));
+    }
+    Json::Object(settings)
+}
+
+/// What model `name` needs in memory with `store` and `catalog`: a catalog model's files as they are in the store
+/// (their catalog sizes for those not fetched), a model added by hand's files, each at the dtype and on the device its
+/// row names (`cpu`: whether the engine's own device is the CPU), with a model added by hand's working memory.
+pub fn need_for(store: &Store, catalog: &Catalog, name: &str, row: Option<&LocalModelRow>, cpu: bool) -> Option<Need> {
+    if let Some(entry) = catalog.get(name) {
+        let mut need = store.need(entry, cpu);
+        if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
+            let present: Vec<PathBuf> = entry
+                .weight_files()
+                .filter_map(|file| store.file_path(&entry.id, &file.path).ok())
+                .filter(|path| path.is_file())
+                .collect();
+            let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
+            let cpu = cpu_on(device_of(row).ok().flatten(), cpu);
+            if need.exact && !present.is_empty() {
+                if let Ok(measured) = need_of_files(&present, dtype, cpu, need.working_bytes) {
+                    need = measured;
+                }
+            }
+        }
+        return Some(need);
+    }
+    let row = row.filter(|row| row.is_hand())?;
+    let found = store.inspect_hand_model(Path::new(row.location.as_deref()?)).ok()?;
+    let cpu = cpu_on(device_of(row).ok().flatten(), cpu);
+    need_of_files(&found.weights, row.dtype.as_deref(), cpu, working_bytes(row)).ok()
+}
+
+/// Whether the weights run on the CPU on `device` (`None`: the engine's own, which `default_cpu` says).
+pub fn cpu_on(device: Option<DeviceKind>, default_cpu: bool) -> bool {
+    device.map_or(default_cpu, |kind| {
+        moqui_ml::device::device(kind).map_or(true, |device| device.is_cpu())
+    })
+}
+
+/// What a kept spec of a model added by hand depends on besides its row: the size and modification time of its
+/// location, of its directory (a file added or removed) and of its own script.
+fn hand_key(row: &LocalModelRow) -> String {
+    let meta = |path: &Path| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| (meta.len(), meta.modified().ok()))
+    };
+    let location = Path::new(row.location.as_deref().unwrap_or_default());
+    let dir = if location.is_dir() {
+        Some(location)
+    } else {
+        location.parent()
+    };
+    let script = row
+        .script_location
+        .as_deref()
+        .filter(|_| row.own_script())
+        .and_then(|script| {
+            let script = Path::new(script);
+            if script.is_absolute() {
+                Some(script.to_path_buf())
+            } else {
+                dir.map(|dir| dir.join(script))
+            }
+        });
+    format!(
+        "{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
+        row.fingerprint(),
+        meta(location),
+        dir.and_then(meta),
+        script.as_deref().and_then(meta)
+    )
+}
+
+/// The device a row names, `None` for the engine's.
+pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, String> {
+    row.device
+        .as_deref()
+        .map(|text| DeviceKind::parse(text).map_err(|error| format!("its device {text:?}: {error}")))
+        .transpose()
+}
+
+/// The working memory of a model added by hand: its settings' `working_memory_mb`, else [`HAND_WORKING_BYTES`].
+pub(crate) fn working_bytes(row: &LocalModelRow) -> u64 {
+    row.settings
+        .as_ref()
+        .and_then(|settings| settings.get("working_memory_mb"))
+        .and_then(Json::as_u64)
+        .map_or(HAND_WORKING_BYTES, |mb| mb.saturating_mul(1024 * 1024))
+}
+
+/// A file name's extension, lower case (`model.SafeTensors` is `safetensors`).
+pub(crate) fn extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default()
+}
+
+/// The most levels below a model's directory its files are looked for in.
+const HAND_DEPTH: usize = 3;
+
+/// The files of a model added by hand that its `load` gets, relative to `dir`: the safetensors and GGUF files (only
+/// `given` of them when a file was given), and the JSON and text files beside them (a config, a tokenizer), down to
+/// [`HAND_DEPTH`] levels; hidden files and directories, scripts and pickles left out.
+fn hand_files(dir: &Path, given: Option<&Path>) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, depth: usize, given: Option<&Path>, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth > 0 {
+                    walk(&entry.path(), &relative, depth - 1, given, out);
+                }
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let extension = extension(&name);
+            let weight = matches!(extension.as_str(), "safetensors" | "gguf");
+            let data = matches!(
+                extension.as_str(),
+                "json" | "txt" | "model" | "tiktoken" | "jinja" | "md"
+            );
+            // a file given alone is the only weight file (with an index, its shards are its own)
+            let wanted = if weight {
+                given.is_none_or(|given| given == entry.path())
+            } else {
+                data
+            };
+            if wanted {
+                out.push(relative);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, "", HAND_DEPTH, given, &mut files);
+    files.sort();
+    files
+}
+
+/// The script `location` of a model added by hand whose directory is `dir`: a path (relative to `dir`, or absolute)
+/// held to the store's roots with symbolic links resolved, which must be a `.js` file directly in `dir`.
+///
+/// # Errors
+///
+/// A path outside the roots, not directly in `dir`, not a `.js` file, or not there.
+pub fn own_script_path(store: &Store, dir: &Path, location: &str) -> Result<PathBuf, String> {
+    let given = Path::new(location);
+    let path = if given.is_absolute() {
+        given.to_path_buf()
+    } else {
+        dir.join(given)
+    };
+    let real = store.allowed(&path).map_err(|error| error.to_string())?;
+    if real.parent() != Some(dir) {
+        return Err(format!(
+            "the script {} is not directly in the model's directory {}",
+            real.display(),
+            dir.display()
+        ));
+    }
+    if extension(&real.to_string_lossy()) != "js" || !real.is_file() {
+        return Err(format!("the script {} is not a .js file", real.display()));
+    }
+    Ok(real)
 }
 
 /// The key of the engine's fair share: the user making the call, else `system`.

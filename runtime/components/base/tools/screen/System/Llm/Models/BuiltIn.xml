@@ -1,0 +1,294 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Built-in models (plans/Machine-Learning.md §2.4, §2.3 "A model added by hand", D13, D16; docs/ai/Built-In-Models.md
+    "The Built-in page"), beside the endpoint list: the hardware the server found; the installed models with Load,
+    Unload, Remove, their settings, Try it and Bind; the catalog with each model's licence, attribution and notice before
+    Download, and its progress; a fit mark on every model; Add from disk, whose script of the model's own directory runs
+    only once confirmed with its SHA-256. The services (org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/
+    admin.rs) check AgentAdmin, and ML_MODEL_ADMIN for Download, Remove, Add from disk and Confirm. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Built-in" default-menu-index="2">
+
+    <transition name="download">
+        <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId}" out-map="downloadOut"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${downloadOut.stateText}. Refresh to see its progress.</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="remove">
+        <service-call name="org.moqui.agent.LocalModelServices.remove#LocalModel" in-map="{localModelId: localModelId}" out-map="removeOut"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${removeOut.removedText}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="load">
+        <service-call name="org.moqui.agent.LocalModelServices.load#LocalModel" in-map="{localModelId: localModelId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Loaded ${localModelId}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="unload">
+        <service-call name="org.moqui.agent.LocalModelServices.unload#LocalModel" in-map="{localModelId: localModelId}" out-map="unloadOut"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Unloaded ${localModelId}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="addModel">
+        <service-call name="org.moqui.agent.LocalModelServices.add#LocalModel" out-map="addOut"
+                in-map="{localModelId: localModelId, location: location, mode: mode, description: description,
+                    scriptLocation: ownScript || scriptLocation}"/>
+        <actions><if condition="!ec.message.hasError()"><then>
+            <if condition="addOut.scriptSha256"><then>
+                <message type="warning">Added ${localModelId}. Its script runs once confirmed: check its SHA-256 below and confirm it.</message>
+            </then><else><message type="success">Added ${localModelId} as model ${addOut.modelId} on the local endpoint</message></else></if>
+        </then></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="confirmScript">
+        <service-call name="org.moqui.agent.LocalModelServices.confirm#LocalModelScript" in-map="{localModelId: localModelId, scriptSha256: scriptSha256}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Confirmed the script of ${localModelId}: it runs until the file changes</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="storeSettings">
+        <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelSettings"
+                in-map="{localModelId: localModelId, contextLength: contextLength, device: device, dtype: dtype,
+                    idleUnloadMinutes: idleUnloadMinutes, settingsJson: settingsJson}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved the settings of ${localModelId}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="tryModel">
+        <service-call name="org.moqui.agent.LocalModelServices.try#LocalModel" out-map="tryOut"
+                in-map="{localModelId: localModelId, text: text, labels: labels, audioFile: audioFile}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${tryOut.summary}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="bind">
+        <service-call name="org.moqui.agent.LocalModelServices.bind#LocalModel" in-map="{localModelId: localModelId, featureId: featureId}" out-map="bindOut"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Feature ${featureId} is bound to ${bindOut.modelId}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <!-- what the caller's last Try of a text to speech model said: try#LocalModel keeps one file per user, named by the
+        first 32 hex digits of the SHA-256 of the user id (crates/moqui-llm/src/local/admin.rs try_audio_path) -->
+    <transition name="tryAudio" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
+            const location = 'runtime://tmp/ml-try/' + user + '.wav'
+            if (!user || !ec.resource.getLocationReference(location).exists) ec.web.sendJsonError(404, 'Nothing spoken yet')
+            else ec.web.sendResourceResponse(location)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.agent.LocalModelServices.get#BuiltInModels" out-map="context"/>
+        <script><![CDATA[
+            const hw = hardware || {}
+            hardwareRows = hardware ? [
+                {item: ec.l10n.localize('CPU'), value: hw.cpuModel + ' (' + hw.os + ', ' + hw.arch + ')'},
+                {item: ec.l10n.localize('Cores'), value: hw.coresText},
+                {item: ec.l10n.localize('SIMD features'), value: hw.featuresText || '-'},
+                {item: ec.l10n.localize('Memory'), value: hw.totalMemoryText + ' (' + hw.availableMemoryText + ' ' + ec.l10n.localize('available') + ')'},
+                {item: ec.l10n.localize('Built with'), value: hw.builtWithText},
+                {item: ec.l10n.localize('Models'), value: (modelsLocation || '') + (modelRootsText ? ' (' + ec.l10n.localize('and from') + ' ' + modelRootsText + ')' : '')},
+            ] : []
+            gpuRows = Array.from(hw.gpuList || [])
+            hintRows = Array.from(hw.hintList || [])
+            installedRows = Array.from(installedList || [])
+            catalogRows = Array.from(catalogList || [])
+            scriptOptions = Array.from(scriptList || [])
+            featureOptions = Array.from(featureList || [])
+            const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
+            lastSpoken = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.wav').exists
+        ]]></script>
+    </actions>
+    <widgets>
+        <container id="BuiltInHeader" style="row items-center q-mb-sm">
+            <label type="h6" text="Built-in models" style="q-my-none"/>
+            <container id="BuiltInHeaderSpace" style="col"/>
+            <container-dialog id="AddFromDiskDialog" button-text="Add from disk" icon="sym_o_add" width="680" title="Add a model from disk"
+                    type="primary" condition="builtIn" disable-condition="!mayManage"
+                    disable-message="Adding a model from disk needs the ML_MODEL_ADMIN permission">
+                <label type="p" text="A directory or a safetensors or GGUF file under ${modelsLocation}${modelRootsText ? ' or ' + modelRootsText : ''}, and the script that runs it: a component's model script, or a .js file in the model's own directory, which runs only once you confirm its SHA-256."/>
+                <form-single name="AddFromDisk" transition="addModel">
+                    <field name="localModelId"><default-field title="ID" tooltip="Lower case letters, digits, '.', '_' and '-'; the model on the local endpoint gets the same id"><text-line size="30"/></default-field></field>
+                    <field name="location"><default-field title="Directory or file" tooltip="Its full path on the server"><text-line size="60"/></default-field></field>
+                    <field name="mode"><default-field><drop-down>
+                        <option key="embed" text="Embeddings"/><option key="classify" text="Classification"/><option key="stt" text="Speech to text"/>
+                        <option key="tts" text="Text to speech"/><option key="vad" text="Voice activity"/><option key="chat" text="Chat"/>
+                    </drop-down></default-field></field>
+                    <field name="scriptLocation"><default-field title="Component script"><drop-down allow-empty="true">
+                        <list-options list="scriptOptions" key="${scriptLocation}" text="${scriptLocation}"/>
+                    </drop-down></default-field></field>
+                    <field name="ownScript"><default-field title="Or its own script" tooltip="The name of a .js file in the model's directory"><text-line size="30"/></default-field></field>
+                    <field name="description"><default-field><text-line size="50"/></default-field></field>
+                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                </form-single>
+            </container-dialog>
+        </container>
+        <label type="p" style="m-muted" text="${engineText}"/>
+
+        <section name="HardwareSection" condition="hardware"><widgets>
+        <container-box id="HardwareBox"><box-header title="Hardware"/><box-body>
+            <form-list name="HardwareList" list="hardwareRows" skip-form="true" paginate="false">
+                <field name="item"><default-field title=""><display style="text-weight-medium"/></default-field></field>
+                <field name="value"><default-field title=""><display/></default-field></field>
+            </form-list>
+            <section name="GpuSection" condition="gpuRows.length"><widgets>
+                <form-list name="GpuList" list="gpuRows" skip-form="true" paginate="false">
+                    <field name="name"><default-field title="GPU"><display/></default-field></field>
+                    <field name="totalText"><default-field title="Memory"><display/></default-field></field>
+                    <field name="freeText"><default-field title="Free"><display/></default-field></field>
+                    <field name="usedText"><default-field title="This build"><display/></default-field></field>
+                </form-list>
+            </widgets></section>
+            <section-iterate name="HintSection" list="hintRows" entry="hintRow"><widgets>
+                <label type="p" style="text-warning q-mb-none" text="${hintRow.hint}"/>
+            </widgets></section-iterate>
+        </box-body></container-box>
+        </widgets></section>
+
+        <section name="BuiltInSection" condition="builtIn"><widgets>
+        <container-box id="InstalledBox"><box-header title="Installed"/><box-body>
+            <label type="p" style="m-muted" condition="!installedRows.length" text="No model is installed yet. Download one from the catalog below, or add one from disk."/>
+            <section name="SpokenSection" condition="lastSpoken"><widgets>
+                <render-mode>
+                    <text type="qvt"><![CDATA[<div class="q-mb-sm"><span class="m-muted q-mr-sm">${ec.l10n.localize('Last spoken')}</span><audio controls preload="none" src="tryAudio"></audio></div>]]></text>
+                    <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The last Try of a text to speech model plays in the browser")})}]]></text>
+                </render-mode>
+            </widgets></section>
+            <section name="InstalledSection" condition="installedRows.length"><widgets>
+            <form-list name="InstalledList" list="installedRows" skip-form="true" paginate="false">
+                <field name="localModelId"><default-field title="Model"><display text="${localModelId}"/></default-field></field>
+                <field name="name"><default-field title="Name"><display/></default-field></field>
+                <field name="mode"><default-field><display/></default-field></field>
+                <field name="sizeText"><default-field title="Size"><display/></default-field></field>
+                <field name="dtypeText"><default-field title="Dtype"><display/></default-field></field>
+                <field name="deviceText"><default-field title="Device"><display/></default-field></field>
+                <field name="loadedLabel"><default-field title="Loaded"><display text="${loadedLabel}${memoryText ? ' (' + memoryText + ')' : ''}"/></default-field></field>
+                <field name="fit"><default-field title="Fit">
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitLabel})}]]></text></render-mode>
+                </default-field></field>
+                <field name="featuresText"><default-field title="Features"><display/></default-field></field>
+                <field name="speedText"><default-field title="Here"><display/></default-field></field>
+                <field name="scriptState"><default-field title="Script">
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${scriptColor}">${scriptState}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${scriptColor}">${scriptState}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: scriptState})}]]></text></render-mode>
+                </default-field></field>
+                <field name="tools" align="right"><default-field title="">
+                    <link url="load" link-type="hidden-form-link" icon="sym_o_play_arrow" text="Load" style="m-btn-flat"
+                            condition="running &amp;&amp; canTry &amp;&amp; !loaded" parameter-map="{localModelId: localModelId}"/>
+                    <link url="unload" link-type="hidden-form-link" icon="sym_o_stop" text="Unload" style="m-btn-flat"
+                            condition="running &amp;&amp; loaded" parameter-map="{localModelId: localModelId}"/>
+                    <container-dialog id="TryModel_${localModelId}" type="default" button-text="Try it" icon="sym_o_science" width="600"
+                            title="Try ${localModelId}" condition="running &amp;&amp; canTry">
+                        <label type="p" condition="mode === 'chat'" text="Trying a chat model here is not built yet."/>
+                        <section name="TryForm" condition="mode !== 'chat'"><widgets>
+                        <form-single name="TryModel_${localModelId}" transition="tryModel">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : 'Text'}">
+                                <text-area rows="3" cols="60"/></conditional-field><default-field><ignored/></default-field></field>
+                            <field name="labels"><conditional-field condition="mode === 'classify'" title="Labels" tooltip="Separated by commas">
+                                <text-line size="50"/></conditional-field><default-field><ignored/></default-field></field>
+                            <field name="audioFile"><conditional-field condition="mode === 'stt'" title="A recording" tooltip="WAV or Ogg Opus">
+                                <file size="40"/></conditional-field><default-field><ignored/></default-field></field>
+                            <field name="submitButton"><default-field title="Try it"><submit/></default-field></field>
+                        </form-single>
+                        </widgets></section>
+                    </container-dialog>
+                    <container-dialog id="BindModel_${localModelId}" type="default" button-text="Bind" icon="sym_o_link" width="480" title="Bind a feature to ${localModelId}">
+                        <label type="p" text="The feature uses this model from now on, as a binding on the Models page does."/>
+                        <form-single name="BindModel_${localModelId}" transition="bind">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="featureId"><default-field title="Feature"><drop-down>
+                                <list-options list="featureOptions" key="${featureId}" text="${featureId}"/>
+                            </drop-down></default-field></field>
+                            <field name="submitButton"><default-field title="Bind"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <container-dialog id="ModelSettings_${localModelId}" type="default" button-text="Settings" icon="sym_o_tune" width="600" title="Settings of ${localModelId}">
+                        <form-single name="ModelSettings_${localModelId}" transition="storeSettings">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
+                            <field name="device" from="device"><default-field title="Device" tooltip="Empty is ml@device"><drop-down allow-empty="true">
+                                <option key="cpu" text="CPU"/><option key="metal" text="Metal"/><option key="cuda" text="CUDA"/><option key="auto" text="The best this build has"/>
+                            </drop-down></default-field></field>
+                            <field name="dtype" from="dtype"><default-field title="Dtype" tooltip="Empty is the catalog's, or the file's own"><drop-down allow-empty="true">
+                                <option key="f32"/><option key="f16"/><option key="bf16"/>
+                            </drop-down></default-field></field>
+                            <field name="idleUnloadMinutes" from="idleUnloadMinutes"><default-field title="Idle unload" tooltip="Minutes with no caller before it is unloaded, sooner than ml@idle-unload-minutes; empty is that"><text-line size="10"/></default-field></field>
+                            <field name="settingsJson" from="settingsJson"><default-field title="Script settings" tooltip="A JSON object over the catalog's settings, the conf of the script's load"><text-area rows="4" cols="60"/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <container-dialog id="ConfirmScript_${localModelId}" type="default" button-text="Confirm script" icon="sym_o_verified" width="640"
+                            title="Confirm the script of ${localModelId}" condition="needsConfirm &amp;&amp; mayManage">
+                        <label type="p" text="This file runs in the server's model sandbox each time ${localModelId} is used. Confirm it only if you have read it below: what is pinned is this text, by its SHA-256, and a later change to the file does not run until it is confirmed again."/>
+                        <label type="p" style="text-weight-medium" text="${scriptText}"/>
+                        <label type="p" text="SHA-256 ${scriptSha256}"/>
+                        <label type="p" style="text-warning" condition="scriptTruncated" text="Only its first 64 KiB are shown here; the whole file is what is confirmed. Read the rest on the server before confirming."/>
+                        <label type="pre" style="text-mono text-caption" text="${scriptSource ?? ''}"/>
+                        <form-single name="ConfirmScript_${localModelId}" transition="confirmScript">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="scriptSha256" from="scriptSha256"><default-field title=""><hidden/></default-field></field>
+                            <field name="submitButton"><default-field title="Confirm this script"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <link url="remove" link-type="hidden-form-link" icon="sym_o_delete" text="Remove" style="m-btn-flat" btn-type="danger"
+                            condition="mayManage" parameter-map="{localModelId: localModelId}"
+                            confirmation="Remove ${localModelId}? ${isHand ? 'Its rows go, and its files when they are in a directory of the models location.' : 'Its files are deleted from the server; download it again to use it.'}"/>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="localModelId"/><field-ref name="mode"/></column>
+                    <column><field-ref name="fit"/><field-ref name="tools"/></column>
+                </columns>
+            </form-list>
+            </widgets></section>
+        </box-body></container-box>
+
+        <container-box id="CatalogBox"><box-header title="Catalog"/><box-body>
+            <label type="p" style="m-muted" text="The models the components' catalogs list, each its publisher's files at a pinned revision. Its licence and attribution show before it is downloaded (ml@download ${downloadPolicy})."/>
+            <form-list name="CatalogList" list="catalogRows" skip-form="true" paginate="false">
+                <field name="localModelId"><default-field title="Model"><display/></default-field></field>
+                <field name="name"><default-field title="Name"><display/></default-field></field>
+                <field name="mode"><default-field><display/></default-field></field>
+                <field name="sizeText"><default-field title="Size"><display/></default-field></field>
+                <field name="licenceText"><default-field title="Licence"><display/></default-field></field>
+                <field name="attribution"><default-field><display/></default-field></field>
+                <field name="fit"><default-field title="Fit">
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${fitColor}">${fitLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${fitColor}">${fitLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: fitLabel})}]]></text></render-mode>
+                </default-field></field>
+                <field name="state"><default-field title="State">
+                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${stateColor}">${stateLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
+                </default-field></field>
+                <field name="progressText"><default-field title=""><display text="${progressPercent != null ? progressPercent + '% · ' : ''}${progressText}${failedText}"/></default-field></field>
+                <field name="tools" align="right"><default-field title="">
+                    <container-dialog id="Download_${localModelId}" type="default" button-text="${retry ? 'Try again' : 'Download'}" icon="sym_o_download" width="600"
+                            title="Download ${name}" condition="canDownload" disable-condition="!mayManage"
+                            disable-message="Downloading a model needs the ML_MODEL_ADMIN permission">
+                        <label type="p" text="${description ?? ''}"/>
+                        <label type="p" text="Licence: ${licenceText}"/>
+                        <label type="p" text="Attribution: ${attribution}"/>
+                        <label type="p" style="text-warning" condition="notice" text="${notice}"/>
+                        <label type="p" style="m-muted" text="${sizeText} from ${repository ?? 'its publisher'}, into ${modelsLocation}. It downloads in the background; refresh to see its progress."/>
+                        <form-single name="Download_${localModelId}" transition="download">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="submitButton"><default-field title="Download ${sizeText}"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                </default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="localModelId"/><field-ref name="licenceText"/></column>
+                    <column><field-ref name="state"/><field-ref name="fit"/><field-ref name="tools"/></column>
+                </columns>
+            </form-list>
+        </box-body></container-box>
+        </widgets></section>
+    </widgets>
+</screen>
