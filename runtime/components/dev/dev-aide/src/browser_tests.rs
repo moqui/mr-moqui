@@ -131,7 +131,12 @@ fn the_filter_leaves_out_kinds_the_framework_and_observed_references() {
     // the kinds offered are all of both sides', before any filter
     let refs = incoming();
     let all: Vec<(Direction, &Json)> = refs.iter().map(|entry| (Direction::In, entry)).collect();
-    assert_eq!(kinds(&all), ["form", "rest", "screen", "service"]);
+    assert_eq!(kinds(&all, false), ["form", "rest", "screen", "service"]);
+    // with a group by flow or of design items shown, the HEMP kinds are offered too
+    let with_hemp = kinds(&all, true);
+    assert!(["activity", "outline-element", "story", "board", "form"]
+        .iter()
+        .all(|kind| with_hemp.iter().any(|have| have == kind)));
 }
 
 #[test]
@@ -152,7 +157,7 @@ fn outgoing_references_name_their_target() {
 #[test]
 fn the_centers_links_follow_its_kind() {
     let keys = |artifact: Json| -> Vec<(String, String)> {
-        center_links(&artifact)
+        center_links(&artifact, false)
             .iter()
             .map(|link| {
                 (
@@ -203,6 +208,16 @@ fn the_centers_links_follow_its_kind() {
             "p".to_string(),
             "/qapps/dev/Implementation/Screens/Design?rootId=shop&path=screen/Order.xml".to_string()
         )
+    );
+    // traced (a HEMP item, or one a design names): Trace, the trace both ways as a list, last
+    let traced = center_links(
+        &json!({"id": "activity:shop:story/Fulfil#a1b2c", "kind": "activity"}),
+        true,
+    );
+    assert_eq!(traced.last().unwrap()["key"], "T");
+    assert_eq!(
+        traced.last().unwrap()["url"],
+        "/qapps/dev/Artifacts/Trace?artifactId=activity%3Ashop%3Astory/Fulfil%23a1b2c"
     );
     let lines = center_lines(&json!({"name": "moqui.example.Example", "component": "example",
         "relativePath": "entity/ExampleEntities.xml", "line": 12, "summary": "An example"}));

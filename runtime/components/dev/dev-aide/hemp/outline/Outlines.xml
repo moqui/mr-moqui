@@ -101,12 +101,15 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="epyir" kind="table" label="Elements">
             <shows>each element's section, kind, label, what it shows, the response, the activities it is based on, the
                 outline its response goes to and the form or transition made for it</shows>
-            <interaction>Edit, Activities, Goes to, Form, Move up, Move down or Delete on a row; Add element</interaction>
-            <response>the outline saved with the change; a link picked by its exact reference or index id</response>
+            <interaction>Edit, Activities, Goes to, Form, Move up, Move down, Delete or Trace on a row; Add
+                element</interaction>
+            <response>the outline saved with the change; a link picked by its exact reference or index id; Trace opens
+                the Artifact Browser on the element</response>
             <link type="designs" ref="story/DesignUserInterface#akvup"/>
             <link type="designs" ref="story/DesignUserInterface#agkdu"/>
             <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#ElementRows"/>
+            <link type="target" ref="outline/ArtifactBrowser"/>
             <field id="fugb6" label="Activities"><description>the sentences of the activities it designs</description></field>
             <field id="fkxro" label="Goes to"><description>the title of the outline its response goes to: the Screen
                 Flow Diagram's transition</description></field>

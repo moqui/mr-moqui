@@ -486,6 +486,24 @@ it in the background at start, and each reload or pull updates the files it chan
   it uses to its right, grouped by kind in cards; a row expands into the next column. Filters: kinds, framework
   artifacts, static and observed links; the center has Open in Text, Try, Data, Preview, the List view and Copy name.
   It pans and zooms (drag, wheel, pinch, the arrow keys, + and - and 0 to fit).
+  - **The trace** ([plans/Dev-HEMP.md H9, §6](../../plans/Dev-HEMP.md#6-overview-and-trace)). A HEMP item or file in the
+    center has its sides by the links' flow (§3.3), not by the direction a link is written in: toward requirements
+    what it came from (an activity's story, objectives, requirement statements, ideas, experience paragraphs and
+    actors, the items and file it is in, and further every requirement and high-level activity above it) and toward
+    implementation what it led to (its overlap or gap, outline elements, data statements, process outlines,
+    interfaces, scenario steps and reviews with their files, and through them every screen, entity and service the
+    trace reaches), with the boards it is drawn on in a card under the center. The sides are the trace's one step each
+    way and those further reaches (`moqui_devkit::hemp::trace`, at most 200 artifacts each, a side cut at that saying
+    so in its heading); what the trace reached only as a neighbour's part (an element's fields) is left to Trace. A
+    link to nothing is a row marked broken or not verifiable and a deleted item one marked removed; a row expands
+    along the same flow, asking for that side only. Any other artifact keeps what uses it and what it uses, its HEMP links moved to a Designed by
+    card under its users (the design items naming it or a part of it, as the editors' Designed by lists them) and its
+    boards. The kind filter offers the HEMP kinds once such a card shows. **Trace** (on a HEMP item, or an artifact a
+    design names) opens `dev/Artifacts/Trace`: the whole trace both ways as one list by step, the farthest requirement
+    first and the farthest implementation last, then the links to nothing and the files with no tag. It looks the
+    artifact up by its exact id, and offers candidates for any other name. A story row and an
+    outline element open the Browser on the item with their Trace link. The services are `get#ArtifactFlow` (the
+    Workspace's `artifactFlow` transition) and `get#ArtifactTrace` (`src/browser/flow.rs`, view tier).
 - **Docs** (`dev/Artifacts/Doc`) is the Markdown doc of an artifact, package or tree as the server has it now, and
   **Export docs** writes a tree of them into a repository, as `moqui autodoc` does ([Autodoc](../dev/Autodoc.md)).
 - **Customization** (Implementation › Customization, `dev/Implementation/Customizations`) is every extension the site
@@ -772,7 +790,9 @@ keyboard first:
   Cherry-pick and Revert, Reloads (the reload log), and a Git menu (Fetch, Pull, Push, branches); merge requests, review
   and blame open in the browser.
 - **BrowseTui** (Artifacts › Browser): Miller columns, where Enter re-centers on a row, Backspace and `]` walk the
-  trail, `k`, `h` and `x` filter ([TUI, components](../ui/TUI.md#components)).
+  trail, `k`, `h` and `x` filter ([TUI, components](../ui/TUI.md#components)). A HEMP item's columns are Toward
+  requirements and Toward implementation, the boards it is drawn on last under "drawn on"; any other artifact's
+  Designed by group follows what uses it; `T` opens the Trace list.
 - **EditTui** of the Data Model and Service & API, and **DesignTui** of Screen: forms, lists and dialogs in place of the
   canvases. Their edits are staged in your edit buffer, one per artifact, kept two hours since the last edit, and the
   header says how many wait; **Save** (Ctrl+S) writes them in kind order (entities, services, ECA rules, screens, data)

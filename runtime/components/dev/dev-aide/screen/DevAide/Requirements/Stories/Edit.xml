@@ -502,6 +502,9 @@ along with this software (see the LICENSE.md file). If not, see
                                 condition="rowKind == 'new'" parameter-map="Object.assign({period: period}, editParams)"/>
                         <link url="paste" text="Paste" tooltip="The clipboard at the end" link-type="hidden-form"
                                 condition="rowKind == 'new' &amp;&amp; hasClipboard" parameter-map="Object.assign({period: period}, editParams)"/>
+                        <!-- Trace: the Artifact Browser on the activity, what it came from and what it led to (plans/Dev-HEMP.md §6) -->
+                        <link url="${traceUrl}" url-type="plain" text="Trace" link-type="anchor" condition="traceUrl"
+                                tooltip="The Artifact Browser on the activity: what it came from and what it led to"/>
                         <button-menu text="" icon="more_horiz" condition="mayWrite &amp;&amp; rowKind != 'new'">
                             <dynamic-dialog id="AddBelow_${domKey}" button-text="Add below" title="Add an activity below" transition="AddActivity"
                                     parameter-map="Object.assign({after: key}, editParams)" condition="rowKind != 'period'"/>

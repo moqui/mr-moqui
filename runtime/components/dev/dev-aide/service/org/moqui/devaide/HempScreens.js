@@ -260,6 +260,10 @@ function editorRows(answer, editable, filtered, commits) {
         out.detailText = detail ? detail.story + (detail.component !== answer.component ? " (" + detail.component + ")" : "") : ""
         out.stateLabel = row.stateText || row.state || ""
         out.activityReference = row.kind === "activity" && row.id ? answer.reference + "#" + row.id : ""
+        // Trace: the Artifact Browser on the activity, its sides by flow (plans/Dev-HEMP.md §6)
+        out.traceUrl = out.activityReference
+            ? DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent("activity:" + out.activityReference)
+            : ""
         // the commits naming it (H21): a count, their list in a dialog
         const named = (out.activityReference && commits && commits[out.activityReference]) || []
         out.commitCount = named.length

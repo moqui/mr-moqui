@@ -16,7 +16,9 @@
 //! of `Artifacts/BrowseTui`'s `browse` transition that the `artifact-browser` component draws. An artifact as
 //! `get#ArtifactDetail` shows it with the browser's links, and its references both ways as `get#Refs` reads them,
 //! grouped into sections by the other side's kind and filtered as the browser filters them ([`sections`], the port of
-//! `pure.browserSections` in `devstatic/DevAideBrowser.js`, and [`center_links`], its `centerLinks`).
+//! `pure.browserSections` in `devstatic/DevAideBrowser.js`, and [`center_links`], its `centerLinks`). A HEMP item or
+//! file has its sides by the links' flow instead, toward requirements and toward implementation, with the boards it is
+//! drawn on; any other artifact keeps the direction's sides with a Designed by group ([`flow`], plans/Dev-HEMP.md H9).
 
 use moqui_core::context::ExecutionContext;
 use moqui_core::native::{Parameters, ServiceInfo};
@@ -27,6 +29,8 @@ use serde_json::{json, Value as Json};
 use crate::artifacts::{encode, list, shown, shown_ref};
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
+
+pub(crate) mod flow;
 
 /// The framework's own components, hidden by default unless the center is one of theirs (`pure.frameworkComponents`).
 pub(crate) const FRAMEWORK_COMPONENTS: [&str; 3] = ["framework", "webroot", "tools"];
@@ -78,7 +82,8 @@ fn other_kind(entry: &Json, direction: Direction) -> String {
 
 /// The references of an artifact (`get#Refs`'s `refs`, each as `shown_ref` makes it) as sections by the other side's
 /// kind, sorted by kind: `{kind, count, rows}`, each row `{id, kind, shortName, name, component, how, calls,
-/// observedOnly, resolved, url}` and one row per other side, its ways of referring joined and its calls added. Rows of
+/// observedOnly, resolved, url, summary, removed, state}` (`state` a link to nothing's: broken, not verifiable) and one
+/// row per other side, its ways of referring joined and its calls added. Rows of
 /// one short name in a section (orderId of three entities) are told apart by the last two parts of their full name.
 pub(crate) fn sections(refs: &[Json], direction: Direction, filter: &Filter) -> Vec<Json> {
     let mut sections: std::collections::BTreeMap<String, Vec<Json>> = std::collections::BTreeMap::new();
@@ -138,6 +143,9 @@ pub(crate) fn sections(refs: &[Json], direction: Direction, filter: &Filter) -> 
             "observedOnly": observed_only,
             "resolved": !str_of(other, "id").is_empty(),
             "url": first(&[str_of(entry, "url"), str_of(other, "url")]),
+            "summary": str_of(other, "summary"),
+            "removed": other.get("removed").and_then(Json::as_bool).unwrap_or(false),
+            "state": str_of(entry, "state"),
         }));
     }
     sections
@@ -186,20 +194,39 @@ fn last_parts(text: &str, count: usize) -> String {
     parts[parts.len().saturating_sub(count)..].join(".")
 }
 
-/// The kinds of the other sides of `refs`, sorted, for the browser's kind filter.
-pub(crate) fn kinds(refs: &[(Direction, &Json)]) -> Vec<String> {
+/// The kinds of the other sides of `refs`, sorted, for the browser's kind filter; with `hemp` (a group by flow or of
+/// design items is shown) every HEMP kind too.
+pub(crate) fn kinds(refs: &[(Direction, &Json)], hemp: bool) -> Vec<String> {
     let mut kinds: Vec<String> = refs
         .iter()
         .map(|(direction, entry)| other_kind(entry, *direction))
         .collect();
+    if hemp {
+        kinds.extend(flow::hemp_kinds().into_iter().map(str::to_string));
+    }
     kinds.sort_unstable();
     kinds.dedup();
     kinds
 }
 
+/// `sections` of a group of their own (Designed by, the boards) in a side: each headed by the group and its kind.
+pub(crate) fn titled(mut sections: Vec<Json>, group: &str) -> Vec<Json> {
+    for section in &mut sections {
+        let kind = str_of(section, "kind").to_string();
+        section["title"] = json!(format!("{group} · {kind}"));
+    }
+    sections
+}
+
+/// Whether a reference is one of HEMP's (`hemp-designs`), which a center not of HEMP shows in its Designed by group.
+fn is_hemp_ref(entry: &Json) -> bool {
+    str_of(entry, "refType").starts_with(moqui_devkit::hemp::REF_TYPE_PREFIX)
+}
+
 /// The center's links, each with the key the terminal follows it by: Text (the Workspace at its line), Try (a
-/// service's writer), Data (an entity's modeler), Preview (a screen's builder), Refs (the lists) and Doc.
-pub(crate) fn center_links(artifact: &Json) -> Vec<Json> {
+/// service's writer), Data (an entity's modeler), Preview (a screen's builder), Refs (the lists), Doc, and with `traced`
+/// (a HEMP item, or an artifact designs name) Trace, the whole trace both ways as a list.
+pub(crate) fn center_links(artifact: &Json, traced: bool) -> Vec<Json> {
     let id = encode(str_of(artifact, "id"));
     let kind = str_of(artifact, "kind");
     let mut links = Vec::new();
@@ -235,6 +262,9 @@ pub(crate) fn center_links(artifact: &Json) -> Vec<Json> {
     }
     link("r", "Refs", format!("/qapps/dev/Artifacts/Refs?artifactId={id}"));
     link("D", "Doc", format!("/qapps/dev/Artifacts/Doc?artifactId={id}"));
+    if traced {
+        link("T", "Trace", format!("/qapps/dev/Artifacts/Trace?artifactId={id}"));
+    }
     links
 }
 
@@ -268,8 +298,12 @@ fn flag_or(parameters: &Parameters, key: &str, default: bool) -> bool {
     }
 }
 
+// hemp: dev-aide:outline/ArtifactBrowser
 /// `get#ArtifactBrowse`: the center, what uses it and what it uses in sections, the kinds there are, and the filter
-/// applied. The framework's own artifacts are hidden unless the center is one of them or `hideFramework` says.
+/// applied. The framework's own artifacts are hidden unless the center is one of them or `hideFramework` says. A HEMP
+/// item or file has its sides by flow (`usedBy` toward requirements, `uses` toward implementation, the boards it is
+/// drawn on after them), any other artifact its users with its Designed by group and boards after them; `usedByTitle`
+/// and `usesTitle` name the sides, and a section of a group of its own has a `title`.
 fn get_artifact_browse(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -288,14 +322,6 @@ fn get_artifact_browse(
         out.insert("uses".into(), json_value(&Vec::<Json>::new()));
         return Ok(out);
     };
-    let users: Vec<Json> = index::refs(&context.factory, &artifact.id, Direction::In, &[])?
-        .iter()
-        .map(|entry| shown_ref(&context, entry))
-        .collect();
-    let uses: Vec<Json> = index::refs(&context.factory, &artifact.id, Direction::Out, &[])?
-        .iter()
-        .map(|entry| shown_ref(&context, entry))
-        .collect();
     let framework = FRAMEWORK_COMPONENTS.contains(&artifact.component.as_str());
     let filter = Filter {
         hide_framework: flag_or(parameters, "hideFramework", !framework),
@@ -303,18 +329,63 @@ fn get_artifact_browse(
         observed: flag_or(parameters, "observed", true),
         static_links: flag_or(parameters, "staticLinks", true),
     };
+    let groups = flow::groups_here(&context, &artifact, None)?;
+    let (users, uses): (Vec<Json>, Vec<Json>) = if groups.hemp {
+        (groups.requirements.clone(), groups.implementation.clone())
+    } else {
+        // the HEMP references are the Designed by group's and the boards'
+        let read = |direction| -> Result<Vec<Json>, LibError> {
+            Ok(index::refs(&context.factory, &artifact.id, direction, &[])?
+                .iter()
+                .map(|entry| shown_ref(&context, entry))
+                .filter(|entry| !is_hemp_ref(entry))
+                .collect())
+        };
+        (read(Direction::In)?, read(Direction::Out)?)
+    };
+    let (users_direction, titles) = if groups.hemp {
+        (Direction::Out, ("Toward requirements", "Toward implementation"))
+    } else {
+        (Direction::In, ("Used by", "Uses"))
+    };
     let all: Vec<(Direction, &Json)> = users
         .iter()
-        .map(|entry| (Direction::In, entry))
+        .map(|entry| (users_direction, entry))
         .chain(uses.iter().map(|entry| (Direction::Out, entry)))
+        .chain(groups.designed_by.iter().map(|entry| (Direction::Out, entry)))
+        .chain(groups.drawn.iter().map(|entry| (Direction::Out, entry)))
         .collect();
+    let traced = groups.hemp || !groups.designed_by.is_empty() || !groups.drawn.is_empty();
+    let mut used_by = sections(&users, users_direction, &filter);
+    let mut using = sections(&uses, Direction::Out, &filter);
+    used_by.extend(titled(
+        sections(&groups.designed_by, Direction::Out, &filter),
+        "designed by",
+    ));
+    let drawn = titled(sections(&groups.drawn, Direction::Out, &filter), "drawn on");
+    if groups.hemp {
+        using.extend(drawn);
+    } else {
+        used_by.extend(drawn);
+    }
     let mut center = shown(&context, &artifact);
     center["lines"] = json!(center_lines(&center));
-    center["links"] = json!(center_links(&center));
+    center["links"] = json!(center_links(&center, traced));
     out.insert("center".into(), json_value(&center));
-    out.insert("usedBy".into(), json_value(&sections(&users, Direction::In, &filter)));
-    out.insert("uses".into(), json_value(&sections(&uses, Direction::Out, &filter)));
-    out.insert("kinds".into(), json_value(&kinds(&all)));
+    out.insert("hemp".into(), json_value(&groups.hemp));
+    out.insert("usedByTitle".into(), json_value(&titles.0));
+    out.insert("usesTitle".into(), json_value(&titles.1));
+    out.insert("usedBy".into(), json_value(&used_by));
+    out.insert("uses".into(), json_value(&using));
+    out.insert("kinds".into(), json_value(&kinds(&all, traced)));
+    // a side cut at its limit says so in its heading
+    let (users_cut, uses_cut) = if groups.hemp {
+        (groups.truncated_requirements, groups.truncated_implementation)
+    } else {
+        (groups.truncated_designed, false)
+    };
+    out.insert("usedByTruncated".into(), json_value(&users_cut));
+    out.insert("usesTruncated".into(), json_value(&uses_cut));
     out.insert(
         "filter".into(),
         json_value(&json!({"kinds": filter.kinds, "hideFramework": filter.hide_framework,
@@ -324,6 +395,7 @@ fn get_artifact_browse(
 }
 
 pub(crate) fn register(registry: &mut moqui_core::native::NativeRegistry) -> Result<(), moqui_core::context::Error> {
+    flow::register(registry)?;
     registry.service_function(moqui_core::service_location!(get_artifact_browse), get_artifact_browse)
 }
 

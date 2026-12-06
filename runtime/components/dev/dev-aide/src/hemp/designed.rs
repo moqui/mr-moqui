@@ -37,7 +37,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
 }
 
 /// The most design items listed.
-const LIMIT: usize = 50;
+pub(crate) const LIMIT: usize = 50;
 
 /// What a reference type says of the design item, for a list ("prototype", "tag").
 fn how(ref_type: &str) -> String {
@@ -139,6 +139,39 @@ pub(crate) fn designers_of(
     let incoming = source.refs_of_type_ids(&ids, Direction::In, moqui_devkit::hemp::REF_TYPE_PREFIX)?;
     let tags = source.refs_of_type_ids(&ids, Direction::Out, index::hemp::TAG_REF_TYPE)?;
     Ok(designers(&incoming, &tags, limit))
+}
+
+/// A design item with its artifact, when the source describes it.
+pub(crate) type DesignerRow = (Designer, Option<index::ArtifactRow>);
+
+/// [`designers_of`] with each design item's artifact as the references' other side gives it (the rows fill it in; none
+/// for one the source does not describe), for the Artifact Browser's Designed by group.
+///
+/// # Errors
+///
+/// Returns an error when the index cannot be read.
+pub(crate) fn designer_rows(
+    source: &dyn DocIndex,
+    artifact: &str,
+    limit: usize,
+) -> Result<(Vec<DesignerRow>, bool), moqui_lib::error::Error> {
+    let all = with_descendants(source, artifact)?;
+    let ids: Vec<&str> = all.iter().map(String::as_str).collect();
+    let incoming = source.refs_of_type_ids(&ids, Direction::In, moqui_devkit::hemp::REF_TYPE_PREFIX)?;
+    let tags = source.refs_of_type_ids(&ids, Direction::Out, index::hemp::TAG_REF_TYPE)?;
+    let (list, truncated) = designers(&incoming, &tags, limit);
+    let mut rows: std::collections::HashMap<String, index::ArtifactRow> = std::collections::HashMap::new();
+    for row in incoming.iter().chain(&tags).filter_map(|entry| entry.other.clone()) {
+        rows.entry(row.id.clone()).or_insert(row);
+    }
+    let found = list
+        .into_iter()
+        .map(|designer| {
+            let row = rows.get(&designer.id).cloned();
+            (designer, row)
+        })
+        .collect();
+    Ok((found, truncated))
 }
 
 // hemp: dev-aide:outline/DesignedBy

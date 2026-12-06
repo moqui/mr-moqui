@@ -67,8 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
                 action and phase, its period in a time flow, its derived state where it has one, and its detailed story;
                 a paragraph break and a period as rows of their own; and a last, empty row</shows>
             <interaction>an activity's fields changed and Save clicked, or the last row filled and Add clicked; Move up
-                and Move down; Paragraph and Paste in the last row</interaction>
-            <response>the story saved with the one change; a refusal or the save's problems shown</response>
+                and Move down; Paragraph and Paste in the last row; Trace on an activity</interaction>
+            <response>the story saved with the one change; a refusal or the save's problems shown; Trace opens the
+                Artifact Browser on the activity</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:any"/>
             <link type="designs" ref="story/GatherRequirements#atmpg"/>
@@ -76,6 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#a5fnj"/>
             <link type="designs" ref="story/GatherRequirements#aslet"/>
             <link type="target" ref="outline/StoryView"/>
+            <link type="target" ref="outline/ArtifactBrowser"/>
             <field id="fp4ce" label="Actors"><description>the actors the activity names, from the component's Actor
                 Definitions</description></field>
             <field id="fy0gh" label="Condition"><description>when it happens, optional, shown in italics</description></field>

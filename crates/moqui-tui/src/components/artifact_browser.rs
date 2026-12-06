@@ -23,9 +23,14 @@
 //! center), `idParameter` ("artifactId", the name the center is asked for by), `usedByTitle` ("Used by") and
 //! `usesTitle` ("Uses").
 //!
-//! The answer: `{center: {id, kind, shortName, name, lines: [text], links: [{key, label, url}]}, usedBy: [{kind, count,
-//! rows: [{id, kind, shortName, name, how, calls, observedOnly, resolved}]}], uses: [..], kinds: [kind],
-//! filter: {kinds, hideFramework, observed}}`; with no such center, `center` is null and `message` says why. The filter
+//! The answer: `{center: {id, kind, shortName, name, lines: [text], links: [{key, label, url}]}, usedBy: [{kind, title,
+//! count, rows: [{id, kind, shortName, name, how, calls, observedOnly, resolved, removed, state}]}], uses: [..], kinds:
+//! [kind], filter: {kinds, hideFramework, observed}, usedByTitle, usesTitle}`; with no such center, `center` is null and
+//! `message` says why. A section is headed by its `title` when it has one (a group of its own on a side, `designed by ·
+//! outline`), else its kind; the answer's titles name the sides for its center (Dev AIDE's HEMP items have theirs by
+//! flow, "Toward requirements" and "Toward implementation") over the props', with "cut at its limit" when
+//! `usedByTruncated` or `usesTruncated` says a side was; a row marked `removed`, or with a `state`
+//! (a link to nothing: broken, not verifiable), says so after its name. The filter
 //! goes back as the parameters `kinds`, `hideFramework` and `observed` (`Y` or `N`) once the user changes it, so the
 //! source's own defaults hold until then.
 
@@ -111,7 +116,13 @@ fn side<'a>(data: Option<&'a Value>, column: usize) -> (Vec<Entry<'a>>, Vec<&'a 
             .and_then(Value::as_u64)
             .and_then(|count| usize::try_from(count).ok())
             .unwrap_or(section_rows.len());
-        entries.push(Entry::Heading(text_of(section.get("kind")), count));
+        let title = text_of(section.get("title"));
+        let heading = if title.is_empty() {
+            text_of(section.get("kind"))
+        } else {
+            title
+        };
+        entries.push(Entry::Heading(heading, count));
         for row in section_rows {
             entries.push(Entry::Row(rows.len(), row));
             rows.push(row);
@@ -122,6 +133,31 @@ fn side<'a>(data: Option<&'a Value>, column: usize) -> (Vec<Entry<'a>>, Vec<&'a 
 
 fn side_count(data: Option<&Value>, column: usize) -> usize {
     side(data, column).1.len()
+}
+
+/// A side's title: the answer's for its center (`usedByTitle`, `usesTitle`), else the props', else the default; with
+/// "cut at its limit" when the answer says the side was (`usedByTruncated`, `usesTruncated`).
+fn side_title(props: &Value, data: Option<&Value>, column: usize) -> String {
+    let (key, default, cut) = if column == USED_BY {
+        ("usedByTitle", "Used by", "usedByTruncated")
+    } else {
+        ("usesTitle", "Uses", "usesTruncated")
+    };
+    let answered = text_of(data.and_then(|data| data.get(key)));
+    let title = if answered.is_empty() {
+        prop(props, key, default).to_string()
+    } else {
+        answered
+    };
+    if data
+        .and_then(|data| data.get(cut))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        format!("{title} · cut at its limit")
+    } else {
+        title
+    }
 }
 
 /// The line of a side's entries that shows row `row`.
@@ -223,7 +259,12 @@ impl ArtifactBrowser {
             suffix.push_str(" ◌");
         }
         let resolved = row.get("resolved").and_then(Value::as_bool).unwrap_or(true);
-        if !resolved {
+        let state = text_of(row.get("state"));
+        if row.get("removed").and_then(Value::as_bool).unwrap_or(false) {
+            suffix.push_str(" (removed)");
+        } else if !state.is_empty() {
+            suffix.push_str(&format!(" ({state})"));
+        } else if !resolved {
             suffix.push_str(" ?");
         }
         let mark = if !id.is_empty() && (id == center_id || view.on_trail(&id)) {
@@ -245,11 +286,7 @@ impl ArtifactBrowser {
         let (entries, rows) = side(data, column);
         let s = usize::from(column == USES);
         let focused = view.column == Some(column);
-        let title = if column == USED_BY {
-            prop(props, "usedByTitle", "Used by")
-        } else {
-            prop(props, "usesTitle", "Uses")
-        };
+        let title = side_title(props, data, column);
         let heading = Span::new(fit(&format!("{title} ({})", rows.len()), width), Role::Primary).bold();
         let mut lines = vec![vec![if focused { heading.underline() } else { heading }]];
         if rows.is_empty() {
@@ -420,13 +457,9 @@ impl Component for ArtifactBrowser {
             let shown = view.column.unwrap_or(CENTER);
             let data = state.data.as_ref();
             let titles = [
-                format!(
-                    "{} ({})",
-                    prop(props, "usedByTitle", "Used by"),
-                    side_count(data, USED_BY)
-                ),
+                format!("{} ({})", side_title(props, data, USED_BY), side_count(data, USED_BY)),
                 "Center".to_string(),
-                format!("{} ({})", prop(props, "usesTitle", "Uses"), side_count(data, USES)),
+                format!("{} ({})", side_title(props, data, USES), side_count(data, USES)),
             ];
             let mut tabs = Vec::new();
             for (column, title) in titles.into_iter().enumerate() {

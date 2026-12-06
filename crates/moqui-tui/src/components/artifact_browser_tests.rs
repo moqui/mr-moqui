@@ -256,3 +256,47 @@ fn no_such_center_says_so() {
     );
     assert_eq!(View::of(&state).trail, ["Example"]);
 }
+
+#[test]
+fn the_answers_titles_name_the_sides_and_a_group_of_its_own_heads_its_sections() {
+    let mut state = ComponentState::default();
+    let removed = json!({"id": "outline-element:s:outline/Pack#e1abc", "kind": "outline-element", "shortName": "e1abc Items",
+        "removed": true, "resolved": true});
+    let broken = json!({"id": "form:gone", "kind": "form", "shortName": "gone", "state": "broken", "resolved": false});
+    ArtifactBrowser.receive(
+        &props(),
+        &mut state,
+        json!({
+            "center": {"id": "activity:s:story/Fulfil#a1abc", "kind": "activity", "shortName": "a1abc packs it",
+                "name": "s:story/Fulfil#a1abc", "lines": [], "links": []},
+            "usedByTitle": "Toward requirements", "usesTitle": "Toward implementation", "usesTruncated": true,
+            "usedBy": [{"kind": "story", "count": 1, "rows": [row("story:s:story/Fulfil", "story", "Fulfil")]}],
+            "uses": [
+                {"kind": "form", "count": 1, "rows": [broken]},
+                {"kind": "outline-element", "count": 1, "rows": [removed]},
+                {"kind": "board", "title": "drawn on · board", "count": 1, "rows": [row("board:s:board/Review", "board", "Review")]}
+            ],
+            "kinds": [], "filter": {"kinds": [], "hideFramework": true, "observed": true}
+        }),
+    );
+    let wide = text(&state, 150);
+    let all = wide.join("\n");
+    assert!(all.contains("Toward requirements (1)"), "{wide:#?}");
+    // a side cut at its limit says so
+    assert!(
+        all.contains("Toward implementation · cut at its limit (3)"),
+        "{wide:#?}"
+    );
+    assert!(!all.contains("Toward requirements · cut"), "{wide:#?}");
+    assert!(all.contains("── drawn on · board (1) ──"), "{wide:#?}");
+    // the mark at the row's end, after its name
+    let marked = |name: &str, mark: &str| {
+        wide.iter()
+            .any(|line| line.contains(name) && line.trim_end().ends_with(mark))
+    };
+    assert!(marked("e1abc Items", "(removed)"), "{wide:#?}");
+    assert!(marked("gone", "(broken)"), "{wide:#?}");
+    // stacked, the tabs carry the answer's titles too
+    let narrow = text(&state, 60).join("\n");
+    assert!(narrow.contains("Toward requirements (1)"), "{narrow}");
+}

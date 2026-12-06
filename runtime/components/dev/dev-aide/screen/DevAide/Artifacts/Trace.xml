@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Artifact Browser's Trace (plans/Dev-HEMP.md §3.5, §6, H9): the whole trace of an artifact both ways as one list by
+    step (get#ArtifactTrace), the farthest requirement first and the farthest implementation last, a removed item marked;
+    then the links that name nothing (broken, not verifiable) and the files with no tag. A row's name opens the Browser on
+    it. Plain lists, the same in the browser and the terminal. -->
+<!-- hemp: dev-aide:outline/ArtifactBrowser -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Trace" default-menu-include="false">
+    <parameter name="artifactId"/>
+
+    <actions>
+        <set field="traced" from="{rows: [], links: []}"/>
+        <if condition="artifactId">
+            <service-call name="org.moqui.devaide.ArtifactServices.get#ArtifactTrace" out-map="traced" in-map="{artifactId: artifactId}"/>
+        </if>
+        <set field="center" from="traced.center || null"/>
+        <set field="traceRows" from="traced.rows || []"/>
+        <set field="traceLinks" from="traced.links || []"/>
+        <set field="candidates" from="traced.candidates || []"/>
+    </actions>
+    <widgets>
+        <section name="TraceNone" condition="!center"><widgets>
+            <label type="p" text="${traced.message || 'Open the trace of an artifact from the Browser: what it came from and what it led to.'}"/>
+            <link url="../Browse" text="Open the Browser" link-type="anchor"/>
+            <section name="TraceCandidates" condition="candidates.length"><widgets>
+                <label type="p" text="Did you mean one of these?"/>
+                <form-list name="TraceCandidateRows" list="candidates" skip-form="true" paginate="false">
+                    <field name="kind"><default-field title="Kind"><display/></default-field></field>
+                    <field name="label"><default-field title="Name">
+                        <link url="../Trace" text="${label}" parameter-map="{artifactId: id}" link-type="anchor"/></default-field></field>
+                    <field name="component"><default-field title="Component"><display/></default-field></field>
+                </form-list>
+            </widgets></section>
+        </widgets></section>
+        <section name="TraceCenter" condition="center"><widgets>
+            <container-box id="TraceCenterBox"><box-header title="Trace of ${center.kind} ${center.label || center.shortName}"/><box-body>
+                <label type="p" text="${center.name}"/>
+                <label type="p" text="Each step is one link from the artifact: toward requirements what it came from, toward implementation what it led to."/>
+                <label type="p" text="The trace stopped at its limit; open a row in the Browser to go further." condition="traced.truncated" style="text-warning"/>
+                <link url="../Browse" text="Open in the Browser" parameter-map="{artifactId: center.id}" link-type="anchor"/>
+            </box-body></container-box>
+            <form-list name="TraceSteps" list="traceRows" skip-form="true" paginate="false">
+                <field name="stepText"><default-field title="Step"><display/></default-field></field>
+                <field name="kind"><default-field title="Kind"><display/></default-field></field>
+                <field name="label"><default-field title="Name">
+                    <link url="../Browse" text="${label}" parameter-map="{artifactId: id}" link-type="anchor"/></default-field></field>
+                <field name="how"><default-field title="How"><display/></default-field></field>
+                <field name="component"><default-field title="Component"><display/></default-field></field>
+                <field name="mark"><default-field title=""><display style="text-negative"/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="label"/><field-ref name="kind"/></column>
+                    <column><field-ref name="stepText"/><field-ref name="mark"/></column>
+                </columns>
+            </form-list>
+            <section name="TraceLinks" condition="traceLinks.length"><widgets>
+                <label type="h6" text="Links to nothing and files with no tag"/>
+                <form-list name="TraceLinkRows" list="traceLinks" skip-form="true" paginate="false">
+                    <field name="state"><default-field title="State"><display style="text-negative"/></default-field></field>
+                    <field name="toward"><default-field title="Toward"><display/></default-field></field>
+                    <field name="from"><default-field title="From"><display/></default-field></field>
+                    <field name="refType"><default-field title="Link"><display/></default-field></field>
+                    <field name="target"><default-field title="Names"><display/></default-field></field>
+                    <field name="where"><default-field title="Where"><display/></default-field></field>
+                </form-list>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

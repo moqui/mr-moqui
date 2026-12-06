@@ -61,7 +61,8 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
   form (`HempBoards`), the three-way data load, a hosted root on a scratch repository, Replace, the
   editor settings, the task apps added in Settings, the rule fixtures, the push contexts, and the book's links (the
   sections the skills name among them) and the Book screen.
-- `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections, the edit buffers, the data load, the
+- `cargo test -p dev-aide`: confinement, the git parsers, the Overview's counts on fixture sets, the Browser's sections and its
+  sides by flow (`--lib browser`), the edit buffers, the data load, the
   local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in real-engine run of Run locally needs Docker or Podman.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
   the visual views' operations, which the page tests make and the crate's tests apply

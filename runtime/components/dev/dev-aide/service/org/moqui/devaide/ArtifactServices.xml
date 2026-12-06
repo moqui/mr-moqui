@@ -62,11 +62,63 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="center" type="Map"/>
+            <parameter name="hemp" type="Boolean"><description>A HEMP item or file: the sides are by the links' flow, usedBy
+                toward requirements and uses toward implementation (plans/Dev-HEMP.md H9).</description></parameter>
+            <parameter name="usedByTitle"/>
+            <parameter name="usesTitle"/>
             <parameter name="usedBy" type="List"/>
             <parameter name="uses" type="List"/>
             <parameter name="kinds" type="List"/>
+            <parameter name="usedByTruncated" type="Boolean"><description>The left side was cut at its limit.</description></parameter>
+            <parameter name="usesTruncated" type="Boolean"><description>The right side was cut at its limit.</description></parameter>
             <parameter name="filter" type="Map"/>
             <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="ArtifactFlow" type="rust" location="dev_aide::browser::flow::get_artifact_flow" allow-remote="false" read-only="true">
+        <description>The Artifact Browser's groups of an artifact by the links' flow (plans/Dev-HEMP.md H9, §3.3, §6), as
+            references for its cards: for a HEMP item or file what it came from toward requirements, what it led to toward
+            implementation (through its designs, the screens, entities and services built), and the boards it is drawn on;
+            for any other artifact the design items naming it (Designed by) and its boards. Each side is the trace's one
+            step, bounded.</description>
+        <in-parameters>
+            <parameter name="artifactId" required="true"/>
+            <parameter name="toward"><description>requirements or implementation: a HEMP item's one side only, from one
+                trace (a row expanded along a side); both sides and the boards when not given.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"/>
+            <parameter name="artifactId"/>
+            <parameter name="hemp" type="Boolean"/>
+            <parameter name="hempKinds" type="List"/>
+            <parameter name="requirements" type="List"/>
+            <parameter name="implementation" type="List"/>
+            <parameter name="drawn" type="List"/>
+            <parameter name="designedBy" type="List"/>
+            <parameter name="truncated" type="Map"><description>requirements, implementation, designedBy: each true when
+                that group was cut at its limit.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="ArtifactTrace" type="rust" location="dev_aide::browser::flow::get_artifact_trace" allow-remote="false" read-only="true">
+        <description>The trace of an artifact both ways (plans/Dev-HEMP.md §3.5) as one list by step, the farthest
+            requirement first and the farthest implementation last, with the links to nothing (broken, not verifiable) and
+            the files with no tag; a removed item is marked. The artifact is looked up by its exact id (or a name that
+            spells one, such as a HEMP reference with its component); any other name answers a null center, a message
+            and the candidates to offer, never the trace of its nearest match (plans/Dev-HEMP.md §3.5).</description>
+        <in-parameters>
+            <parameter name="artifactId" required="true"/>
+            <parameter name="limit" type="Integer"><description>The nodes of each way at most; 500 when not given.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="center" type="Map"/>
+            <parameter name="rows" type="List"><description>Maps: the artifact as the browser shows it with label, step,
+                stepText, how, removed and mark.</description></parameter>
+            <parameter name="links" type="List"><description>Maps: state, toward, from, refType, target, component, where,
+                path, line.</description></parameter>
+            <parameter name="truncated" type="Boolean"/>
+            <parameter name="message"/>
+            <parameter name="candidates" type="List"><description>For a name that is no artifact's id: the artifacts it
+                may mean, as the browser shows them with label.</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="Definition" type="rust" location="dev_aide::artifacts::get_definition" allow-remote="false" read-only="true">

@@ -1,7 +1,7 @@
 # Dev AIDE by HEMP
 
-2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05. Status: P0 to P5 and P7 done
-2026-12-05, P6 not started (§11). This plan makes HEMP the structure of
+2026-11-18, design; reviewed for implementation 2026-12-05; implementation started 2026-12-05. Status: every phase, P0 to P7,
+done 2026-12-05 (§11). This plan makes HEMP the structure of
 [Dev AIDE](archive/design-dev-aide.md): its terms, its process as the menu, Coarchy's screens adapted for the
 requirements work, and a diagram-like overview of a site. It adds to the Dev AIDE design and changes its menu (this
 document's §4; the design's menu is the table in its §1); the decisions D1 to D22 cited here are that design's. The
@@ -746,7 +746,13 @@ coverage line. Its line was "specs a scenario names", but a scenario's spec is w
 editor, Trace opens the Artifact Browser on that item. For an activity: its story, objectives and actors on one
 side; its overlap or gap, outline elements, data statements, and through them the screens, entities and services on
 the other, and the boards it is drawn on (H24). The sides are the flow of §3.3, and the walk is §3.5's. The Browser's
-kind filter gains the HEMP kinds. Its terminal form, Miller columns, needs nothing new.
+kind filter gains the HEMP kinds. Its terminal form, Miller columns, needs nothing new but its sides' titles and a
+group's heading, which the answer gives. Any other artifact keeps its sides by direction, with the design items naming
+it in a Designed by group and its boards; Trace in the Browser lists the whole trace both ways by step
+(`Artifacts/Trace`). Amended in P6: the sides are the trace's one step each way and, further, toward implementation
+every implementation artifact it reaches and toward requirements every requirement-side item and high-level activity
+above, both within the side's limit, which a side cut at it says; the items and file the center is in go toward
+requirements, and what the trace reached only as a neighbour's part is in the Trace list alone.
 
 ---
 
@@ -1010,8 +1016,9 @@ procedure skills' own chips come after the app's prompts and are cut at eight.)
 The whiteboard is built: P4 uses its file type for the book's figures, and its file mode, skeletons, links and libraries
 for the Boards.
 
-**Status.** P0, P1, P2, P3, P4 and P5 are done (2026-12-05), each with its part of Dev AIDE's own set in `DA/hemp/` and its
-chapters, and P7 is done (2026-12-05). P6 is not started. Where the build departed from this plan, the plan was amended
+**Status.** Every phase is done (2026-12-05): P0, P1, P2, P3, P4, P5, P6 and P7, each with its part of Dev AIDE's
+own set in `DA/hemp/` (P6 the Browser's outline) and its chapters. Where the build departed from this plan, the
+plan was amended
 where it says so:
 
 - The book's figures were drawn as boards in P4, with the Boards screen, not in P0; the chapters showed converted SVGs
@@ -1030,6 +1037,10 @@ where it says so:
   other dev agent tasks do (`DA/test/agent/replay/README.md`), with a third of `hemp-data` writing a built-for link with
   its tag; a live model's run of them is what tests the skills' wording. `hemp-review` follows P5's files: a story's
   scenario and its spec's features, and its review's newest round, whose marks stay the user's (§7.5).
+- The Browser's sides are the trace's one step each way, with the implementation artifacts reached through the designs
+  and the requirements and high-level activities above, and a Designed by group for any other artifact; the terminal's
+  Miller columns take their titles and a group's heading from the answer, and Trace is a list screen of its own (§6,
+  amended in P6).
 
 **Rules for every phase.**
 
