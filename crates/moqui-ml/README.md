@@ -29,6 +29,8 @@ layouts and meaning; an `Error` names the operation, its operands' shapes and dt
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
+  For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and
+  `snake_beta`.
 - `src/js`: the `ec.ml` bindings on quickjs-oxide ([JS-ML](../../docs/dev/JS-ML.md)): `js::install(context, MlEnv)`
   puts a global `ec` with only `ml` and `logger` on a model script's context.
 
@@ -44,8 +46,12 @@ cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks o
 
 The catalog, store, session and engine design and settings are in [Built-In-Models](../../docs/ai/Built-In-Models.md).
 
-The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b` and
-`target/ml-ref/audio/fox16k.wav`. The fixtures are made once, outside the tests, by the scripts in `testdata/gen` with
+`tests/qwen3_audio_libs.rs` runs the framework's audio libraries (`runtime/components/base/framework/ml/lib`, see
+[JS-ML, Libraries](../../docs/dev/JS-ML.md#libraries)) on tiny random weights, and with `--ignored` on the real ones
+against `testdata/qwen3_audio`, printing timings (`MOQUI_ML_TEST_DEVICE=metal` with `--features metal` for the GPU).
+
+The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b`,
+`runtime/models/qwen3-tts-0.6b-customvoice` and `target/ml-ref/audio/fox16k.wav`. The fixtures are made once, outside the tests, by the scripts in `testdata/gen` with
 the reference environment (PyTorch, torchaudio, librosa, transformers); `--real` also writes the opt-in tests'
 summaries from the real models:
 
@@ -56,4 +62,5 @@ target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/tokenizer.py [-
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/weights.py
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/js_ops.py           # ec.ml against PyTorch
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/js_chat_template.py # needs qwen3-embedding-0.6b
+target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_audio_libs.py  # needs the ASR and TTS models
 ```

@@ -16,7 +16,7 @@
 //! and circular, each over as many trailing dims as the pads name. candle pads with zeros or the edge only; the other
 //! modes are one `index_select` per dim with the source indices worked out here.
 
-use candle_core::{DType, Tensor};
+use candle_core::{Device, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -125,12 +125,13 @@ fn constant(t: &Tensor, dim: usize, left: i64, right: i64, value: f64) -> candle
     let block = |n: i64| -> candle_core::Result<Tensor> {
         let mut dims = t.dims().to_vec();
         dims[dim] = n as usize;
-        let filled = Tensor::full(value, dims, t.device())?;
-        if t.dtype() == DType::F64 {
-            Ok(filled)
-        } else {
-            filled.to_dtype(t.dtype())
+        if value == 0.0 {
+            return Tensor::zeros(dims, t.dtype(), t.device());
         }
+        // made on the CPU: Metal neither fills nor converts f64
+        Tensor::full(value, dims, &Device::Cpu)?
+            .to_dtype(t.dtype())?
+            .to_device(t.device())
     };
     let mut parts = Vec::with_capacity(3);
     if left > 0 {

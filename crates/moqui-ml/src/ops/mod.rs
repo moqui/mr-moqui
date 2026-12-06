@@ -16,10 +16,12 @@
 //! in a hot path. Each takes and gives candle tensors, with PyTorch's layouts and meaning (§2.1.2, rule 1); candle-nn's
 //! kernels are used where they exist and are right, and the rest is written here. Beside them are the operations candle
 //! lacks that `ec.ml` needs (§2.1.2, rule 2): `einsum`, `topk`, `sort` and `cumsum` along any dim, `tril`/`triu`, `pad`'s modes,
-//! `interpolate`, an LSTM, batch norm and weight norm, seeded random tensors and `multinomial`.
+//! `interpolate`, an LSTM, batch norm and weight norm, seeded random tensors and `multinomial`; and for the vocoders of
+//! speech codecs a `conv1d` without candle's im2col and the SnakeBeta activation.
 
 pub mod attention;
 pub mod batch_norm;
+pub mod conv;
 pub mod einsum;
 pub mod interpolate;
 pub mod kv_cache;
@@ -30,10 +32,12 @@ pub mod random;
 pub mod rope;
 pub mod sample;
 pub mod select;
+pub mod snake;
 pub mod softmax;
 
 pub use attention::{scaled_dot_product_attention, Causal, SdpaOptions};
 pub use batch_norm::{batch_norm, weight_norm};
+pub use conv::conv1d;
 pub use einsum::einsum;
 pub use interpolate::{interpolate, InterpolateMode};
 pub use kv_cache::KVCache;
@@ -44,6 +48,7 @@ pub use random::{multinomial, rand, randn};
 pub use rope::{rope, rope_at, rope_cos_sin, CosSinLayout, RopeStyle};
 pub use sample::{probabilities, sample, SampleOptions, Sampler};
 pub use select::{cumsum, dim_index, round_half_even, sort, topk, triangle};
+pub use snake::{snake_beta, SnakeOptions};
 pub use softmax::{log_softmax, softmax};
 
 use candle_core::{DType, Tensor};

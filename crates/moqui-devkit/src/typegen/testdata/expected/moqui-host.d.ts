@@ -2374,6 +2374,8 @@ interface MoquiMlFunctional {
     rope(x: MoquiTensor, cos: MoquiTensor, sin: MoquiTensor, options?: { style?: "half" | "interleaved"; layout?: "pairs" | "full" }): MoquiTensor;
     /** `[cos, sin]`, `(positions, rot / 2)`; positions a count (0 to n - 1) or a list. Ours. */
     rope_cos_sin(positions: number | MoquiMlNumberList, rot: number, options?: MoquiMlPlace & { theta?: number; offset?: number }): [MoquiTensor, MoquiTensor];
+    /** A vocoder's SnakeBeta, `x + sin(x * a)^2 / (b + eps)` per channel (dim 1), `a`, `b` the exp of `alpha`, `beta` unless `logscale` is false. Ours. */
+    snake_beta(x: MoquiTensor, alpha: MoquiTensor, beta: MoquiTensor, logscale?: boolean | { logscale?: boolean; eps?: number }, eps?: number): MoquiTensor;
 }
 
 type MoquiMlStftOptions = {

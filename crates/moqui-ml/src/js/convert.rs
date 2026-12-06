@@ -241,6 +241,7 @@ pub(crate) fn numbers_of(s: &mut Scope<'_>, value: &Value, what: &str) -> Res<Ve
             if let Some(t) = tensor_of(s, value, what)? {
                 return t
                     .flatten_all()
+                    .and_then(|t| t.to_device(&Device::Cpu))
                     .and_then(|t| t.to_dtype(DType::F64))
                     .and_then(|t| t.to_vec1::<f64>())
                     .map_err(|e| Fail::Error(format!("{what}: {e}")));
@@ -599,8 +600,8 @@ pub(crate) fn tolist(s: &mut Scope<'_>, t: &Tensor) -> Res<Value> {
     let fail = |e: candle_core::Error| Fail::Ml(crate::Error::op("tolist", &[("input", t)], e));
     let flat: Vec<f64> = t
         .flatten_all()
-        .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_device(&Device::Cpu))
+        .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_vec1())
         .map_err(fail)?;
     if t.rank() == 0 {

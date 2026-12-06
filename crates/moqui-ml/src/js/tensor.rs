@@ -319,9 +319,9 @@ pub(crate) fn float_of(t: &Tensor, name: &str) -> Res<Tensor> {
     }
 }
 
-/// A 0-d tensor of `value` in `dtype` on `device`.
+/// A 0-d tensor of `value` in `dtype` on `device`, converted on the CPU: Metal has no f64 to convert from.
 pub(crate) fn scalar(value: f64, dtype: DType, device: &Device) -> candle_core::Result<Tensor> {
-    Tensor::new(value, device)?.to_dtype(dtype)
+    Tensor::new(value, &Device::Cpu)?.to_dtype(dtype)?.to_device(device)
 }
 
 /// The binary operations with broadcasting.
@@ -388,8 +388,8 @@ pub(crate) fn binary(a: &Tensor, b: &Operand, op: Bin) -> Res<Tensor> {
         // integers to integer powers stay integers, as in PyTorch; a negative power is refused as there
         let lowest = y
             .flatten_all()
-            .and_then(|f| f.to_dtype(DType::F64))
             .and_then(|f| f.to_device(&Device::Cpu))
+            .and_then(|f| f.to_dtype(DType::F64))
             .and_then(|f| f.min(0))
             .and_then(|m| m.to_scalar::<f64>())
             .unwrap_or(0.0);
@@ -442,15 +442,15 @@ fn pow_tensor(x: &Tensor, y: &Tensor) -> candle_core::Result<Tensor> {
         .ok_or_else(|| candle_core::Error::Msg(format!("shapes {:?} and {:?} do not broadcast", x.dims(), y.dims())))?;
     let xs: Vec<f64> = x
         .broadcast_as(shape.as_slice())?
-        .to_dtype(DType::F64)?
         .flatten_all()?
         .to_device(&Device::Cpu)?
+        .to_dtype(DType::F64)?
         .to_vec1()?;
     let ys: Vec<f64> = y
         .broadcast_as(shape.as_slice())?
-        .to_dtype(DType::F64)?
         .flatten_all()?
         .to_device(&Device::Cpu)?
+        .to_dtype(DType::F64)?
         .to_vec1()?;
     let out: Vec<f64> = xs.iter().zip(&ys).map(|(a, b)| a.powf(*b)).collect();
     Tensor::from_vec(out, shape, &Device::Cpu)?
@@ -812,8 +812,8 @@ fn item(t: &Tensor) -> Res<f64> {
     let e = op_err!("item", &[("input", t)]);
     let v = t
         .flatten_all()
-        .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_device(&Device::Cpu))
+        .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_vec1::<f64>())
         .map_err(e)?;
     Ok(v[0])
