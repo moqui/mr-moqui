@@ -54,11 +54,13 @@ mod tensor;
 mod tokens;
 mod weights;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Instant;
 
 use candle_core::Device;
 use quickjs_oxide::engine::api::core::{
@@ -184,6 +186,21 @@ pub(crate) struct Ml {
     pub rng: RefCell<Sampler>,
     /// `require`'s libraries by resolved path: their values, or `None` while one is loading (a cycle).
     pub libraries: RefCell<Vec<(PathBuf, Option<Value>)>>,
+    /// With [`count_calls`] on: the bindings this runtime called, and the nanoseconds spent in them (`memory()`'s
+    /// `calls` and `native_ms`).
+    pub calls: Cell<u64>,
+    pub native_ns: Cell<u64>,
+}
+
+/// Whether bindings are counted and timed: off but for measurements (plans/Machine-Learning.md §2.1.1, script
+/// overhead).
+static COUNT_CALLS: AtomicBool = AtomicBool::new(false);
+
+/// Turns the count of binding calls on or off for every runtime in the process: `ec.ml.memory()` then gives `calls`,
+/// the bindings called, and `native_ms`, the time spent in them (`scope` and `require`, which run script code, are
+/// counted but not timed). For measuring a script's overhead; off, a binding call pays one relaxed load.
+pub fn count_calls(on: bool) {
+    COUNT_CALLS.store(on, Ordering::Relaxed);
 }
 
 /// Why a binding failed, turned into a JavaScript exception at the boundary.
@@ -254,7 +271,17 @@ fn run(
     name: &str,
     body: &dyn Fn(&mut Scope<'_>, &Ml) -> Res<Value>,
 ) -> JsResult<Value> {
+    let started = if COUNT_CALLS.load(Ordering::Relaxed) {
+        ml.calls.set(ml.calls.get() + 1);
+        (name != "scope" && name != "require").then(Instant::now)
+    } else {
+        None
+    };
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| body(scope, ml)));
+    if let Some(started) = started {
+        let took = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        ml.native_ns.set(ml.native_ns.get().saturating_add(took));
+    }
     match outcome {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(fail)) => Err(throw(scope, ml, fail)),
@@ -385,6 +412,8 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         scopes: RefCell::new(Vec::new()),
         rng: RefCell::new(Sampler::new(0)),
         libraries: RefCell::new(Vec::new()),
+        calls: Cell::new(0),
+        native_ns: Cell::new(0),
     });
 
     let ml_obj = context.new_object()?;

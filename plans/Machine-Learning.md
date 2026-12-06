@@ -109,7 +109,11 @@ D3, D9 and D10.
     Build-Test gets the steps. candle has no Vulkan or other backend, so an AMD or Intel GPU is not used; System says
     so (§2.4).
   - **Accelerate on macOS.** candle's `accelerate` feature uses the system's own library for the CPU path, with
-    nothing to ship. M0b measures it on the desktop app.
+    nothing to ship. M0b measured it (§2.3): it speeds up whatever multiplies many rows at once (a 253-token
+    document 2.4x, the reranker 2x, ASR's encoder and prefill: a turn's final 725 ms against 1,322, TTS's codec 16 ms
+    a frame against 28), leaves batch-1 decode steps as they were (bound by memory), and slows only very short texts
+    (5-token texts 16 a call: 13.6/s against 36.8). M0b suggests `accelerate` on by default in the macOS builds,
+    desktop and server, with Metal preferred where the desktop has it.
   - **Never MKL.** Intel MKL (`mkl`) is never on: its licence is Intel's, not an open one.
   - **Precision.** On a CPU candle computes in f32, so a half-precision checkpoint takes about twice its file size in
     memory. Quantization is GGUF's k-quants, for matrix multiplies only; an int8 safetensors or ONNX file is not
@@ -133,6 +137,32 @@ D3, D9 and D10.
     - Most of the cost is candle-core's kernels (the k-quant types among them) and the tokenizer, paid once.
     - With the models in scripts, the binary carries `ec.ml`'s bindings in place of the model code. M0b measures the
       size again, for the server and for the Android app per ABI (which gains the script engine as well).
+  - **The built engine** (M0b, 2026-12-06): the release package (Maximal with the dev tools) as committed, against
+    the same features less `ml` (`--no-default-features -F devtools,moqui-host/<Maximal's features but ml>`), on the
+    M1 Pro (aarch64 macOS) with `CARGO_BUILD_JOBS=4`. The spike's "before" was an older tree, so compare within a row:
+
+    | | Without `ml` | With `ml` | Added |
+    | --- | --- | --- | --- |
+    | `target/release/moqui` | 205.0 MiB | 217.0 MiB | +12.0 MiB (+5.9%) |
+    | Stripped | 165.0 MiB | 174.3 MiB | +9.3 MiB (+5.6%) |
+    | Stripped, gzipped | 78.8 MiB | 82.1 MiB | +3.3 MiB |
+
+    - About twice the spike's cost: the bindings, the session engine and catalog, minijinja for chat templates, the
+      FFT crates and the whole of candle-nn and tokenizers are in, where the spike linked only what Whisper used.
+    - **No candle-transformers:** `cargo tree -p moqui-ml -i candle-transformers` finds no such package, and
+      Cargo.lock has none. `ml` adds 61 crates to the server's tree (761 against 700): candle-core and candle-nn,
+      `gemm` (7 crates) and `pulp`, `safetensors`, `tokenizers` and its helpers, `rayon`, `rustfft` and `realfft`,
+      `minijinja`, `float8` and small derive and helper crates.
+    - **Build time.** moqui-ml and all of its dependencies from cold, release, 4 jobs: 82 s (candle-core 50 s,
+      moqui-ml 24 s, tokenizers 23 s; candle-core, candle-nn and moqui-ml are the critical path). The server binary
+      after a moqui-ml change: 6 min 4 s; switching `ml` off: 5 min 50 s (both recompile moqui-llm, moqui-host and
+      what depends on them, then link).
+  - **Script overhead** (M0b): `ec.ml.memory()` gives the calls a runtime made and the time in them when a
+    measurement turns the count on (`moqui_ml::js::count_calls`; off it costs one relaxed load a call). On the CPU an
+    ASR decode step is 103 calls in 32 ms with 1.0–1.3% of it outside them; a TTS frame (80 ms of audio) is 821 calls
+    with 1.6% outside; the embedder and reranker, one fused `nn.DecoderLayer` call a layer, about 120 calls a forward
+    and under 0.1% outside: 2 to 3 µs of script a call. Metal's numbers are not comparable (an operation returns
+    before the GPU runs it).
 
 #### 2.1.2 `ec.ml`: PyTorch's names on candle
 
@@ -316,7 +346,57 @@ not gated, and fetched at a pinned revision:
   tokenizer from those two files.
 - In PyTorch on the M1 Pro's CPU (f32, 2026-12-06), the reference took 3.2 s for 5.6 s of speech to text, and 21 s to
   speak 5.4 s of text (0.26x real time).
-- The rest of this section is the research of 2026-12-05. It stays as the list of other candidates.
+- The rest of this section after "Measured" is the research of 2026-12-05. It stays as the list of other candidates.
+
+**Measured** (M0b, 2026-12-06): the engine and the four scripts as committed, release builds, on the M1 Pro (6
+performance and 2 efficiency cores, 32 GB), one model per process, `crates/moqui-ml/tests/m0b.rs`. Four targets: the
+CPU with candle's own kernels (what the Linux packages get), the CPU with `accelerate`, Metal at f32 and Metal at the
+checkpoints' bf16. The compute pool at its default (6 threads); the load average of the other work on the machine was
+2 to 4 throughout. Real-time factor (RTF) is compute time over audio time: under 1 keeps up.
+
+| | CPU | CPU + Accelerate | Metal f32 | Metal bf16 |
+| --- | --- | --- | --- | --- |
+| **Embedding**, texts/s: short (5 tokens) one at a time / 16 a call | 10.0 / 36.8 | 7.4 / 13.6 | 35.4 / 159 | 37.0 / 145 |
+| ... a 253-token document one at a time / 16 a call | 1.29 / 1.72 | 3.21 / 4.15 | 4.92 / 4.30 | 4.87 / 4.21 |
+| **Reranker**: one (query, document) pair; 4 labels in one call | 365 ms; 1,060 ms | 180 ms; 472 ms | 74 ms; 247 ms | 78 ms; 256 ms |
+| **ASR**: RTF on the 5.5 s clip / on 65 s | 0.264 / 0.209 | 0.205 / 0.160 | 0.115 / 0.095 | 0.090 / 0.076 |
+| ... a decode step (one token) | 32 ms | 30 ms | 17 ms | 12 ms |
+| ... a 5.5 s turn streamed in real time: partials mean / max; final after the turn's end | 802 / 994 ms; 1,322 ms | 577 / 707 ms; 725 ms | 314 / 399 ms; 319 ms | 267 / 350 ms; 285 ms |
+| **TTS**: RTF, 3.2 s and 6.6 s of speech | 1.60, 1.61 | 1.50, 1.47 | 1.08, 1.08 | 0.91, 0.90 |
+| ... first audio of a short sentence | 264 ms | 254 ms | 122 ms | 114 ms |
+| ... per 80 ms frame: talker / code predictor / codec | 26 / 72 / 28 ms | 27 / 73 / 16 ms | 14 / 47 / 25 ms | 10 / 37 / 25 ms |
+| **Load**, cold / warm (a second session sharing the weights) | 0.6–0.9 s / 0.14–0.18 s | the same | 0.6–0.9 s / 0.14–0.18 s | 0.47–0.71 s / 0.14–0.18 s |
+
+- **Memory.** On the CPU the weights are f32, twice the files: resident after load, embedding and reranker 2.5 GB
+  each, ASR 3.7 GB, TTS 4.4 GB (its codec is f32 in the file, 0.68 GB). A further session of a model adds 25 to 45 MB
+  while the weights are shared. Metal bf16 holds the files' size (1.2, 1.2, 1.9 and 1.8 GB plus the codec); its peak
+  footprints were 1.9, 2.9, 4.5 and 2.9 GB, Metal f32's 4.5, 7.7, 12.4 and 7.1 GB (candle keeps freed Metal buffers
+  for reuse). The live tensors a script holds at its peak (`ec.ml.memory()`) are small beside the weights: 35 MB
+  (embedding, 16 documents), 3 MB (reranker), 217 MB (ASR, the prefill of 5.5 s; 332 MB for a 35 s piece), 63 MB (TTS).
+  Transcribing 65 s raised the resident size to 4.2–4.3 GB from 3.7 after load (4.7 GB at the peak), and it stayed
+  there over five rounds.
+- **Without `scope`, D25 holds memory down.** Qwen3-ASR's loop run five times with `ec.ml.scope` replaced by a plain
+  call (so only the collector, pressed by the tensors' declared bytes, frees a step's tensors), against the script as
+  written. On the 5.5 s clip: live tensor bytes after each call 4.2 MB every round (0.04 MB with `scope`), at most
+  13 MB at a step's end, peak resident 4.32 GB against 4.32, 7.2 s against 7.8. On 65 s: 24 MB after each call, at
+  most 73 MB, resident 4.17–4.23 GB over the rounds against 4.22–4.27 with `scope`, 69.3 s against 69.2. Nothing grew
+  from round to round; `scope` still frees at once what the collector frees a little later.
+- **Weights shared only until the collector runs.** A session's weights are shared through the weight cache's weak
+  reference, held by the script's state dict object. The scripts keep the modules and drop `sd`, so once the collector
+  frees it the cache entry is dead while the tensors live on in the first session, and the next session loads a second
+  copy: in the reranker's run a third session opened after a few calls took 0.56 s (a cold load) and raised the
+  resident size from 2.6 to 5.6 GB, and the ASR run reached 8.4 GB the same way. A runtime should hold the state dicts
+  its script loaded until the session ends (or the cache key its tensors); until then the per-session figure above
+  holds only while the first state dict is alive.
+- **The 4-thread pool** (`ml@threads` 4 with `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` 4, standing in for a 4-core
+  server): ASR RTF 0.253 (CPU) and 0.193 (Accelerate), a turn's final in 1,339 and 655 ms; TTS RTF 1.44 and 1.38, first
+  audio 238 and 212 ms. The same as 6 threads within a few percent: a decode step is bound by reading the weights
+  from memory, not by the cores (below).
+- **Where the time goes.** A decode step reads every weight once at batch 1, so at f32 it is bound by memory bandwidth:
+  the talker's step reads its layers' 1.8 GB (26 ms, about 68 GB/s), the code predictor's 15 steps a frame 4.7 GB
+  (72 ms), and an ASR step 1.8 GB of layers and the 0.6 GB output head (32 ms).
+  Halving the bytes (bf16 or f16 weights on the CPU) or quartering them (8-bit) is the speed-up still open on the CPU;
+  Metal bf16 shows the effect of half the bytes on the same steps (talker 10 ms, predictor 37 ms).
 
 **The other candidates.** These come from the web research of 2026-12-05 (model cards, READMEs and leaderboards
 read that day), corrected by the review of the same day. Licences are as published and are checked again in M0b. The
@@ -514,6 +594,30 @@ the pooling.
   - first audio within 500 ms of `say` for a short sentence on a 4-core server CPU;
   - `turn.final` within 1 s of the end of a 5 s turn;
   - at least 4 agent legs on that CPU.
+- **Measured** (M0b, 2026-12-06, Qwen3-ASR-0.6B and Qwen3-TTS-0.6B on the M1 Pro; a 4-core server stood in for by a
+  compute pool of 4 threads; §2.3 has the setup). A leg in the concurrency runs is an ASR stream of a 5.5 s turn fed
+  in real time, 100 ms a push, and a TTS session speaking two sentences at the same time, all legs in one process.
+
+  | Target | CPU (Linux packages) | CPU, 4 threads | CPU + Accelerate | Metal bf16 |
+  | --- | --- | --- | --- | --- |
+  | First audio ≤ 500 ms (short sentence, alone) | 264 ms, met | 238 ms, met | 254 ms (212 at 4 threads), met | 114 ms, met |
+  | ... and the speech keeps up (TTS RTF < 1) | 1.60, no | 1.44, no | 1.50, no | 0.91, yes |
+  | `turn.final` ≤ 1 s after a 5.5 s turn (alone) | 1,322 ms, no | 1,339 ms, no | 725 ms (655 at 4 threads), met | 285 ms, met |
+  | One leg (ASR and TTS at once): TTS RTF; `turn.final` | 2.0–2.3; 1.3–2.3 s | 1.9–2.3; 1.4 s | 1.7–1.9; 1.2 s | 1.1–1.2; 0.32–0.34 s |
+  | Two legs | 2.6–4.8; 3.0–3.7 s | 2.8–4.9; 4.2 s | 2.5–3.5; 2.4–2.6 s | 1.9–2.5; 0.58–0.83 s |
+  | Four legs | 4.5–30; 36–40 s | 4.9–28; 23–42 s | 3.7–20; 9–38 s | 3.1–5.9; 1.6–1.8 s |
+  | Legs in real time | none | none | none | about one (TTS at 1.1x) |
+
+  - First audio is met everywhere: `first_push_frames` 1 sends the first frame after the prefill and one frame.
+    But on a CPU the speech then falls behind (a frame takes 120–130 ms of compute for 80 ms of audio), so a `say`
+    stalls after its first audio unless the worker buffers most of the sentence first.
+  - The turn's final is met with Accelerate and on Metal, not with candle's own CPU kernels (the stream transcribes the
+    whole turn again at `finish`: an encoder pass and a prefill of all of it, then the last tokens).
+  - The CPU sustains no agent leg in real time: TTS alone needs 1.4–1.6x its audio's time. The estimate from the RTFs
+    agrees with the runs: a leg costs about 1.5 (TTS) + 0.3 to 0.8 (the stream's partials) of the machine. Even with
+    TTS at Metal bf16's 0.9 (half the bytes read), the CPU would hold about one leg.
+  - On a 4-core x86 server, whose memory bandwidth is usually lower than the M1 Pro's, expect the CPU columns or worse.
+    The 0.6B models do not meet §2.7 on a CPU; they do for one leg on an Apple GPU.
 
 ### 2.8 Assist in calls
 
@@ -624,7 +728,7 @@ regression tests (§4), and `./moq test-framework` runs once at the end of a bat
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| M0b | Trimmed by D33: the Qwen3 defaults on the M1 Pro (CPU, Accelerate and Metal), the server binary's size, the build without candle-transformers and the script overhead. The Android APK goes to M9 and the llama.cpp table to M11. Measured on the engine as M5 to M5b build it (as first written: spikes, measured and written here. **The engine:** a prototype of `ec.ml` with enough of the API for Whisper, and `ml/whisper.js` on it, against the spike's Rust Whisper on the same audio: speed, peak memory with and without `scope` and the collector's account, the native calls per decoded token; typed arrays crossing with one copy; the binary's size for the server and the Android APK per ABI; the build without candle-transformers; Accelerate on macOS. **Speech:** the text to speech and speech to text candidates on candle, on a server CPU, a desktop and a mid-range Android phone (real-time factor, first audio, memory, a listening test); the live candidates against §2.7's targets, Whisper with a shortened audio context among them; the native calls per 80 ms frame of a first cut of Pocket TTS; a first cut of Parakeet; the level gate for turn ends and barge-in, against a VAD model added by hand; SentencePiece's `.model` read in Rust; the third-party candle ports read for quality and licence. **Embeddings:** the candidates for speed and for Semantic Find's results. **Classification:** which open typed decision models load as published, their licences, and their accuracy and speed on the `classify` feature against a small chat model. **Chat:** §2.11's table against llama.cpp. **Formats:** each default loaded from its publisher's files as they are, with its size and memory; one that does not load leaves the catalog.) | Numbers for each Qwen3 default in §2.1, §2.3 and §6, for the user's next steps |
+| M0b | **Done 2026-12-06**: the numbers are in §2.1.1 (the binary, the build, script overhead), §2.3 (Measured), §2.7 (the targets) and §6 (open points 1 and 2); `crates/moqui-ml/tests/m0b.rs` repeats them. Trimmed by D33: the Qwen3 defaults on the M1 Pro (CPU, Accelerate and Metal), the server binary's size, the build without candle-transformers and the script overhead. The Android APK goes to M9 and the llama.cpp table to M11. Measured on the engine as M5 to M5b build it (as first written: spikes, measured and written here. **The engine:** a prototype of `ec.ml` with enough of the API for Whisper, and `ml/whisper.js` on it, against the spike's Rust Whisper on the same audio: speed, peak memory with and without `scope` and the collector's account, the native calls per decoded token; typed arrays crossing with one copy; the binary's size for the server and the Android APK per ABI; the build without candle-transformers; Accelerate on macOS. **Speech:** the text to speech and speech to text candidates on candle, on a server CPU, a desktop and a mid-range Android phone (real-time factor, first audio, memory, a listening test); the live candidates against §2.7's targets, Whisper with a shortened audio context among them; the native calls per 80 ms frame of a first cut of Pocket TTS; a first cut of Parakeet; the level gate for turn ends and barge-in, against a VAD model added by hand; SentencePiece's `.model` read in Rust; the third-party candle ports read for quality and licence. **Embeddings:** the candidates for speed and for Semantic Find's results. **Classification:** which open typed decision models load as published, their licences, and their accuracy and speed on the `classify` feature against a small chat model. **Chat:** §2.11's table against llama.cpp. **Formats:** each default loaded from its publisher's files as they are, with its size and memory; one that does not load leaves the catalog.) | Numbers for each Qwen3 default in §2.1, §2.3 and §6, for the user's next steps |
 | M5 | The engine (§2.1): `moqui-ml`, `ec.ml` with `docs/dev/JS-ML.md`, its typings and the typegen golden, typed arrays across the edge, the runtime for model scripts, sessions with their threads, memory account (with the fork's count of host data), admission and interrupts, the shared audio crate, the `ml` feature and the build profile | Each operation against values PyTorch computed (fixtures made once, outside the tests); a transformer script on tiny random weights, with no growth in memory per step; the size of the release binary recorded |
 | M5a | Built-in models in System, and the first one (§2.2 to §2.5): the `local` protocol, the catalog, the model store and `moqui models`, hardware detection, the Built-in page with the catalog, a model added from disk and its confirmed script, the embedding script, the `classify` mode and its script, Semantic Find's guide | Semantic Find ranks with a built-in embedder and no other service; the `classify` feature answers from a built-in classifier; a model added from disk runs only after its script is confirmed, and not after the file changes; the fake engine serves the regression tests |
 | M5b | Speech on the engine (§2.6): `ml/whisper.js`, `ml/pocket_tts.js`, the live model's script, `ml/lib/`, the `speak` and `transcribe-live` bindings, `speak#Text`, the gateway's audio routes, prompts from text; `calls/captions@provider` and the stub removed | Each script on tiny random weights in the regression suite; one opt-in test per real model; captions, voicemail, dictation and voice notes run on a local model through their bindings |
@@ -696,8 +800,31 @@ D28 are in [Media](Media.md#5-decisions).
    things to decide with M0b's numbers:
    - Is the script overhead in a hot path small enough with the fused blocks of §2.1.1?
    - Which further operations go native?
+
+   M0b's answer (2026-12-06, §2.1.1): the overhead is small. On the CPU about 1% of an ASR decode step (103 calls,
+   32 ms) and under 2% of a TTS frame (821 calls, about 125 ms) is spent outside `ec.ml`'s calls, 2 to 3 µs a call,
+   and the embedder and reranker spend under 0.1% outside them (about 120 calls a forward, one fused layer a call).
+   Turning the count off changed no timing beyond the runs' noise. No operation needs to go native for overhead; the
+   time is in the native matrix multiplies at batch 1, bound by reading f32 weights. The candidates for native work
+   are therefore kernels, not script: matrix multiplies on bf16, f16 or 8-bit weights for the CPU, and the code
+   predictor's 15 small steps a frame (the largest share of a TTS frame), which a native loop would not speed up
+   unless it also changes how the weights are read.
 2. **The model defaults** (§2.3): Qwen3 first (D30 to D33). After M0b's numbers and the user's listening, the next
    steps: larger Qwen3 variants, a GPU for the live path, or the other candidates.
+
+   What M0b's numbers suggest (for the user's decision):
+   - **Embeddings and classification** are fine on a CPU for background work (1.7 documents of 253 tokens a second, a
+     label in 265 ms; 4.1 and 118 ms with Accelerate); nothing to change first.
+   - **Speech to text** keeps up on every target (RTF 0.08–0.26); the live `turn.final` needs Accelerate or a GPU,
+     or a cheaper stream (keeping the encoder's output for audio already seen instead of encoding the whole turn at
+     each partial and at `finish`).
+   - **Text to speech** is the bottleneck: 1.4–1.6x real time on the CPU. In order: weights at half precision or
+     8-bit on the CPU (candle's quantized matrix multiply, quantized in memory at load from the publisher's files:
+     nothing converted or hosted, to confirm against D15); then the GPU for the live path (Metal by default on Macs,
+     a CUDA build for servers); Pocket TTS (100M) as the CPU voice for calls if those fall short.
+   - **Larger variants** (1.7B) only on a GPU: the 0.6B models are already at the CPU's limit for the live path.
+   - **Fix first:** the weight cache's sharing across sessions (§2.3, Measured), which doubles memory per extra
+     session once the collector runs.
 3. **One microphone, several people.** Diarization for a room of people around one device; each leg is one speaker
    today.
 4. **Hardware detection without a GPU build** (§2.4): which of the ways named there, by licence and by platform.

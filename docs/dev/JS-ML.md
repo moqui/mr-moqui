@@ -310,8 +310,11 @@ Still, free what you are done with:
 - **`x.dispose()`** or **`ec.ml.dispose(value)`** frees a tensor object's hold on its storage now; the storage goes
   when nothing else holds it (another view, a cache, a layer). A method of a freed tensor throws
   `<method>: the tensor was disposed`.
-- **`ec.ml.memory()`** gives `{tensors, bytes, scopes}`: the live tensor objects, the bytes they declare and the
-  open scopes. A regression test fails a script whose live tensors or bytes grow per step.
+- **`ec.ml.memory()`** gives `{tensors, bytes, scopes, calls, native_ms}`: the live tensor objects, the bytes they
+  declare and the open scopes. A regression test fails a script whose live tensors or bytes grow per step. `calls`
+  and `native_ms` are the `ec.ml` calls the runtime made and the milliseconds spent in them, for measuring a script's
+  overhead: they count only while a measurement has turned the count on (`moqui_ml::js::count_calls`, never on in a
+  server), and stay 0 until it is. `scope` and `require` are counted but not timed, since they run script code.
 
 ## Errors
 

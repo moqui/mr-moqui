@@ -156,6 +156,34 @@ adds Metal at f32 and bf16. `tests/candle_bench.rs` (ignored) times candle's CPU
 `MOQUI_ML_BENCH_THREADS` sets the compute threads of these timings. Speed is measured in a release build (`--release`):
 the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
+## Performance
+
+Measured on an M1 Pro (6 performance cores, 32 GB) in release builds, one model per process
+(`crates/moqui-ml/tests/m0b.rs`; plans §2.3 and §2.7 have the whole tables). "CPU" is candle's own kernels, what the
+Linux packages run; `accelerate` and `metal` are build features. RTF is compute time over audio time (under 1 keeps up).
+
+| | CPU | CPU + Accelerate | Metal bf16 |
+| --- | --- | --- | --- |
+| Embedding: 253-token documents, 16 a call | 1.7/s | 4.1/s | 4.2/s |
+| Embedding: a short query alone | 100 ms | 135 ms | 27 ms |
+| Classification: 4 labels in one call | 1.06 s | 0.47 s | 0.26 s |
+| Speech to text: RTF (5.5 s clip / 65 s) | 0.26 / 0.21 | 0.21 / 0.16 | 0.09 / 0.08 |
+| Speech to text: a stream's final after a 5.5 s turn ends | 1.3 s | 0.7 s | 0.3 s |
+| Text to speech: RTF; first audio of a short sentence | 1.6; 0.26 s | 1.5; 0.25 s | 0.9; 0.11 s |
+| Memory after load (CPU: f32; Metal: bf16) | 2.5 / 2.5 / 3.7 / 4.4 GB | the same | about the files' size |
+
+The memory row is embedding / classification / speech to text / text to speech. A further session of a loaded model
+adds tens of MB, while its first session's state dict is alive (plans §2.3 has the caveat). Load takes 0.5 to 0.9 s
+from the page cache, 0.15 s for a session of a model already loaded.
+
+**On a CPU-only server**, expect the CPU column or slower (a server's memory bandwidth per core is usually lower, and
+these models are bound by it at batch 1; 4 compute threads did as well as 6):
+
+- embeddings, classification and transcription of recordings, voicemail and files run well in the background;
+- live captions keep up, but a stream's final text comes about 1.3 s after the speaker stops;
+- text to speech runs slower than real time (1.5x), so it suits prompts spoken ahead of time (`speak#Text`, cached by
+  text), not a live voice agent: the built-in speech worker needs a GPU (§2.7 of the plan).
+
 ## The store
 
 Models are kept under `ml@models-location` (the runtime's `models/` by default; the desktop and the phone use their app

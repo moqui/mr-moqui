@@ -2514,6 +2514,6 @@ interface MoquiMl {
     keep<T>(value: T): T;
     /** Frees the tensors in `value` (a tensor, or arrays and plain objects of them) now. */
     dispose(value: unknown): void;
-    /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes. */
-    memory(): { tensors: number; bytes: number; scopes: number };
+    /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes; with the engine's count of calls on (a measurement's, `moqui_ml::js::count_calls`), the `ec.ml` calls made and the milliseconds spent in them, else 0. */
+    memory(): { tensors: number; bytes: number; scopes: number; calls: number; native_ms: number };
 }
