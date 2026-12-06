@@ -381,13 +381,14 @@ checkpoints' bf16. The compute pool at its default (6 threads); the load average
   13 MB at a step's end, peak resident 4.32 GB against 4.32, 7.2 s against 7.8. On 65 s: 24 MB after each call, at
   most 73 MB, resident 4.17–4.23 GB over the rounds against 4.22–4.27 with `scope`, 69.3 s against 69.2. Nothing grew
   from round to round; `scope` still frees at once what the collector frees a little later.
-- **Weights shared only until the collector runs.** A session's weights are shared through the weight cache's weak
-  reference, held by the script's state dict object. The scripts keep the modules and drop `sd`, so once the collector
-  frees it the cache entry is dead while the tensors live on in the first session, and the next session loads a second
-  copy: in the reranker's run a third session opened after a few calls took 0.56 s (a cold load) and raised the
-  resident size from 2.6 to 5.6 GB, and the ASR run reached 8.4 GB the same way. A runtime should hold the state dicts
-  its script loaded until the session ends (or the cache key its tensors); until then the per-session figure above
-  holds only while the first state dict is alive.
+- **Weights were shared only until the collector ran (fixed).** A session's weights were shared through the weight
+  cache's weak reference, held by the script's state dict object. The scripts keep the modules and drop `sd`, so once
+  the collector freed it the cache entry was dead while the tensors lived on in the first session, and the next
+  session loaded a second copy: in the reranker's run a third session opened after a few calls took 0.56 s (a cold
+  load) and raised the resident size from 2.6 to 5.6 GB, and the ASR run reached 8.4 GB the same way. Now a session's
+  runtime holds every load its script made until it is dropped: the same reranker run (two sessions, three calls
+  each, then a third session) opens the third in 0.19 s and stays at 2.65 GB (5.57 GB before the fix), and ASR's in
+  0.15 s at 4.14 GB.
 - **The 4-thread pool** (`ml@threads` 4 with `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` 4, standing in for a 4-core
   server): ASR RTF 0.253 (CPU) and 0.193 (Accelerate), a turn's final in 1,339 and 655 ms; TTS RTF 1.44 and 1.38, first
   audio 238 and 212 ms. The same as 6 threads within a few percent: a decode step is bound by reading the weights
@@ -823,8 +824,8 @@ D28 are in [Media](Media.md#5-decisions).
      nothing converted or hosted, to confirm against D15); then the GPU for the live path (Metal by default on Macs,
      a CUDA build for servers); Pocket TTS (100M) as the CPU voice for calls if those fall short.
    - **Larger variants** (1.7B) only on a GPU: the 0.6B models are already at the CPU's limit for the live path.
-   - **Fix first:** the weight cache's sharing across sessions (§2.3, Measured), which doubles memory per extra
-     session once the collector runs.
+   - **Fixed:** the weight cache's sharing across sessions (§2.3, Measured), which doubled memory per extra session
+     once the collector ran.
 3. **One microphone, several people.** Diarization for a room of people around one device; each leg is one speaker
    today.
 4. **Hardware detection without a GPU build** (§2.4): which of the ways named there, by licence and by platform.

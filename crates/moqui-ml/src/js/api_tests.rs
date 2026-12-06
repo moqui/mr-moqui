@@ -160,6 +160,71 @@ fn weights_load_inside_the_model_directory_only() {
         .contains("no tensor named 'nope'"));
 }
 
+/// A safetensors file of one linear layer, `lin`, in a fresh directory of its own (the weight cache is the process's,
+/// so a test of its sharing reads a file no other test reads).
+fn one_layer(name: &str) -> (crate::store::scratch::Scratch, PathBuf) {
+    use candle_core::{Device, Tensor};
+    let scratch = crate::store::scratch::Scratch::new(name);
+    let path = scratch.path().join("m.safetensors");
+    let weight = Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &Device::Cpu).unwrap();
+    candle_core::safetensors::save(&std::collections::HashMap::from([("lin.weight", weight)]), &path).unwrap();
+    (scratch, path)
+}
+
+#[test]
+fn a_runtime_holds_the_weights_it_loaded_after_the_script_drops_its_state_dict() {
+    use crate::weights::cache::{is_cached, reads};
+    use crate::weights::LoadOptions;
+    let (scratch, path) = one_layer("hold");
+    let files = [path.clone()];
+    let cached = || is_cached(&files, &LoadOptions::default());
+    let first = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    // as a model script does: keep the modules, drop the state dict, and the collector runs
+    first
+        .eval("let sd = ec.ml.load('m.safetensors'); globalThis.lin = new ec.ml.nn.Linear(sd, 'lin'); sd = null")
+        .unwrap();
+    first.runtime.run_gc().unwrap();
+    assert!(cached(), "the weights a live runtime's modules use stay the cache's");
+    let second = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    assert_eq!(second.number("ec.ml.load('m.safetensors').keys().length"), 1.0);
+    second.runtime.run_gc().unwrap();
+    assert_eq!(reads(&path), 1, "the second runtime's load is the first one's");
+    assert_eq!(
+        first.text("JSON.stringify(lin.forward(ec.ml.tensor([[1, 1]])).tolist())"),
+        "[[3,7]]"
+    );
+    drop(first);
+    assert!(cached(), "the second runtime still holds them");
+    drop(second);
+    assert!(!cached(), "freed when the last runtime holding them is dropped");
+}
+
+#[test]
+fn a_runtime_holds_one_load_of_its_files_the_latest() {
+    use crate::weights::cache::is_cached;
+    use crate::weights::LoadOptions;
+    let (scratch, path) = one_layer("latest");
+    let files = [path.clone()];
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    js.eval("ec.ml.load('m.safetensors'); ec.ml.load('m.safetensors'); 1")
+        .unwrap();
+    let old = crate::weights::load(&files, &LoadOptions::default()).unwrap();
+    let wider = candle_core::Tensor::new(&[[1f32, 2.0, 3.0]], &candle_core::Device::Cpu).unwrap();
+    candle_core::safetensors::save(&std::collections::HashMap::from([("lin.weight", wider)]), &path).unwrap();
+    assert_eq!(
+        js.text("JSON.stringify(ec.ml.load('m.safetensors').shape('lin.weight'))"),
+        "[1,3]"
+    );
+    js.runtime.run_gc().unwrap();
+    assert!(is_cached(&files, &LoadOptions::default()), "the new load is held");
+    assert!(
+        crate::weights::load(&files, &LoadOptions::default()).is_ok_and(|now| !now.same_load(&old)),
+        "the files changed"
+    );
+    // the runtime let the old load go: only this test's handle has it
+    assert_eq!(old.holders(), 1);
+}
+
 #[test]
 fn tokenizers_encode_and_decode() {
     let fx: serde_json::Value =

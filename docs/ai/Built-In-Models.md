@@ -173,8 +173,8 @@ Linux packages run; `accelerate` and `metal` are build features. RTF is compute 
 | Memory after load (CPU: f32; Metal: bf16) | 2.5 / 2.5 / 3.7 / 4.4 GB | the same | about the files' size |
 
 The memory row is embedding / classification / speech to text / text to speech. A further session of a loaded model
-adds tens of MB, while its first session's state dict is alive (plans §2.3 has the caveat). Load takes 0.5 to 0.9 s
-from the page cache, 0.15 s for a session of a model already loaded.
+adds tens of MB, however long the first has run. Load takes 0.5 to 0.9 s from the page cache, 0.15 s for a session of
+a model already loaded.
 
 **On a CPU-only server**, expect the CPU column or slower (a server's memory bandwidth per core is usually lower, and
 these models are bound by it at batch 1; 4 compute threads did as well as 6):
@@ -244,6 +244,13 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    `dir`) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
    the session lives.
 
+**Weights are shared by every session.** The weight cache keys a load by its files (path, size, modified time and a
+hash of the header), dtype and device, and holds it only while something has it. A session's runtime holds every load
+its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
+the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
+since changed takes the old one's place). When the last session using the weights ends (unloaded when idle, or
+refused a reset), its runtime is dropped and the memory returns.
+
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
 request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request
 cannot outlive its session. A stop reaches only the calls sent before it. A session let go stops what it still runs,
@@ -299,7 +306,7 @@ environment name, `moqui_conf__ml__download=auto`):
   is served, then the one served longest ago.
 - **Admission**, before a load: the model's need (its weights at the dtype it runs in, from the safetensors headers,
   plus its working memory; only the working memory when the same weights at the same dtype and device are already
-  loaded, since the weight cache shares them) against the free memory less what loads under way will take, and
+  loaded, since the weight cache shares them for as long as a session of them is loaded) against the free memory less what loads under way will take, and
   `max-memory-mb` less what loaded models hold. A need estimated before a download is measured again from the files. Idle models are unloaded to make
   room; a model that still does not fit is refused with the numbers. System's fit mark (fits, tight, too large) is the
   same check.

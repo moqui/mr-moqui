@@ -30,8 +30,9 @@
 //!   a call's time spent outside them (meaningful on the CPU only: Metal's operations return before the GPU runs them).
 //! - `scope`: Qwen3-ASR's loop with `ec.ml.scope` as written, or (`MOQUI_M0B_NOSCOPE=1`) replaced by a plain call, so
 //!   that only the collector, pressed by the tensors' declared bytes (D25), frees the step's tensors.
-//! - `sessions`: `MOQUI_M0B_MODEL` opened `MOQUI_M0B_SESSIONS` times, the resident memory after each open and call
-//!   (the weights shared, §2.1.4).
+//! - `sessions`: `MOQUI_M0B_MODEL` opened `MOQUI_M0B_SESSIONS` times, the resident memory after each open and
+//!   `MOQUI_M0B_CALLS` calls on each, then `MOQUI_M0B_LATE` sessions opened after the calls (the weights shared,
+//!   §2.1.4, also once the collector has freed the first sessions' state dicts).
 //! - `legs`: `MOQUI_M0B_LEGS` agent legs in one process, each a Qwen3-ASR stream of a 5.5 s turn fed in real time and a
 //!   Qwen3-TTS voice speaking at the same time (§2.7's concurrency target).
 
@@ -1008,7 +1009,13 @@ fn sessions() {
         _ => (Mode::Tts, "qwen3_tts.js"),
     };
     let log = Log::default();
-    let engine = engine(&log, device, n + 1);
+    // MOQUI_M0B_LATE: sessions opened after the calls, once the collector has run (a load that still shares the
+    // weights is warm and adds only its working memory), each then called once
+    let late: usize = std::env::var("MOQUI_M0B_LATE")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    let engine = engine(&log, device, n + late + 1);
     // MOQUI_M0B_WRAP: `plain` or `peak` runs the script inside the measuring wrapper, else as it is
     let dir = scratch("sessions");
     let path = match std::env::var("MOQUI_M0B_WRAP").as_deref() {
@@ -1041,31 +1048,43 @@ fn sessions() {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(1);
+    let call = |s: &Session| match mode {
+        Mode::Embed => embed(s, &short_texts()),
+        Mode::Classify => {
+            classify(
+                s,
+                "My invoice shows a double charge.",
+                &["billing".into(), "sales".into()],
+                None,
+            );
+        }
+        Mode::Stt => {
+            transcribe(s, &fox);
+        }
+        _ => {
+            speak(s, SAY_SHORT);
+        }
+    };
     let mut after_call = Vec::new();
     for s in opened.iter().flat_map(|s| std::iter::repeat_n(s, calls)) {
-        match mode {
-            Mode::Embed => embed(s, &short_texts()),
-            Mode::Classify => {
-                classify(
-                    s,
-                    "My invoice shows a double charge.",
-                    &["billing".into(), "sales".into()],
-                    None,
-                );
-            }
-            Mode::Stt => {
-                transcribe(s, &fox);
-            }
-            _ => {
-                speak(s, SAY_SHORT);
-            }
-        }
+        call(s);
         after_call.push(rss_mb());
+    }
+    let (mut late_open_s, mut late_rss) = (Vec::new(), Vec::new());
+    for i in 0..late {
+        let started = Instant::now();
+        let session = engine.open(&model, "m0b-late", json!({})).expect("opens late");
+        late_open_s.push(started.elapsed().as_secs_f64());
+        println!("  late open {i}: {:?}", started.elapsed());
+        call(&session);
+        late_rss.push(rss_mb());
+        opened.push(session);
     }
     report(
         &id,
         &label,
-        json!({"rss_before_mb": before, "rss_after_open_mb": rss, "rss_after_call_mb": after_call}),
+        json!({"rss_before_mb": before, "rss_after_open_mb": rss, "rss_after_call_mb": after_call,
+               "late_open_s": late_open_s, "rss_after_late_mb": late_rss}),
     );
     drop(opened);
     engine.shutdown();

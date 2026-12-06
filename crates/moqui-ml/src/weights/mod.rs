@@ -20,13 +20,13 @@
 //! - A GGUF's quantized tensors stay quantized, for [`StateDict::matmul`] (candle's `QMatMul`); its f32, f16 and bf16
 //!   tensors load as the others do.
 //! - Each load goes through a process-wide cache keyed by the files' canonical paths, their identity (size, modified
-//!   time and a hash of the header) and the dtype and device, so every session shares one copy; the whole file's hash is
-//!   a check when asked (cache.rs).
+//!   time and a hash of the header) and the dtype and device, so every session shares one copy for as long as one
+//!   holds it (a session's runtime holds its loads); the whole file's hash is a check when asked (cache.rs).
 //! - Every file, an index's shards included, resolves inside [`LoadOptions::root`] when one is given, and a shard is
 //!   named by a plain relative path.
 //! - A pickle (`.pth`, `.pt`, `.bin`, `.ckpt`, `.pkl`) is refused by its extension: unpickling runs code.
 
-mod cache;
+pub(crate) mod cache;
 mod gguf;
 mod safetensors;
 
@@ -373,6 +373,19 @@ impl StateDict {
     /// Whether two views share one load (the cache's test).
     pub fn same_load(&self, other: &StateDict) -> bool {
         Arc::ptr_eq(&self.loaded, &other.loaded)
+    }
+
+    /// How many state dicts and holders share this load (for the tests).
+    #[cfg(test)]
+    pub(crate) fn holders(&self) -> usize {
+        Arc::strong_count(&self.loaded)
+    }
+
+    /// Whether two loads are of the same files at the same dtype and device (one may be a read of them since changed).
+    pub fn same_files(&self, other: &StateDict) -> bool {
+        self.loaded.files == other.loaded.files
+            && self.loaded.dtype == other.loaded.dtype
+            && crate::device::device_name(&self.loaded.device) == crate::device::device_name(&other.loaded.device)
     }
 }
 
