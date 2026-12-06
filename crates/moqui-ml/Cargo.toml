@@ -28,6 +28,13 @@ realfft = { workspace = true }
 serde_json = { workspace = true }
 # A weight file's identity: a hash of its header, or of the whole file when asked (src/weights/cache.rs).
 sha2 = { workspace = true }
+# The `ec.ml` bindings (src/js): the script engine model scripts run on, the audio decoder and resampler they reach
+# through `ec.ml.audio`, Jinja for chat templates, and a tensor's storage as typed array bytes.
+quickjs-oxide = { workspace = true }
+moqui-audio = { workspace = true }
+minijinja = { workspace = true }
+minijinja-contrib = { workspace = true }
+bytemuck = { workspace = true }
 
 [lints]
 workspace = true

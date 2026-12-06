@@ -21,14 +21,16 @@
 //! - [`tokenizer`]: Hugging Face tokenizers from `tokenizer.json`, from `vocab.json` and `merges.txt`, or from a GGUF.
 //! - [`ops`]: the fused blocks: scaled dot product attention, RoPE, the norms, softmax, sampling and a key/value cache.
 //! - [`audio`]: the FFT, STFT and its inverse, mel filter banks and spectrograms, Whisper's log-mel features.
+//! - [`js`]: the `ec.ml` bindings on quickjs-oxide (§2.1.2): PyTorch's names for model scripts, `js::install`.
 //!
 //! Every function takes and gives `candle_core::Tensor`s with PyTorch's layouts and meaning (§2.1.2), and fails with
 //! an [`Error`] that names the operation, its operands' shapes and dtypes, and why. No framework dependency: the
-//! server, the desktop app and the Android app link it, and the `ec.ml` bindings sit on top.
+//! server, the desktop app and the Android app link it; the `ec.ml` bindings ([`js`]) sit on top.
 
 pub mod audio;
 pub mod device;
 pub mod error;
+pub mod js;
 pub mod ops;
 pub mod tokenizer;
 pub mod weights;

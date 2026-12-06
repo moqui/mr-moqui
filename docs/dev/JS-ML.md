@@ -1,0 +1,270 @@
+# ec.ml: the model script API
+
+What a model script has: `ec.ml`, PyTorch's names on candle, and `ec.logger`. It is for someone writing or porting a
+model script (an embedding model, speech to text, text to speech, a small chat model) from a Python reference. The
+design is [Machine-Learning §2.1](../../plans/Machine-Learning.md#21-the-engine-moqui-ml-and-ecml); the bindings are
+`crates/moqui-ml/src/js` and the declarations (`MoquiMlEc`, `MoquiMl`, `MoquiTensor`) are in `moqui-host.d.ts`
+([JS-Types-Tooling](JS-Types-Tooling.md)).
+
+Contents: [The rules](#the-rules) · [Model scripts](#model-scripts) · [Making tensors](#making-tensors) ·
+[A tensor](#a-tensor) · [Shape](#shape) · [Indexing](#indexing) · [Math](#math) · [Out](#out) · [ec.ml.F](#ecmlf) ·
+[ec.ml.nn](#ecmlnn) · [Weights](#weights) · [Generating](#generating) · [Audio](#audio) · [Tokens](#tokens) ·
+[Libraries](#libraries) · [Devices](#devices) · [Memory](#memory) · [Errors](#errors) ·
+[Differences from PyTorch](#differences-from-pytorch)
+
+## The rules
+
+- **PyTorch's names and meaning**, snake_case included: broadcasting, `dim` with negative dims, `keepdim`,
+  `torch.nn.functional`'s names. A reference implementation ports line by line. Our additions use the same style
+  (`to_array`, `slice`, `chat_template`, `rope`).
+- **Methods, not operators**: `a.add(b)`, `a.matmul(b)`. A binary method takes a tensor or a number.
+- **Keyword arguments** go in PyTorch's positional order, or in a trailing options object:
+  `F.conv1d(x, w, b, 2, 1)` and `F.conv1d(x, w, b, {stride: 2, padding: 1})` are the same.
+- **Data crosses only at the edges**, as typed arrays, one copy each way: `ec.ml.tensor(float32Array)` in,
+  `x.to_array()` out. Nothing loops over elements in the script; what candle lacks is native (`einsum`, `topk`,
+  `sort` along any dim, `pad`'s modes, `interpolate`, the LSTM, ...).
+- **Inference only**: no autograd, no optimizer. `F.dropout` is the identity.
+- **No complex numbers**: `audio.stft` gives `{real, imag}` and `audio.istft` takes them.
+
+## Model scripts
+
+A model script is a file whose value is an object of functions, `({ load(weights, conf) {...}, embed(model, texts)
+{...} })`, run in a runtime of its own with a global `ec` that has only `ml` and `logger`: no transaction, entity,
+resource or network access, and weight files only inside the model's directory. The contract by mode (§2.1.3):
+
+| Mode | Functions |
+| --- | --- |
+| all | `load(weights, conf) -> model`, run once per session over weights the process already holds |
+| `embed` | `embed(model, texts, {kind}) -> [Float32Array]` |
+| `classify` | `classify(model, text, {labels, schema}) -> {label, scores}`, `labels(model)` |
+| `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
+| `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
+| `vad` | `open(model)` giving `push(pcm)` |
+| `chat` | `info(model)`, `generate(model, messages, {max_tokens, temperature, stop, tools}, onToken)` |
+
+A callback that returns `false` ends a `speak` or `generate` loop. The session's interrupt stops a script that does
+not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
+
+```js
+({
+  load(weights, conf) {
+    return {
+      embed: new ec.ml.nn.Embedding(weights, 'model.embed_tokens'),
+      norm: new ec.ml.nn.RMSNorm(weights, 'model.norm', {eps: conf.rms_norm_eps}),
+      tok: ec.ml.tokenizer('.'),
+    };
+  },
+  embed(model, texts) {
+    return texts.map((text) => ec.ml.scope(() => {
+      const ids = ec.ml.tensor(model.tok.encode(text)).unsqueeze(0);
+      const h = model.norm.forward(model.embed.forward(ids));
+      return ec.ml.F.normalize(h.mean(1), {dim: -1}).squeeze(0).to_array();
+    }));
+  },
+})
+```
+
+## Making tensors
+
+| `ec.ml` | PyTorch | Notes |
+| --- | --- | --- |
+| `tensor(data, {dtype, device, shape})` | `torch.tensor` | a typed array or `ArrayBuffer` (one copy; `shape` reshapes it), nested arrays, a number, or a tensor (copied) |
+| `zeros(...size, opts)`, `ones`, `full(size, value, opts)` | the same | size as numbers or one array |
+| `zeros_like(x)`, `ones_like(x)`, `full_like(x, v)` | the same | |
+| `arange(end)`, `arange(start, end, step)` | `torch.arange` | int64 when every bound is a whole number |
+| `linspace(start, end, steps)` | the same | |
+| `randn(...size, {seed})`, `rand` | the same | seeded by `manual_seed(n)` or `{seed}` |
+| `eye(n, m)` | the same | |
+| `cat(tensors, dim)`, `stack(tensors, dim)` | the same | dtypes promoted |
+| `where(cond, x, y)` | `torch.where` | `x`, `y` tensors or numbers |
+| `einsum(eq, ...tensors)` | `torch.einsum` | `...`, implicit output; not a repeated label within one operand |
+| `hann_window(n, {periodic})` | `torch.hann_window` | |
+
+A typed array keeps its kind: `Float32Array` float32, `Float64Array` float64, `Int32Array` int32, `Int16Array`
+int16, `Uint8Array` uint8, `Uint32Array` uint32, `BigInt64Array` int64. The dtype names are PyTorch's
+(`'float32'`, `'float16'`, `'bfloat16'`, `'float64'`, `'int64'`, `'int32'`, `'int16'`, `'uint8'`, `'uint32'`;
+`'bool'` is `'uint8'`), also as constants (`ec.ml.float16`). A device is `'cpu'`, `'metal'`, `'cuda:1'` or `'auto'`;
+the session's device is the default.
+
+## A tensor
+
+`shape` (an array), `dtype`, `device`, `ndim`, `dim()`, `size(d)`, `numel()`, `to(dtype | device | {dtype, device} |
+tensor)`, `float()`, `half()`, `bfloat16()`, `double()`, `long()`, `int()`, `bool()`, `contiguous()`,
+`is_contiguous()`, `clone()`, `detach()`, `dispose()`, `toString()`.
+
+## Shape
+
+`view(...size)` (as `reshape`: it copies when the layout needs it), `reshape`, `transpose(d0, d1)`, `t()`,
+`permute(...dims)`, `unsqueeze(d)`, `squeeze(d?)`, `expand(...size)` (`-1` keeps a dim), `repeat(...times)`,
+`flatten(start, end)`, `chunk(n, dim)` and `split(size | sizes, dim)` (arrays of tensors), `flip(dims)`,
+`roll(shifts, dims)`.
+
+## Indexing
+
+`narrow(dim, start, length)`, `select(dim, index)`, `slice(dim, start, end, step)` (ours: `x[:, a:b:s]` with Python's
+bounds, negative and clamped; a step above 1 copies), `index_select(dim, index)`, `gather(dim, index)`,
+`scatter(dim, index, src)` and `scatter_add` (out of place, `src` a tensor or a number), `masked_fill(mask, value)`,
+`tril(diagonal)`, `triu(diagonal)`, `where(cond, other)`. An index may be int64, int32, uint32 or uint8.
+
+## Math
+
+- Elementwise with broadcasting: `add`, `sub`, `mul`, `div` (integers divide to float32), `pow` (negative bases
+  work; integers to integer powers stay integers, a negative one is refused), `maximum`, `minimum`; comparisons `eq`, `ne`, `gt`, `ge`, `lt`, `le` give uint8.
+- `matmul` with PyTorch's rules for 1-d operands and broadcast batch dims.
+- Unary: `exp`, `log`, `sqrt`, `rsqrt`, `sin`, `cos`, `tanh`, `sigmoid`, `erf`, `abs`, `neg`, `floor`, `ceil`,
+  `round` (ties to even), `sign`, `square`, `reciprocal`, `relu`, `clamp(min, max)` (either may be `null`).
+- Reductions: `sum` (of integers or bool: int64), `mean` (floating point only, as in PyTorch) (`dim` a number, a
+  list or none; `keepdim`), `std` and `var` (`unbiased`, or
+  `{correction, keepdim}`), `norm(p, dim, keepdim)` (`p` 2, 1, any number, `Infinity`), `max` and `min` (no dim: a
+  0-d tensor; a dim: `[values, indices]`; a tensor: elementwise), `argmax`, `argmin`, `cumsum`.
+- `softmax(dim)`, `log_softmax(dim)`, `topk(k, dim, largest, sorted)`, `sort(dim, descending)` (stable),
+  `argsort`, `multinomial(n, replacement, {seed})`.
+
+`max(dim)`, `min(dim)`, `topk` and `sort` give `[values, indices]`, an array that also reads as `.values` and
+`.indices`; indices are int64.
+
+## Out
+
+`to_array()` gives the elements, row-major, as a typed array of their kind (float16 and bfloat16 as `Float32Array`,
+int64 as `BigInt64Array`; `x.int().to_array()` for an `Int32Array`). `item()` gives a number, `tolist()` nested arrays.
+
+## ec.ml.F
+
+| `ec.ml.F` | Notes |
+| --- | --- |
+| `linear(x, weight, bias)` | |
+| `conv1d`, `conv2d(x, w, b, stride, padding, dilation, groups)` | padding a number, a pair, `'same'` or `'valid'`; unbatched input; conv2d's stride and dilation equal in both dims |
+| `conv_transpose1d(x, w, b, stride, padding, output_padding, groups, dilation)` | |
+| `layer_norm(x, shape, w, b, eps)`, `rms_norm(x, shape, w, eps)`, `group_norm(x, groups, w, b, eps)` | |
+| `batch_norm(x, mean, var, w, b, training=false, momentum, eps)` | inference only: `training` true is refused |
+| `embedding(ids, weight)` | |
+| `gelu(x, {approximate})`, `silu`, `relu`, `sigmoid`, `tanh`, `elu(x, alpha)`, `leaky_relu(x, slope)`, `glu(x, dim)` | gelu exact unless `'tanh'` |
+| `softmax(x, dim)`, `log_softmax`, `normalize(x, p, dim, eps)`, `dropout(x)` | dropout is the identity |
+| `pad(x, pads, mode, value)` | constant (negative pads crop), reflect, replicate, circular |
+| `interpolate(x, {size, scale_factor, mode, align_corners})` | nearest, linear, bilinear, trilinear |
+| `scaled_dot_product_attention(q, k, v, attn_mask, {is_causal, causal, scale})` | fused; grouped-query heads; a float or boolean mask; `causal: 'bottom_right'` for a step over a cache; a fully masked row stays finite |
+| `rope(x, cos, sin, {style, layout})` | ours: `'half'` (Qwen3, Llama in transformers) or `'interleaved'`; cos and sin per pair or Hugging Face's full width (told by width) |
+| `rope_cos_sin(positions, rot, {theta, offset})` | ours: `[cos, sin]`, `(positions, rot / 2)` |
+
+## ec.ml.nn
+
+Each class is made from a state dict and a weight prefix, as `load_state_dict` would fill it, and has `forward(x)`,
+`weight` and `bias`: `new ec.ml.nn.Linear(sd, 'model.layers.0.mlp.up_proj')` (`new` is optional). What the weights do
+not tell is an option.
+
+| Class | Weights | Options |
+| --- | --- | --- |
+| `Linear` | `weight`, `bias` | a GGUF's quantized weight gives a quantized Linear |
+| `Conv1d`, `Conv2d` | `weight`, `bias` | `stride`, `padding`, `dilation`, `groups` |
+| `ConvTranspose1d` | `weight`, `bias` | the same and `output_padding` |
+| `Embedding` | `weight` | |
+| `LayerNorm`, `RMSNorm` | `weight`, `bias` | `eps` |
+| `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
+| `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
+| `LSTM` | `weight_ih_l{k}`, `weight_hh_l{k}`, `bias_ih_l{k}`, `bias_hh_l{k}`, `_reverse` | `batch_first`, `num_layers`; `forward(x, [h0, c0])` gives `[output, [h, c]]` |
+
+Weight norm (`weight_g` and `weight_v`, or `parametrizations.weight.original0` and `original1`) is folded into the
+weight when the module is made, along the dim `weight_g` keeps (the one it does not reduce to 1).
+
+## Weights
+
+`ec.ml.load(files, {dtype, device, verify})` reads one or more `.safetensors` files, a `model.safetensors.index.json`
+or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`, `shape(name)`, `keys()`,
+`prefix(p)`, `meta(key?)`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
+absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
+([moqui-ml](../../crates/moqui-ml/README.md)); floating point loads at float32 on the CPU unless a dtype is asked for.
+A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes one from tensors (tests, derived
+weights).
+
+## Generating
+
+- `new ec.ml.KVCache({dim: 2, max_len})`: `append(k, v)` gives the keys and values so far, grown in place;
+  `k`, `v`, `length`, `max_len`, `truncate(n)`, `reset()`, `clone()`.
+- `ec.ml.sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})`: a token id for `(vocab,)`,
+  an array for `(batch, vocab)`; temperature 0 is greedy. Without `seed` it draws from `manual_seed`'s generator;
+  `new ec.ml.Sampler(seed).sample(logits, opts)` keeps a generator of its own for a decoding loop.
+- `ec.ml.chat_template(template, messages, {tools, add_generation_prompt, ...extra})` renders a Hugging Face chat
+  template as transformers' `apply_chat_template` does (minijinja with `trim_blocks`, `lstrip_blocks`, loop controls,
+  `namespace`, Python's string and dict methods, `raise_exception`, `strftime_now`, and Python's `tojson`). Every
+  extra option is a template variable (`enable_thinking`, `bos_token`). A template is downloaded data and renders
+  natively, so a render is bounded: minijinja's fuel (2,000,000: one per instruction and per 64 bytes made), 50
+  levels of recursion and 4 MiB of output; past any of them it throws.
+
+## Audio
+
+`ec.ml.audio`: `decode(bytes, {rate, max_seconds})` (WAV or Ogg Opus to a float32 signal at `rate`, 16000 by
+default, from 1000 to 192000; at most `max_seconds`, 600 by default), `resample(x, from, to)` (at 16-bit precision, the call audio's resampler), `mel_spectrogram(x, opts)` and
+`mel_filterbank(opts)` (torchaudio's names and defaults; `norm`, `mel_scale`), `stft(x, {n_fft, hop_length,
+win_length, window, center, pad_mode, normalized})` giving `{real, imag}`, `istft(real, imag, {..., length})`, and
+`whisper_log_mel(x, {n_mels})` (ours: Whisper's and Qwen3-ASR's features).
+
+## Tokens
+
+`ec.ml.tokenizer(source)`: a `tokenizer.json`, a directory (its `tokenizer.json`, or `vocab.json` and `merges.txt`),
+a `.gguf`, or a GGUF state dict. Each file a directory's tokenizer reads must resolve inside the model's directory. `encode(text, {add_special_tokens})` gives an `Int32Array`;
+`decode(ids, {skip_special_tokens})` takes an array, a typed array or a tensor; `token_to_id`, `id_to_token`,
+`vocab_size`.
+
+## Libraries
+
+`ec.ml.require(name)` loads a shared library (`require('lib/transformer.js')`) from the first of the session's
+library roots that has it (a component's `ml/` directory). The name is a plain relative path; the file must resolve
+inside its root. It runs once per runtime as a script module whose value is an object, `({ ... })`, and every later
+`require` of it gives the same value. A library may require others; a cycle is an error.
+
+## Devices
+
+`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default}`; the session's is
+`default`. The hardware detection may add to each entry.
+
+## Memory
+
+A tensor's storage is outside the script's heap. What holds memory declares it to the collector, so tensors press it
+as heap bytes do and count toward the runtime's heap cap:
+
+- **A tensor object** declares its storage's bytes. Every object over one storage declares it (a `narrow`, a
+  `reshape` or a `transpose` keeps the whole storage alive however long its base lives), so the count errs high,
+  never low.
+- **A loaded checkpoint's tensor declares 0**, and so does any view of it (`sd.get(name)`, `w.t()`, a layer's
+  `weight`): the weights are the process's shared cache, which the model's admission control accounts for, not each
+  session's heap. A tensor computed from a weight (`w.mul(2)`, `w.t().contiguous()`, a dequantized GGUF weight) is
+  counted.
+- **A `KVCache`** declares its key and value buffers; **a state dict made from tensors** the tensors it holds; **an
+  `nn` layer** what it holds that its state dict does not (a folded weight norm, an LSTM's summed biases).
+- **An operation whose size the script sets** (`zeros`, `randn`, `full`, `arange`, `repeat`, `pad`,
+  `interpolate`, a convolution, a broadcasting `add`, `matmul`, `cat`, `audio.decode`, `audio.resample`) reserves its
+  bytes against the cap before it allocates: past it, a `RangeError` names the operation and the size, and nothing is
+  allocated. (Below 1 MiB the cap is checked right after.)
+
+Still, free what you are done with:
+
+- **`ec.ml.scope(fn)`** frees every tensor made while `fn` runs when it returns, except those in its result (a
+  tensor, or arrays and plain objects holding tensors, own data properties only, at most 64 deep and 10,000
+  containers; past that it throws), which pass to the enclosing scope. On a throw it frees them all. Put one around
+  every step of a loop.
+- **`ec.ml.keep(x)`** takes the tensors in `x` out of every open scope: state that lives across steps (an LSTM's
+  `[h, c]`, a stream's buffer).
+- **`x.dispose()`** or **`ec.ml.dispose(value)`** frees a tensor object's hold on its storage now; the storage goes
+  when nothing else holds it (another view, a cache, a layer). A method of a freed tensor throws
+  `<method>: the tensor was disposed`.
+- **`ec.ml.memory()`** gives `{tensors, bytes, scopes}`: the live tensor objects, the bytes they declare and the
+  open scopes. A regression test fails a script whose live tensors or bytes grow per step.
+
+## Errors
+
+Every failure is a JavaScript exception the script can catch. An operation's names the operation, its operands' shapes
+and dtypes, and why: `matmul (input [2, 3] f32, other [4, 5] f32): shape mismatch in matmul`. A wrong argument is a
+`TypeError` (`add: expected a Tensor or a number`) or a `RangeError` (`transpose: dim 5 is out of range for a tensor
+of rank 2`). The session's interrupt and the heap cap are the engine's own (`out of memory` is catchable).
+
+## Differences from PyTorch
+
+- Nested JavaScript arrays give float32 unless a `dtype` says: JavaScript does not tell `1` from `1.0`. `arange` with
+  whole-number bounds gives int64, as in PyTorch.
+- `bool` is uint8, and comparisons give uint8.
+- `view` copies when the layout needs it, as `reshape` does.
+- `randn`, `rand` and `multinomial` are seeded and reproducible, but not PyTorch's stream: the same seed does not
+  give PyTorch's numbers.
+- `einsum` does not take a label repeated within one operand (a diagonal, `ii->i`).
+- `conv2d` needs the same stride and dilation in both dims; `audio.resample` works at 16-bit precision.
+- No complex dtype, no autograd, no in-place methods (`add_`).

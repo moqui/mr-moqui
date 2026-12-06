@@ -515,6 +515,16 @@ candle-nn = { version = "0.11.1", default-features = false }
 tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
 # The real FFT of moqui-ml's STFT and mel spectrogram, on rustfft. MIT OR Apache-2.0, pure Rust.
 realfft = "3.5"
+# `ec.ml.chat_template` (moqui-ml src/js): the Jinja that Hugging Face's chat templates are written in, with loop controls,
+# `namespace`, insertion-ordered maps (tool schemas print in their own order) and fuel (a downloaded template is bounded in
+# work and in the bytes it makes). Apache-2.0, pure Rust, no serde.
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "macros", "multi_template", "adjacent_loop_items", "std_collections", "loop_controls", "preserve_order", "fuel"] }
+# Python's string, list and dict methods in those templates (`startswith`, `split`, `strip`, `items`), as Jinja under
+# transformers has them. Apache-2.0.
+minijinja-contrib = { version = "3.1", default-features = false, features = ["pycompat"] }
+# A tensor's storage as bytes for a typed array, one copy (moqui-ml src/js, plans §2.1.2 rule 5). Already in the graph
+# through candle. Zlib OR Apache-2.0 OR MIT.
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 
 # --- moqui-browser ---
 # The browser's local database (plans/archive/Wasm.md). bundled compiles the SQLite amalgamation with the

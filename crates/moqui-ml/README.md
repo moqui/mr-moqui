@@ -18,6 +18,10 @@ layouts and meaning; an `Error` names the operation, its operands' shapes and dt
   a fully masked row stays finite), `rope` (half and interleaved, cos and sin per pair or Hugging Face's full width), `rms_norm`, `layer_norm`, `group_norm`, `softmax`, `log_softmax`, `sample` and `KVCache`.
 - `src/audio`: `rfft`/`irfft`, `stft`/`istft` (real and imaginary tensors), `hann_window`, `mel_filterbank` (HTK and
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
+- `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
+  `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
+- `src/js`: the `ec.ml` bindings on quickjs-oxide ([JS-ML](../../docs/dev/JS-ML.md)): `js::install(context, MlEnv)`
+  puts a global `ec` with only `ml` and `logger` on a model script's context.
 
 The crate builds at opt-level 3 in dev and test (`.cargo/config.toml`), as its audio loops need.
 
@@ -39,4 +43,6 @@ target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/ops.py
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/audio.py [--real]
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/tokenizer.py [--real]
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/weights.py
+target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/js_ops.py           # ec.ml against PyTorch
+target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/js_chat_template.py # needs qwen3-embedding-0.6b
 ```

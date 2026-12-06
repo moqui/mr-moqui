@@ -1,0 +1,386 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The rest of `ec.ml`'s surface: errors that name the operation, shapes and dtypes and are catchable; members and
+//! conversions out; weights inside the model's directory only; tokenizers; `require`; seeded sampling; the logger.
+
+use std::path::PathBuf;
+
+use super::test_util::{js, runtime_with};
+use super::LogLevel;
+
+fn testdata(area: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(area)
+}
+
+#[test]
+fn a_shape_mismatch_names_the_op_shapes_and_dtypes_and_is_catchable() {
+    let js = js();
+    let message = js.text(
+        "try { ec.ml.ones(2, 3).matmul(ec.ml.ones([4, 5], {dtype: 'float64'})); 'no error' } catch (e) { e.message }",
+    );
+    assert!(
+        message.starts_with("matmul (input [2, 3] f32, other [4, 5] f64)"),
+        "{message}"
+    );
+    let add = js.error("ec.ml.ones(2, 3).add(ec.ml.ones(4))");
+    assert!(add.starts_with("Error: add (input [2, 3] f32, other [4] f32)"), "{add}");
+    let conv = js.error("ec.ml.F.conv1d(ec.ml.ones(1, 3, 8), ec.ml.ones(2, 4, 3))");
+    assert!(
+        conv.contains("conv1d (input [1, 3, 8] f32, weight [2, 4, 3] f32)"),
+        "{conv}"
+    );
+    assert!(js.error("ec.ml.ones(2).add('x')").starts_with("TypeError: add"));
+    assert!(js
+        .error("ec.ml.ones(2, 3).transpose(0, 5)")
+        .starts_with("RangeError: transpose: dim 5"));
+    assert!(js.error("ec.ml.ones(2).to('float8')").contains("unknown device"));
+    let einsum = js.error("ec.ml.einsum('ij,jk->ik', ec.ml.ones(2, 3), ec.ml.ones(4, 5))");
+    assert!(
+        einsum.contains("einsum 'ij,jk->ik'") && einsum.contains("[2, 3] f32"),
+        "{einsum}"
+    );
+}
+
+#[test]
+fn members_and_data_out() {
+    let js = js();
+    assert_eq!(js.text("JSON.stringify(ec.ml.zeros(2, 3).shape)"), "[2,3]");
+    assert_eq!(
+        js.text("ec.ml.zeros(2).dtype + ' ' + ec.ml.arange(3).dtype + ' ' + ec.ml.zeros(1).device"),
+        "float32 int64 cpu"
+    );
+    assert_eq!(
+        js.number("ec.ml.zeros(2, 3, 4).size(-1) + ec.ml.zeros(2, 3).dim() * 10 + ec.ml.zeros(5).numel() * 100"),
+        524.0
+    );
+    assert_eq!(
+        js.text("String(ec.ml.zeros(2, 2).to('float16'))"),
+        "Tensor(shape=[2, 2], dtype=float16, device=cpu)"
+    );
+    assert_eq!(
+        js.text(
+            "[ec.ml.ones(2).to_array(), ec.ml.arange(2).to_array(), ec.ml.ones(1, {dtype: 'int32'}).to_array(),
+              ec.ml.ones(1).bool().to_array(), ec.ml.ones(1).half().to_array(), ec.ml.ones(1).double().to_array()]
+              .map(a => a.constructor.name).join()"
+        ),
+        "Float32Array,BigInt64Array,Int32Array,Uint8Array,Float32Array,Float64Array"
+    );
+    assert_eq!(
+        js.number("ec.ml.tensor(new Float32Array([1, 2, 3, 4]), {shape: [2, 2]}).sum().item()"),
+        10.0
+    );
+    assert_eq!(
+        js.text("JSON.stringify(ec.ml.arange(4).view(2, 2).tolist())"),
+        "[[0,1],[2,3]]"
+    );
+    assert_eq!(
+        js.text("JSON.stringify(Array.from(ec.ml.tensor(new Float32Array([1.5, -2])).mul(2).to_array()))"),
+        "[3,-4]"
+    );
+    // a sliced typed array crosses with its own offset and length
+    assert_eq!(
+        js.text("JSON.stringify(ec.ml.tensor(new Float32Array([9, 1, 2, 9]).subarray(1, 3)).tolist())"),
+        "[1,2]"
+    );
+    assert!(js.error("ec.ml.ones(3).item()").contains("one element"));
+    assert_eq!(
+        js.text("typeof ec.ml.devices()[0].name + ec.ml.devices()[0].default"),
+        "stringtrue"
+    );
+}
+
+#[test]
+fn seeded_random_and_sampling_repeat() {
+    let js = js();
+    let same = js.text(
+        "const a = ec.ml.randn(50, {seed: 3}), b = ec.ml.randn(50, {seed: 3});
+         ec.ml.manual_seed(5); const c = ec.ml.rand(4); ec.ml.manual_seed(5); const d = ec.ml.rand(4);
+         const m = ec.ml.tensor([0, 0, 1, 3]).multinomial(3, true, {seed: 1});
+         const s = ec.ml.tensor([[0, 0, 5], [9, 0, 0]]);
+         JSON.stringify([a.eq(b).sum().item(), c.eq(d).sum().item(), m.tolist().every(i => i >= 2),
+                         ec.ml.sample(s, {temperature: 0}), ec.ml.sample(s.select(0, 0), {seed: 2}),
+                         Math.abs(a.mean().item()) < 0.5, a.std().item() > 0.5 && a.std().item() < 1.5,
+                         ec.ml.tensor([1, 1, 0]).multinomial(2).sort().values.tolist()])",
+    );
+    assert_eq!(same, "[50,4,true,[2,0],2,true,true,[0,1]]");
+    assert!(js
+        .error("ec.ml.tensor([1, 0, 0]).multinomial(2)")
+        .contains("without replacement"));
+}
+
+#[test]
+fn weights_load_inside_the_model_directory_only() {
+    let dir = testdata("weights");
+    let js = runtime_with(64 * 1024 * 1024, Some(dir.clone()));
+    let report = js.text(
+        "const sd = ec.ml.load('tiny.safetensors');
+         const layer = sd.prefix('model.layers.0');
+         const lin = new ec.ml.nn.Linear(sd, 'model.layers.0');
+         JSON.stringify([sd.format, sd.has('model.norm.weight'), layer.keys(), sd.shape('model.layers.0.weight'),
+                         lin.forward(ec.ml.tensor([[1, 0, 0]])).tolist(), layer.get('bias').tolist()])",
+    );
+    assert_eq!(
+        report,
+        "[\"safetensors\",true,[\"bias\",\"weight\"],[2,3],[[2,-0.5]],[1.5,-2.5]]"
+    );
+    let absolute = dir.join("tiny.safetensors");
+    assert_eq!(
+        js.number(&format!(
+            "ec.ml.load({:?}).keys().length",
+            absolute.display().to_string()
+        )),
+        4.0
+    );
+    let outside = js.error(&format!(
+        "ec.ml.load({:?})",
+        testdata("tokenizer").join("tiny.json").display().to_string()
+    ));
+    assert!(
+        outside.contains("outside the model's directory") || outside.contains("refused"),
+        "{outside}"
+    );
+    assert!(
+        js.error("ec.ml.load('../tokenizer/tiny.json')").contains("outside"),
+        "escaping by .."
+    );
+    assert!(js
+        .error("ec.ml.load('tiny.safetensors').get('nope')")
+        .contains("no tensor named 'nope'"));
+}
+
+#[test]
+fn tokenizers_encode_and_decode() {
+    let fx: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(testdata("tokenizer").join("tiny.json")).unwrap()).unwrap();
+    let js = runtime_with(64 * 1024 * 1024, Some(testdata("tokenizer")));
+    let case = &fx["cases"][0];
+    let ids = js.text(&format!(
+        "const t = ec.ml.tokenizer('tiny'); const ids = t.encode({});
+         JSON.stringify([ids.constructor.name, Array.from(ids), t.decode(ids), t.decode(ec.ml.tensor(ids)), t.vocab_size])",
+        case["text"]
+    ));
+    let vocab = crate::tokenizer::Tokenizer::from_dir(&testdata("tokenizer").join("tiny"))
+        .unwrap()
+        .vocab_size();
+    let expect = serde_json::json!(["Int32Array", case["ids"], case["decoded"], case["decoded"], vocab]);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&ids).unwrap(), expect);
+    assert_eq!(
+        js.number("const tk = ec.ml.tokenizer('tiny'); tk.token_to_id(tk.id_to_token(348))"),
+        348.0
+    );
+    assert_eq!(
+        js.text("String(ec.ml.tokenizer('tiny').token_to_id('no such token here'))"),
+        "null"
+    );
+}
+
+#[test]
+fn require_loads_libraries_once_from_the_lib_roots() {
+    let dir = std::env::temp_dir().join(format!("moqui-ml-require-{}", std::process::id()));
+    let lib = dir.join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        lib.join("twice.js"),
+        "({ twice: (x) => x.mul(2), count: (globalThis.loads = (globalThis.loads || 0) + 1) })",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("uses.js"),
+        "({ four: (x) => ec.ml.require('lib/twice.js').twice(ec.ml.require('lib/twice.js').twice(x)) })",
+    )
+    .unwrap();
+    std::fs::write(lib.join("loop.js"), "({ x: ec.ml.require('lib/loop.js') })").unwrap();
+    std::fs::write(lib.join("plain.js"), "42").unwrap();
+    let options = quickjs_oxide::engine::api::core::RuntimeOptions::default();
+    let runtime =
+        quickjs_oxide::engine::api::core::Runtime::with_host(quickjs_oxide::engine::api::core::SystemHost, options);
+    let mut context = runtime.context();
+    let mut env = super::MlEnv::new(candle_core::Device::Cpu);
+    env.lib_roots = vec![dir.join("missing"), dir.clone()];
+    super::install(&mut context, env).unwrap();
+    let eval = |s: &str| context.eval(s);
+    let v = eval("ec.ml.require('lib/uses.js').four(ec.ml.ones(2)).tolist().join() + ' ' + globalThis.loads").unwrap();
+    assert_eq!(context.print_value(&v).unwrap(), "\"4,4 1\"");
+    for (source, want) in [
+        ("ec.ml.require('../etc/passwd')", "plain names"),
+        ("ec.ml.require('lib/none.js')", "no library"),
+        ("ec.ml.require('lib/loop.js')", "requires itself"),
+        ("ec.ml.require('lib/plain.js')", "does not give an object"),
+    ] {
+        let message = context
+            .eval(&format!("try {{ {source} }} catch (e) {{ e.message }}"))
+            .map(|v| context.print_value(&v).unwrap())
+            .unwrap();
+        assert!(message.contains(want), "{source}: {message}");
+    }
+    drop(context);
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_logger_joins_its_arguments() {
+    let js = js();
+    js.eval("ec.logger.info('loaded', 3, ec.ml.ones(1)); ec.logger.warn('slow')")
+        .unwrap();
+    let logs = js.logs.lock().unwrap().clone();
+    assert_eq!(
+        logs,
+        vec![
+            (
+                LogLevel::Info,
+                "loaded 3 Tensor(shape=[1], dtype=float32, device=cpu)".to_string()
+            ),
+            (LogLevel::Warn, "slow".to_string())
+        ]
+    );
+    assert_eq!(js.text("Object.keys(ec).join()"), "ml,logger");
+    let _ = &js.runtime;
+}
+
+#[test]
+fn kv_cache_grows_and_truncates() {
+    let js = js();
+    let r = js.text(
+        "const c = new ec.ml.KVCache({dim: 2, max_len: 8});
+         let kv; for (let i = 0; i < 3; i++) kv = c.append(ec.ml.full([1, 2, 1, 4], i), ec.ml.full([1, 2, 1, 4], -i));
+         const copy = c.clone(); c.truncate(1);
+         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len])",
+    );
+    assert_eq!(r, "[[1,2,3,4],1,3,-16,8]");
+}
+
+#[test]
+fn a_huge_tensor_is_refused_before_it_is_allocated() {
+    let js = js();
+    for make in [
+        "ec.ml.zeros([100000, 100000])",
+        "ec.ml.ones(1).repeat(1e6, 1e5)",
+        "ec.ml.randn(50000, 50000)",
+        "ec.ml.zeros(1, 1000).expand(100000, 1000).add(ec.ml.zeros(100000, 1, 1000))",
+        "ec.ml.F.pad(ec.ml.ones(1, 4), [1e9, 1e9])",
+        "ec.ml.audio.decode(new Uint8Array(4), {rate: 48000, max_seconds: 1e6})",
+    ] {
+        let message = js.error(make);
+        assert!(
+            message.starts_with("RangeError: ") && message.contains("memory cap"),
+            "{make}: {message}"
+        );
+    }
+    assert!(js
+        .error("ec.ml.audio.decode(new Uint8Array(4), {rate: 5e6})")
+        .contains("rate"));
+}
+
+#[test]
+fn loaded_weights_declare_nothing_and_what_is_made_from_them_does() {
+    let js = runtime_with(64 * 1024 * 1024, Some(testdata("weights")));
+    let r = js.text(
+        "const sd = ec.ml.load('tiny.safetensors'); const b0 = ec.ml.memory().bytes;
+         const w = sd.get('model.layers.0.weight'); const view = w.t();
+         const lin = new ec.ml.nn.Linear(sd, 'model.layers.0'); const lw = lin.weight;
+         const b1 = ec.ml.memory().bytes;
+         const made = w.mul(2);
+         JSON.stringify([b0, b1 - b0, ec.ml.memory().bytes - b1])",
+    );
+    assert_eq!(r, "[0,0,24]");
+}
+
+#[test]
+fn caches_dicts_and_layers_declare_what_they_hold() {
+    let js = js();
+    let size = |source: &str| -> usize {
+        let value = js.eval(source).unwrap();
+        js.context
+            .host_object_size(value.as_object().unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    js.eval("globalThis.c = new ec.ml.KVCache({dim: 2, max_len: 64}); c.append(ec.ml.zeros(1, 2, 3, 4), ec.ml.zeros(1, 2, 3, 4))")
+        .unwrap();
+    assert!(size("c") >= 2 * 2 * 3 * 4 * 4, "a cache declares its buffers");
+    js.eval("c.reset()").unwrap();
+    assert_eq!(size("c"), 0);
+    assert_eq!(size("ec.ml.state_dict({w: ec.ml.zeros(10, 10)})"), 400);
+    // a folded weight is the layer's own; a weight read as it is stays the state dict's
+    assert_eq!(
+        size("new ec.ml.nn.Linear(ec.ml.state_dict({weight_g: ec.ml.ones(4, 1), weight_v: ec.ml.ones(4, 4)}))"),
+        64
+    );
+    assert_eq!(
+        size("new ec.ml.nn.Linear(ec.ml.state_dict({weight: ec.ml.ones(4, 4)}))"),
+        0
+    );
+}
+
+#[test]
+fn without_a_model_directory_no_file_opens() {
+    let js = runtime_with(64 * 1024 * 1024, None);
+    assert!(js.error("ec.ml.load('/etc/hosts')").contains("no model directory"));
+    assert!(js.error("ec.ml.tokenizer('/etc')").contains("no model directory"));
+}
+
+#[test]
+fn a_tokenizer_directory_cannot_reach_outside_by_a_symlink() {
+    let root = std::env::temp_dir().join(format!("moqui-ml-tok-{}", std::process::id()));
+    let dir = root.join("tok");
+    std::fs::create_dir_all(&dir).unwrap();
+    let outside = testdata("tokenizer").join("tiny.tokenizer.json");
+    let _ = std::fs::remove_file(dir.join("tokenizer.json"));
+    std::os::unix::fs::symlink(&outside, dir.join("tokenizer.json")).unwrap();
+    let js = runtime_with(64 * 1024 * 1024, Some(root.clone()));
+    let message = js.error("ec.ml.tokenizer('tok')");
+    assert!(message.contains("outside the model's directory"), "{message}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn integer_reductions_and_powers_follow_pytorch() {
+    let js = js();
+    assert_eq!(
+        js.text(
+            "const i = ec.ml.tensor([1, 2, 3], {dtype: 'int32'}), b = ec.ml.tensor([true, true, false]);
+             JSON.stringify([i.sum().dtype, b.sum().dtype, b.sum().item(), i.pow(2).dtype, i.pow(2).tolist(),
+                             i.pow(ec.ml.tensor([0, 1, 2], {dtype: 'int32'})).tolist(), i.pow(0.5).dtype])"
+        ),
+        "[\"int64\",\"int64\",2,\"int32\",[1,4,9],[1,2,9],\"float32\"]"
+    );
+    assert!(js.error("ec.ml.arange(3).mean()").contains("floating point"));
+    assert!(js.error("ec.ml.arange(3).pow(-1)").contains("negative integer powers"));
+}
+
+#[test]
+fn small_refusals() {
+    let js = js();
+    assert!(js
+        .error("ec.ml.F.batch_norm(ec.ml.ones(2, 3), ec.ml.zeros(3), ec.ml.ones(3), null, null, true)")
+        .contains("training"));
+    assert!(js
+        .error("ec.ml.ones(3).masked_fill(ec.ml.ones(2, 3).bool(), 0)")
+        .contains("broadcast to the input"));
+    assert!(js
+        .error("ec.ml.F.interpolate(ec.ml.ones(1, 1, 0), {size: 4})")
+        .contains("above 0"));
+    // int64 order is exact past float32's integers
+    assert_eq!(
+        js.text(
+            "JSON.stringify(ec.ml.tensor([16777216, 16777217, 16777215], {dtype: 'int64'}).topk(1).indices.tolist())"
+        ),
+        "[1]"
+    );
+    // a structure past the walk's bounds fails rather than leave tensors behind
+    let deep = js.error("let v = ec.ml.ones(1); for (let i = 0; i < 100; i++) v = [v]; ec.ml.scope(() => v)");
+    assert!(deep.contains("nests deeper"), "{deep}");
+}
