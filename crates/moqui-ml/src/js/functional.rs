@@ -15,7 +15,8 @@
 //! `ec.ml.F`, `torch.nn.functional`'s names (plans/Machine-Learning.md §2.1.2): `linear`, the convolutions (stride,
 //! padding as a number, a pair, `'same'` or `'valid'`, dilation, groups), the norms, `embedding`, the activations,
 //! `pad`, `interpolate`, the fused `scaled_dot_product_attention` (causal top left or bottom right, a mask, grouped
-//! query heads), `rope` and `rope_cos_sin` (ours), `normalize` and `dropout` (the identity at inference). Keyword
+//! query heads), `rope` and `rope_cos_sin` (ours), `snake_beta` (ours: a vocoder's activation), `normalize` and
+//! `dropout` (the identity at inference). Keyword
 //! arguments may be given as a trailing options object, positional ones in PyTorch's order.
 
 use std::rc::Rc;
@@ -251,7 +252,7 @@ pub(crate) fn conv_apply(s: &mut Scope<'_>, x: &Tensor, w: &Tensor, a: &ConvArgs
     };
     let w = cast(w, xb.dtype(), name)?;
     let mut y = if n == 1 {
-        xb.conv1d(&w, pad, a.stride[0], a.dilation[0], a.groups).map_err(&e)?
+        ops::conv1d(&xb, &w, pad, a.stride[0], a.dilation[0], a.groups)?
     } else {
         if a.stride[0] != a.stride[1] || a.dilation[0] != a.dilation[1] {
             return Err(Fail::Ml(crate::Error::op(
@@ -697,6 +698,19 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         out.extend_from_slice(&size);
         reserve_elems(s, "interpolate", &out, 3 * x.dtype().size_in_bytes().max(4))?;
         let r = ops::interpolate(&x, &size, scales.as_deref(), mode, align_corners)?;
+        wrap(s, ml, r)
+    })?;
+    func(context, ml, target, "snake_beta", 4, |s, ml| {
+        const OP: &str = "snake_beta";
+        let x = arg_tensor(s, 0, OP)?;
+        let alpha = arg_tensor(s, 1, OP)?;
+        let beta = arg_tensor(s, 2, OP)?;
+        let opts = trailing_opts(s)?;
+        let o = opts.as_ref();
+        let logscale = bool_of(&kw(s, o, 3, "logscale")?, true);
+        let eps = kw_num(s, o, 4, "eps", 1e-9)?;
+        reserve_dims(s, OP, x.dims(), x.dtype())?;
+        let r = ops::snake_beta(&x, &alpha, &beta, &ops::SnakeOptions { logscale, eps })?;
         wrap(s, ml, r)
     })?;
     func(context, ml, target, "scaled_dot_product_attention", 4, |s, ml| {

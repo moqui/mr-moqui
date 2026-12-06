@@ -133,7 +133,7 @@ int64 as `BigInt64Array`; `x.int().to_array()` for an `Int32Array`). `item()` gi
 | `ec.ml.F` | Notes |
 | --- | --- |
 | `linear(x, weight, bias)` | |
-| `conv1d`, `conv2d(x, w, b, stride, padding, dilation, groups)` | padding a number, a pair, `'same'` or `'valid'`; unbatched input; conv2d's stride and dilation equal in both dims |
+| `conv1d`, `conv2d(x, w, b, stride, padding, dilation, groups)` | padding a number, a pair, `'same'` or `'valid'`; unbatched input; conv2d's stride and dilation equal in both dims; a stride-1 f32 `conv1d`, dense or depthwise, is one matrix multiply (no im2col) or a sum over taps |
 | `conv_transpose1d(x, w, b, stride, padding, output_padding, groups, dilation)` | |
 | `layer_norm(x, shape, w, b, eps)`, `rms_norm(x, shape, w, eps)`, `group_norm(x, groups, w, b, eps)` | |
 | `batch_norm(x, mean, var, w, b, training=false, momentum, eps)` | inference only: `training` true is refused |
@@ -145,6 +145,7 @@ int64 as `BigInt64Array`; `x.int().to_array()` for an `Int32Array`). `item()` gi
 | `scaled_dot_product_attention(q, k, v, attn_mask, {is_causal, causal, scale})` | fused; grouped-query heads; a float or boolean mask; `causal: 'bottom_right'` for a step over a cache; a fully masked row stays finite |
 | `rope(x, cos, sin, {style, layout})` | ours: `'half'` (Qwen3, Llama in transformers) or `'interleaved'`; cos and sin per pair or Hugging Face's full width (told by width) |
 | `rope_cos_sin(positions, rot, {theta, offset})` | ours: `[cos, sin]`, `(positions, rot / 2)` |
+| `snake_beta(x, alpha, beta, {logscale, eps})` | ours: a vocoder's SnakeBeta, `x + sin(x * exp(alpha))^2 / (exp(beta) + eps)` per channel (dim 1); `logscale: false` takes `alpha` and `beta` as they are; `eps` 1e-9 |
 
 ## ec.ml.nn
 
@@ -219,7 +220,26 @@ model's directory, or absolute inside it.
 `ec.ml.require(name)` loads a shared library (`require('lib/transformer.js')`) from the first of the session's
 library roots that has it (a component's `ml/` directory). The name is a plain relative path; the file must resolve
 inside its root. It runs once per runtime as a script module whose value is an object, `({ ... })`, and every later
-`require` of it gives the same value. A library may require others; a cycle is an error.
+`require` of it gives the same value. A library may require others; a cycle is an error. Libraries run in one global
+scope, so the framework's are written `(() => { ...; return {load} })()`, their helpers private.
+
+The framework's audio libraries (`component://framework/ml/lib`), each `load(state_dict, config)` over the checkpoint's
+own names and its `config.json`:
+
+- `lib/audio_encoder.js`: Qwen3-ASR's audio tower. `features(pcm16k)` gives the 128 log-mel features (`frames =
+  samples / 160`); `encode(features, {start})` the `(tokens_for(frames), 1024)` embeddings that take the place of
+  the prompt's `<|audio_pad|>` tokens, 13 per second (`tokens_for`, `tokens_for_samples`). Attention stays within
+  windows of 800 frames (104 tokens), so `{start}` at a window boundary encodes only the windows from there. The
+  features are not so local: `whisper_log_mel` floors each value against the whole signal's maximum and
+  reflect-pads its end, so a streaming caller computes the features once over the audio it has (or with a fixed
+  normalization) rather than joining the features of pieces.
+- `lib/codec/qwen3_tts_tokenizer.js`: the decoder of Qwen3-TTS's 12 Hz speech tokenizer, codes `(16, frames)` to
+  24 kHz, 1920 samples a frame. `decode(codes)` decodes as the reference does: chunks of 300 frames (`chunk_size`),
+  each restarted with 25 frames of left context. `stream()` gives `push(codes)`, the new frames' samples, carrying
+  every layer's causal state with nothing held back: one causal pass over all that was pushed, equal to `decode()` up
+  to `chunk_size` frames and seamless past it, where `decode()` restarts. No frames give an empty result, and a push
+  that throws leaves the stream as it was. `finish()` and `reset()` start it again. A push costs a fixed part (every
+  layer's weights are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
 
 The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
 by the same settings): `config(json, overrides)` from a checkpoint's `config.json`, `load(sd, settings)` by the
