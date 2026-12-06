@@ -208,12 +208,13 @@ fn make_render_without_a_socket_sends_status_content_type_and_an_empty_body() {
         assert_eq!(output.content_type(), Some(content_type), "{mode}");
         assert_eq!(output.body_text(), body, "{mode}");
     }
-    // A screen with no widgets is server-static for qvt, so qvt is the script of an empty template, with the header that says so.
+    // A screen with no widgets is not server-static: it holds transitions, or actions that must run, such as a redirect
+    // (MKT-UI-004). Its qvt render is a dynamic one, with no static template.
     let qvt = as_mode("qvt");
     assert_eq!(qvt.status, 200);
-    assert_eq!(qvt.content_type(), Some("text/javascript;charset=UTF-8"));
-    assert_eq!(qvt.header("X-Moqui-Qvt"), Some("static-template"));
-    assert!(qvt.body_text().contains("m.qvtStatic"), "{}", qvt.body_text());
+    assert_eq!(qvt.content_type(), Some("text/html;charset=UTF-8"));
+    assert_ne!(qvt.header("X-Moqui-Qvt"), Some("static-template"));
+    assert!(!qvt.body_text().contains("m.qvtStatic"), "{}", qvt.body_text());
     // The print mode writes an empty document, and xsl-fo is the same mode.
     let print = as_mode("html-print");
     assert_eq!(print.content_type(), Some("text/html;charset=UTF-8"));

@@ -2075,17 +2075,20 @@ fn descendants(root: &MNode, out: &mut Vec<MNode>) {
     });
 }
 
-/// A screen whose widgets are only the subscreens placeholders renders the same every time.
+/// A screen whose widgets are only the subscreens placeholders renders the same every time. An empty widgets
+/// element is not one: such a screen holds transitions or redirects from its actions, which must run (MKT-UI-004).
 fn is_placeholder(node: &MNode) -> bool {
     let Some(widgets) = node.first_named("widgets") else {
         return false;
     };
-    widgets.children().iter().all(|child| {
-        matches!(
-            child.name().as_str(),
-            "subscreens-panel" | "subscreens-active" | "subscreens-menu"
-        )
-    })
+    let children = widgets.children();
+    !children.is_empty()
+        && children.iter().all(|child| {
+            matches!(
+                child.name().as_str(),
+                "subscreens-panel" | "subscreens-active" | "subscreens-menu"
+            )
+        })
 }
 
 #[expect(clippy::too_many_arguments)]
