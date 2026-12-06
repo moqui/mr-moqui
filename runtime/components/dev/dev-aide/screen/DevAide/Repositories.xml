@@ -96,8 +96,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="workspace" text="${label}${upstream ? '' : ' (site)'}" parameter-map="{rootId: rootId, path: ''}" link-type="anchor"/></default-field></field>
             <field name="kind"><default-field title="Kind"><display text="${kind == 'git' ? 'git' : kind == 'hosted' ? 'hosted' : 'plain'}"/></default-field></field>
             <field name="components"><default-field title="Components"><display/></default-field></field>
-            <field name="branch"><default-field title="Branch"><display text="${branch || ''}${upstream ? ' → ' + upstream : ''}"/></default-field></field>
-            <field name="ahead"><default-field title="↑ ↓"><display text="${kind == 'git' &amp;&amp; upstream ? ahead + ' / ' + behind : ''}"/></default-field></field>
+            <field name="branch"><default-field title="Branch"><display text="${branch || ''}${tracking ? ' → ' + tracking : ''}"/></default-field></field>
+            <field name="ahead"><default-field title="↑ ↓"><display text="${kind == 'git' &amp;&amp; tracking ? ahead + ' / ' + behind : ''}"/></default-field></field>
             <field name="changes"><default-field title="Changes"><display text="${changes == null ? '' : changes}"/></default-field></field>
             <field name="lastFetch"><default-field title="Last fetch"><display text="${lastFetch ? new Date(lastFetch * 1000).toISOString().slice(0, 16).replace('T', ' ') : ''}"/></default-field></field>
             <field name="path"><default-field title="Path"><display/></default-field></field>

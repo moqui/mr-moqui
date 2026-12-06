@@ -463,8 +463,8 @@ repository's config. The tabs of a git root:
   open a merge request, optionally required.
 - **Merge requests** and **Sessions**: below, with group servers and Dev Assist.
 
-**Repositories** (`dev/Repositories`) lists every root with its kind, components, branch and upstream, ahead and
-behind, changes and last fetch; **Fetch all** and **Pull all** go root by root, a failure a message for its root while
+**Repositories** (`dev/Repositories`) lists every root with its kind (a site's marked "(site)"), components, branch and
+the branch it tracks, ahead and behind, changes and last fetch; **Fetch all** and **Pull all** go root by root, a failure a message for its root while
 the others go on, and Pull all says how many extensions and HEMP links the pulls broke (`moqui check --hemp` lists
 the links). **Get a component** runs `./moq component-get` (where the runtime has `moq`), **Clone a URL** clones
 into `runtime/components/addon`, `dev` or `test`, and a component that needs no restart is offered **Load now**.

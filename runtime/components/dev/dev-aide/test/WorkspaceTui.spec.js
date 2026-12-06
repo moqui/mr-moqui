@@ -211,16 +211,28 @@ feature("check#File finds a story's HEMP problems in the text, as its save would
 })
 
 // Repositories' one render: a root's row opens the Workspace at the root, with no path, where the row's own absolute directory
-// once filled Workspace's path ("... is absolute; paths are relative to their root")
+// once filled Workspace's path ("... is absolute; paths are relative to their root"); and a row's upstream is the root's
+// ownership, as get#Roots has it, never the branch it tracks (DEVW-UI-005: the spec's git root, upstream and tracking no
+// branch, was marked "(site)")
 feature("Repositories' row of a root opens the Workspace at that root with no path", {
     when() {
         const rootId = rootOf().id
         const page = devAide().render("Repositories", {}, null)
         const out = String(page.output)
-        const link = (out.match(new RegExp('<a href="([^"]*)"[^>]*>Workspace spec[^<]*</a>')) || [])[1] || ""
-        return {rootId, page, out, link}
+        const anchor = out.match(new RegExp('<a href="([^"]*)"[^>]*>(Workspace spec[^<]*)</a>')) || []
+        const link = anchor[1] || ""
+        const label = anchor[2] || ""
+        const owned = Object.fromEntries(Array.from(ws("get#Roots").roots || []).map(one => [one.id, one.upstream]))
+        const rows = Array.from(
+            ec.service.sync().name("org.moqui.devaide.VcsServices.list#Repositories").call().repositories || []
+        )
+        return {rootId, page, out, link, label, owned, rows}
     },
-    then({rootId, page, out, link}) {
+    then({rootId, page, out, link, label, owned, rows}) {
+        label == "Workspace spec"
+        rows.length > 0
+        rows.every(row => typeof row.upstream == "boolean" && row.upstream === owned[row.rootId])
+        !out.includes("→ true")
         page.status == 200
         page.errorMessages.length == 0
         link.includes("Workspace?")
