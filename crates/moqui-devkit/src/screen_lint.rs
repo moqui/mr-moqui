@@ -276,6 +276,10 @@ pub struct FileReport {
     pub tui_unsafe: Vec<u32>,
     /// Elements of a screen's widgets that no macro names, often a typo: a render logs each and writes a placeholder.
     pub unknown_elements: Vec<(u32, String)>,
+    /// Fields of a form named for an element property the Vue runtime reads (`tagName`, `style`, `parentNode`): a form's
+    /// named control replaces the property on the form element, and the form does not render ([`scan_form_field_names`],
+    /// BOSS PR-UI-041). A failure.
+    pub shadowing_fields: Vec<(u32, String)>,
     /// Attributes the XSD does not define on their element (`<container condition>`), which the renderers ignore: the
     /// schema.unknown-attribute warning of `moqui check`. A warning, not a failure, as every schema finding is: the XSD
     /// may lag what the framework reads.
@@ -377,6 +381,13 @@ impl ScreenLintReport {
             for (line, name) in &file.unknown_elements {
                 out.push(format!(
                     "{}:{line} {name}: no screen macro names this element, so it renders as a placeholder",
+                    file.path.display()
+                ));
+            }
+            for (line, name) in &file.shadowing_fields {
+                out.push(format!(
+                    "{}:{line} form field {name}: a form's control of this name replaces the form element's {name}, \
+                     which the browser client reads, so the form does not render; rename the field",
                     file.path.display()
                 ));
             }
@@ -715,12 +726,54 @@ fn scan_screen_text(
     crate::lint_hazards::refine(&root, &mut file);
     scan_client_context(&root, &mut file);
     scan_plain_screen_links(&root, &mut file);
+    scan_form_field_names(&root, &mut file);
     // a template's sections are included into screens: its own anchors and terminal parts are its includers'
     if root.has_name("screen") && !is_template(&file.path) {
         scan_tui(&root, &mut file);
         scan_anchors(&root, &mut file);
     }
     Ok(Some(file))
+}
+
+/// Element properties the Vue runtime reads or calls on any element it patches. On a `<form>` a control of the same
+/// name takes the property's place (the form's named properties override its own), so Vue breaks on the form.
+const ELEMENT_PROPERTIES: &[&str] = &[
+    "tagName",
+    "nodeName",
+    "nodeType",
+    "namespaceURI",
+    "ownerDocument",
+    "parentNode",
+    "childNodes",
+    "firstChild",
+    "nextSibling",
+    "className",
+    "classList",
+    "style",
+    "textContent",
+    "getAttribute",
+    "setAttribute",
+    "removeAttribute",
+    "addEventListener",
+];
+
+/// Each field of a form element (a `form-single`, or a `form-list` that is not `skip-form`) named for an
+/// [`ELEMENT_PROPERTIES`] entry. A `skip-form` list renders no `<form>`, so its fields are not checked.
+fn scan_form_field_names(node: &MNode, file: &mut FileReport) {
+    for child in node.child_iter() {
+        let is_form = child.has_name("form-single")
+            || (child.has_name("form-list") && child.attribute("skip-form").as_deref() != Some("true"));
+        if is_form {
+            for field in child.child_iter().filter(|field| field.has_name("field")) {
+                if let Some(name) = field.attribute("name") {
+                    if ELEMENT_PROPERTIES.contains(&name.as_str()) {
+                        file.shadowing_fields.push((field.line(), name.to_string()));
+                    }
+                }
+            }
+        }
+        scan_form_field_names(&child, file);
+    }
 }
 
 /// The elements whose `client-context` names what their actions send to a server-static screen's client (SEC-RTE-02).
