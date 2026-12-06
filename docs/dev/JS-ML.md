@@ -245,8 +245,10 @@ The framework's `ml/lib/transformer.js` is a decoder-only transformer with setti
 by the same settings): `config(json, overrides)` from a checkpoint's `config.json`, `load(sd, settings)` by the
 checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
 logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the
-positions and for the token ids asked. Its header comment is the reference; `ml/qwen3_embed.js` and
-`ml/qwen3_rerank.js` are written on it ([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
+positions and for the token ids asked. A model fed embeddings instead of token ids (a speech model's talker) passes
+`inputs_embeds` `(batch, seq, hidden)` with `ids` `null`, and names its embeddings with the `embed` override (`null`
+for none). Its header comment is the reference; `ml/qwen3_embed.js`, `ml/qwen3_rerank.js` and `ml/qwen3_tts.js` are
+written on it ([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
 
 ## Devices
 
