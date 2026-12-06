@@ -492,9 +492,9 @@ pub(crate) fn split_text(
             continue;
         }
         if node.name == "activity" {
-            for token in node.attr("actors").unwrap_or_default().split_whitespace() {
-                if !actors.iter().any(|have| have == token) {
-                    actors.push(token.to_string());
+            for actor in node.attr("actors").unwrap_or_default().split_whitespace() {
+                if !actors.iter().any(|have| have == actor) {
+                    actors.push(actor.to_string());
                 }
             }
         }

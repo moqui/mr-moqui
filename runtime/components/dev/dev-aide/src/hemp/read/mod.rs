@@ -301,7 +301,7 @@ pub(crate) fn passes(row: &Row, actor: &str, filter: &str) -> bool {
         || row
             .actors
             .split_whitespace()
-            .any(|token| token == actor || token.rsplit(':').next() == Some(actor));
+            .any(|named| named == actor || named.rsplit(':').next() == Some(actor));
     let text_ok = filter.is_empty() || row.text.to_lowercase().contains(&filter.to_lowercase());
     actor_ok && text_ok
 }
@@ -722,9 +722,9 @@ fn get_story(
                 .collect()
         })
         .unwrap_or_default();
-    for token in all.iter().flat_map(|row| row.actors.split_whitespace()) {
-        if !actors.iter().any(|(id, _)| id == token) {
-            actors.push((token.to_string(), catalog.actor_name(&set.component, token)));
+    for named in all.iter().flat_map(|row| row.actors.split_whitespace()) {
+        if !actors.iter().any(|(id, _)| id == named) {
+            actors.push((named.to_string(), catalog.actor_name(&set.component, named)));
         }
     }
     let reference = Reference {
