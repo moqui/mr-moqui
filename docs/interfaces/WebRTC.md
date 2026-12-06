@@ -247,9 +247,10 @@ How they work:
    cannot hear it, and captions never downgrade it), or no provider is set up (`noProvider`). It keeps the state in
    `CallCaptions` and tells the media node (`send#MediaControl`, `startCaptions`).
 2. The media node (`crates/moqui-host/src/rtc/captions.rs`) takes the call's audio through a tap and decodes it on a
-   thread of its own, never the media thread. Each speaker's audio is gated by its level, cut at a pause or the longest
-   chunk, resampled to 16 kHz and sent as WAV to the provider (`moqui_core::llm_hooks::transcribe`, through
-   `moqui-llm`). The call counts against the quota of the user who turned captions on, and each is an `LlmCall`.
+   thread of its own, never the media thread. Each speaker's audio is gated by its level (−50 dBov; the gate is
+   `rtc/voice.rs`, shared with the built-in speech worker of voice agents,
+   [Call-Agent](Call-Agent.md#the-built-in-worker)), cut at a pause or the longest chunk, resampled to 16 kHz and sent
+   as WAV to the provider (`moqui_core::llm_hooks::transcribe`, through `moqui-llm`). The call counts against the quota of the user who turned captions on, and each is an `LlmCall`.
 3. Every leg gets the notice, `{rtc: 'captions', state: 'on', provider, local}`, which names who hears the audio; a leg
    that joins later gets it when it joins, a guest's too. A phone leg hears it as a prompt, when captions turn on or when
    it answers while they are on ([SIP, Notices](SIP.md#notices)). Each notice is logged for its leg, as the recording's

@@ -803,6 +803,8 @@ function joinAgent(p) {
   mediaControl(session, {
     action: 'startAgent', callLegId: leg.callLegId, eventService: p.eventService || null, session: p.sessionOptions || {},
     events: p.eventList || null, roomEvents: p.roomEventList || null,
+    // whom the built-in worker's model calls count against (quotas, LlmCall rows): the agent, else the call's host
+    userId: p.agentUserId || session.startedByUserId || null,
   })
   pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
   return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }

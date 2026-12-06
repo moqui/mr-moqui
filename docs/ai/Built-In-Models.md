@@ -182,7 +182,8 @@ these models are bound by it at batch 1; 4 compute threads did as well as 6):
 - embeddings, classification and transcription of recordings, voicemail and files run well in the background;
 - live captions keep up, but a stream's final text comes about 1.3 s after the speaker stops;
 - text to speech runs slower than real time (1.5x), so it suits prompts spoken ahead of time (`speak#Text`, cached by
-  text), not a live voice agent: the built-in speech worker needs a GPU (§2.7 of the plan).
+  text), not a live voice agent: the built-in speech worker ([below](#the-built-in-speech-worker)) answers in time but
+  its speech stalls as it plays; it needs a GPU (§2.7 of the plan).
 
 ## The store
 
@@ -389,6 +390,32 @@ for a server that answers raw PCM, or `send_language` true to send the `language
   streamed WAV's header names no length; a whole one has its lengths.
 - **Readiness.** A `speak` binding to a built-in model that is not downloaded is named under "Needs attention" as any
   other feature's.
+
+### The built-in speech worker
+
+A voice agent in a call whose `calls/agent@url` is `local:` talks through the built-in worker
+([Call-Agent](../interfaces/Call-Agent.md#the-built-in-worker), plans §2.7; `crates/moqui-host/src/rtc/worker/`): the
+agent bridge's worker in the media node's process, on two bindings, `speak` and (unless the session's `hear` is
+`barge`) `transcribe-live`, else `transcribe`. Bound to built-in models, it hears through the engine's live
+transcription (each turn streamed 100 ms at a time and finished at the turn's end) and speaks through `speak_with`,
+sentence by sentence; an endpoint model works too (a turn is sent whole at its end). Each leg has a session thread, a
+hearing thread and a speaking thread; no model call runs on a media thread or the service pool, and the session's end
+cancels them at their next step. A turn's stream holds one of the engine's places (`moqui_llm::local::permit`) for the
+turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default). Each sentence and turn is
+an `LlmCall` counted against the leg's principal (the agent user, else the call's host), whose quota is checked at the
+start and before each say and turn. A say waits between sentences while more than 10 s of its audio has not played.
+The worker's turns use the level gate of captions (`rtc/voice.rs`), and its mouth shapes come from the audio's energy.
+The `speak` binding's `language` reaches a built-in model as its session's `language` option.
+
+Measured by its acceptance test (`cargo test -p moqui-host --lib -- --ignored --nocapture
+rtc::agent::tests::acceptance_`, a debug build with optimized dependencies, M1 Pro, 2026-12-06): a person's 5.5 s turn
+played into the call in real time, then a 70-character answer.
+
+| §2.7 target | CPU + Accelerate (`ml@device` `cpu`) | Metal (`auto`) |
+| --- | --- | --- |
+| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met |
+| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met |
+| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly |
 
 ### `moqui models`
 

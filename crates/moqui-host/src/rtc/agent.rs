@@ -13,7 +13,8 @@
  */
 
 //! A voice agent in a call (docs/interfaces/Call-Agent.md): a leg whose audio comes from, and goes to, a speech worker
-//! over a WebSocket (the agent bridge). `join#AgentLeg` (framework CallAgentServices) makes the agent's answered
+//! (the agent bridge), over a WebSocket to an external worker or a pair of channels to the built-in one (`local:`,
+//! [`super::worker`], plans/Machine-Learning.md §2.7), both behind [`super::transport::Transport`]. `join#AgentLeg` (framework CallAgentServices) makes the agent's answered
 //! `CltAgent` leg and sends `startAgent` through `send#MediaControl`; the node's `rtc-signal` handler calls [`start`],
 //! which runs one thread for the leg, on the call's media node:
 //!
@@ -35,11 +36,10 @@
 //! service gets `{type: 'agent.ended', reason}` and, when the agent did not stop on its own, `leave#AgentLeg` closes
 //! the leg. Nothing here runs on the media thread. The worker's URL and token are the server's settings
 //! (`calls/agent@url`, `calls/agent@token` or `calls/agent@token-file`), never a request's: only a `ws://` URL, so the
-//! worker is on this machine or its private network.
+//! worker is on this machine or its private network, or `local:` (with options, `local:?hear=barge`) for the built-in
+//! worker in this process, which needs no token.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -51,9 +51,9 @@ use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::room::AudioRoom;
 use moqui_rtc::audio::{FRAME, FRAME_MS};
 use serde_json::{json, Value as Json};
-use tungstenite::{Message, WebSocket};
 
 use super::media::{Kinds, PcmSource};
+use super::transport::{Msg, Received, Transport, WsTransport};
 use super::Command;
 
 /// The rate the room's audio goes to the worker at.
@@ -72,7 +72,6 @@ pub(crate) const CLOCK_EVERY: Duration = Duration::from_millis(200);
 const EVENT_QUEUE: usize = 256;
 const CONSUMER_QUEUE: usize = 500;
 const TICK: Duration = Duration::from_millis(FRAME_MS);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const LEAVE_SERVICE: &str = "org.moqui.call.CallAgentServices.leave#AgentLeg";
 
 /// The events the event service gets when `events` is not given.
@@ -102,6 +101,8 @@ pub(crate) struct StartOptions {
     pub session: serde_json::Map<String, Json>,
     pub events: Option<Vec<String>>,
     pub room_events: Option<Vec<String>>,
+    /// Whom the built-in worker's model calls count against (the agent user, else the call's host).
+    pub user: Option<String>,
 }
 
 /// A command to a running agent.
@@ -124,11 +125,15 @@ fn to_room(room: &str, frame: Json) {
     }
 }
 
-/// The worker's address and its `Authorization` header, from the settings.
+/// The worker's address and its `Authorization` header, from the settings: a `ws://` URL, or `local:` (the built-in
+/// worker, no token).
 pub(crate) fn endpoint(property: &dyn Fn(&str) -> String) -> Result<(String, Option<String>), &'static str> {
     let url = property("calls/agent@url").trim().to_string();
     if url.is_empty() {
         return Err("notConfigured");
+    }
+    if url.starts_with(super::worker::SCHEME) {
+        return Ok((url, None));
     }
     if !url.starts_with("ws://") {
         return Err("badUrl");
@@ -173,7 +178,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
         .name("moqui-rtc-agent".to_string())
         .spawn(move || {
             let events = EventSink::start(&factory, &room, &options);
-            let reason = match Agent::open(&room, &options) {
+            let reason = match Agent::open(&factory, &room, &options) {
                 Ok(mut agent) => agent.run(&inbox, &room, &events),
                 Err(code) => {
                     tracing::warn!("call agent of leg {} did not start: {code}", options.leg);
@@ -347,7 +352,7 @@ fn names(given: Option<&Vec<String>>, default: &[&str]) -> Vec<String> {
 
 struct Agent {
     leg: String,
-    socket: WebSocket<TcpStream>,
+    transport: Box<dyn Transport>,
     source: PcmSource,
     consumer: super::media::Consumer,
     room: AudioRoom,
@@ -360,38 +365,28 @@ struct Agent {
 }
 
 impl Agent {
-    fn open(room: &str, options: &StartOptions) -> Result<Agent, &'static str> {
-        let (url, authorization) = endpoint(&moqui_core::context::conf_env::setting_or_property)?;
-        let uri: tungstenite::http::Uri = url.parse().map_err(|_| "badUrl")?;
-        let host = uri.host().ok_or("badUrl")?;
-        let port = uri.port_u16().unwrap_or(80);
-        let address = (host, port)
-            .to_socket_addrs()
-            .map_err(|_| "unreachable")?
-            .next()
-            .ok_or("unreachable")?;
-        let tcp = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| "unreachable")?;
-        tcp.set_read_timeout(Some(CONNECT_TIMEOUT)).map_err(|_| "unreachable")?;
-        tcp.set_nodelay(true).map_err(|_| "unreachable")?;
-        let mut request = tungstenite::ClientRequestBuilder::new(uri);
-        if let Some(value) = authorization {
-            request = request.with_header("Authorization", value);
-        }
-        let (mut socket, _) = tungstenite::client(request, tcp).map_err(|_| "refused")?;
+    /// Connects to the worker of the settings, starts its session and attaches the leg's media.
+    fn open(factory: &Arc<ExecutionContextFactory>, room: &str, options: &StartOptions) -> Result<Agent, &'static str> {
+        let transport = connect(factory, options, &moqui_core::context::conf_env::setting_or_property)?;
+        Agent::attach(room, options, transport)
+    }
+
+    /// Starts the worker's session over `transport` (`session.start`, this side's rates over `options.session`) and
+    /// attaches the leg's media: its source in the room and a consumer of the room's audio.
+    fn attach(room: &str, options: &StartOptions, mut transport: Box<dyn Transport>) -> Result<Agent, &'static str> {
         let mut start = options.session.clone();
         start.insert("type".to_string(), json!("session.start"));
         start.insert("in_rate".to_string(), json!(IN_RATE));
         start.insert("out_rate".to_string(), json!(OUT_RATE));
-        socket
-            .send(Message::Text(Json::Object(start).to_string().into()))
+        transport
+            .send(Msg::Text(Json::Object(start).to_string()))
             .map_err(|_| "refused")?;
-        socket.get_ref().set_nonblocking(true).map_err(|_| "unreachable")?;
         // the source first: it makes the room when no leg has yet
         let source = super::media::add_pcm_source(room, &options.leg)?;
         let consumer = super::media::attach(room, Kinds::Audio, CONSUMER_QUEUE)?;
         Ok(Agent {
             leg: options.leg.clone(),
-            socket,
+            transport,
             source,
             consumer,
             room: AudioRoom::new(Default::default()),
@@ -416,15 +411,15 @@ impl Agent {
             match inbox.recv_timeout(wait) {
                 Ok(AgentCommand::Stop) | Err(RecvTimeoutError::Disconnected) => {
                     let _ = self
-                        .socket
-                        .send(Message::Text(json!({"type": "session.end"}).to_string().into()));
-                    let _ = self.socket.close(None);
-                    let _ = self.socket.flush();
+                        .transport
+                        .send(Msg::Text(json!({"type": "session.end"}).to_string()));
+                    let _ = self.transport.flush();
+                    self.transport.close();
                     return "stopped".to_string();
                 }
                 Ok(AgentCommand::Send(text)) => {
-                    if let Err(reason) = self.write(Message::Text(text.into())) {
-                        return reason;
+                    if self.transport.send(Msg::Text(text)).is_err() {
+                        return "workerClosed".to_string();
                     }
                     continue;
                 }
@@ -446,14 +441,14 @@ impl Agent {
             heard.resize(FRAME, 0);
             down.clear();
             self.down.process(&heard, &mut down);
-            if let Err(reason) = self.write(Message::Binary(pcm_message(&down).into())) {
-                return reason;
+            if self.transport.send(Msg::Binary(pcm_message(&down))).is_err() {
+                return "workerClosed".to_string();
             }
             // the worker's messages
             let mut took_audio = false;
             loop {
-                match self.socket.read() {
-                    Ok(Message::Binary(bytes)) => {
+                match self.transport.try_recv() {
+                    Received::Msg(Msg::Binary(bytes)) => {
                         let mut up = Vec::with_capacity(FRAME);
                         self.up.process(&message_pcm(&bytes), &mut up);
                         self.held.extend(up);
@@ -463,8 +458,8 @@ impl Agent {
                         self.clock.received += 1;
                         took_audio = true;
                     }
-                    Ok(Message::Text(text)) => {
-                        let Ok(mut event) = serde_json::from_str::<Json>(text.as_str()) else {
+                    Received::Msg(Msg::Text(text)) => {
+                        let Ok(mut event) = serde_json::from_str::<Json>(&text) else {
                             continue;
                         };
                         let kind = event.get("type").and_then(Json::as_str).unwrap_or_default().to_string();
@@ -484,14 +479,8 @@ impl Agent {
                             return "workerRefused".to_string();
                         }
                     }
-                    Ok(Message::Close(_)) => return "workerClosed".to_string(),
-                    Ok(_) => {}
-                    Err(tungstenite::Error::Io(err))
-                        if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                    {
-                        break;
-                    }
-                    Err(_) => return "workerClosed".to_string(),
+                    Received::Empty => break,
+                    Received::Closed => return "workerClosed".to_string(),
                 }
             }
             // the agent's audio into the room, a few frames ahead
@@ -526,21 +515,29 @@ impl Agent {
                         "playedMs": played * FRAME_MS, "queuedMs": queued * FRAME_MS}}),
                 );
             }
-            match self.socket.flush() {
-                Ok(()) => {}
-                Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
-                Err(_) => return "workerClosed".to_string(),
+            if self.transport.flush().is_err() {
+                return "workerClosed".to_string();
             }
         }
     }
+}
 
-    /// Writes a message; one that waits on a full socket goes with the next flush.
-    fn write(&mut self, message: Message) -> Result<(), String> {
-        match self.socket.write(message) {
-            Ok(()) => Ok(()),
-            Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
-            Err(_) => Err("workerClosed".to_string()),
-        }
+/// The transport to the worker of the settings: a WebSocket to a `ws://` worker, or the built-in worker's channels
+/// for `local:`.
+fn connect(
+    factory: &Arc<ExecutionContextFactory>,
+    options: &StartOptions,
+    property: &dyn Fn(&str) -> String,
+) -> Result<Box<dyn Transport>, &'static str> {
+    let (url, authorization) = endpoint(property)?;
+    if url.starts_with(super::worker::SCHEME) {
+        let leg = super::worker::Leg {
+            call: options.call.clone(),
+            user: options.user.clone(),
+        };
+        Ok(Box::new(super::worker::open(factory, &url, &leg)?))
+    } else {
+        Ok(Box::new(WsTransport::connect(&url, authorization)?))
     }
 }
 

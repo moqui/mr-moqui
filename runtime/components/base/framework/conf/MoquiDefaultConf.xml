@@ -386,14 +386,17 @@
         most calls@prompt-cache-mb (the oldest played go first; 0: no limit). calls@prompt-speak-seconds: how long a call
         waits for a text to be spoken before it plays the recording or tones instead (a text is spoken ahead when it is
         saved, so a call normally finds it ready). -->
-    <!-- Voice agents in calls (docs/interfaces/Call-Agent.md): calls/agent@url, the speech worker's ws:// URL (empty: no
-        agent joins a call); calls/agent@token, its bearer token (a secret), or calls/agent@token-file, a file with it;
+    <!-- Voice agents in calls (docs/interfaces/Call-Agent.md): calls/agent@url, the speech worker: local: for the built-in
+        one on the speak and transcribe-live bindings (options as a query, local:?hear=barge), or an external worker's
+        ws:// URL (empty: no agent joins a call); calls/agent@token, its bearer token (a secret), or
+        calls/agent@token-file, a file with it; calls/agent@local-legs, the most local: agent legs one node runs at once
+        (a further one is refused busy: each holds its speech models' compute for the call);
         calls/agent@services, a comma list of the services an agent user's moqui.call.agentService preference may name
         (empty: no agent is asked to join a call). -->
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
             direct-path="true" forward-ring-seconds="30" forward-max-hops="5" prompt-voice="" prompt-speak-seconds="15"
             prompt-cache-mb="256">
-        <agent url="" token="" token-file="" services=""/>
+        <agent url="" token="" token-file="" services="" local-legs="1"/>
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser

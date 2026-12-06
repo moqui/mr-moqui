@@ -21,9 +21,10 @@
 //! not take starts no captions. The thread:
 //!
 //! - every frame goes into an [`AudioRoom`] and every 20 ms the room ticks;
-//! - each leg's own audio ([`AudioRoom::leg_audio`]) is gated by its level ([`SPEECH_DBOV`]) and cut into chunks at a
-//!   pause ([`PAUSE`]) or at `calls/captions@chunk-seconds` (5); a chunk with less than [`MIN_SPEECH`] of speech, and
-//!   silence, makes nothing;
+//! - each leg's own audio ([`AudioRoom::leg_audio`]) is gated by its level ([`super::voice::SPEECH_DBOV`], the gate
+//!   the built-in speech worker shares) and cut into chunks ([`Chunker`]) at a pause ([`super::voice::PAUSE`]) or at
+//!   `calls/captions@chunk-seconds` (5); a chunk with less than [`super::voice::MIN_SPEECH`] of speech, and silence,
+//!   makes nothing;
 //! - a chunk is resampled to 16 kHz and WAV-encoded, and waits in a bounded queue (`calls/captions@queue`, 6) for one
 //!   of `calls/captions@workers` (2) jobs on the service pool, each given `calls/captions@timeout-seconds` (20); the
 //!   node's calls together run at most half the pool's workers ([`Permits`]), so a provider that hangs cannot take it;
@@ -56,22 +57,14 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::llm_hooks::{SpeechError, SpeechRequest};
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
-use moqui_rtc::audio::resample::Resampler;
 use moqui_rtc::audio::room::AudioRoom;
-use moqui_rtc::audio::{level_dbov, FRAME, FRAME_MS};
+use moqui_rtc::audio::FRAME_MS;
 use serde_json::{json, Value as Json};
 
 use super::media::{Kinds, TapEvent};
+use super::voice::{Chunker, SPEECH_RATE};
 use super::{Command, NoticeKind};
 
-/// A frame this loud or louder (RMS, dBov) is speech.
-pub(crate) const SPEECH_DBOV: f32 = -50.0;
-/// A pause this long ends a chunk.
-pub(crate) const PAUSE: Duration = Duration::from_millis(600);
-/// A chunk with less speech than this is dropped (a cough, a click).
-pub(crate) const MIN_SPEECH: Duration = Duration::from_millis(300);
-/// The rate a chunk is sent at.
-pub(crate) const SPEECH_RATE: u32 = 16_000;
 /// The feature whose model transcribes captions; unbound, the `transcribe` model does.
 const LIVE_FEATURE: &str = "transcribe-live";
 /// The frames the tap holds for this thread: 4 seconds of every leg's audio at five legs.
@@ -131,74 +124,6 @@ impl Settings {
 /// Speech to text of one chunk: 16 kHz mono WAV.
 pub(crate) trait Transcriber: Send + Sync + 'static {
     fn transcribe(&self, wav: &[u8]) -> Result<String, SpeechError>;
-}
-
-// ---------- chunking ----------
-
-/// One leg's audio cut into chunks of speech.
-struct Chunker {
-    resampler: Resampler,
-    /// The chunk so far, at 16 kHz.
-    samples: Vec<i16>,
-    open: bool,
-    frames: u32,
-    speech: u32,
-    pause: u32,
-}
-
-impl Chunker {
-    fn new() -> Self {
-        Chunker {
-            resampler: Resampler::new(moqui_rtc::audio::RATE, SPEECH_RATE),
-            samples: Vec::new(),
-            open: false,
-            frames: 0,
-            speech: 0,
-            pause: 0,
-        }
-    }
-
-    /// The leg's next 20 ms (`None`: it sent nothing); a finished chunk at 16 kHz when this frame ends one.
-    fn push(&mut self, pcm: Option<&[i16]>, max_chunk: Duration) -> Option<Vec<i16>> {
-        let voiced = pcm.is_some_and(|pcm| level_dbov(pcm) >= SPEECH_DBOV);
-        if !self.open {
-            if !voiced {
-                return None;
-            }
-            self.open = true;
-            self.samples.clear();
-            self.resampler = Resampler::new(moqui_rtc::audio::RATE, SPEECH_RATE);
-            self.frames = 0;
-            self.speech = 0;
-            self.pause = 0;
-        }
-        match pcm {
-            Some(pcm) => self.resampler.process(pcm, &mut self.samples),
-            None => self.resampler.process(&[0; FRAME], &mut self.samples),
-        }
-        self.frames += 1;
-        if voiced {
-            self.speech += 1;
-            self.pause = 0;
-        } else {
-            self.pause += 1;
-        }
-        let ms = |frames: u32| u128::from(frames) * u128::from(FRAME_MS);
-        if ms(self.pause) >= PAUSE.as_millis() || ms(self.frames) >= max_chunk.as_millis() {
-            return self.finish();
-        }
-        None
-    }
-
-    /// Ends the chunk (a pause, the longest chunk, the leg leaving): its samples, when it had enough speech.
-    fn finish(&mut self) -> Option<Vec<i16>> {
-        if !self.open {
-            return None;
-        }
-        self.open = false;
-        let enough = u128::from(self.speech) * u128::from(FRAME_MS) >= MIN_SPEECH.as_millis();
-        enough.then(|| std::mem::take(&mut self.samples))
-    }
 }
 
 // ---------- the queue and the order ----------
@@ -440,7 +365,7 @@ impl Captioner {
             if let Some(samples) = chunker.push(audio, self.max_chunk) {
                 self.pipeline.submit(&leg, wav::write(&samples, SPEECH_RATE));
             }
-            if audio.is_none() && !chunker.open {
+            if audio.is_none() && !chunker.is_open() {
                 self.chunkers.remove(&leg);
             }
         }

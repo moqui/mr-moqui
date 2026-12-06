@@ -966,7 +966,8 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `cargo test -p moqui-client --lib lan::tests::discovery -- --ignored`), `mesh_outbox` (an app's outbox by its mesh
   radio to a real server's, on fake radios, and one message once IP returns, Chat-Mesh CM9) and `monitor_tui` (its sweep of every monitoring and report
   screen in the terminal); a new module of them is added there
-  and here; and moqui-core's sweep of screen generation on both script engines) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
+  and here; moqui-core's sweep of screen generation on both script engines; and moqui-host's voice agent on `local:`
+  with the real speech models, `rtc::agent::tests::acceptance_`, which skips without them) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
   regression command does.
 - **Who runs it.** `./moq accept-all` on a schedule (nightly, or weekly while it is long) and before a release, with
   `--junit` for a dated summary. An agent runs an acceptance test only when the user asks, or when it adds or changes

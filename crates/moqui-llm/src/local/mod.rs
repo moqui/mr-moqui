@@ -196,6 +196,8 @@ pub struct SpeakOptions {
     pub voice: Option<String>,
     /// The speed, 1.0 the model's own.
     pub rate: Option<f32>,
+    /// An ISO 639-1 code; `None` lets the model tell (given to the script as its session's `language`).
+    pub language: Option<String>,
 }
 
 /// A voice of a text to speech model.
@@ -474,6 +476,36 @@ static FREED: Condvar = Condvar::new();
 /// The longest wait between two checks of a waiting call's cancel token.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
+/// One of the [`max_concurrent`] places, held until it is dropped ([`permit`]).
+#[must_use = "the place is let go when the permit is dropped"]
+pub struct Permit(());
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        *lock(&RUNNING) -= 1;
+        FREED.notify_one();
+    }
+}
+
+/// Waits, within `call`'s bounds, for one of the [`max_concurrent`] places, and holds it until the permit is dropped:
+/// for work that spans several engine calls (a live transcription's stream, held for its turn).
+///
+/// # Errors
+///
+/// [`LocalError::Timeout`] or [`LocalError::Canceled`] when the call's bound comes first.
+pub fn permit(call: &Call<'_>) -> Result<Permit, LocalError> {
+    let mut running = lock(&RUNNING);
+    while *running >= max_concurrent() {
+        call.check()?;
+        let wait = call.deadline.map_or(CANCEL_POLL, |deadline| {
+            deadline.saturating_duration_since(Instant::now()).min(CANCEL_POLL)
+        });
+        running = wait_timeout(&FREED, running, wait).0;
+    }
+    *running += 1;
+    Ok(Permit(()))
+}
+
 /// Run `work` (a decode and an engine call) when one of the [`max_concurrent`] places is free, waiting within `call`'s
 /// bounds.
 ///
@@ -481,25 +513,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(50);
 ///
 /// [`LocalError::Timeout`] or [`LocalError::Canceled`] when the call's bound comes first, else `work`'s error.
 pub fn with_permit<T>(call: &Call<'_>, work: impl FnOnce() -> Result<T, LocalError>) -> Result<T, LocalError> {
-    {
-        let mut running = lock(&RUNNING);
-        while *running >= max_concurrent() {
-            call.check()?;
-            let wait = call.deadline.map_or(CANCEL_POLL, |deadline| {
-                deadline.saturating_duration_since(Instant::now()).min(CANCEL_POLL)
-            });
-            running = wait_timeout(&FREED, running, wait).0;
-        }
-        *running += 1;
-    }
-    struct Release;
-    impl Drop for Release {
-        fn drop(&mut self) {
-            *lock(&RUNNING) -= 1;
-            FREED.notify_one();
-        }
-    }
-    let _release = Release;
+    let _permit = permit(call)?;
     call.check()?;
     work()
 }
