@@ -553,19 +553,27 @@ fn fresh(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json, digest: &str, meta: &
     call_run.finish(ctx, listed, outcome, digest, &key, meta)
 }
 
-/// Whether the call is a write known before it runs: a write service, or `run_tool` naming one (a `screen` press is
-/// known only once the screen holds it).
+/// Whether the call is a write known before it runs that waits for its approval: a write service, or `run_tool` naming
+/// one, whose exposure's MCP approval mode is not policy (a `screen` press is known only once the screen holds it).
 fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
     match &listed.runs {
-        Runs::Service(entry) => !entry.classification.is_read(),
+        Runs::Service(entry) => waits(entry),
         Runs::Tool(tool) if tool.spec().name == RUN_TOOL => {
             let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
             Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
                 .get(name)
-                .is_some_and(|entry| !entry.classification.is_read())
+                .is_some_and(waits)
         }
         Runs::Tool(_) => false,
     }
+}
+
+/// Whether a call of the catalog entry is a write that waits for its approval.
+fn waits(entry: &Entry) -> bool {
+    !entry.classification.is_read()
+        && entry
+            .exposure()
+            .is_none_or(|exposure| exposure.mcp_approval != tools::ApprovalMode::Policy)
 }
 
 /// The error of a write for a client that does not take URL elicitations.

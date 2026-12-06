@@ -1221,6 +1221,7 @@ fn find_ranks_only_what_the_user_may_run() {
                 classification: None,
                 expose_assistant: true,
                 expose_mcp: false,
+                mcp_approval: super::ApprovalMode::Ask,
                 preview: approval::PreviewMode::OnDemand,
                 lock_version: 1,
                 disabled: false,
