@@ -49,8 +49,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::catalog::Mode;
 pub use engine::{
-    DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, Isolation, LoadedModel, ModelSpec, Pending, Refusal,
-    Session,
+    DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, Isolation, LoadedModel, ModelSpec, OpenBounds, Pending,
+    Refusal, Session,
 };
 
 /// PCM samples into a model: 16 kHz mono for speech to text and voice activity.

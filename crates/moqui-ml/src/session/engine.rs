@@ -83,7 +83,9 @@ pub struct EngineConfig {
     pub models_location: PathBuf,
     pub model_roots: Vec<PathBuf>,
     pub download: DownloadPolicy,
-    /// Compute threads, rayon's global pool; 0 is half the logical cores.
+    /// Compute threads: rayon's global pool, which candle's matmul and the tokenizers run on; 0 is
+    /// [`super::pool::default_threads`]. candle's element-wise operations run on candle's own threads instead, sized by
+    /// `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores), which only the environment sets.
     pub threads: usize,
     /// Session threads, busy or idle.
     pub max_concurrent: usize,
@@ -224,6 +226,27 @@ impl ModelSpec {
             self.device,
             self.dtype
         )
+    }
+}
+
+/// How often a waiting caller's [`OpenBounds::give_up`] is asked.
+const GIVE_UP_POLL: Duration = Duration::from_millis(25);
+
+/// The bounds of one [`Engine::open_bounded`]: how long the caller may wait in the queue, and when it stops waiting.
+#[derive(Clone, Copy, Default)]
+pub struct OpenBounds<'a> {
+    /// At most this long in the queue, and never past `queue_timeout`; `None` is `queue_timeout`.
+    pub wait: Option<Duration>,
+    /// Asked while the caller waits; true stops the wait, refused as busy (a canceled call).
+    pub give_up: Option<&'a (dyn Fn() -> bool + Sync)>,
+}
+
+impl fmt::Debug for OpenBounds<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenBounds")
+            .field("wait", &self.wait)
+            .field("give_up", &self.give_up.is_some())
+            .finish()
     }
 }
 
@@ -456,6 +479,19 @@ impl Engine {
     /// queue when every thread is busy or the caller holds its share, and loading the model if no idle session of it
     /// is there. `options` are every call's defaults.
     pub fn open(&self, spec: &ModelSpec, caller: &str, options: serde_json::Value) -> Result<Session, SessionError> {
+        self.open_bounded(spec, caller, options, OpenBounds::default())
+    }
+
+    /// [`Engine::open`] within `bounds`: a caller with a deadline waits in the queue at most until it (and never past
+    /// `queue_timeout`), and one that is canceled stops waiting; either is refused as busy. A load once started runs
+    /// to its end (within `load_timeout`), so the model is there for the next caller.
+    pub fn open_bounded(
+        &self,
+        spec: &ModelSpec,
+        caller: &str,
+        options: serde_json::Value,
+        bounds: OpenBounds<'_>,
+    ) -> Result<Session, SessionError> {
         let inner = &self.inner;
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         if !inner.config.enabled {
@@ -481,7 +517,7 @@ impl Engine {
             return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
         }
         if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
-            st = inner.wait_turn(st, spec, caller).map_err(fail)?;
+            st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
         }
         // A thread is ours from here: take a slot before the lock goes, or give the thread back.
         st.take(caller);
@@ -747,6 +783,7 @@ impl Inner {
         mut st: MutexGuard<'a, State>,
         spec: &ModelSpec,
         caller: &str,
+        bounds: &OpenBounds<'_>,
     ) -> Result<MutexGuard<'a, State>, ErrorKind> {
         let depth = self.config.queue_depth.max(1);
         let share = self.config.caller_queue_share.max(1);
@@ -771,7 +808,10 @@ impl Inner {
             caller: caller.to_string(),
         });
         self.dispatch(&mut st);
-        let deadline = Instant::now() + self.config.queue_timeout;
+        let limit = bounds
+            .wait
+            .map_or(self.config.queue_timeout, |wait| wait.min(self.config.queue_timeout));
+        let deadline = Instant::now() + limit;
         loop {
             if st.granted.remove(&id) {
                 st.reserved -= 1;
@@ -786,18 +826,29 @@ impl Inner {
                 leave(&mut st);
                 return Err(ErrorKind::Closed("the engine has shut down".to_string()));
             }
+            if bounds.give_up.is_some_and(|give_up| give_up()) {
+                leave(&mut st);
+                return Err(ErrorKind::Busy(format!(
+                    "the caller stopped waiting in the {} queue",
+                    spec.mode
+                )));
+            }
             let now = Instant::now();
             if now >= deadline {
                 leave(&mut st);
                 return Err(ErrorKind::Busy(format!(
                     "waited {:.1} s in the {} queue",
-                    self.config.queue_timeout.as_secs_f64(),
+                    limit.as_secs_f64(),
                     spec.mode
                 )));
             }
+            let mut wait = deadline - now;
+            if bounds.give_up.is_some() {
+                wait = wait.min(GIVE_UP_POLL);
+            }
             st = self
                 .changed
-                .wait_timeout(st, deadline - now)
+                .wait_timeout(st, wait)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }

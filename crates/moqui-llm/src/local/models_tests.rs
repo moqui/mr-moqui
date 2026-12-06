@@ -1,0 +1,262 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The `ml` settings, the components' catalogs and scripts, and the download's refusals that need no network.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let dir = std::env::temp_dir().join(format!("moqui-llm-models-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn write(&self, path: &str, text: &str) -> PathBuf {
+        let file = self.0.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn entry(id: &str, script: &str) -> String {
+    format!(
+        r#"{{"id": "{id}", "mode": "classify", "script": "{script}", "files": [{{"path": "config.json",
+        "url": "https://models.example/config.json", "sha256": "{}", "size": 10}}],
+        "licence": {{"code": "MIT", "weights": "MIT"}}, "attribution": "Test"}}"#,
+        "0".repeat(64)
+    )
+}
+
+#[test]
+fn settings_read_their_defaults_paths_and_bad_values() {
+    let runtime = Path::new("/srv/moqui/runtime");
+    let defaults = MlSettings::read(runtime, |_| String::new());
+    assert!(defaults.enabled);
+    assert_eq!(defaults.models_location, runtime.join("models"));
+    assert!(defaults.model_roots.is_empty());
+    assert_eq!(defaults.download, DownloadPolicy::Ask);
+    assert_eq!(
+        (defaults.threads, defaults.max_concurrent, defaults.max_memory_mb),
+        (0, 4, 0)
+    );
+    assert_eq!(defaults.idle_unload_minutes, 30);
+    assert_eq!(defaults.device, DeviceKind::Cpu);
+    assert_eq!(defaults.isolation, Isolation::InProcess);
+
+    let set = MlSettings::read(runtime, |name| {
+        match name {
+            "enabled" => "false",
+            "models-location" => "/data/models",
+            "model-roots" => "shared, /mnt/models ,",
+            "download" => "auto",
+            "threads" => "6",
+            "max-concurrent" => "0",
+            "max-memory-mb" => "8192",
+            "idle-unload-minutes" => "lots",
+            "device" => "metal",
+            "isolation" => "elsewhere",
+            _ => "",
+        }
+        .to_string()
+    });
+    assert!(!set.enabled);
+    assert_eq!(set.models_location, PathBuf::from("/data/models"));
+    assert_eq!(set.model_roots, [runtime.join("shared"), PathBuf::from("/mnt/models")]);
+    assert_eq!((set.download, set.download_name()), (DownloadPolicy::Auto, "auto"));
+    assert_eq!((set.threads, set.max_concurrent, set.max_memory_mb), (6, 1, 8192));
+    assert_eq!(set.idle_unload_minutes, 30, "a value that does not read is its default");
+    assert_eq!(set.device, DeviceKind::Metal(0));
+    assert_eq!(set.isolation, Isolation::InProcess);
+    let config = set.engine_config();
+    assert_eq!((config.max_memory_mb, config.download), (8192, DownloadPolicy::Auto));
+    assert_eq!(set.store().location(), Path::new("/data/models"));
+}
+
+#[test]
+fn catalogs_merge_framework_first_and_a_bad_file_or_entry_is_skipped() {
+    let scratch = Scratch::new("catalogs");
+    let fw = scratch.0.join("fw");
+    scratch.write(
+        "fw/ml/catalog.json",
+        &format!(
+            r#"{{"models": [{}, {}]}}"#,
+            entry("shared-id", "component://framework/ml/a.js"),
+            entry("fw-only", "component://framework/ml/a.js")
+        ),
+    );
+    scratch.write(
+        "app/ml/catalog.json",
+        &format!(
+            r#"{{"models": [{}, {}, {{"id": "Bad Id"}}]}}"#,
+            entry("shared-id", "component://app/ml/b.js"),
+            entry("app-only", "component://app/ml/b.js")
+        ),
+    );
+    scratch.write("broken/ml/catalog.json", "{ not json");
+    scratch.write("nocat/component.xml", "<component/>");
+    let components = [
+        ("app".to_string(), scratch.0.join("app")),
+        ("broken".to_string(), scratch.0.join("broken")),
+        ("nocat".to_string(), scratch.0.join("nocat")),
+        // the framework again, as the factory's list has it: once
+        ("framework".to_string(), fw.clone()),
+    ];
+    let sources = Sources::new(&fw, &components, scratch.0.join("tmp"));
+    assert_eq!(sources.components().len(), 4);
+    let catalog = sources.catalog();
+    let ids: Vec<&str> = catalog.models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["shared-id", "fw-only", "app-only"]);
+    assert_eq!(
+        catalog.get("shared-id").unwrap().script,
+        "component://framework/ml/a.js",
+        "the framework's wins"
+    );
+    assert_eq!(catalog.problems.len(), 2, "{:?}", catalog.problems);
+    assert_eq!(
+        sources.lib_roots(),
+        [fw.join("ml"), scratch.0.join("app/ml"), scratch.0.join("broken/ml")]
+    );
+}
+
+#[test]
+fn a_script_location_is_a_file_of_a_loaded_component_and_nothing_else() {
+    let scratch = Scratch::new("scripts");
+    let fw = scratch.0.join("fw");
+    let script = scratch.write("fw/ml/embed.js", ";({})");
+    scratch.write("app/ml/lib/x.js", "({})");
+    let sources = Sources::new(
+        &fw,
+        &[("app".to_string(), scratch.0.join("app"))],
+        scratch.0.join("tmp"),
+    );
+    assert_eq!(sources.script("component://framework/ml/embed.js").unwrap(), script);
+    assert_eq!(
+        sources.script("component://app/ml/lib/x.js").unwrap(),
+        scratch.0.join("app/ml/lib/x.js")
+    );
+    for (location, why) in [
+        ("file:///etc/passwd", "not a component:// location"),
+        ("component://framework", "names no file"),
+        ("component://framework/../secret.js", "the script"),
+        ("component://other/ml/a.js", "which is not loaded"),
+        ("component://framework/ml/missing.js", "is not there"),
+    ] {
+        let error = sources.script(location).unwrap_err();
+        assert!(error.contains(why), "{location}: {error}");
+    }
+}
+
+#[test]
+fn a_download_is_https_only_and_a_redirect_is_resolved_against_its_url() {
+    struct Nothing;
+    impl Sink for Nothing {
+        fn begin(&mut self, _from: u64) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let refused = HttpFetch::default()
+        .get("http://models.example/a.json", 0, &mut Nothing)
+        .unwrap_err();
+    assert!(refused.contains("is not https"), "{refused}");
+    assert_eq!(
+        joined(
+            "https://huggingface.co/Qwen/x/resolve/abc/model.safetensors",
+            "https://cdn.example/f?sig=1"
+        )
+        .unwrap(),
+        "https://cdn.example/f?sig=1"
+    );
+    assert_eq!(
+        joined(
+            "https://huggingface.co/Qwen/x/resolve/abc/model.safetensors",
+            "/api/blob/1"
+        )
+        .unwrap(),
+        "https://huggingface.co/api/blob/1"
+    );
+}
+
+#[test]
+fn a_setting_that_does_not_read_fails_closed() {
+    let runtime = Path::new("/srv/moqui/runtime");
+    let read = |pairs: &'static [(&'static str, &'static str)]| {
+        MlSettings::read(runtime, move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map_or_else(String::new, |(_, value)| (*value).to_string())
+        })
+    };
+    let bad = read(&[
+        ("enabled", "maybe"),
+        ("download", "sometimes"),
+        ("isolation", "elsewhere"),
+    ]);
+    assert!(!bad.enabled, "an enabled that is not a boolean is off");
+    assert_eq!(bad.download, DownloadPolicy::Never);
+    assert!(
+        bad.refusal.as_deref().is_some_and(|why| why.contains("\"elsewhere\"")),
+        "{:?}",
+        bad.refusal
+    );
+    for (text, on) in [
+        ("true", true),
+        ("Y", true),
+        ("yes", true),
+        ("FALSE", false),
+        ("N", false),
+    ] {
+        let pairs: &'static [(&'static str, &'static str)] = Box::leak(Box::new([("enabled", text)]));
+        assert_eq!(read(pairs).enabled, on, "{text}");
+    }
+    assert!(read(&[]).refusal.is_none());
+}
+
+#[test]
+fn a_download_stops_when_its_flag_is_set_or_no_byte_comes_and_a_resumed_range_is_checked() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let last = Arc::new(Mutex::new(Instant::now()));
+    let abort = download_abort(Some(Arc::clone(&stop)), Duration::from_millis(50), Arc::clone(&last));
+    assert!(!abort.is_aborted());
+    stop.store(true, Ordering::SeqCst);
+    assert!(abort.is_aborted(), "the engine stopped");
+    let stalled = download_abort(None, Duration::from_millis(50), Arc::clone(&last));
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(stalled.is_aborted(), "no byte for the stall time");
+    *last.lock().unwrap() = Instant::now();
+    assert!(!stalled.is_aborted(), "a byte came");
+
+    let headers = |value: &str| vec![("Content-Range".to_string(), value.to_string())];
+    assert_eq!(range_start(&headers("bytes 1000-1999/2000")), Some(1000));
+    assert_eq!(range_start(&headers("bytes */2000")), None);
+    assert_eq!(range_start(&[]), None);
+}

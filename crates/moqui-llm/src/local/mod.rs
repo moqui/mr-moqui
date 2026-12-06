@@ -18,8 +18,11 @@
 //!
 //! [`LocalEngine`] is the mode contract of §2.1.3 as Rust calls: `embed`, `classify`, `transcribe` (whole, or a stream
 //! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, and `status`. The engine is
-//! registered once per process ([`set_engine`]); moqui-ml fills it under the `ml` feature in a later batch. With none
-//! registered, and always without the `ml` feature, a model on the local endpoint answers [`LocalError::NotBuiltIn`].
+//! registered once per process ([`set_engine`]): under the `ml` feature, `engine` registers moqui-ml's when the server
+//! starts, on the catalogs, store and settings of `models` (`ml` in the conf). With none registered, and always without
+//! the `ml` feature, a model on the local endpoint answers [`LocalError::NotBuiltIn`]. [`readiness`] names, under
+//! "Needs attention", a feature bound to a local model that cannot answer (not built in, not in a catalog, not
+//! downloaded).
 //!
 //! **The fake engine** ([`fake`], §2.6) is always compiled: a model whose provider model name is `fake`, or starts with
 //! `fake:` (the rest of the name is free, a label such as `fake:stt`), is answered by it with no model files, whatever
@@ -34,7 +37,12 @@
 //! 16 kHz floats once ([`pcm16k`]), Ogg Opus at 16 kHz directly, at most the seconds its caller allows. A model's name
 //! is an id ([`valid_name`]), never a path.
 
+#[cfg(feature = "ml")]
+pub mod engine;
 pub mod fake;
+#[cfg(feature = "ml")]
+pub mod models;
+pub mod readiness;
 
 #[cfg(test)]
 mod tests;

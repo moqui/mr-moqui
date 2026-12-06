@@ -359,6 +359,8 @@ pub static CATALOG: &[Unit] = &[
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
+    // the built-in engine, started with the agent runtime from these settings (plans/Machine-Learning.md §2.1.4)
+    single("ml", Class::Restart("the built-in engine is started at boot")),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[

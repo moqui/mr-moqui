@@ -42,6 +42,8 @@ run -p moqui-host --no-default-features --features lan --all-targets "$@"
 run -p moqui-host --no-default-features --features presenter --all-targets "$@"
 # the built-in machine learning engine alone (ml, with llm; plans/Machine-Learning.md D18)
 run -p moqui-host --no-default-features --features ml --all-targets "$@"
+# the agent runtime and its tests without the engine (the workspace lint builds it with ml, as the host does)
+run -p moqui-llm --all-targets "$@"
 run -p moqui-vault --no-default-features --all-targets "$@"
 run -p moqui-vault --no-default-features --features wasm --lib --target wasm32-unknown-unknown "$@"
 # The vault's browser module takes its randomness from the page: no getrandom and no wasm-bindgen in its tree

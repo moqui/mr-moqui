@@ -470,3 +470,33 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
     std::fs::write(&path, b"MERGES").expect("changed");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(b"MERGES"));
 }
+
+#[test]
+fn a_fetch_another_process_holds_is_busy_and_the_lock_is_left_out_of_the_listing() {
+    let scratch = Scratch::new("store-lock");
+    let store = store(&scratch);
+    let bytes: &[u8] = b"{\"a\": 1}";
+    let model = entry("locked", &[("config.json", bytes)]);
+    let fetch = FakeFetch::new(&[("config.json", bytes)]);
+    // another process's lock: a second open file description of the lock file, as moqui models fetch would hold it
+    let dir = store.model_dir("locked").expect("dir");
+    fs::create_dir_all(&dir).expect("mkdir");
+    let other = File::create(dir.join(FETCH_LOCK)).expect("lock file");
+    other.try_lock().expect("the other holder takes the lock");
+    let busy = store.fetch(&model, &fetch, &mut |_| true).unwrap_err();
+    assert!(matches!(busy, StoreError::Busy { .. }), "{busy}");
+    assert!(
+        fetch.requests.borrow().is_empty(),
+        "nothing was fetched while it was held"
+    );
+    other.unlock().expect("unlock");
+    store
+        .fetch(&model, &fetch, &mut |_| true)
+        .expect("fetches once the lock is free");
+    let listed = store.list();
+    assert_eq!(
+        listed[0].files,
+        [("config.json".to_string(), bytes.len() as u64)],
+        "the lock file is hidden"
+    );
+}

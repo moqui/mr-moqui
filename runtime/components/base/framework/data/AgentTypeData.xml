@@ -177,6 +177,14 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="PresenterReadinessALL" userGroupId="ALL_USERS" artifactGroupId="PresenterReadiness"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
+    <!-- the readiness check of the built-in models (llm.localModels in AdminConfigurationData.xml), which checks
+        ADMIN_OVERVIEW_VIEW or AgentAdmin itself -->
+    <moqui.security.ArtifactGroup artifactGroupId="LocalModelReadiness" description="Built-in models: their readiness check"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="LocalModelReadiness" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.agent.AgentAdminServices.check#LocalModelReadiness"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="LocalModelReadinessALL" userGroupId="ALL_USERS" artifactGroupId="LocalModelReadiness"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+
     <!-- ========== Enumerations ========== -->
     <moqui.basic.EnumerationType enumTypeId="AgentClassification" description="Agent Tool Classification"/>
     <moqui.basic.Enumeration enumId="AgclRead" enumTypeId="AgentClassification" enumCode="read" sequenceNum="1" description="Read"/>

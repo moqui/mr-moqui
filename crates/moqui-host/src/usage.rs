@@ -36,6 +36,7 @@ Data
   load             [name=value ...]                         Load data files into the configured database
   save-db          <cluster-dir> <dump-file> [--recipient]  pg_dump --format=custom of an embedded cluster
   load-save        <cluster-dir> <dump-file> [--identity]   pg_restore --format=custom into an embedded cluster
+  models           list|fetch|verify|remove|hardware        The built-in engine's models, and this machine's hardware
 
 Check
   lint             [file | --screens | --groovy <dir> ...]  Lint services, screens, or leftover Groovy
@@ -855,6 +856,27 @@ moqui conf env [--names] [text]
   moqui_conf__ssh_server__host=127.0.0.1 moqui_conf__ssh_server__port=2200 moqui
 ";
 
+const MODELS: &str = "\
+moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]
+    The models of the built-in engine (plans/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog models
+    of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/ in
+    the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
+    (Enterprise, Maximal and Debug).
+    list           Each catalog model: its mode, size, whether its files are here (present, partial, missing) and its
+                   licence; then the directories of the store no catalog lists
+    fetch <id>     Download a catalog model's files from its publisher at their pinned revision, showing its licence
+                   and attribution first and its progress as it goes; a stopped download resumes. Refused while
+                   ml@download is never (air-gapped: copy the files in)
+    verify [<id>]  Check each file of a model (of every model with files here) by size and SHA-256, and report what
+                   does not match; nothing is changed. --remove removes each file that does not match
+    remove <id>    Remove a model's directory from the store
+    hardware       The CPU, its SIMD features, memory, GPUs and what this binary was built with; --json as JSON
+
+  moqui models fetch qwen3-embedding-0.6b
+  moqui models verify
+  moqui_conf__ml__models_location=/data/models moqui models list
+";
+
 const OPERATOR: &str = "\
 moqui operator <command> [--socket PATH]
     The client of a server's operator socket (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md, Sealed
@@ -995,6 +1017,7 @@ pub fn command_help(name: &str) -> Option<&'static str> {
         "install" => Some("moqui install [--from DIR] [--with-data] [--force]\nInstall the binary and runtime under ~/.mr-moqui. Use moqui --installed to run it."),
         "embedded" => Some(EMBEDDED),
         "conf" => Some(CONF),
+        "models" => Some(MODELS),
         "operator" => Some(OPERATOR),
         "vault" => Some(VAULT),
         "test" => Some(TEST),
@@ -1067,6 +1090,7 @@ fn is_known_command(name: &str) -> bool {
             | "dev-cert"
             | "install"
             | "embedded"
+            | "models"
             | "test"
             | "test-client"
             | "test-load"
@@ -1302,6 +1326,7 @@ pub fn command_usage(command: &str) -> Error {
         "help" => "moqui help [command]",
         "version" => "moqui version",
         "conf" => "moqui conf env [--names] [text]",
+        "models" => "moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \

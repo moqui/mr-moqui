@@ -170,7 +170,10 @@ impl fmt::Display for StoreError {
                 path.display()
             ),
             StoreError::NoModel { path, message } => write!(f, "{}: {message}", path.display()),
-            StoreError::Busy { id } => write!(f, "model '{id}': a fetch of it is already running"),
+            StoreError::Busy { id } => write!(
+                f,
+                "model '{id}': a fetch of it is already running (in this process or another, such as moqui models fetch)"
+            ),
         }
     }
 }
@@ -412,6 +415,9 @@ impl Store {
         }
         fs::create_dir_all(&dir).map_err(io_error(&dir))?;
         self.held(&dir, &self.location)?;
+        // Another process (the server and `moqui models fetch`) never writes the same parts: an OS lock on the
+        // model's lock file, held until the fetch returns.
+        let _locked = lock_fetch(&dir, &entry.id)?;
         // What is to fetch: a file of the right size and hash is kept; any other is fetched again.
         let mut todo: Vec<(&ModelFile, PathBuf)> = Vec::new();
         for file in &entry.files {
@@ -625,6 +631,25 @@ fn part_len(path: &Path) -> u64 {
 fn fetching() -> &'static Mutex<HashSet<PathBuf>> {
     static FETCHING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
     FETCHING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// The file whose OS lock a fetch of a model holds, in its directory (hidden, so [`Store::list`] leaves it out).
+pub const FETCH_LOCK: &str = ".fetch.lock";
+
+/// Takes the OS lock of model `id`'s [`FETCH_LOCK`] in `dir`, released when the file is dropped (or the process ends).
+fn lock_fetch(dir: &Path, id: &str) -> Result<File, StoreError> {
+    let path = dir.join(FETCH_LOCK);
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(io_error(&path))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(StoreError::Busy { id: id.to_string() }),
+        Err(fs::TryLockError::Error(source)) => Err(StoreError::Io { path, source }),
+    }
 }
 
 struct FetchGuard(PathBuf);

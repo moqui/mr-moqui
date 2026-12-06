@@ -45,6 +45,18 @@ debug = "line-tables-only"
 [profile.dev.package.moqui-ml]
 opt-level = 3
 
+# candle's matrix multiply (gemm and pulp, through moqui-ml): their debug assertions make it about 8x slower in dev and
+# test builds than in release (plans/Machine-Learning.md §2.1, M0b), so ML timings and the opt-in model tests would
+# measure the assertions, not the engine.
+[profile.dev.package.gemm]
+debug-assertions = false
+[profile.dev.package.gemm-common]
+debug-assertions = false
+[profile.dev.package.gemm-f32]
+debug-assertions = false
+[profile.dev.package.pulp]
+debug-assertions = false
+
 # The Maximal package with the dev tools (`./moq build`, the default, and --release; docs/Build-Test.md).
 [profile.release]
 panic = "unwind"

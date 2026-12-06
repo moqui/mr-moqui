@@ -102,6 +102,7 @@ mod manage_link;
 mod managed_sealed_start;
 mod mantle_search;
 mod mcp;
+mod ml_engine;
 mod mesh_outbox;
 mod monitor_edge;
 mod monitor_grpc;

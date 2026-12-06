@@ -1139,6 +1139,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::constitution::services::store_reference_origins",
         "moqui_llm::constitution::services::validate_constitution",
         "moqui_llm::gateway::store_api_client",
+        "moqui_llm::local::readiness::check_local_model_readiness",
         "moqui_llm::gateway::make_api_client_key",
         "moqui_llm::approval::steps::run_steps",
         "moqui_llm::remote::store_mcp_server",

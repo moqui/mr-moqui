@@ -1,0 +1,664 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The built-in engine through [`LocalEngine`], on a catalog and tiny plain JavaScript model scripts written here (no
+//! weights: each model's one file is a small `config.json` listed with its real SHA-256).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+
+use moqui_ml::store::{Fetch, Sink};
+
+use super::*;
+use crate::provider::CancelToken;
+
+const CONFIG: &[u8] = br#"{"hidden_size": 4}"#;
+
+const EMBED: &str = r"
+function load(weights, conf) {
+  if (!weights.files['config.json']) throw new Error('no config.json');
+  return {dims: conf.dims};
+}
+function embed(model, texts, opts) {
+  return texts.map((t) => {
+    if (t === 'loop') for (;;) {}
+    const v = new Float32Array(model.dims);
+    for (let i = 0; i < t.length; i++) v[i % model.dims] += 1;
+    if (opts.kind === 'query') v[0] += 100;
+    v[1] += opts.scale || 0;
+    return v;
+  });
+}
+;({load, embed})
+";
+
+const CLASSIFY: &str = r"
+const lib = ec.ml.require('lib/tiny_lib.js');
+;({
+  load(weights, conf) { return {}; },
+  classify(model, text, opts) {
+    const scores = {};
+    for (const label of opts.labels) scores[label] = lib.score(text, label, opts.instruction);
+    let best = opts.labels[0];
+    for (const label of opts.labels) if (scores[label] > scores[best]) best = label;
+    return {label: best, scores};
+  },
+})
+";
+
+const LIB: &str = r"
+({
+  score(text, label, instruction) {
+    let s = text.toLowerCase().includes(label) ? 0.75 : 0.25;
+    if (instruction && instruction.toLowerCase().includes(label)) s += 0.125;
+    return s;
+  },
+})
+";
+
+const STT: &str = r"
+;({
+  load() { return {}; },
+  transcribe(model, pcm, opts) {
+    return {language: opts.language || 'en', segments: [{start: 0, end: pcm.length / 16000, text: 'heard ' + pcm.length,
+      words: opts.timestamps ? [{start: 0, end: 0.5, text: 'heard'}] : []}]};
+  },
+  open(model, opts) {
+    let n = 0;
+    return {
+      push(pcm) { n += pcm.length; return {text: 'so far ' + n}; },
+      finish() { return {language: opts.language || 'en', text: 'total ' + n}; },
+    };
+  },
+})
+";
+
+const TTS: &str = r"
+;({
+  load() { return {}; },
+  voices() { return [{id: 'a', name: 'Voice A', language: 'en'}, 'b']; },
+  speak(model, text, opts, onFrame) {
+    for (let i = 0; i < 5; i++) {
+      if (onFrame(new Float32Array(1920), [{start: i * 0.08, end: (i + 1) * 0.08, text: 'w' + i}]) === false) break;
+    }
+    return {};
+  },
+})
+";
+
+/// A temporary directory with a framework component holding the catalog and the scripts, and a store.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let dir = std::env::temp_dir().join(format!("moqui-llm-engine-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = Scratch(dir);
+        let sha: String = Sha256::digest(CONFIG)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let entry = |id: &str, mode: &str, script: &str, extra: &str| {
+            format!(
+                r#"{{"id": "{id}", "mode": "{mode}", "script": "component://framework/ml/{script}", "settings": {{"dims": 4}},
+                "files": [{{"path": "config.json", "url": "https://models.example/{id}/config.json", "sha256": "{sha}",
+                "size": {size}}}], "licence": {{"code": "Apache-2.0", "weights": "Apache-2.0"}},
+                "attribution": "Tiny test models", "working_memory_mb": 1{extra}}}"#,
+                size = CONFIG.len()
+            )
+        };
+        let catalog = format!(
+            r#"{{"format": 1, "models": [{}, {}, {}, {}]}}"#,
+            entry("tiny-embed", "embed", "tiny_embed.js", r#", "embedding": {"dims": 4}"#),
+            entry("tiny-classify", "classify", "tiny_classify.js", ""),
+            entry("tiny-stt", "stt", "tiny_stt.js", ""),
+            entry("tiny-tts", "tts", "tiny_tts.js", r#", "voices": [{"id": "c"}]"#),
+        );
+        for (path, text) in [
+            ("fw/ml/catalog.json", catalog.as_str()),
+            ("fw/ml/tiny_embed.js", EMBED),
+            ("fw/ml/tiny_classify.js", CLASSIFY),
+            ("fw/ml/lib/tiny_lib.js", LIB),
+            ("fw/ml/tiny_stt.js", STT),
+            ("fw/ml/tiny_tts.js", TTS),
+        ] {
+            scratch.write(path, text.as_bytes());
+        }
+        scratch
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) {
+        let file = self.0.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    }
+
+    /// Puts a model's file in the store, as a download would.
+    fn downloaded(&self, id: &str) {
+        self.write(&format!("models/{id}/config.json"), CONFIG);
+    }
+
+    fn engine(&self, download: &str, fetch: Arc<dyn Fetch + Send + Sync>) -> BuiltIn {
+        self.engine_with(download, "3", move |_| fetch)
+    }
+
+    fn engine_with(
+        &self,
+        download: &str,
+        max_concurrent: &str,
+        fetch: impl FnOnce(Arc<std::sync::atomic::AtomicBool>) -> Arc<dyn Fetch + Send + Sync>,
+    ) -> BuiltIn {
+        let dir = self.0.clone();
+        let settings = MlSettings::read(&dir, |name| {
+            match name {
+                "download" => download,
+                "max-concurrent" => max_concurrent,
+                "threads" => "2",
+                "idle-unload-minutes" => "1",
+                _ => "",
+            }
+            .to_string()
+        });
+        let sources = Sources::new(&dir.join("fw"), &[], dir.join("tmp"));
+        BuiltIn::new(&settings, sources, fetch, EngineHooks::default())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Serves files from memory, from the offset asked for, counting the requests.
+#[derive(Default)]
+struct MemoryFetch(HashMap<String, Vec<u8>>, std::sync::atomic::AtomicUsize);
+
+impl Fetch for MemoryFetch {
+    fn get(&self, url: &str, offset: u64, sink: &mut dyn Sink) -> Result<(), String> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let bytes = self.0.get(url).ok_or_else(|| format!("{url} answered 404"))?;
+        sink.begin(offset).map_err(|e| e.to_string())?;
+        sink.write(&bytes[usize::try_from(offset).unwrap()..])
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn model(id: &str, name: &str) -> ModelConf {
+    ModelConf::new(id, "local", name)
+}
+
+fn within() -> Call<'static> {
+    Call::within(Duration::from_secs(20))
+}
+
+#[test]
+fn a_catalog_model_embeds_and_classifies_through_the_local_engine_and_says_how_it_stands() {
+    let scratch = Scratch::new("calls");
+    for id in ["tiny-embed", "tiny-classify"] {
+        scratch.downloaded(id);
+    }
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let mut embedder = model("embed-model", "tiny-embed");
+    embedder.api_config = Some(serde_json::json!({"scale": 2}));
+    assert_eq!(
+        engine.status(&embedder),
+        ModelStatus {
+            built_in: true,
+            downloaded: true,
+            loaded: false
+        }
+    );
+
+    // a batch: one vector per text, the kind and the model's api-config reaching the script
+    let texts = ["ab".to_string(), "abcde".to_string()];
+    let documents = engine.embed(&embedder, &texts, EmbedKind::Document, &within()).unwrap();
+    assert_eq!(documents, [vec![1.0, 3.0, 0.0, 0.0], vec![2.0, 3.0, 1.0, 1.0]]);
+    let query = engine
+        .embed(&embedder, &texts[..1], EmbedKind::Query, &within())
+        .unwrap();
+    assert_eq!(query, [vec![101.0, 3.0, 0.0, 0.0]]);
+    assert!(engine.status(&embedder).loaded, "kept loaded for the next caller");
+    assert!(engine
+        .embed(&embedder, &[], EmbedKind::Query, &within())
+        .unwrap()
+        .is_empty());
+
+    // a classification with the caller's labels and instruction, through a script library of the component's ml/
+    let classifier = model("classify-model", "tiny-classify");
+    let labels = ["billing".to_string(), "support".to_string()];
+    let classified = engine
+        .classify(
+            &classifier,
+            "A question for support",
+            &labels,
+            Some("Is it about billing?"),
+            None,
+            &within(),
+        )
+        .unwrap();
+    assert_eq!(classified.label, "support");
+    assert_eq!(
+        classified.scores,
+        [("billing".to_string(), 0.375), ("support".to_string(), 0.75)]
+    );
+
+    // a mode the model does not have, a name in no catalog, and a name that is no id
+    let wrong = engine
+        .classify(&embedder, "x", &labels, None, None, &within())
+        .unwrap_err();
+    assert_eq!(wrong.code(), "invalid", "{wrong}");
+    assert!(wrong.message().contains("is a embed model, not classify"), "{wrong}");
+    let unknown = engine
+        .embed(&model("m", "no-such-model"), &texts, EmbedKind::Query, &within())
+        .unwrap_err();
+    assert_eq!(unknown.code(), "notBuiltIn", "{unknown}");
+    assert!(unknown.message().contains("in no model catalog"), "{unknown}");
+    assert_eq!(engine.status(&model("m", "no-such-model")), ModelStatus::default());
+    engine.shutdown();
+}
+
+#[test]
+fn speech_models_transcribe_whole_and_streamed_and_speak_until_the_caller_stops() {
+    let scratch = Scratch::new("speech");
+    for id in ["tiny-stt", "tiny-tts"] {
+        scratch.downloaded(id);
+    }
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let stt = model("stt-model", "tiny-stt");
+    let options = TranscribeOptions {
+        language: Some("de".to_string()),
+        timestamps: true,
+    };
+    let heard = engine.transcribe(&stt, &[0.0; 8000], &options, &within()).unwrap();
+    assert_eq!(heard.language.as_deref(), Some("de"));
+    assert_eq!(heard.text(), "heard 8000");
+    assert_eq!((heard.segments[0].end, heard.segments[0].words.len()), (0.5, 1));
+
+    let mut stream = engine
+        .open_transcribe(&stt, &TranscribeOptions::default(), &within())
+        .unwrap();
+    assert_eq!(
+        stream.push(&[0.0; 1600], &within()).unwrap().as_deref(),
+        Some("so far 1600")
+    );
+    assert_eq!(
+        stream.push(&[0.0; 1600], &within()).unwrap().as_deref(),
+        Some("so far 3200")
+    );
+    let total = stream.finish(&within()).unwrap();
+    assert_eq!(
+        (total.text(), total.language.as_deref()),
+        ("total 3200".to_string(), Some("en"))
+    );
+
+    let tts = model("tts-model", "tiny-tts");
+    let voices = engine.voices(&tts, &within()).unwrap();
+    assert_eq!(
+        voices
+            .iter()
+            .map(|v| (v.id.as_str(), v.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("a", "Voice A"), ("b", "b")]
+    );
+    let mut frames = Vec::new();
+    engine
+        .speak(
+            &tts,
+            "Hello there",
+            &SpeakOptions::default(),
+            &mut |pcm, timings| {
+                frames.push((pcm.len(), timings[0].text.clone()));
+                frames.len() < 2
+            },
+            &within(),
+        )
+        .unwrap();
+    assert_eq!(
+        frames,
+        [(1920, "w0".to_string()), (1920, "w1".to_string())],
+        "the second frame refused"
+    );
+    let mut all = 0;
+    engine
+        .speak(
+            &tts,
+            "Hi",
+            &SpeakOptions::default(),
+            &mut |_, _| {
+                all += 1;
+                true
+            },
+            &within(),
+        )
+        .unwrap();
+    assert_eq!(all, 5);
+    engine.shutdown();
+}
+
+#[test]
+fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_background() {
+    let scratch = Scratch::new("download");
+    let embedder = model("embed-model", "tiny-embed");
+    let texts = ["ab".to_string()];
+
+    let ask = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    assert_eq!(
+        ask.status(&embedder),
+        ModelStatus {
+            built_in: true,
+            downloaded: false,
+            loaded: false
+        }
+    );
+    let refused = ask.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap_err();
+    assert_eq!(refused.code(), "notDownloaded", "{refused}");
+    assert!(refused.message().contains("moqui models fetch tiny-embed"), "{refused}");
+    assert!(
+        refused.to_provider().code.as_deref() == Some("notDownloaded"),
+        "callers see it as a refusal, not configured"
+    );
+    ask.shutdown();
+
+    let never = scratch.engine("never", Arc::new(MemoryFetch::default()));
+    let refused = never.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap_err();
+    assert!(refused.message().contains("copy its files into"), "{refused}");
+    never.shutdown();
+
+    let mut served = MemoryFetch::default();
+    served.0.insert(
+        "https://models.example/tiny-embed/config.json".to_string(),
+        CONFIG.to_vec(),
+    );
+    let auto = scratch.engine("auto", Arc::new(served));
+    let started = auto.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap_err();
+    assert_eq!(started.code(), "notDownloaded", "{started}");
+    assert!(started.message().contains("being downloaded"), "{started}");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !auto.status(&embedder).downloaded {
+        assert!(Instant::now() < until, "the background fetch did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let vectors = auto.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap();
+    assert_eq!(vectors, [vec![101.0, 1.0, 0.0, 0.0]]);
+
+    // a fetch that fails is reported, and not tried again at once
+    let classifier = model("classify-model", "tiny-classify");
+    let first = auto
+        .classify(&classifier, "x", &["a".to_string()], None, None, &within())
+        .unwrap_err();
+    assert!(first.message().contains("being downloaded"), "{first}");
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let again = auto
+            .classify(&classifier, "x", &["a".to_string()], None, None, &within())
+            .unwrap_err();
+        if again.message().contains("its download failed") {
+            assert!(again.message().contains("404"), "{again}");
+            break;
+        }
+        assert!(Instant::now() < until, "the failed fetch was not reported: {again}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    auto.shutdown();
+}
+
+#[test]
+fn a_call_past_its_deadline_times_out_and_a_canceled_one_is_canceled() {
+    let scratch = Scratch::new("bounds");
+    scratch.downloaded("tiny-embed");
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let embedder = model("embed-model", "tiny-embed");
+    let looping = ["loop".to_string()];
+
+    let started = Instant::now();
+    let late = engine
+        .embed(
+            &embedder,
+            &looping,
+            EmbedKind::Query,
+            &Call::within(Duration::from_millis(300)),
+        )
+        .unwrap_err();
+    assert_eq!(late.code(), "timeout", "{late}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+
+    let token = CancelToken::new();
+    let cancel = token.clone();
+    let canceler = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cancel.cancel();
+    });
+    let call = Call::new(Some(Instant::now() + Duration::from_secs(30)), Some(&token));
+    let canceled = engine.embed(&embedder, &looping, EmbedKind::Query, &call).unwrap_err();
+    canceler.join().unwrap();
+    assert_eq!(canceled.code(), "canceled", "{canceled}");
+
+    // a call already past its deadline is not started
+    let past = Call::new(Some(Instant::now()), None);
+    assert_eq!(
+        engine
+            .embed(&embedder, &["ab".to_string()], EmbedKind::Query, &past)
+            .unwrap_err()
+            .code(),
+        "timeout"
+    );
+    // and the engine goes on
+    let vectors = engine
+        .embed(&embedder, &["ab".to_string()], EmbedKind::Document, &within())
+        .unwrap();
+    assert_eq!(vectors, [vec![1.0, 1.0, 0.0, 0.0]]);
+    engine.shutdown();
+}
+
+#[test]
+fn without_an_engine_in_the_process_a_local_model_is_not_built_in() {
+    // nothing installed in this test process: the dispatcher answers why
+    let error = Dispatch
+        .embed(
+            &model("m", "tiny-embed"),
+            &["x".to_string()],
+            EmbedKind::Query,
+            &within(),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), "notBuiltIn", "{error}");
+    assert_eq!(Dispatch.status(&model("m", "tiny-embed")), ModelStatus::default());
+}
+
+#[test]
+fn a_call_waiting_for_a_session_thread_ends_at_its_deadline_or_cancel() {
+    let scratch = Scratch::new("queue");
+    scratch.downloaded("tiny-embed");
+    scratch.downloaded("tiny-stt");
+    // one session thread, held by an open transcription stream
+    let engine = scratch.engine_with("ask", "1", |_| Arc::new(MemoryFetch::default()));
+    let stream = engine
+        .open_transcribe(
+            &model("stt-model", "tiny-stt"),
+            &TranscribeOptions::default(),
+            &within(),
+        )
+        .unwrap();
+    let embedder = model("embed-model", "tiny-embed");
+    let texts = ["ab".to_string()];
+
+    let started = Instant::now();
+    let late = engine
+        .embed(
+            &embedder,
+            &texts,
+            EmbedKind::Query,
+            &Call::within(Duration::from_millis(300)),
+        )
+        .unwrap_err();
+    assert_eq!(late.code(), "timeout", "{late}");
+    assert!(late.message().contains("queue"), "{late}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "not the 60 s queue timeout: {:?}",
+        started.elapsed()
+    );
+
+    let token = CancelToken::new();
+    let cancel = token.clone();
+    let canceler = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        cancel.cancel();
+    });
+    let started = Instant::now();
+    let call = Call::new(Some(Instant::now() + Duration::from_secs(30)), Some(&token));
+    let canceled = engine.embed(&embedder, &texts, EmbedKind::Query, &call).unwrap_err();
+    canceler.join().unwrap();
+    assert_eq!(canceled.code(), "canceled", "{canceled}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+
+    // once the stream lets its thread go, the model is served
+    drop(stream);
+    let vectors = engine.embed(&embedder, &texts, EmbedKind::Document, &within()).unwrap();
+    assert_eq!(vectors, [vec![1.0, 1.0, 0.0, 0.0]]);
+    engine.shutdown();
+}
+
+#[test]
+fn a_failed_automatic_fetch_backs_off_and_a_hash_mismatch_is_not_fetched_again() {
+    assert_eq!(retry_after(1), Duration::from_secs(60));
+    assert_eq!(retry_after(2), Duration::from_secs(120));
+    assert_eq!(retry_after(4), Duration::from_secs(480));
+    assert_eq!(retry_after(9), Duration::from_secs(15_360));
+    assert_eq!(retry_after(10), FETCH_RETRY_MAX);
+    assert_eq!(retry_after(u32::MAX), FETCH_RETRY_MAX);
+
+    let scratch = Scratch::new("mismatch");
+    let mut served = MemoryFetch::default();
+    // the right size, other bytes: the store removes it and refuses the model
+    let wrong = vec![b'x'; CONFIG.len()];
+    served
+        .0
+        .insert("https://models.example/tiny-embed/config.json".to_string(), wrong);
+    let served = Arc::new(served);
+    let fetch: Arc<dyn Fetch + Send + Sync> = Arc::clone(&served) as Arc<dyn Fetch + Send + Sync>;
+    let engine = scratch.engine("auto", fetch);
+    let embedder = model("embed-model", "tiny-embed");
+    let texts = ["ab".to_string()];
+    let first = engine
+        .embed(&embedder, &texts, EmbedKind::Query, &within())
+        .unwrap_err();
+    assert!(first.message().contains("being downloaded"), "{first}");
+    let until = Instant::now() + Duration::from_secs(10);
+    let refused = loop {
+        let again = engine
+            .embed(&embedder, &texts, EmbedKind::Query, &within())
+            .unwrap_err();
+        if again.message().contains("its download failed") {
+            break again;
+        }
+        assert!(Instant::now() < until, "the fetch did not fail: {again}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(refused.message().contains("not tried again until"), "{refused}");
+    assert!(refused.message().contains("SHA-256"), "{refused}");
+    for _ in 0..3 {
+        let _ = engine.embed(&embedder, &texts, EmbedKind::Query, &within());
+    }
+    assert_eq!(served.1.load(std::sync::atomic::Ordering::SeqCst), 1, "fetched once");
+    // an administrator's action lets it be tried again
+    engine.retry_fetch("tiny-embed");
+    let retried = engine
+        .embed(&embedder, &texts, EmbedKind::Query, &within())
+        .unwrap_err();
+    assert!(retried.message().contains("being downloaded"), "{retried}");
+    engine.shutdown();
+}
+
+/// A download that brings nothing until its stop flag is set.
+struct StallFetch(Arc<std::sync::atomic::AtomicBool>);
+
+impl Fetch for StallFetch {
+    fn get(&self, _url: &str, _offset: u64, _sink: &mut dyn Sink) -> Result<(), String> {
+        while !self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err("stopped".to_string())
+    }
+}
+
+#[test]
+fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
+    let scratch = Scratch::new("stall");
+    let engine = scratch.engine_with("auto", "3", |stop| Arc::new(StallFetch(stop)));
+    let embedder = model("embed-model", "tiny-embed");
+    let started = engine
+        .embed(&embedder, &["ab".to_string()], EmbedKind::Query, &within())
+        .unwrap_err();
+    assert!(started.message().contains("being downloaded"), "{started}");
+    std::thread::sleep(Duration::from_millis(50));
+    let store = engine.store().clone();
+    let entry = engine.catalog().get("tiny-embed").unwrap().clone();
+    engine.shutdown();
+    // the fetch ends, its process lock and OS lock with it: another fetch of the model may run
+    let mut served = MemoryFetch::default();
+    served.0.insert(
+        "https://models.example/tiny-embed/config.json".to_string(),
+        CONFIG.to_vec(),
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match store.fetch(&entry, &served, &mut |_| true) {
+            Ok(()) => break,
+            Err(moqui_ml::store::StoreError::Busy { .. }) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("the stalled fetch did not let go: {error}"),
+        }
+    }
+}
+
+#[test]
+fn the_engine_stopping_is_not_built_in_and_a_queue_wait_past_the_deadline_is_a_timeout() {
+    let error = |kind| SessionError {
+        model: "m".to_string(),
+        mode: Mode::Embed,
+        kind,
+    };
+    let call = within();
+    let closed = local_error(
+        &error(ErrorKind::Closed("the engine has shut down".into())),
+        &call,
+        false,
+    );
+    assert_eq!(closed.code(), "notBuiltIn", "{closed}");
+    let interrupted = local_error(&error(ErrorKind::Interrupted("stopped".into())), &call, true);
+    assert_eq!(interrupted.code(), "notBuiltIn", "{interrupted}");
+    assert_eq!(
+        local_error(&error(ErrorKind::Interrupted("deadline".into())), &call, false).code(),
+        "timeout"
+    );
+    let past = Call::new(Some(Instant::now()), None);
+    assert_eq!(
+        local_error(&error(ErrorKind::Busy("waited".into())), &past, false).code(),
+        "timeout"
+    );
+    assert_eq!(
+        local_error(&error(ErrorKind::Busy("full".into())), &call, false).code(),
+        "failed"
+    );
+}

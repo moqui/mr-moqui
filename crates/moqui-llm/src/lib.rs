@@ -499,8 +499,11 @@ pub fn facade(factory: &ExecutionContextFactory) -> Arc<LlmFacade> {
 /// Start the run engine's background work on a booted server: the lease keeper, the recovery sweep on the scheduler's
 /// tick and one sweep now (the host calls it after the cluster starts, so the lease owner is the cluster instance id),
 /// the batch sweep of the agent triggers, the screen render's observer of the hand-off watches, and the sync of the skill
-/// files into their rows.
+/// files into their rows; with the `ml` feature, first the built-in engine of the local endpoint.
 pub fn start(factory: &Arc<ExecutionContextFactory>) {
+    // the built-in engine behind the local endpoint (plans/Machine-Learning.md §2.2), from the ml conf
+    #[cfg(feature = "ml")]
+    local::engine::install(factory);
     run::start(factory);
     trigger::start(factory);
     approval::handoff::install(factory);

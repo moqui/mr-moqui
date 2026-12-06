@@ -126,6 +126,8 @@ moqui-instance = { path = "crates/moqui-instance" }
 # written (plans/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and moqui-ml
 # link it, and it builds for Android.
 moqui-audio = { path = "crates/moqui-audio" }
+# The machine learning engine (plans/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
+moqui-ml = { path = "crates/moqui-ml" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }

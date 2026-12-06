@@ -6,9 +6,12 @@ format that lists a component's models, the store that keeps their files, the se
 settings. The design is [plans/Machine-Learning.md](../../plans/Machine-Learning.md) (§2.1.3, §2.1.4, §2.3, §2.4).
 
 The code: `crates/moqui-ml/src/catalog` (the catalog), `src/store` (the store, a model added by hand, the memory
-estimate), `src/session` (sessions, the engine, the compute pool) and `src/hardware` (detection). Tests:
-`cargo test -p moqui-ml`; the opt-in `cargo test -p moqui-ml -- --ignored the_hf_layout` verifies a model downloaded
-with `hf` against a catalog entry.
+estimate), `src/session` (sessions, the engine, the compute pool) and `src/hardware` (detection); the facade's side is
+`crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`) and `moqui models` is
+`crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml`; `cargo test -p moqui-llm --features ml --lib
+local::` (the engine through the facade's contract on tiny scripts); the host's `ml_engine` test (a booted server with
+a binding to a catalog model); the opt-in `cargo test -p moqui-ml -- --ignored the_hf_layout` verifies a model
+downloaded with `hf` against a catalog entry.
 
 ## The catalog
 
@@ -64,6 +67,44 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 
 An entry that does not parse or check (an unknown field, a floating revision, a pickle, a path with `..`, a repeated id)
 is logged and skipped, and the others are kept. A file that is not JSON, or has no `models` array, is an error.
+
+## The framework's models
+
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen3 text defaults (plans §2.3, D30, D31), each at its
+pinned revision with only the files its script reads:
+
+| Id | Mode | Script | Settings |
+| --- | --- | --- | --- |
+| `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
+| `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
+
+- Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
+  `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
+  and the checkpoint's bf16 on Metal) and `transformer` (overrides of `config.json`).
+- **The embedder** gives what sentence-transformers gives for the model: a query is written
+  `Instruct: {task}\nQuery:{text}`, a document as it is (a caller that adds its own prefixes, as Semantic Find does,
+  sends documents); every text ends with the tokenizer's `<|endoftext|>`, whose final hidden state is the vector, L2
+  normalised; `dims` cuts it first (Matryoshka). Texts run in batches sorted by length, left padded, of at most
+  `batch_tokens` padded tokens.
+- **The classifier** scores with the reranker's own prompt (in the script's header): P(yes) from the "yes" and "no"
+  logits at the last position. Labels (the caller's, or a schema's `enum` values) are one query each, `Does the
+  document belong to the category: {label}?`, with the caller's `instruction` as the Instruct (else "Given a
+  category, judge whether the document belongs to it", the best of four wordings on a trial of 32 texts:
+  `testdata/gen/qwen3_rerank_prompts.py`, 30 right against 27 or 28); the label is the best score. A boolean schema
+  asks the `instruction` itself and answers `yes` when P(yes) is at least 0.5. The scores rank labels well but are low
+  in absolute terms (about 0.1 for the best label on that trial), since each is the probability that the text answers
+  its own question with yes; `scores_mode` `softmax` gives a softmax over the labels' log-odds instead, which ranks
+  the same and sums to 1.
+- Qwen3-ASR and Qwen3-TTS join the catalog with their scripts in the speech phase (M5b); until then their entries are
+  kept, unloaded, in `crates/moqui-ml/testdata/qwen3_audio/catalog_entries.json`.
+
+Tests: `cargo test -p moqui-ml --test qwen3_text` runs both text scripts on a tiny Qwen3 with the checkpoints' tensor
+names against what transformers computes on the same weights, checks batching and that live tensors do not grow, and
+parses the catalog. `-- --ignored --nocapture` runs the real models against references made with sentence-transformers
+and the model card's code (`testdata/gen/qwen3_text.py --real`), and prints their speed; `--features metal,accelerate`
+adds Metal at f32 and bf16. `tests/candle_bench.rs` (ignored) times candle's CPU matmul as `nn.Linear` calls it;
+`MOQUI_ML_BENCH_THREADS` sets the compute threads of these timings. Speed is measured in a release build (`--release`):
+the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
 ## The store
 
@@ -154,21 +195,24 @@ A contract function may be `async`; its promise is settled before the response. 
 
 ## The engine and its settings
 
+The `ml` element of the conf (MoquiDefaultConf.xml has these defaults; each is read once, at boot, and set by its
+environment name, `moqui_conf__ml__download=auto`):
+
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="15" device="auto" isolation="in-process"/>
+    max-memory-mb="0" idle-unload-minutes="30" device="cpu" isolation="in-process"/>
 ```
 
 | Setting | |
 | --- | --- |
-| `enabled` | Off, every session is refused. |
-| `models-location`, `model-roots` | The store, and the other directories a model may be added from by hand. |
+| `enabled` | Off, no engine runs and every model on the local endpoint (but the fake) answers `notBuiltIn`. |
+| `models-location`, `model-roots` | The store (relative to the runtime, or absolute), and a comma list of other directories a model may be added from by hand. |
 | `download` | `ask`, `auto` or `never` (above). |
-| `threads` | Compute threads: rayon's global pool, which candle, gemm and tokenizers use, sized once per process. 0 is half the logical cores, leaving the rest for requests and calls' media threads. |
+| `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
 | `max-concurrent` | Session threads, busy or idle. |
 | `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
-| `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. |
-| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has). |
+| `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
+| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has). `cpu` by default: the packages CI builds are CPU only (D19), and on a Mac with a metal build `auto` would move a server's models to the GPU, whose memory, numbers and speed are not those the fit check and the tests assume. A GPU build sets `auto` or `cuda`. |
 | `isolation` | `in-process`; `worker` (a child process of the same binary) is later. |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
@@ -188,6 +232,69 @@ A contract function may be `async`; its promise is settled before the response. 
   transcription does not break a call's audio. macOS and other systems leave the normal priority (macOS's thread QoS
   has no safe binding); there the bounded compute pool is what leaves cores for requests and calls.
 - **Shutdown** closes every session for good: a load or call running is interrupted, a later call refused.
+
+## The engine in the facade
+
+The engine is one protocol of the LLM facade, `local` (plans §2.2, D12): the framework's conf has the endpoint
+`local` (no URL, `local="true"`), a built-in model is a `model` on it, and `<bind feature=…>` or a `LlmFeatureBinding`
+row binds it as any other model, with the quotas and the `LlmCall` log (no price). Builds with the `ml` feature
+(Enterprise, Maximal and Debug) start the engine with the server, from the `ml` element and the components'
+catalogs; one that does not start is logged, and local models answer `notBuiltIn`, as they do in a build without `ml`.
+
+- **Binding.** A model's name (`LlmModel.providerModel`, conf `model@name`) is a catalog id:
+  `<model id="embed" endpoint="local" name="qwen3-embedding-0.6b"/>`. The entry's `script`
+  (`component://framework/ml/qwen3_embed.js`) is the component's file, `ec.ml.require` finds libraries in every
+  component's `ml/` (the framework's first), and the files are those of the store's directory of that id. A component
+  built into the binary (an embedded runtime) has its `ml/` copied out to the runtime's `tmp/ml-scripts/` first. A name
+  in no catalog answers `notBuiltIn`; a model asked for a mode it does not have (classify on an embedder), `invalid`.
+  The model's `api-config` is its session's options, under each call's own (a voice, a task).
+- **Calls.** Each call opens a session for its caller (the user, else `system`: the key of the fair share), makes one
+  request and lets the session go, so the model stays loaded for the next one. The call's deadline bounds its wait for
+  a session thread (and is the session's timeout), and a cancel ends the wait or stops the request; a first load once
+  started runs to its end (within the engine's load timeout), so the model is there for the next call even when this
+  one has timed out. A live transcription holds its session, and so a session thread, for as long as its stream is
+  open: the per-caller session share (all of `max-concurrent` but one) keeps one caller's streams from taking every
+  thread. A restart or shutdown during a call answers `notBuiltIn`; a speech frame the caller refuses (barge-in) stops it and ends the call
+  well. `embed` passes the kind (the facade embeds as documents: Semantic Find puts its own prefixes on), `classify`
+  the labels, the schema and the caller's question as the `instruction` option, `transcribe` the 16 kHz samples, the
+  live transcription a stream of pushes and a finish, `speak` its 24 kHz frames back as they come.
+- **Not downloaded.** A model whose files are not all in the store (by size; the hashes are checked before the first
+  load) answers `notDownloaded`, which callers see as a model not configured. By `ml@download`:
+  - `ask`: the answer names `moqui models fetch <id>`;
+  - `auto`: the first call starts a fetch in the background and every call answers how far it is until it is done. A
+    failed fetch is tried again a minute later at the earliest, the wait doubling with each failure up to six hours; a
+    file whose hash does not match, a refused file or too little disk space is not tried again until the server
+    starts again or an administrator fetches the model (trying again would fetch the same bytes);
+  - `never`: the answer names the directory to copy the files into.
+- **Read at boot.** The `ml` settings, the catalogs and the scripts' locations are read when the engine starts: a
+  changed catalog or a new script needs a restart. A component built into the binary has its `ml/` copied to
+  `tmp/ml-scripts/<component>/ml-<hash>/`, a fresh directory whenever the scripts differ.
+- **Readiness.** The readiness provider `llm.localModels` puts a warning under "Needs attention" on the System home
+  for each feature bound to a local model that cannot answer: `NOT_BUILT_IN` (no engine in this build, `ml@enabled`
+  false, or an engine that failed to start, with why), `NOT_IN_CATALOG` or `NOT_DOWNLOADED` (naming `moqui models
+  fetch`, or with `ml@download` `never` the directory to copy into).
+
+### `moqui models`
+
+The catalog and the store from the command line, with no server running (the runtime's conf and components as the
+server reads them):
+
+| Command | |
+| --- | --- |
+| `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; then the store's directories no catalog lists. |
+| `moqui models fetch <id>` | Shows the licence, attribution and any notice, then downloads with its progress; resumes a stopped download. Refused while `ml@download` is `never`. |
+| `moqui models verify [--remove] [<id>]` | Checks the files of one model, or of every model with files here, by size and SHA-256, and reports what does not match; nothing is changed. With `--remove` a file that does not match is removed. |
+| `moqui models remove <id>` | Removes the model's directory. |
+| `moqui models hardware [--json]` | The hardware report below. |
+
+Downloads go through the server's outbound HTTP client, a stream per file. Hugging Face redirects a file to its CDN;
+the redirect is followed by hand, https only, at most five, with no credentials (none is needed). Internal addresses
+are refused on a production instance, as for a stored row's requests. A resumed download whose `206` starts anywhere
+but where the part stopped is asked again for the whole file. A download that brings no byte for 60 s is closed (and
+resumes at the next fetch), and the server's shutdown closes one in flight at once. A fetch holds an OS lock on the
+model's `.fetch.lock`, so the server and `moqui models fetch` never write the same parts; the other answers that a
+fetch is already running. Downloads run on a thread with no request's trace, so no `traceparent` goes to the model's
+host.
 
 ## Hardware
 

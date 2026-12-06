@@ -74,6 +74,8 @@ pub use moqui_drivers as db;
 #[cfg(feature = "git")]
 mod ci_run;
 mod conf_cmd;
+// `moqui models`: the built-in engine's catalog, store and hardware report (plans/Machine-Learning.md §2.3)
+mod models_cmd;
 mod detach;
 mod devtools_cmd;
 #[cfg(feature = "tui")]
@@ -1098,6 +1100,10 @@ where
         }
         [command, rest @ ..] if command == "conf" => {
             conf_cmd::dispatch(rest)?;
+            Ok(None)
+        }
+        [command, rest @ ..] if command == "models" => {
+            models_cmd::dispatch(rest)?;
             Ok(None)
         }
         [command, rest @ ..] if command == "operator" => {

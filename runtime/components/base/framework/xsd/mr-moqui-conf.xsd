@@ -59,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="service-facade"/>
                 <xs:element minOccurs="0" ref="search-facade"/>
                 <xs:element minOccurs="0" ref="llm-facade"/>
+                <xs:element minOccurs="0" ref="ml"/>
                 <xs:element minOccurs="0" ref="email-client"/>
                 <xs:element minOccurs="0" ref="ssh-server"/>
                 <xs:element minOccurs="0" ref="terminal"/>
@@ -2015,6 +2016,44 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
 
     <!-- ===================== Server Elements (no Java counterpart) ===================== -->
+
+    <xs:element name="ml">
+        <xs:annotation><xs:documentation>The built-in engine, the models of the llm-facade's local endpoint
+            (plans/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md): catalog models of the components'
+            ml/catalog.json run in this process. Read once at boot.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>false: no
+                engine runs, and every model on the local endpoint (but the fake) answers notBuiltIn.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="models-location" type="xs:string" default="models"><xs:annotation><xs:documentation>The
+                model store, a directory per model id (as hf download --local-dir lays it out), relative to the runtime
+                directory or absolute.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="model-roots" type="xs:string"><xs:annotation><xs:documentation>A comma list of other
+                directories a model may be added from by hand, each relative to the runtime or absolute.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="download" type="xs:string" default="ask"><xs:annotation><xs:documentation>How catalog
+                models arrive: ask (an administrator fetches one, moqui models fetch), auto (fetched in the background at
+                first use; the call answers notDownloaded until it is done) or never (air-gapped: the files are copied
+                in).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="threads" type="xs:string" default="0"><xs:annotation><xs:documentation>Compute threads,
+                one pool for the process sized at boot. 0 is candle's own count (RAYON_NUM_THREADS, else the physical cores, the
+                performance cores on Apple silicon) when that leaves at least two logical cores free, else half the logical
+                cores. candle splits each matrix multiply into its own count of parts, so a number set here works best at
+                that count or a divisor of it. This is rayon's pool, which runs candle's matrix multiplies and the
+                tokenizers; candle's element-wise operations run on threads of candle's own, sized by the CANDLE_NUM_THREADS
+                environment variable (else RAYON_NUM_THREADS, else the physical cores), so to leave cores free set
+                CANDLE_NUM_THREADS and RAYON_NUM_THREADS in the server's environment too.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-concurrent" type="xs:string" default="4"><xs:annotation><xs:documentation>Session
+                threads, busy or idle; a caller past them waits in its mode's queue, with a fair share per user.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-memory-mb" type="xs:string" default="0"><xs:annotation><xs:documentation>What loaded
+                models may hold in all; 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="idle-unload-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
+                long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="device" type="xs:string" default="cpu"><xs:annotation><xs:documentation>cpu, metal, cuda
+                (metal:1, cuda:1 for another) or auto (the best this build has). cpu by default, so memory and speed are
+                what the fit check and the tests assume; a GPU build sets auto or cuda.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process;
+                worker (a child process of the same binary) is later.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
 
     <xs:element name="email-client">
         <xs:annotation><xs:documentation>The mail client (org.moqui.mail.EmailClientServices).</xs:documentation></xs:annotation>
