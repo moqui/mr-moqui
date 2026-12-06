@@ -342,8 +342,10 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             if description.is_empty() {
                 description = format!("Runs {} as the user.", entry.service_name().unwrap_or(&entry.name));
             }
-            if !entry.classification.is_read() {
+            if waits(entry) {
                 description.push_str(" It waits for the user's approval in Moqui before it changes anything.");
+            } else if !entry.classification.is_read() {
+                description.push_str(" It runs at once, and Moqui audits it.");
             }
             out.push(Listed {
                 name,

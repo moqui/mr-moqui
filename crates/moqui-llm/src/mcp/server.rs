@@ -600,7 +600,8 @@ pub fn setup_prompt(base_url: &str, version: &str) -> String {
          - Your account needs the McpServerUse and AgentUse permissions; you see only the tools your account may \
          use.\n\
          - Writes wait for your approval in Moqui: the call answers input_required with a link (a URL elicitation). \
-         Open it while signed in to Moqui, decide there, then retry the call with the requestState it gave.\n\
+         Open it while signed in to Moqui, decide there, then retry the call with the requestState it gave. An \
+         admin can let a named tool run at once.\n\
          - Example client configuration (JSON):\n\n\
          ```json\n{{\"mcpServers\": {{\"moqui\": {{\"type\": \"http\", \"url\": \"{base_url}/mcp\",\n  \
          \"headers\": {{\"Authorization\": \"Bearer ${{MOQUI_LOGIN_KEY}}\"}}}}}}}}\n```\n"
