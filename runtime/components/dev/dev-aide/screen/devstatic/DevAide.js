@@ -2260,7 +2260,8 @@
     <q-btn v-else dense flat no-caps label="Propose" :disable="!isGit || !canWrite" :loading="busy === 'propose'" @click="propose()" id="DevPropose">
       <q-tooltip>You may not push to {{hosted.repositoryPath}}: your commits go to the server for review as a merge request</q-tooltip></q-btn>
     <q-btn dense flat no-caps label="Commit…" :disable="!isGit || !canWrite" @click="tab = 'changes'"></q-btn>
-    <q-btn dense unelevated no-caps color="primary" :label="'Publish' + (siteChanges ? ' ' + siteChanges : '')" :disable="!isGit || !canWrite || !siteChanges" :loading="busy === 'publish'" @click="publish" id="DevPublish"></q-btn>
+    <span><q-btn dense unelevated no-caps color="primary" :label="'Publish' + (siteChanges ? ' ' + siteChanges : '')" :disable="!isGit || !canWrite || !siteChanges" :loading="busy === 'publish'" @click="publish" id="DevPublish"></q-btn>
+      <q-tooltip v-if="tier === 'view' && siteChanges">Publishing needs the extend tier of Dev AIDE; you have view</q-tooltip></span>
   </div>
   <q-banner v-if="root && root.worktreeOf" dense class="bg-blue-1 text-black" id="DevWorktreeBanner">A worktree of {{(roots.find((item) => item.id === root.worktreeOf) || {}).label || root.worktreeOf}}
     for an Assist session: not loaded, so the server keeps running the main tree. Check and commit here; a session that needs to run what it changes works in the main tree.</q-banner>

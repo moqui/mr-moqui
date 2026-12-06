@@ -1,7 +1,8 @@
 // A reader of Dev AIDE's view tier (DEV_AIDE_VIEW, with the app's VIEW grant) lists a root's files: a read whose verb is
 // not view, find, get or search declares authz-action="view", or its call checks for all actions and a VIEW grant
 // refuses it, as the Workspace tree's list did (plans/ui-review-dev-aide-workspace.md DEVW-UI-003). A user with the
-// same grant and no Dev AIDE permission is refused by the tier.
+// same grant and no Dev AIDE permission is refused by the tier. The Overview offers the reader no Publish, which takes the
+// extend tier (HEMP-UI-005): its data says canPublish false, a full-tier user's true. No screen is rendered.
 // Run: ./moq test dev-aide --spec WorkspaceReader
 const call = (name, parameters) => {
     try {
@@ -53,5 +54,24 @@ feature("a reader of the view tier lists a root's files, and a user without the 
         listed.errors == ""
         listed.out.entries.length > 0
         refused.errors.includes("DEV_AIDE_VIEW")
+    }
+})
+
+feature("the Overview offers Publish to the extend tier and up, not to a reader of the view tier", {
+    when() {
+        const overview = () =>
+            ec.screen
+                .makeTest()
+                .rootScreen("component://dev-aide/screen/DevAide.xml")
+                .render("Overview/overview", {}, null).jsonObject || {}
+        ec.user.internalLoginUser("spec.ws.reader")
+        const reader = overview()
+        ec.user.internalLoginUser("john.doe")
+        const full = overview()
+        return {reader, full}
+    },
+    then({reader, full}) {
+        reader.canPublish === false
+        full.canPublish === true
     }
 })

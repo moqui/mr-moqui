@@ -386,7 +386,8 @@ The same buffers, Save, checks and approvals serve two arrangements.
   requirements (its parent's when it has none), an activity changed in a story file as itself, and for a file the index
   has nothing of its `hemp:` tags; "No activity for N files" names the rest. Each one left checked goes in the commit
   as a trailer, `Activity: my-site:story/FulfilOrder#a7k2`, one a line; the Workspace's Publish and the terminal's
-  dialog (`OverviewList/Publish`) offer the same. Implementation › Customization has the site's customizations
+  dialog (`OverviewList/Publish`) offer the same. Publish takes the extend tier: a viewer sees that there are
+  unpublished site changes and why there is no Publish. Implementation › Customization has the site's customizations
   ("Site extensions: n, m broken"), the Workspace the reload log, and Repositories Create site component and Create
   component.
 - On any app page of a dev instance, the Assist drawer's header has **Customize this screen** (Dev Assist with the
