@@ -206,7 +206,8 @@ function list(component, rootId) {
     const rows = []
     if (set.error || !set.hemp) return {set, rows}
     for (const dir of BOARD_DIRS) {
-        const listed = read(WS + "list#Directory", {rootId: set.rootId, path: set.hemp + "/" + dir})
+        // a set with no boards or outlines yet has no such directory: none listed, nothing logged
+        const listed = read(WS + "list#Directory", {rootId: set.rootId, path: set.hemp + "/" + dir, missingOk: true})
         for (const entry of (listed.entries || []).filter(entry => !entry.dir && String(entry.name).endsWith(".excalidraw"))) {
             const where = boardPath(dir + "/" + entry.name)
             if (!where) continue

@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (set.hemp) {
                 ec.message.pushErrors()
                 const listed = ec.service.sync().name('org.moqui.devaide.WorkspaceServices.list#Directory')
-                    .parameters({rootId: set.rootId, path: set.hemp + '/outline'}).call() || {}
+                    .parameters({rootId: set.rootId, path: set.hemp + '/outline', missingOk: true}).call() || {}
                 ec.message.clearErrors()
                 ec.message.popErrors()
                 outlineOptions = (listed.entries || []).filter(entry => !entry.dir && String(entry.name).endsWith('.xml'))

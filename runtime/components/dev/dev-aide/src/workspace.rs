@@ -452,7 +452,8 @@ fn get_overview(
 }
 
 /// `list#Directory`: the entries of a directory of a root, folders first, each with its git status (a folder's rolled
-/// up from what is in it) and whether git ignores it; `.git` is never listed.
+/// up from what is in it) and whether git ignores it; `.git` is never listed. With `missingOk`, a directory that is not
+/// there answers no entries and `missing`, not an error (which the service call would log).
 fn list_directory(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -460,12 +461,18 @@ fn list_directory(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let root = context.root(&text(parameters, "rootId"))?;
+    let missing_ok = text(parameters, "missingOk") == "true";
     if let Some(hosted) = &root.hosted_branch {
-        return crate::hosted::list_directory(hosted, &text(parameters, "path"));
+        return crate::hosted::list_directory(hosted, &text(parameters, "path"), missing_ok);
     }
     let resolved = context.resolve(root, &text(parameters, "path"))?;
-    let entries = directory_entries(&context.git(), root, &resolved.relative, &resolved.path)?;
     let mut out = Parameters::new();
+    if missing_ok && !resolved.path.is_dir() {
+        out.insert("entries".into(), json_value(&Vec::<serde_json::Value>::new()));
+        out.insert("missing".into(), Value::Bool(true));
+        return Ok(out);
+    }
+    let entries = directory_entries(&context.git(), root, &resolved.relative, &resolved.path)?;
     out.insert("entries".into(), json_value(&entries));
     Ok(out)
 }

@@ -384,10 +384,20 @@ fn record(context: &Context, root: &Root, hosted: &HostedBranch, action: &str, p
     );
 }
 
-/// `list#Directory` of a hosted root: the directory at the branch, folders first.
-pub(crate) fn list_directory(hosted: &HostedBranch, dir: &str) -> Result<Parameters, LibError> {
+/// `list#Directory` of a hosted root: the directory at the branch, folders first; with `missing_ok`, one the branch
+/// cannot list answers no entries and `missing`.
+pub(crate) fn list_directory(hosted: &HostedBranch, dir: &str, missing_ok: bool) -> Result<Parameters, LibError> {
     let dir = clean_path(dir)?;
-    let found = listing(hosted, &hosted.branch, &dir)?;
+    let found = match listing(hosted, &hosted.branch, &dir) {
+        Ok(found) => found,
+        Err(_) if missing_ok => {
+            let mut out = Parameters::new();
+            out.insert("entries".into(), json_value(&Vec::<serde_json::Value>::new()));
+            out.insert("missing".into(), Value::Bool(true));
+            return Ok(out);
+        }
+        Err(err) => return Err(err),
+    };
     let entries: Vec<serde_json::Value> = found
         .entries
         .iter()
