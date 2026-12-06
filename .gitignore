@@ -20,6 +20,8 @@ node_modules/
 /runtime/opensearch*
 /runtime/chromium*
 /runtime/save
+# built-in ML models (plans/Machine-Learning.md §2.3): fetched, never committed
+/runtime/models
 # exports a user names: a drive's zip (FileServices.export#Drive), a repository (GitServices.export#GitRepository)
 /runtime/drive-export
 /runtime/git-export

@@ -1,6 +1,6 @@
 # Machine learning
 
-Status 2026-12-05: plan, not built. This is the machine learning half of the first pass of 2026-12-05; the other half
+Status 2026-12-06: plan; being built through M6 (Qwen3 defaults, D30 to D33). This is the machine learning half of the first pass of 2026-12-05; the other half
 is [Media](Media.md). It was split, corrected and widened the same day after a review against the code. The direction
 and the decisions of §5 are the user's of 2026-12-05:
 
@@ -15,8 +15,9 @@ and the decisions of §5 are the user's of 2026-12-05:
 - Local text to speech and speech to text on the server, in the desktop app and in the mobile app, for Assist in calls
   and for private transcripts of calls kept in Knowledge or Files.
 
-The model defaults (§2.3) are proposed from the research of 2026-12-05 and wait
-for M0b's measurements and the user's own listening.
+The model defaults (§2.3) were proposed from the research of 2026-12-05. On 2026-12-06 the user set the Qwen3 family
+as the first defaults, the small variants first (D30 to D33), with the next steps decided from M0b's numbers on them.
+That work runs through M6.
 
 The goal: a recording or a voice is something the framework can hear and speak, a text something it can embed and
 answer, with no service the operator installs and nothing that leaves the deployment unless an admin points it
@@ -301,7 +302,23 @@ D12. The built-in engine is one more protocol of the LLM facade, not a second wa
 
 ### 2.3 Models: the defaults and how they arrive
 
-**The defaults, proposed.** These come from the web research of 2026-12-05 (model cards, READMEs and leaderboards
+**The first defaults: Qwen3** (D30 to D33, the user's of 2026-12-06). Each is published as safetensors under Apache-2.0,
+not gated, and fetched at a pinned revision:
+
+| Role | Model | Revision | Script |
+| --- | --- | --- | --- |
+| Embeddings | `Qwen/Qwen3-Embedding-0.6B` | `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3` | `ml/qwen3_embed.js` on `ml/lib/transformer.js` |
+| Classification | `Qwen/Qwen3-Reranker-0.6B`: the probability of "yes" from its yes and no logits, one score per label | `e61197ed45024b0ed8a2d74b80b4d909f1255473` | `ml/qwen3_rerank.js` on `ml/lib/transformer.js` |
+| Speech to text, batch and live | `Qwen/Qwen3-ASR-0.6B` | `5eb144179a02acc5e5ba31e748d22b0cf3e303b0` | `ml/qwen3_asr.js` |
+| Text to speech | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`: preset speakers, no cloning, with its 12 Hz speech tokenizer | `85e237c12c027371202489a0ec509ded67b5e4b5` | `ml/qwen3_tts.js` |
+
+- Qwen3-ASR and Qwen3-TTS ship `vocab.json` and `merges.txt`, not a `tokenizer.json`, so the engine builds their BPE
+  tokenizer from those two files.
+- In PyTorch on the M1 Pro's CPU (f32, 2026-12-06), the reference took 3.2 s for 5.6 s of speech to text, and 21 s to
+  speak 5.4 s of text (0.26x real time).
+- The rest of this section is the research of 2026-12-05. It stays as the list of other candidates.
+
+**The other candidates.** These come from the web research of 2026-12-05 (model cards, READMEs and leaderboards
 read that day), corrected by the review of the same day. Licences are as published and are checked again in M0b. The
 user's own listening decides (open point 2).
 
@@ -607,7 +624,7 @@ regression tests (§4), and `./moq test-framework` runs once at the end of a bat
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| M0b | Spikes, measured and written here. **The engine:** a prototype of `ec.ml` with enough of the API for Whisper, and `ml/whisper.js` on it, against the spike's Rust Whisper on the same audio: speed, peak memory with and without `scope` and the collector's account, the native calls per decoded token; typed arrays crossing with one copy; the binary's size for the server and the Android APK per ABI; the build without candle-transformers; Accelerate on macOS. **Speech:** the text to speech and speech to text candidates on candle, on a server CPU, a desktop and a mid-range Android phone (real-time factor, first audio, memory, a listening test); the live candidates against §2.7's targets, Whisper with a shortened audio context among them; the native calls per 80 ms frame of a first cut of Pocket TTS; a first cut of Parakeet; the level gate for turn ends and barge-in, against a VAD model added by hand; SentencePiece's `.model` read in Rust; the third-party candle ports read for quality and licence. **Embeddings:** the candidates for speed and for Semantic Find's results. **Classification:** which open typed decision models load as published, their licences, and their accuracy and speed on the `classify` feature against a small chat model. **Chat:** §2.11's table against llama.cpp. **Formats:** each default loaded from its publisher's files as they are, with its size and memory; one that does not load leaves the catalog. | A pick for each, with numbers, in §2.1, §2.3, §2.11 and §6 |
+| M0b | Trimmed by D33: the Qwen3 defaults on the M1 Pro (CPU, Accelerate and Metal), the server binary's size, the build without candle-transformers and the script overhead. The Android APK goes to M9 and the llama.cpp table to M11. Measured on the engine as M5 to M5b build it (as first written: spikes, measured and written here. **The engine:** a prototype of `ec.ml` with enough of the API for Whisper, and `ml/whisper.js` on it, against the spike's Rust Whisper on the same audio: speed, peak memory with and without `scope` and the collector's account, the native calls per decoded token; typed arrays crossing with one copy; the binary's size for the server and the Android APK per ABI; the build without candle-transformers; Accelerate on macOS. **Speech:** the text to speech and speech to text candidates on candle, on a server CPU, a desktop and a mid-range Android phone (real-time factor, first audio, memory, a listening test); the live candidates against §2.7's targets, Whisper with a shortened audio context among them; the native calls per 80 ms frame of a first cut of Pocket TTS; a first cut of Parakeet; the level gate for turn ends and barge-in, against a VAD model added by hand; SentencePiece's `.model` read in Rust; the third-party candle ports read for quality and licence. **Embeddings:** the candidates for speed and for Semantic Find's results. **Classification:** which open typed decision models load as published, their licences, and their accuracy and speed on the `classify` feature against a small chat model. **Chat:** §2.11's table against llama.cpp. **Formats:** each default loaded from its publisher's files as they are, with its size and memory; one that does not load leaves the catalog.) | Numbers for each Qwen3 default in §2.1, §2.3 and §6, for the user's next steps |
 | M5 | The engine (§2.1): `moqui-ml`, `ec.ml` with `docs/dev/JS-ML.md`, its typings and the typegen golden, typed arrays across the edge, the runtime for model scripts, sessions with their threads, memory account (with the fork's count of host data), admission and interrupts, the shared audio crate, the `ml` feature and the build profile | Each operation against values PyTorch computed (fixtures made once, outside the tests); a transformer script on tiny random weights, with no growth in memory per step; the size of the release binary recorded |
 | M5a | Built-in models in System, and the first one (§2.2 to §2.5): the `local` protocol, the catalog, the model store and `moqui models`, hardware detection, the Built-in page with the catalog, a model added from disk and its confirmed script, the embedding script, the `classify` mode and its script, Semantic Find's guide | Semantic Find ranks with a built-in embedder and no other service; the `classify` feature answers from a built-in classifier; a model added from disk runs only after its script is confirmed, and not after the file changes; the fake engine serves the regression tests |
 | M5b | Speech on the engine (§2.6): `ml/whisper.js`, `ml/pocket_tts.js`, the live model's script, `ml/lib/`, the `speak` and `transcribe-live` bindings, `speak#Text`, the gateway's audio routes, prompts from text; `calls/captions@provider` and the stub removed | Each script on tiny random weights in the regression suite; one opt-in test per real model; captions, voicemail, dictation and voice notes run on a local model through their bindings |
@@ -667,6 +684,10 @@ D28 are in [Media](Media.md#5-decisions).
 | D25 | quickjs-oxide gains an account of host data's size, so tensors count toward its collector | The user's, 2026-12-05 |
 | D26 | Built-in chat is for small models now (title, classify, summarize, offline use); what the plan says of large ones follows M0b's comparison with llama.cpp | The user's, 2026-12-05 |
 | D29 | Open source classification models run on the engine through a `classify` mode, which the facade's `classify` feature can bind to | The user's, 2026-12-05 |
+| D30 | The Qwen3 family is the first default, the 0.6B variants first: Qwen3-Embedding, Qwen3-ASR and Qwen3-TTS; next steps follow their numbers | The user's, 2026-12-06 |
+| D31 | Classification defaults to Qwen3-Reranker-0.6B, scoring each label by its yes/no logits | The user's, 2026-12-06 |
+| D32 | Text to speech defaults to Qwen3-TTS-12Hz-0.6B-CustomVoice (preset speakers, no cloning); Qwen3-ASR-0.6B serves both `transcribe` and `transcribe-live` | The user's, 2026-12-06 |
+| D33 | M0b is trimmed to the Qwen3 defaults on a Mac and the server binary; the Android APK goes to M9 and the llama.cpp comparison to M11 | The user's, 2026-12-06 |
 
 ## 6. Open points
 
@@ -675,8 +696,8 @@ D28 are in [Media](Media.md#5-decisions).
    things to decide with M0b's numbers:
    - Is the script overhead in a hot path small enough with the fused blocks of §2.1.1?
    - Which further operations go native?
-2. **The model defaults** (§2.3), after M0b and the user's listening: the embedder, the classifier, the live speech to
-   text model, and the text to speech voice.
+2. **The model defaults** (§2.3): Qwen3 first (D30 to D33). After M0b's numbers and the user's listening, the next
+   steps: larger Qwen3 variants, a GPU for the live path, or the other candidates.
 3. **One microphone, several people.** Diarization for a room of people around one device; each leg is one speaker
    today.
 4. **Hardware detection without a GPU build** (§2.4): which of the ways named there, by licence and by platform.
