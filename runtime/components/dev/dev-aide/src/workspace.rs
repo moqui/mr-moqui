@@ -1392,7 +1392,9 @@ fn search_files(
     Ok(out)
 }
 
-/// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them.
+/// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them: the XML checks, and
+/// for a file of a HEMP set its HEMP checks (plans/Dev-HEMP.md §8), its links over the index's rows only while the text
+/// is the file's on disk (the rows hold what was saved, not the buffer).
 fn check_file(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1405,11 +1407,18 @@ fn check_file(
     }
     let resolved = context.resolve(root, &text(parameters, "path"))?;
     let content = text(parameters, "text");
-    let problems = if resolved.relative.ends_with(".xml") {
+    let mut problems = if resolved.relative.ends_with(".xml") {
         moqui_devkit::check::check_text(&context.factory, &resolved.path, &content)
     } else {
         Vec::new()
     };
+    // a worktree is not loaded, so the rows never hold its files
+    let indexed = root.worktree_of.is_none()
+        && std::fs::read(&resolved.path)
+            .ok()
+            .and_then(|bytes| decode(&bytes))
+            .is_some_and(|(disk, _)| disk.replace("\r\n", "\n") == content.replace("\r\n", "\n"));
+    problems.extend(hemp_problems(&context, root, &resolved, &content, indexed));
     let mut out = Parameters::new();
     out.insert("problems".into(), json_value(&problems));
     Ok(out)

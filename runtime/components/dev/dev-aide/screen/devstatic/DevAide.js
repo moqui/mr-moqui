@@ -691,26 +691,49 @@
         }
         return { files, refused, count: files.reduce((sum, file) => sum + file.matches.length, 0) };
     };
+    // Where a file the server names by its full path is in the Workspace: the root of `roots` whose path is the longest
+    // prefix of it, and the path relative to that root (in no root: no rootId and no relativePath, and it opens nothing).
+    pure.rootPlace = (path, roots) => {
+        const file = String(path || "").replace(/\\/g, "/");
+        const base = (roots || []).filter((root) => root && root.path)
+            .map((root) => ({ id: root.id, prefix: String(root.path).replace(/\\/g, "/").replace(/\/+$/, "") + "/" }))
+            .sort((a, b) => b.prefix.length - a.prefix.length)
+            .find((candidate) => file.startsWith(candidate.prefix));
+        return { rootId: base ? base.id : "", relativePath: base ? file.slice(base.prefix.length) : "" };
+    };
+    // A save's problems that are about another file than the one saved (rootId, path): the HEMP links elsewhere whose
+    // target the save removed (H32), taken once by the save, which the editor's check of this buffer never finds again.
+    // They stay in Problems beside the check's until the file is saved again.
+    pure.otherFileProblems = (problems, roots, rootId, path) => (problems || []).filter((problem) => {
+        if (!problem.path) return false;
+        const place = pure.rootPlace(problem.path, roots);
+        return !(place.rootId === rootId && place.relativePath === path);
+    });
+    // A row of Problems: where it is (the file's path in its root, named only when it is not the open file) and what
+    // opening it opens, the file at the line.
+    pure.problemPlace = (problem, roots, rootId, path) => {
+        const place = problem.path ? pure.rootPlace(problem.path, roots) : { rootId, relativePath: path };
+        const other = !!problem.path && !(place.rootId === rootId && place.relativePath === path);
+        const file = other ? (place.relativePath || String(problem.path)) : "";
+        return { file, rootId: place.rootId, relativePath: place.relativePath, line: problem.line || 0,
+            name: (file || path) + (problem.line ? ":" + problem.line : "") };
+    };
     // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/Dev-HEMP.md §3.5, H32) as items of the
     // References panel: what each names and the target the pull removed or renamed, worded as a save's problem is, and
     // where it is. The links come from the whole index, so a pull of an upstream root breaks links in the site's: each is
-    // placed in the root of `roots` whose path is the longest prefix of its file, relative to that root (in no root, it
-    // has no rootId and no relativePath, and opens nothing).
+    // placed in its root (pure.rootPlace).
     pure.brokenHempLinks = (links, roots) => {
-        const bases = (roots || []).filter((root) => root && root.path)
-            .map((root) => ({ id: root.id, prefix: String(root.path).replace(/\\/g, "/").replace(/\/+$/, "") + "/" }))
-            .sort((a, b) => b.prefix.length - a.prefix.length);
         return (links || []).map((link) => {
             const path = String(link.path || "").replace(/\\/g, "/");
-            const base = bases.find((candidate) => path.startsWith(candidate.prefix));
-            const relativePath = base ? path.slice(base.prefix.length) : "";
+            const base = pure.rootPlace(path, roots);
+            const relativePath = base.relativePath;
             const where = (relativePath || path) + ":" + (link.line || 0);
             const target = String(link.target || "").replace(/^[^:]*:/, "");
             const moved = (link.movedTo || []).length ? "; moved to " + link.movedTo.join(" or ") + "?" : "";
             const label = (link.refType === "hemp-tag" ? "the tag" : "the link") + " names " + link.toName +
                 ", which the pull removed or renamed" + (target ? " (" + target + ")" : "") + moved;
             return { label, name: where, caption: link.refType + " · " + where, short: where + " " + link.toName,
-                rootId: base ? base.id : "", relativePath, line: link.line || 0 };
+                rootId: base.rootId, relativePath, line: link.line || 0 };
         });
     };
 
@@ -1305,7 +1328,8 @@
                 if (this.typeCheck && pure.isScript(tab.path)) return (text) => this.typeProblems(tab, text);
                 if (!/\.xml$/i.test(tab.path)) return null;
                 return (text) => this.post("check", { rootId: this.rootId, path: tab.path, text }).then((answer) => {
-                    if (tab.text === text) tab.problems = answer.problems || [];
+                    // the save's problems about other files stay beside this buffer's (pure.otherFileProblems)
+                    if (tab.text === text) tab.problems = (answer.problems || []).concat(tab.saveProblems || []);
                     return answer.problems || [];
                 });
             },
@@ -1407,6 +1431,7 @@
                     }
                     tab.saved = tab.text; tab.base = answer.hash; tab.status = answer.status || ""; tab.conflict = null; tab.changedOnDisk = false;
                     tab.problems = answer.problems || [];
+                    tab.saveProblems = pure.otherFileProblems(tab.problems, this.roots, this.rootId, tab.path);
                     const files = (answer.reload && answer.reload.files) || [];
                     const summary = files.map((file) => file.summary).join("; ");
                     this.lastReload = "Saved" + (summary ? " · " + summary : "") + (answer.reload ? " · " + answer.reload.millis + " ms" : "");
@@ -1690,6 +1715,9 @@
                     this.openArtifact(artifact);
                 }, this.fail);
             },
+            problemPlace(problem) { return pure.problemPlace(problem, this.roots, this.rootId, this.current ? this.current.path : ""); },
+            // a row of Problems: its file at its line, the open file's or another's (a link a save broke)
+            openProblem(problem) { this.openArtifact(this.problemPlace(problem)); },
             openArtifact(artifact) {
                 if (!artifact.rootId || !artifact.relativePath) { this.note(artifact.name + " is not in a root of the Workspace", "warning"); return; }
                 if (artifact.rootId !== this.rootId) this.selectRoot(artifact.rootId);
@@ -2475,9 +2503,9 @@
         <div class="m-dev-problems" v-if="problems.length" id="DevProblems">
           <div class="text-caption q-px-sm q-pt-xs text-weight-medium">Problems {{problems.length}}</div>
           <q-list dense>
-            <q-item v-for="(problem, index) in problems" :key="index" class="m-dev-problem">
+            <q-item v-for="(problem, index) in problems" :key="index" class="m-dev-problem" clickable @click="openProblem(problem)">
               <q-item-section avatar><q-icon size="16px" :name="problem.severity === 'error' ? 'sym_o_error' : 'sym_o_warning'" :color="problem.severity === 'error' ? 'negative' : 'warning'"></q-icon></q-item-section>
-              <q-item-section><q-item-label>{{problem.line ? problem.line + ':' + problem.column + ' ' : ''}}{{problem.message}}</q-item-label>
+              <q-item-section><q-item-label><span v-if="problemPlace(problem).file" class="text-weight-medium">{{problemPlace(problem).file}}:</span>{{problem.line ? problem.line + ':' + problem.column + ' ' : ''}}{{problem.message}}</q-item-label>
                 <q-item-label caption>{{problem.rule}}{{problem.skill ? ' · ' + problem.skill : ''}}</q-item-label></q-item-section>
             </q-item>
           </q-list>
