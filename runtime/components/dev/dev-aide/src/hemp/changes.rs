@@ -17,7 +17,8 @@
 //! the confinement, the upstream lock, the text it was read at, a new file not there yet); each is then saved through
 //! the save pipeline ([`crate::workspace::save_text`]) and a removed file goes last. When one fails midway (a save
 //! refused, a file changed in between), the files written before it are put back as they were and nothing of the
-//! operation stays.
+//! operation stays. The HEMP checks run once every file is written, so a link is checked with the tag or actor the
+//! set's next file adds ([`crate::workspace::change_set_problems`]).
 
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -95,6 +96,8 @@ pub(crate) trait Disk {
     fn write(&mut self, change: &FileChange, problems: &mut Vec<Json>) -> Result<(Option<String>, bool), LibError>;
     /// Put a written file back as it was: its bytes before, or removed when the change created it.
     fn put_back(&mut self, file: &Written, removal: bool) -> Result<(), LibError>;
+    /// Once every change of the set is written: the checks that need the whole set written, into `problems`.
+    fn finish(&mut self, _changes: &[FileChange], _problems: &mut Vec<Json>) {}
 }
 
 /// What a change set wrote.
@@ -211,6 +214,7 @@ pub(crate) fn run(disk: &mut dyn Disk, changes: &[FileChange]) -> Result<Outcome
             }
         }
     }
+    disk.finish(changes, &mut outcome.problems);
     Ok(outcome)
 }
 
@@ -254,7 +258,8 @@ fn roll_back(disk: &mut dyn Disk, written: &[(Written, bool)]) -> String {
     }
 }
 
-/// The files of the roots, written through the save pipeline.
+/// The files of the roots, written through the save pipeline, each save's HEMP checks left for [`Disk::finish`]
+/// ([`crate::workspace::change_set_problems`]).
 struct Pipeline<'a> {
     context: &'a Context,
 }
@@ -277,7 +282,7 @@ impl Disk for Pipeline<'_> {
         match &change.text {
             Some(text) => {
                 let base = change.base_hash.clone().unwrap_or_default();
-                let answer = crate::workspace::save_text(context, root, &resolved, text, &base, None)?;
+                let answer = crate::workspace::save_text_in_set(context, root, &resolved, text, &base)?;
                 if answer.get("conflict") == Some(&Value::Bool(true)) {
                     return Err(LibError::new("it changed while it was written"));
                 }
@@ -317,20 +322,38 @@ impl Disk for Pipeline<'_> {
                 } else {
                     vec![resolved.path.clone()]
                 };
+                // the HEMP links elsewhere that named what the removed file held (H32) are taken in `finish`
                 let report = moqui_devkit::reload_paths(&context.factory, &paths);
-                // the HEMP links elsewhere that named what the removed file held (H32)
-                let broken = moqui_devkit::index::take_broken_links(&context.factory, &paths);
-                for problem in report
-                    .problems()
-                    .cloned()
-                    .chain(broken.iter().map(moqui_devkit::hemp::check::broken_link_problem))
-                {
-                    let mut problem = serde_json::to_value(&problem).unwrap_or(Json::Null);
+                for problem in report.problems() {
+                    let mut problem = serde_json::to_value(problem).unwrap_or(Json::Null);
                     problem["file"] = json!(change.relative);
                     problems.push(problem);
                 }
                 Ok((None, report.restart))
             }
+        }
+    }
+
+    fn finish(&mut self, changes: &[FileChange], problems: &mut Vec<Json>) {
+        let context = self.context;
+        let mut files = Vec::with_capacity(changes.len());
+        for change in changes {
+            let Ok(root) = context.root(&change.root_id) else {
+                continue;
+            };
+            let Ok(resolved) = context.resolve(root, &change.relative) else {
+                continue;
+            };
+            files.push(crate::workspace::SetFile {
+                root,
+                resolved,
+                text: change.text.clone(),
+            });
+        }
+        for (file, problem) in crate::workspace::change_set_problems(context, &files) {
+            let mut problem = serde_json::to_value(&problem).unwrap_or(Json::Null);
+            problem["file"] = json!(file);
+            problems.push(problem);
         }
     }
 

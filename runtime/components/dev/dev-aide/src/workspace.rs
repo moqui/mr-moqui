@@ -452,7 +452,8 @@ fn get_overview(
 }
 
 /// `list#Directory`: the entries of a directory of a root, folders first, each with its git status (a folder's rolled
-/// up from what is in it) and whether git ignores it; `.git` is never listed.
+/// up from what is in it) and whether git ignores it; `.git` is never listed. With `missingOk`, a directory that is not
+/// there answers no entries and `missing`, not an error (which the service call would log).
 fn list_directory(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -460,12 +461,18 @@ fn list_directory(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let root = context.root(&text(parameters, "rootId"))?;
+    let missing_ok = text(parameters, "missingOk") == "true";
     if let Some(hosted) = &root.hosted_branch {
-        return crate::hosted::list_directory(hosted, &text(parameters, "path"));
+        return crate::hosted::list_directory(hosted, &text(parameters, "path"), missing_ok);
     }
     let resolved = context.resolve(root, &text(parameters, "path"))?;
-    let entries = directory_entries(&context.git(), root, &resolved.relative, &resolved.path)?;
     let mut out = Parameters::new();
+    if missing_ok && !resolved.path.is_dir() {
+        out.insert("entries".into(), json_value(&Vec::<serde_json::Value>::new()));
+        out.insert("missing".into(), Value::Bool(true));
+        return Ok(out);
+    }
+    let entries = directory_entries(&context.git(), root, &resolved.relative, &resolved.path)?;
     out.insert("entries".into(), json_value(&entries));
     Ok(out)
 }
@@ -674,6 +681,49 @@ fn hemp_problems(
     )
 }
 
+/// A file a change set wrote, for [`change_set_problems`]: its root, its path, and its text (`None` when removed).
+pub(crate) struct SetFile<'a> {
+    pub root: &'a Root,
+    pub resolved: confine::Resolved,
+    pub text: Option<String>,
+}
+
+/// The HEMP checks of a change set (plans/Dev-HEMP.md §3.2), once all of its files are written and reloaded, so the
+/// index holds every one: each HEMP file's ([`hemp_problems`]), and the links elsewhere that the set's changes broke
+/// and that are broken still (a link a later file of the set rewrote is not). Each problem with the path in its root
+/// of the file it is about: the one checked, or for a broken link the file whose change broke it.
+pub(crate) fn change_set_problems(context: &Context, files: &[SetFile<'_>]) -> Vec<(String, moqui_devkit::Problem)> {
+    let mut problems = Vec::new();
+    for file in files {
+        if let Some(text) = &file.text {
+            let reloaded = file.root.worktree_of.is_none();
+            for problem in hemp_problems(context, file.root, &file.resolved, text, reloaded) {
+                problems.push((file.resolved.relative.clone(), problem));
+            }
+        }
+    }
+    // a worktree is not loaded, so no update of the index broke anything for it
+    let paths: Vec<std::path::PathBuf> = files
+        .iter()
+        .filter(|file| file.root.worktree_of.is_none())
+        .map(|file| file.resolved.path.clone())
+        .collect();
+    let broken = moqui_devkit::index::take_broken_links(&context.factory, &paths);
+    for link in moqui_devkit::index::still_broken(&context.factory, broken) {
+        let cause = files
+            .iter()
+            .find(|file| {
+                let path = file.resolved.path.display().to_string();
+                path == link.cause
+                    || std::fs::canonicalize(&file.resolved.path)
+                        .is_ok_and(|canonical| canonical.display().to_string() == link.cause)
+            })
+            .map_or_else(|| link.path.clone(), |file| file.resolved.relative.clone());
+        problems.push((cause, moqui_devkit::hemp::check::broken_link_problem(&link)));
+    }
+    problems
+}
+
 /// The component and location (`component://<component>/hemp/...`) of a file of a component's HEMP set, or `None` for
 /// any other file.
 fn hemp_place(root: &Root, resolved: &confine::Resolved) -> Option<(String, String)> {
@@ -705,8 +755,27 @@ fn refused_save(context: &Context, root: &Root, resolved: &confine::Resolved, co
         .map(|why| format!("{} is not saved: {why}", resolved.relative))
 }
 
-/// The reload and check of a written file, and its git status, into `out`.
-fn after_write(context: &Context, root: &Root, resolved: &confine::Resolved, text: Option<&str>, out: &mut Parameters) {
+/// When a save runs its HEMP checks: at once, or once the change set it is part of is written
+/// ([`change_set_problems`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HempChecks {
+    /// After this file's reload.
+    Now,
+    /// After the last file of its change set: a file checked before the set's other files are written is checked
+    /// against an index that does not hold them yet (an actor its destination glossary gets next, a link whose tag
+    /// the next file adds).
+    Deferred,
+}
+
+/// The reload and check of a written file, and its git status, into `out`; its HEMP checks with `checks`.
+fn after_write(
+    context: &Context,
+    root: &Root,
+    resolved: &confine::Resolved,
+    text: Option<&str>,
+    checks: HempChecks,
+    out: &mut Parameters,
+) {
     // a worktree is not loaded (21.8, question 19): its files are checked, never reloaded into the server
     let paths = if root.worktree_of.is_some() {
         &[][..]
@@ -719,14 +788,18 @@ fn after_write(context: &Context, root: &Root, resolved: &confine::Resolved, tex
         if resolved.relative.ends_with(".xml") {
             problems.extend(moqui_devkit::check::check_text(&context.factory, &resolved.path, text));
         }
-        problems.extend(hemp_problems(context, root, resolved, text, !paths.is_empty()));
+        if checks == HempChecks::Now {
+            problems.extend(hemp_problems(context, root, resolved, text, !paths.is_empty()));
+        }
     }
     // the HEMP links elsewhere whose target this save removed or renamed (plans/Dev-HEMP.md §3.5, H32)
-    problems.extend(
-        moqui_devkit::index::take_broken_links(&context.factory, paths)
-            .iter()
-            .map(moqui_devkit::hemp::check::broken_link_problem),
-    );
+    if checks == HempChecks::Now {
+        problems.extend(
+            moqui_devkit::index::take_broken_links(&context.factory, paths)
+                .iter()
+                .map(moqui_devkit::hemp::check::broken_link_problem),
+        );
+    }
     if !root.is_site_path(&resolved.relative) {
         // an edit of an upstream file while the lock is off is a fork; the check says so (D17)
         problems.push(moqui_devkit::Problem {
@@ -823,6 +896,54 @@ pub(crate) fn save_text_with(
     detail: Option<serde_json::Value>,
     endings: Endings,
 ) -> Result<Parameters, LibError> {
+    save_checked(
+        context,
+        root,
+        resolved,
+        content,
+        base_hash,
+        detail,
+        endings,
+        HempChecks::Now,
+    )
+}
+
+/// [`save_text`] of one file of a change set: its HEMP checks are left for [`change_set_problems`], once the set's
+/// other files are written.
+///
+/// # Errors
+///
+/// As [`save_text`].
+pub(crate) fn save_text_in_set(
+    context: &Context,
+    root: &Root,
+    resolved: &confine::Resolved,
+    content: &str,
+    base_hash: &str,
+) -> Result<Parameters, LibError> {
+    save_checked(
+        context,
+        root,
+        resolved,
+        content,
+        base_hash,
+        None,
+        Endings::File,
+        HempChecks::Deferred,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_checked(
+    context: &Context,
+    root: &Root,
+    resolved: &confine::Resolved,
+    content: &str,
+    base_hash: &str,
+    detail: Option<serde_json::Value>,
+    endings: Endings,
+    checks: HempChecks,
+) -> Result<Parameters, LibError> {
     context.may_write(root, &resolved.relative)?;
     if content.len() as u64 > context.settings.max_edit_bytes {
         return Err(LibError::new(format!(
@@ -887,7 +1008,7 @@ pub(crate) fn save_text_with(
     );
     out.insert("conflict".into(), Value::Bool(false));
     out.insert("hash".into(), Value::string(&hash));
-    after_write(context, root, resolved, Some(content), &mut out);
+    after_write(context, root, resolved, Some(content), checks, &mut out);
     if context.settings.shared {
         let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
         let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
@@ -962,7 +1083,7 @@ fn create_file(
     let mut out = Parameters::new();
     out.insert("hash".into(), Value::string(&hash));
     out.insert("path".into(), Value::string(&resolved.relative));
-    after_write(&context, root, &resolved, Some(&content), &mut out);
+    after_write(&context, root, &resolved, Some(&content), HempChecks::Now, &mut out);
     Ok(out)
 }
 
@@ -1278,7 +1399,9 @@ fn search_files(
     Ok(out)
 }
 
-/// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them.
+/// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them: the XML checks, and
+/// for a file of a HEMP set its HEMP checks (plans/Dev-HEMP.md §8), its links over the index's rows only while the text
+/// is the file's on disk (the rows hold what was saved, not the buffer).
 fn check_file(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1291,11 +1414,18 @@ fn check_file(
     }
     let resolved = context.resolve(root, &text(parameters, "path"))?;
     let content = text(parameters, "text");
-    let problems = if resolved.relative.ends_with(".xml") {
+    let mut problems = if resolved.relative.ends_with(".xml") {
         moqui_devkit::check::check_text(&context.factory, &resolved.path, &content)
     } else {
         Vec::new()
     };
+    // a worktree is not loaded, so the rows never hold its files
+    let indexed = root.worktree_of.is_none()
+        && std::fs::read(&resolved.path)
+            .ok()
+            .and_then(|bytes| decode(&bytes))
+            .is_some_and(|(disk, _)| disk.replace("\r\n", "\n") == content.replace("\r\n", "\n"));
+    problems.extend(hemp_problems(&context, root, &resolved, &content, indexed));
     let mut out = Parameters::new();
     out.insert("problems".into(), json_value(&problems));
     Ok(out)

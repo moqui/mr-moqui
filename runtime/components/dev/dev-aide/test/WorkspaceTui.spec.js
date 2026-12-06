@@ -3,8 +3,9 @@
 // transition (a directory's entries with their git letters, the open path's directories with theirs), Save, a save over a
 // file changed on disk (the conflict kept for the compare) and Save mine over it; one tui render of the Workspace (its
 // dynamic container at a palette link's file and line) and one of the twin, with its header, tabs, tree, editor and that
-// conflict's diff (and no References for a file that defines no artifact), with the artifacts of a file the index has,
-// which the File menu's References takes; Repositories' rows of the root opening the Workspace at it with no path, with
+// conflict's diff (and no References for a file that defines no artifact), and a kept problem about another file named
+// with its file and its line opening that file (HEMP-UI-006), with the artifacts of a file the index has, which the File
+// menu's References takes; check#File's HEMP checks of a story's text, as its save finds them (HEMP-UI-007); Repositories' rows of the root opening the Workspace at it with no path, with
 // its Create dialogs; and the Overview's one render in each mode with its list twin's, the HEMP artifacts by group with
 // their counts and Publish for a root with site changes only; Publish's dialog in the terminal, its one render; and
 // Existing System's Overlaps and Gaps, its one render.
@@ -105,6 +106,17 @@ feature(
     {
         when() {
             const rootId = rootOf().id
+            // a save's problems kept for the file: one of its own, and one about another file (a HEMP link elsewhere the
+            // save broke), which is named and whose line opens that file
+            ec.web.sessionAttributes["DevAideTui.problems"] = JSON.stringify({
+                rootId,
+                path: "a.txt",
+                hash: ws("get#File", {rootId, path: "a.txt"}).hash,
+                problems: [
+                    {path: rootOf().path + "/a.txt", line: 1, column: 1, severity: "warning", message: "a problem of its own"},
+                    {path: rootOf().path + "/sub/b.xml", line: 3, column: 5, severity: "warning", message: "a link elsewhere"}
+                ]
+            })
             // a palette row's link (artifacts.rs workspace_url): the Workspace with rootId, path and line
             const workspace = devAide().renderMode("tui").render("Workspace", {rootId, path: "a.txt", line: "2"}, null)
             const page = devAide().renderMode("tui").render("WorkspaceTui", {rootId, path: "a.txt", line: "2"}, null)
@@ -154,6 +166,9 @@ feature(
             out.includes("+mine")
             out.includes("Save mine over it")
             out.includes("Take the disk's")
+            out.includes("a problem of its own")
+            out.includes('"sub/b.xml"')
+            out.includes("Workspace?line=3&path=sub%2Fb.xml&rootId=" + encodeURIComponent(rootId))
             // a.txt defines no artifact: the File menu has no References or Browse
             !out.includes("References")
             !out.includes('"text":"Browse"')
@@ -166,6 +181,34 @@ feature(
         }
     }
 )
+
+// check#File (the browser editor's check, the terminal's Check and its live check) finds what a save of the text finds in
+// a story of a HEMP set (plans/Dev-HEMP.md §8): a row with no actor and a system-specific verb, and a duplicate id. The
+// text is given, not written: a file of the loaded dev-aide component's set that is not there.
+feature("check#File finds a story's HEMP problems in the text, as its save would", {
+    when() {
+        const base = Array.from(ws("get#Roots").roots || []).find(one =>
+            Array.from(one.components || []).some(component => component.name == "dev-aide")
+        )
+        const component = base.components.find(one => one.name == "dev-aide")
+        const path = (component.path ? component.path + "/" : "") + "hemp/story/CheckWarnings.xml"
+        const check = text => Array.from(ws("check#File", {rootId: base.id, path, text}).problems || [])
+        return {
+            warned: check(
+                '<process-story title="Check Warnings">\n    <activity id="a1chk"><action>submits the order</action></activity>\n</process-story>\n'
+            ),
+            duplicate: check(
+                '<process-story title="Check Warnings">\n    <activity id="a1chk" actors="Clerk"><action>takes the order</action></activity>\n' +
+                    '    <activity id="a1chk" actors="Clerk"><action>packs the order</action></activity>\n</process-story>\n'
+            )
+        }
+    },
+    then({warned, duplicate}) {
+        warned.some(problem => problem.rule == "hemp.story.no-actor" && problem.line == 2)
+        warned.some(problem => problem.rule == "hemp.story.verb" && problem.line == 2)
+        duplicate.some(problem => problem.rule == "hemp.duplicate-id")
+    }
+})
 
 // Repositories' one render: a root's row opens the Workspace at the root, with no path, where the row's own absolute directory
 // once filled Workspace's path ("... is absolute; paths are relative to their root")

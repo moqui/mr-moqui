@@ -51,7 +51,7 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 pub use self::extract::{ArtifactRow, BindingRow, FileIndex, FileInfo, RefRow, ToKind};
-pub use self::hemp::take_broken_links;
+pub use self::hemp::{still_broken, take_broken_links};
 use self::resolve::{Resolver, ScreenRoots};
 use self::sources::{expand_source, refresh, refresh_locked, screen_rows_moved, source_change, stored_hash};
 use super::ArtifactKind;
@@ -1132,6 +1132,12 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     if let Err(err) = spawned {
         tracing::error!("Artifact index: could not start the build: {err}");
     }
+}
+
+/// Keep the rows current with each reload from now, as [`start`] and [`rebuild`] do: for rows built of chosen files
+/// ([`build_files`]), such as a test's.
+pub fn follow_reloads(factory: &Arc<ExecutionContextFactory>) {
+    listen(factory);
 }
 
 /// Keep the index current with each reload, once per factory: the files a reload read, and the conf's screen mounts

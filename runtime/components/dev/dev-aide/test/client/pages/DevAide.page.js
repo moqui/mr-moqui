@@ -550,6 +550,28 @@ test("a pull's broken HEMP links are worded as a save's problems, in the root wh
     assert.deepEqual(vm.refs.items.map((item) => item.rootId), ["site", "", "up", "site"]);
 });
 
+test("a save's problems about another file stay beside the editor's check and open that file at its line", async () => {
+    // the save of story/Order.xml broke a link in requirements.xml (H32); its own problem the check finds again
+    const roots = [{ id: "site", path: "/w/site" }, { id: "up", path: "/w/up" }];
+    const own = { path: "/w/site/hemp/story/Order.xml", line: 2, severity: "warning", message: "no actor" };
+    const other = { path: "/w/site/hemp/requirements.xml", line: 3, severity: "warning", message: "the link names story/Order#a1" };
+    const elsewhere = { path: "/w/up/screen/A.xml", line: 9, severity: "warning", message: "the tag names site:outline/B" };
+    const kept = pure.otherFileProblems([own, other, elsewhere, { line: 1, message: "no path" }], roots, "site", "hemp/story/Order.xml");
+    assert.deepEqual(kept, [other, elsewhere]);
+    assert.deepEqual(pure.problemPlace(other, roots, "site", "hemp/story/Order.xml"),
+        { file: "hemp/requirements.xml", rootId: "site", relativePath: "hemp/requirements.xml", line: 3, name: "hemp/requirements.xml:3" });
+    assert.deepEqual(pure.problemPlace(own, roots, "site", "hemp/story/Order.xml"),
+        { file: "", rootId: "site", relativePath: "hemp/story/Order.xml", line: 2, name: "hemp/story/Order.xml:2" });
+    assert.equal(pure.problemPlace(elsewhere, roots, "site", "hemp/story/Order.xml").rootId, "up");
+    // the editor's check of the buffer answers its own problems; the save's others stay until the next save
+    const methods = moqui.devAide.components["m-dev-workspace"].methods;
+    const tab = { path: "hemp/story/Order.xml", text: "<process-story/>", saveProblems: kept, problems: [own, other, elsewhere] };
+    const vm = { rootId: "site", typeCheck: false, post: () => Promise.resolve({ problems: [own] }) };
+    const answered = await methods.lintOf.call(vm, tab)(tab.text);
+    assert.deepEqual(answered, [own], "the editor marks only the buffer's own");
+    assert.deepEqual(tab.problems, [own, other, elsewhere]);
+});
+
 test("a .qvue saves after its XML screen, and a companion's draft is not its file's tab's", () => {
     const xml = { path: "screen/A/Board.xml", text: "x", saved: "" }, qvue = { path: "screen/A/Board.qvue", text: "y", saved: "" };
     assert.deepEqual(pure.saveOrder([qvue, xml]).map((buffer) => buffer.path), ["screen/A/Board.xml", "screen/A/Board.qvue"]);

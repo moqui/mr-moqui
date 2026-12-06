@@ -26,9 +26,10 @@ along with this software (see the LICENSE.md file). If not, see
             <m-drop-down v-if="components.length" v-model="component" name="overviewComponent" :options="components" :label="t('Component')"
                 @update:model-value="pick"></m-drop-down>
         </div>
-        <q-btn v-for="root in siteRoots" :key="root.rootId" unelevated no-caps color="primary" :loading="busy === 'publish:' + root.rootId"
+        <template v-if="canPublish"><q-btn v-for="root in siteRoots" :key="root.rootId" unelevated no-caps color="primary" :loading="busy === 'publish:' + root.rootId"
             :label="t('Publish') + ' ' + root.siteChanges + (siteRoots.length > 1 ? ' ' + t('of') + ' ' + root.label : '')"
-            @click="publish(root)"></q-btn>
+            @click="publish(root)"></q-btn></template>
+        <span v-if="loaded && !canPublish && siteRoots.length" class="m-muted" id="OverviewPublishTier">{{ t('Unpublished site changes: publishing needs the extend tier of Dev AIDE; you have view') }}</span>
         <span v-if="loaded && hasSite && !siteRoots.length" class="m-muted" id="OverviewNothingToPublish">{{ t('No unpublished site changes') }}</span>
         <span v-if="loaded && !hasSite" class="m-muted" id="OverviewNoSite">{{ t('No site component yet:') }}
             <a href="/qapps/dev/Repositories" @click.prevent="go('/qapps/dev/Repositories')">{{ t('create one in Repositories') }}</a></span>
@@ -245,7 +246,7 @@ module.exports = {
     inject: { mScreen: { default: null } },
     data() {
         return { ready: false, mapReady: false, loaded: false, error: '', busy: '', component: '', hemp: {}, groups: [], phases: [],
-            stateColors: {}, expanded: '', siteRoots: [], hasSite: true, restart: { needed: false }, map: null, requestNumber: 0 };
+            stateColors: {}, expanded: '', siteRoots: [], hasSite: true, canPublish: false, restart: { needed: false }, map: null, requestNumber: 0 };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || '/qapps/dev/Overview'; },
@@ -397,6 +398,7 @@ module.exports = {
                 this.stateColors = data.stateColors || {};
                 this.siteRoots = data.siteRoots || [];
                 this.hasSite = !!data.hasSite;
+                this.canPublish = !!data.canPublish;
                 this.restart = data.restart || { needed: false };
                 this.component = this.hemp.component || '';
                 this.loaded = true;

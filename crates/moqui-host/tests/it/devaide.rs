@@ -1235,6 +1235,169 @@ const AUTO_DEFINED: &str = r#"<services>
 </services>
 "#;
 
+const HEMP_SITE_ACTORS: &str = "<actors>\n    <actor name=\"Customer\"/>\n</actors>\n";
+const HEMP_SITE_STORY: &str = r#"<process-story title="Order">
+    <activity id="a1ord" actors="Customer"><action>places an order</action></activity>
+</process-story>
+"#;
+const HEMP_SITE_LATER: &str = r#"<process-story title="Later">
+    <activity id="a1ltr" actors="Customer"><action>reviews the order</action></activity>
+</process-story>
+"#;
+const HEMP_SITE_REQUIREMENTS: &str = r#"<requirements>
+    <requirement id="r1ord"><text>Every order is placed by its customer.</text>
+        <link type="requires" ref="story/Order#a1ord"/>
+    </requirement>
+</requirements>
+"#;
+const HEMP_UP_ACTORS: &str =
+    "<actors>\n    <actor name=\"Courier\"><description>carries parcels</description></actor>\n</actors>\n";
+const HEMP_UP_STORY: &str = r#"<process-story title="Ship">
+    <activity id="a1shp" actors="Courier"><action>collects the parcel</action></activity>
+</process-story>
+"#;
+
+/// A HEMP operation that writes several files is checked once all of them are written (plans/Dev-HEMP.md §3.2;
+/// HEMP-UI-003 of the HEMP UI review): an activity copied from an upstream story with an actor the site lacks, a
+/// process outline's built-for link with its tag in the service file, and a data statement's field added to an upstream
+/// entity by a site extension each answer no problem, where a check of the first file before the second was written
+/// warned of an undefined actor, a missing tag and a missing field. An activity moved to another story answers none
+/// either: the requirement whose link its source's write broke is rewritten by the same set.
+#[test]
+fn a_hemp_change_set_is_checked_once_it_is_written() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml");
+    let dev_aide = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/components/dev/dev-aide"
+    ))
+    .unwrap();
+    let files = [
+        ("components/addon/my-site/component.xml", SITE_COMPONENT),
+        ("components/addon/my-site/service/mysite/Things.xml", SITE_SERVICES),
+        ("components/addon/my-site/hemp/actors.xml", HEMP_SITE_ACTORS),
+        ("components/addon/my-site/hemp/story/Order.xml", HEMP_SITE_STORY),
+        ("components/addon/my-site/hemp/story/Later.xml", HEMP_SITE_LATER),
+        ("components/addon/my-site/hemp/requirements.xml", HEMP_SITE_REQUIREMENTS),
+        ("components/addon/upstream-app/component.xml", UPSTREAM_COMPONENT),
+        ("components/addon/upstream-app/hemp/actors.xml", HEMP_UP_ACTORS),
+        ("components/addon/upstream-app/hemp/story/Ship.xml", HEMP_UP_STORY),
+        ("components/addon/upstream-app/entity/UpEntities.xml", UPSTREAM_ENTITIES),
+    ];
+    let gate = start_with_files_and_links(
+        "dev-aide-hemp-set",
+        Some(security),
+        &[
+            ("moqui_conf__instance__purpose", "dev"),
+            ("moqui_conf__dev_aide__site_component", "my-site"),
+        ],
+        &files,
+        &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let site = gate.runtime.join("components/addon/my-site");
+    const HS: &str = "org.moqui.devaide.HempServices.";
+    {
+        // the two components' rows, not every component's, kept current by each save's reload
+        use moqui_devkit::index;
+        let entered = factory.new_context();
+        let _enter = entered.enter();
+        let _authz = entered.disable_authz();
+        let mut located = Vec::new();
+        for name in ["my-site", "upstream-app"] {
+            let dir = std::fs::canonicalize(gate.runtime.join("components/addon").join(name)).unwrap();
+            located.extend(index::directory_files(name, &dir));
+        }
+        index::build_files(&factory, located, false).unwrap();
+        index::follow_reloads(&factory);
+    }
+    let hemp = |noun: &str, parameters: &[(&str, &str)]| {
+        let mut all = vec![("component", "my-site"), ("rootId", "my-site")];
+        all.extend_from_slice(parameters);
+        call(&factory, "john.doe", &format!("{HS}{noun}"), &all).unwrap_or_else(|err| panic!("{noun}: {err}"))
+    };
+    let problems = |out: &BTreeMap<String, Value>| moqui_lib::json::to_json(&out["problems"]);
+
+    // Copy to: the site story, then the actor it lacked in the site's actors.xml
+    let copied = call(
+        &factory,
+        "john.doe",
+        &format!("{HS}copyTo#HempActivities"),
+        &[
+            ("component", "upstream-app"),
+            ("rootId", "upstream-app"),
+            ("story", "Ship"),
+            ("activityIds", "a1shp"),
+            ("toComponent", "my-site"),
+            ("toRootId", "my-site"),
+            ("toStory", "Order"),
+        ],
+    )
+    .unwrap();
+    let actors = std::fs::read_to_string(site.join("hemp/actors.xml")).unwrap();
+    assert!(actors.contains(r#"<actor name="Courier">"#), "{actors}");
+    assert_eq!(problems(&copied), serde_json::json!([]), "Copy to");
+
+    // Built as: the process outline's link, then the service's tag naming it
+    hemp(
+        "create#HempProcessOutline",
+        &[("title", "Take Order"), ("trigger", "An order arrives")],
+    );
+    let linked = hemp(
+        "link#HempBuilt",
+        &[
+            ("reference", "process/TakeOrder"),
+            ("type", "implements"),
+            ("artifact", "service:mysite.Things.get#Thing"),
+        ],
+    );
+    let services = std::fs::read_to_string(site.join("service/mysite/Things.xml")).unwrap();
+    assert!(services.contains("my-site:process/TakeOrder"), "{services}");
+    assert_eq!(problems(&linked), serde_json::json!([]), "Built as");
+
+    // Add to data model: the statement's link to the field, then the extension of the upstream entity holding it
+    let concept = |out: &BTreeMap<String, Value>| {
+        moqui_lib::json::to_json(&out["conceptInfo"])["hash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    hemp("create#HempDataConcept", &[("title", "Order")]);
+    let read0 = hemp("get#HempDataStatements", &[("concept", "Order")]);
+    let statement = hemp(
+        "create#HempDataStatement",
+        &[
+            ("hash", &concept(&read0)),
+            ("concept", "Order"),
+            ("text", "Order has a review note."),
+        ],
+    );
+    let read1 = hemp("get#HempDataStatements", &[("concept", "Order")]);
+    let added = hemp(
+        "add#HempDataModel",
+        &[
+            ("hash", &concept(&read1)),
+            ("concept", "Order"),
+            ("statementId", &text(&statement, "id")),
+            ("entity", "upapp.UpThing"),
+            ("field", "reviewNote"),
+        ],
+    );
+    assert_eq!(text(&added, "target"), "field:upapp.UpThing.reviewNote");
+    assert_eq!(problems(&added), serde_json::json!([]), "Add to data model");
+
+    // Move to: the source without the activity, then the target with it, then the requirement's link rewritten
+    let moved = hemp(
+        "moveTo#HempActivities",
+        &[("story", "Order"), ("activityIds", "a1ord"), ("toStory", "Later")],
+    );
+    let requirements = std::fs::read_to_string(site.join("hemp/requirements.xml")).unwrap();
+    assert!(requirements.contains(r#"ref="story/Later#a1ord""#), "{requirements}");
+    assert_eq!(problems(&moved), serde_json::json!([]), "Move to");
+}
+
 /// The rows of the derived entity-auto services in the database index: written for a call to an entity-auto name, with
 /// the binding into its parameter; derived again when the entity's fields change; dropped while a file defines the id,
 /// and derived again when that file goes; and derived for a call indexed before its entity, once the entity comes. A

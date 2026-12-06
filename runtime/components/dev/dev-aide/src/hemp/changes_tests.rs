@@ -12,6 +12,8 @@ struct Memory {
     /// When the failing write happens: another user's save of this path with these bytes, just before.
     later_save: Option<(String, Vec<u8>)>,
     put_back: Vec<(String, bool)>,
+    /// What each `finish` found written: the files of the set as they were then.
+    finished: Vec<Vec<Option<String>>>,
 }
 
 impl Disk for Memory {
@@ -45,6 +47,12 @@ impl Disk for Memory {
         };
         self.put_back.push((file.relative.clone(), removal));
         Ok(())
+    }
+
+    fn finish(&mut self, changes: &[FileChange], problems: &mut Vec<Json>) {
+        self.finished
+            .push(changes.iter().map(|change| text(self, &change.relative)).collect());
+        problems.push(json!({"message": "checked once the set is written"}));
     }
 }
 
@@ -94,6 +102,25 @@ fn a_change_set_writes_every_file_the_removals_last() {
 }
 
 #[test]
+fn the_set_is_checked_once_after_its_last_file_is_written() {
+    let mut memory = disk(&[("outline/Pack.xml", "<old link/>"), ("story/Old.xml", "<old story/>")]);
+    let outcome = run(&mut memory, &rename()).unwrap();
+    // every file as the set left it, so a link checked there sees the tag or actor a later file added
+    assert_eq!(
+        memory.finished,
+        [vec![
+            Some("<new link/>".to_string()),
+            Some("<new story/>".to_string()),
+            None
+        ]]
+    );
+    assert_eq!(
+        outcome.problems,
+        [json!({"message": "checked once the set is written"})]
+    );
+}
+
+#[test]
 fn a_failure_midway_puts_back_the_files_written_before_it() {
     let before = disk(&[("outline/Pack.xml", "<old link/>"), ("story/Old.xml", "<old story/>")]);
     let mut memory = disk(&[("outline/Pack.xml", "<old link/>"), ("story/Old.xml", "<old story/>")]);
@@ -105,6 +132,7 @@ fn a_failure_midway_puts_back_the_files_written_before_it() {
     );
     assert_eq!(memory.files, before.files, "nothing of the operation stays");
     assert_eq!(memory.put_back, [("outline/Pack.xml".to_string(), false)]);
+    assert!(memory.finished.is_empty(), "a set put back is not checked");
 }
 
 #[test]

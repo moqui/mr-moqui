@@ -420,11 +420,23 @@ along with this software (see the LICENSE.md file). If not, see
         const keptProblems = kept('DevAideTui.problems')
         const problemList = file && keptProblems && keptProblems.rootId === rootId && keptProblems.path === path && keptProblems.hash === file.hash
             ? Array.from(keptProblems.problems || []) : []
-        problemRows = problemList.map((problem) => ({line: problem.line || '', severity: problem.severity || 'error', message: problem.message || '',
-            lineUrl: problem.line ? workspaceUrl({rootId: rootId, path: path, line: String(problem.line)}) : ''}))
+        // a problem's file in its root (the root whose path is the longest prefix of it): a save's can be about another
+        // file, a HEMP link elsewhere whose target the save removed; that file is named and its line opens it
+        const placeOf = (full) => {
+            const text = String(full || '').replace(/\\/g, '/')
+            const base = roots.filter((one) => one.path).map((one) => ({id: one.id, prefix: String(one.path).replace(/\\/g, '/').replace(/\/+$/, '') + '/'}))
+                .sort((a, b) => b.prefix.length - a.prefix.length).find((one) => text.startsWith(one.prefix))
+            return base ? {rootId: base.id, path: text.slice(base.prefix.length)} : {rootId: '', path: text}
+        }
+        const placed = problemList.map((problem) => Object.assign({place: problem.path ? placeOf(problem.path) : {rootId: rootId, path: path}}, problem))
+        const own = (problem) => problem.place.rootId === rootId && problem.place.path === path
+        problemRows = placed.map((problem) => ({line: problem.line || '', severity: problem.severity || 'error', message: problem.message || '',
+            file: own(problem) ? '' : problem.place.path,
+            lineUrl: problem.line && problem.place.rootId ? workspaceUrl({rootId: problem.place.rootId, path: problem.place.path, line: String(problem.line)}) : ''}))
+        anyOtherFile = problemRows.some((row) => row.file)
         editor = hasText ? {t: 'component', id: 'WorkspaceEditor', name: 'code', props: {text: file.text, language: language, readOnly: fileReadOnly,
             cursorLine: Number(line) || 1, form: 'WorkspaceFile', field: 'fileText', check: 'checkText', complete: language === 'xml' ? 'schemaDigest' : '',
-            parameters: {rootId: rootId, path: path}, problems: problemList.filter((problem) => problem.line > 0)
+            parameters: {rootId: rootId, path: path}, problems: placed.filter((problem) => problem.line > 0 && own(problem))
                 .map((problem) => ({line: problem.line, column: problem.column || 0, severity: problem.severity, message: problem.message}))}} : null
         // a conflict a save kept for this file: the disk's text against the one saved
         const conflict = kept('DevAideTui.conflict')
@@ -680,6 +692,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                         <section name="WorkspaceProblems" condition="problemRows.length"><widgets>
                             <form-list name="WorkspaceProblemList" list="problemRows" skip-form="true" paginate="false">
+                                <field name="file" hide="!anyOtherFile"><default-field title="File"><display/></default-field></field>
                                 <field name="line"><default-field title="Line">
                                     <link url="${lineUrl}" url-type="plain" text="${line}" link-type="anchor" condition="lineUrl"/>
                                 </default-field></field>

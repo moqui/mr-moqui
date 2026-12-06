@@ -101,6 +101,25 @@ spec({
     }
 })
 
+// A set with no board yet has no board/ directory: the list asks list#Directory with missingOk, which answers no entries
+// and missing rather than an error the service call would log (HEMP-UI-008); without it, the error stays.
+feature("a set with no board/ directory lists no boards, and no error is raised for it", {
+    expect() {
+        const ws = parameters => {
+            const out = ec.service.sync().name("org.moqui.devaide.WorkspaceServices.list#Directory").parameters(parameters).call() || {}
+            const errors = String(ec.message.getErrorsString() || "")
+            ec.message.clearErrors()
+            return {out, errors}
+        }
+        const optional = ws({rootId: ROOT, path: SITE + "board", missingOk: true})
+        optional.errors == "" && optional.out.missing === true && optional.out.entries.length == 0
+        ws({rootId: ROOT, path: SITE + "board"}).errors.includes("board")
+        const listed = boards().list("hbrd-site", ROOT)
+        !ec.message.hasError()
+        listed.rows.every(row => !String(row.path).startsWith("board/"))
+    }
+})
+
 feature(
     "Draw sketch makes a frame per section and a shape per element of the example outline, and adds only what a sketch lacks",
     {

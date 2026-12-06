@@ -386,7 +386,8 @@ The same buffers, Save, checks and approvals serve two arrangements.
   requirements (its parent's when it has none), an activity changed in a story file as itself, and for a file the index
   has nothing of its `hemp:` tags; "No activity for N files" names the rest. Each one left checked goes in the commit
   as a trailer, `Activity: my-site:story/FulfilOrder#a7k2`, one a line; the Workspace's Publish and the terminal's
-  dialog (`OverviewList/Publish`) offer the same. Implementation › Customization has the site's customizations
+  dialog (`OverviewList/Publish`) offer the same. Publish takes the extend tier: a viewer sees that there are
+  unpublished site changes and why there is no Publish. Implementation › Customization has the site's customizations
   ("Site extensions: n, m broken"), the Workspace the reload log, and Repositories Create site component and Create
   component.
 - On any app page of a dev instance, the Assist drawer's header has **Customize this screen** (Dev Assist with the
@@ -428,7 +429,11 @@ is the page.
   (`A → B → A`); a worktree's save, whose files the index does not hold, is checked after it is written. A save (or a
   pull, beside the extensions it affected: `hempLinksAffected`, `brokenHempLinks`) that removes, renames or makes a
   tombstone of what HEMP links elsewhere name lists each of those links as `hemp.broken`, at its file and line; one
-  the watcher saw waits for that file's next save.
+  the watcher saw waits for that file's next save. The editor's check as you type and the terminal's File → Check run
+  the same HEMP rules on the text, its links over the rows only while the text is the saved file's. A save's problems
+  about other files stay in Problems beside the check's until the next save; each row names its file, and choosing it
+  (in the terminal, its line) opens that file at the line. An operation that writes several files (Copy to, Built as,
+  Add to data model) is checked once all of them are written.
 
 ### The Workspace with git
 

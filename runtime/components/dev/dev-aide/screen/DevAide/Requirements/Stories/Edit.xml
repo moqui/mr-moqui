@@ -31,6 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="findActor"/>
     <parameter name="findText"/>
     <parameter name="findState"/>
+    <!-- an activity's id: only its row and its alternate flows (a link to the activity, HempScreens.js storyUrl) -->
+    <parameter name="onlyActivity"/>
 
     <transition-include name="storyNameChoices" location="component://dev-aide/template/HempTransitions.xml"/>
     <transition-include name="rowChoices" location="component://dev-aide/template/HempTransitions.xml"/>
@@ -224,10 +226,14 @@ along with this software (see the LICENSE.md file). If not, see
             hasStory = !!storyName && !storyRead.error
             mayWrite = hasStory && !storyRead.readOnly
             timeFlow = storyRead.kind === 'time-flow'
-            filtered = !!(findActor || findText || findState)
+            focusActivity = hasStory ? String(onlyActivity || '') : ''
+            filtered = !!(findActor || findText || findState || focusActivity)
             // the commits naming each activity, from every root's history (H21): a list on the row, never a state
             storyCommits = hasStory ? lib.commitsOf(storyRead.reference) : {commits: {}, truncated: false}
             editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits) : []
+            const focused = focusActivity ? lib.activityRows(editRows, focusActivity) : null
+            if (focused) editRows = focused.rows
+            filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added and pasted with no filter.'
             showCommits = editRows.some(row => row.commitCount)
             storyHash = storyRead.hash || ''
             showState = editRows.some(row => row.state)
@@ -241,7 +247,7 @@ along with this software (see the LICENSE.md file). If not, see
                 clipboard.component + ':story/' + clipboard.story + (clipboard.mode === 'cut' ? ': Paste moves them' : ': Paste adds copies') : ''
             hasClipboard = !!clipboard.mode && clipboardItems.length > 0
             editParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, hash: storyHash,
-                findActor: findActor || '', findText: findText || '', findState: findState || ''}
+                findActor: findActor || '', findText: findText || '', findState: findState || '', onlyActivity: focusActivity}
             componentOptions = pick.options
             viewUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'View') : ''
             ]]></script>
@@ -349,8 +355,8 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
             <section name="Filtered" condition="filtered"><widgets>
                 <container style="row items-center q-gutter-sm">
-                    <label text="Only the activities that pass the filters: rows are added and pasted with no filter." style="m-muted"/>
-                    <link url="." text="Show every row" link-type="anchor" parameter-map="{component: editParams.component, rootId: editParams.rootId, story: storyName, findActor: '', findText: '', findState: ''}"/>
+                    <label text="${filteredText}" style="m-muted"/>
+                    <link url="." text="Show every row" link-type="anchor" parameter-map="{component: editParams.component, rootId: editParams.rootId, story: storyName, findActor: '', findText: '', findState: '', onlyActivity: ''}"/>
                 </container>
             </widgets></section>
 

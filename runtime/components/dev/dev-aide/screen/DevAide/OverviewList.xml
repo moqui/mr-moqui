@@ -42,6 +42,9 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="building" from="rebuild.state == 'running'"/>
         <set field="siteRoots" from="(overview.roots || []).filter(root => root.siteChanges > 0)"/>
         <set field="hasSite" from="(overview.siteComponents || []).length > 0" type="Boolean"/>
+        <!-- publishing takes the extend tier (VcsServices.publish#Site): the view tier is told why, with no Publish -->
+        <set field="canPublish" from="overview.tier != 'view'" type="Boolean"/>
+        <set field="publishRoots" from="canPublish ? siteRoots : []"/>
         <service-call name="org.moqui.devaide.OverviewServices.get#HempOverview" in-map="{component: component}" out-map="hemp"/>
         <set field="componentShown" from="hemp.component || ''"/>
         <set field="groups" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').overview(hemp)"/>
@@ -51,11 +54,13 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="The artifacts of HEMP, the process of the book, by group in the order the work goes: requirements, the existing system, the designs, what is built, and its review. Each opens its screen where Dev AIDE has one, and the menu follows the same order."/>
             <link url="/qapps/dev/Book/The-Story-of-HEMP.md" url-type="plain" text="About HEMP" link-type="anchor" icon="sym_o_menu_book"/>
         </row-col><row-col md="4" style="text-right">
-            <section-iterate name="OverviewPublish" list="siteRoots" entry="siteRoot"><widgets>
+            <section-iterate name="OverviewPublish" list="publishRoots" entry="siteRoot"><widgets>
                 <!-- Publish's dialog (OverviewList/Publish.xml): the activities offered from what changed, and a summary -->
                 <dynamic-dialog id="OverviewPublish_${String(siteRoot.rootId).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Publish ${siteRoot.siteChanges}${siteRoots.length > 1 ? ' of ' + siteRoot.label : ''}"
                         title="Publish the site's changes" transition="Publish" parameter-map="{rootId: siteRoot.rootId}"/>
             </widgets></section-iterate>
+            <label type="p" text="Unpublished site changes: publishing needs the extend tier of Dev AIDE; you have view" style="m-muted"
+                    condition="!canPublish &amp;&amp; siteRoots.length" id="OverviewPublishTier"/>
             <label type="p" text="No unpublished site changes" style="m-muted" condition="hasSite &amp;&amp; !siteRoots.length" id="OverviewNothingToPublish"/>
             <section name="OverviewNoSite" condition="!hasSite"><widgets>
                 <label type="p" text="No site component yet: keep this site's extensions, seed data and rules in one." style="m-muted"/>

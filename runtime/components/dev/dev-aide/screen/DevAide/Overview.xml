@@ -44,6 +44,8 @@ along with this software (see the LICENSE.md file). If not, see
                 siteRoots: (workspace.roots || []).filter(root => root.siteChanges > 0)
                     .map(root => ({rootId: root.rootId, label: root.label, siteChanges: root.siteChanges})),
                 hasSite: (workspace.siteComponents || []).length > 0,
+                // publishing takes the extend tier (VcsServices.publish#Site): the view tier is told why, with no Publish
+                canPublish: workspace.tier !== 'view',
                 restart: {needed: !!workspace.restartNeeded, rebuildNeeded: !!workspace.rebuildNeeded,
                     available: !!rebuild.available, state: rebuild.state || '', exitStatus: rebuild.exitStatus}})
         ]]></script>

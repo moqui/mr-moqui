@@ -907,5 +907,32 @@ feature("a review round's marks change the activities' state, and a scenario sav
         scenarios.ok &&
             scenarios.out.includes("hops-site/hemp/scenario/Delivery.xml") &&
             scenarios.out.includes("test/acceptance/Delivery.spec.js")
+        // a step's Tests opens the activity it tests at its row in the story editor (HEMP-UI-004)
+        scenarios.out.includes(`Requirements/Stories/Edit?component=hops-site&rootId=${ROOT}&story=Delivery&onlyActivity=${ship}`)
+    }
+})
+
+// A link to an activity (a scenario step's Tests, an Activities dialog's Open, a board shape) opens the story editor at
+// its row: the url carries the id, and the editor's rows narrow to the activity and its alternate flows, each keeping its
+// number. No screen is rendered.
+feature("a link to an activity opens the story editor at its row and its alternate flows", {
+    expect() {
+        const lib = ec.resource.script("component://dev-aide/service/org/moqui/devaide/HempScreens.js")
+        lib.storyUrl("hops-site:story/Fulfilment#a3col", "hops-site", "Edit", ROOT) ==
+            `/qapps/dev/Requirements/Stories/Edit?component=hops-site&rootId=${ROOT}&story=Fulfilment&onlyActivity=a3col`
+        lib.storyUrl("hops-site:story/Fulfilment", "hops-site", "View", ROOT).endsWith("&story=Fulfilment")
+        const rows = [
+            {rowKind: "activity", id: "a1", number: "1"},
+            {rowKind: "activity", id: "a2", number: "2"},
+            {rowKind: "activity", id: "a2b", number: "2a", depth: 1},
+            {rowKind: "break"},
+            {rowKind: "activity", id: "a3", number: "3"}
+        ]
+        const second = lib.activityRows(rows, "a2")
+        second.rows.map(row => row.id) == ["a2", "a2b"]
+        second.text.startsWith("Only activity 2 and its alternate flows")
+        lib.activityRows(rows, "a3").rows.map(row => row.id) == ["a3"]
+        lib.activityRows(rows, "a9").rows.length == 0
+        lib.activityRows(rows, "a9").text == "The story has no activity a9."
     }
 })
