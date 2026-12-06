@@ -71,14 +71,37 @@ pub(super) fn tensors(layer: &DecoderLayer) -> Vec<Tensor> {
     out
 }
 
+/// The options a layer takes: any other is refused rather than ignored, since it would be something this layer cannot
+/// express (norms that scale by `1 + weight`, capped scores, a sliding window).
+const OPTIONS: &[&str] = &["heads", "kv_heads", "head_dim", "eps", "act", "names"];
+
+/// Refuses a key of `o` not in `known`, naming `what`.
+fn only_known(s: &mut Scope<'_>, o: Option<&ObjectRef>, known: &[&str], what: &str) -> Res<()> {
+    let Some(o) = o else { return Ok(()) };
+    for k in s.own_property_keys(o)? {
+        let Some(name) = k.to_js_string() else { continue };
+        let name = name.to_utf8_lossy();
+        if !known.contains(&name.as_str()) {
+            return Err(Fail::Type(format!(
+                "{NAME}: no {what} '{name}' (it takes {})",
+                known.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Makes a layer from `d` (at the layer's prefix) and its options.
 pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&ObjectRef>) -> Res<DecoderLayer> {
+    only_known(s, opts, OPTIONS, "option")?;
     let names_value = get(s, opts, "names")?;
     let names = if is_nullish(&names_value) {
         None
     } else {
         Some(options_of(s, &names_value)?.ok_or_else(|| Fail::Type(format!("{NAME}: names must be an object")))?)
     };
+    let parts: Vec<&str> = NAMES.iter().map(|(k, _)| *k).collect();
+    only_known(s, names.as_ref(), &parts, "part")?;
     let name_of = |s: &mut Scope<'_>, key: &str| -> Res<String> {
         let default = NAMES.iter().find(|(k, _)| *k == key).map_or(key, |(_, n)| *n);
         Ok(get_string(s, names.as_ref(), key)?.unwrap_or_else(|| default.to_string()))
@@ -132,31 +155,35 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
         .filter(|h| *h >= 1.0)
         .ok_or_else(|| Fail::Type(format!("{NAME}: give {{heads}}, the number of query heads")))?
         as usize;
-    let kv_heads = get_num(s, opts, "kv_heads")?.map_or(heads, |h| h.max(1.0) as usize);
-    let q_out = q.dense_weight().map(|w| w.dims()[0]);
+    let kv_heads = match get_num(s, opts, "kv_heads")? {
+        Some(h) if h >= 1.0 => h as usize,
+        Some(h) => {
+            return Err(Fail::Range(format!(
+                "{NAME}: kv_heads {h} is not a positive number of heads"
+            )))
+        }
+        None => heads,
+    };
     let head_dim = match get_num(s, opts, "head_dim")? {
-        Some(hd) => hd.max(1.0) as usize,
-        None => q_out
-            .map(|n| n / heads)
-            .ok_or_else(|| Fail::Type(format!("{NAME}: give {{head_dim}} for a quantized query projection")))?,
+        Some(hd) if hd >= 1.0 => hd as usize,
+        Some(hd) => return Err(Fail::Range(format!("{NAME}: head_dim {hd} is not a positive size"))),
+        None => q.features().0 / heads,
     };
     if !heads.is_multiple_of(kv_heads) {
         return Err(Fail::Range(format!(
             "{NAME}: {heads} query heads are not a multiple of {kv_heads} key/value heads"
         )));
     }
-    let out_of = |l: &Linear| l.dense_weight().map(|w| w.dims()[0]);
     for (part, l, want) in [
         ("q_proj", &q, heads * head_dim),
         ("k_proj", &k, kv_heads * head_dim),
         ("v_proj", &v, kv_heads * head_dim),
     ] {
-        if let Some(n) = out_of(l) {
-            if n != want {
-                return Err(Fail::Range(format!(
-                    "{NAME}: {prefix} {part} gives {n} features, not {want} for its heads of {head_dim}"
-                )));
-            }
+        let (n, _) = l.features();
+        if n != want {
+            return Err(Fail::Range(format!(
+                "{NAME}: {prefix} {part} gives {n} features, not {want} for its heads of {head_dim}"
+            )));
         }
     }
     let act = match get_string(s, opts, "act")? {
@@ -183,7 +210,8 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
     })
 }
 
-/// `layer.forward(h, {cos, sin, cache, attn_mask, chunk, style})`: the new hidden state.
+/// `layer.forward(h, {cos, sin, layout, cache, attn_mask, chunk, style})`: the new hidden state. `layout` is `'pairs'`
+/// or `'full'`; without it the width tells, as `F.rope` does (full when it is the head's).
 pub(super) fn forward(s: &mut Scope<'_>, ml: &Ml, layer: &DecoderLayer) -> Res<Value> {
     const OP: &str = "DecoderLayer.forward";
     let h = arg_tensor(s, 0, OP)?;
@@ -199,6 +227,13 @@ pub(super) fn forward(s: &mut Scope<'_>, ml: &Ml, layer: &DecoderLayer) -> Res<V
     let style = match get_string(s, o, "style")? {
         Some(st) => RopeStyle::parse(&st)?,
         None => RopeStyle::Half,
+    };
+    let layout = match get_string(s, o, "layout")? {
+        Some(l) if l == "full" => ops::CosSinLayout::Full,
+        Some(l) if l == "pairs" => ops::CosSinLayout::Pairs,
+        Some(l) => return Err(Fail::Type(format!("{OP}: layout '{l}' is not 'pairs' or 'full'"))),
+        None if cos.dims().last() == Some(&layer.head_dim) => ops::CosSinLayout::Full,
+        None => ops::CosSinLayout::Pairs,
     };
     let cache_value = get(s, o, "cache")?;
     let cache = if is_nullish(&cache_value) {
@@ -216,21 +251,27 @@ pub(super) fn forward(s: &mut Scope<'_>, ml: &Ml, layer: &DecoderLayer) -> Res<V
             )))
         }
     };
-    let past = cache.as_ref().map_or(0, |(_, c)| c.0.borrow().len());
-    reserve(s, OP, layer.working_bytes(b, t, past, chunk))?;
+    let bytes = match &cache {
+        Some((_, c)) => layer.working_bytes(b, t, chunk, Some(&c.0.borrow())),
+        None => layer.working_bytes(b, t, chunk, None),
+    };
+    reserve(s, OP, bytes)?;
     let step = ops::Step {
         cos: &cos,
         sin: &sin,
+        layout,
         style,
         attn_mask: attn_mask.as_ref(),
         chunk,
     };
     let y = match &cache {
-        Some((_, c)) => layer.forward(&h, Some(&mut c.0.borrow_mut()), &step)?,
-        None => layer.forward(&h, None, &step)?,
+        Some((_, c)) => layer.forward(&h, Some(&mut c.0.borrow_mut()), &step),
+        None => layer.forward(&h, None, &step),
     };
+    // sized whether the layer gave a result or not: a failed call leaves the cache's length as it was, its buffers
+    // perhaps grown
     if let Some((object, c)) = &cache {
         size_cache(s, object, c)?;
     }
-    wrap(s, ml, y)
+    wrap(s, ml, y?)
 }

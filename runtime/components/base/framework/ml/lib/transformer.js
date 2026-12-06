@@ -223,7 +223,9 @@ function attend(q, k, v, mask, past, chunk) {
 
 function layer_forward(model, layer, cache, h, cos, sin, mask, past) {
     const s = model.settings
-    if (layer.fused) return layer.fused.forward(h, {cos, sin, cache, attn_mask: mask, chunk: s.attention_chunk})
+    if (layer.fused) {
+        return layer.fused.forward(h, {cos, sin, layout: "pairs", cache, attn_mask: mask, chunk: s.attention_chunk})
+    }
     const F = ec.ml.F
     const [b, t] = h.shape
     const heads = s.num_attention_heads

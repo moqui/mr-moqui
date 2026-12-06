@@ -291,6 +291,9 @@ fn few_queries(
         None => None,
     };
     let scale = scale as f32;
+    if b * hq * sq * dv == 0 {
+        return Tensor::zeros((b, hq, sq, dv), DType::F32, &Device::Cpu);
+    }
     let mut out = vec![0f32; b * hq * sq * dv];
     // one task per (batch, head): its sq rows of the output
     let head = |(bh, rows): (usize, &mut [f32])| {
@@ -331,7 +334,7 @@ fn few_queries(
             for (j, s) in scores.iter().enumerate() {
                 let p = *s / sum;
                 for (o, x) in row.iter_mut().zip(vv.row(bi, g, j, dv, &mut scratch_k)) {
-                    *o = p.mul_add(*x, *o);
+                    *o = super::linear::madd(p, *x, *o);
                 }
             }
         }

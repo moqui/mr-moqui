@@ -193,8 +193,11 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let cache = this_cache(s, "append")?;
         let k = arg_tensor(s, 0, "KVCache.append")?;
         let v = arg_tensor(s, 1, "KVCache.append")?;
-        // a buffer grows by at most twice what is appended, for keys and for values
-        super::tensor::reserve_elems(s, "KVCache.append", k.dims(), 4 * k.dtype().size_in_bytes())?;
+        // the new buffers when the append passes their capacity, and the contiguous copies of what is appended
+        let add = k.dims().get(cache.0.borrow().dim()).copied().unwrap_or(0);
+        let grow = cache.0.borrow().append_bytes(k.dims(), add, k.dtype());
+        let copies = 2 * k.elem_count() * k.dtype().size_in_bytes();
+        super::tensor::reserve(s, "KVCache.append", grow.saturating_add(copies))?;
         let (ka, va) = cache.0.borrow_mut().append(&k, &v)?;
         if let Some(this) = this_object(s) {
             size_cache(s, &this, &cache)?;

@@ -163,7 +163,7 @@ not tell is an option.
 | `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
 | `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
 | `LSTM` | `weight_ih_l{k}`, `weight_hh_l{k}`, `bias_ih_l{k}`, `bias_hh_l{k}`, `_reverse` | `batch_first`, `num_layers`; `forward(x, [h0, c0])` gives `[output, [h, c]]` |
-| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `names`; `forward(h, {cos, sin, cache, attn_mask, chunk, style})` |
+| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `names`; `forward(h, {cos, sin, layout, cache, attn_mask, chunk, style})` |
 
 Weight norm (`weight_g` and `weight_v`, or `parametrizations.weight.original0` and `original1`) is folded into the
 weight when the module is made, along the dim `weight_g` keeps (the one it does not reduce to 1).
@@ -178,14 +178,17 @@ directly over the keys and values where they are (a `KVCache`'s view), without c
 for a hot path a script would otherwise make from about thirty calls: `h + attn(rms_norm(h))`, then `a +
 down(act(gate(y)) * up(y))` with `y = rms_norm(a)`. The attention is the query, key and value projections (biases
 where the checkpoint has them), RMSNorm over each head's queries and keys where it has `q_norm` and `k_norm`, rotary
-positions from `cos` and `sin` (per pair or Hugging Face's full width, `style` `'half'` by default), the append to
+positions from `cos` and `sin` (`layout` `'pairs'`, one angle per rotated pair, or `'full'`, Hugging Face's width;
+without it the width tells, full when it is the head size; rotary dims short of the head's leave the rest as it is;
+`style` `'half'` by default), the append to
 `cache` (a `KVCache` along dim 2, which `forward` grows and sizes), scaled dot product attention with grouped-query
 heads (`attn_mask` over the cache and the new positions, causal below the cache, a prefill longer than `chunk` in
 chunks of queries) and the output projection. The parts are `input_layernorm`, `self_attn.q_proj`, `k_proj`,
 `v_proj`, `o_proj`, `self_attn.q_norm`, `k_norm`, `post_attention_layernorm`, `mlp.gate_proj`, `up_proj` and
 `down_proj`; `names: {q_proj: 'attention.wq', ...}` renames any of them. `heads` is required; `kv_heads` defaults to
 it, `head_dim` to the query projection's features over `heads`, `eps` to 1e-6 and `act` to `'silu'` (`'gelu'`,
-`'gelu_tanh'`). It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
+`'gelu_tanh'`). Plain RMSNorm only: another option (norms that scale by `1 + weight`, capped scores, a sliding
+window) is refused, not ignored. A call that fails after the append leaves the cache's length as it was. It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
 compute, in the same order. `lib/transformer.js` builds one per layer unless its `fused` setting is `false`.
 
 ## Weights

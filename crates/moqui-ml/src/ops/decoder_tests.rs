@@ -98,22 +98,8 @@ fn reference(l: &DecoderLayer, h: &Tensor, cache: Option<&mut KVCache>, step: &S
         q = rms_norm(&q, l.q_norm.as_ref(), l.eps).unwrap();
         k = rms_norm(&k, l.k_norm.as_ref(), l.eps).unwrap();
     }
-    let q = rope(
-        &q.transpose(1, 2).unwrap(),
-        step.cos,
-        step.sin,
-        step.style,
-        CosSinLayout::Pairs,
-    )
-    .unwrap();
-    let k = rope(
-        &k.transpose(1, 2).unwrap(),
-        step.cos,
-        step.sin,
-        step.style,
-        CosSinLayout::Pairs,
-    )
-    .unwrap();
+    let q = rope(&q.transpose(1, 2).unwrap(), step.cos, step.sin, step.style, step.layout).unwrap();
+    let k = rope(&k.transpose(1, 2).unwrap(), step.cos, step.sin, step.style, step.layout).unwrap();
     let v = v.transpose(1, 2).unwrap();
     let (past, k, v) = match cache {
         Some(c) => {
@@ -194,6 +180,7 @@ fn steps(device: &Device, d: usize, mut call: impl FnMut(&Tensor, &mut KVCache, 
         let step = Step {
             cos: &cos,
             sin: &sin,
+            layout: CosSinLayout::Pairs,
             style: RopeStyle::Half,
             attn_mask: Some(&mask),
             chunk: 2,
@@ -242,6 +229,7 @@ fn without_a_cache_or_mask_and_with_full_width_angles() {
     let step = Step {
         cos: &cos,
         sin: &sin,
+        layout: CosSinLayout::Pairs,
         style: RopeStyle::Half,
         attn_mask: None,
         chunk: 0,
@@ -255,6 +243,7 @@ fn without_a_cache_or_mask_and_with_full_width_angles() {
     let full = Step {
         cos: &full_cos,
         sin: &full_sin,
+        layout: CosSinLayout::Full,
         ..step
     };
     assert_close(&l.forward(&h, None, &full).unwrap(), &want, 1e-5, 1e-5, "full width");
@@ -269,6 +258,7 @@ fn wrong_heads_are_refused() {
     let step = Step {
         cos: &cos,
         sin: &sin,
+        layout: CosSinLayout::Pairs,
         style: RopeStyle::Half,
         attn_mask: None,
         chunk: 0,
@@ -315,4 +305,84 @@ fn the_layer_on_metal_gives_the_cpus_answers() {
     for (i, (g, w)) in got.iter().zip(&want).enumerate() {
         assert_close(g, w, 1e-4, 1e-4, &format!("Metal: call {i}"));
     }
+}
+
+fn step<'a>(
+    cos: &'a Tensor,
+    sin: &'a Tensor,
+    layout: CosSinLayout,
+    mask: Option<&'a Tensor>,
+    chunk: usize,
+) -> Step<'a> {
+    Step {
+        cos,
+        sin,
+        layout,
+        style: RopeStyle::Half,
+        attn_mask: mask,
+        chunk,
+    }
+}
+
+#[test]
+fn partial_rotary_with_full_width_angles_rotates_only_its_dims() {
+    // heads of 8 with 4 rotary dims: full-width cos and sin of 4 are partial, not pairs of a whole head
+    let l = layer(4, 2, 8, true, false, Activation::Silu);
+    let (cos, sin) = angles(&[vec![0u32, 1, 2]], 4);
+    let (full_cos, full_sin) = (
+        Tensor::cat(&[&cos, &cos], 2).unwrap(),
+        Tensor::cat(&[&sin, &sin], 2).unwrap(),
+    );
+    let h = random(&[1, 3, 16], 11, 1.0);
+    let want = reference(&l, &h, None, &step(&cos, &sin, CosSinLayout::Pairs, None, 0));
+    let got = l
+        .forward(&h, None, &step(&full_cos, &full_sin, CosSinLayout::Full, None, 0))
+        .unwrap();
+    assert_close(&got, &want, 1e-5, 1e-5, "partial rotary");
+}
+
+#[test]
+fn a_mask_with_a_row_per_query_is_chunked_with_the_queries() {
+    let l = layer(4, 2, 8, false, false, Activation::Silu);
+    let (cos, sin) = angles(&[vec![0u32, 1, 2, 3, 4]], 8);
+    let h = random(&[1, 5, 16], 12, 1.0);
+    let mask = random(&[1, 1, 5, 5], 13, 1.0);
+    let want = reference(&l, &h, None, &step(&cos, &sin, CosSinLayout::Pairs, Some(&mask), 0));
+    let got = l
+        .forward(&h, None, &step(&cos, &sin, CosSinLayout::Pairs, Some(&mask), 2))
+        .unwrap();
+    assert_close(&got, &want, 1e-4, 1e-4, "per-query mask in chunks of 2");
+}
+
+#[test]
+fn a_call_that_fails_after_the_append_leaves_the_cache_as_it_was() {
+    let l = layer(4, 2, 8, false, false, Activation::Silu);
+    let mut broken = l.clone();
+    broken.o = Linear::dense(random(&[16, 31], 14, 0.2), None);
+    let mut cache = KVCache::new(2, 16);
+    let (cos, sin) = angles(&[vec![0u32, 1, 2]], 8);
+    l.forward(
+        &random(&[1, 3, 16], 15, 1.0),
+        Some(&mut cache),
+        &step(&cos, &sin, CosSinLayout::Pairs, None, 0),
+    )
+    .unwrap();
+    let (cos, sin) = angles(&[vec![3u32]], 8);
+    let one = step(&cos, &sin, CosSinLayout::Pairs, None, 0);
+    let x = random(&[1, 1, 16], 16, 1.0);
+    assert!(broken.forward(&x, Some(&mut cache), &one).is_err());
+    assert_eq!(cache.len(), 3);
+    l.forward(&x, Some(&mut cache), &one).unwrap();
+    assert_eq!(cache.len(), 4);
+}
+
+#[test]
+fn the_working_bytes_count_the_caches_new_buffers() {
+    let l = layer(4, 2, 8, false, false, Activation::Silu);
+    let cache = KVCache::new(2, 1024);
+    let without = l.working_bytes(1, 3, 0, None);
+    let with = l.working_bytes(1, 3, 0, Some(&cache));
+    // the first buffers: 256 positions of 2 heads of 8, keys and values, f32
+    assert_eq!(with - without, 2 * 256 * 16 * 4);
+    assert_eq!(l.q.features(), (32, 16));
 }

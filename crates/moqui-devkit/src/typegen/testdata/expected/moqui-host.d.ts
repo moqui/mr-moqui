@@ -2327,6 +2327,8 @@ interface MoquiMlDecoderLayer {
             /** The rotary angles' cos and sin, `(seq, n)` or `(batch, seq, n)`, per pair or full width. */
             cos: MoquiTensor;
             sin: MoquiTensor;
+            /** How cos and sin are laid out; without it the width tells (full when it is the head size). */
+            layout?: "pairs" | "full";
             cache?: MoquiMlKVCache | null;
             /** Over the cache and the new positions, broadcastable to `(batch, heads, seq, past + seq)`. */
             attn_mask?: MoquiTensor | null;

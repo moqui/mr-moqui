@@ -98,3 +98,20 @@ fn a_view_never_changes_and_clones_are_independent() {
     assert_eq!(mine, vec![1.0, 9.0, 9.0, 2.0]);
     assert_eq!(theirs, vec![1.0, 9.0, 9.0, 3.0]);
 }
+
+#[test]
+fn append_bytes_are_the_new_buffers_at_a_capacity_boundary() {
+    let mut c = KVCache::new(2, 1000);
+    let one = Tensor::zeros((1, 2, 1, 4), candle_core::DType::F32, &candle_core::Device::Cpu).unwrap();
+    let f32 = candle_core::DType::F32;
+    // the first buffers: 256 positions, keys and values
+    assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 256 * 8 * 4);
+    c.append(&one, &one).unwrap();
+    assert_eq!(c.append_bytes(one.dims(), 1, f32), 0);
+    for _ in 1..256 {
+        c.append(&one, &one).unwrap();
+    }
+    assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 512 * 8 * 4);
+    c.truncate(10);
+    assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 512 * 8 * 4);
+}

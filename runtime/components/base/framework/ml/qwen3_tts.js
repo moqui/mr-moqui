@@ -296,8 +296,11 @@
             const tc = json.talker_config
             const pc = tc.code_predictor_config
             const sd = ec.ml.load(file(weights, "model.safetensors"), c.dtype ? {dtype: c.dtype} : {})
-            // the conf's transformer settings (`fused`) for both decoders, each under its own prefix
-            const tf = c.transformer || {}
+            // of the conf's transformer settings, only those that fit both decoders (their sizes differ)
+            const tf = {}
+            for (const key of ["fused", "attention_chunk"]) {
+                if (c.transformer && c.transformer[key] !== undefined) tf[key] = c.transformer[key]
+            }
             const talker = T.load(sd, T.config(tc, Object.assign({}, tf, {prefix: "talker.model.", embed: "codec_embedding"})))
             const predictor = T.load(
                 sd,

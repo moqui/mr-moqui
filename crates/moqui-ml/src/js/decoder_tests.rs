@@ -127,6 +127,23 @@ fn a_layer_names_what_is_wrong() {
             "not a multiple",
         ),
         (
+            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 0})",
+            "RangeError: DecoderLayer: kv_heads 0",
+        ),
+        (
+            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, norm_offset: 1})",
+            "norm_offset",
+        ),
+        (
+            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, names: {wq: 'attn.wq'}})",
+            "no part 'wq'",
+        ),
+        (
+            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2}).forward(ec.ml.zeros(1, 1, 16), \
+             {cos: ec.ml.zeros(1, 4), sin: ec.ml.zeros(1, 4), layout: 'wide'})",
+            "layout 'wide'",
+        ),
+        (
             "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, act: 'relu'})",
             "relu",
         ),

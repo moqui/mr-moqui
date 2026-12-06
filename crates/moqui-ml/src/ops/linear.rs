@@ -72,6 +72,18 @@ impl Linear {
         }
     }
 
+    /// The weight's `(out, in)` features, quantized or not.
+    pub fn features(&self) -> (usize, usize) {
+        let dims: Vec<usize> = match &self.weight {
+            QMatMul::Tensor(t) | QMatMul::TensorF16(t) => t.dims().to_vec(),
+            QMatMul::QTensor(q) => q.shape().dims().to_vec(),
+        };
+        match dims.as_slice() {
+            [out, inp] => (*out, *inp),
+            _ => (0, 0),
+        }
+    }
+
     /// `x @ w.T + b` over the last dim of `x`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         Ok(linear_many(x, &[self])?.remove(0))
@@ -240,6 +252,21 @@ fn transpose(y: &[f32], n: usize, rows: usize) -> Vec<f32> {
     out
 }
 
+/// `a * b + c`: fused where that is one instruction (aarch64, an x86_64 built with FMA), else a multiply and an add,
+/// since `f32::mul_add` without the instruction is a call to libm's `fmaf` per element, which also stops the loop
+/// from being vectorised.
+#[inline(always)]
+pub(crate) fn madd(a: f32, b: f32, c: f32) -> f32 {
+    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+    {
+        a.mul_add(b, c)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+    {
+        a * b + c
+    }
+}
+
 /// The dot product of two equal-length slices, in sixteen lanes the compiler vectorises.
 pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     const LANES: usize = 16;
@@ -249,12 +276,12 @@ pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut acc = [0f32; LANES];
     for (x, y) in a_chunks.iter().zip(b_chunks) {
         for i in 0..LANES {
-            acc[i] = x[i].mul_add(y[i], acc[i]);
+            acc[i] = madd(x[i], y[i], acc[i]);
         }
     }
     let mut sum: f32 = acc.iter().sum();
     for (x, y) in a_tail.iter().zip(b_tail) {
-        sum = x.mul_add(*y, sum);
+        sum = madd(*x, *y, sum);
     }
     sum
 }

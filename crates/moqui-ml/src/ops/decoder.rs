@@ -20,7 +20,8 @@
 //! their biases where the checkpoint has them), RMSNorm on each head's queries and keys where it has `q_norm` and
 //! `k_norm`, rotary positions, the key/value cache's append, scaled dot product attention with grouped-query heads (a
 //! mask, causal below the cache, a long prefill in chunks of queries) and the output projection; and `mlp` is
-//! `down(act(gate(x)) * up(x))` with SiLU (SwiGLU) or GELU (GeGLU) as `act`.
+//! `down(act(gate(x)) * up(x))` with SiLU (SwiGLU) or GELU (GeGLU) as `act`. Plain RMSNorm only: a model whose norms
+//! scale by `1 + weight`, or that caps its logits or attention scores, is not this layer.
 //!
 //! It computes what lib/transformer.js's layer computes from about thirty `ec.ml` calls, by the same operations in the
 //! same order: the query, key and value projections share one pass over the compute pool, as the gate and up ones do
@@ -42,7 +43,7 @@ pub enum Activation {
     Silu,
     /// GELU, exact (erf).
     Gelu,
-    /// GELU's tanh approximation: GeGLU as Gemma has.
+    /// GELU's tanh approximation.
     GeluTanh,
 }
 
@@ -94,10 +95,12 @@ pub struct DecoderLayer {
 /// What one call of a layer needs besides the hidden state and the cache.
 #[derive(Debug, Clone, Copy)]
 pub struct Step<'a> {
-    /// The rotary cos and sin of the new positions, `(seq, n)` or `(b, seq, n)`, one angle per pair or Hugging Face's
-    /// full width ([`CosSinLayout`], told apart by the width as `F.rope` does).
+    /// The rotary cos and sin of the new positions, `(seq, n)` or `(b, seq, n)` in `layout`: one angle per rotated pair
+    /// (`n` is half the rotary dims) or Hugging Face's full width (`n` is the rotary dims). Rotary dims short of the
+    /// head's (partial rotary) leave the rest of each head as it is.
     pub cos: &'a Tensor,
     pub sin: &'a Tensor,
+    pub layout: CosSinLayout,
     pub style: RopeStyle,
     /// A mask over the cache and the new positions, broadcastable to `(b, heads, seq, past + seq)`.
     pub attn_mask: Option<&'a Tensor>,
@@ -106,32 +109,36 @@ pub struct Step<'a> {
 }
 
 impl DecoderLayer {
-    /// The bytes of f32 a call over `(b, t)` new positions with `past` cached ones makes at most: its result, the
-    /// projections, the MLP's widest intermediates, a chunk's scores and the cache's growth.
-    pub fn working_bytes(&self, b: usize, t: usize, past: usize, chunk: usize) -> usize {
-        let hidden = self.o.dense_weight().map_or(0, |w| w.dims()[0]);
-        let inter = self.gate.dense_weight().map_or(0, |w| w.dims()[0]);
+    /// The bytes a call over `(b, t)` new positions makes at most, counted at f32: its result, the projections, the
+    /// MLP's widest intermediates, a chunk of queries' scores (about three tensors of them at once in attention's
+    /// general path), and the new key and value buffers `cache` allocates when the append passes its capacity.
+    pub fn working_bytes(&self, b: usize, t: usize, chunk: usize, cache: Option<&KVCache>) -> usize {
+        let (hidden, _) = self.o.features();
+        let (inter, _) = self.gate.features();
+        let past = cache.map_or(0, KVCache::len);
         let queries = if chunk == 0 { t } else { t.min(chunk) };
+        let kv_row = self.kv_heads * self.head_dim;
         let elems = b
             .saturating_mul(t)
             .saturating_mul(2 * hidden + (self.heads + 2 * self.kv_heads) * self.head_dim + 3 * inter)
             .saturating_add(
-                b.saturating_mul(self.heads)
+                3usize
+                    .saturating_mul(b)
+                    .saturating_mul(self.heads)
                     .saturating_mul(queries)
                     .saturating_mul(past + t),
             )
-            .saturating_add(
-                8usize
-                    .saturating_mul(b)
-                    .saturating_mul(self.kv_heads * self.head_dim)
-                    .saturating_mul(t),
-            );
-        elems.saturating_mul(4)
+            // the appended keys and values made contiguous
+            .saturating_add(2usize.saturating_mul(b).saturating_mul(kv_row).saturating_mul(t));
+        let grow = cache.map_or(0, |c| {
+            c.append_bytes(&[b, self.kv_heads, t, self.head_dim], t, candle_core::DType::F32)
+        });
+        elems.saturating_mul(4).saturating_add(grow)
     }
 
     /// The layer over `h (b, t, hidden)`, appending to `cache` (keys and values along dim 2) when given; the new hidden
-    /// state.
-    pub fn forward(&self, h: &Tensor, cache: Option<&mut KVCache>, step: &Step) -> Result<Tensor> {
+    /// state. If it fails after the append, the cache is truncated back to what it held.
+    pub fn forward(&self, h: &Tensor, mut cache: Option<&mut KVCache>, step: &Step) -> Result<Tensor> {
         let operands = [("input", h), ("cos", step.cos), ("sin", step.sin)];
         let e = |err: candle_core::Error| Error::op(OP, &operands, err);
         let (b, t, _hidden) = h.dims3().op(OP, &operands)?;
@@ -158,17 +165,12 @@ impl DecoderLayer {
             q = rms_norm(&q, Some(qn), self.eps)?;
             k = rms_norm(&k, Some(kn), self.eps)?;
         }
-        let layout = if step.cos.dims().last() == Some(&d) {
-            CosSinLayout::Full
-        } else {
-            CosSinLayout::Pairs
-        };
         let cos = step.cos.to_dtype(q.dtype()).map_err(e)?;
         let sin = step.sin.to_dtype(q.dtype()).map_err(e)?;
-        let q = rope(&q.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, layout)?;
-        let k = rope(&k.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, layout)?;
+        let q = rope(&q.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, step.layout)?;
+        let k = rope(&k.transpose(1, 2).map_err(e)?, &cos, &sin, step.style, step.layout)?;
         let v = v.transpose(1, 2).map_err(e)?;
-        let (past, k, v) = match cache {
+        let (past, k, v) = match cache.as_deref_mut() {
             Some(c) => {
                 let past = c.len();
                 let (k, v) = c.append(&k, &v)?;
@@ -176,38 +178,55 @@ impl DecoderLayer {
             }
             None => (0, k, v),
         };
-        let o = attend(&q, &k, &v, step.attn_mask, past, step.chunk)?;
-        let o = o
-            .transpose(1, 2)
-            .and_then(|o| o.reshape((b, t, heads * d)))
-            .map_err(e)?;
-        let a = h.add(&self.o.forward(&o)?).map_err(e)?;
-        let y = rms_norm(&a, self.post_norm.as_ref(), self.eps)?;
-        let mut gu = linear_many(&y, &[&self.gate, &self.up])?;
-        let up = gu.pop().unwrap_or_else(|| unreachable!());
-        let gate = gu.pop().unwrap_or_else(|| unreachable!());
-        let m = self.act.apply(&gate).and_then(|g| g.mul(&up)).map_err(e)?;
-        a.add(&self.down.forward(&m)?).map_err(e)
+        let rest = || -> Result<Tensor> {
+            let o = attend(&q, &k, &v, step.attn_mask, past, step.chunk)?;
+            let o = o
+                .transpose(1, 2)
+                .and_then(|o| o.reshape((b, t, heads * d)))
+                .map_err(e)?;
+            let a = h.add(&self.o.forward(&o)?).map_err(e)?;
+            let y = rms_norm(&a, self.post_norm.as_ref(), self.eps)?;
+            let mut gu = linear_many(&y, &[&self.gate, &self.up])?;
+            let up = gu.pop().unwrap_or_else(|| unreachable!());
+            let gate = gu.pop().unwrap_or_else(|| unreachable!());
+            let m = self.act.apply(&gate).and_then(|g| g.mul(&up)).map_err(e)?;
+            a.add(&self.down.forward(&m)?).map_err(e)
+        };
+        let out = rest();
+        if out.is_err() {
+            if let Some(c) = cache {
+                c.truncate(past);
+            }
+        }
+        out
     }
 }
 
 /// Attention of `q (b, h, t, d)` over all the keys and values, in chunks of `chunk` queries for a long prefill: chunk
-/// `c`'s query `i` sees keys `j <= past + c + i`, and the mask's.
+/// `c`'s query `i` sees keys `j <= past + c + i`, and the mask's. A mask with a row per query (its second last dim `t`)
+/// gives each chunk its own rows.
 fn attend(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>, past: usize, chunk: usize) -> Result<Tensor> {
     let t = q.dims().get(2).copied().unwrap_or(0);
-    let opts = |offset: usize| SdpaOptions {
-        attn_mask: mask,
-        causal: Causal::Offset(offset as isize),
-        scale: None,
-    };
-    if chunk == 0 || t <= chunk {
-        return scaled_dot_product_attention(q, k, v, &opts(past));
+    fn opts(mask: Option<&Tensor>, offset: usize) -> SdpaOptions<'_> {
+        SdpaOptions {
+            attn_mask: mask,
+            causal: Causal::Offset(offset as isize),
+            scale: None,
+        }
     }
+    if chunk == 0 || t <= chunk {
+        return scaled_dot_product_attention(q, k, v, &opts(mask, past));
+    }
+    let per_query = mask.is_some_and(|m| m.rank() >= 2 && m.dims()[m.rank() - 2] == t);
     let mut parts = Vec::new();
     for c in (0..t).step_by(chunk) {
         let n = chunk.min(t - c);
         let qc = q.narrow(2, c, n).op(OP, &[("query", q)])?;
-        parts.push(scaled_dot_product_attention(&qc, k, v, &opts(past + c))?);
+        let mc = match mask {
+            Some(m) if per_query => Some(m.narrow(m.rank() - 2, c, n).op(OP, &[("attn_mask", m)])?),
+            other => other.cloned(),
+        };
+        parts.push(scaled_dot_product_attention(&qc, k, v, &opts(mc.as_ref(), past + c))?);
     }
     Tensor::cat(&parts, 2).op(OP, &[("query", q)])
 }

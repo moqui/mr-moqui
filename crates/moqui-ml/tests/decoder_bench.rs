@@ -26,8 +26,8 @@ use std::time::Instant;
 use moqui_ml::candle_core::quantized::QMatMul;
 use moqui_ml::candle_core::{DType, Device, Module, Tensor};
 use moqui_ml::ops::{
-    linear_many, rope_cos_sin, scaled_dot_product_attention, Activation, Causal, DecoderLayer, KVCache, Linear,
-    RopeStyle, SdpaOptions, Step,
+    linear_many, rope_cos_sin, scaled_dot_product_attention, Activation, Causal, CosSinLayout, DecoderLayer, KVCache,
+    Linear, RopeStyle, SdpaOptions, Step,
 };
 
 /// Deterministic values in [-0.2, 0.2).
@@ -134,6 +134,7 @@ fn layer_step_timings() {
         let step = Step {
             cos: &cos,
             sin: &sin,
+            layout: CosSinLayout::Pairs,
             style: RopeStyle::Half,
             attn_mask: None,
             chunk: 512,

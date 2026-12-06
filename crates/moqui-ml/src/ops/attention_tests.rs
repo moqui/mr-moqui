@@ -259,3 +259,13 @@ fn the_direct_path_for_a_few_queries_matches_the_general_one() {
     let want = general_path(&q3, &k3, &v3, &SdpaOptions::default()).unwrap();
     assert_close(&got, &want, 1e-5, 1e-5, "(h, s, d)");
 }
+
+#[test]
+fn no_queries_or_no_value_width_give_an_empty_result() {
+    let k = random(&[1, 2, 3, 4], 20);
+    let none = scaled_dot_product_attention(&random(&[1, 2, 0, 4], 21), &k, &k, &SdpaOptions::default()).unwrap();
+    assert_eq!(none.dims(), &[1, 2, 0, 4]);
+    let v = Tensor::zeros((1, 2, 3, 0), DType::F32, &Device::Cpu).unwrap();
+    let narrow = scaled_dot_product_attention(&random(&[1, 2, 1, 4], 22), &k, &v, &SdpaOptions::default()).unwrap();
+    assert_eq!(narrow.dims(), &[1, 2, 1, 0]);
+}
