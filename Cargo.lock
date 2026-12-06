@@ -6824,7 +6824,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=ad56ffec86877daea9ea4b153912c812fac0bd23#ad56ffec86877daea9ea4b153912c812fac0bd23"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=a93acb6abd695539873c8a79a12fce73b4fbb09e#a93acb6abd695539873c8a79a12fce73b4fbb09e"
 dependencies = [
  "num-bigint 0.5.1",
  "num-traits",
@@ -6835,7 +6835,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-core"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=ad56ffec86877daea9ea4b153912c812fac0bd23#ad56ffec86877daea9ea4b153912c812fac0bd23"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=a93acb6abd695539873c8a79a12fce73b4fbb09e#a93acb6abd695539873c8a79a12fce73b4fbb09e"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -6845,7 +6845,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-regexp"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=ad56ffec86877daea9ea4b153912c812fac0bd23#ad56ffec86877daea9ea4b153912c812fac0bd23"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=a93acb6abd695539873c8a79a12fce73b4fbb09e#a93acb6abd695539873c8a79a12fce73b4fbb09e"
 
 [[package]]
 name = "quinn"
