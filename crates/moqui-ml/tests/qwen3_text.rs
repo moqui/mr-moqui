@@ -630,7 +630,14 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
     let catalog = Catalog::parse(&text, "framework").expect("parses");
     assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
     let ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["qwen3-embedding-0.6b", "qwen3-reranker-0.6b"]);
+    for id in [
+        "qwen3-embedding-0.6b",
+        "qwen3-reranker-0.6b",
+        "qwen3-asr-0.6b",
+        "qwen3-tts-0.6b-customvoice",
+    ] {
+        assert!(ids.contains(&id), "{id} in {ids:?}");
+    }
     for entry in &catalog.models {
         let name = entry
             .script
@@ -662,12 +669,17 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         catalog.get("qwen3-reranker-0.6b").expect("reranker").mode,
         Mode::Classify
     );
-    // The speech entries wait, outside the catalog, for their scripts (the speech batch adds them back): they still
-    // parse.
-    let later = std::fs::read_to_string(crate_dir().join("testdata/qwen3_audio/catalog_entries.json")).expect("later");
-    let later = Catalog::parse(&later, "later").expect("parses");
-    assert!(later.problems.is_empty(), "{:?}", later.problems);
-    assert_eq!(later.models.len(), 2);
+    let asr = catalog.get("qwen3-asr-0.6b").expect("speech to text");
+    assert_eq!(asr.mode, Mode::Stt);
+    assert!(
+        asr.files.iter().any(|f| f.path == "chat_template.json"),
+        "{:?}",
+        asr.files
+    );
+    let tts = catalog.get("qwen3-tts-0.6b-customvoice").expect("text to speech");
+    assert_eq!(tts.mode, Mode::Tts);
+    assert_eq!(tts.script, "component://framework/ml/qwen3_tts.js");
+    assert_eq!(tts.settings["voice"], "ryan");
 }
 
 // The opt-in tests on the real models.

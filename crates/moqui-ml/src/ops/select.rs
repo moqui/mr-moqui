@@ -71,12 +71,13 @@ fn moved(op: &str, x: &Tensor, dim: usize) -> Result<(Tensor, usize)> {
     Ok((moved, n))
 }
 
-/// The moved tensor's values in row-major order as keys of `T`.
+/// The moved tensor's values in row-major order as keys of `T`, converted on the CPU (Metal has no f64 or i64
+/// conversions).
 fn keys<T: candle_core::WithDType>(op: &str, x: &Tensor, moved: &Tensor, dtype: DType) -> Result<Vec<T>> {
     moved
-        .to_dtype(dtype)
-        .and_then(|t| t.flatten_all())
+        .flatten_all()
         .and_then(|t| t.to_device(&Device::Cpu))
+        .and_then(|t| t.to_dtype(dtype))
         .and_then(|t| t.to_vec1())
         .op(op, &[("input", x)])
 }
@@ -137,17 +138,24 @@ fn rank(
     }
 }
 
-/// The index tensor `(.., k)` of the moved layout, put back with `dim` where it was, and the values gathered by it.
+/// The index tensor `(.., k)` of the moved layout, put back with `dim` where it was, and the values gathered by it. The
+/// gather runs on the CPU (Metal's takes no int64 index), and both go back to `x`'s device.
 fn finish(op: &str, x: &Tensor, dim: usize, moved: &Tensor, idx: Vec<i64>, k: usize) -> Result<(Tensor, Tensor)> {
     let operands = [("input", x)];
     let last = x.rank() - 1;
     let mut dims = moved.dims().to_vec();
     dims[last] = k;
-    let idx = Tensor::from_vec(idx, dims, x.device())
+    let idx = Tensor::from_vec(idx, dims, &Device::Cpu)
         .and_then(|t| t.transpose(dim, last))
         .and_then(|t| t.contiguous())
         .op(op, &operands)?;
-    let values = x.contiguous().and_then(|t| t.gather(&idx, dim)).op(op, &operands)?;
+    let values = x
+        .to_device(&Device::Cpu)
+        .and_then(|t| t.contiguous())
+        .and_then(|t| t.gather(&idx, dim))
+        .and_then(|t| t.to_device(x.device()))
+        .op(op, &operands)?;
+    let idx = idx.to_device(x.device()).op(op, &operands)?;
     Ok((values, idx))
 }
 

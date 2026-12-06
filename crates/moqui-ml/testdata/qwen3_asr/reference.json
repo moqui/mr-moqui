@@ -1,0 +1,224 @@
+{
+ "fox16k.wav": {
+  "samples": 87500,
+  "auto": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 71,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198
+    ]
+   },
+   "generated": [
+    11528,
+    6364,
+    151704,
+    785,
+    3974,
+    13876,
+    38835,
+    34208,
+    916,
+    279,
+    15678,
+    5562,
+    13,
+    5209,
+    1618,
+    752,
+    1182,
+    518,
+    220,
+    19,
+    25,
+    18,
+    15,
+    419,
+    13354,
+    13,
+    151645
+   ],
+   "raw": "language English<asr_text>The quick brown fox jumps over the lazy dog. Please call me back at 4:30 this afternoon.",
+   "language": "English",
+   "text": "The quick brown fox jumps over the lazy dog. Please call me back at 4:30 this afternoon."
+  },
+  "english": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 71,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198,
+     11528,
+     6364,
+     151704
+    ]
+   },
+   "generated": [
+    785,
+    3974,
+    13876,
+    38835,
+    34208,
+    916,
+    279,
+    15678,
+    5562,
+    13,
+    5209,
+    1618,
+    752,
+    1182,
+    518,
+    220,
+    19,
+    25,
+    18,
+    15,
+    419,
+    13354,
+    13,
+    151645
+   ],
+   "raw": "The quick brown fox jumps over the lazy dog. Please call me back at 4:30 this afternoon.",
+   "language": "English",
+   "text": "The quick brown fox jumps over the lazy dog. Please call me back at 4:30 this afternoon."
+  }
+ },
+ "tts_ryan.wav": {
+  "samples": 87040,
+  "auto": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 71,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198
+    ]
+   },
+   "generated": [
+    11528,
+    6364,
+    151704,
+    9707,
+    11,
+    419,
+    374,
+    279,
+    5798,
+    3419,
+    7743,
+    315,
+    279,
+    3538,
+    13,
+    4615,
+    6438,
+    8471,
+    304,
+    4236,
+    4420,
+    13,
+    151645
+   ],
+   "raw": "language English<asr_text>Hello, this is the built-in voice of the server. Your meeting starts in five minutes.",
+   "language": "English",
+   "text": "Hello, this is the built-in voice of the server. Your meeting starts in five minutes."
+  },
+  "english": {
+   "prompt": {
+    "before": [
+     151644,
+     8948,
+     198,
+     151645,
+     198,
+     151644,
+     872,
+     198,
+     151669
+    ],
+    "pads": 71,
+    "after": [
+     151670,
+     151645,
+     198,
+     151644,
+     77091,
+     198,
+     11528,
+     6364,
+     151704
+    ]
+   },
+   "generated": [
+    9707,
+    11,
+    419,
+    374,
+    279,
+    5798,
+    3419,
+    7743,
+    315,
+    279,
+    3538,
+    13,
+    4615,
+    6438,
+    8471,
+    304,
+    4236,
+    4420,
+    13,
+    151645
+   ],
+   "raw": "Hello, this is the built-in voice of the server. Your meeting starts in five minutes.",
+   "language": "English",
+   "text": "Hello, this is the built-in voice of the server. Your meeting starts in five minutes."
+  }
+ }
+}

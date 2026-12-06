@@ -1,0 +1,99 @@
+// System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, D13; org.moqui.agent.LocalModelServices,
+// crates/moqui-llm/src/local/admin.rs): the page renders once in qvt with the hardware, the catalog's Qwen3 text models
+// with their licences and a fit mark; reading it is AgentAdmin's, and Remove and Add from disk also need ML_MODEL_ADMIN,
+// whose holder reaches the services' own checks (a model that is not here, a directory outside the models' roots).
+// Run: ./moq test tools --spec LlmBuiltInModels
+const SERVICES = "org.moqui.agent.LocalModelServices."
+// an AgentAdmin holder with ML_MODEL_ADMIN and one without; the framework ships neither
+const ADMIN_ID = "SPEC_ML_ADMIN", ADMIN_NAME = "spec.ml.admin"
+const VIEWER_ID = "SPEC_ML_VIEWER", VIEWER_NAME = "spec.ml.viewer"
+const ADMINS = "SPEC_ML_ADMINS", VIEWERS = "SPEC_ML_VIEWERS"
+const systemRoot = "component://tools/screen/System.xml"
+
+// the services' own checks (AgentAdmin, ML_MODEL_ADMIN): artifact authorization, which grants these services through
+// the System screens to ADMIN alone, is left aside so the checks are what decides
+function call(verb, params) {
+    ec.artifactExecution.disableAuthz()
+    let out
+    try { out = ec.service.sync().name(SERVICES + verb).parameters(params).call() || {} } finally { ec.artifactExecution.enableAuthz() }
+    const errors = ec.message.getErrorsString()
+    ec.message.clearAll()
+    return Object.assign({}, out, {errors})
+}
+const asUser = (username, body) => {
+    ec.user.internalLoginUser(username)
+    try { return body() } finally { logout(); login("john.doe") }
+}
+function removeAll() {
+    ec.artifactExecution.disableAuthz()
+    ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "in", [ADMINS, VIEWERS]).deleteAll()
+    ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "in", [ADMINS, VIEWERS]).deleteAll()
+    ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", [ADMINS, VIEWERS]).deleteAll()
+    ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [ADMIN_ID, VIEWER_ID]).deleteAll()
+    ec.artifactExecution.enableAuthz()
+}
+
+spec({
+    stepwise: true,
+    setupSpec() {
+        login("john.doe")
+        removeAll()
+        ec.artifactExecution.disableAuthz()
+        const make = (entity, fields) => { const value = ec.entity.makeValue(entity); value.setFields(fields, true, null, null); value.create() }
+        make("moqui.security.UserAccount", {userId: ADMIN_ID, username: ADMIN_NAME, userFullName: "Spec ML Admin"})
+        make("moqui.security.UserAccount", {userId: VIEWER_ID, username: VIEWER_NAME, userFullName: "Spec ML Viewer"})
+        make("moqui.security.UserGroup", {userGroupId: ADMINS, description: "Spec built-in model administrators"})
+        make("moqui.security.UserGroup", {userGroupId: VIEWERS, description: "Spec agent administrators"})
+        for (const [group, permission] of [[ADMINS, "AgentAdmin"], [ADMINS, "ML_MODEL_ADMIN"], [VIEWERS, "AgentAdmin"]]) {
+            make("moqui.security.UserGroupPermission", {userGroupId: group, userPermissionId: permission, fromDate: ec.user.nowTimestamp})
+        }
+        make("moqui.security.UserGroupMember", {userGroupId: ADMINS, userId: ADMIN_ID, fromDate: ec.user.nowTimestamp})
+        make("moqui.security.UserGroupMember", {userGroupId: VIEWERS, userId: VIEWER_ID, fromDate: ec.user.nowTimestamp})
+        ec.artifactExecution.enableAuthz()
+    },
+    cleanupSpec() {
+        ec.message.clearErrors()
+        login("john.doe")
+        removeAll()
+    },
+})
+
+feature("System › LLM and Agents › Models › Built-in shows the hardware, the catalog with licences, and a fit mark", {
+    when() {
+        const test = ec.screen.makeTest().rootScreen(systemRoot).renderMode("qvt").withStaticData()
+        const page = test.render("Llm/Models/BuiltIn", {lastStandalone: "true"}, null)
+        const errors = Array.from(page.errorMessages || []).join(" | ")
+        ec.message.clearErrors()
+        return {errors, output: String(page.output || "")}
+    },
+    then({errors, output}) {
+        errors == ""
+        !output.includes("Error rendering") && !output.includes("Exception in render")
+        output.includes("Hardware") && output.includes("Cores") && output.includes("Built with")
+        output.includes("qwen3-embedding-0.6b") && output.includes("qwen3-reranker-0.6b")
+        output.includes("code Apache-2.0, weights Apache-2.0")
+        /Fits|Tight|Too large/.test(output)
+    }
+})
+
+feature("Remove and Add from disk need ML_MODEL_ADMIN besides AgentAdmin, which reads the page", {
+    when() {
+        const remove = {localModelId: "spec-no-such-model"}
+        const add = {localModelId: "spec-outside", location: "/etc", mode: "embed", scriptLocation: "component://framework/ml/qwen3_embed.js"}
+        const viewer = asUser(VIEWER_NAME, () => ({page: call("get#BuiltInModels", {}), remove: call("remove#LocalModel", remove),
+            add: call("add#LocalModel", add)}))
+        const admin = asUser(ADMIN_NAME, () => ({page: call("get#BuiltInModels", {}), remove: call("remove#LocalModel", remove),
+            add: call("add#LocalModel", add)}))
+        const row = ec.entity.find("moqui.llm.LlmLocalModel").condition("localModelId", "spec-outside").disableAuthz().one()
+        return {viewer, admin, row}
+    },
+    then({viewer, admin, row}) {
+        viewer.page.errors == "" && viewer.page.mayManage == false
+        Array.from(viewer.page.catalogList || []).some(model => model.localModelId == "qwen3-embedding-0.6b")
+        viewer.remove.errors.includes("ML_MODEL_ADMIN") && viewer.add.errors.includes("ML_MODEL_ADMIN")
+        admin.page.mayManage == true
+        admin.remove.errors.includes("in no model catalog and was not added from disk")
+        admin.add.errors.includes("not inside ml@models-location or ml@model-roots")
+        row == null
+    }
+})

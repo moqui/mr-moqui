@@ -662,3 +662,21 @@ fn the_engine_stopping_is_not_built_in_and_a_queue_wait_past_the_deadline_is_a_t
         "failed"
     );
 }
+
+#[test]
+fn a_rows_settings_go_over_the_catalogs_and_its_context_length_and_dtype_over_both() {
+    let base = serde_json::json!({"task": "catalog", "max_tokens": 8192, "batch_tokens": 4096});
+    let row = LocalModelRow {
+        id: "m".to_string(),
+        settings: Some(serde_json::json!({"task": "row", "max_tokens": 100, "extra": true})),
+        context_length: Some(512),
+        dtype: Some("bf16".to_string()),
+        ..LocalModelRow::default()
+    };
+    assert_eq!(
+        merged_settings(&base, &row),
+        serde_json::json!({"task": "row", "max_tokens": 512, "batch_tokens": 4096, "extra": true, "dtype": "bf16"})
+    );
+    // a row with no settings of its own leaves the catalog's as they are
+    assert_eq!(merged_settings(&base, &LocalModelRow::default()), base);
+}

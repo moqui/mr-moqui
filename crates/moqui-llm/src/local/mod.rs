@@ -36,13 +36,19 @@
 //! one), so a burst of requests queues instead of holding every decoded recording at once. A recording is decoded to
 //! 16 kHz floats once ([`pcm16k`]), Ogg Opus at 16 kHz directly, at most the seconds its caller allows. A model's name
 //! is an id ([`valid_name`]), never a path.
+//!
+//! **System's Built-in page** ([`admin`], §2.4) shows the hardware, the installed and catalog models with their fit
+//! marks, downloads, removes, loads and unloads them, adds a model from disk with its confirmed script, keeps each
+//! model's settings ([`rows`], `LlmLocalModel`), tries a model and binds it to a feature.
 
+pub mod admin;
 #[cfg(feature = "ml")]
 pub mod engine;
 pub mod fake;
 #[cfg(feature = "ml")]
 pub mod models;
 pub mod readiness;
+pub mod rows;
 
 #[cfg(test)]
 mod tests;

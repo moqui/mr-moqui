@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The services of System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, §2.3 "A model added by
+    hand", D13, D16; docs/ai/Built-In-Models.md "The Built-in page"). The bodies are Rust:
+    crates/moqui-llm/src/local/admin.rs and admin_engine.rs; a build without the ml feature says it has no built-in
+    engine (Bind and Try it on the fake engine still work). Every service needs AgentAdmin; Download, Remove, Add from
+    disk and Confirm also need ML_MODEL_ADMIN. A refusal is an error message naming the permission. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="BuiltInModels" type="rust" location="moqui_llm::local::admin::get_built_in_models"
+            transaction="ignore">
+        <description>The Built-in page, changing nothing: the hardware the server found (CPU, cores, SIMD features,
+            memory, GPUs and whether this build uses them, what the binary was built with, hints); the installed models
+            (catalog models with files here and models added from disk) with mode, size, dtype or quantization, device,
+            loaded and the memory held, the features bound, the speed tried here, the settings, the script and whether it
+            needs a confirmation; every catalog model with its licence, attribution, notice and download state and
+            progress; a fit mark on each (fits, tight or too-large, the engine's admission check); the components' model
+            scripts; the features to bind. mayManage is whether the caller holds ML_MODEL_ADMIN.</description>
+        <out-parameters>
+            <parameter name="builtIn" type="Boolean"/>
+            <parameter name="running" type="Boolean"/>
+            <parameter name="engineText"/>
+            <parameter name="downloadPolicy"/>
+            <parameter name="modelsLocation"/>
+            <parameter name="modelRootsText"/>
+            <parameter name="defaultDevice"/>
+            <parameter name="endpointId"/>
+            <parameter name="mayManage" type="Boolean"/>
+            <parameter name="hardware" type="Map"/>
+            <parameter name="installedList" type="List"/>
+            <parameter name="catalogList" type="List"/>
+            <parameter name="scriptList" type="List"/>
+            <parameter name="featureList" type="List"/>
+        </out-parameters>
+    </service>
+
+    <service verb="add" noun="LocalModel" type="rust" location="moqui_llm::local::admin::add_local_model">
+        <description>A model added from disk (D13): a directory or weight file under ml@models-location or
+            ml@model-roots (refused elsewhere, symbolic links resolved), a mode and the script that runs it: a
+            component's model script (component://...) or a .js file directly in the model's directory. A script of the
+            model's directory runs only once confirmed: pass the scriptSha256 shown to confirm it now (refused when the
+            file is not that one), else confirm#LocalModelScript later. Makes the LlmLocalModel row and an LlmModel of the
+            same id on the local endpoint. Refuses an id that is a catalog model's, a model's here, or not lower case
+            letters, digits, '.', '_' and '-' of at most 40.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="location" required="true"/>
+            <parameter name="mode" required="true"/>
+            <parameter name="scriptLocation" required="true"/>
+            <parameter name="scriptSha256"/>
+            <parameter name="description"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="localModelId"/>
+            <parameter name="modelId"/>
+            <parameter name="scriptSha256"/>
+            <parameter name="confirmed" type="Boolean"/>
+            <parameter name="weightCount" type="Integer"/>
+        </out-parameters>
+    </service>
+
+    <service verb="confirm" noun="LocalModelScript" type="rust" location="moqui_llm::local::admin::confirm_local_model_script">
+        <description>Confirms the script of a model added from disk with the SHA-256 shown to the admin, who holds
+            ML_MODEL_ADMIN; refused when the file's SHA-256 is not that one now. The model is pinned to it: a file that
+            changes after does not run until it is confirmed again.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="scriptSha256" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="confirmed" type="Boolean"/>
+            <parameter name="scriptSha256"/>
+        </out-parameters>
+    </service>
+
+    <service verb="download" noun="LocalModel" type="rust" location="moqui_llm::local::admin::download_local_model"
+            transaction="ignore">
+        <description>Starts the download of a catalog model in the background, its progress on the page; a failed
+            download is tried again at once. Refused for a model in no catalog, with ml@download never, and while the
+            engine is not running.</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <out-parameters><parameter name="stateText"/></out-parameters>
+    </service>
+
+    <service verb="remove" noun="LocalModel" type="rust" location="moqui_llm::local::admin::remove_local_model">
+        <description>Removes a built-in model, unloading it first: a catalog model's files (its settings stay); a
+            model added from disk's LlmLocalModel row and its LlmModel rows on the local endpoint, and its files when its
+            directory is one of ml@models-location's own (not a catalog model's). Refuses a model added from disk that a
+            feature is bound to.</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <out-parameters><parameter name="removedText"/></out-parameters>
+    </service>
+
+    <service verb="load" noun="LocalModel" type="rust" location="moqui_llm::local::admin::load_local_model"
+            transaction="ignore">
+        <description>Loads a built-in model for the next caller (a session opened and let go), within its fit; refused
+            as a call would be (not downloaded, a script not confirmed, does not fit).</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+    </service>
+
+    <service verb="unload" noun="LocalModel" type="rust" location="moqui_llm::local::admin::unload_local_model"
+            transaction="ignore">
+        <description>Unloads the idle sessions of a built-in model; a busy one stays until its caller lets it go.</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <out-parameters><parameter name="unloaded" type="Integer"/></out-parameters>
+    </service>
+
+    <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings">
+        <description>The settings of a built-in model, on its LlmLocalModel row (made with no location for a catalog
+            model): contextLength (the script's max_tokens), device (cpu, metal, cuda or auto), dtype (f32, f16 or bf16),
+            idleUnloadMinutes (unloads it sooner than ml@idle-unload-minutes) and settingsJson (a JSON object merged over
+            the catalog entry's settings). An empty value clears it. Refuses a model that is neither in a catalog nor
+            added from disk, and a value that does not read.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="contextLength"/>
+            <parameter name="device"/>
+            <parameter name="dtype"/>
+            <parameter name="idleUnloadMinutes"/>
+            <parameter name="settingsJson"/>
+        </in-parameters>
+    </service>
+
+    <service verb="try" noun="LocalModel" type="rust" location="moqui_llm::local::admin::try_local_model"
+            transaction="ignore">
+        <description>Try it: one call of a built-in model (or the fake engine's), timed, a first one with its load. An
+            embedder embeds text (a text a line) and answers its dimensions and the first values of a vector; a
+            classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV
+            or Ogg Opus); text to speech speaks text, kept as a WAV at audioLocation (one per user, under the runtime);
+            chat is not built yet. The rate (texts/s or times real time) is kept per model and device in
+            LlmLocalModelSpeed.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="text"/>
+            <parameter name="labels"/>
+            <parameter name="audioFile" type="FileItem"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="summary"/>
+            <parameter name="mode"/>
+            <parameter name="rate" type="Double"/>
+            <parameter name="rateUnit"/>
+            <parameter name="dims" type="Integer"/>
+            <parameter name="excerpt" type="List"/>
+            <parameter name="label"/>
+            <parameter name="scores" type="List"/>
+            <parameter name="transcript"/>
+            <parameter name="audioSeconds" type="Double"/>
+            <parameter name="audioLocation"/>
+        </out-parameters>
+    </service>
+
+    <service verb="bind" noun="LocalModel" type="rust" location="moqui_llm::local::admin::bind_local_model">
+        <description>Binds a feature to a built-in model: the LlmFeatureBinding the Models page edits, to the LlmModel
+            on the local endpoint that names the model, made with the model's id (else local-id) when there is
+            none.</description>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="featureId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="modelId"/></out-parameters>
+    </service>
+</services>
