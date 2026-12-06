@@ -278,7 +278,7 @@ environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="30" device="cpu" isolation="in-process"/>
+    max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"/>
 ```
 
 | Setting | |
@@ -290,7 +290,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. |
 | `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has). `cpu` by default: the packages CI builds are CPU only (D19), and on a Mac with a metal build `auto` would move a server's models to the GPU, whose memory, numbers and speed are not those the fit check and the tests assume. A GPU build sets `auto` or `cuda`. |
+| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has), the default: CUDA in a `cuda` build, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19). Set `cpu` to keep a Mac's models off the GPU. |
 | `isolation` | `in-process`; `worker` (a child process of the same binary) is later. |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a

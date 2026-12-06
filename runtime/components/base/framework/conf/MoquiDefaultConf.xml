@@ -1326,7 +1326,7 @@
         assume whatever GPU the build could reach (a GPU build sets auto or cuda). isolation is in-process (worker,
         a child process, is later). -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="30" device="cpu" isolation="in-process"/>
+            max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"/>
 
     <!--
         The mail client (org.moqui.mail.EmailClientServices).

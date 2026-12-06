@@ -792,6 +792,7 @@ D28 are in [Media](Media.md#5-decisions).
 | D31 | Classification defaults to Qwen3-Reranker-0.6B, scoring each label by its yes/no logits | The user's, 2026-12-06 |
 | D32 | Text to speech defaults to Qwen3-TTS-12Hz-0.6B-CustomVoice (preset speakers, no cloning); Qwen3-ASR-0.6B serves both `transcribe` and `transcribe-live` | The user's, 2026-12-06 |
 | D33 | M0b is trimmed to the Qwen3 defaults on a Mac and the server binary; the Android APK goes to M9 and the llama.cpp comparison to M11 | The user's, 2026-12-06 |
+| D34 | macOS builds always have Accelerate and Metal, and `ml@device` defaults to `auto` (Metal on a Mac, the CPU in the Linux packages); reduced precision on the CPU is left for later, M0b's numbers being the record | The user's, 2026-12-06 |
 
 ## 6. Open points
 
