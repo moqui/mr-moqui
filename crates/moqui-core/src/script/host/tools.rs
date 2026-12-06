@@ -1070,8 +1070,11 @@ macro_rules! tools_js {
                 if (/^\d+$/.test(text)) return ec.l10n.parseTimestamp(text, null);
                 return ec.l10n.parseTimestamp(text.replace("T", " "), null);
             }
-            // the next day by the calendar, not 24 hours, so a change of clocks in between does not move it
-            const next = thru ? new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + 1)).toISOString().slice(0, 10) : text;
+            // the day as typed must read (2026-13-01 is null, not rolled over to a real date); a thru day ends at the
+            // next one by the calendar, not 24 hours later, so a change of clocks in between does not move it
+            const start = ec.l10n.parseTimestamp(text + " 00:00:00.000", "yyyy-MM-dd HH:mm:ss.SSS");
+            if (start == null || !thru) return start;
+            const next = new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + 1)).toISOString().slice(0, 10);
             return ec.l10n.parseTimestamp(next + " 00:00:00.000", "yyyy-MM-dd HH:mm:ss.SSS");
         };
         return [stamp(read(baseName + "_from"), false), stamp(read(baseName + "_thru"), true)];

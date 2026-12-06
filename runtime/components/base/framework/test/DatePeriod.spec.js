@@ -89,6 +89,8 @@ feature("A period range by base name is [from, thru) in Timestamps: a thru day t
         assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_from: "2026-11-01 08:30", d_thru: "2026-11-01 17:00" })),
             [at("2026-11-01 08:30:00.000"), at("2026-11-01 17:00:00.000")])
         assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_from: "not a date" })), [null, null])
+        // a day that is not one is null, not rolled over to the next real date
+        assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_from: "2026-02-30", d_thru: "2026-13-01" })), [null, null])
         // a chosen period wins over from and thru
         assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_period: "month", d_pdate: "2026-10-17", d_from: "2026-01-01" })),
             [at("2026-10-01 00:00:00.000"), at("2026-11-01 00:00:00.000")])
