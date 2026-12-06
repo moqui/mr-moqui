@@ -30,3 +30,26 @@ test("each Dev AIDE component's template compiles, its expressions too", () => {
     }
     assert.deepEqual(failed, []);
 });
+
+// The same for the screens Dev AIDE writes as .qvue files, whose templates the shell compiles only when the screen first
+// shows: the Overview is the landing page, so a template that does not compile is the app's first screen failing.
+test("each Dev AIDE .qvue screen's template compiles, its expressions too", async () => {
+    const failed = [];
+    for (const path of ["Overview", "Workspace", "GuidedEdit", "Artifacts/Browse", "Boards/Board"]) {
+        const text = await (await fetch("/files/component/dev-aide/screen/DevAide/" + path + ".qvue")).text();
+        const start = text.indexOf("<template>");
+        const end = text.lastIndexOf("</template>", text.indexOf("<script>"));
+        assert.ok(start >= 0 && end > start, path + " has a template");
+        const errors = [];
+        const made = compiler.compile(text.slice(start + "<template>".length, end), { mode: "function", onError: (err) => errors.push(err.message) });
+        if (!errors.length) {
+            try {
+                new Function(made.code);
+            } catch (err) {
+                errors.push(String(err.message));
+            }
+        }
+        if (errors.length) failed.push(path + ": " + errors.join("; "));
+    }
+    assert.deepEqual(failed, []);
+});

@@ -225,18 +225,29 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         qvue.status == 200
         qvueOut.includes("m-pan-zoom")
         qvueOut.includes("hempCards")
+        qvueOut.includes('id="OverviewPhases"') && qvueOut.includes('id="OverviewRelationships"')
+        qvueOut.includes('id="OverviewCoverage"')
         tui.status == 200
         tui.errorMessages.length == 0
         tuiOut.includes('"dynamicContainer"')
         tuiOut.includes("OverviewList?component=example")
         // the map's data: the example set's counts by card, and the rows' links
         answer.hemp.component == "example"
+        answer.hemp.stories == 2
         answer.hemp.cards.find(card => card.name == "Process Story").countText == "2 stories, 11 activities"
         answer.hemp.cards.find(card => card.name == "Gap Description").count == 11
         answer.hemp.components.some(item => item.value == "example")
         answer.groups[0].artifacts.find(row => row.name == "Process Story").countText == "2 stories, 11 activities"
         answer.groups[0].artifacts.find(row => row.name == "Process Story").url ==
             "/qapps/dev/Requirements/Stories?component=example"
+        answer.phases.map(phase => phase.key).join(",") == "Requirements,ExistingSystem,UiDesign,TechnicalDesign,Implementation,Review"
+        answer.phases[5].artifacts.some(row => row.name == "Implementation Review" && row.url == "/qapps/dev/Review/Implementation?component=example")
+        // a phase's roles for its badges, the ideas' line on their row, and the states' colours the Analysis chips
+        // share
+        answer.phases[0].roles.join(",") == "Business Analyst,Expert User"
+        answer.phases[0].artifacts.find(row => row.name == "Idea to Incorporate").countText ==
+            answer.hemp.cards.find(card => card.name == "Requirement Statement").coverageText
+        answer.stateColors.gap == "warning" && answer.stateColors.accepted == "positive"
         typeof answer.restart.needed == "boolean"
         // the list
         page.status == 200

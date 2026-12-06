@@ -1,10 +1,11 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 // The HEMP process as Dev AIDE's menu (plans/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
-// high-level activity chapter 2 gives it, who does it, its chapter of the book and its artifacts; and the Overview's
-// groups, the artifact diagram's in the process's order, with the map's counts (overview); and the help link of an
-// artifact's screen (help). An artifact's path is its screen under /qapps/dev, empty while
-// Dev AIDE has none; an artifact the diagram does not draw is left off the Overview. It holds no state and writes nothing.
+// high-level activity chapter 2 gives it, who does it (in words, and the roles the Overview's phase panels badge), its
+// chapter of the book and its artifacts; and the Overview's groups, the artifact diagram's in the process's order, with
+// the map's counts (overview); and the help link of an artifact's screen (help). An artifact's path is its screen under
+// /qapps/dev, empty while Dev AIDE has none; an artifact the diagram does not draw is left off the Overview. It holds
+// no state and writes nothing.
 
 const DEV = "/qapps/dev/"
 const BOOK = DEV + "Book/"
@@ -18,6 +19,7 @@ const PHASES = [
         who:
             "Business Analyst, with Expert User describing the business activities; users representing an actor for " +
             "experience stories, and Expert User or other stakeholders for the business case.",
+        roles: ["Business Analyst", "Expert User"],
         book: "Gathering-Requirements.md",
         artifacts: [
             [
@@ -69,6 +71,7 @@ const PHASES = [
         title: "Existing System",
         activity: "Business Analyst documents overlaps and gaps with an existing system.",
         who: "Business Analyst. Here the existing system is the upstream components the site component extends.",
+        roles: ["Business Analyst"],
         book: "Building-on-Existing-Systems.md",
         artifacts: [
             [
@@ -92,6 +95,7 @@ const PHASES = [
         title: "User Interface Design",
         activity: "UI Designer designs screens and reports.",
         who: "UI Designer; Business Analyst reviews the designs, and both walk through them with Expert User by role playing.",
+        roles: ["UI Designer"],
         book: "User-Interface-Design.md",
         artifacts: [
             [
@@ -129,6 +133,7 @@ const PHASES = [
         title: "Technical Design",
         activity: "System Architect models data and defines system interfaces.",
         who: "System Architect.",
+        roles: ["System Architect"],
         book: "Technical-Design.md",
         artifacts: [
             [
@@ -180,6 +185,7 @@ const PHASES = [
         title: "Implementation",
         activity: "Software Developer implements user and system interface designs.",
         who: "Software Developer, who reads the process story for the context of what is built.",
+        roles: ["Software Developer"],
         book: "Implementation.md#software-development",
         artifacts: [
             [
@@ -220,6 +226,7 @@ const PHASES = [
             "System Architect against the data mapping and the technical designs, UI Designer against the outlines and " +
             "wireframes, Business Analyst by performing the story's activities, Expert User for acceptance, and QA " +
             "Technician when there is one.",
+        roles: ["Business Analyst", "Expert User", "UI Designer", "System Architect", "QA Technician"],
         book: "Implementation.md#quality-assurance",
         artifacts: [
             [
@@ -246,6 +253,15 @@ const PHASES = [
         ]
     }
 ]
+
+// The colour name of each derived activity state (src/hemp/state.rs, plans/Dev-HEMP.md §3.6) by what it means (the
+// style guide's status colours): Overlaps and Gaps' state chips and the Overview's state bars, so a state looks the
+// same on both.
+const STATE_COLORS = {
+    unknown: "grey", "not-analysed": "grey", "overlap-broken": "negative", "not-supported": "negative", gap: "warning",
+    "partial-overlap": "warning", designed: "info", implemented: "primary", overlap: "positive",
+    "no-system-interaction": "positive", "not-applicable": "positive", supported: "positive", accepted: "positive"
+}
 
 // The diagram's Business Implementation group, which no phase of the menu has.
 const BUSINESS_IMPLEMENTATION = {
@@ -334,17 +350,21 @@ function rowOf([name, role, text, path]) {
 
 // Artifact rows with each one's counts from get#HempOverview (src/overview.rs), its cards by the artifact's name: a row
 // gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed, and its screen's url
-// carries the component counted, so the screen opens on it. An artifact the answer has no card for keeps empty counts.
+// carries the component counted, so the screen opens on it. An artifact the answer has no card for keeps empty counts;
+// an Idea to Incorporate has none of its own, and its count is the Requirement Statement's line of ideas not yet
+// incorporated.
 function withCounts(rows, hemp) {
     const cards = {}
     for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
     const component = (hemp && hemp.component) || ""
     return rows.map(row => {
         const card = cards[row.name] || {}
+        const statements = cards["Requirement Statement"] || {}
+        const ideas = row.name === "Idea to Incorporate" ? statements.coverageText || "" : ""
         return Object.assign({}, row, {
             url: componentUrl(row.url, component),
             count: card.count == null ? "" : String(card.count),
-            countText: card.countText || "",
+            countText: card.countText || ideas,
             coverageText: card.coverageText || "",
             splitText: card.splitText || "",
             dimmed: !!card.dimmed
@@ -368,6 +388,7 @@ function phase(key, hemp) {
         title: found.title,
         activity: found.activity,
         who: found.who,
+        roles: found.roles,
         book: found.book,
         bookUrl: BOOK + found.book,
         url: DEV + found.key,
@@ -393,4 +414,4 @@ function overview(hemp) {
     return groups().map(group => Object.assign({}, group, {artifacts: withCounts(group.artifacts, hemp)}))
 }
 
-;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, HELP_TITLES, phase, groups, overview, help})
+;({PHASES, BUSINESS_IMPLEMENTATION, ABOUT, STATE_COLORS, HELP_TITLES, phase, groups, overview, help})

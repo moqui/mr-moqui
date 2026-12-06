@@ -12,29 +12,35 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Overview (plans/Dev-HEMP.md 6, H8, H16), Dev AIDE's landing page: the book's artifact diagram drawn for one
-    component (Overview.qvue on m-pan-zoom, its places in screen/devstatic/DevAide.js's pure.hempMap), a card per
-    artifact type with its count and coverage line from OverviewServices.get#HempOverview, each opening its screen or,
-    where Dev AIDE has none yet, its section of the book. Its header has the component picker, Publish of each root's
-    unpublished site changes and the restart a change waits for, which Home had (H16). The terminal, and a phone below
-    600 px, show the list twin, OverviewList.xml, which reads the same service. The transitions answer the page with
-    JSON; each is the service of the same work, which checks the instance purpose and the user's tier. -->
+<!-- Overview (plans/Dev-HEMP.md 6, H8, H16), Dev AIDE's landing page for one component: Phases (the default),
+    Relationships (view=relationships, the artifact in focus) and Coverage (view=coverage) in Overview.qvue, and the
+    book's artifact diagram (view=diagram) on m-pan-zoom with its places in screen/devstatic/DevAide.js's pure.hempMap.
+    All of them read the one overview transition: OverviewServices.get#HempOverview's counts, Hemp.js's phases and the
+    diagram's groups with their rows and links, and the activity states' colours. Its header has the component picker,
+    Publish of each root's unpublished site changes and the restart a change waits for, which Home had (H16). The
+    terminal shows the list twin, OverviewList.xml, which reads the same service and which the diagram links to. The
+    transitions answer the page with JSON; each is the service of the same work, which checks the instance purpose and
+    the user's tier. -->
 <!-- hemp: dev-aide:outline/Overview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overview" default-menu-index="1" menu-image="sym_o_account_tree" menu-image-type="icon"
         render-modes="qvue,tui" server-static="qvue">
     <parameter name="component"/>
+    <parameter name="view"/>
+    <parameter name="focus"/>
 
-    <!-- the map's data: the counts, the groups' rows with their links (Hemp.js), and the header's roots and restart -->
+    <!-- the page's data: the counts, the phases and the diagram's groups with their rows and links and the states'
+        colours (Hemp.js), and the header's roots and restart -->
     <transition name="overview" read-only="true"><actions>
         <service-call name="org.moqui.devaide.WorkspaceServices.get#Overview" out-map="workspace"/>
         <set field="rebuild" from="{}"/>
         <if condition="workspace.restartNeeded">
             <service-call name="org.moqui.devaide.LocalRunServices.get#Rebuild" out-map="rebuild" ignore-error="true"/></if>
         <service-call name="org.moqui.devaide.OverviewServices.get#HempOverview" in-map="{component: component}" out-map="hemp"/>
-        <set field="groups" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').overview(hemp)"/>
         <script><![CDATA[
-            ec.web.sendJsonResponse({hemp, groups,
+            const catalog = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js')
+            const phases = catalog.PHASES.map(item => catalog.phase(item.key, hemp))
+            ec.web.sendJsonResponse({hemp, groups: catalog.overview(hemp), phases, stateColors: catalog.STATE_COLORS,
                 siteRoots: (workspace.roots || []).filter(root => root.siteChanges > 0)
                     .map(root => ({rootId: root.rootId, label: root.label, siteChanges: root.siteChanges})),
                 hasSite: (workspace.siteComponents || []).length > 0,

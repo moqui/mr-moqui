@@ -31,7 +31,8 @@ What is here:
   API, ECA Rule, Customization), Review (Implementation Review, Test Scenario: `screen/DevAide/Review/`) and Boards (the component's boards and layout sketches and the board editor,
   `screen/DevAide/Boards/` over `service/org/moqui/devaide/Boards.js` and `BoardServices.xml`), then Workspace, Repositories, Artifacts, Tasks and Settings, then
   Book. A phase's page (`template/HempParts.xml`) and the Overview read `service/org/moqui/devaide/Hemp.js`; the
-  Overview is the book's artifact diagram (`Overview.qvue`, with the list twin `OverviewList.xml`), counted by
+  Overview offers Phases, Relationships, Coverage and the full book diagram (`Overview.qvue`). Its terminal list
+  (`OverviewList.xml`) and browser views use the same counts from
   `src/overview.rs`.
   `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the

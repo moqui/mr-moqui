@@ -85,9 +85,8 @@ along with this software (see the LICENSE.md file). If not, see
                 .filter((activity, index, all) => all.findIndex((other) => other.id == activity.id) == index)
                 .map((activity) => ({key: activity.id, text: activity.id + ' (' + activity.sentence + ')'})))"/>
         <set field="kindOptions" from="[{key: 'overlap', text: 'Overlap'}, {key: 'partial', text: 'Partial overlap'}, {key: 'gap', text: 'Gap'}, {key: 'no-system-interaction', text: 'No system interaction'}]"/>
-        <set field="stateColors" from="{unknown: 'grey', 'not-analysed': 'grey', 'overlap-broken': 'negative', 'not-supported': 'negative', gap: 'warning',
-            'partial-overlap': 'warning', designed: 'info', implemented: 'primary', overlap: 'positive', 'no-system-interaction': 'positive',
-            'not-applicable': 'positive', supported: 'positive', accepted: 'positive'}"/>
+        <!-- the state colours the Overview's state bars share (Hemp.js) -->
+        <set field="stateColors" from="ec.resource.script('component://dev-aide/service/org/moqui/devaide/Hemp.js').STATE_COLORS"/>
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>

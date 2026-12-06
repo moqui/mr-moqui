@@ -92,6 +92,7 @@ fn the_site_counts_follow_its_detail_links_into_upstream_components() {
     assert_eq!(overview.not_loaded, ["ghost"]);
     // the summary's four and Ship's one (its tombstone left out), and the three of the upstream story it reaches; the
     // upstream story it does not reach (Other) is not counted, and the loop back to the summary stops the walk
+    assert_eq!(overview.stories, 3);
     assert_eq!(overview.activities, 8);
     assert_eq!(overview.upstream_activities, 3);
     let stories = card(&overview, "Process Story");
