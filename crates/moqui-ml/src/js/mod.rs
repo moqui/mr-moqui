@@ -199,7 +199,9 @@ pub(crate) struct Ml {
 impl Ml {
     /// Holds `sd`'s load for the runtime's life, so every tensor and module made from it, whatever the script keeps,
     /// is the weight cache's shared copy for as long as the session lives, and the next session's load of the same
-    /// files finds it. A load of the same files read again (they changed under `verify`) takes the old one's place.
+    /// files finds it. A load of the same files read again (they changed under `verify`) takes the old one's place in
+    /// the hold; the old copy then lives on in the modules and tensors made from it until the session ends, and
+    /// admission does not count it.
     pub fn hold(&self, sd: &crate::weights::StateDict) {
         let mut loads = self.loads.borrow_mut();
         if loads.iter().any(|held| held.same_load(sd)) {

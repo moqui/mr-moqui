@@ -198,8 +198,10 @@ or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(n
 `prefix(p)`, `meta(key?)`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
 absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
 ([moqui-ml](../../crates/moqui-ml/README.md)); floating point loads at float32 on the CPU unless a dtype is asked for.
-The session holds what it loaded until it ends, so a script may drop the state dict once its layers are made: the
-layers' weights stay the shared copy ([Built-In-Models, Sessions](../ai/Built-In-Models.md#sessions)).
+The session holds each whole load (not only what its layers use) until it ends, so a script may drop the state dict
+once its layers are made and the layers' weights stay the shared copy
+([Built-In-Models, Sessions](../ai/Built-In-Models.md#sessions)). What a session loads only accumulates until then:
+load in `load()`, not per request.
 A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes one from tensors (tests, derived
 weights).
 

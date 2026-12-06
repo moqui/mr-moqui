@@ -987,7 +987,7 @@ function embed(model, texts) {
 
 #[test]
 fn sessions_share_the_weights_after_the_collector_frees_the_state_dict_and_free_them_when_unloaded() {
-    use crate::weights::cache::{is_cached, reads};
+    use crate::weights::{is_cached, reads};
     let scratch = Scratch::new("shared");
     let mut model = spec(&scratch, "shared", Mode::Embed, SHARED, 1);
     let file = model.dir.join("model.safetensors");

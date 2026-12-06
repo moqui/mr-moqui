@@ -248,8 +248,8 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
 hash of the header), dtype and device, and holds it only while something has it. A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
-since changed takes the old one's place). When the last session using the weights ends (unloaded when idle, or
-refused a reset), its runtime is dropped and the memory returns.
+since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped
+(idle unload, unload, shutdown, a failed reset or load), and the memory returns.
 
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
 request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request
@@ -306,10 +306,10 @@ environment name, `moqui_conf__ml__download=auto`):
   is served, then the one served longest ago.
 - **Admission**, before a load: the model's need (its weights at the dtype it runs in, from the safetensors headers,
   plus its working memory; only the working memory when the same weights at the same dtype and device are already
-  loaded, since the weight cache shares them for as long as a session of them is loaded) against the free memory less what loads under way will take, and
-  `max-memory-mb` less what loaded models hold. A need estimated before a download is measured again from the files. Idle models are unloaded to make
-  room; a model that still does not fit is refused with the numbers. System's fit mark (fits, tight, too large) is the
-  same check.
+  loaded, since the weight cache shares them for as long as a session of them is loaded) against the free memory less
+  what loads under way will take, and `max-memory-mb` less what loaded models hold. A need estimated before a download
+  is measured again from the files. Idle models are unloaded to make room; a model that still does not fit is refused
+  with the numbers. System's fit mark (fits, tight, too large) is the same check.
 - **Load at first use, shared, unloaded when idle.** A session whose caller lets it go stays loaded for the next caller
   of the same model, script and settings, and is unloaded after `idle-unload-minutes` or when its thread or memory is
   wanted.

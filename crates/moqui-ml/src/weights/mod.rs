@@ -26,7 +26,7 @@
 //!   named by a plain relative path.
 //! - A pickle (`.pth`, `.pt`, `.bin`, `.ckpt`, `.pkl`) is refused by its extension: unpickling runs code.
 
-pub(crate) mod cache;
+mod cache;
 mod gguf;
 mod safetensors;
 
@@ -40,6 +40,8 @@ use candle_core::{DType, Device, Tensor};
 use crate::error::{Error, OpContext, Result};
 
 pub use cache::{cached_count, Verify};
+#[cfg(test)]
+pub(crate) use cache::{is_cached, reads};
 
 /// One tensor of a checkpoint.
 #[derive(Debug, Clone)]
