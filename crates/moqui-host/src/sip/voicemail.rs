@@ -20,7 +20,7 @@
 //!
 //! - **Leaving a message.** The greeting (the user's own, else the default: a tone pattern and the deployment's
 //!   `greeting.wav`), a beep, then the caller's audio, decoded by the leg (M0) and written as Ogg Opus (W5's writer, through
-//!   [`super::audio::OpusFile`]) to a spool under `runtime/tmp/voicemail`, until the caller hangs up, presses `#`, or
+//!   [`moqui_audio::ogg::OpusFile`]) to a spool under `runtime/tmp/voicemail`, until the caller hangs up, presses `#`, or
 //!   `voicemail@max-seconds` passes. The file goes to `store#Voicemail`; one shorter than a second is dropped.
 //! - **Phone access.** `*` during the greeting, or the access number after a box number and `#`, asks for the PIN and
 //!   `#` (`check#VoicemailPin`, which limits failures per box and per source). Then the new messages one by one: `7`
@@ -41,10 +41,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use moqui_audio::ogg::OpusFile;
 use moqui_core::edge::owner::Owner;
 use serde_json::Value as Json;
 
-use super::audio::{self, OpusFile};
+use super::audio;
 use super::leg::{LegCommand, Prompt};
 use super::{call_service, text, Command, Engine};
 
@@ -633,7 +634,9 @@ fn audio_for(
         }
     };
     let message = matches!(say, Say::Message(_));
-    match call_audio_job(factory, &location, call, message).and_then(|bytes| audio::decode_audio(&bytes, max_seconds)) {
+    match call_audio_job(factory, &location, call, message)
+        .and_then(|bytes| moqui_audio::decode::decode_48k(&bytes, max_seconds))
+    {
         Ok(pcm) => Some(pcm),
         Err(err) => {
             // the default prompt's file is optional; a user's greeting or a message that does not play is logged

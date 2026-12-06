@@ -385,7 +385,7 @@ fn the_settings_come_from_the_properties_within_bounds() {
     // speech-local is not built in: its captions are unavailable with that reason
     let local = LocalTranscriber { language: None };
     assert_eq!(
-        local.transcribe(&wav(&[0; 16], SPEECH_RATE)).unwrap_err().code,
+        local.transcribe(&wav::write(&[0; 16], SPEECH_RATE)).unwrap_err().code,
         "notBuiltIn"
     );
 }

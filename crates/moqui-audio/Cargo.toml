@@ -1,0 +1,19 @@
+# Audio shared by calls, phone calls and the machine learning engine (plans/Machine-Learning.md §2.1.1, M5): Opus at
+# 48 kHz mono, the polyphase resampler, Ogg (the Opus writer and a reader), WAV read and written, and decoding a WAV or
+# Ogg Opus file to PCM at a chosen rate. No framework dependency and no SFU: moqui-rtc, moqui-host and moqui-ml link it,
+# and it builds for Android.
+
+[package]
+name = "moqui-audio"
+description = "Opus, resampling, Ogg and WAV for calls, phone calls and speech models."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+opus-rs = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

@@ -24,6 +24,8 @@ members = [
     "crates/moqui-calc",
     # Optional Overture data for Maps (plans/archive/Maps-Overture.md); the host links it under its overture feature.
     "crates/moqui-maps",
+    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/Machine-Learning.md §2.1.1).
+    "crates/moqui-audio",
     "crates/moqui-rtc",
     "crates/moqui-sip",
     "crates/moqui-channels",
@@ -117,6 +119,10 @@ moqui-vault-server = { path = "crates/moqui-vault-server" }
 # Managed instances: kinds, provisioning, deploys, rotation and the manager's transit (plans/archive/Vault-Instances.md §4);
 # the host links it under its instances feature.
 moqui-instance = { path = "crates/moqui-instance" }
+# Audio shared by calls, phone calls and the machine learning engine: Opus, the resampler, Ogg and WAV read and
+# written (plans/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and moqui-ml
+# link it, and it builds for Android.
+moqui-audio = { path = "crates/moqui-audio" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }
@@ -467,7 +473,7 @@ mdns-sd = { version = "0.22", default-features = false }
 # own SFrame (webroot js/WebrootSFrame.js) runs too, against this independent implementation. rust-crypto: the CTR suites
 # as well, on the aes-gcm, hkdf, sha2, ctr and cipher already in the graph; not ring.
 sframe = { version = "2.1.0", default-features = false, features = ["rust-crypto"] }
-# Opus for the call audio core (moqui-rtc audio/, plans/archive/Comms-Framework.md §6.2 "The M0 gate"): a pure-Rust port of
+# Opus for the call audio core (moqui-audio opus.rs, plans/archive/Comms-Framework.md §6.2 "The M0 gate"): a pure-Rust port of
 # libopus 1.6 with no dependencies, chosen over rusty-opus and opus-pure, and over libopus through `opus` and cmake.
 opus-rs = "0.1.40"
 # SIP for phone calls (moqui-sip, plans/archive/Comms-Framework.md §5.2, "The V1 gate"): transactions, dialogs and the UDP, TCP

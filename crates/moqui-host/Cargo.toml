@@ -98,7 +98,7 @@ code = ["dep:moqui-code"]
 # Calls (crates/moqui-rtc, plans/archive/Comms-Framework.md §6): the media socket and its SFU (src/rtc/), and the call signaling
 # on /notws (src/notws/rtc.rs). The media socket starts only when media-server@enabled is true. In Maximal, Enterprise
 # and Debug; not Lite. tungstenite is the voice agent's bridge to its speech worker (src/rtc/agent.rs).
-rtc = ["axum", "dep:moqui-rtc", "dep:turn-client-proto", "dep:if-addrs", "dep:tungstenite"]
+rtc = ["axum", "dep:moqui-rtc", "dep:moqui-audio", "dep:turn-client-proto", "dep:if-addrs", "dep:tungstenite"]
 # The Assist presenter (plans/archive/Assist-Presenter.md): `moqui browser-worker` (src/browser_worker/), which runs a
 # Chromium per presenter session behind its own filtering proxy, and the node's side (src/presenter/): the workers it
 # dials, the sessions, the browser tool's provider. In Maximal and Enterprise; not Lite.
@@ -194,6 +194,9 @@ moqui-calc = { workspace = true, optional = true }
 moqui-maps = { workspace = true, optional = true }
 # Calls: the SFU on str0m (crates/moqui-rtc), under the rtc feature.
 moqui-rtc = { workspace = true, optional = true }
+# The shared audio (crates/moqui-audio): the caption chunks' WAV (src/rtc/captions.rs) and voicemail's and the
+# prompts' WAV and Ogg Opus (src/sip/), under the rtc feature.
+moqui-audio = { workspace = true, optional = true }
 # The edge wizard's TURN check, a browser's allocation on the edge node's TURN (src/rtc/turn_probe.rs), under rtc: sans-IO,
 # on the stun-proto and turn-types that turn-server-proto already brings.
 turn-client-proto = { workspace = true, optional = true }

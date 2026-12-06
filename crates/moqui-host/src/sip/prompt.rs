@@ -19,8 +19,6 @@
 
 use std::sync::Arc;
 
-use moqui_rtc::audio::resample::Resampler;
-
 use super::leg::Prompt;
 
 /// The rate prompts play at.
@@ -91,70 +89,8 @@ pub(crate) fn notice_prompt(notice: Notice, audio: Option<&[i16]>) -> Prompt {
     Prompt(Arc::from(out))
 }
 
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
-/// A WAV file's audio as 48 kHz mono: 16-bit PCM, mono or stereo (mixed down), 8 to 48 kHz, at most a minute.
+/// A WAV file's audio as 48 kHz mono: 16-bit PCM, mono or stereo (mixed down), 8 to 48 kHz, at most a minute
+/// (moqui-audio's reader, plans/Machine-Learning.md §2.1.1).
 pub(crate) fn wav_pcm48(bytes: &[u8]) -> Result<Vec<i16>, String> {
-    if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
-        return Err("not a WAV file".to_string());
-    }
-    let mut format = None;
-    let mut data = None;
-    let mut at = 12;
-    while let (Some(id), Some(size)) = (bytes.get(at..at + 4), u32_at(bytes, at + 4)) {
-        let start = at + 8;
-        let end = start.saturating_add(size as usize).min(bytes.len());
-        let body = &bytes[start..end];
-        match id {
-            b"fmt " => format = Some(body),
-            b"data" => data = Some(body),
-            _ => {}
-        }
-        at = end + (size as usize & 1);
-    }
-    let format = format.ok_or("no fmt chunk")?;
-    let data = data.ok_or("no data chunk")?;
-    let (Some(tag), Some(channels), Some(rate), Some(bits)) = (
-        u16_at(format, 0),
-        u16_at(format, 2),
-        u32_at(format, 4),
-        u16_at(format, 14),
-    ) else {
-        return Err("a short fmt chunk".to_string());
-    };
-    // 1 is PCM; 0xFFFE (extensible) is taken when its other fields are 16-bit PCM
-    if !(tag == 1 || tag == 0xFFFE) || bits != 16 {
-        return Err(format!("not 16-bit PCM (format {tag}, {bits} bits)"));
-    }
-    if !(1..=2).contains(&channels) {
-        return Err(format!("{channels} channels; mono or stereo only"));
-    }
-    if !(8_000..=48_000).contains(&rate) {
-        return Err(format!("{rate} Hz; 8 to 48 kHz only"));
-    }
-    let frame = 2 * channels as usize;
-    let mono: Vec<i16> = data
-        .chunks_exact(frame)
-        .take(MAX_AUDIO_SECONDS * rate as usize)
-        .map(|f| {
-            let left = i32::from(i16::from_le_bytes([f[0], f[1]]));
-            if channels == 2 {
-                ((left + i32::from(i16::from_le_bytes([f[2], f[3]]))) / 2) as i16
-            } else {
-                left as i16
-            }
-        })
-        .collect();
-    if rate == RATE {
-        return Ok(mono);
-    }
-    let mut out = Vec::with_capacity(mono.len() * RATE as usize / rate as usize + 1);
-    Resampler::new(rate, RATE).process(&mono, &mut out);
-    Ok(out)
+    moqui_audio::wav::read_48k(bytes, MAX_AUDIO_SECONDS)
 }

@@ -50,7 +50,7 @@ Read from the code on 2026-12-05.
 | Transcripts | `CallTranscript` rows from captions when `calls/captions@store` is true, kept for `calls/captions@retention-days` (30), and voicemail transcripts. Nothing transcribes a call recording, and no transcript becomes a document. A recording has a notice and consent (`calls/recording@ack-required`); captions have only a notice. | `CallEntities.xml` `CallTranscript`; [Call-Recording](../docs/interfaces/Call-Recording.md#the-notice-and-consent) |
 | Local models | None in process. Semantic Find's embedder is the `embed` binding (`search-facade/semantic@embedder` `llm`), in the guide's example an external `llama-server`. No inference crate in the workspace, and no rayon: `image`'s is turned off on purpose. | [Semantic-Find](../docs/ui/Semantic-Find.md); `crates/moqui-llm/src/embed.rs`; `Cargo.toml` |
 | The script engine | quickjs-oxide, the project's fork, a git dependency wrapped by moqui-core's `script` module; no crate of its own wraps it. An interpreter with no JIT; a host call costs 0.25 to 0.5 µs ([Profiling4](Profiling4.md)). A runtime is not `Send`: one thread each. The collector is mark-sweep, and host data counts as 0 bytes on its heap. Typed arrays exist in the engine, but only `Uint8Array` crosses to the host, by copy. `script/standalone.rs` is a runtime with no `ec`, a heap cap and an interrupt. A script module's value lives only for the run that loaded it. | `crates/moqui-core/src/script/`; [JS-Service-Scripts](../docs/dev/JS-Service-Scripts.md#script-modules) |
-| Audio code | Opus encode and decode, a resampler for any rates and the Ogg Opus writer are in moqui-rtc. The Ogg reader and the WAV reader are private to moqui-host's `sip`; the WAV writer to captions. No FFT anywhere. | `crates/moqui-rtc/src/audio/`, `record/ogg.rs`; `crates/moqui-host/src/sip/audio.rs` |
+| Audio code | Opus encode and decode, the resampler for any rates, the Ogg Opus writer and reader, the WAV reader and writer and decoding a WAV or Ogg Opus file at a chosen rate are in `moqui-audio` (moved there in M5 from moqui-rtc and moqui-host's `sip` and captions, which use it). No FFT anywhere. | `crates/moqui-audio/src/` |
 | Hardware | The server reads core count, memory and load on Linux only. No CPU model, no SIMD features, no GPU. | `crates/moqui-core/src/context/resources.rs` |
 | A cluster | A node's role is about edge and front only. A media node is one with `media-server@enabled`; a call is pinned to it. Nothing sends a service to the node that has a model or a GPU. | [WebRTC](../docs/interfaces/WebRTC.md); [Run-Deploy](../docs/Run-Deploy.md) |
 | Desktop and mobile | The desktop app is one binary that runs a node in process or as a sidecar, or is a client of a server; it links moqui-core and the script engine in every mode. The Android app is a client; its Rust core links neither and runs no JavaScript. It builds for arm64-v8a and x86_64. Offline map packages show the download pattern (asked, removable, and on the phone the user's choice of unmetered networks only). | [Desktop-Client](../docs/ui/Desktop-Client.md); `crates/moqui-desktop/README.md`; [Mobile-Client](../docs/ui/Mobile-Client.md#offline-map-packages) |
@@ -91,10 +91,10 @@ D3, D9 and D10.
 | Tokenizers (`tokenizer.json`, or the vocabulary in a GGUF), chat templates, the safetensors and GGUF loaders, the model store (§2.3) | Text and audio before and after: normalizing numbers for speech, joining segments |
 | Sessions and their threads, memory admission, gathering the call worker's audio frames into chunks (§2.1.4) | The mode's contract (§2.1.3) |
 
-- **The shared audio crate.** Opus, the resampler, the Ogg writer and reader and the WAV reader and writer exist
-  today, spread over moqui-rtc and private parts of moqui-host. M5 moves them to a small crate (`moqui-audio`,
-  proposed) that moqui-rtc, moqui-host and `moqui-ml` use, and that builds for Android without the SFU. Only the FFT
-  (a permissive crate, or our own), STFT and mel are new code.
+- **The shared audio crate.** Opus, the resampler, the Ogg writer and reader and the WAV reader and writer, once
+  spread over moqui-rtc and private parts of moqui-host, are in a small crate, `moqui-audio` (M5), that moqui-rtc,
+  moqui-host and `moqui-ml` use, and that builds for Android without the SFU. Only the FFT (a permissive crate, or
+  our own), STFT and mel are new code.
 - **No GPL in the path.** A text to speech model that needs espeak-ng (GPL-3.0) for grapheme to phoneme is not a
   default, and espeak-ng is not linked or run. If a needed language has no other way, that model's phonemizer is a
   later `mr-gpl-helper` subcommand, decided then.

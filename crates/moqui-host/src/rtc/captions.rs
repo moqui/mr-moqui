@@ -50,6 +50,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use moqui_audio::wav;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::llm_hooks::{SpeechError, SpeechRequest};
 use moqui_lib::object::{to_plain_string, Value};
@@ -202,28 +203,6 @@ impl Chunker {
         let enough = u128::from(self.speech) * u128::from(FRAME_MS) >= MIN_SPEECH.as_millis();
         enough.then(|| std::mem::take(&mut self.samples))
     }
-}
-
-/// 16-bit mono PCM as a WAV file.
-pub(crate) fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
-    let data = u32::try_from(samples.len() * 2).unwrap_or(u32::MAX);
-    let mut out = Vec::with_capacity(44 + samples.len() * 2);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 2).to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data.to_le_bytes());
-    for sample in samples {
-        out.extend_from_slice(&sample.to_le_bytes());
-    }
-    out
 }
 
 // ---------- the queue and the order ----------
@@ -439,7 +418,7 @@ impl Captioner {
     pub(crate) fn take(&mut self, event: &TapEvent) {
         if let TapEvent::Left(leg) = event {
             if let Some(samples) = self.chunkers.get_mut(leg).and_then(Chunker::finish) {
-                self.pipeline.submit(leg, wav(&samples, SPEECH_RATE));
+                self.pipeline.submit(leg, wav::write(&samples, SPEECH_RATE));
             }
             self.chunkers.remove(leg);
         }
@@ -463,7 +442,7 @@ impl Captioner {
             let audio = self.room.leg_audio(&leg);
             let chunker = self.chunkers.entry(leg.clone()).or_insert_with(Chunker::new);
             if let Some(samples) = chunker.push(audio, self.max_chunk) {
-                self.pipeline.submit(&leg, wav(&samples, SPEECH_RATE));
+                self.pipeline.submit(&leg, wav::write(&samples, SPEECH_RATE));
             }
             if audio.is_none() && !chunker.open {
                 self.chunkers.remove(&leg);
@@ -476,7 +455,7 @@ impl Captioner {
     pub(crate) fn feed(&mut self, leg: &Arc<str>, pcm: Option<&[i16]>) {
         let chunker = self.chunkers.entry(leg.clone()).or_insert_with(Chunker::new);
         if let Some(samples) = chunker.push(pcm, self.max_chunk) {
-            self.pipeline.submit(leg, wav(&samples, SPEECH_RATE));
+            self.pipeline.submit(leg, wav::write(&samples, SPEECH_RATE));
         }
     }
 }

@@ -7,8 +7,8 @@ and can listen by phone with a PIN. The design is [plans/archive/Comms-Framework
 [SIP](SIP.md); the user guide is [Comms](../tools/Comms.md#voicemail).
 
 - **Engine:** `crates/moqui-host/src/sip/voicemail.rs` (the call's state and its prompts, `Machine`, with no I/O) and
-  `audio.rs` (Ogg Opus read and written with moqui-rtc's `record/ogg.rs` writer and the M0 Opus codec;
-  `convert#GreetingAudio`); the leg's thread plays and records (`leg.rs`).
+  `audio.rs` (`convert#GreetingAudio`; Ogg Opus and WAV are read and written by `crates/moqui-audio`, its `ogg.rs`
+  writer and reader, `wav.rs`, `decode.rs` and the M0 Opus codec); the leg's thread plays and records (`leg.rs`).
 - **Services:** `org.moqui.call.VoicemailServices` and `Voicemail.js` (framework), with `VoicemailBox`, `Voicemail` and
   `VoicemailPinFailure` in the V2 block of `framework/entity/VoiceEntities.xml` and the transcript a `CallTranscript`
   (`voicemailId`). `store#VoicemailFile` is Rust (moqui-core `service/call_media.rs`).

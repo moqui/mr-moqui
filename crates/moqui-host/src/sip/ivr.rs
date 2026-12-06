@@ -427,7 +427,7 @@ fn location_audio(
         return None;
     }
     match super::voicemail::location_bytes_job(factory, location, leg)
-        .and_then(|bytes| super::audio::decode_audio(&bytes, MAX_AUDIO_SECONDS))
+        .and_then(|bytes| moqui_audio::decode::decode_48k(&bytes, MAX_AUDIO_SECONDS))
     {
         Ok(pcm) if !pcm.is_empty() => Some(pcm),
         Ok(_) => None,
