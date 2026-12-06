@@ -78,3 +78,19 @@ feature("A period description is the label, the basis date and the dates it cove
         assert.equal(plain(ec.user.getPeriodDescription('months', '-3', '2026-10-17')), 'Last 3 Months from 2026-10-17 (2026-08-01 to 2026-10-31)');
     }
 });
+
+feature("A period range by base name is [from, thru) in Timestamps: a thru day takes in that day", {
+    expect() {
+        const at = (text) => ec.user.timestampMillis(ec.l10n.parseTimestamp(text, "yyyy-MM-dd HH:mm:ss.SSS"))
+        const millis = (range) => range.map((value) => value == null ? null : ec.user.timestampMillis(value))
+        assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_from: "2026-11-01", d_thru: "2026-11-30" })),
+            [at("2026-11-01 00:00:00.000"), at("2026-12-01 00:00:00.000")])
+        assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_thru: "2026-12-31" })), [null, at("2027-01-01 00:00:00.000")])
+        assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_from: "2026-11-01 08:30", d_thru: "2026-11-01 17:00" })),
+            [at("2026-11-01 08:30:00.000"), at("2026-11-01 17:00:00.000")])
+        assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_from: "not a date" })), [null, null])
+        // a chosen period wins over from and thru
+        assert.deepEqual(millis(ec.user.getPeriodRange("d", { d_period: "month", d_pdate: "2026-10-17", d_from: "2026-01-01" })),
+            [at("2026-10-01 00:00:00.000"), at("2026-11-01 00:00:00.000")])
+    }
+});

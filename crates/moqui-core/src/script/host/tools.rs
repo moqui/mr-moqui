@@ -1049,16 +1049,32 @@ macro_rules! tools_js {
     }
 
     // ---- user and messages ----
-    // `getPeriodRange(baseName, inputs)`: from `{base}_period`, `_poffset`, and `_pdate`, else `_from` and `_thru`.
+    // `getPeriodRange(baseName, inputs)`: from `{base}_period`, `_poffset`, and `_pdate`, else `_from` and `_thru`; both
+    // are `[from, thru)` as Timestamps, a missing end null. A `_thru` day (yyyy-MM-dd) is inclusive, so the range ends at
+    // the start of the next day; a `_thru` with a time of day ends there. A text that does not read is null.
     // `getPeriodRange(period, poffset, pdate)`, Java's other form: the range itself, from a date (epoch millis or
     // yyyy-MM-dd) or today.
     ec.user.getPeriodRange = function (baseName, inputs, pdate) {
         if (arguments.length >= 3 || (inputs != null && typeof inputs !== "object"))
             return host.periodRange(String(baseName), String(inputs ?? ""), String(pdate ?? ""));
         inputs = inputs || {};
-        const period = inputs[baseName + "_period"];
-        if (period) return host.periodRange(String(period), String(inputs[baseName + "_poffset"] ?? ""), String(inputs[baseName + "_pdate"] ?? ""));
-        return [inputs[baseName + "_from"] || null, inputs[baseName + "_thru"] || null];
+        const read = (key) => (typeof inputs.get === "function" && !(key in inputs) ? inputs.get(key) : inputs[key]);
+        const period = read(baseName + "_period");
+        if (period) return host.periodRange(String(period), String(read(baseName + "_poffset") ?? ""), String(read(baseName + "_pdate") ?? ""));
+        const stamp = (value, thru) => {
+            if (value == null || value === "") return null;
+            if (typeof value === "object" || typeof value === "number") return value;
+            const text = String(value).trim();
+            const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
+            if (!day) {
+                if (/^\d+$/.test(text)) return ec.l10n.parseTimestamp(text, null);
+                return ec.l10n.parseTimestamp(text.replace("T", " "), null);
+            }
+            // the next day by the calendar, not 24 hours, so a change of clocks in between does not move it
+            const next = thru ? new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + 1)).toISOString().slice(0, 10) : text;
+            return ec.l10n.parseTimestamp(next + " 00:00:00.000", "yyyy-MM-dd HH:mm:ss.SSS");
+        };
+        return [stamp(read(baseName + "_from"), false), stamp(read(baseName + "_thru"), true)];
     };
 
     // ---- factory and web ----
