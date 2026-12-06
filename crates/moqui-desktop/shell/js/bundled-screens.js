@@ -8413,10 +8413,10 @@ const whenTemplate = `
         </q-item>
     </q-list>
     <div class="row items-center no-wrap q-gutter-x-sm q-mt-sm">
-        <q-input v-model="custom" dense outlined stack-label type="datetime-local" class="col" name="chatWhenCustom" :label="t('Pick a date and time')"></q-input>
+        <m-date-time v-model="custom" class="col" name="chatWhenCustom" :label="t('Pick a date and time')"></m-date-time>
         <q-btn dense unelevated no-caps color="primary" class="m-chat-when-set" :label="t('Set')" :disable="customAt == null" @click="$emit('pick', customAt)"></q-btn>
     </div>
-    <div v-if="custom && customAt == null" class="text-caption text-negative q-mt-xs">{{t('Pick a time at least a minute from now and within a year')}}</div>
+    <div v-if="customTyped && customAt == null" class="text-caption text-negative q-mt-xs">{{t('Pick a time at least a minute from now and within a year')}}</div>
     <div v-if="current" class="row q-mt-md"><q-btn flat dense no-caps color="negative" class="m-chat-when-clear" :label="t('Cancel the reminder')" @click="$emit('clear')"></q-btn></div>
 </m-dialog>`;
 const chatWhen = {
@@ -8429,6 +8429,8 @@ const chatWhen = {
             return moqui.chat.whenChoices(this.kind, this.now).map((choice) => Object.assign({ label: t(WHEN_LABELS[choice.key] || choice.key),
                 text: moqui.chat.whenText(choice.at, this.now) }, choice));
         },
+        // a date and time typed or picked in full (m-date-time keeps the unfilled places of its mask as _)
+        customTyped() { return !!this.custom && !/_/.test(this.custom); },
         // the date and time picked, in this device's zone, when it may be used
         customAt() {
             // read in the user's zone, as the choices and their labels are
@@ -23484,7 +23486,7 @@ module.exports = {
                   const _component_q_item_section = _resolveComponent("q-item-section")
                   const _component_q_item = _resolveComponent("q-item")
                   const _component_q_list = _resolveComponent("q-list")
-                  const _component_q_input = _resolveComponent("q-input")
+                  const _component_m_date_time = _resolveComponent("m-date-time")
                   const _component_q_btn = _resolveComponent("q-btn")
                   const _component_m_dialog = _resolveComponent("m-dialog")
 
@@ -23537,13 +23539,9 @@ module.exports = {
                         _: 1
                       }),
                       _createElementVNode("div", { class: "row items-center no-wrap q-gutter-x-sm q-mt-sm" }, [
-                        _createVNode(_component_q_input, {
+                        _createVNode(_component_m_date_time, {
                           modelValue: _ctx.custom,
                           "onUpdate:modelValue": $event => ((_ctx.custom) = $event),
-                          dense: "",
-                          outlined: "",
-                          "stack-label": "",
-                          type: "datetime-local",
                           class: "col",
                           name: "chatWhenCustom",
                           label: _ctx.t('Pick a date and time')
@@ -23559,7 +23557,7 @@ module.exports = {
                           onClick: $event => (_ctx.$emit('pick', _ctx.customAt))
                         }, null, 8, ["label", "disable", "onClick"])
                       ]),
-                      (_ctx.custom && _ctx.customAt == null)
+                      (_ctx.customTyped && _ctx.customAt == null)
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 1,
                             class: "text-caption text-negative q-mt-xs"

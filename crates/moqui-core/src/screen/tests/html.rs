@@ -92,11 +92,11 @@ fn form_single_with_every_field_type() {
         "{out}"
     );
     assert!(
-        out.contains(r#"name="windowFrom" id="Everything_window_from" value="now-24h""#),
+        out.contains(r#"name="windowFrom" id="Everything_window_from" aria-label="From" value="now-24h""#),
         "{out}"
     );
     assert!(
-        out.contains(r#"name="thru" id="Everything_window_thru" value="now""#),
+        out.contains(r#"name="thru" id="Everything_window_thru" aria-label="Through" value="now""#),
         "{out}"
     );
 }
