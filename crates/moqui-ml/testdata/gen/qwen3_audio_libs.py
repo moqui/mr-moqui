@@ -6,10 +6,10 @@
 #   shape, its mean and standard deviation, per token its mean, standard deviation and dot product with a fixed probe
 #   vector (sin(0.37 * (i + 1))), and three whole rows; and the token counts of a few feature lengths.
 # - codec.json: the 16 codebooks Qwen3-TTS-12Hz-0.6B-CustomVoice made for a short sentence in the voice "ryan" (caught
-#   at its speech tokenizer's decode), and that decode's waveform: its length and RMS, an RMS envelope per 80 ms and
-#   three windows of samples.
+#   at its speech tokenizer's decode, more than 300 frames), and that decode's waveform: its length and RMS, an RMS
+#   envelope per 80 ms and four windows of samples, one across the first 300-frame chunk's end.
 #
-# Needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice; the speech takes about half a minute
+# Needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice; the speech (about 26 s of it) takes a few minutes
 # on a CPU. Run: target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_audio_libs.py [encoder] [codec]
 # CC0 1.0 Universal (see LICENSE.md).
 import json
@@ -37,8 +37,17 @@ def find_up(rel):
         d = parent
 
 OUT = os.path.join(TESTDATA, "qwen3_audio")
-SENTENCE = "Hello, this is a test of the speech codec."
-WINDOWS = [(4800, 1200), (24000, 1200), (-3600, 1200)]  # (start, length); a negative start counts from the end
+# long enough for more than one of the decoder's 300-frame chunks (24 s), so the reference's chunked decode, the
+# transformer's 72-frame window and the stream's carried keys all run on the real weights
+SENTENCE = (
+    "Good afternoon, and thank you for calling. Your order shipped this morning from our warehouse in Denver, and it "
+    "should arrive on Thursday before five in the evening. If nobody is home, the driver will leave the package at the "
+    "front desk of your building. You can change the delivery address, pick a different day, or ask for a signature "
+    "at any time from your account page, and we will send you a text message when the driver is close. Is there "
+    "anything else I can help you with today?"
+)
+# (start, length) in samples; a negative start counts from the end. The third straddles the first chunk boundary.
+WINDOWS = [(4800, 1200), (24000, 1200), (300 * 1920 - 600, 1200), (-3600, 1200)]
 
 
 def r6(values):
@@ -111,6 +120,7 @@ def codec():
     tok.decode = decode
     codes = caught["codes"][0]  # (T, 16)
     assert codes.ndim == 2 and codes.shape[1] == 16, codes.shape
+    assert codes.shape[0] > 300, f"only {codes.shape[0]} frames: the sentence must make more than 300"
     # the decode on its own, as the test makes it: the codes alone
     again, fs2 = tok.decode([{"audio_codes": torch.from_numpy(codes)}])
     wav = np.asarray(again[0], dtype=np.float32)

@@ -20,8 +20,8 @@
 //!
 //! - **Dense, stride 1**: the `k` shifted views of the padded input are stacked as `(b, in, k, length)` (row copies) and
 //!   multiplied once by the weight `(out, in, k)` read as `(out, in * k)`: no copy of the weight and no transpose of
-//!   the output. Long inputs go in column blocks of at most [`BLOCK_ELEMS`] stacked elements, so the transient buffer
-//!   stays bounded.
+//!   the output. Long inputs go in column blocks of at most [`BLOCK_ELEMS`] stacked elements (batch included), each
+//!   written into the one output as it is made, so the transient buffer stays bounded.
 //! - **Depthwise** (`groups` = in = out, one input channel per group): the sum over taps of a shifted view times the
 //!   tap's weight per channel.
 //! - Anything else (a stride, other groupings, half precision) is candle's own `conv1d`.
@@ -94,26 +94,31 @@ pub fn conv1d_blocked(
         .contiguous()
         .and_then(|w| w.reshape((c_out, c_in * k)))
         .op(OP, &operands)?;
-    let cols = (block / (c_in * k).max(1)).max(1);
-    let mut parts = Vec::new();
+    let batch = xp.dim(0).op(OP, &operands)?;
+    let cols = (block / (batch * c_in * k).max(1)).max(1);
+    // (b, out, n) for the columns [t0, t0 + n)
+    let columns = |t0: usize, n: usize| -> candle_core::Result<Tensor> {
+        let views = (0..k)
+            .map(|j| xp.narrow(2, t0 + j * dilation, n))
+            .collect::<candle_core::Result<Vec<_>>>()?;
+        // (b, in, k, n): row (i, j) is input channel i shifted by tap j, as the weight's (in, k) order
+        let stacked = Tensor::stack(&views, 2)?.reshape((batch, c_in * k, n))?;
+        w2.broadcast_matmul(&stacked)
+    };
+    if cols >= l_out {
+        return columns(0, l_out).op(OP, &operands);
+    }
+    // each block written into the one output as it is made: the blocks are never all held at once
+    let out = Tensor::zeros((batch, c_out, l_out), x.dtype(), x.device()).op(OP, &operands)?;
     let mut t0 = 0;
     while t0 < l_out {
         let n = cols.min(l_out - t0);
-        let views = (0..k)
-            .map(|j| xp.narrow(2, t0 + j * dilation, n))
-            .collect::<candle_core::Result<Vec<_>>>()
+        columns(t0, n)
+            .and_then(|part| out.slice_set(&part, 2, t0))
             .op(OP, &operands)?;
-        // (b, in, k, n): row (i, j) is input channel i shifted by tap j, as the weight's (in, k) order
-        let stacked = Tensor::stack(&views, 2)
-            .and_then(|s| s.reshape((s.dim(0)?, c_in * k, n)))
-            .op(OP, &operands)?;
-        parts.push(w2.broadcast_matmul(&stacked).op(OP, &operands)?);
         t0 += n;
     }
-    if parts.len() == 1 {
-        return Ok(parts.remove(0));
-    }
-    Tensor::cat(&parts, 2).op(OP, &operands)
+    Ok(out)
 }
 
 /// `sum_j x[:, :, j * dilation ..][.. l_out] * w[:, 0, j]`.

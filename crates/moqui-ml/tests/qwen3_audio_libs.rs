@@ -526,11 +526,21 @@ fn the_codec_stream_equals_the_whole_decode() {
          const again = Array.from(s.push(c.narrow(1, 0, 4)));
          s.finish();
          // one frame (16,) at a time
+         // no frames, a push that fails (the wrong number of codebooks, a code past its codebook) and the stream goes on
+         const g = codec.stream();
+         const empty = g.push(c.narrow(1, 0, 0)).length;
+         let guarded = Array.from(g.push(c.narrow(1, 0, 5)));
+         const errors = [];
+         for (const bad of [c.narrow(0, 0, 3).narrow(1, 5, 2), c.narrow(1, 5, 2).add(16)]) {{
+             try {{ g.push(bad); }} catch (e) {{ errors.push(String(e.message)); }}
+         }}
+         guarded = guarded.concat(Array.from(g.push(c.narrow(1, 5, 15))));
+         g.finish();
          const one = codec.stream();
          let single = [];
          for (let i = 0; i < 8; i++) single = single.concat(Array.from(one.push(c.select(1, i))));
          one.finish();
-         return {{whole, sliced, streamed, frames, rest, again, single}}",
+         return {{whole, sliced, streamed, frames, rest, again, single, empty, guarded, errors}}",
         codec_js(&config)
     ));
     let whole = floats(&out["whole"]);
@@ -547,8 +557,40 @@ fn the_codec_stream_equals_the_whole_decode() {
         max_abs_diff(&again, &whole[..4 * CODEC_HOP]) < 1e-5,
         "a finished stream starts again"
     );
+    assert_eq!(out["empty"].as_u64(), Some(0), "no frames, no samples");
+    let errors = out["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[1].as_str().unwrap().contains("past its codebook"), "{errors:?}");
+    assert!(
+        max_abs_diff(&floats(&out["guarded"]), &whole) < 1e-5,
+        "a failed push leaves the stream as it was"
+    );
     let single = floats(&out["single"]);
     assert!(max_abs_diff(&single, &whole[..8 * CODEC_HOP]) < 1e-5, "frame by frame");
+}
+
+#[test]
+fn a_long_codec_stream_stays_one_pass() {
+    let dir = TempDir::new("codec");
+    let config = tiny_codec(&dir.0);
+    let js = runtime(&dir.0, Device::Cpu);
+    // 240 frames, 40 windows of 6, pushed in uneven pieces; positions stay bounded in the stream, absolute in one pass
+    let out = js.json(&format!(
+        "{}
+         const c = codes(240, 13);
+         const whole = codec.decode(c, {{chunk_size: 240, slice: 0, tensor: true}});
+         const s = codec.stream();
+         const parts = [];
+         let at = 0, k = 0;
+         while (at < 240) {{ const n = Math.min([1, 4, 2, 9, 3][k++ % 5], 240 - at); parts.push(s.push(c.narrow(1, at, n))); at += n; }}
+         s.finish();
+         const streamed = ec.ml.cat(parts.map((p) => ec.ml.tensor(p)), 0);
+         return {{diff: streamed.sub(whole).abs().max().item(), scale: whole.abs().max().item(), n: streamed.shape[0]}}",
+        codec_js(&config)
+    ));
+    assert_eq!(out["n"].as_u64(), Some(240 * CODEC_HOP as u64));
+    let d = out["diff"].as_f64().unwrap();
+    assert!(d < 1e-4, "long stream vs one pass: {d} (scale {})", out["scale"]);
 }
 
 #[test]
@@ -737,19 +779,36 @@ fn the_codec_matches_the_reference_on_the_real_weights() {
         .expect("runtime/models/qwen3-tts-0.6b-customvoice/speech_tokenizer");
     let config = std::fs::read_to_string(model.join("config.json")).expect("config.json");
     let reference = fixture("codec.json");
+    let frames = reference["frames"].as_u64().unwrap() as usize;
+    assert!(frames > 300, "the fixture must span more than one 300-frame chunk");
+    // [[start, length], ...] as JSON for the script
+    let windows: Vec<[usize; 2]> = reference["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            [
+                w["start"].as_u64().unwrap() as usize,
+                w["samples"].as_array().unwrap().len(),
+            ]
+        })
+        .collect();
     let js = runtime(&model, test_device());
+    // decode() as the reference (300-frame chunks); one pass (one chunk of all the frames); the stream frame by frame
+    // and four frames a push. The comparisons are made here, so only summaries cross.
     let out = js.json(&format!(
         "const t0 = Date.now();
          const codec = ec.ml.require('lib/codec/qwen3_tts_tokenizer.js').load(ec.ml.load('model.safetensors', {{dtype: 'float32'}}), {config});
          const t1 = Date.now();
          const codes = ec.ml.tensor({codes}, {{dtype: 'int64'}});
+         const frames = codes.shape[1];
          const runs = [];
          let pcm;
          for (let i = 0; i < 2; i++) {{ const s = Date.now(); pcm = codec.decode(codes); runs.push(Date.now() - s); }}
+         const one = codec.decode(codes, {{chunk_size: frames}});
          const s = codec.stream();
          const pieces = [];
          const ts = Date.now();
-         const frames = codes.shape[1];
          let worst = 0;
          for (let i = 0; i < frames; i++) {{
              const p0 = Date.now();
@@ -758,59 +817,69 @@ fn the_codec_matches_the_reference_on_the_real_weights() {
          }}
          s.finish();
          const stream_ms = Date.now() - ts;
-         // four frames a push
          const s4 = codec.stream();
          const t4 = Date.now();
-         for (let i = 0; i + 4 <= frames; i += 4) ec.ml.scope(() => {{ s4.push(codes.narrow(1, i, 4)) }});
+         for (let i = 0; i < frames; i += 4) ec.ml.scope(() => {{ s4.push(codes.narrow(1, i, Math.min(4, frames - i))) }});
          s4.finish();
          const stream4_ms = Date.now() - t4;
-         const streamed = pieces.flatMap((p) => Array.from(p));
-         return {{pcm: Array.from(pcm), streamed, load_ms: t1 - t0, runs, stream_ms, stream4_ms, worst, memory: ec.ml.memory()}}",
+         return ec.ml.scope(() => {{
+             const a = ec.ml.tensor(pcm), b = ec.ml.tensor(one);
+             const st = ec.ml.cat(pieces.map((p) => ec.ml.tensor(p)), 0);
+             const diff = (x, y, from, n) => x.narrow(0, from, n).sub(y.narrow(0, from, n)).abs().max().item();
+             const chunk = 300 * codec.hop;
+             return {{length: pcm.length, rms: a.square().mean().sqrt().item(),
+                      envelope: Array.from(a.reshape(frames, codec.hop).square().mean(1).sqrt().to_array()),
+                      windows: {windows:?}.map(([w0, n]) => Array.from(pcm.subarray(w0, w0 + n))),
+                      stream_vs_one: diff(st, b, 0, pcm.length), stream_vs_decode_first: diff(st, a, 0, chunk),
+                      stream_vs_decode_rest: diff(st, a, chunk, pcm.length - chunk),
+                      load_ms: t1 - t0, runs, stream_ms, stream4_ms, worst}};
+         }});",
         codes = reference["codes"]
     ));
-    let pcm = floats(&out["pcm"]);
     let length = reference["length"].as_u64().unwrap() as usize;
-    assert_eq!(pcm.len(), length);
-    // the windows of the reference's samples: correlation and RMS
+    assert_eq!(out["length"].as_u64().unwrap() as usize, length);
     let (mut ours, mut theirs) = (Vec::new(), Vec::new());
-    for w in reference["windows"].as_array().unwrap() {
-        let start = w["start"].as_u64().unwrap() as usize;
-        let samples = floats(&w["samples"]);
-        ours.extend_from_slice(&pcm[start..start + samples.len()]);
-        theirs.extend(samples);
+    for (w, mine) in reference["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(out["windows"].as_array().unwrap())
+    {
+        theirs.extend(floats(&w["samples"]));
+        ours.extend(floats(mine));
     }
     let corr = correlation(&ours, &theirs);
-    let rms = (pcm.iter().map(|x| x * x).sum::<f64>() / pcm.len() as f64).sqrt();
+    let rms = out["rms"].as_f64().unwrap();
     let rms_ref = reference["rms"].as_f64().unwrap();
-    // the envelope per frame
-    let env: Vec<f64> = pcm
-        .chunks(1920)
-        .map(|c| (c.iter().map(|x| x * x).sum::<f64>() / c.len() as f64).sqrt())
-        .collect();
-    let env_corr = correlation(&env, &floats(&reference["envelope"]));
-    let streamed = floats(&out["streamed"]);
-    let stream_diff = max_abs_diff(&streamed, &pcm);
+    let env_corr = correlation(&floats(&out["envelope"]), &floats(&reference["envelope"]));
+    let num = |k: &str| out[k].as_f64().unwrap();
     let seconds = length as f64 / 24000.0;
     let best = usizes(&out["runs"]).into_iter().min().unwrap() as f64 / 1000.0;
-    let stream_s = out["stream_ms"].as_f64().unwrap() / 1000.0;
-    let stream4_s = out["stream4_ms"].as_f64().unwrap() / 1000.0;
+    let stream_s = num("stream_ms") / 1000.0;
+    let stream4_s = num("stream4_ms") / 1000.0;
     eprintln!(
-        "codec on {:?}: load {} ms; decode {best:.2} s for {seconds:.2} s (real-time factor {:.3}); streamed frame by frame \
-         {stream_s:.2} s (factor {:.3}, worst frame {} ms), four frames a push {stream4_s:.2} s (factor {:.3}); \
-         correlation {corr:.5}, envelope {env_corr:.5}, RMS {rms:.5} vs {rms_ref:.5}, stream vs whole {stream_diff:.2e}; \
-         memory {}",
+        "codec on {:?}, {frames} frames: load {} ms; decode {best:.2} s for {seconds:.2} s (real-time factor {:.3}); \
+         streamed frame by frame {stream_s:.2} s (factor {:.3}, worst frame {} ms), four frames a push {stream4_s:.2} s \
+         (factor {:.3}); correlation {corr:.5}, envelope {env_corr:.5}, RMS {rms:.5} vs {rms_ref:.5}; stream vs one \
+         pass {:.2e}, vs decode() {:.2e} in its first chunk and {:.2e} after",
         test_device(),
         out["load_ms"],
         best / seconds,
         stream_s / seconds,
         out["worst"],
         stream4_s / seconds,
-        out["memory"]
+        num("stream_vs_one"),
+        num("stream_vs_decode_first"),
+        num("stream_vs_decode_rest"),
     );
     assert!(corr >= 0.99, "correlation {corr}");
     assert!(env_corr >= 0.99, "envelope correlation {env_corr}");
     assert!(relative(rms, rms_ref) < 0.01, "RMS {rms} vs {rms_ref}");
-    assert!(stream_diff < 1e-3, "stream vs whole: {stream_diff}");
+    assert!(num("stream_vs_one") < 1e-3, "stream vs one pass");
+    assert!(
+        num("stream_vs_decode_first") < 1e-3,
+        "stream vs decode() in the first chunk"
+    );
 }
 
 fn correlation(a: &[f64], b: &[f64]) -> f64 {

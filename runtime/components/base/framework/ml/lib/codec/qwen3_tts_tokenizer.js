@@ -1,3 +1,17 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
 // The decoder of Qwen3-TTS's 12 Hz speech tokenizer (plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3;
 // docs/dev/JS-ML.md): 16 codebooks at 12.5 frames a second to a 24 kHz waveform, 1920 samples a frame, ported from the
 // reference's Qwen3TTSTokenizerV2Decoder (qwen_tts, tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py).
@@ -10,13 +24,15 @@
 //   by 8, 5, 4 and 3, three residual units with dilations 1, 3 and 9), SnakeBeta, a causal convolution to one channel,
 //   clamped to [-1, 1].
 // - Everything is causal, so the stream carries each layer's left context (a convolution's last (k - 1) * dilation
-//   inputs, a transposed convolution's last input frame, the transformer's last 71 keys and values per layer) and its
-//   output is the whole decode's, frame for frame, with nothing held back: push(codes) gives 1920 samples a frame and
-//   finish() gives none.
+//   inputs, a transposed convolution's last input frame, the transformer's last 71 keys and values per layer, kept
+//   before RoPE and rotated at positions counted from the oldest kept, so positions stay below 72 however long the
+//   stream) and nothing is held back: push(codes) gives 1920 samples a frame and finish() gives none. Its output is
+//   one causal pass over everything pushed: seamless at any length.
 // - decode(codes) is the reference's: chunks of 300 frames, each with the 25 frames before it as context, the context's
-//   samples dropped. Up to 300 frames that is one pass, which the stream equals. A chunk goes through in slices of
-//   25 frames carrying the causal state, the same output in a slice's memory (a 300-frame pass at 24 kHz would hold
-//   tensors of 221 MB).
+//   samples dropped. Up to 300 frames (chunk_size) that is one pass, and the stream equals it; past that decode()
+//   restarts each chunk with only 25 frames of context, as the reference's chunked_decode does, where the stream does
+//   not. A chunk goes through in slices of 25 frames carrying the causal state, the same output in a slice's memory
+//   (a 300-frame pass at 24 kHz would hold tensors of 221 MB).
 //
 // const codec = ec.ml.require("lib/codec/qwen3_tts_tokenizer.js").load(weights, config)  // speech_tokenizer/
 // const pcm = codec.decode(codes)            // codes (16, frames) int: a Float32Array of frames * 1920 samples
@@ -24,7 +40,6 @@
 //
 // load(sd, config, {prefix}): sd is the speech tokenizer's state dict ("decoder." is the default prefix, used when sd
 // has it), config is its config.json's value or that file's decoder_config.
-// CC0 1.0 Universal (see LICENSE.md).
 (() => {
     const ml = ec.ml
     const F = ml.F
@@ -34,12 +49,19 @@
         return config || {}
     }
 
-    /** Replaces st[key] by t, kept out of every scope; the old value is freed. */
+    /** Replaces st[key] by t, kept out of every scope. The old value is freed, or put aside in st._replaced while a
+     *  push may still fail (it is freed when the push succeeds, and the stream keeps it when the push fails). */
     function carry(st, key, t) {
         const old = st[key]
         st[key] = ml.keep(t)
-        if (old) old.dispose()
+        if (!old) return
+        if (st._replaced) st._replaced.push(old)
+        else old.dispose()
     }
+
+    /** Zeros like x's (batch, channels) and `n` positions, in x's dtype and on its device (zeros_like: a Metal
+     *  tensor's device name does not name it back). */
+    const zerosLike = (x, n) => ml.zeros_like(x.narrow(2, 0, 1)).repeat(1, 1, n)
 
     /** A causal convolution (stride 1): left padding of (k - 1) * dilation, carried in a stream. */
     function causalConv(sd, name, opts) {
@@ -56,7 +78,7 @@
                     if (!st || pad === 0) {
                         xin = pad > 0 ? F.pad(x, [pad, 0]) : x
                     } else {
-                        const ctx = st[key] || ml.zeros(x.shape[0], x.shape[1], pad)
+                        const ctx = st[key] || zerosLike(x, pad)
                         xin = ml.cat([ctx, x], 2)
                         carry(st, key, xin.narrow(2, xin.shape[2] - pad, pad).contiguous())
                     }
@@ -80,7 +102,7 @@
                     if (!st || ctxFrames === 0) {
                         return F.conv_transpose1d(x, w, b, stride).narrow(2, 0, n * stride).contiguous()
                     }
-                    const ctx = st[key] || ml.zeros(x.shape[0], x.shape[1], ctxFrames)
+                    const ctx = st[key] || zerosLike(x, ctxFrames)
                     const xin = ml.cat([ctx, x], 2)
                     carry(st, key, xin.narrow(2, xin.shape[2] - ctxFrames, ctxFrames).contiguous())
                     return F.conv_transpose1d(xin, w, b, stride).narrow(2, ctxFrames * stride, n * stride).contiguous()
@@ -148,12 +170,13 @@
             return sd.get(p + "embedding_sum").div(sd.get(p + "cluster_usage").clamp(1e-5, null).unsqueeze(1))
         }
         const bins = sd.shape("quantizer.rvq_first.vq.layers.0._codebook.embedding_sum")[0]
+        const restBins = sd.shape("quantizer.rvq_rest.vq.layers.0._codebook.embedding_sum")[0]
         const rest = []
         for (let i = 0; i < nq - 1; i++) rest.push(book("rvq_rest", i))
         const q = {
             first: ml.keep(book("rvq_first", 0)),
             rest: ml.keep(ml.cat(rest, 0)),
-            offsets: ml.keep(ml.arange(nq - 1).mul(bins).unsqueeze(1)),
+            offsets: ml.keep(ml.arange(nq - 1).mul(restBins).unsqueeze(1)),
             firstOut: ml.keep(sd.get("quantizer.rvq_first.output_proj.weight").squeeze(2)),
             restOut: ml.keep(sd.get("quantizer.rvq_rest.output_proj.weight").squeeze(2)),
         }
@@ -199,13 +222,18 @@
         const finalAct = snake(sd, `decoder.${n + 1}`)
         const finalConv = causalConv(sd, `decoder.${n + 2}.conv`)
 
-        /** codes (16, frames) or (1, 16, frames), any integer dtype: (1, 512, frames). */
+        /** codes (16, frames) or (1, 16, frames), any integer dtype: (1, 512, frames). A negative code (the
+         *  reference's padding) counts as 0, as there; one past its codebook is an error. */
         function dequantize(codes) {
             let x = codes.ndim === 3 ? codes.squeeze(0) : codes
             if (x.ndim === 1) x = x.unsqueeze(1)
             if (x.shape[0] !== nq) throw new Error(`qwen3_tts_tokenizer: expected ${nq} codebooks, got (${x.shape})`)
-            x = x.long().clamp(0, bins - 1)
+            x = x.long().clamp(0, null)
             const frames = x.shape[1]
+            const top = [x.select(0, 0).max().item(), x.narrow(0, 1, nq - 1).max().item()]
+            if (top[0] >= bins || top[1] >= restBins) {
+                throw new Error(`qwen3_tts_tokenizer: a code past its codebook (largest ${top}, sizes ${bins} and ${restBins})`)
+            }
             const first = F.embedding(x.select(0, 0), q.first)
             const ids = x.narrow(0, 1, nq - 1).add(q.offsets).flatten()
             const sum = F.embedding(ids, q.rest).reshape(nq - 1, frames, -1).sum(0)
@@ -218,9 +246,11 @@
         function transformer(x, st) {
             let h = t.inputProj.forward(x)
             const len = h.shape[1]
-            const pos = st ? st.pos || 0 : 0
             const past = st && st.k0 ? st.k0.shape[2] : 0
-            const [cos, sin] = F.rope_cos_sin(len, headDim, {theta, offset: pos})
+            // RoPE is relative, so the keys are kept unrotated and the oldest kept is position 0: keys at
+            // [0, past + len), queries at [past, past + len), the scores those of absolute positions
+            const [cos, sin] = F.rope_cos_sin(past + len, headDim, {theta})
+            const [qcos, qsin] = past > 0 ? [cos.narrow(0, past, len), sin.narrow(0, past, len)] : [cos, sin]
             // query i (absolute pos + i) sees key j (absolute pos - past + j) when 0 <= i - j + past < window: with at
             // most window - 1 keys carried and no more than a window in all, causal (bottom right) is that already
             let attn = {causal: "bottom_right"}
@@ -232,8 +262,8 @@
             for (let i = 0; i < t.layers.length; i++) {
                 const l = t.layers[i]
                 const a = l.ln1.forward(h)
-                const qh = F.rope(l.q.forward(a).reshape(1, len, heads, headDim).transpose(1, 2), cos, sin)
-                let kh = F.rope(l.k.forward(a).reshape(1, len, kvHeads, headDim).transpose(1, 2), cos, sin)
+                const qh = F.rope(l.q.forward(a).reshape(1, len, heads, headDim).transpose(1, 2), qcos, qsin)
+                let kh = l.k.forward(a).reshape(1, len, kvHeads, headDim).transpose(1, 2)
                 let vh = l.v.forward(a).reshape(1, len, kvHeads, headDim).transpose(1, 2)
                 if (st) {
                     if (past > 0) {
@@ -244,12 +274,12 @@
                     carry(st, "k" + i, kh.narrow(2, kh.shape[2] - keepLen, keepLen).contiguous())
                     carry(st, "v" + i, vh.narrow(2, vh.shape[2] - keepLen, keepLen).contiguous())
                 }
-                const o = F.scaled_dot_product_attention(qh, kh, vh, attn).transpose(1, 2).reshape(1, len, heads * headDim)
+                const o = F.scaled_dot_product_attention(qh, F.rope(kh, cos, sin), vh, attn).transpose(1, 2).reshape(1, len, heads * headDim)
                 h = h.add(l.o.forward(o).mul(l.attnScale))
                 const b = l.ln2.forward(h)
                 h = h.add(l.down.forward(F.silu(l.gate.forward(b)).mul(l.up.forward(b))).mul(l.mlpScale))
             }
-            if (st) st.pos = pos + len
+            if (st) st.frames = (st.frames || 0) + len
             return t.outputProj.forward(t.norm.forward(h))
         }
 
@@ -280,7 +310,7 @@
 
         /** Frees a stream state's tensors. */
         function release(st) {
-            for (const v of Object.values(st)) if (v && typeof v === "object") v.dispose()
+            for (const [k, v] of Object.entries(st)) if (k !== "_replaced" && v && typeof v === "object") v.dispose()
         }
 
         const asCodes = (codes) => (codes.ndim === 3 ? codes.squeeze(0) : codes.ndim === 1 ? codes.unsqueeze(1) : codes)
@@ -332,8 +362,12 @@
             return pcm
         }
 
-        /** A stream: push(codes) gives the new frames' samples, the whole decode's to the sample; finish() gives an
-         *  empty array (nothing is held back) and resets the stream. With {tensor: true} they give tensors. */
+        /**
+         * A stream: push(codes) gives the new frames' samples, one causal pass over everything pushed (decode()'s up to
+         * chunk_size frames, seamless past it); no frames give an empty result. A push that throws leaves the stream as
+         * it was before it. finish() gives an empty array (nothing is held back) and resets the stream. With
+         * {tensor: true} they give tensors.
+         */
         function stream(options) {
             const asTensor = options && options.tensor
             let st = {}
@@ -345,7 +379,23 @@
             }
             return {
                 push(codes) {
-                    return out(ml.scope(() => forward(asCodes(codes), st).flatten()))
+                    const work = Object.assign({}, st, {_replaced: []})
+                    let y
+                    try {
+                        y = ml.scope(() => {
+                            const x = asCodes(codes)
+                            return x.shape[1] === 0 ? ml.zeros(0) : forward(x, work).flatten()
+                        })
+                    } catch (e) {
+                        for (const [k, v] of Object.entries(work)) {
+                            if (k !== "_replaced" && v !== st[k] && v && typeof v === "object") v.dispose()
+                        }
+                        throw e
+                    }
+                    for (const v of work._replaced) v.dispose()
+                    delete work._replaced
+                    st = work
+                    return out(y)
                 },
                 finish() {
                     this.reset()
@@ -357,7 +407,7 @@
                 },
                 /** Frames pushed so far. */
                 get frames() {
-                    return st.pos || 0
+                    return st.frames || 0
                 },
             }
         }

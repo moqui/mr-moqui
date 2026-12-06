@@ -1,3 +1,17 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
 // Qwen3-ASR's audio encoder (plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3; docs/dev/JS-ML.md): the
 // "audio tower" from Whisper's 128 log-mel features to the embeddings the language model takes in place of its
 // <|audio_pad|> tokens, ported from the reference's Qwen3ASRAudioEncoder (qwen_asr, modeling_qwen3_asr.py).
@@ -18,7 +32,6 @@
 //
 // load(sd, config, {prefix}): sd is the model's state dict ("thinker.audio_tower." is the default prefix, used when sd
 // has it), config is config.json's value or its thinker_config.audio_config.
-// CC0 1.0 Universal (see LICENSE.md).
 (() => {
     const ml = ec.ml
     const F = ml.F

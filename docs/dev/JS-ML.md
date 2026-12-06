@@ -220,12 +220,17 @@ own names and its `config.json`:
 - `lib/audio_encoder.js`: Qwen3-ASR's audio tower. `features(pcm16k)` gives the 128 log-mel features (`frames =
   samples / 160`); `encode(features, {start})` the `(tokens_for(frames), 1024)` embeddings that take the place of
   the prompt's `<|audio_pad|>` tokens, 13 per second (`tokens_for`, `tokens_for_samples`). Attention stays within
-  windows of 800 frames (104 tokens), so `{start}` at a window boundary encodes only the windows from there.
+  windows of 800 frames (104 tokens), so `{start}` at a window boundary encodes only the windows from there. The
+  features are not so local: `whisper_log_mel` floors each value against the whole signal's maximum and
+  reflect-pads its end, so a streaming caller computes the features once over the audio it has (or with a fixed
+  normalization) rather than joining the features of pieces.
 - `lib/codec/qwen3_tts_tokenizer.js`: the decoder of Qwen3-TTS's 12 Hz speech tokenizer, codes `(16, frames)` to
-  24 kHz, 1920 samples a frame. `decode(codes)` decodes as the reference does (chunks of 300 frames with 25 of left
-  context); `stream()` gives `push(codes)`, the new frames' samples carrying every layer's causal state (the whole
-  decode's samples, nothing held back), `finish()` and `reset()`. A push costs a fixed part (every layer's weights
-  are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
+  24 kHz, 1920 samples a frame. `decode(codes)` decodes as the reference does: chunks of 300 frames (`chunk_size`),
+  each restarted with 25 frames of left context. `stream()` gives `push(codes)`, the new frames' samples, carrying
+  every layer's causal state with nothing held back: one causal pass over all that was pushed, equal to `decode()` up
+  to `chunk_size` frames and seamless past it, where `decode()` restarts. No frames give an empty result, and a push
+  that throws leaves the stream as it was. `finish()` and `reset()` start it again. A push costs a fixed part (every
+  layer's weights are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
 
 ## Devices
 
