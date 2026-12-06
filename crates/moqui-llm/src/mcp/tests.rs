@@ -1227,6 +1227,14 @@ fn a_write_of_an_exposure_with_mcp_approval_policy_runs_at_once_as_a_policy_appr
     set_mcp_approval(&bed, "AgamPolicy");
     let _entered = bed.ctx.enter();
     let (key, _) = ready(&bed);
+    let listed = rpc(&bed, &key, "tools/list", json!({"_meta": meta(json!({}))})).1;
+    let update = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "enum_update");
+    let text = update.unwrap()["description"].as_str().unwrap();
+    assert!(text.contains("runs at once") && !text.contains("approval"), "{text}");
     // no URL elicitation needed: nobody is asked
     let (status, ran) = rpc(
         &bed,
