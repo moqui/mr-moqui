@@ -4031,28 +4031,21 @@ const chatRoom = {
             el.scrollTop = el.scrollHeight;
             this.atBottom = true;
         },
-        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, a bar shows) or
-        // its content grows (a new bubble, a streamed edit, a picture); scrolled up to read, it stays where it is
+        // the on-screen keyboard (or a bar) made the list shorter: when he was at the bottom, one scroll to the bottom in
+        // the next frame. Cheap on a long room: no observers and no work per message; bursts of resize events (the
+        // keyboard animates) give one scroll a frame. Scrolled up to read, the list stays where it is ("Jump to the
+        // latest" shows the new messages).
         keepAtBottom() {
-            if (this.atBottom && !this.hasMoreAfter && !this.anchor) this.scrollToBottom();
-        },
-        watchScroller() {
-            const el = this.$refs.scroller || null;
-            if (el === this.pinEl) return;
-            this.unwatchScroller();
-            this.pinEl = el;
-            if (!el) return;
-            this.pinHeight = el.clientHeight;
-            if (window.ResizeObserver) { this.pinResize = new window.ResizeObserver(() => this.keepAtBottom()); this.pinResize.observe(el); }
-            if (window.MutationObserver) {
-                this.pinMutate = new window.MutationObserver(() => this.keepAtBottom());
-                this.pinMutate.observe(el, { childList: true, subtree: true, characterData: true });
-            }
-        },
-        unwatchScroller() {
-            if (this.pinResize) this.pinResize.disconnect();
-            if (this.pinMutate) this.pinMutate.disconnect();
-            this.pinResize = this.pinMutate = this.pinEl = null;
+            if (this.pinFrame) return;
+            const was = this.atBottom && !this.hasMoreAfter && !this.anchor;
+            if (!was) return;
+            this.pinFrame = window.requestAnimationFrame(() => {
+                this.pinFrame = 0;
+                const el = this.$refs.scroller;
+                if (!el) return;
+                this.pinHeight = el.clientHeight;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
+            });
         },
         scrollToDivider(again) {
             if (!again) this.holdAnchor({ kind: 'divider' });
@@ -6113,10 +6106,9 @@ const chatRoom = {
         }
         this.width = this.$el.clientWidth || 0;
         // the on-screen keyboard: the visual viewport shrinks (with or without the window resizing)
-        this.onViewport = () => this.$nextTick(() => this.keepAtBottom());
+        this.onViewport = () => this.keepAtBottom();
         if (window.visualViewport) window.visualViewport.addEventListener('resize', this.onViewport);
         window.addEventListener('resize', this.onViewport);
-        this.watchScroller();
         // the page's live location sender, held while a room shows (its banner here)
         if (moqui.chat && moqui.chat.live) {
             this.unsubscribe.push(moqui.chat.live.sender.hold());
@@ -6139,12 +6131,11 @@ const chatRoom = {
         if (this.resizer) this.resizer.disconnect();
         if (window.visualViewport) window.visualViewport.removeEventListener('resize', this.onViewport);
         window.removeEventListener('resize', this.onViewport);
-        this.unwatchScroller();
+        if (this.pinFrame) window.cancelAnimationFrame(this.pinFrame);
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, false);
         this.typingStop();
     },
-    updated() { this.watchScroller(); },
     template: roomTemplate
 };
 
