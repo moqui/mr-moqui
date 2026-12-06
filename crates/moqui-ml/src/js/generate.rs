@@ -29,10 +29,10 @@ use super::tensor::{storages_bytes, wrap};
 use super::{class, func, getter, Fail, Ml, Res};
 use crate::ops::{KVCache, SampleOptions, Sampler};
 
-struct Cache(RefCell<KVCache>);
+pub(crate) struct Cache(pub(crate) RefCell<KVCache>);
 
 /// Sets a cache object's declared size to the bytes of its key and value buffers.
-fn size_cache(s: &mut Scope<'_>, object: &ObjectRef, cache: &Cache) -> Res<()> {
+pub(crate) fn size_cache(s: &mut Scope<'_>, object: &ObjectRef, cache: &Cache) -> Res<()> {
     let (k, v) = {
         let c = cache.0.borrow();
         (c.k()?, c.v()?)
@@ -48,6 +48,16 @@ fn this_object(s: &mut Scope<'_>) -> Option<ObjectRef> {
         Value::Object(o) => Some(o),
         _ => None,
     }
+}
+
+/// The cache object `value` is, for an operation named `what`.
+pub(crate) fn cache_of(s: &mut Scope<'_>, value: &Value, what: &str) -> Res<(ObjectRef, Rc<Cache>)> {
+    if let Value::Object(o) = value {
+        if let Some(cache) = s.host_data::<Cache>(o)? {
+            return Ok((o.clone(), cache));
+        }
+    }
+    Err(Fail::Type(format!("{what}: cache must be an ec.ml.KVCache")))
 }
 
 fn this_cache(s: &mut Scope<'_>, what: &str) -> Res<Rc<Cache>> {
@@ -183,8 +193,11 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let cache = this_cache(s, "append")?;
         let k = arg_tensor(s, 0, "KVCache.append")?;
         let v = arg_tensor(s, 1, "KVCache.append")?;
-        // a buffer grows by at most twice what is appended, for keys and for values
-        super::tensor::reserve_elems(s, "KVCache.append", k.dims(), 4 * k.dtype().size_in_bytes())?;
+        // the new buffers when the append passes their capacity, and the contiguous copies of what is appended
+        let add = k.dims().get(cache.0.borrow().dim()).copied().unwrap_or(0);
+        let grow = cache.0.borrow().append_bytes(k.dims(), add, k.dtype());
+        let copies = 2 * k.elem_count() * k.dtype().size_in_bytes();
+        super::tensor::reserve(s, "KVCache.append", grow.saturating_add(copies))?;
         let (ka, va) = cache.0.borrow_mut().append(&k, &v)?;
         if let Some(this) = this_object(s) {
             size_cache(s, &this, &cache)?;

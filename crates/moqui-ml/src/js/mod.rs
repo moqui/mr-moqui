@@ -26,7 +26,7 @@
 //! - What candle lacks is native, in [`crate::ops`] (rule 2); nothing loops over elements in the script.
 //!
 //! The modules: `tensor` (the Tensor class and its methods), `create` (making tensors), `functional` (`ec.ml.F`), `nn`
-//! (`ec.ml.nn`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `audio`,
+//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `audio`,
 //! `tokens` (`tokenizer`), `files` (`read_text`, `read_json`), `memory` (`scope`, `dispose`, `memory`), `library`
 //! (`require`), `convert` (arguments and typed arrays).
 //! docs/dev/JS-ML.md is the reference.
@@ -42,6 +42,7 @@ macro_rules! op_err {
 mod audio;
 mod convert;
 mod create;
+mod decoder;
 mod files;
 mod functional;
 mod generate;
@@ -446,6 +447,9 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
 #[cfg(test)]
 #[path = "api_tests.rs"]
 mod api_tests;
+#[cfg(test)]
+#[path = "decoder_tests.rs"]
+mod decoder_tests;
 #[cfg(test)]
 #[path = "memory_tests.rs"]
 mod memory_tests;

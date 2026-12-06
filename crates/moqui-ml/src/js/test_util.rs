@@ -34,6 +34,15 @@ pub struct TestJs {
 
 /// A runtime whose heap is at most `heap` bytes, with `ec` installed on the CPU.
 pub fn runtime_with(heap: usize, root: Option<std::path::PathBuf>) -> TestJs {
+    runtime_env(heap, root, Vec::new())
+}
+
+/// A runtime whose `ec.ml.require` loads libraries from `lib_roots`.
+pub fn runtime_with_libs(lib_roots: Vec<std::path::PathBuf>) -> TestJs {
+    runtime_env(256 * 1024 * 1024, None, lib_roots)
+}
+
+fn runtime_env(heap: usize, root: Option<std::path::PathBuf>, lib_roots: Vec<std::path::PathBuf>) -> TestJs {
     let options = RuntimeOptions {
         heap: HeapLimits { max_bytes: heap },
         ..RuntimeOptions::default()
@@ -46,7 +55,7 @@ pub fn runtime_with(heap: usize, root: Option<std::path::PathBuf>) -> TestJs {
         root,
         device: Device::Cpu,
         logger: Arc::new(move |level, text| sink.lock().unwrap().push((level, text.to_string()))),
-        lib_roots: Vec::new(),
+        lib_roots,
     };
     install(&mut context, env).expect("ec.ml installs");
     TestJs { context, logs, runtime }

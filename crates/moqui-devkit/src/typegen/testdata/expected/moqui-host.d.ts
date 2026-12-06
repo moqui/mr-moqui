@@ -2316,6 +2316,39 @@ interface MoquiMlLSTM {
     forward(x: MoquiTensor, state?: [MoquiTensor, MoquiTensor]): [MoquiTensor, [MoquiTensor, MoquiTensor]];
 }
 
+/** A pre-norm decoder layer (Llama, Qwen2, Qwen3, Mistral) in one call. */
+interface MoquiMlDecoderLayer {
+    readonly weight: null;
+    readonly bias: null;
+    /** `h (batch, seq, hidden)` to the next hidden state, appending to `cache` when given. */
+    forward(
+        h: MoquiTensor,
+        options: {
+            /** The rotary angles' cos and sin, `(seq, n)` or `(batch, seq, n)`, per pair or full width. */
+            cos: MoquiTensor;
+            sin: MoquiTensor;
+            /** How cos and sin are laid out; without it the width tells (full when it is the head size). */
+            layout?: "pairs" | "full";
+            cache?: MoquiMlKVCache | null;
+            /** Over the cache and the new positions, broadcastable to `(batch, heads, seq, past + seq)`. */
+            attn_mask?: MoquiTensor | null;
+            /** A longer prefill attends in chunks of this many queries; 0 for one. */
+            chunk?: number;
+            style?: "half" | "interleaved";
+        }
+    ): MoquiTensor;
+}
+
+type MoquiMlDecoderLayerOptions = {
+    heads: number;
+    kv_heads?: number;
+    head_dim?: number;
+    eps?: number;
+    act?: "silu" | "gelu" | "gelu_tanh";
+    /** Other names for the parts under the prefix, by the Hugging Face names (`q_proj`, `input_layernorm` ...). */
+    names?: Record<string, string>;
+};
+
 type MoquiMlConvOptions = {
     stride?: number | number[];
     padding?: number | number[] | "same" | "valid";
@@ -2340,6 +2373,7 @@ interface MoquiMlNN {
     GroupNorm: MoquiMlModuleClass<{ num_groups: number; eps?: number }>;
     BatchNorm1d: MoquiMlModuleClass<{ eps?: number }>;
     LSTM: MoquiMlModuleClass<{ num_layers?: number; batch_first?: boolean }, MoquiMlLSTM>;
+    DecoderLayer: MoquiMlModuleClass<MoquiMlDecoderLayerOptions, MoquiMlDecoderLayer>;
 }
 
 /** `torch.nn.functional`'s names; keyword arguments in PyTorch's positional order or a trailing options object. */

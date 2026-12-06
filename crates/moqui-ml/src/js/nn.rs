@@ -22,14 +22,14 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use candle_core::quantized::QMatMul;
-use candle_core::{Module as _, Tensor};
+use candle_core::Tensor;
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{arg_string, get, get_bool, get_num, opts_at, value_array};
 use super::functional::{
     conv_apply, conv_transpose_apply, embedding, layer_norm, padding_of, per_dim, rms_norm, ConvArgs,
 };
-use super::tensor::{cast, storage_of, storages_bytes, wrap, wrap_as, Origin};
+use super::tensor::{storage_of, storages_bytes, wrap, wrap_as, Origin};
 use super::weights::{dict_arg, Dict};
 use super::{class, func, getter, Fail, Ml, Res};
 use crate::ops;
@@ -47,6 +47,7 @@ pub(crate) const CLASSES: &[&str] = &[
     "GroupNorm",
     "BatchNorm1d",
     "LSTM",
+    "DecoderLayer",
 ];
 
 /// A layer's datum.
@@ -93,6 +94,7 @@ pub(crate) enum Module {
         eps: f64,
     },
     Lstm(ops::Lstm),
+    Decoder(Box<ops::DecoderLayer>),
 }
 
 /// A layer's host datum: the module, and the storages of the state dict's own tensors it holds unchanged.
@@ -120,6 +122,7 @@ impl Module {
                 out.push(mean.clone());
                 out.push(var.clone());
             }
+            Module::Decoder(layer) => out.extend(super::decoder::tensors(layer)),
             _ => {}
         }
         out.extend(self.weight());
@@ -137,7 +140,7 @@ impl Module {
             | Module::RmsNorm { weight, .. }
             | Module::GroupNorm { weight, .. }
             | Module::BatchNorm { weight, .. } => weight.clone(),
-            Module::Lstm(_) => None,
+            Module::Lstm(_) | Module::Decoder(_) => None,
         }
     }
 
@@ -261,6 +264,7 @@ fn make(s: &mut Scope<'_>, class: &str, d: &Dict, prefix: &str, opts: Option<&Ob
             eps: eps(s, 1e-5)?,
         },
         "LSTM" => Module::Lstm(lstm(s, d, opts)?),
+        "DecoderLayer" => Module::Decoder(Box::new(super::decoder::make(s, d, prefix, opts)?)),
         other => return Err(Fail::Type(format!("nn: no class {other}"))),
     })
 }
@@ -354,18 +358,7 @@ fn lstm(s: &mut Scope<'_>, d: &Dict, opts: Option<&ObjectRef>) -> Res<ops::Lstm>
 fn forward(s: &mut Scope<'_>, ml: &Ml, m: &Module) -> Res<Value> {
     let x = super::convert::arg_tensor(s, 0, "forward")?;
     let y = match m {
-        Module::Linear { weight, bias, .. } => {
-            let e = op_err!("Linear.forward", &[("input", &x)]);
-            let xin = match weight {
-                QMatMul::Tensor(w) => cast(&x, w.dtype(), "Linear.forward")?,
-                _ => x.clone(),
-            };
-            let y = weight.forward(&xin).map_err(&e)?;
-            match bias {
-                Some(b) => y.broadcast_add(&cast(b, y.dtype(), "Linear.forward")?).map_err(e)?,
-                None => y,
-            }
-        }
+        Module::Linear { weight, bias, .. } => ops::Linear::new(weight.clone(), bias.clone()).forward(&x)?,
         Module::Conv { n, weight, args } => {
             conv_apply(s, &x, weight, args, *n, if *n == 1 { "Conv1d" } else { "Conv2d" })?
         }
@@ -391,6 +384,7 @@ fn forward(s: &mut Scope<'_>, ml: &Ml, m: &Module) -> Res<Value> {
             bias,
             eps,
         } => ops::batch_norm(&x, mean, var, weight.as_ref(), bias.as_ref(), *eps)?,
+        Module::Decoder(layer) => return super::decoder::forward(s, ml, layer),
         Module::Lstm(lstm) => {
             let state = s.arg(1);
             let st = match &state {

@@ -19,8 +19,8 @@
 // - `config(json, overrides)`: the settings from a checkpoint's `config.json` (Hugging Face's names, transformers v4's
 //   `rope_theta` and `rope_scaling` or v5's `rope_parameters`), with the script's overrides on top. Sliding-window
 //   attention and rope scaling other than linear are refused rather than run wrong. `prefix` (the weight names'
-//   prefix), `embed` (the token embeddings' name under it, `embed_tokens`; `null` for a model fed only embeddings) and
-//   `attention_chunk` come only from the overrides.
+//   prefix), `embed` (the token embeddings' name under it, `embed_tokens`; `null` for a model fed only embeddings),
+//   `attention_chunk` and `fused` come only from the overrides.
 // - `load(sd, settings)`: the layers from a state dict, by the checkpoint's own weight names, with or without the
 //   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is
 //   `lm_head.weight`, or the token embeddings when `tie_word_embeddings`; `null` when neither is there.
@@ -41,6 +41,11 @@
 // Each layer runs in its own `ec.ml.scope` and the hidden state it replaces is disposed, so a forward pass holds one
 // layer's intermediates at a time; a caller wraps each call in a scope of its own. A long prefill attends in chunks of
 // `attention_chunk` queries, so the attention scores stay `(batch, heads, chunk, keys)`.
+//
+// A layer is one `ec.ml.nn.DecoderLayer` call (plans/Machine-Learning.md §2.1.3, "When a script is too slow"): the same
+// operations in the same order as `layer_forward` below, without the thirty-odd calls and their tensors crossing into
+// the script. `fused: false` in the overrides (a model's `transformer` setting, which the framework's scripts pass on)
+// runs each layer as those separate calls instead, for comparison.
 //
 // The wiring follows the Hugging Face transformers Qwen3 model (Qwen3DecoderLayer): pre-norm residual blocks of
 // RMSNorm, attention (grouped-query heads, RMSNorm on each head's queries and keys when the checkpoint has
@@ -96,6 +101,7 @@ function config(json, overrides) {
         prefix: o.prefix,
         embed: o.embed === undefined ? "embed_tokens" : o.embed,
         attention_chunk: num(o.attention_chunk, 512),
+        fused: o.fused !== false,
         max_len: num(c.max_position_embeddings, 32768)
     }
 }
@@ -110,6 +116,16 @@ function load(sd, settings) {
     const layers = []
     for (let i = 0; i < s.num_hidden_layers; i++) {
         const p = `${prefix}layers.${i}.`
+        if (s.fused) {
+            const fused = new nn.DecoderLayer(sd, p, {
+                heads: s.num_attention_heads,
+                kv_heads: s.num_key_value_heads,
+                head_dim: s.head_dim,
+                eps: s.rms_norm_eps
+            })
+            layers.push({fused})
+            continue
+        }
         const qk_norm = sd.has(p + "self_attn.q_norm.weight")
         layers.push({
             input_layernorm: nn.RMSNorm(sd, p + "input_layernorm", eps),
@@ -207,6 +223,9 @@ function attend(q, k, v, mask, past, chunk) {
 
 function layer_forward(model, layer, cache, h, cos, sin, mask, past) {
     const s = model.settings
+    if (layer.fused) {
+        return layer.fused.forward(h, {cos, sin, layout: "pairs", cache, attn_mask: mask, chunk: s.attention_chunk})
+    }
     const F = ec.ml.F
     const [b, t] = h.shape
     const heads = s.num_attention_heads
