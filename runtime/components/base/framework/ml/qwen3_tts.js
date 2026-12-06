@@ -279,7 +279,8 @@
     // The five highest logits and their ids.
     function top5(logits) {
         const [values, indices] = logits.topk(5)
-        return {ids: Array.from(indices.int().to_array()), values: Array.from(values.float().to_array())}
+        // on the CPU first: Metal does not convert int64 to int32
+        return {ids: Array.from(indices.to("cpu").int().to_array()), values: Array.from(values.float().to_array())}
     }
 
     return {
@@ -295,8 +296,13 @@
             const tc = json.talker_config
             const pc = tc.code_predictor_config
             const sd = ec.ml.load(file(weights, "model.safetensors"), c.dtype ? {dtype: c.dtype} : {})
-            const talker = T.load(sd, T.config(tc, {prefix: "talker.model.", embed: "codec_embedding"}))
-            const predictor = T.load(sd, T.config(pc, {prefix: "talker.code_predictor.model.", embed: null}))
+            // the conf's transformer settings (`fused`) for both decoders, each under its own prefix
+            const tf = c.transformer || {}
+            const talker = T.load(sd, T.config(tc, Object.assign({}, tf, {prefix: "talker.model.", embed: "codec_embedding"})))
+            const predictor = T.load(
+                sd,
+                T.config(pc, Object.assign({}, tf, {prefix: "talker.code_predictor.model.", embed: null}))
+            )
             const nn = ec.ml.nn
             const groups = tc.num_code_groups || 16
             const codebook = pc.vocab_size

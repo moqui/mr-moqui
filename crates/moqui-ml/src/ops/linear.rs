@@ -1,0 +1,264 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! `linear` (plans/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.2, `F.linear`, `nn.Linear`):
+//! `x @ w.T + b` with PyTorch's `(out, in)` weight, and a path of its own for a few rows of f32 on the CPU.
+//!
+//! A decoder step multiplies one row (a token) by each weight. candle's matmul (gemm) runs such a `(1, k) x (k, n)`
+//! product at 23 to 43 GB/s of weights on an M1 Pro, where a dot product per weight row, the rows split over the compute
+//! pool, runs at 95 to 150 GB/s, which is near what the memory gives (tests/decoder_bench.rs): the step is bound by
+//! reading the weights, and gemm's packing and blocking only pay for many rows. So up to [`FEW_ROWS`] rows of input go
+//! by rows of the weight here, and more go to candle. [`linear_many`] runs several weights of one input (a layer's
+//! query, key and value; its gate and up projections) in one pass over the pool, without concatenating the weights,
+//! which are a shared checkpoint's.
+//!
+//! The row path takes a dense f32 weight in its own `(out, in)` layout (a checkpoint's, as loaded, is), an f32 input and
+//! any bias; anything else (half precision, a quantized weight, a GPU) goes to candle as before. The sums are in
+//! another order than gemm's, so the results agree to f32 rounding, not bit for bit.
+
+use candle_core::quantized::QMatMul;
+use candle_core::{CpuStorage, DType, Device, Module as _, Storage, Tensor};
+use rayon::prelude::*;
+
+use crate::error::{Error, Result};
+
+const OP: &str = "linear";
+
+/// The most rows of input (all dims but the last, multiplied) the row path takes.
+pub const FEW_ROWS: usize = 4;
+
+/// Weight rows per task on the compute pool.
+const ROWS_PER_TASK: usize = 16;
+
+/// Below this many multiply-adds in all the rows are computed on the calling thread.
+const PARALLEL_FROM: usize = 1 << 16;
+
+/// A weight and its optional bias, `(out, in)` and `(out,)`; a quantized weight is a [`QMatMul`] other than `Tensor`.
+#[derive(Debug, Clone)]
+pub struct Linear {
+    pub weight: QMatMul,
+    pub bias: Option<Tensor>,
+}
+
+impl Linear {
+    pub fn new(weight: QMatMul, bias: Option<Tensor>) -> Self {
+        Linear { weight, bias }
+    }
+
+    /// A dense weight.
+    pub fn dense(weight: Tensor, bias: Option<Tensor>) -> Self {
+        Linear {
+            weight: QMatMul::Tensor(weight),
+            bias,
+        }
+    }
+
+    /// The dense weight, when it is one.
+    pub fn dense_weight(&self) -> Option<&Tensor> {
+        match &self.weight {
+            QMatMul::Tensor(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// `x @ w.T + b` over the last dim of `x`.
+    pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        Ok(linear_many(x, &[self])?.remove(0))
+    }
+}
+
+/// `F.linear(x, w, b)`: `x (..., in)`, `w (out, in)`, `b (out,)`, giving `(..., out)`.
+pub fn linear(x: &Tensor, w: &Tensor, b: Option<&Tensor>) -> Result<Tensor> {
+    Linear::dense(w.clone(), b.cloned()).forward(x)
+}
+
+/// Each layer of `layers` applied to `x`, in one pass over the compute pool when the row path takes them all.
+pub fn linear_many(x: &Tensor, layers: &[&Linear]) -> Result<Vec<Tensor>> {
+    if let Some(out) = few_rows(x, layers)? {
+        return Ok(out);
+    }
+    layers.iter().map(|l| with_candle(x, l)).collect()
+}
+
+/// The checks and candle's product, as `nn.Linear` has always computed it.
+fn with_candle(x: &Tensor, l: &Linear) -> Result<Tensor> {
+    let operands = [("input", x)];
+    let e = |err: candle_core::Error| Error::op(OP, &operands, err);
+    let y = match &l.weight {
+        QMatMul::Tensor(w) => {
+            check(x, w)?;
+            let xin = if x.dtype() == w.dtype() {
+                x.clone()
+            } else {
+                x.to_dtype(w.dtype()).map_err(e)?
+            };
+            l.weight.forward(&xin).map_err(e)?
+        }
+        q => q.forward(x).map_err(e)?,
+    };
+    match &l.bias {
+        Some(b) => y.broadcast_add(&b.to_dtype(y.dtype()).map_err(e)?).map_err(e),
+        None => Ok(y),
+    }
+}
+
+/// A weight of two dims whose in features are the input's last dim.
+fn check(x: &Tensor, w: &Tensor) -> Result<()> {
+    let operands = [("input", x), ("weight", w)];
+    if w.rank() != 2 || x.rank() == 0 || x.dims()[x.rank() - 1] != w.dims()[1] {
+        return Err(Error::op(
+            OP,
+            &operands,
+            "the weight must be (out, in) with the input's last dim as in",
+        ));
+    }
+    Ok(())
+}
+
+/// A tensor's elements as an f32 slice, when it is a contiguous f32 tensor on the CPU.
+fn with_f32<R>(t: &Tensor, f: impl FnOnce(&[f32]) -> R) -> Option<R> {
+    let (storage, layout) = t.storage_and_layout();
+    let Storage::Cpu(CpuStorage::F32(data)) = &*storage else {
+        return None;
+    };
+    let (start, end) = layout.contiguous_offsets()?;
+    Some(f(&data[start..end]))
+}
+
+/// The row path, or `None` when it does not take these operands (then candle's product is the one to use, and the one
+/// to name a wrong operand).
+pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
+    if x.dtype() != DType::F32 || !matches!(x.device(), Device::Cpu) || x.rank() == 0 || layers.is_empty() {
+        return Ok(None);
+    }
+    let dims = x.dims();
+    let inner = dims[dims.len() - 1];
+    let rows: usize = dims[..dims.len() - 1].iter().product();
+    if rows == 0 || rows > FEW_ROWS || inner == 0 {
+        return Ok(None);
+    }
+    let mut weights = Vec::with_capacity(layers.len());
+    for l in layers {
+        match l.dense_weight() {
+            Some(w)
+                if w.dtype() == DType::F32
+                    && matches!(w.device(), Device::Cpu)
+                    && w.is_contiguous()
+                    && w.rank() == 2
+                    && w.dims()[1] == inner =>
+            {
+                weights.push(w);
+            }
+            _ => return Ok(None),
+        }
+    }
+    let operands = [("input", x)];
+    let e = |err: candle_core::Error| Error::op(OP, &operands, err);
+    let x = x.contiguous().map_err(e)?;
+    let outs: Vec<usize> = weights.iter().map(|w| w.dims()[0]).collect();
+    let Some(products) = with_f32(&x, |xs| products(xs, rows, inner, &weights, &outs)) else {
+        return Ok(None);
+    };
+    let Some(mut products) = products else {
+        return Ok(None);
+    };
+    let mut result = Vec::with_capacity(layers.len());
+    for (i, l) in layers.iter().enumerate() {
+        let y = std::mem::take(&mut products[i]);
+        let n = outs[i];
+        let y = if rows > 1 { transpose(&y, n, rows) } else { y };
+        let mut shape = dims.to_vec();
+        let last = shape.len() - 1;
+        shape[last] = n;
+        let mut t = Tensor::from_vec(y, shape, &Device::Cpu).map_err(e)?;
+        if let Some(b) = &l.bias {
+            t = t.broadcast_add(&b.to_dtype(DType::F32).map_err(e)?).map_err(e)?;
+        }
+        result.push(t);
+    }
+    Ok(Some(result))
+}
+
+/// The products of `rows` rows of `x` with each weight, each as `(out, rows)`; `None` if a weight is not a contiguous
+/// f32 tensor on the CPU after all.
+fn products(x: &[f32], rows: usize, inner: usize, weights: &[&Tensor], outs: &[usize]) -> Option<Vec<Vec<f32>>> {
+    let guards: Vec<_> = weights.iter().map(|w| w.storage_and_layout()).collect();
+    let mut slices = Vec::with_capacity(guards.len());
+    for (storage, layout) in &guards {
+        let Storage::Cpu(CpuStorage::F32(data)) = &**storage else {
+            return None;
+        };
+        let (start, end) = layout.contiguous_offsets()?;
+        slices.push(&data[start..end]);
+    }
+    let mut buffers: Vec<Vec<f32>> = outs.iter().map(|&n| vec![0f32; n * rows]).collect();
+    let work: usize = outs.iter().sum::<usize>() * inner * rows;
+    // (weight, its first row, the outputs of its rows): one task per ROWS_PER_TASK rows of every weight
+    let mut tasks = Vec::new();
+    for (i, buffer) in buffers.iter_mut().enumerate() {
+        for (c, chunk) in buffer.chunks_mut(ROWS_PER_TASK * rows).enumerate() {
+            tasks.push((i, c * ROWS_PER_TASK, chunk));
+        }
+    }
+    let run = |(i, first, chunk): (usize, usize, &mut [f32])| {
+        let w = slices[i];
+        for (j, out) in chunk.chunks_mut(rows).enumerate() {
+            let r = first + j;
+            let wr = &w[r * inner..(r + 1) * inner];
+            for (k, v) in out.iter_mut().enumerate() {
+                *v = dot(&x[k * inner..(k + 1) * inner], wr);
+            }
+        }
+    };
+    if work < PARALLEL_FROM {
+        tasks.into_iter().for_each(run);
+    } else {
+        tasks.into_par_iter().for_each(run);
+    }
+    Some(buffers)
+}
+
+/// `(n, rows)` as `(rows, n)`.
+fn transpose(y: &[f32], n: usize, rows: usize) -> Vec<f32> {
+    let mut out = vec![0f32; n * rows];
+    for (r, row) in y.chunks_exact(rows).enumerate() {
+        for (k, v) in row.iter().enumerate() {
+            out[k * n + r] = *v;
+        }
+    }
+    out
+}
+
+/// The dot product of two equal-length slices, in sixteen lanes the compiler vectorises.
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
+    const LANES: usize = 16;
+    let n = a.len().min(b.len());
+    let (a_chunks, a_tail) = a[..n].as_chunks::<LANES>();
+    let (b_chunks, b_tail) = b[..n].as_chunks::<LANES>();
+    let mut acc = [0f32; LANES];
+    for (x, y) in a_chunks.iter().zip(b_chunks) {
+        for i in 0..LANES {
+            acc[i] = x[i].mul_add(y[i], acc[i]);
+        }
+    }
+    let mut sum: f32 = acc.iter().sum();
+    for (x, y) in a_tail.iter().zip(b_tail) {
+        sum = x.mul_add(*y, sum);
+    }
+    sum
+}
+
+#[cfg(test)]
+#[path = "linear_tests.rs"]
+mod tests;

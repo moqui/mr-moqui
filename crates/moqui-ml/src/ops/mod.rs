@@ -17,14 +17,18 @@
 //! kernels are used where they exist and are right, and the rest is written here. Beside them are the operations candle
 //! lacks that `ec.ml` needs (§2.1.2, rule 2): `einsum`, `topk`, `sort` and `cumsum` along any dim, `tril`/`triu`, `pad`'s modes,
 //! `interpolate`, an LSTM, batch norm and weight norm, seeded random tensors and `multinomial`; and for the vocoders of
-//! speech codecs a `conv1d` without candle's im2col and the SnakeBeta activation.
+//! speech codecs a `conv1d` without candle's im2col and the SnakeBeta activation. For a decoder's hot path (§2.1.3,
+//! "When a script is too slow"): `linear` with a path of its own for a few rows on the CPU, and a whole pre-norm decoder
+//! layer in one call (`DecoderLayer`).
 
 pub mod attention;
 pub mod batch_norm;
 pub mod conv;
+pub mod decoder;
 pub mod einsum;
 pub mod interpolate;
 pub mod kv_cache;
+pub mod linear;
 pub mod lstm;
 pub mod norm;
 pub mod pad;
@@ -38,9 +42,11 @@ pub mod softmax;
 pub use attention::{scaled_dot_product_attention, Causal, SdpaOptions};
 pub use batch_norm::{batch_norm, weight_norm};
 pub use conv::conv1d;
+pub use decoder::{Activation, DecoderLayer, Step};
 pub use einsum::einsum;
 pub use interpolate::{interpolate, InterpolateMode};
 pub use kv_cache::KVCache;
+pub use linear::{linear, linear_many, Linear};
 pub use lstm::{Lstm, LstmCell, LstmOutput};
 pub use norm::{group_norm, layer_norm, rms_norm};
 pub use pad::{pad, PadKind};

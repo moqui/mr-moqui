@@ -83,7 +83,9 @@ pinned revision with only the files its script reads:
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
-  and the checkpoint's bf16 on Metal) and `transformer` (overrides of `config.json`).
+  and the checkpoint's bf16 on Metal) and `transformer` (overrides of `config.json`; with them `fused`, true by
+  default: each decoder layer is one `ec.ml.nn.DecoderLayer` call, and `{"transformer": {"fused": false}}` runs it as
+  separate calls, for comparison).
 - **The embedder** gives what sentence-transformers gives for the model: a query is written
   `Instruct: {task}\nQuery:{text}`, a document as it is (a caller that adds its own prefixes, as Semantic Find does,
   sends documents); every text ends with the tokenizer's `<|endoftext|>`, whose final hidden state is the vector, L2

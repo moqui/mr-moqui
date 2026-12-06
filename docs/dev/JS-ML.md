@@ -163,9 +163,30 @@ not tell is an option.
 | `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
 | `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
 | `LSTM` | `weight_ih_l{k}`, `weight_hh_l{k}`, `bias_ih_l{k}`, `bias_hh_l{k}`, `_reverse` | `batch_first`, `num_layers`; `forward(x, [h0, c0])` gives `[output, [h, c]]` |
+| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `names`; `forward(h, {cos, sin, cache, attn_mask, chunk, style})` |
 
 Weight norm (`weight_g` and `weight_v`, or `parametrizations.weight.original0` and `original1`) is folded into the
 weight when the module is made, along the dim `weight_g` keeps (the one it does not reduce to 1).
+
+`Linear` and `F.linear` multiply up to four rows of float32 on the CPU (a decoder step's token, a few tokens) by
+reading each weight row once, the rows split over the compute threads; more rows, other dtypes and the GPU go to
+candle's matrix multiply. A step is bound by reading the weights, which candle's multiply does at a third of the speed
+for one row. `F.scaled_dot_product_attention` likewise computes up to four queries per head of float32 on the CPU
+directly over the keys and values where they are (a `KVCache`'s view), without copying them.
+
+`DecoderLayer` is a whole pre-norm decoder layer in one call (Llama, Qwen2, Qwen3, Mistral without sliding windows),
+for a hot path a script would otherwise make from about thirty calls: `h + attn(rms_norm(h))`, then `a +
+down(act(gate(y)) * up(y))` with `y = rms_norm(a)`. The attention is the query, key and value projections (biases
+where the checkpoint has them), RMSNorm over each head's queries and keys where it has `q_norm` and `k_norm`, rotary
+positions from `cos` and `sin` (per pair or Hugging Face's full width, `style` `'half'` by default), the append to
+`cache` (a `KVCache` along dim 2, which `forward` grows and sizes), scaled dot product attention with grouped-query
+heads (`attn_mask` over the cache and the new positions, causal below the cache, a prefill longer than `chunk` in
+chunks of queries) and the output projection. The parts are `input_layernorm`, `self_attn.q_proj`, `k_proj`,
+`v_proj`, `o_proj`, `self_attn.q_norm`, `k_norm`, `post_attention_layernorm`, `mlp.gate_proj`, `up_proj` and
+`down_proj`; `names: {q_proj: 'attention.wq', ...}` renames any of them. `heads` is required; `kv_heads` defaults to
+it, `head_dim` to the query projection's features over `heads`, `eps` to 1e-6 and `act` to `'silu'` (`'gelu'`,
+`'gelu_tanh'`). It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
+compute, in the same order. `lib/transformer.js` builds one per layer unless its `fused` setting is `false`.
 
 ## Weights
 

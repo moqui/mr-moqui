@@ -29,10 +29,10 @@ use super::tensor::{storages_bytes, wrap};
 use super::{class, func, getter, Fail, Ml, Res};
 use crate::ops::{KVCache, SampleOptions, Sampler};
 
-struct Cache(RefCell<KVCache>);
+pub(crate) struct Cache(pub(crate) RefCell<KVCache>);
 
 /// Sets a cache object's declared size to the bytes of its key and value buffers.
-fn size_cache(s: &mut Scope<'_>, object: &ObjectRef, cache: &Cache) -> Res<()> {
+pub(crate) fn size_cache(s: &mut Scope<'_>, object: &ObjectRef, cache: &Cache) -> Res<()> {
     let (k, v) = {
         let c = cache.0.borrow();
         (c.k()?, c.v()?)
@@ -48,6 +48,16 @@ fn this_object(s: &mut Scope<'_>) -> Option<ObjectRef> {
         Value::Object(o) => Some(o),
         _ => None,
     }
+}
+
+/// The cache object `value` is, for an operation named `what`.
+pub(crate) fn cache_of(s: &mut Scope<'_>, value: &Value, what: &str) -> Res<(ObjectRef, Rc<Cache>)> {
+    if let Value::Object(o) = value {
+        if let Some(cache) = s.host_data::<Cache>(o)? {
+            return Ok((o.clone(), cache));
+        }
+    }
+    Err(Fail::Type(format!("{what}: cache must be an ec.ml.KVCache")))
 }
 
 fn this_cache(s: &mut Scope<'_>, what: &str) -> Res<Rc<Cache>> {

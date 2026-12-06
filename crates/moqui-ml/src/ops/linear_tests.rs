@@ -1,0 +1,106 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The row path of `linear` against candle's product, on random weights.
+
+use candle_core::{DType, Device, Tensor};
+
+use super::*;
+use crate::ops::{randn, Sampler};
+use crate::testdata::assert_close;
+
+fn random(shape: &[usize], seed: u64) -> Tensor {
+    randn(shape, &mut Sampler::new(seed), DType::F32, &Device::Cpu).unwrap()
+}
+
+#[test]
+fn a_few_rows_match_candles_product_with_and_without_bias() {
+    // in features past one vector width and not a multiple of it, so the tail is summed too
+    let w = random(&[300, 70], 1);
+    let b = random(&[300], 2);
+    for shape in [
+        vec![70],
+        vec![1, 70],
+        vec![1, 1, 70],
+        vec![3, 70],
+        vec![2, 2, 70],
+        vec![5, 70],
+    ] {
+        let x = random(&shape, 3);
+        for bias in [None, Some(b.clone())] {
+            let layer = Linear::dense(w.clone(), bias.clone());
+            let got = layer.forward(&x).unwrap();
+            // candle's product takes a vector as one row
+            let want = if x.rank() == 1 {
+                with_candle(&x.unsqueeze(0).unwrap(), &layer)
+                    .unwrap()
+                    .squeeze(0)
+                    .unwrap()
+            } else {
+                with_candle(&x, &layer).unwrap()
+            };
+            assert_eq!(got.dims(), want.dims(), "{shape:?}");
+            assert_close(&got, &want, 1e-5, 1e-5, &format!("{shape:?} bias {}", bias.is_some()));
+            let rows: usize = shape[..shape.len() - 1].iter().product();
+            assert_eq!(
+                few_rows(&x, &[&layer]).unwrap().is_some(),
+                rows <= FEW_ROWS,
+                "{shape:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn many_layers_in_one_pass_match_each_alone() {
+    // large enough to go to the compute pool
+    let x = random(&[1, 2, 256], 4);
+    let layers = [
+        Linear::dense(random(&[512, 256], 5), Some(random(&[512], 6))),
+        Linear::dense(random(&[128, 256], 7), None),
+        Linear::dense(random(&[130, 256], 8), None),
+    ];
+    let refs: Vec<&Linear> = layers.iter().collect();
+    let got = linear_many(&x, &refs).unwrap();
+    for (g, l) in got.iter().zip(&layers) {
+        assert_close(g, &with_candle(&x, l).unwrap(), 1e-4, 1e-5, "one pass");
+    }
+}
+
+#[test]
+fn other_dtypes_and_a_wrong_shape_go_to_candle() {
+    let w = random(&[8, 6], 9).to_dtype(DType::BF16).unwrap();
+    let x = random(&[1, 6], 10);
+    let layer = Linear::dense(w, None);
+    assert!(few_rows(&x, &[&layer]).unwrap().is_none());
+    assert_eq!(layer.forward(&x).unwrap().dtype(), DType::BF16);
+    let wrong = Linear::dense(random(&[8, 5], 11), None);
+    assert!(few_rows(&x, &[&wrong]).unwrap().is_none());
+    assert!(wrong.forward(&x).is_err());
+}
+
+#[test]
+fn a_strided_input_is_made_contiguous() {
+    let w = random(&[16, 4], 12);
+    let x = random(&[4, 2], 13).t().unwrap();
+    let layer = Linear::dense(w, None);
+    let got = layer.forward(&x).unwrap();
+    assert_close(
+        &got,
+        &with_candle(&x.contiguous().unwrap(), &layer).unwrap(),
+        1e-5,
+        1e-5,
+        "strided",
+    );
+}

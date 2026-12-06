@@ -192,3 +192,70 @@ fn a_left_padded_batch_stays_finite_through_two_layers() {
     let padded_real = two.narrow(0, 0, 1).unwrap().narrow(2, 2, 2).unwrap();
     assert_close(&padded_real, &alone_two, 1e-5, 1e-5, "real rows of the padded batch");
 }
+
+fn random(shape: &[usize], seed: u64) -> Tensor {
+    crate::ops::randn(shape, &mut crate::ops::Sampler::new(seed), DType::F32, &Device::Cpu).unwrap()
+}
+
+#[test]
+fn the_direct_path_for_a_few_queries_matches_the_general_one() {
+    // keys and values as a cache's view: the first 7 of a buffer of 12 positions, not contiguous
+    let k_buf = random(&[2, 2, 12, 16], 1);
+    let v_buf = random(&[2, 2, 12, 8], 2);
+    let k = k_buf.narrow(2, 0, 7).unwrap();
+    let v = v_buf.narrow(2, 0, 7).unwrap();
+    // a left-padded row: the second batch row's first three keys are padding
+    let mask = Tensor::new(&[[1u32, 1, 1, 1, 1, 1, 1], [0, 0, 0, 1, 1, 1, 1]], &Device::Cpu)
+        .unwrap()
+        .reshape((2, 1, 1, 7))
+        .unwrap();
+    let float_mask = random(&[2, 1, 1, 7], 3);
+    for sq in 1..=FEW_QUERIES {
+        let q = random(&[2, 4, sq, 16], 4 + sq as u64);
+        let cases = [
+            ("plain", SdpaOptions::default()),
+            (
+                "causal below the cache",
+                SdpaOptions {
+                    causal: Causal::BottomRight,
+                    ..Default::default()
+                },
+            ),
+            (
+                "padding mask, causal",
+                SdpaOptions {
+                    attn_mask: Some(&mask),
+                    causal: Causal::Offset(7 - sq as isize),
+                    ..Default::default()
+                },
+            ),
+            (
+                "float mask, scale",
+                SdpaOptions {
+                    attn_mask: Some(&float_mask),
+                    scale: Some(0.3),
+                    ..Default::default()
+                },
+            ),
+            (
+                "every key masked for the first query",
+                SdpaOptions {
+                    causal: Causal::Offset(-1),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (what, opts) in cases {
+            let got = scaled_dot_product_attention(&q, &k, &v, &opts).unwrap();
+            let want = general_path(&q, &k, &v, &opts).unwrap();
+            assert_eq!(got.dims(), &[2, 4, sq, 8]);
+            assert_close(&got, &want, 1e-5, 1e-5, &format!("{what}, {sq} queries"));
+        }
+    }
+    // without the batch dim
+    let q3 = random(&[4, 1, 16], 9);
+    let (k3, v3) = (k.get(0).unwrap(), v.get(0).unwrap());
+    let got = scaled_dot_product_attention(&q3, &k3, &v3, &SdpaOptions::default()).unwrap();
+    let want = general_path(&q3, &k3, &v3, &SdpaOptions::default()).unwrap();
+    assert_close(&got, &want, 1e-5, 1e-5, "(h, s, d)");
+}
