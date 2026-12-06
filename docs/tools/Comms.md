@@ -27,7 +27,10 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   is set up for it: [Mail-OAuth](../interfaces/Mail-OAuth.md)).
 - **Compose.** A new message, a reply or a forward from an account the user may send from, with undo send and
   scheduled sending. A message may go to Bcc only (its To is `undisclosed-recipients:;`). A send refused because the
-  right to send from the account was taken away says so, and the message stays open. Compose's `saveDraft`, `upload` and `send` take a `clientRef`, the client's own reference of the
+  right to send from the account was taken away says so, and the message stays open. A draft is saved a few seconds
+  after each change, when the composer is left, and when the page itself goes (browser Back or a link to another page,
+  the tab closed: posted with `keepalive`); one too long to post as the page goes has the browser ask before leaving.
+  A browser's new draft has a `clientRef` too, so that save and the one before it make one draft. Compose's `saveDraft`, `upload` and `send` take a `clientRef`, the client's own reference of the
   draft, so a client that queued the mail offline retries them after a lost answer safely: one draft is saved, a file is
   attached once, and a send that went through answers `duplicate` true (`EmailMessage.clientRef`, found only among the
   user's own messages; `clientApi` 3). A send that failed is not sent again by its ref (it may have gone out); the user

@@ -319,3 +319,82 @@ test("Compose inserts a whole block at the caret and reads the shared blocks aga
         el.remove();
     }
 });
+
+// COM-UI-041, December 5 review: a draft typed and left by browser Back to another document within the timed save's wait
+// was lost, since the page is not unmounted and only an unmount saved it. The page going (pagehide) posts it with keepalive,
+// with a save in flight under that save's saveRef and baseStamp; too much to post that way asks before the page goes.
+test("Compose posts what waits for its timed save as the page goes, one draft with a save in flight, and asks when it is too long", async () => {
+    const posted = [];
+    let hold = false;
+    const held = [];
+    moqui.request = async (url, options) => {
+        const path = String(url);
+        if (path.endsWith("/composeData")) return { json: { compose: { fromValue: "account:A", identityList: [{ value: "account:A", label: "Shared" }], kind: "new", to: [] } } };
+        if (path.endsWith("/saveDraft")) {
+            posted.push({ params: Object.assign({}, options.params), keepalive: !!options.keepalive });
+            if (hold && !options.keepalive) await new Promise((resolve) => held.push(resolve));
+            return { json: { emailMessageId: "Draft7", draftStamp: 101 } };
+        }
+        return { json: {} };
+    };
+    const { app, el, screen: compose } = mountMailScreen("Compose", {}, []);
+    const until = async (check, what) => {
+        const end = Date.now() + 4000;
+        while (!check()) {
+            if (Date.now() > end) throw new Error("Waited for " + what);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+    };
+    const keptAlive = () => posted.filter((post) => post.keepalive);
+    const pageHide = () => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+    try {
+        await until(() => compose.state === "ready", "Compose ready");
+        compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        compose.draft.subject = "Kept on Back";
+        compose.draft.body = "<p>Keep <strong>bold</strong> here.</p>";
+        await Vue.nextTick();
+        assert.ok(compose.saveTimer, "the timed save waits");
+        pageHide();
+        assert.equal(posted.length, 1, "posted as the page goes");
+        assert.ok(posted[0].keepalive, "with keepalive, which outlives the page");
+        assert.equal(posted[0].params.body, "<p>Keep <strong>bold</strong> here.</p>");
+        assert.equal(posted[0].params.subject, "Kept on Back");
+        assert.equal(posted[0].params.clientRef, compose.webRef, "a new draft's reference, so its first save and this are one draft");
+        assert.ok(posted[0].params.saveRef, "a saveRef of its own");
+        assert.ok(!compose.saveTimer, "the timed save is not posted again");
+        await until(() => compose.draft.emailMessageId === "Draft7" && compose.draftStamp === 101, "the answer taken as a save's");
+
+        // a save in flight: the post as the page goes has its saveRef and baseStamp, so either landing last is the draft's own
+        hold = true;
+        compose.draft.subject = "In flight";
+        await Vue.nextTick();
+        compose.save();
+        await until(() => held.length === 1, "the save in flight");
+        const flight = posted[posted.length - 1];
+        compose.draft.subject = "Typed after it";
+        await Vue.nextTick();
+        pageHide();
+        const late = keptAlive()[1];
+        assert.ok(late, "posted while the save is in flight");
+        assert.equal(late.params.subject, "Typed after it");
+        assert.equal(late.params.saveRef, flight.params.saveRef);
+        assert.equal(late.params.baseStamp, flight.params.baseStamp);
+        held.splice(0).forEach((resolve) => resolve());
+        hold = false;
+        await until(() => !compose.saving, "the save in flight answered");
+
+        // too long for a keepalive request: the browser asks before the page goes, and nothing is posted as it goes
+        compose.draft.body = "<p>" + "long text ".repeat(7000) + "</p>";
+        await Vue.nextTick();
+        const ask = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(ask);
+        assert.ok(ask.defaultPrevented, "asked before leaving");
+        const before = keptAlive().length;
+        pageHide();
+        assert.equal(keptAlive().length, before, "nothing posted over the limit");
+    } finally {
+        held.splice(0).forEach((resolve) => resolve());
+        app.unmount();
+        el.remove();
+    }
+});
