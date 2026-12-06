@@ -11,26 +11,13 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Overview's map (plans/Dev-HEMP.md 6, H8): the book's artifact diagram for one component on m-pan-zoom, its fixed
-    places (moqui.devAide.pure.hempMap, /devstatic/DevAide.js) with the group boxes and the book's arrows in one SVG layer
-    under the cards. A card is an artifact type with its count and coverage line (Overview.xml's overview transition,
-    OverviewServices.get#HempOverview) in its role's colours, the role's short form on it and spelled out in the legend;
-    selecting it opens its screen, or its section of the book where Dev AIDE has no screen yet. The header has the
-    component picker, Publish and the restart a change waits for. Below 600 px the page is the list twin,
-    OverviewList.xml. -->
+<!-- hemp: dev-aide:outline/Overview -->
 <template><div class="m-dev-overview" id="DevOverview">
-    <!-- hemp: dev-aide:outline/Overview -->
-    <m-dynamic-container v-if="narrow" id="OverviewList" :url="listUrl"></m-dynamic-container>
-    <template v-else>
-        <div class="row items-center no-wrap q-gutter-sm q-mb-sm" id="OverviewHeader">
+        <div class="ov-header q-mb-sm" id="OverviewHeader">
+            <h1>{{ t('Process overview') }}</h1>
             <div style="min-width: 14rem">
                 <m-drop-down v-if="components.length" v-model="component" name="overviewComponent" :options="components" :label="t('Component')"
                     @update:model-value="pick"></m-drop-down>
-            </div>
-            <div class="col text-caption m-muted">
-                {{ t('The artifacts of HEMP for one component, as the book draws them: each card opens its screen, or its section of the book.') }}
-                <a :href="aboutUrl" @click.prevent="go(aboutUrl)">{{ t('About HEMP') }}</a> ·
-                <a :href="listUrl" @click.prevent="go(listUrl)" id="OverviewListLink">{{ t('List') }}</a>
             </div>
             <q-btn v-for="root in siteRoots" :key="root.rootId" unelevated no-caps color="primary" :loading="busy === 'publish:' + root.rootId"
                 :label="t('Publish') + ' ' + root.siteChanges + (siteRoots.length > 1 ? ' ' + t('of') + ' ' + root.label : '')"
@@ -46,14 +33,124 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn v-if="restart.state !== 'running'" dense flat no-caps :label="t('Restart')" @click="restartNow"></q-btn>
             </template>
         </q-banner>
-        <q-banner v-if="hemp.startStory && hemp.component" dense class="q-mb-sm m-tonal" id="OverviewStartStory">
+        <q-banner v-if="loaded && hemp.startStory && hemp.component" dense class="q-mb-sm m-tonal" id="OverviewStartStory">
             {{ hemp.component }} {{ t('has no Process Story yet: start with a Process Story, the activities of its business process.') }}
-            <template v-slot:action><q-btn dense flat no-caps :label="t('Requirements')" @click="go('/qapps/dev/Requirements')"></q-btn></template>
+            <template v-slot:action><q-btn dense flat no-caps :label="t('Requirements')" @click="go(componentUrl('/qapps/dev/Requirements'))"></q-btn></template>
         </q-banner>
-        <div v-if="notes.length" class="text-caption m-muted q-mb-xs" id="OverviewNotes">{{ notes.join(' ') }}</div>
+        <div v-if="loaded && notes.length" class="text-caption m-muted q-mb-xs" id="OverviewNotes">{{ notes.join(' ') }}</div>
         <div v-if="error" role="alert" class="text-negative q-pa-sm">{{ error }}</div>
-        <!-- the map shows once both its places and the counts are in, so it never shows its cards without counts -->
-        <div v-if="!showMap && !error" class="q-pa-md m-muted" id="DevOverviewLoading">{{ t('Loading the Overview…') }}</div>
+        <nav class="ov-nav" :aria-label="t('Overview views')">
+            <q-tabs dense inline-label no-caps align="left" :model-value="view" @update:model-value="selectView">
+                <q-tab id="OverviewTabPhases" aria-controls="OverviewPhases" name="phases" icon="sym_o_grid_view" :label="t('Phases')"></q-tab>
+                <q-tab id="OverviewTabRelationships" aria-controls="OverviewRelationships" name="relationships" icon="sym_o_account_tree" :label="t('Relationships')"></q-tab>
+                <q-tab id="OverviewTabCoverage" aria-controls="OverviewCoverage" name="coverage" icon="sym_o_bar_chart" :label="t('Coverage')"></q-tab>
+            </q-tabs>
+            <div class="ov-links">
+                <a :href="viewUrl('diagram')" @click.prevent="selectView('diagram')" :aria-current="view === 'diagram' ? 'page' : null">{{ t('Full artifact diagram') }}</a>
+                <a :href="componentUrl('/qapps/dev/Boards')" @click.prevent="go(componentUrl('/qapps/dev/Boards'))">{{ t('Boards') }}</a>
+                <a :href="aboutUrl" @click.prevent="go(aboutUrl)">{{ t('HEMP book') }}</a>
+            </div>
+        </nav>
+        <div v-if="!available && !error" class="q-pa-md m-muted" id="DevOverviewLoading">{{ t('Loading the Overview…') }}</div>
+        <template v-if="available && view === 'phases'">
+            <div class="ov-grid" id="OverviewPhases" role="tabpanel" aria-labelledby="OverviewTabPhases">
+                <section v-for="phase in phases" :key="phase.key" class="ov-box ov-phase">
+                    <h2>
+                        <button v-if="narrow" type="button" :aria-expanded="expanded === phase.key" @click="expanded = expanded === phase.key ? '' : phase.key">
+                            {{ t(phase.title) }} <span aria-hidden="true">{{ expanded === phase.key ? '−' : '+' }}</span>
+                        </button>
+                        <a v-else :href="componentUrl(phase.url)" @click.prevent="go(componentUrl(phase.url))">{{ t(phase.title) }}</a>
+                        <span v-for="role in phaseRoles(phase.key)" :key="role.key" class="ov-role" :title="t(role.name)" :style="badge(role)">{{ role.key }}</span>
+                    </h2>
+                    <template v-if="!narrow || expanded === phase.key">
+                        <div class="ov-rows">
+                            <a v-if="narrow" :href="componentUrl(phase.url)" @click.prevent="go(componentUrl(phase.url))">{{ t('Phase summary') }}</a>
+                            <a v-for="row in phase.artifacts.filter(item => item.url)" :key="row.name" class="ov-row"
+                                :href="row.url" @click.prevent="go(row.url)" :title="[row.text, row.splitText].filter(Boolean).join(' · ')">
+                                <span>{{ t(row.name) }}</span><small>{{ countLabel(row) }}</small>
+                            </a>
+                            <div v-if="phase.key === 'ExistingSystem' && hemp.statesText" class="ov-states">
+                                <b>{{ t('Activity state') }}</b>
+                                <div v-if="hemp.states && hemp.states.length" class="ov-state-bar" aria-hidden="true">
+                                    <i v-for="state in hemp.states" :key="state.state" :data-state="state.state" :style="{flexGrow: state.count}"></i>
+                                </div>
+                                <div>{{ hemp.statesText }}</div>
+                            </div>
+                        </div>
+                        <div class="ov-footnote">{{ phaseNote(phase.key) }}</div>
+                    </template>
+                </section>
+            </div>
+            <div class="ov-key">
+                <span v-for="role in roles" :key="role.key"><b class="ov-role" :style="badge(role)">{{ role.key }}</b> {{ t(role.name) }}</span>
+            </div>
+        </template>
+        <section v-if="available && view === 'relationships'" id="OverviewRelationships" role="tabpanel" aria-labelledby="OverviewTabRelationships">
+            <div class="ov-bar"><h2>{{ t('Artifact relationships') }}</h2>
+                <label>{{ t('Focus') }} <select :value="focus.name" @change="chooseFocus($event.target.value)">
+                    <option v-for="card in cards" :key="card.name" :value="card.name">{{ t(card.name) }}</option></select></label>
+            </div>
+            <div class="ov-box ov-graph">
+                <template v-for="(stage, n) in stages" :key="stage.title">
+                    <div class="ov-stage" :style="{ gridColumn: 1 + 2 * n }">
+                        <h3>{{ t(stage.title) }}</h3>
+                        <div class="ov-nodes">
+                            <span v-if="!stage.items.length" class="m-muted">{{ t('None in the book diagram') }}</span>
+                            <div v-for="item in stage.items" :key="item.card.name" class="ov-slot">
+                                <div class="ov-node" :class="{ 'ov-focus': n === 1 }">
+                                    <small><b class="ov-role" :style="badge(item.card)">{{ item.card.role }}</b> {{ t(item.card.roleName) }}</small>
+                                    <strong v-if="n === 1">{{ t(item.card.name) }}</strong>
+                                    <a v-else :href="viewUrl('relationships', item.card.name)" @click.prevent="chooseFocus(item.card.name)">{{ t(item.card.name) }}</a>
+                                    <div>{{ countLabel(item.card) }}</div>
+                                    <template v-if="n === 1">
+                                        <small>{{ item.card.coverageText }}</small>
+                                        <a :href="item.card.url" @click.prevent="go(item.card.url)">{{ t(item.card.hasScreen ? 'Open artifact' : 'Open in the book') }}</a>
+                                    </template>
+                                    <small v-if="item.joint || item.dashed" class="ov-edge-label">{{ [item.joint, item.dashed ? t('Dashed arrow') : ''].filter(Boolean).join(' · ') }}</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div v-if="n !== 1" class="ov-wires" :style="{ gridColumn: n === 0 ? 2 : 4 }" aria-hidden="true">
+                        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                            <path v-for="(item, i) in stage.items" :key="item.card.name" :d="wire(n, i, stage.items.length)"
+                                fill="none" stroke="currentColor" stroke-width="1.6" vector-effect="non-scaling-stroke" :stroke-dasharray="item.dashed ? '5 4' : null"></path>
+                        </svg>
+                        <b v-if="n === 0 && stage.items.length && stage.items.every(item => item.joint)" class="ov-gate">AND</b>
+                        <span v-for="(item, i) in (n === 0 ? stage.items.slice(0, 1) : stage.items)" :key="item.card.name" class="ov-arrow"
+                            :style="{ top: (n === 0 ? 50 : 100 * (i + .5) / stage.items.length) + '%' }"></span>
+                    </div>
+                </template>
+            </div>
+        </section>
+        <section v-if="available && view === 'coverage'" id="OverviewCoverage" role="tabpanel" aria-labelledby="OverviewTabCoverage">
+            <div class="ov-box ov-summary">
+                <div v-for="metric in metrics" :key="metric.label"><strong>{{ metric.value == null ? '—' : metric.value }}</strong>{{ t(metric.label) }}</div>
+                <div>
+                    <b>{{ t('Activity state') }}</b>
+                    <div v-if="hemp.states && hemp.states.length" class="ov-state-bar" aria-hidden="true">
+                        <i v-for="state in hemp.states" :key="state.state" :data-state="state.state" :style="{flexGrow: state.count}"></i>
+                    </div>
+                    <span>{{ hemp.statesText || t('No activities') }}</span>
+                </div>
+            </div>
+            <h2>{{ t('Coverage by phase') }}</h2>
+            <div class="ov-box"><table class="ov-table"><thead><tr>
+                <th>{{ t('Process phase') }}</th><th>{{ t('Measure') }}</th><th>{{ t('Coverage') }}</th><th>{{ t('Open artifact') }}</th>
+            </tr></thead><tbody>
+                <tr v-for="row in measures" :key="row.phase">
+                    <th scope="row">{{ t(row.phaseTitle) }}</th><td>{{ t(row.label) }}</td>
+                    <td>{{ measureText(row) }}<progress v-if="row.fraction != null" :value="row.fraction" max="1" :aria-label="t(row.label)"></progress></td>
+                    <td><a :href="row.url" @click.prevent="go(row.url)">{{ t(row.name) }}</a></td>
+                </tr>
+            </tbody></table></div>
+        </section>
+        <div v-if="available && !showMap" class="ov-books"><b>{{ t('In the book') }}</b>
+            <a v-for="card in cards.filter(item => !item.hasScreen)" :key="card.name" :href="card.bookUrl" @click.prevent="go(card.bookUrl)">{{ t(card.name) }}</a>
+        </div>
+        <div v-if="showMap" class="ov-bar"><h2>{{ t('Full artifact diagram') }}</h2>
+            <a :href="listUrl" @click.prevent="go(listUrl)" id="OverviewListLink">{{ t('List') }}</a>
+        </div>
         <m-pan-zoom v-if="showMap" ref="layer" class="m-dev-overview-map" height="calc(100vh - 13rem)" controls :min-zoom="0.2" :max-zoom="2"
             :aria-label="t('The HEMP artifacts of') + ' ' + hemp.component">
             <template v-slot:under>
@@ -100,21 +197,42 @@ along with this software (see the LICENSE.md file). If not, see
                     :title="t('About') + ' ' + card.name" @click.prevent="go(card.bookUrl)"><q-icon name="sym_o_help" size="16px"></q-icon></a>
             </div>
         </m-pan-zoom>
-    </template>
 </div></template>
 
 <script>
 module.exports = {
     inject: { mScreen: { default: null } },
     data() {
-        return { ready: false, loaded: false, loading: false, error: '', busy: '', component: '', hemp: {}, groups: [], siteRoots: [], hasSite: true,
+        return { ready: false, loaded: false, error: '', busy: '', component: '', hemp: {}, groups: [], phases: [], expanded: '', siteRoots: [], hasSite: true,
             restart: { needed: false }, map: null, requestNumber: 0 };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || '/qapps/dev/Overview'; },
         asked() { return ((this.mScreen && this.mScreen.parameters) || {}).component || ''; },
         narrow() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
-        showMap() { return this.ready && this.loaded; },
+        parameters() { return (this.mScreen && this.mScreen.parameters) || {}; },
+        view() { return ['relationships', 'coverage', 'diagram'].includes(this.parameters.view) ? this.parameters.view : 'phases'; },
+        available() { return this.ready && this.loaded; },
+        showMap() { return this.available && this.view === 'diagram'; },
+        roles() { return this.map.roles.concat([{key: 'QA', name: 'QA Technician', fill: '#e6eef9', ink: '#3e628d'}]); },
+        focus() { return this.cards.find(card => card.name === this.parameters.focus) || this.cards.find(card => card.name === 'Screen Outline'); },
+        stages() {
+            const neighbours = incoming => this.pure().hempConnections(this.map.arrows, this.focus.name, incoming)
+                .map(edge => ({...edge, card: this.cards.find(card => card.name === edge.name)}));
+            return [{title: 'Inputs', items: neighbours(true)}, {title: 'Selected artifact', items: [{card: this.focus}]},
+                {title: 'Outputs', items: neighbours(false)}];
+        },
+        measures() {
+            return this.pure().hempMeasures(this.hemp.cards || []).map(row => {
+                const phase = this.phases.find(item => item.key === row.phase);
+                return {...row, phaseTitle: phase.title, url: phase.artifacts.find(item => item.name === row.name).url};
+            });
+        },
+        counts() { return Object.fromEntries((this.hemp.cards || []).map(card => [card.name, card])); },
+        metrics() {
+            return [{label: 'Process stories', value: this.counts['High Level Test Scenario']?.coverageOf},
+                {label: 'Story activities', value: this.hemp.activities}, {label: 'Screen outlines', value: this.counts['Screen Outline']?.count}];
+        },
         listUrl() {
             const shown = this.component || this.asked;
             return this.base.replace(/Overview$/, 'OverviewList') + (shown ? '?component=' + encodeURIComponent(shown) : '');
@@ -138,22 +256,14 @@ module.exports = {
             return notes;
         }
     },
-    // The counts load on mount whichever form shows first, and again on a wide form that has none (a load that failed or
-    // was lost to a quick narrow and wide switch); the map's scripts load only for the wide form. Neither waits on the other.
     watch: {
         asked() { this.load(); },
-        narrow(now) {
-            if (now) return;
-            this.start();
-            if (!this.loaded && !this.loading) this.load();
-            else if (this.showMap) this.$nextTick(() => this.fitWidth());
-        },
         showMap(now) { if (now) this.$nextTick(() => this.fitWidth()); }
     },
     mounted() {
         this.addStyle();
         this.load();
-        if (!this.narrow) this.start();
+        this.start();
     },
     methods: {
         // the map's places and m-pan-zoom (/devstatic/DevAide.js, /js/WebrootCode.js), once; the counts load by themselves
@@ -170,6 +280,43 @@ module.exports = {
         pure() { return window.moqui.devAide.pure; },
         url(name) { return this.base + '/' + name; },
         go(url) { if (url) this.$root.setUrl(url); },
+        componentUrl(url) {
+            return this.component ? url + '?component=' + encodeURIComponent(this.component) : url;
+        },
+        viewUrl(view, focus, component) {
+            const query = new URLSearchParams();
+            const selected = component || this.asked || this.component;
+            if (selected) query.set('component', selected);
+            if (view !== 'phases') query.set('view', view);
+            if (view === 'relationships' && focus) query.set('focus', focus);
+            return this.base + (query.size ? '?' + query.toString() : '');
+        },
+        selectView(view) { this.go(this.viewUrl(view)); },
+        chooseFocus(name) { this.go(this.viewUrl('relationships', name)); },
+        phaseRoles(key) {
+            const keys = {Requirements: ['BA','EU'], ExistingSystem: ['BA'], UiDesign: ['UI'], TechnicalDesign: ['SA'],
+                Implementation: ['SD'], Review: ['BA','EU','UI','SA','QA']};
+            return keys[key].map(code => this.roles.find(role => role.key === code));
+        },
+        badge(role) { return {backgroundColor: role.fill, color: role.ink}; },
+        countLabel(row) {
+            const counted = this.counts[row.name];
+            if (counted && counted.count == null && !counted.dimmed) return this.t('Indexing…');
+            if (row.name === 'Idea to Incorporate') return this.counts['Requirement Statement']?.coverageText || this.t('Open');
+            return row.countText || this.t('Open');
+        },
+        phaseNote(key) {
+            const row = this.measures.find(item => item.phase === key);
+            return this.t(row.label) + ' · ' + this.measureText(row);
+        },
+        measureText(row) {
+            if (row.value == null) return this.t('Pending');
+            return row.total == null ? String(row.value) : row.value + ' / ' + row.total;
+        },
+        wire(stage, index, count) {
+            const y = 100 * (index + .5) / count;
+            return stage === 0 ? 'M0 ' + y + ' H50 V50 H100' : 'M0 50 H50 V' + y + ' H100';
+        },
         place(box) { return { left: box.x + 'px', top: box.y + 'px', width: box.width + 'px', height: box.height + 'px' }; },
         cardStyle(card) { return Object.assign(this.place(card), { background: card.fill, color: card.ink, borderColor: card.ink }); },
         arrowPath(arrow) { return this.pure().hempArrowPath(arrow); },
@@ -189,13 +336,14 @@ module.exports = {
         async load() {
             const serial = ++this.requestNumber;
             this.error = '';
-            this.loading = true;
+            this.loaded = false;
             try {
                 const result = await window.moqui.request(this.url('overview'), { params: this.asked ? { component: this.asked } : {} });
                 if (serial !== this.requestNumber) return;
                 const data = result.json || {};
                 this.hemp = data.hemp || {};
                 this.groups = data.groups || [];
+                this.phases = data.phases || [];
                 this.siteRoots = data.siteRoots || [];
                 this.hasSite = !!data.hasSite;
                 this.restart = data.restart || { needed: false };
@@ -204,8 +352,6 @@ module.exports = {
                 if (this.showMap) this.$nextTick(() => this.fitWidth());
             } catch (err) {
                 if (serial === this.requestNumber) this.error = this.errorText(err);
-            } finally {
-                if (serial === this.requestNumber) this.loading = false;
             }
         },
         // DevAide.js's errorText once it is loaded; the counts may fail before the map's scripts are in
@@ -215,7 +361,7 @@ module.exports = {
         },
         pick(value) {
             if (!value || value === this.asked) return;
-            this.$root.setUrl(this.base + '?component=' + encodeURIComponent(value));
+            this.go(this.viewUrl(this.view, this.parameters.focus, value));
         },
         confirm(title, message) {
             return new Promise((resolve) => this.$q.dialog({ title, message, cancel: true, persistent: false }).onOk(() => resolve(true)).onCancel(() => resolve(false)));
@@ -286,6 +432,86 @@ module.exports = {
                 'padding:0 4px;border:1px solid;border-radius:8px}' +
                 '.m-dev-hemp-about{position:absolute;top:6px;right:6px;color:inherit;opacity:.7;line-height:16px}.m-dev-hemp-about:hover{opacity:1}' +
                 '.m-dev-overview-legend{box-sizing:border-box;border:1px solid currentColor;border-radius:4px;padding:10px 14px;font-size:14px}';
+            style.textContent += `
+.m-dev-overview {--ov-line:var(--m-border,#cbd6da);--ov-panel:var(--m-panel-bg,Canvas);--ov-tint:color-mix(in srgb,currentColor 4%,var(--ov-panel));font-variant-numeric:tabular-nums}
+.m-dev-overview .ov-header,.ov-nav,.ov-links,.ov-bar,.ov-books,.ov-key {display:flex;align-items:center;gap:.85rem;flex-wrap:wrap}
+.ov-header h1 {font-size:clamp(1.65rem,3vw,2.25rem);line-height:1.15;letter-spacing:-.035em;margin:0 auto 0 0;font-weight:650}
+.ov-nav {justify-content:space-between;border-bottom:1px solid var(--ov-line);margin:.6rem 0 1rem;gap:.35rem}
+.ov-nav .q-tab {min-height:40px}
+.ov-nav .q-tab--active {color:var(--m-link)}
+.ov-links,.ov-books,.ov-key {font-size:.86rem;gap:.45rem 1rem}
+.ov-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
+.ov-box,.ov-node {background:var(--ov-panel);border:1px solid var(--ov-line);border-radius:9px}
+.ov-phase {display:flex;flex-direction:column;overflow:hidden}
+.m-dev-overview h2 {font-size:1.25rem;line-height:1.25;letter-spacing:-.02em;font-weight:650;margin:1rem 0 .65rem}
+.ov-phase h2 {display:flex;align-items:center;flex-wrap:wrap;gap:.3rem;margin:0;padding:.65rem .85rem;background:var(--ov-tint);border-bottom:1px solid var(--ov-line);font-size:1.12rem}
+.ov-phase h2 a,.ov-phase button {color:inherit}
+.ov-phase h2 a,.ov-row,.ov-node>a:first-of-type {text-decoration:none}
+.ov-phase a:hover,.ov-node a:hover {text-decoration:underline}
+.ov-role {display:inline-block;border-radius:5px;padding:1px 5px;font-size:.69rem;font-weight:700;line-height:1.4}
+.ov-rows {padding:.28rem .85rem;flex:1}
+.ov-row {display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;padding:.32rem 0;line-height:1.25}
+.ov-row+.ov-row {border-top:1px solid var(--ov-line)}
+.ov-row small,.ov-node small,.ov-footnote,.ov-states {font-size:.8rem;color:var(--m-text-muted,inherit)}
+.ov-row small {text-align:right}
+.ov-footnote,.ov-states {padding:.5rem .85rem;background:var(--ov-tint)}
+.ov-key,.ov-books {padding:.65rem 0}
+.ov-books {border-top:1px solid var(--ov-line);margin-top:.4rem}
+.ov-bar {justify-content:space-between;margin:.6rem 0}
+.ov-bar h2 {margin:0}
+.ov-state-bar {display:flex;height:6px;overflow:hidden;border-radius:4px;margin:.35rem 0}
+.ov-state-bar i {background:#617783;border-right:1px solid var(--ov-panel)}
+.ov-state-bar [data-state="gap"],.ov-state-bar [data-state="not-supported"] {background:#aa7437}
+.ov-state-bar [data-state="designed"] {background:#8574ae}
+.ov-state-bar [data-state="implemented"],.ov-state-bar [data-state="accepted"] {background:#2b7d84}
+.ov-gate {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:1px solid var(--ov-line);border-radius:1rem;background:var(--ov-panel);padding:.15rem .3rem;font-size:.65rem}
+.ov-bar select {max-width:100%;padding:.35rem;border:1px solid var(--ov-line);border-radius:5px;color:inherit;background:var(--ov-panel);font:inherit}
+.ov-graph {display:grid;grid-template-columns:minmax(0,1fr) .22fr minmax(0,1fr) .22fr minmax(0,1fr);padding:1.1rem;min-height:26rem;background-image:radial-gradient(var(--ov-line) .7px,transparent .8px);background-size:15px 15px}
+.ov-stage,.ov-wires {grid-row:1;min-width:0}
+.ov-stage {display:flex;flex-direction:column}
+.ov-stage h3 {margin:0;height:2rem;font-weight:650;font-size:.83rem;text-transform:uppercase;line-height:1.45;letter-spacing:.045em}
+.ov-nodes {display:flex;flex-direction:column;justify-content:center;flex:1}
+.ov-slot {flex:1;display:flex;align-items:center;padding:.25rem 0;min-height:0}
+.ov-node {width:100%;padding:.55rem .8rem;line-height:1.35}
+.ov-node>a,.ov-node>strong {display:block;font-weight:650;font-size:1.08rem}
+.ov-node.ov-focus {padding:1rem;background:color-mix(in srgb,var(--m-link,#287684) 8%,var(--ov-panel));border:2px solid var(--m-link,#287684)}
+.ov-focus>strong {font-size:1.4rem}.ov-focus>a {font-size:.86rem;margin-top:.6rem}
+.ov-edge-label {display:block}.ov-wires {position:relative;margin-top:2rem;color:var(--m-link,#287684)}
+.ov-wires svg {position:absolute;width:100%;height:100%}
+.ov-arrow {position:absolute;right:0;width:7px;height:7px;border-top:2px solid;border-right:2px solid;transform:translateY(-50%) rotate(45deg)}
+.ov-summary {display:grid;grid-template-columns:repeat(3,1fr) 1.5fr}
+.ov-summary>div {display:flex;justify-content:center;flex-direction:column;padding:.8rem 1rem;line-height:1.45}
+.ov-summary strong {font-size:1.9rem;line-height:1.1}
+.ov-table {border-collapse:collapse;width:100%;text-align:left}
+.ov-table th,.ov-table td {padding:.7rem .85rem;border-bottom:1px solid var(--ov-line);line-height:1.3}
+.ov-table thead {background:var(--ov-tint)}
+.ov-table tbody tr:last-child>* {border-bottom:0}
+.ov-table progress {display:block;width:6rem;max-width:100%;height:.4rem;accent-color:var(--m-link,#287684);margin-top:.3rem}
+@media (max-width: 1050px) {
+    .ov-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width: 700px) {
+    .ov-graph{display:flex;flex-direction:column;gap:1rem}
+    .ov-wires{display:none}
+    .ov-stage h3{height:auto}
+    .ov-summary{grid-template-columns:repeat(2,1fr)}
+    .ov-table thead{position:absolute;clip-path:inset(50%)}
+    .ov-table tbody,.ov-table tr{display:block}
+    .ov-table tr{padding:.65rem .85rem;border-bottom:1px solid var(--ov-line)}
+    .ov-table tbody tr:last-child{border:0}
+    .ov-table tbody tr>*{display:block;padding:.15rem 0;border:0}
+    .ov-table td:last-child{margin-top:.25rem}
+}
+@media (max-width: 599px) {
+    .ov-nav .q-tab__icon{display:none}
+    .ov-nav .q-tab__label{margin-left:0}
+    .ov-grid{grid-template-columns:minmax(0,1fr);gap:.4rem}
+    .ov-links{padding:.4rem 0}
+    .ov-phase h2{border:0}
+    .ov-phase button{background:none;border:0;font:inherit;text-align:left;cursor:pointer;padding:.2rem 0;flex:1}
+    .ov-header h1{width:100%}
+}
+`;
             document.head.appendChild(style);
         }
     }

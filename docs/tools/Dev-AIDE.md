@@ -52,7 +52,7 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 
 | Menu | Path (`/qapps/dev/...`) | What |
 | --- | --- | --- |
-| **Overview** (the default) | `Overview` | The book's artifact diagram for one component, a card per artifact type with its count and coverage line, each opening its screen (or its book section); in its header the component picker, Publish of each root's unpublished site changes and the restart a change waits for. The list twin, `OverviewList`, is the terminal's and a phone's |
+| **Overview** (the default) | `Overview` | Six process phases, artifact relationships and coverage for one component. Links to the full book diagram, Boards and Book. Component picker, Publish and restart controls. The terminal opens the grouped list in `OverviewList`. |
 | **Requirements** | `Requirements` | Its page (`Summary`), Business Case (`Requirements/BusinessCase`), Process Story (`Requirements/Stories`: Find, Edit, View), Actor Definition (`Requirements/Actors`), Requirement Statement (`Requirements/Statements`, with the Ideas to Incorporate) and Experience Story (`Requirements/Experience`) |
 | **Existing System** | `ExistingSystem` | Its page (`Summary`) and Overlaps and Gaps (`ExistingSystem/Analysis`): a story's activities with their Overlap and Gap Descriptions and state ([Existing System](#existing-system)) |
 | **User Interface Design** | `UiDesign` | Its page (`Summary`), Screen Outline (`UiDesign/Outlines`: the outlines with Create screen, Finish and attached images) and Screen Flow Diagram (`UiDesign/Flow`) ([User Interface Design](#user-interface-design)) |
@@ -77,16 +77,16 @@ carry the tags. Pick `dev-aide` in the Overview to see it, and check it with
 
 ### The Overview
 
-The Overview ([Dev-HEMP §6](../../plans/Dev-HEMP.md#6-overview-and-trace)) draws the book's artifact diagram for one
-component on a pan-and-zoom layer (`Overview.qvue`): Requirements top left, the Gap and Overlap Descriptions to its
-right, Design below right, Implementation below left, Business Implementation under it, Test Definition at the bottom
-and the role legend top right, with the book's arrows, dashed where the book dashes them. The places are fixed
-(`pure.hempMap` in `screen/devstatic/DevAide.js`, checked by the client spec). Each card is in its role's colours and
-carries the role's short form, which the legend spells out; it shows the artifact's count and one coverage line, and
-opens the artifact's screen, or its section of the book where Dev AIDE has no screen yet. Graphic Design, End User
-Documentation and the Deployment and Migration Plan are dimmed. Below 600 px, and in the terminal, the page is the list
-twin (`OverviewList.xml`): a heading per group and a row per card with its count, coverage, split by component, maker
-and About.
+**Phases** opens with six panels in menu order. Each links to the phase summary and its working screens, including
+Implementation Review. A panel expands in place on a phone. **Relationships** (`?view=relationships`) opens on Screen
+Outline. Select an input or output to follow a connection, or use Focus to jump to any artifact. The view reads the
+same arrows, dashes and joint inputs as the full diagram. **Coverage** (`?view=coverage`) shows the component totals,
+activity states and one measure for each phase, with links to their owning screens. Progress bars show a proportion
+when the total is positive. Counts that depend on the index show their pending state.
+
+**Full artifact diagram** (`?view=diagram`) opens the book's role-coloured cards, arrows and legend on the pan-and-zoom
+layer. Its List link opens `OverviewList.xml`, the grouped artifact list also shown in the terminal. A book-only
+artifact links to its chapter. See the [Overview design](../../plans/Dev-HEMP.md#6-overview-and-trace).
 
 The counts are one call, `OverviewServices.get#HempOverview` (`src/overview.rs`, view tier), for the component picked
 (the site component by default; the picker offers the components with a `hemp/` set). It reads the component's `hemp/`

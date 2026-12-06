@@ -237,6 +237,8 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         answer.groups[0].artifacts.find(row => row.name == "Process Story").countText == "2 stories, 11 activities"
         answer.groups[0].artifacts.find(row => row.name == "Process Story").url ==
             "/qapps/dev/Requirements/Stories?component=example"
+        answer.phases.map(phase => phase.key).join(",") == "Requirements,ExistingSystem,UiDesign,TechnicalDesign,Implementation,Review"
+        answer.phases[5].artifacts.some(row => row.name == "Implementation Review" && row.url == "/qapps/dev/Review/Implementation?component=example")
         typeof answer.restart.needed == "boolean"
         // the list
         page.status == 200

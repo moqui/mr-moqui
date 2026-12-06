@@ -695,6 +695,11 @@ text), and of two rounds that started together the later in file order.
 
 ## 6. Overview and trace
 
+**Browser Overview (amended after HEMP-B01).** Phases is the landing tab, with six phase panels that expand on a
+phone. Relationships follows one artifact through the map below. Coverage shows one measure per phase and opens its
+owning screen. All three retain the selected component and link to the full artifact diagram. The review includes
+the three tabs and the reference views. [HEMP UI review](ui-review-dev-aide-hemp.md#hemp-01--find-the-work-from-the-overview-and-the-book)
+
 **The map.** One page for one component, in the diagram's arrangement: Requirements top left, the gap and overlap
 cards to its right, Design below right, Implementation below left, Business Implementation under it, Test Definition
 at the bottom, and the role legend top right. Each card is an artifact type: its name, a count, one coverage line,
@@ -738,8 +743,8 @@ coverage line. Its line was "specs a scenario names", but a scenario's spec is w
   (H18); for any other component they are its own.
 - The counts come from one service call (§3.5: the component's `hemp/` files, and the index for what they link to). A
   component with no `hemp/` shows the map with zeros and "Start with a Process Story".
-- The cards' positions are constants in the page's script, tested as the Browser's layout is. At phone width and in
-  the terminal the same data is a list: a heading per group, a row per card with its count, coverage and link, in
+- The cards' positions are constants in the page's script, tested as the Browser's layout is. In the terminal, and from the diagram's List link,
+  the same data is a list: a heading per group, a row per card with its count, coverage and link, in
   the process's order.
 
 **The trace.** From a story row, an outline element, a card's list, or "Designed by" on an entity, service or screen

@@ -377,6 +377,45 @@
         });
     };
 
+    // One hop of the book diagram. Preserve the joint input (and its dashed branch) when following the AND gate.
+    pure.hempConnections = (arrows, focus, incoming) => {
+        const source = incoming ? "to" : "from";
+        const target = incoming ? "from" : "to";
+        const connections = [];
+        for (const edge of arrows.filter((item) => item[source] === focus)) {
+            if (edge[target] !== "and") {
+                connections.push({name: edge[target], dashed: !!edge.dashed});
+                continue;
+            }
+            const partners = arrows.filter((item) => item.to === "and" && item.from !== focus).map((item) => item.from);
+            for (const branch of arrows.filter((item) => item[source] === "and")) {
+                connections.push({name: branch[target], dashed: !!(edge.dashed || branch.dashed),
+                    joint: incoming ? "AND" : "With " + partners.join(" + ")});
+            }
+        }
+        return connections;
+    };
+
+    // The six questions use the same raw counts as the cards. A missing count is distinct from a measured zero.
+    pure.hempMeasures = (cards) => {
+        const card = (name) => cards.find((item) => item.name === name) || {};
+        const measures = [
+            ["Requirements", "Business Case", "Activities linked to a business objective", true],
+            ["ExistingSystem", "Gap Description", "Activities without analysis", false],
+            ["UiDesign", "Screen Outline", "Gap activities covered by an outline", true],
+            ["TechnicalDesign", "Data Mapping", "Fields without a data mapping", false],
+            ["Implementation", "Screen", "Outlines with a finished screen", true],
+            ["Review", "High Level Test Scenario", "Stories with a high level test scenario", true]
+        ];
+        return measures.map(([phase, name, label, progress]) => {
+            const item = card(name);
+            const finished = name === "Screen";
+            const value = finished ? item.count : item.coverage;
+            const total = finished ? card("Screen Outline").count : item.coverageOf;
+            return {phase, name, label, value, total, fraction: progress && value != null && total > 0 ? value / total : null};
+        });
+    };
+
     // The visual views of a file tab (plans/archive/design-dev-aide.md 5.2): each matches the file's root element, and its script
     // loads on first use and registers its component. A view edits the tab's buffer by the operations of the lossless
     // XML layer, so Text and the view share one undo history and one Save.

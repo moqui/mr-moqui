@@ -124,6 +124,21 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.ok(!dashed.includes("Process Story > and"));
     assert.equal(pure.hempArrowPath({ points: [[0, 0], [10, 0], [10, 5]] }), "M0 0 L10 0 L10 5");
     assert.equal(pure.hempJoinPath({ x: 0, y: 0, width: 72, height: 80 }), "M0 0 L32 0 A40 40 0 0 1 32 80 L0 80 Z");
+    assert.deepEqual(pure.hempConnections(map.arrows, "Screen Outline", true), [
+        { name: "Process Story", dashed: false, joint: "AND" }, { name: "Gap Description", dashed: true, joint: "AND" }
+    ]);
+    assert.ok(pure.hempConnections(map.arrows, "Process Story", false).some((edge) =>
+        edge.name === "Screen Outline" && edge.joint === "With Gap Description"));
+    assert.deepEqual(pure.hempConnections(map.arrows, "Deployment and Migration Plan", false), []);
+    const measures = pure.hempMeasures([
+        { name: "Screen Outline", count: 4, coverage: 0, coverageOf: 0 }, { name: "Screen", count: 2 },
+        { name: "Gap Description", coverage: 0, coverageOf: 11 }
+    ]);
+    assert.equal(measures.find((row) => row.name === "Screen").fraction, 0.5);
+    assert.equal(measures.find((row) => row.name === "Screen Outline").fraction, null);
+    assert.equal(measures.find((row) => row.name === "Gap Description").fraction, null);
+    assert.equal(measures.find((row) => row.name === "Gap Description").value, 0);
+    assert.equal(measures.find((row) => row.name === "Data Mapping").value, undefined);
     // a card moved onto another, an arrow off its card, a role the legend lacks
     const broken = JSON.parse(JSON.stringify(map));
     broken.cards[1].x = broken.cards[3].x;

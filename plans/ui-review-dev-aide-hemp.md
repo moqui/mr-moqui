@@ -1,6 +1,6 @@
 # MR Moqui — UI review: Dev AIDE HEMP
 
-**December 6, 2026 · Draft for review.** The screen inventory was checked against the completed Dev-HEMP plan and the current Dev AIDE component. All live activities are pending.
+**December 6, 2026 · Draft for review.** First live batch HEMP-B01 covers the Overview, phase entry points and story navigation. The [batch record and layout comparison](#hemp-b01--overview-and-application-navigation) give the baseline measurements and approved layouts. HEMP-01 includes the three implemented tabs and the full diagram.
 
 ## 1. Purpose, scope and sources
 
@@ -23,8 +23,11 @@ Paths below are relative to `/qapps/dev/` and correspond to XML files under the 
 
 | Route | Children and surfaces | Activity |
 | --- | --- | --- |
-| `Overview`, `OverviewList` | Default landing page, diagram, component picker, count and coverage lines, upstream split, list on phone and terminal, no-site link to Repositories, indexing notice and restart/rebuild banner. Publish on the diagram and `OverviewList/Publish` on the list. | 01, 05, 13, 17 |
-| `Requirements`, `ExistingSystem`, `UiDesign`, `TechnicalDesign`, `Implementation`, `Review`, `Boards` | Each opens its own `Summary`. Follow the activity, roles, artifact rows and About from the selected component. | 01 |
+| `Overview` (Phases) | Six phase panels with summary links, roles, artifacts and counts. Expand on a phone. Shared component picker, Boards, book, site setup, Publish, index notice and restart banner. | 01, 05, 13, 17 |
+| `Overview?view=relationships` | Focus picker and neighbour links, joint and dashed connections, selected artifact or book section. `focus` names the artifact. | 01 |
+| `Overview?view=coverage` | Story, activity and outline totals, state breakdown and six measures with links to the owning screens. | 01, 05 |
+| `Overview?view=diagram`, `OverviewList` | Full book diagram with pan, zoom, role legend, About and List. Terminal grouped list and its `OverviewList/Publish` dialog. | 01, 05, 13, 17 |
+| `Requirements`, `ExistingSystem`, `UiDesign`, `TechnicalDesign`, `Implementation`, `Review`, `Boards` | The six process phases open their own `Summary`. Boards opens `List` and also offers `Summary`. Follow the activity, roles, artifact rows and About from the selected component. | 01 |
 | `Book` | Contents, chapter and section links, figures, search results and missing chapter. Also reached through contextual help and Open in Book. | 01 |
 | `Requirements/Actors` | Actor rows, glossary and each actor's activities. | 02 |
 | `Requirements/BusinessCase`, `Requirements/Statements`, `Requirements/Experience` | Each has its own `Links` child for Activities. Business Case and Experience each have Read and Edit views. Statements tracks open and incorporated ideas. | 02, 04, 15 |
@@ -60,7 +63,9 @@ The HEMP header, link picker and technical dialogs are shared across these route
 
 As a viewer, open Dev AIDE, pick the populated site and open a counted artifact from its card. Then find the same destination from the phase Summary. Compare the diagram and list with a hand count including a detailed upstream story, then open Overview with the empty fixture's component parameter and follow its starting guidance. The picker normally offers components with HEMP sets. On a populated fixture, compare the indexing notice during startup with the counts after the index is ready.
 
-On the phone and in the terminal, use the list's group, maker and coverage text to find the same artifact. Open each phase Summary and check its destinations, including a book-only artifact. From an artifact's help, open the named section in Book, find a figure, search for a phrase, try a search with no hits and reopen the original item. Use keyboard input to open a card and its About link separately. Check the diagram's role abbreviations against the legend and the solid and dashed arrows against the book's artifact diagram. Graphic Design, End User Documentation and Deployment and Migration Plan should lead to their book sections. Find Implementation Review and Boards from the menu. Try an unknown Book chapter and recover through Contents.
+On Phases, find all six phases at laptop width. On a phone, expand Requirements, open Process Story and repeat with Implementation Review in Review. Use the persistent Boards, Book and Full artifact diagram links. On Relationships, start on Screen Outline and compare its two joint inputs and four outputs with the full diagram. Follow a dashed edge, change focus with the picker, visit an isolated book-only artifact and return with Back. On Coverage, reconcile each measure with its owning screen. Include an empty component, a zero numerator with a positive total, an unbuilt index and a site with upstream counts. Switch components on each tab and reopen a copied focus URL. Check keyboard operation, active tab, contrast and horizontal overflow at both widths.
+
+From the diagram on the phone and directly in the terminal, use the list's group, maker and coverage text to find the same artifact. Open each phase Summary and check its destinations, including a book-only artifact. From an artifact's help, open the named section in Book, find a figure, search for a phrase, try a search with no hits and reopen the original item. Use keyboard input to open a card and its About link separately. Check the diagram's role abbreviations against the legend and the solid and dashed arrows against the book's artifact diagram. Graphic Design, End User Documentation and Deployment and Migration Plan should lead to their book sections. Find Implementation Review and Boards from the menu. Try an unknown Book chapter and recover through Contents.
 
 ### HEMP-02 — Connect an expert user's account to the business objective
 
@@ -168,9 +173,9 @@ For later fixes, choose a focused regression for the failed behavior. Full story
 
 | Activity | First live evidence to retain | Status |
 | --- | --- | --- |
-| HEMP-01 | Same component and count in diagram/list, phase destination and book section | Pending |
+| HEMP-01 | Phases, Relationships, Coverage, full diagram and terminal list. Baseline map, list, phase and book handoffs in HEMP-B01 | Exercised / partial · HEMP-B01 |
 | HEMP-02 | Objective and activity read from both ends, actor rename | Pending |
-| HEMP-03 | Ordered story before/after restore, printed detail and time flow | Pending |
+| HEMP-03 | Find → View, expanded story and read-only context. Editing, restore, time flow and print await review. | Exercised / partial · HEMP-B01 |
 | HEMP-04 | Competing saves, moved reference and rewritten files | Pending |
 | HEMP-05 | Analysis, story row and Overview for the same activity | Pending |
 | HEMP-06 | Outline, prototype, finished screen and corresponding state | Pending |
@@ -186,9 +191,51 @@ For later fixes, choose a focused regression for the failed behavior. Full story
 | HEMP-16 | Renamed service and board link, pull warning and trace after repair | Pending |
 | HEMP-17 | Site template story, component/worktree selection and read-only handoff | Pending |
 
-**Findings.** No live findings recorded. Give each observed issue a stable `HEMP-UI-001`-style ID, priority, activity, evidence and recheck outcome. Record which branch failed and how the reviewer recovered.
+**Findings.** HEMP-B01 records the first two findings. Retain the ID, priority, activity, evidence and recheck outcome as each is addressed.
 
-**Batch record.** December 6, 2026 · Source inventory and activity design at `104a293a6`. The second source pass added HEMP-15–17 and the handoffs to existing tools. All 17 activities await a live review. For each later batch, record the build, identities, fixture revisions, modes, observed branch outcomes and remaining checks. Link the receipts under `mr-moqui-info/ui-review/`.
+**Batch record.** December 6, 2026 · Source inventory and activity design at `104a293a6`. The second source pass added HEMP-15–17 and the handoffs to existing tools. All 17 activities were pending at that point. For each later batch, record the build, identities, fixture revisions, modes, observed branch outcomes and remaining checks. Link the receipts under `mr-moqui-info/ui-review/`.
+
+
+### HEMP-B01 — Overview and application navigation
+
+December 6, 2026. Material light in Chrome 158.0.8127.107, demo administrator, fresh loopback runtime with the framework, webroot, tools, basic-comms, dev-aide and example. The setup spec ClientFixtures reported 20 passed, 0 failed. The checkout was at `686778124` and used the existing release binary identified in the receipt. The fixture had no configured site and its artifact index was building. Counts below describe that snapshot.
+
+| Branch | Observed result | Still open |
+| --- | --- | --- |
+| HEMP-01 · Component and entry points | The dev-aide diagram's Process Story card opened Find in that component. Its 7 stories and 104 activities agreed with the Requirements summary. From the example component, List → Screen Outline reached “Screen Outlines of example”. Requirements → About Requirements opened the Gathering Requirements chapter. | Site/upstream count split, empty component, book search and error recovery, keyboard, dark theme and TUI. |
+| HEMP-01 · Phase navigation | All six process sections opened Summary. Each explained the phase and offered artifact links. Boards opened its list directly with New board, Draw sketch and Open a story as a board. The empty set displayed “No boards yet”. The server also logged a missing-directory error from `list#Directory` for `hemp/board`; recheck the empty-set path in HEMP-07. | Compare default destinations with a returning author on a writable site. |
+| HEMP-03 · Reading a story | Find → View opened The Story of HEMP as prose with its detailed stories expanded. The selected component and read-only reason remained visible. | Authoring, alternate flows, print and restoration. |
+
+| Finding | Evidence and recommendation | Status |
+| --- | --- | --- |
+| HEMP-UI-001 · P2 · HEMP-01 | At the initial zoom, **7 of 23** cards fit entirely inside the 1424 × 692 diagram pane at 1440 × 900. At 1920 × 1080, **12 of 23** fit. Screen Outline was below the laptop pane. List provided a working route. Give all six phases a visible entry point before the first pan and retain the book diagram as a reference. | Implemented · rechecked on laptop |
+| HEMP-UI-002 · P3 · HEMP-01 | At 390 × 844, the list fit the width but reached **2,757 px** in height. The first Process Story link began at **y=577** below the introduction, setup, picker and index/state messages. Put the component and six expandable phase headings first and open the selected phase in place. | Implemented · rechecked on phone |
+
+**Application structure.** Keep the six book phases in menu order. Give each phase a direct work destination alongside its explanatory Summary, as Boards already does. For example, offer Overlaps and Gaps and Implementation Review directly to returning users. Preserve the component/root on each route, the read-only explanation and the existing About-to-chapter link. Keep Workspace, Repositories, Artifacts, Tasks and Settings together as tools accessible from any phase. Boards serves multiple phases and deserves a persistent entry from both story and design work.
+
+Several artifact names share a screen. On the example map, both Gap Description and Overlap Description opened the same Analysis URL. Functional Wireframe and Screen Outline both opened Outlines. Keep the book's vocabulary and let the chosen card select the relevant rows or panel. Expose Implementation Review on the landing page alongside the test scenarios. In the current diagram the Review destination is accessible through the menu and its Summary.
+
+**Overview proposals.** Each image uses the dev-aide counts above in a 1440 × 900 viewport. These are static layout studies.
+
+| Layout | Best use | Tradeoff |
+| --- | --- | --- |
+| **Phase grid · recommended default** | All six phase panels end by y=732. The user can open a named artifact or read a coverage line without panning. The same order can become an accordion on a phone. | The exact dependency arrows require another view. |
+| **Relationship focus** | Selecting Screen Outline keeps its two inputs and four outputs legible, including the book's dashed connections. Offer the full book diagram here. | It takes another selection to understand a different artifact. |
+| **Coverage worklist** | Compare one measurable question per phase and open the owning screen. For example, 83 of 104 gap activities appear in an outline, and 0 of 7 stories have a high level scenario. | Counts say little about how an unfamiliar artifact relates to its neighbors. |
+
+Full-size screenshots, all three layouts and the measured card bounds are in the sibling evidence repository under `ui-review/2026-12-06-dev-aide-hemp/`. The other 15 activities remain pending. No product changes were made in this batch.
+
+### Overview implementation check
+
+The approved phase grid is the landing view. Relationships and Coverage are companion tabs, and Full artifact diagram
+opens the original interactive map. All six panels fit at 1440 × 900. At 390 × 844 all six phase headings were visible
+before scrolling, and Enter expanded Requirements in place. In the dev-aide fixture, Screen Outline had two joint
+inputs and four outputs. Following Data Mapping and returning with Back restored Screen Outline. Coverage showed
+7 stories, 104 activities and 25 outlines, and its Data Mapping link preserved the component. The full diagram showed
+23 cards and opened the grouped list. The empty framework component showed zero totals and no progress bars.
+
+These checks exercise the Overview implementation. The site/upstream, role, terminal and broader workflow branches
+remain in the activity ledger for the next review.
 
 ## 7. Decisions
 

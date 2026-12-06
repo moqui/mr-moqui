@@ -14,11 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Overview" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Dev AIDE's landing page (plans/Dev-HEMP.md §6, H8, H16): the book's artifact diagram drawn for one
-        component, a card per artifact type with its count and coverage line, with what Home had in its header. The map
-        is the screen (Overview.xml with Overview.qvue, its places in devstatic/DevAide.js, its counts from
-        src/overview.rs); the list of the same cards by group is its twin (OverviewList.xml), which the terminal and a
-        phone show.</description>
+    <description>Dev AIDE's landing page for one component. Phases, Relationships and Coverage share the artifact
+        counts and header. The full artifact diagram opens the book's fixed map. The terminal opens the grouped list,
+        which is also linked from the full diagram.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Overview.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList/Publish.xml"/>
@@ -39,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ee8gx" kind="field" label="Component">
             <shows>the component the counts are of: the site component by default, else one with a hemp/ set</shows>
             <interaction>another component picked</interaction>
-            <response>the map, or the list, shows that component's counts</response>
+            <response>the current view shows that component's counts</response>
             <link type="designs" ref="story/HempProcess#a55og"/>
             <link type="designs" ref="story/HempProcess#ash91"/>
             <link type="designs" ref="story/HempProcess#as0if"/>
@@ -116,11 +114,30 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/Implement#ar4da"/>
         </element>
     </section>
+    <section id="sp3wx" title="Process overview">
+        <element id="e9p32" kind="link" label="Phases">
+            <shows>six phase panels with roles, artifact counts, coverage and links to the phase summary and each working screen</shows>
+            <interaction>expand a phase on a phone or open an artifact</interaction>
+            <response>the phase expands in place or the artifact opens for the selected component</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+        </element>
+        <element id="e42hw" kind="field" label="Relationships">
+            <shows>the selected artifact between its inputs and outputs in the book diagram, with joint inputs and dashed arrows</shows>
+            <interaction>choose another focus, select a neighbour, open the artifact or follow Full artifact diagram</interaction>
+            <response>show the new focus or open the chosen destination</response>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+        </element>
+        <element id="ect62" kind="link" label="Coverage">
+            <shows>story, activity and outline totals, activity states and one measure per phase</shows>
+            <interaction>open the artifact that owns a measure</interaction>
+            <response>its screen opens for the selected component</response>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+    </section>
     <section id="sujzd" title="Map">
         <description>the book's artifact diagram on a pan-and-zoom layer, at fixed places: the group boxes (Requirements
             top left, the gap and overlap cards to its right, Design below right, Implementation below left, Business
-            Implementation under it, Test Definition at the bottom), the role legend top right; below 600 px the page is
-            the list</description>
+            Implementation under it, Test Definition at the bottom), the role legend top right and a link to the grouped list</description>
         <element id="ef10e" kind="label" label="Start with a Process Story">
             <shows>only when the component has no activity yet: that it starts with a Process Story, and Requirements</shows>
             <link type="designs" ref="story/HempProcess#a55og"/>
