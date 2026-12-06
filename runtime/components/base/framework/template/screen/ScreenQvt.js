@@ -2165,6 +2165,13 @@
                     boardCfg.columns = known.columns;
                     boardCfg.flow = known.flow;
                 }
+                // column-labels: the app's titles of the columns it names, over their descriptions; columnLabels for a column the
+                // server did not list (a value of all-rows' rows)
+                const labels = v.labels ? v.labels() : {};
+                if (Object.keys(labels).length) {
+                    boardCfg.columns.forEach((column) => { if (Object.prototype.hasOwnProperty.call(labels, column.value)) column.label = labels[column.value]; });
+                    boardCfg.columnLabels = labels;
+                }
                 // group-fields: the Group by choice, each field with its title and, for a status field, its statuses and flow
                 if (v.groups.length) {
                     boardCfg.groups = v.groups.map((part) => {
@@ -2372,14 +2379,16 @@
             if (typeof value === "string") value = value.split(",");
             return Array.from(value || []).map((id) => (id === null || id === undefined ? "" : String(id).trim())).filter((id) => id && id !== "null");
         };
-        // The status flow of a record as get#StatusBar answers it (StatusServices.xml), for the status-bar element.
-        const statusBarData = (n) => {
+        // The status flow of a record as get#StatusBar answers it (StatusServices.xml), for the status-bar element; labels, the
+        // code of its labels (S.statusLabelsCode) as a function, gives the stages' titles by status id over their descriptions.
+        const statusBarData = (n, labels) => {
             const statusId = xn(at(n, "status-id"));
             if (!statusId || statusId === "null") return null;
             const readOnly = xn(at(n, "read-only")) === "true";
             const out = ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusBar").parameters({
                 statusId, statusTypeId: xn(at(n, "status-type-id")) || null, statusFlowId: xn(at(n, "status-flow-id")) || null,
-                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids"))
+                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids")),
+                statusLabels: labels ? labels() : null
             })).call() || {};
             const stages = Array.from(out.stages || []).map((stage) => ({ statusId: stage.statusId, label: stage.label, color: stage.color, state: stage.state }));
             const transitions = readOnly ? [] : Array.from(out.transitions || []).map((tr) => ({
@@ -2389,9 +2398,9 @@
             return { current, stages, transitions, readOnly };
         };
         // status-bar: the stage chips and the transition buttons of m-status-bar, the data written in (no request from the browser).
-        const statusBar = (n) => {
+        const statusBar = (n, labels) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
-            const bar = statusBarData(n);
+            const bar = statusBarData(n, labels);
             if (!bar) return;
             let url = null;
             if (at(n, "transition") && !bar.readOnly && bar.transitions.length) {
@@ -2792,7 +2801,8 @@
         const label = (name) => `{"name": ${lit(name)}, "label": ${labelOf(name)}}`;
         const badge = of(board, "badge-field");
         const groupNames = [of(board, "group-field")].concat(names(of(board, "group-fields"))).filter((name, index, all) => name && all.indexOf(name) === index);
-        // move-condition: whether the view's transition is offered for this render; null when the view has none
+        // move-condition: whether the view's transition is offered for this render; null when the view has none. column-labels: the
+        // board's titles by column value (labels), null when not given
         const moveCode = (el, what) => (el && attr(el, "move-condition") ? `() => ${S.heldCode(attr(el, "move-condition"), `moves of the ${what} of form-list ${attr(node, "name")}`)}` : "null");
         return `{"board": ${board ? bareLit(board) : "null"}, "calendar": ${calendar ? bareLit(calendar) : "null"}, "tree": ${tree ? bareLit(tree) : "null"},
             "keys": {"board": ${JSON.stringify(keyFields(board))}, "calendar": ${JSON.stringify(keyFields(calendar))}, "tree": ${JSON.stringify(keyFields(tree))},
@@ -2801,7 +2811,8 @@
             "fields": [${cardNames.filter((name) => byName[name]).map(part).join(",\n")}],
             "groups": [${groupNames.length > 1 ? groupNames.map(label).join(", ") : ""}],
             "rollups": [${names(of(tree, "rollup-fields")).map(label).join(", ")}],
-            "moves": {"board": ${moveCode(board, "view-board")}, "tree": ${moveCode(tree, "view-tree")}}}`;
+            "moves": {"board": ${moveCode(board, "view-board")}, "tree": ${moveCode(tree, "view-tree")}},
+            "labels": ${board && attr(board, "column-labels") ? `() => (${S.columnLabelsCode(attr(board, "column-labels"), `view-board of form-list ${attr(node, "name")}`)})` : "null"}}`;
     };
 
     // A form-list for the runtime: its attributes and its hidden-parameters, which every form of the list posts
@@ -3136,7 +3147,8 @@
         "html-view": widget("htmlView", false),
         "markdown-view": widget("markdownView", false),
         "code-view": widget("codeView", false),
-        "status-bar": widget("statusBar", true),
+        // status-bar: the node and its labels' code, run when the bar has a status
+        "status-bar": stmt((node) => `$v.statusBar(${wlit(node, true)}, ${attr(node, "labels") ? `() => (${S.statusLabelsCode(node)})` : "null"});\n`),
 
         "form-single": formSingleMacro,
         "form-list": formListMacro,

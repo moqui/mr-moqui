@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<entity-facade-xml type="seed">
+    <!-- This component's docs/ folder as a folder space for Knowledge: each folder a page, its README.md the folder's text
+        (mr-moqui docs/data/Revision-Management.md, Folder spaces). Read by everyone; seed data, so in every instance. Its
+        files are the installed software's: read only on a production instance, changed by administrators on another,
+        whose saves write the files in place. -->
+    <moqui.resource.wiki.WikiSpace wikiSpaceId="DOCS_BASIC_COMMS" description="Docs: basic-comms" restrictView="N" restrictUpdate="Y"
+            rootPageLocation="component://basic-comms/docs"/>
+</entity-facade-xml>

@@ -71,12 +71,15 @@
     const markdownTextExpr = (node) => `((t) => (t && t !== "null" ? String(t).trim() : ""))(ec.resource.expandNoL10n(${jsString(attr(node, "text") || "")}))`;
     const htmlViewTextExpr = (node) => `${htmlViewTextFn}(ec.resource.expandNoL10n(${jsString(attr(node, "text") || "")}), ec.resource.expandNoL10n(${jsString(attr(node, "html") || "")}))`;
 
-    // The description of the current status of a status-bar for the text and print modes, as an expression: the StatusItem's
-    // description, else the id; empty without a status.
-    const statusTextExpr = (node) => `((id) => { const v = String(id === null || id === undefined ? "" : id).trim(); if (!v || v === "null") return ""; ` +
+    // The description of the current status of a status-bar for the text and print modes, as an expression: its title in the
+    // labels (labelsFn, the code of a function giving the status-bar's labels object, else one of statusLabelsCode(node), called
+    // only when there is a status), else the StatusItem's description, else the id; empty without a status.
+    const statusTextExpr = (node, labelsFn) => `((id, $lf) => { const v = String(id === null || id === undefined ? "" : id).trim(); if (!v || v === "null") return ""; ` +
+        `const $lb = $lf ? $lf() : null; ` +
+        `if ($lb && Object.prototype.hasOwnProperty.call($lb, v)) return String($lb[v]); ` +
         `const find = ec.entity.find("moqui.basic.StatusItem").condition("statusId", v).useCache(true); ` +
         `const item = (ec.artifactExecution.authzLocked() ? find : find.disableAuthz()).one(); ` +
-        `return item && item.description ? String(item.description) : v; })(ec.resource.expandNoL10n(${jsString(attr(node, "status-id") || "")}))`;
+        `return item && item.description ? String(item.description) : v; })(ec.resource.expandNoL10n(${jsString(attr(node, "status-id") || "")}), ${labelsFn || (attr(node, "labels") ? `() => (${statusLabelsCode(node)})` : "null")})`;
 
     // A map-view's attributes, checked, for every mode (plans/archive/Maps.md §3.2): `config`, what m-map takes (WGS84, longitude first:
     // center [lon, lat], extent [west, south, east, north], points [{id, lon, lat, label, precisionEnumId, precision, source}],
@@ -784,6 +787,54 @@
     // true when it holds. A condition that fails to evaluate is logged naming the part and does not hold, so the part is left out.
     const heldCode = (expr, what) => `(() => {\ntry {\nreturn !!(${raw(expr)});\n} catch ($err) {\nec.logger.error(${jsString(`Leaving the ${what} out, its condition failed: `)} + $err);\nreturn false;\n}\n})()`;
 
+    // The code of a board's column-labels (view-board): an object from a column's value to its title, each an own property (so
+    // a value such as constructor is looked up with hasOwnProperty). The text is a comma list of value:title pairs (a value up to
+    // its first colon, each title localized; ${} in it expanded, as column-order's list is), or one ${} expression of a map, a
+    // Map, a list of value:title texts or [value, title] pairs, or a value:title text, evaluated as column-order's is
+    // (ec.resource.expression, its text a string, not code of the unit). A value whose title is empty is left out, so its
+    // column keeps its description; an expression that fails is logged as an error naming the screen and the board and gives
+    // no titles. attrName and parts name the attribute and what keeps its descriptions in that message (a status-bar's labels,
+    // its stages).
+    const columnLabelsCode = (text, what, attrName = "column-labels", parts = "columns") => {
+        const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text || "");
+        const failed = (call) => `(() => {
+try {
+return ${call};
+} catch ($err) {
+const $where = (() => { try { const $s = sri.getActiveScreenDef(); return String(($s && $s.location) || ""); } catch ($e) { return ""; } })();
+ec.logger.error(${jsString(`The ${attrName} of the ${what} in screen `)} + $where + ${jsString(` failed, its ${parts} keep their descriptions: `)} + $err);
+return null;
+}
+})()`;
+        const value = whole ? failed(`ec.resource.expression(${jsString(whole[1])}, "")`) :
+            String(text || "").includes("${") ? failed(`ec.resource.expandNoL10n(${jsString(text)})`) : jsString(text || "");
+        return `(($l, $loc) => {
+const $out = {};
+const $put = ($k, $v) => {
+const $key = $k == null ? "" : String($k).trim();
+const $title = $v == null ? "" : String($v).trim();
+if ($key && $title) Object.defineProperty($out, $key, {value: $loc ? ec.l10n.localize($title) : $title, enumerable: true, writable: true, configurable: true});
+};
+const $pair = ($p) => {
+if (Array.isArray($p)) { $put($p[0], $p[1]); return; }
+const $t = $p == null ? "" : String($p);
+const $c = $t.indexOf(":");
+if ($c > 0) $put($t.slice(0, $c), $t.slice($c + 1));
+};
+if ($l == null) return $out;
+if (typeof $l === "string") $l.split(",").forEach($pair);
+else if (Array.isArray($l)) $l.forEach($pair);
+else if ($l instanceof Map) { for (const [$k, $v] of $l) $put($k, $v); }
+else if (typeof $l === "object") { for (const $k of Object.keys($l)) $put($k, $l[$k]); }
+return $out;
+})(${value}, ${whole ? "false" : "true"})`;
+    };
+
+    // The code of a status-bar's labels, its stages' titles by status id as columnLabelsCode gives a board's (the same text and
+    // values), or null without labels.
+    const statusLabelsCode = (node) => (attr(node, "labels") ?
+        columnLabelsCode(attr(node, "labels"), `status-bar ${attr(node, "id") || ""}`.trim(), "labels", "stages") : "null");
+
     // One entry of an orderByField list as OrderBy::parse (moqui-db sql/condition.rs) reads it: signs and the case prefix,
     // an optional direction and null placement, then UPPER/LOWER. The html and qvt runtimes mark the active sort with it,
     // and take it as source, so it uses nothing outside itself.
@@ -813,6 +864,6 @@
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, parseOrder, exprEnd, noops
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops
     };
 })

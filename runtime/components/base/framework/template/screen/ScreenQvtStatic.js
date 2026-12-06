@@ -1990,6 +1990,27 @@
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
                 return "@@" + (exprs.length - 1) + "@@";
             };
+            // a board's column-labels: value:title pairs with each title localized, or one ${} expression (of what the client's
+            // moqui.listViews.labels reads) the template evaluates over the scope, no titles when it fails; pairs with a ${} in them
+            // are not expanded (noted, as column-order's are); null when not given
+            const columnLabels = (el) => {
+                const text = of(el, "column-labels");
+                if (!text) return null;
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text);
+                if (whole) {
+                    exprs.push("(() => { try { return " + X(whole[1], el, "column-labels") + "; } catch { return null; } })()");
+                    return "@@" + (exprs.length - 1) + "@@";
+                }
+                const out = {};
+                names(literal(el, "column-labels")).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
+                    const title = pair.slice(pair.indexOf(":") + 1).trim();
+                    if (!title) return;
+                    exprs.push("ec.l10n.localize(" + sq(title) + ")");
+                    Object.defineProperty(out, pair.slice(0, pair.indexOf(":")).trim(),
+                        { value: "@@" + (exprs.length - 1) + "@@", enumerable: true, writable: true, configurable: true });
+                });
+                return out;
+            };
             const base = sri.staticUrl(".", "transition").path || "";
             const formRequest = base && base !== "#" ? base.replace(/\/$/, "") + "/actions/" + encodeURIComponent(at(n, "name")) : null;
             const groupNames = [of(board, "group-field")].concat(names(of(board, "group-fields"))).filter((name, index, all) => name && all.indexOf(name) === index);
@@ -1999,6 +2020,7 @@
                 statusTypeId: literal(board, "status-type-id") || null, statusFlowId: literal(board, "status-flow-id") || null,
                 transition: movePath(board), parameters: {}
             } : null;
+            if (boardCfg && of(board, "column-labels")) boardCfg.columnLabels = columnLabels(board);
             const calendarCfg = calendar ? {
                 startField: at(calendar, "start-field"), endField: of(calendar, "end-field") || null, titleField: of(calendar, "title-field") || titleName,
                 colorField: of(calendar, "color-field") || null, allDayField: of(calendar, "all-day-field") || null, resourceField: of(calendar, "resource-field") || null,
@@ -2403,6 +2425,24 @@
             };
             listAttr("stages");
             listAttr("allowed-status-ids");
+            // labels: one ${} expression over the scope (no titles when it fails), or value:title pairs, each title localized, as
+            // [value, title] pairs m-status-bar reads with moqui.listViews.labels. Pairs with a ${} in them are expanded over the scope
+            // as a whole first and then split, as the server does (ScreenSupport columnLabelsCode)
+            const labels = at(n, "labels");
+            if (labels) {
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(labels);
+                if (whole) out[":labels"] = "(() => { try { return " + X(whole[1], n, "labels") + "; } catch { return null; } })()";
+                else if (isDynamic(labels)) {
+                    out[":labels"] = "String(" + exp(labels, n, "labels", false) + ").split(',').filter((p) => p.indexOf(':') > 0)" +
+                        ".map((p) => [p.slice(0, p.indexOf(':')).trim(), ec.l10n.localize(p.slice(p.indexOf(':') + 1).trim())])";
+                } else {
+                    const pairs = labels.split(",").map((pair) => pair.trim()).filter((pair) => pair.indexOf(":") > 0).map((pair) => {
+                        const title = pair.slice(pair.indexOf(":") + 1).trim();
+                        return title ? "[" + sq(pair.slice(0, pair.indexOf(":")).trim()) + ",ec.l10n.localize(" + sq(title) + ")]" : null;
+                    }).filter((pair) => pair);
+                    if (pairs.length) out[":labels"] = "[" + pairs.join(",") + "]";
+                }
+            }
             const readOnly = at(n, "read-only");
             if (readOnly && isDynamic(readOnly)) out[":read-only"] = "String(" + exp(readOnly, n, "read-only", false) + ")==='true'";
             else if (readOnly === "true") out["read-only"] = true;

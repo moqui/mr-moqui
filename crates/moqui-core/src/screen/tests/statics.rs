@@ -1967,6 +1967,18 @@ fn a_status_bar_and_expression_styles_are_bound_in_a_static_template() {
         assert!(status.contains(expected), "{expected} in {status}");
     }
     assert!(!status.contains(":bar="), "the flow is not in the template: {status}");
+    // labels: the pairs as [value, title] pairs, each title localized; pairs with a ${} expanded as a whole over the scope,
+    // then split (as the server does); or the expression over the scope, no titles when it fails
+    let (labelled, _) = static_fixture("status-labels");
+    for expected in [
+        r#":labels="String(ec.resource.expandNoL10n('EsRunning:Going, EsComplete:${doneTitle}, EsNotStarted:',{'doneTitle':()=&gt;(doneTitle)})).split(',')"#,
+        r#".map((p) =&gt; [p.slice(0, p.indexOf(':')).trim(), ec.l10n.localize(p.slice(p.indexOf(':') + 1).trim())])""#,
+        r#":labels="[['EsRunning',ec.l10n.localize('Going')]]""#,
+        r#":labels="(() =&gt; { try { return (syncLabels); } catch { return null; } })()""#,
+        r#":labels="[['constructor',ec.l10n.localize('Builder')]]""#,
+    ] {
+        assert!(labelled.contains(expected), "{expected} in {labelled}");
+    }
     let (cells, _) = static_fixture("cells");
     for expected in [
         r#"v-bind="$mq.btnKind(ec.resource.expandNoL10n('${chip.on ? \'primary\' : \'\'}'"#,
@@ -2035,6 +2047,10 @@ fn form_list_views_and_the_markdown_view_in_a_static_template() {
         "'createTransition':'/newTask'",
         "'colors':{'todo':'info','doing':'warning'}",
         r#"views-location="/#Tasks""#,
+        // column-labels: value:title pairs localized, or the expression over the scope, no titles when it fails
+        // a title with a quote and a backslash is one string literal
+        r"'columnLabels':{'todo':ec.l10n.localize('Owner\'s \\ part')}",
+        "'columnLabels':(() =&gt; { try { return (ownerTitles); } catch { return null; } })()",
         r#"<template v-slot:card="_ctx"><div class="m-card-head row no-wrap"><div class="m-card-title">"#,
         r#"<span class="m-card-label m-muted" v-text="ec.l10n.localize('Owner')"></span>"#,
         r#"<m-markdown id="Notes""#,

@@ -1734,14 +1734,16 @@
             if (typeof value === "string") value = value.split(",");
             return Array.from(value || []).map((id) => (id === null || id === undefined ? "" : String(id).trim())).filter((id) => id && id !== "null");
         };
-        const statusBar = (n) => {
+        // labels: the code of the bar's labels (S.statusLabelsCode) as a function, the stages' titles by status id
+        const statusBar = (n, labels) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
             const statusId = xn(at(n, "status-id"));
             if (!statusId || statusId === "null") return;
             const readOnly = xn(at(n, "read-only")) === "true";
             const bar = ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusBar").parameters({
                 statusId, statusTypeId: xn(at(n, "status-type-id")) || null, statusFlowId: xn(at(n, "status-flow-id")) || null,
-                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids"))
+                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids")),
+                statusLabels: labels ? labels() : null
             })).call() || {};
             let out = "<div" + A({ id: nodeId(n) || null, class: cls("status-bar", xn(at(n, "style")) || null), "data-status": statusId }) + '><span class="status-stages">';
             Array.from(bar.stages || []).forEach((stage, index) => {
@@ -2477,7 +2479,8 @@
         "dashboard": dashboardMacro,
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
-        "status-bar": widget("statusBar", true),
+        // status-bar: the node and its labels' code, run when the bar has a status
+        "status-bar": stmt((node) => `$h.statusBar(${wlit(node, true)}, ${attr(node, "labels") ? `() => (${S.statusLabelsCode(node)})` : "null"});\n`),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),

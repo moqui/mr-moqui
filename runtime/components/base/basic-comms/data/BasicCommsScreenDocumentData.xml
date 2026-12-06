@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<entity-facade-xml type="seed">
+    <!-- The screens' help (the header's help button and the terminal's F1): each row attaches a document of docs/screen/ to a
+        screen, where it shows on that screen and its subscreens, here and wherever an app mounts these screens (IronStone
+        BOSS's Comms), so the documents say only what BasicComms itself does. -->
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Home.xml" docIndex="200"
+            docTitle="Comms overview" docLocation="component://basic-comms/docs/screen/Comms-Overview.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Inbox.xml" docIndex="200"
+            docTitle="Inbox and writing mail" docLocation="component://basic-comms/docs/screen/Inbox-Mail.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Settings/MailAccounts.xml" docIndex="200"
+            docTitle="Mail accounts and settings" docLocation="component://basic-comms/docs/screen/Mail-Accounts.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Settings/Identities.xml" docIndex="200"
+            docTitle="Mail accounts and settings" docLocation="component://basic-comms/docs/screen/Mail-Accounts.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Settings/Rules.xml" docIndex="200"
+            docTitle="Mail accounts and settings" docLocation="component://basic-comms/docs/screen/Mail-Accounts.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Settings/OutOfOffice.xml" docIndex="200"
+            docTitle="Mail accounts and settings" docLocation="component://basic-comms/docs/screen/Mail-Accounts.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml" docIndex="200"
+            docTitle="Mail accounts and settings" docLocation="component://basic-comms/docs/screen/Mail-Accounts.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Chat.xml" docIndex="200"
+            docTitle="Chat rooms and messages" docLocation="component://basic-comms/docs/screen/Chat.md"/>
+    <moqui.screen.ScreenDocument screenLocation="component://basic-comms/screen/BasicComms/Calls.xml" docIndex="200"
+            docTitle="Calls, meetings and call links" docLocation="component://basic-comms/docs/screen/Calls.md"/>
+</entity-facade-xml>

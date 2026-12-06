@@ -6202,27 +6202,33 @@
     // How a status-bar draws what org.moqui.ui.StatusServices.get#StatusBar answered (style-guide §3.3, §5.2): each stage a chip,
     // the current one filled in its color, a done one tinted with a check, one to come outlined and muted; each transition a
     // button, the next stage the filled primary action, the others tonal (negative for those that end badly), with the
-    // confirmation "Label: title?". Pure, for the node tests; m-status-bar binds what it gives.
+    // confirmation "Label: title?". labels (a server-static screen's status-bar labels, read as moqui.listViews.labels reads a
+    // board's column-labels) titles a stage, the current status and a transition without a name of its own (named) by status id
+    // over the description. Pure, for the node tests; m-status-bar binds what it gives.
     moqui.statusBarView = (bar, options) => {
         const opts = options || {};
         const data = bar && typeof bar === "object" ? bar : {};
+        const titles = opts.labels ? moqui.listViews.labels(opts.labels) : null;
+        const titled = (statusId, label) => (titles && Object.prototype.hasOwnProperty.call(titles, String(statusId)) ? titles[String(statusId)] : label);
         const color = (value) => (value === null || value === undefined || value === "" ? "grey-7" : String(value));
         const stages = (Array.isArray(data.stages) ? data.stages : []).filter((stage) => stage && stage.statusId).map((stage) => {
             const state = stage.state === "current" || stage.state === "done" ? stage.state : "todo";
             const chip = state === "current" ? { color: color(stage.color), "text-color": "white", class: "q-ma-none text-weight-medium m-status-current" } :
                 state === "done" ? { icon: "sym_o_check", class: "q-ma-none m-tonal text-grey-8 m-status-done" } :
                     { outline: true, class: "q-ma-none text-grey-7 m-status-todo" };
-            return { statusId: String(stage.statusId), label: String(stage.label || stage.statusId), state, chip };
+            return { statusId: String(stage.statusId), label: String(titled(stage.statusId, stage.label) || stage.statusId), state, chip };
         });
         const title = opts.title ? String(opts.title) : "";
         const buttons = (Array.isArray(data.transitions) ? data.transitions : []).filter((tr) => tr && tr.toStatusId).map((tr) => {
-            const label = String(tr.label || tr.toStatusId);
+            const label = String((tr.named ? tr.label : titled(tr.toStatusId, tr.label)) || tr.toStatusId);
             const button = tr.isNext ? { color: "primary", class: "m-status-next" } :
                 { class: "m-btn-tonal " + (tr.isDanger ? "text-negative" : "text-primary") };
             return { toStatusId: String(tr.toStatusId), label, isNext: !!tr.isNext, isDanger: !!tr.isDanger, button,
                 confirm: opts.confirm === false ? null : label + (title ? ": " + title : "") + "?" };
         });
-        return { current: data.current || null, stages, buttons };
+        const current = data.current && titles && data.current.statusId != null ?
+            Object.assign({}, data.current, { label: titled(data.current.statusId, data.current.label) }) : data.current || null;
+        return { current, stages, buttons };
     };
 
     // The status-bar element: the stage chips and, with an action (the transition), the buttons that post it with the new status
@@ -6233,7 +6239,7 @@
         name: "mStatusBar",
         props: { id: String, bar: Object, barUrl: { type: String, default: "/statusBar" }, statusId: String, statusTypeId: String, statusFlowId: String,
             stages: [Array, String], allowedStatusIds: [Array, String], readOnly: Boolean, action: String, parameters: Object,
-            parameterName: { type: String, default: "statusId" }, title: String, confirm: { type: Boolean, default: true } },
+            parameterName: { type: String, default: "statusId" }, title: String, confirm: { type: Boolean, default: true }, labels: [Object, Array, String] },
         data() { return { loaded: null }; },
         template:
             '<div class="m-status-bar row items-center" :id="id" :data-status="view.current ? view.current.statusId : null">' +
@@ -6251,7 +6257,7 @@
                 '</div>' +
             '</div>',
         computed: {
-            view() { return moqui.statusBarView(this.bar || this.loaded, { title: this.title, confirm: this.confirm }); },
+            view() { return moqui.statusBarView(this.bar || this.loaded, { title: this.title, confirm: this.confirm, labels: this.labels }); },
             requestKey() {
                 if (this.bar) return null;
                 const list = (value) => (Array.isArray(value) ? value.join(",") : value || "");
@@ -6310,14 +6316,14 @@
             return ["list"].concat(board ? ["board"] : [], calendar ? ["calendar"] : [], tree ? ["tree"] : []);
         },
         // The board as grouped by field (view-board group-fields): the board itself for its own group-field, else the board with that
-        // field, the group's columns and flow (a status field's), and none of the default field's column-order, status type and
-        // parameter name.
+        // field, the group's columns and flow (a status field's), and none of the default field's column-order, column-labels, status
+        // type and parameter name.
         boardFor(board, field) {
             if (!board || !field || field === board.groupField) return board;
             const group = (board.groups || []).find((entry) => entry.field === field);
             if (!group) return board;
-            return Object.assign({}, board, { groupField: field, columns: group.columns || null, flow: group.flow || null, columnOrder: [], statusTypeId: null,
-                statusFlowId: null, parameterName: null });
+            return Object.assign({}, board, { groupField: field, columns: group.columns || null, flow: group.flow || null, columnOrder: [], columnLabels: null,
+                statusTypeId: null, statusFlowId: null, parameterName: null });
         },
         // The find of the list's screen without its paging and the client's own keys, for a request of the views (range-find,
         // all-rows, a tree's level); without the names in drop (a tree's parent field and its operators)
@@ -6346,6 +6352,29 @@
             return lvText(value).split(",").map((item) => item.trim()).filter((item) => item);
         },
         isStatusField(name) { return /^statusId$|StatusId$/.test(lvText(name)); },
+        // a board's column-labels (columnLabels): an object of a column's value to its title, each an own property (looked up with
+        // hasOwnProperty, so a value such as constructor is no inherited member), from an object, a Map, value:title comma text or a
+        // list of value:title texts or [value, title] pairs (a server-static screen's expression); a value with an empty title is
+        // left out
+        labels(value) {
+            const out = {};
+            const put = (key, title) => {
+                const name = lvText(key).trim();
+                const text = lvText(title).trim();
+                if (name && text) Object.defineProperty(out, name, { value: text, enumerable: true, writable: true, configurable: true });
+            };
+            const pair = (entry) => {
+                if (Array.isArray(entry)) { put(entry[0], entry[1]); return; }
+                const text = lvText(entry);
+                const cut = text.indexOf(":");
+                if (cut > 0) put(text.slice(0, cut), text.slice(cut + 1));
+            };
+            if (typeof value === "string") value.split(",").forEach(pair);
+            else if (Array.isArray(value)) value.forEach(pair);
+            else if (value instanceof Map) value.forEach((title, key) => put(key, title));
+            else if (value && typeof value === "object") Object.keys(value).forEach((key) => put(key, value[key]));
+            return out;
+        },
         // a row's text for a field: what the list shows (its _display text) when the row has one, else the value
         text(row, field) {
             if (!row || !field) return "";
@@ -6396,8 +6425,12 @@
             const cfg = board || {};
             const group = cfg.groupField;
             const given = Array.isArray(known) ? known : [];
+            // column-labels: the app's titles of the columns it names, over the descriptions
+            const titles = lv.labels(cfg.columnLabels);
+            const titleOf = (key) => (Object.prototype.hasOwnProperty.call(titles, key) ? titles[key] : "");
             const columns = [];
-            const byValue = {};
+            // by a column's value, with no prototype: a value such as constructor is no inherited member
+            const byValue = Object.create(null);
             const labelInRows = (value) => {
                 const hit = (items || []).find((item) => lvText(item.row[group]) === value);
                 return hit ? lv.text(hit.row, group) : "";
@@ -6405,7 +6438,7 @@
             const add = (value, label, color) => {
                 const key = lvText(value);
                 if (byValue[key]) return byValue[key];
-                const column = { value: key, label: label || labelInRows(key) || key || lvLocalize("None"), color: color || "", items: [], count: 0, sum: 0 };
+                const column = { value: key, label: titleOf(key) || label || labelInRows(key) || key || lvLocalize("None"), color: color || "", items: [], count: 0, sum: 0 };
                 byValue[key] = column;
                 columns.push(column);
                 return column;

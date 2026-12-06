@@ -8123,7 +8123,7 @@ const roomTemplate = `
             <q-toggle v-model="settings.federated" :label="t('Open to people on other XMPP servers')" class="q-mt-sm m-chat-room-federated"></q-toggle>
             <div class="text-caption m-muted">{{t('They join by its address from their own XMPP apps; they see what is said while they are in it. A room with disappearing messages cannot be opened.')}}</div>
         </template>
-        <div v-if="sealed" class="q-mt-sm q-pa-sm rounded-borders m-tonal text-body2 m-chat-encrypted-note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('Messages here are end-to-end encrypted, and that cannot be turned off. Only the devices of its members read them; the server keeps ciphertext. So this room has no server search, link previews, agents, polls, bridges, forwards or filing on records, and the terminal cannot read it. A new device reads older messages only from your key backup (Settings, My devices) or from another of your devices.')}}</div>
+        <div v-if="sealed" class="q-mt-sm q-pa-sm rounded-borders m-tonal text-body2 m-chat-encrypted-note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('Messages here are end-to-end encrypted, and that cannot be turned off. Only the devices of its members read them; the server keeps ciphertext. So this room has no server search, link previews, agents, polls, cards, events, bridges, forwards or filing on records, and the terminal cannot read it. A new device reads older messages only from your key backup (Settings, My devices) or from another of your devices.')}}</div>
         <template v-if="sealed">
             <q-toggle v-model="settings.verifiedOnly" :label="t('Messages only to verified devices')" class="q-mt-sm m-chat-room-verified-only"></q-toggle>
             <div class="text-caption m-muted">{{t("Each member's browser encrypts for the devices that were verified (by emoji or QR code, or by their owner's cross-signing) only; a device that is not verified cannot read what follows.")}}</div>
@@ -11940,7 +11940,11 @@ module.exports = {
             const phone = this.memberRooms.some((room) => room.roomTypeEnumId === 'CrtExternal');
             return [{ value: 'all', label: t('All') }, { value: 'unread', label: t('Unread'), count: unread }, { value: 'mentions', label: t('Mentions'), count: mentions },
                 { value: 'activity', label: t('Activity') }, { value: 'threads', label: t('Threads') },
-                { value: 'direct', label: t('Direct') }, { value: 'rooms', label: t('Rooms') }, { value: 'records', label: t('Records') }]
+                { value: 'direct', label: t('Direct') }, { value: 'rooms', label: t('Rooms') }]
+                // the rooms of records are an app's (its record-link provider files messages on records): Records where one answers,
+                // or where the user is in such a room
+                .concat(this.prefs.recordLink || this.filter === 'records' || this.memberRooms.some((room) => room.roomTypeEnumId === 'CrtRecord')
+                    ? [{ value: 'records', label: t('Records') }] : [])
                 .concat(phone || this.filter === 'phone' ? [{ value: 'phone', label: t('Phone') }] : [])
                 .concat(this.filteredCount || this.simSpam.length || this.filter === 'spam' ? [{ value: 'spam', label: t('Spam & blocked'), count: this.filteredCount + this.simSpam.length }] : [])
                 .concat(archived || this.filter === 'archived' ? [{ value: 'archived', label: t('Archived'), count: archived }] : []);
@@ -14008,7 +14012,7 @@ module.exports = {
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 0,
                                     class: "text-caption m-muted q-mb-sm"
-                                  }, _toDisplayString(_ctx.t('End-to-end encrypted, for good: only the devices of its members read it. No server search, link previews, agents, polls, bridges, forwards, filing on records or terminal; a new device reads older messages from your key backup.')), 1))
+                                  }, _toDisplayString(_ctx.t('End-to-end encrypted, for good: only the devices of its members read it. No server search, link previews, agents, polls, cards, events, bridges, forwards, filing on records or terminal; a new device reads older messages from your key backup or from another of your devices.')), 1))
                                 : _createCommentVNode("", true)
                             ], 64))
                           : _createCommentVNode("", true),
@@ -17977,7 +17981,7 @@ module.exports = {
                                 name: "sym_o_lock",
                                 class: "q-mr-xs"
                               }),
-                              _createTextVNode(_toDisplayString(_ctx.t('Messages here are end-to-end encrypted, and that cannot be turned off. Only the devices of its members read them; the server keeps ciphertext. So this room has no server search, link previews, agents, polls, bridges, forwards or filing on records, and the terminal cannot read it. A new device reads older messages only from your key backup (Settings, My devices) or from another of your devices.')), 1)
+                              _createTextVNode(_toDisplayString(_ctx.t('Messages here are end-to-end encrypted, and that cannot be turned off. Only the devices of its members read them; the server keeps ciphertext. So this room has no server search, link previews, agents, polls, cards, events, bridges, forwards or filing on records, and the terminal cannot read it. A new device reads older messages only from your key backup (Settings, My devices) or from another of your devices.')), 1)
                             ]))
                           : _createCommentVNode("", true),
                         (_ctx.sealed)
@@ -28383,97 +28387,109 @@ module.exports = {
                                                             [_directive_close_popup]
                                                           ])
                                                         : _createCommentVNode("", true),
-                                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                        clickable: "",
-                                                        onClick: $event => (_ctx.openLink(_ctx.lastMessage))
-                                                      }, {
-                                                        default: _withCtx(() => [
-                                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                      (_ctx.data.recordsAvailable)
+                                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                            key: 3,
+                                                            clickable: "",
+                                                            onClick: $event => (_ctx.openLink(_ctx.lastMessage))
+                                                          }, {
                                                             default: _withCtx(() => [
-                                                              _createVNode(_component_q_icon, { name: "sym_o_add_link" })
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_icon, { name: "sym_o_add_link" })
+                                                                ]),
+                                                                _: 1
+                                                              }),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createTextVNode(_toDisplayString(_ctx.t('Link to a record…')), 1)
+                                                                ]),
+                                                                _: 1
+                                                              })
                                                             ]),
                                                             _: 1
-                                                          }),
-                                                          _createVNode(_component_q_item_section, null, {
+                                                          }, 8, ["onClick"])), [
+                                                            [_directive_close_popup]
+                                                          ])
+                                                        : _createCommentVNode("", true),
+                                                      (_ctx.data.recordsAvailable)
+                                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                            key: 4,
+                                                            clickable: "",
+                                                            onClick: $event => (_ctx.createFrom(_ctx.lastMessage, 'task'))
+                                                          }, {
                                                             default: _withCtx(() => [
-                                                              _createTextVNode(_toDisplayString(_ctx.t('Link to a record…')), 1)
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                                                ]),
+                                                                _: 1
+                                                              }),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createTextVNode(_toDisplayString(_ctx.t('Create a task')), 1)
+                                                                ]),
+                                                                _: 1
+                                                              })
                                                             ]),
                                                             _: 1
-                                                          })
-                                                        ]),
-                                                        _: 1
-                                                      }, 8, ["onClick"])), [
-                                                        [_directive_close_popup]
-                                                      ]),
-                                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                        clickable: "",
-                                                        onClick: $event => (_ctx.createFrom(_ctx.lastMessage, 'task'))
-                                                      }, {
-                                                        default: _withCtx(() => [
-                                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                          }, 8, ["onClick"])), [
+                                                            [_directive_close_popup]
+                                                          ])
+                                                        : _createCommentVNode("", true),
+                                                      (_ctx.data.recordsAvailable)
+                                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                            key: 5,
+                                                            clickable: "",
+                                                            onClick: $event => (_ctx.createFrom(_ctx.lastMessage, 'request'))
+                                                          }, {
                                                             default: _withCtx(() => [
-                                                              _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_icon, { name: "sym_o_support" })
+                                                                ]),
+                                                                _: 1
+                                                              }),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createTextVNode(_toDisplayString(_ctx.t('Create a request')), 1)
+                                                                ]),
+                                                                _: 1
+                                                              })
                                                             ]),
                                                             _: 1
-                                                          }),
-                                                          _createVNode(_component_q_item_section, null, {
+                                                          }, 8, ["onClick"])), [
+                                                            [_directive_close_popup]
+                                                          ])
+                                                        : _createCommentVNode("", true),
+                                                      (_ctx.data.recordsAvailable)
+                                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                            key: 6,
+                                                            clickable: "",
+                                                            onClick: $event => (_ctx.createFrom(_ctx.lastMessage, 'event'))
+                                                          }, {
                                                             default: _withCtx(() => [
-                                                              _createTextVNode(_toDisplayString(_ctx.t('Create a task')), 1)
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_icon, { name: "sym_o_event" })
+                                                                ]),
+                                                                _: 1
+                                                              }),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createTextVNode(_toDisplayString(_ctx.t('Create an event')), 1)
+                                                                ]),
+                                                                _: 1
+                                                              })
                                                             ]),
                                                             _: 1
-                                                          })
-                                                        ]),
-                                                        _: 1
-                                                      }, 8, ["onClick"])), [
-                                                        [_directive_close_popup]
-                                                      ]),
-                                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                        clickable: "",
-                                                        onClick: $event => (_ctx.createFrom(_ctx.lastMessage, 'request'))
-                                                      }, {
-                                                        default: _withCtx(() => [
-                                                          _createVNode(_component_q_item_section, { avatar: "" }, {
-                                                            default: _withCtx(() => [
-                                                              _createVNode(_component_q_icon, { name: "sym_o_support" })
-                                                            ]),
-                                                            _: 1
-                                                          }),
-                                                          _createVNode(_component_q_item_section, null, {
-                                                            default: _withCtx(() => [
-                                                              _createTextVNode(_toDisplayString(_ctx.t('Create a request')), 1)
-                                                            ]),
-                                                            _: 1
-                                                          })
-                                                        ]),
-                                                        _: 1
-                                                      }, 8, ["onClick"])), [
-                                                        [_directive_close_popup]
-                                                      ]),
-                                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                        clickable: "",
-                                                        onClick: $event => (_ctx.createFrom(_ctx.lastMessage, 'event'))
-                                                      }, {
-                                                        default: _withCtx(() => [
-                                                          _createVNode(_component_q_item_section, { avatar: "" }, {
-                                                            default: _withCtx(() => [
-                                                              _createVNode(_component_q_icon, { name: "sym_o_event" })
-                                                            ]),
-                                                            _: 1
-                                                          }),
-                                                          _createVNode(_component_q_item_section, null, {
-                                                            default: _withCtx(() => [
-                                                              _createTextVNode(_toDisplayString(_ctx.t('Create an event')), 1)
-                                                            ]),
-                                                            _: 1
-                                                          })
-                                                        ]),
-                                                        _: 1
-                                                      }, 8, ["onClick"])), [
-                                                        [_directive_close_popup]
-                                                      ]),
+                                                          }, 8, ["onClick"])), [
+                                                            [_directive_close_popup]
+                                                          ])
+                                                        : _createCommentVNode("", true),
                                                       (_ctx.lastMessage)
                                                         ? (_openBlock(), _createBlock(_component_m_ext_actions, {
-                                                            key: 3,
+                                                            key: 7,
                                                             slot: "message-actions",
                                                             item: { store: _ctx.lastMessage.store, emailMessageId: _ctx.lastMessage.emailMessageId || null, communicationEventId: _ctx.lastMessage.communicationEventId || null },
                                                             onDone: _ctx.reloadThread
@@ -28481,7 +28497,7 @@ module.exports = {
                                                         : _createCommentVNode("", true),
                                                       (_ctx.thread.canModerate && !_ctx.thread.isClosed)
                                                         ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                            key: 4,
+                                                            key: 8,
                                                             clickable: "",
                                                             onClick: $event => (_ctx.threadAction('close'))
                                                           }, {
@@ -28506,7 +28522,7 @@ module.exports = {
                                                         : _createCommentVNode("", true),
                                                       (_ctx.thread.canModerate && _ctx.thread.isClosed)
                                                         ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                            key: 5,
+                                                            key: 9,
                                                             clickable: "",
                                                             onClick: $event => (_ctx.threadAction('reopen'))
                                                           }, {
@@ -28943,94 +28959,106 @@ module.exports = {
                                                                           }, 8, ["onClick"])), [
                                                                             [_directive_close_popup]
                                                                           ]),
-                                                                          _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                                            clickable: "",
-                                                                            onClick: $event => (_ctx.openLink(item.message))
-                                                                          }, {
-                                                                            default: _withCtx(() => [
-                                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                          (_ctx.data.recordsAvailable)
+                                                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                                                key: 4,
+                                                                                clickable: "",
+                                                                                onClick: $event => (_ctx.openLink(item.message))
+                                                                              }, {
                                                                                 default: _withCtx(() => [
-                                                                                  _createVNode(_component_q_icon, { name: "sym_o_add_link" })
+                                                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createVNode(_component_q_icon, { name: "sym_o_add_link" })
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  }),
+                                                                                  _createVNode(_component_q_item_section, null, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createTextVNode(_toDisplayString(_ctx.t('Link to a record…')), 1)
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  })
                                                                                 ]),
                                                                                 _: 1
-                                                                              }),
-                                                                              _createVNode(_component_q_item_section, null, {
+                                                                              }, 8, ["onClick"])), [
+                                                                                [_directive_close_popup]
+                                                                              ])
+                                                                            : _createCommentVNode("", true),
+                                                                          (_ctx.data.recordsAvailable)
+                                                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                                                key: 5,
+                                                                                clickable: "",
+                                                                                onClick: $event => (_ctx.createFrom(item.message, 'task'))
+                                                                              }, {
                                                                                 default: _withCtx(() => [
-                                                                                  _createTextVNode(_toDisplayString(_ctx.t('Link to a record…')), 1)
+                                                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  }),
+                                                                                  _createVNode(_component_q_item_section, null, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createTextVNode(_toDisplayString(_ctx.t('Create a task')), 1)
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  })
                                                                                 ]),
                                                                                 _: 1
-                                                                              })
-                                                                            ]),
-                                                                            _: 1
-                                                                          }, 8, ["onClick"])), [
-                                                                            [_directive_close_popup]
-                                                                          ]),
-                                                                          _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                                            clickable: "",
-                                                                            onClick: $event => (_ctx.createFrom(item.message, 'task'))
-                                                                          }, {
-                                                                            default: _withCtx(() => [
-                                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                              }, 8, ["onClick"])), [
+                                                                                [_directive_close_popup]
+                                                                              ])
+                                                                            : _createCommentVNode("", true),
+                                                                          (_ctx.data.recordsAvailable)
+                                                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                                                key: 6,
+                                                                                clickable: "",
+                                                                                onClick: $event => (_ctx.createFrom(item.message, 'request'))
+                                                                              }, {
                                                                                 default: _withCtx(() => [
-                                                                                  _createVNode(_component_q_icon, { name: "sym_o_task_alt" })
+                                                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createVNode(_component_q_icon, { name: "sym_o_support" })
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  }),
+                                                                                  _createVNode(_component_q_item_section, null, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createTextVNode(_toDisplayString(_ctx.t('Create a request')), 1)
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  })
                                                                                 ]),
                                                                                 _: 1
-                                                                              }),
-                                                                              _createVNode(_component_q_item_section, null, {
+                                                                              }, 8, ["onClick"])), [
+                                                                                [_directive_close_popup]
+                                                                              ])
+                                                                            : _createCommentVNode("", true),
+                                                                          (_ctx.data.recordsAvailable)
+                                                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                                                key: 7,
+                                                                                clickable: "",
+                                                                                onClick: $event => (_ctx.createFrom(item.message, 'event'))
+                                                                              }, {
                                                                                 default: _withCtx(() => [
-                                                                                  _createTextVNode(_toDisplayString(_ctx.t('Create a task')), 1)
+                                                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createVNode(_component_q_icon, { name: "sym_o_event" })
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  }),
+                                                                                  _createVNode(_component_q_item_section, null, {
+                                                                                    default: _withCtx(() => [
+                                                                                      _createTextVNode(_toDisplayString(_ctx.t('Create an event')), 1)
+                                                                                    ]),
+                                                                                    _: 1
+                                                                                  })
                                                                                 ]),
                                                                                 _: 1
-                                                                              })
-                                                                            ]),
-                                                                            _: 1
-                                                                          }, 8, ["onClick"])), [
-                                                                            [_directive_close_popup]
-                                                                          ]),
-                                                                          _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                                            clickable: "",
-                                                                            onClick: $event => (_ctx.createFrom(item.message, 'request'))
-                                                                          }, {
-                                                                            default: _withCtx(() => [
-                                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
-                                                                                default: _withCtx(() => [
-                                                                                  _createVNode(_component_q_icon, { name: "sym_o_support" })
-                                                                                ]),
-                                                                                _: 1
-                                                                              }),
-                                                                              _createVNode(_component_q_item_section, null, {
-                                                                                default: _withCtx(() => [
-                                                                                  _createTextVNode(_toDisplayString(_ctx.t('Create a request')), 1)
-                                                                                ]),
-                                                                                _: 1
-                                                                              })
-                                                                            ]),
-                                                                            _: 1
-                                                                          }, 8, ["onClick"])), [
-                                                                            [_directive_close_popup]
-                                                                          ]),
-                                                                          _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                                                            clickable: "",
-                                                                            onClick: $event => (_ctx.createFrom(item.message, 'event'))
-                                                                          }, {
-                                                                            default: _withCtx(() => [
-                                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
-                                                                                default: _withCtx(() => [
-                                                                                  _createVNode(_component_q_icon, { name: "sym_o_event" })
-                                                                                ]),
-                                                                                _: 1
-                                                                              }),
-                                                                              _createVNode(_component_q_item_section, null, {
-                                                                                default: _withCtx(() => [
-                                                                                  _createTextVNode(_toDisplayString(_ctx.t('Create an event')), 1)
-                                                                                ]),
-                                                                                _: 1
-                                                                              })
-                                                                            ]),
-                                                                            _: 1
-                                                                          }, 8, ["onClick"])), [
-                                                                            [_directive_close_popup]
-                                                                          ]),
+                                                                              }, 8, ["onClick"])), [
+                                                                                [_directive_close_popup]
+                                                                              ])
+                                                                            : _createCommentVNode("", true),
                                                                           _createVNode(_component_m_ext_actions, {
                                                                             slot: "message-actions",
                                                                             item: { store: item.message.store, emailMessageId: item.message.emailMessageId || null, communicationEventId: item.message.communicationEventId || null },
@@ -29059,7 +29087,7 @@ module.exports = {
                                                                             [_directive_close_popup]
                                                                           ]),
                                                                           (item.message.store === 'email' && !(item.message.from && item.message.from.isMe))
-                                                                            ? (_openBlock(), _createElementBlock(_Fragment, { key: 4 }, [
+                                                                            ? (_openBlock(), _createElementBlock(_Fragment, { key: 8 }, [
                                                                                 _createVNode(_component_q_separator),
                                                                                 (item.message.unsubscribeMethod)
                                                                                   ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {

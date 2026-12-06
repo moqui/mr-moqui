@@ -246,6 +246,18 @@ test("a status bar draws the stages and the transitions get#StatusBar answers", 
     assert.equal(moqui.statusBarView({ transitions: [{ toStatusId: "A", label: "Go" }] }, { confirm: false }).buttons[0].confirm, null);
     assert.equal(moqui.statusBarView({ transitions: [{ toStatusId: "A" }] }, {}).buttons[0].confirm, "A?");
     assert.deepEqual(moqui.statusBarView(null), { current: null, stages: [], buttons: [] });
+    // labels (a server-static screen's): a stage, the current status and a transition without a name of its own by status id;
+    // a status not named, a named transition and a status such as constructor keep their words
+    const labelled = moqui.statusBarView({
+        current: { statusId: "WeInProgress", label: "In Progress", color: "primary" },
+        stages: [{ statusId: "WeInPlanning", label: "Planning", state: "done" }, { statusId: "WeInProgress", label: "In Progress", state: "current" },
+            { statusId: "constructor", label: "constructor", state: "todo" }],
+        transitions: [{ toStatusId: "WeComplete", label: "Complete", isNext: true }, { toStatusId: "WeInPlanning", label: "Re-plan", named: true }]
+    }, { title: "Fix the roof", labels: [["WeInProgress", "Running"], "WeComplete:Done", ["WeInPlanning", "Draft"]] });
+    assert.deepEqual(labelled.stages.map((stage) => stage.label), ["Draft", "Running", "constructor"]);
+    assert.equal(labelled.current.label, "Running");
+    assert.deepEqual(labelled.buttons.map((item) => item.label + "|" + item.confirm), ["Done|Done: Fix the roof?", "Re-plan|Re-plan: Fix the roof?"]);
+    assert.deepEqual(moqui.statusBarView({ stages: [{ statusId: "A", label: "Ay", state: "current" }] }, { labels: { B: "Bee" } }).stages[0].label, "Ay");
     const bar = moqui.qvt.components["m-status-bar"];
     assert.deepEqual(bar.methods.fieldsOf.call({ parameters: { workEffortId: "W1" }, parameterName: "statusId" }, { toStatusId: "WeComplete" }),
         { workEffortId: "W1", statusId: "WeComplete" });

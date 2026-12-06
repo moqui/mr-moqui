@@ -376,7 +376,8 @@ along with this software (see the LICENSE.md file). If not, see
                     canSync: false, canPause: false, canResume: false, serverText: null, memberText: null, memberCount: 0,
                     usedBytes: null, storageText: null, quotaBytes: null, quotaFull: false,
                     folderCount: Array.from(account.folderList || []).filter((folder) => !folder.removed).length,
-                    filingText: account.recordFilingEnumId === 'ErfAllMatches' ? L('Files mail with known contacts on their records')
+                    // filing on records is an app's (the same inbox-source provider); a plain server says nothing of it
+                    filingText: !showInternal ? null : account.recordFilingEnumId === 'ErfAllMatches' ? L('Files mail with known contacts on their records')
                         : (account.recordFilingEnumId === 'ErfLinkedOnly' ? L('Files only the mail you link') : null)}
                 if (item.isInternal) {
                     Object.assign(item, {accountName: L('Internal messages'), emailAddress: null, statusLabel: L('Always on'), statusColor: 'primary',

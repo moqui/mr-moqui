@@ -1371,6 +1371,63 @@ fn a_row_selection_condition_and_a_board_move_condition_turn_them_off() {
     assert_eq!(selecting.iter().filter(|(_, on)| *on).count(), 1, "{selecting:?}");
 }
 
+/// A board's column-labels titles the columns it names over their descriptions, an empty column of column-order too, from a
+/// `${}` map, value:title pairs or a `${}` list of pairs; a column it leaves out, or gives an empty title, keeps its
+/// description, a value that names an Object member (constructor) is no title, and an expression that fails leaves every
+/// column its description.
+#[test]
+fn a_boards_column_labels_title_its_columns() {
+    let context = super::qvt::status_context();
+    let _entered = context.enter();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("views-status.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("views-status: {err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let titles = |name: &str| -> Vec<(String, String)> {
+        list_named(&doc, name)["views"]["board"]["groups"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no board groups of {name} in {body}"))
+            .iter()
+            .map(|group| {
+                let text = |key: &str| group[key].as_str().unwrap_or("").to_string();
+                (text("value"), text("label"))
+            })
+            .collect()
+    };
+    let title = |value: &str, label: &str| (value.to_string(), label.to_string());
+    let labelled = titles("Labelled");
+    for expected in [
+        title("EsNotStarted", "Draft"),
+        title("EsRunning", "Released"),
+        title("EsComplete", "Complete"),
+        title("ZZ_UNKNOWN", "ZZ_UNKNOWN"),
+    ] {
+        assert!(labelled.contains(&expected), "{expected:?} in {labelled:?}");
+    }
+    let paired = titles("Paired");
+    for expected in [
+        title("EsRunning", "Going"),
+        title("EsComplete", "Complete"),
+        title("ZZ_UNKNOWN", "Unknown"),
+    ] {
+        assert!(paired.contains(&expected), "{expected:?} in {paired:?}");
+    }
+    let members = titles("Members");
+    for expected in [
+        title("constructor", "constructor"),
+        title("toString", "Text"),
+        title("EsRunning", "Going"),
+    ] {
+        assert!(members.contains(&expected), "{expected:?} in {members:?}");
+    }
+    assert!(titles("Failed").contains(&title("EsRunning", "Running")), "{body}");
+    client_model(&body);
+}
+
 /// The exports of a list are URLs of the screen in the export's mode (with the current parameters, which
 /// `a_list_gives_the_users_saved_finds` shows), and Show All is the screen without a page limit; the column choice lists
 /// the fields that have no column.
@@ -2176,6 +2233,85 @@ fn a_status_bar_has_its_stages_and_a_link_per_transition() {
         node,
         moqui_tui::Node::StatusBar { stages, c, .. } if stages.len() == 3 && c.len() == 3
     )));
+}
+
+/// A status-bar's labels title its stages, its text and the link of a transition without a name of its own (its confirmation
+/// too) by status id, from pairs or an expression; a status not named and a named transition keep their words, a status that
+/// names an Object member takes no inherited title, and an expression that fails leaves every stage its description.
+#[test]
+fn a_status_bars_labels_title_its_stages() {
+    let context = super::qvt::status_context();
+    let _entered = context.enter();
+    let body = make_render(context.factory())
+        .root_screen(
+            qvt_render_dir()
+                .join("status-labels.xml")
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("status-labels: {err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let bar = |id: &str| {
+        nodes(&doc)
+            .into_iter()
+            .find(|node| node.get("t").and_then(Json::as_str) == Some("statusBar") && node["id"] == json!(id))
+            .unwrap_or_else(|| panic!("no bar {id} in {doc}"))
+    };
+    let labels = |bar: &serde_json::Map<String, Json>| -> Vec<String> {
+        bar["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stage| {
+                format!(
+                    "{}:{}",
+                    stage["statusId"].as_str().unwrap(),
+                    stage["label"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let paired = bar("Paired");
+    assert_eq!(paired["text"], json!("Going"));
+    assert_eq!(
+        labels(paired),
+        ["EsNotStarted:Not Started", "EsRunning:Going", "EsComplete:Done"]
+    );
+    let links: Vec<String> = paired["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| {
+            format!(
+                "{}|{}",
+                link["text"].as_str().unwrap(),
+                link["confirm"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(links, ["Done|Done: Sync S1?", "Reset|Reset: Sync S1?"]);
+    assert_eq!(bar("Mapped")["text"], json!("Released"));
+    assert!(
+        labels(bar("Mapped")).contains(&"EsComplete:Complete".to_string()),
+        "{body}"
+    );
+    assert!(
+        labels(bar("Listed")).contains(&"EsComplete:Finished".to_string()),
+        "{body}"
+    );
+    assert_eq!(bar("Listed")["text"], json!("Under way"));
+    assert_eq!(bar("Failed")["text"], json!("Running"));
+    assert_eq!(
+        labels(bar("Failed")),
+        ["EsNotStarted:Not Started", "EsRunning:Running", "EsComplete:Complete"]
+    );
+    assert_eq!(bar("Member")["text"], json!("toString"));
+    assert_eq!(bar("Builder")["text"], json!("Builder"));
+    client_model(&body);
 }
 
 /// The screenDoc transition answers a terminal (renderMode=tui) with the document as an html node: blocks and links.
