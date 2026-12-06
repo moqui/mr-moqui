@@ -21,6 +21,13 @@
 //! - [`tokenizer`]: Hugging Face tokenizers from `tokenizer.json`, from `vocab.json` and `merges.txt`, or from a GGUF.
 //! - [`ops`]: the fused blocks: scaled dot product attention, RoPE, the norms, softmax, sampling and a key/value cache.
 //! - [`audio`]: the FFT, STFT and its inverse, mel filter banks and spectrograms, Whisper's log-mel features.
+//! - [`session`]: model scripts run in sessions, a thread and a script runtime each, behind messages, and the
+//!   [`session::Engine`] around them: thread and queue bounds with a fair share per caller, the compute pool, memory
+//!   admission, load at first use and idle unload (§2.1.3, §2.1.4).
+//! - [`catalog`]: a component's `ml/catalog.json`, the models its scripts run and their files at pinned revisions; and
+//!   [`store`]: the models kept under `ml@models-location`, verified, fetched through the host's HTTP client, removed,
+//!   or added by hand with a confirmed script (§2.3).
+//! - [`hardware`]: the CPU, its SIMD features, memory and GPUs, and what this binary was built with (§2.4).
 //! - [`js`]: the `ec.ml` bindings on quickjs-oxide (§2.1.2): PyTorch's names for model scripts, `js::install`.
 //!
 //! Every function takes and gives `candle_core::Tensor`s with PyTorch's layouts and meaning (§2.1.2), and fails with
@@ -28,10 +35,14 @@
 //! server, the desktop app and the Android app link it; the `ec.ml` bindings ([`js`]) sit on top.
 
 pub mod audio;
+pub mod catalog;
 pub mod device;
 pub mod error;
+pub mod hardware;
 pub mod js;
 pub mod ops;
+pub mod session;
+pub mod store;
 pub mod tokenizer;
 pub mod weights;
 

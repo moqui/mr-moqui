@@ -16,7 +16,7 @@ publish.workspace = true
 default = []
 # GPU and BLAS backends, forwarded to candle (plans/Machine-Learning.md §2.1.1, Hardware). The packages CI builds are CPU
 # only (D19). `mkl` is never on: Intel's licence is not an open one.
-metal = ["candle-core/metal", "candle-nn/metal"]
+metal = ["candle-core/metal", "candle-nn/metal", "dep:objc2-metal"]
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
 accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
 
@@ -35,6 +35,20 @@ moqui-audio = { workspace = true }
 minijinja = { workspace = true }
 minijinja-contrib = { workspace = true }
 bytemuck = { workspace = true }
+# The catalog, the store's listings and the hardware report are serialisable (src/catalog, src/store, src/hardware).
+serde = { workspace = true }
+# A catalog entry skipped, a session that failed, the compute pool's setup (failure tolerance: logged, not fatal).
+tracing = { workspace = true }
+# The global compute pool sized once by `ml@threads` (src/session/pool.rs).
+rayon = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# The store's free-space check (statvfs), and on Linux a compute thread's lower priority (its thread id's nice value).
+rustix = { workspace = true, features = ["fs", "process", "thread"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# The Metal device's name and working set in the hardware report, in a metal build (src/hardware).
+objc2-metal = { workspace = true, optional = true }
 
 [lints]
 workspace = true

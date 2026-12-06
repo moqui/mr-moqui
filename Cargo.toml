@@ -525,6 +525,12 @@ minijinja-contrib = { version = "3.1", default-features = false, features = ["py
 # A tensor's storage as bytes for a typed array, one copy (moqui-ml src/js, plans §2.1.2 rule 5). Already in the graph
 # through candle. Zlib OR Apache-2.0 OR MIT.
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+# The compute pool candle, gemm and tokenizers run on, which moqui-ml sizes once (`ml@threads`, src/session/pool.rs).
+# MIT OR Apache-2.0; already in the tree under candle.
+rayon = "1.12"
+# The Metal device's name and working set for moqui-ml's hardware report, in a metal build only. MIT; the release candle's
+# metal feature already links.
+objc2-metal = "0.3.2"
 
 # --- moqui-browser ---
 # The browser's local database (plans/archive/Wasm.md). bundled compiles the SQLite amalgamation with the

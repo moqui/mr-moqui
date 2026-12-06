@@ -16,6 +16,15 @@ layouts and meaning; an `Error` names the operation, its operands' shapes and dt
   vocabulary.
 - `src/ops`: the fused blocks: `scaled_dot_product_attention` (causal top left or bottom right, masks, grouped-query;
   a fully masked row stays finite), `rope` (half and interleaved, cos and sin per pair or Hugging Face's full width), `rms_norm`, `layer_norm`, `group_norm`, `softmax`, `log_softmax`, `sample` and `KVCache`.
+- `src/session`: model scripts in sessions (a thread and a quickjs-oxide runtime each, `ec.ml` and `ec.logger` only),
+  the mode contracts typed at the boundary, failures kept in their session (`catch_unwind`, a deadline, a stop), and
+  the `Engine`: session threads, bounded per-mode queues with a fair share per caller, the compute pool (`ml@threads`,
+  low priority), memory admission, load at first use and idle unload.
+- `src/catalog`, `src/store`: a component's `ml/catalog.json`; the models under `ml@models-location` in `hf download`'s
+  layout, listed, verified, fetched through the host's `Fetch` (resumed, hash-checked) and removed; a model added by
+  hand and its confirmed script; the memory need from the safetensors headers.
+- `src/hardware`: the CPU, SIMD features, memory, GPUs, what the binary was built with, and the hints.
+- `src/js`: `ec.ml` and `ec.logger` on a model script's runtime.
 - `src/audio`: `rfft`/`irfft`, `stft`/`istft` (real and imaginary tensors), `hann_window`, `mel_filterbank` (HTK and
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
@@ -32,6 +41,8 @@ cargo test -p moqui-ml                                  # the regression tests, 
 cargo test -p moqui-ml -- --ignored                     # opt-in: the real Qwen3 vocabularies, weights and audio
 cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks on Metal
 ```
+
+The catalog, store, session and engine design and settings are in [Built-In-Models](../../docs/ai/Built-In-Models.md).
 
 The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b` and
 `target/ml-ref/audio/fox16k.wav`. The fixtures are made once, outside the tests, by the scripts in `testdata/gen` with
