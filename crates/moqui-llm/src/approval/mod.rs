@@ -501,7 +501,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             "a write needs a run that can wait for the user's approval, so nothing was changed".to_string(),
         );
     };
-    let policy = ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx);
+    let policy =
+        (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
     let what = if request.summary.is_empty() {
         request.target_name.clone()
     } else {
@@ -560,9 +561,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             },
         )
     });
-    let policy_name = policy.then(|| match rule.sequence {
-        Some(sequence) => format!("AgentToolPolicy {}#{sequence}", ctx.agent.agent_id),
-        None => format!("AgentToolPolicy {}", ctx.agent.agent_id),
+    let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
+        (Some(exposure), _) => exposure.clone(),
+        (None, Some(sequence)) => format!("AgentToolPolicy {}#{sequence}", ctx.agent.agent_id),
+        (None, None) => format!("AgentToolPolicy {}", ctx.agent.agent_id),
     });
     let holder = ctx.events.holder().clone();
     let tool_call_id = ctx.call.tool_call_id.clone();
