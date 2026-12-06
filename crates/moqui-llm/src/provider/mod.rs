@@ -13,7 +13,8 @@
  */
 
 //! The model providers (plan 4.2): a provider-neutral [`ModelRequest`], the [`Protocol`] trait with one implementation
-//! per wire protocol ([`chat_completions`], [`responses`], [`anthropic`] and the scripted [`fake`]), the normalized
+//! per wire protocol ([`chat_completions`], [`responses`], [`anthropic`], the scripted [`fake`] and the built-in engine's
+//! [`local`]), the normalized
 //! [`ProviderEvent`]s every protocol decodes to, and [`call`], which sends a request and assembles the [`Reply`].
 //!
 //! A call goes through [`moqui_core::outbound::open`] (so a test's installed `HttpSender` answers it), and its body is read
@@ -34,6 +35,7 @@ pub mod anthropic;
 pub mod chat_completions;
 pub mod classify;
 pub mod fake;
+pub mod local;
 pub mod pump;
 pub mod reported;
 pub mod responses;
@@ -390,7 +392,7 @@ pub struct HttpCall {
 
 /// A wire protocol.
 pub trait Protocol: Send + Sync {
-    /// `chat-completions`, `responses`, `anthropic-messages` or `fake`.
+    /// `chat-completions`, `responses`, `anthropic-messages`, `fake` or `local`.
     fn id(&self) -> &'static str;
 
     /// The request for `target`.
@@ -409,7 +411,8 @@ pub trait Protocol: Send + Sync {
     }
 
     /// Send the call and return once the response headers are in. Once `abort` is set the request's connection is
-    /// closed, before the headers or in the body, so the server stops working on it. The fake answers itself.
+    /// closed, before the headers or in the body, so the server stops working on it. The fake and the built-in engine
+    /// answer in this process.
     ///
     /// # Errors
     ///
@@ -443,6 +446,7 @@ pub fn protocol(id: ProtocolId) -> &'static dyn Protocol {
         ProtocolId::Responses => &responses::Responses,
         ProtocolId::AnthropicMessages => &anthropic::AnthropicMessages,
         ProtocolId::Fake => &fake::Fake,
+        ProtocolId::Local => &local::Local,
     }
 }
 
@@ -1645,13 +1649,14 @@ pub(crate) fn open_json(
     limits: &pump::Limits,
     cancel: &CancelToken,
 ) -> Result<Option<OpenedJson>, ProviderError> {
-    if target.endpoint.protocol == ProtocolId::Fake {
+    if target.endpoint.protocol.in_process() {
+        let what = match target.endpoint.protocol {
+            ProtocolId::Local => "the built-in engine",
+            _ => "the scripted fake",
+        };
         return Err(ProviderError::new(
             ErrorClass::BadRequest,
-            format!(
-                "endpoint {} is the scripted fake, which has no HTTP API",
-                target.endpoint.id
-            ),
+            format!("endpoint {} is {what}, which has no HTTP API", target.endpoint.id),
         ));
     }
     check_address(target).map_err(|message| ProviderError::new(ErrorClass::BadRequest, message))?;
@@ -1751,7 +1756,7 @@ pub(crate) fn read_capped(
 /// left to the call, which fails. The lookup is the call's own resolver's to repeat: the URL is admin configuration.
 pub(crate) fn check_address(target: &Target) -> Result<(), String> {
     let endpoint = &target.endpoint;
-    if endpoint.protocol == ProtocolId::Fake || endpoint.allow_private_network || endpoint.local {
+    if endpoint.protocol.in_process() || endpoint.allow_private_network || endpoint.local {
         return Ok(());
     }
     let addresses = match moqui_lib::http::host_address(&endpoint.url) {

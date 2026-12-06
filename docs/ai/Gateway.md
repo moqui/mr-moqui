@@ -62,7 +62,7 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | `GET /models`, `GET /models/{alias}` | The aliases the caller may use whose model can take a call |
 | `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint |
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false` |
-| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint |
+| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
 
 - **Auth**: `Authorization: Bearer <login key>` or `Bearer <app password>` (what OpenAI clients send), or HTTP Basic
   with an app password (or a login key as the password, never the account password); only over TLS, a believed proxy's
@@ -139,7 +139,8 @@ the conf).
 ## The LLM embedder
 
 `LlmEmbedder` (`moqui_llm::embed`) implements the search facade's `Embedder` over a configured model's
-`/v1/embeddings` (LM Studio, Ollama, llama.cpp, vLLM, OpenAI), at most 64 texts a request, each request an `LlmCall` of
+`/v1/embeddings` (LM Studio, Ollama, llama.cpp, vLLM, OpenAI) or a model on the built-in engine (the `local` protocol,
+one engine call a batch), at most 64 texts a request, each request an `LlmCall` of
 source `embed`. A call made for a user (a page's semantic find, a search query) is refused for an `EXTERNAL_USER`,
 counts against the user's `api` quota and counts one AT_LLM tarpit hit `embed:<modelId>` (120 a minute); the search
 worker's calls have no user. It keeps the vectors of the batches that succeeded by text, so a batch that failed is sent again without

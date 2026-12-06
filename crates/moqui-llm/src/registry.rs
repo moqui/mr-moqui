@@ -228,7 +228,8 @@ impl Registry {
                     Some(protocol) => Some(protocol),
                     None => {
                         self.problems.push(format!(
-                            "LlmEndpoint {id} protocol {text} is not chat-completions, responses, anthropic-messages or fake; the row is left out"
+                            "LlmEndpoint {id} protocol {text} is not {}; the row is left out",
+                            ProtocolId::names()
                         ));
                         continue;
                     }
@@ -467,8 +468,19 @@ impl Registry {
     pub fn tier_model(&self, tier: Tier, local_only: bool) -> Option<&str> {
         self.models
             .values()
-            .find(|model| model.conf.tier == tier && self.usable(&model.conf.id, local_only).is_ok())
+            .find(|model| {
+                model.conf.tier == tier && self.chats(&model.conf) && self.usable(&model.conf.id, local_only).is_ok()
+            })
             .map(|model| model.conf.id.as_str())
+    }
+
+    /// Whether a tier or a fallback for an unreachable endpoint may pick `model`: not one on the built-in engine
+    /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/Machine-Learning.md §2.2,
+    /// M11); such a model is reached by a binding or its id.
+    fn chats(&self, model: &ModelConf) -> bool {
+        self.endpoints
+            .get(&model.endpoint)
+            .is_none_or(|endpoint| endpoint.conf.protocol != ProtocolId::Local)
     }
 
     /// The tiers some usable model has, in order: what a client may choose from.
@@ -510,7 +522,7 @@ impl Registry {
                 format!("endpoint {} of model {model_id} is disabled", endpoint.conf.id),
             ));
         }
-        if endpoint.conf.url.is_empty() && endpoint.conf.protocol != ProtocolId::Fake {
+        if endpoint.conf.url.is_empty() && !endpoint.conf.protocol.in_process() {
             return Err(Unusable::fault(format!(
                 "endpoint {} of model {model_id} has no url",
                 endpoint.conf.id
@@ -598,6 +610,7 @@ impl Registry {
             self.models
                 .values()
                 .filter(|model| !same_tier || model.conf.tier == target.model.tier)
+                .filter(|model| self.chats(&model.conf))
                 .filter(|model| {
                     self.endpoints
                         .get(&model.conf.endpoint)
@@ -657,6 +670,7 @@ impl Registry {
         let usable = |wanted: Option<Tier>| {
             self.models.values().find(|model| {
                 wanted.is_none_or(|tier| model.conf.tier == tier)
+                    && self.chats(&model.conf)
                     && self.usable(&model.conf.id, want.local_only).is_ok()
             })
         };

@@ -222,14 +222,15 @@ as a prompt ([SIP, Notices](SIP.md#notices)). See [Call recording](Call-Recordin
 ## Captions
 
 Live captions are off unless `calls/captions@enabled` is `true`, and they need a speech to text provider: a model bound
-to the `transcribe` feature on an OpenAI-compatible endpoint (`POST /v1/audio/transcriptions`, such as a local Whisper
-server or a hosted one), set up as for the Assist drawer's dictation ([Assist](../ai/Assist.md)). Local transcription in
-the binary (`speech-local`, Whisper on candle) is not built yet.
+to the `transcribe-live` feature, else to `transcribe`, set up as for the Assist drawer's dictation
+([Assist](../ai/Assist.md)). The model is on an OpenAI-compatible endpoint (`POST /v1/audio/transcriptions`, such as a
+local Whisper server or a hosted one) or on the built-in engine's `local` endpoint, in the server's own process
+([Machine-Learning](../../plans/Machine-Learning.md) §2.2; a build without the `ml` feature answers "not built in" for it).
+`start#Captions` asks `get#SpeechProvider` about `transcribe-live`, and the notice names the provider it finds.
 
 | Property | Default | |
 | --- | --- | --- |
 | `calls/captions@enabled` | `false` | The switch: the CC button shows only when it is `true` |
-| `calls/captions@provider` | `llm` | `llm` (the `transcribe` binding) or `local` (speech-local, which answers "not built in") |
 | `calls/captions@chunk-seconds` | `5` | The longest chunk of one speaker's audio sent at once; a pause of 0.6 s ends one sooner |
 | `calls/captions@queue` | `6` | Chunks waiting for the provider; past this the oldest is dropped and shown as a gap |
 | `calls/captions@workers` | `2` | Chunks of one call transcribed at once, on the service pool; all calls on a node together use at most half its workers |

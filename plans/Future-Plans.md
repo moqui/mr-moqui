@@ -25,8 +25,9 @@ is left, by stream; the designs are in the archived plan and the interface guide
 - **C2** (an appservice on an external homeserver) and **C5** (Slack, Teams, Discord), when needed.
 
 **Left out of the built steps:**
-- **Speech.** `speech-local` (Whisper on candle) is a stub; captions and voicemail use the `moqui-llm` endpoint. Nothing
-  transcribes a call recording yet (voicemail's transcription is the model). No text to speech: phone prompts, the IVR
+- **Speech.** The stub `speech-local` is gone: speech to text is the `transcribe` binding (captions `transcribe-live`,
+  falling back to it), on an endpoint or on the built-in engine's `local` protocol, which answers `notBuiltIn` until
+  the engine is wired in (only its fake engine answers now). Nothing transcribes a call recording yet (voicemail's transcription is the model). No text to speech: phone prompts, the IVR
   and queue places are tones or the admin's recordings. Planned in [Machine-Learning](Machine-Learning.md): built-in
   speech to text and text to speech, transcripts of recordings, prompts from text.
 - **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export (planned in

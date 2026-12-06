@@ -1,0 +1,100 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The GGUF reader (plans/Machine-Learning.md §2.1.1, quantized matrix multiplies): candle's own GGUF loader, with the
+//! file's metadata kept. Block-quantized tensors (the k-quants among them) stay quantized for `QMatMul`; f32, f16 and
+//! bf16 tensors are dense, at the load's dtype.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::Arc;
+
+use candle_core::quantized::gguf_file::{Content, Value};
+use candle_core::quantized::GgmlDType;
+use candle_core::DType;
+
+use super::{target_dtype, LoadOptions, Weight};
+use crate::error::{Error, Result};
+
+type Tensors = BTreeMap<String, Weight>;
+type Metadata = BTreeMap<String, Value>;
+
+/// Reads every tensor and the metadata of one GGUF file; the dtype is the one dense tensors were loaded at.
+pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metadata, DType)> {
+    let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
+    let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+    // What quantized tensors dequantize to in StateDict::get.
+    let dtype = options.dtype.unwrap_or(DType::F32);
+    let mut tensors = BTreeMap::new();
+    for (name, info) in &content.tensor_infos {
+        let fail = |e: candle_core::Error| Error::format(path, format!("tensor '{name}': {e}"));
+        let q = info
+            .read(&mut file, content.tensor_data_offset, &options.device)
+            .map_err(fail)?;
+        let file_dtype = match q.dtype() {
+            GgmlDType::F32 => Some(DType::F32),
+            GgmlDType::F16 => Some(DType::F16),
+            GgmlDType::BF16 => Some(DType::BF16),
+            _ => None,
+        };
+        let weight = match file_dtype {
+            Some(file_dtype) => {
+                // f32 out of the dequantize, then the tensor's own target: f32 on the CPU, its file's dtype on a GPU
+                // when none is asked.
+                let to = target_dtype(options.dtype, file_dtype, &options.device);
+                let t = q.dequantize(&options.device).map_err(fail)?;
+                Weight::Dense(if t.dtype() == to {
+                    t
+                } else {
+                    t.to_dtype(to).map_err(fail)?
+                })
+            }
+            None => Weight::Quantized(Arc::new(q)),
+        };
+        tensors.insert(name.clone(), weight);
+    }
+    let meta = content.metadata.into_iter().collect();
+    Ok((tensors, meta, dtype))
+}
+
+/// The bytes of a GGUF file before its tensor data (magic, metadata and tensor table), for its identity.
+pub(super) fn header_bytes(path: &Path, file: &mut File) -> Result<Vec<u8>> {
+    let content = Content::read(file).map_err(|e| Error::format(path, e))?;
+    let mut bytes = vec![0u8; content.tensor_data_offset as usize];
+    file.seek(SeekFrom::Start(0)).map_err(|e| Error::io(path, e))?;
+    file.read_exact(&mut bytes).map_err(|e| Error::io(path, e))?;
+    Ok(bytes)
+}
+
+/// A GGUF metadata value as JSON.
+pub(crate) fn value_to_json(value: &Value) -> serde_json::Value {
+    use serde_json::Value as J;
+    match value {
+        Value::U8(v) => J::from(*v),
+        Value::I8(v) => J::from(*v),
+        Value::U16(v) => J::from(*v),
+        Value::I16(v) => J::from(*v),
+        Value::U32(v) => J::from(*v),
+        Value::I32(v) => J::from(*v),
+        Value::U64(v) => J::from(*v),
+        Value::I64(v) => J::from(*v),
+        Value::F32(v) => serde_json::Number::from_f64(f64::from(*v)).map_or(J::Null, J::Number),
+        Value::F64(v) => serde_json::Number::from_f64(*v).map_or(J::Null, J::Number),
+        Value::Bool(v) => J::Bool(*v),
+        Value::String(v) => J::String(v.clone()),
+        Value::Array(v) => J::Array(v.iter().map(value_to_json).collect()),
+    }
+}

@@ -40,10 +40,10 @@ pub struct LlmHooks {
     pub sync_skills: fn(&ExecutionContextFactory, &EntityFacade) -> Result<SkillsSynced, LibError>,
     /// The `ec.llm` paths of the host table (`crate::script::host`), bound on every script engine.
     pub script_paths: &'static [crate::script::host::Path],
-    /// Speech to text through the model bound to the `transcribe` feature ([`transcribe`]).
+    /// Speech to text through the model bound to the request's feature ([`transcribe`]).
     pub transcribe: fn(&ExecutionContextFactory, &SpeechRequest<'_>) -> Result<String, SpeechError>,
-    /// The provider [`transcribe`] would use now ([`speech_provider`]).
-    pub speech_provider: fn(&ExecutionContextFactory) -> Result<SpeechProvider, SpeechError>,
+    /// The provider [`transcribe`] would use now for a feature ([`speech_provider`]).
+    pub speech_provider: fn(&ExecutionContextFactory, &str) -> Result<SpeechProvider, SpeechError>,
 }
 inventory::collect!(LlmHooks);
 
@@ -71,13 +71,19 @@ pub struct SpeechRequest<'a> {
     pub user_id: Option<&'a str>,
     /// What asked, kept on the `LlmCall` row as its client (`captions:<callSessionId>`, `voicemail:<id>`).
     pub purpose: &'a str,
+    /// The feature whose model transcribes: `transcribe` (empty is that), or `transcribe-live` for captions, which falls
+    /// back to `transcribe` when unbound (plans/Machine-Learning.md §2.2).
+    pub feature: &'a str,
     /// The longest the provider may take; `None` is the provider's own limit.
     pub timeout: Option<std::time::Duration>,
+    /// The longest the audio may be, in seconds, for a model that decodes it in this process (the built-in engine):
+    /// the caller's own bound (a caption chunk's, `voicemail@max-seconds`); `None` is 600.
+    pub max_seconds: Option<u32>,
 }
 
-/// Why audio was not transcribed. `code` is one of `notBuiltIn` (no agent runtime in this binary), `notConfigured`
-/// (no model bound to `transcribe`, or the runtime is off), `invalid` (the audio), `quota`, `failed` (the provider) and
-/// `timeout`.
+/// Why audio was not transcribed. `code` is one of `notBuiltIn` (no agent runtime in this binary, or a model on the
+/// built-in engine with no engine here), `notConfigured` (no model bound to the feature, or the runtime is off),
+/// `invalid` (the audio), `quota`, `failed` (the provider) and `timeout`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeechError {
     pub code: &'static str,
@@ -108,8 +114,9 @@ pub struct SpeechProvider {
     pub local: bool,
 }
 
-/// Speech to text through the agent runtime: the model bound to the `transcribe` feature on an OpenAI-compatible
-/// endpoint (`/v1/audio/transcriptions`), with the user's quota checked and the call kept as an `LlmCall`.
+/// Speech to text through the agent runtime: the model bound to the request's feature (`transcribe`, or
+/// `transcribe-live`) on an OpenAI-compatible endpoint (`/v1/audio/transcriptions`) or the built-in engine, with the
+/// user's quota checked and the call kept as an `LlmCall`.
 ///
 /// # Errors
 ///
@@ -121,14 +128,15 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     }
 }
 
-/// The provider [`transcribe`] would use now, for a policy check and a notice before any audio goes out.
+/// The provider [`transcribe`] would use now for `feature` (empty is `transcribe`), for a policy check and a notice
+/// before any audio goes out.
 ///
 /// # Errors
 ///
 /// As [`transcribe`], without calling the provider.
-pub fn speech_provider(factory: &ExecutionContextFactory) -> Result<SpeechProvider, SpeechError> {
+pub fn speech_provider(factory: &ExecutionContextFactory, feature: &str) -> Result<SpeechProvider, SpeechError> {
     match get() {
-        Some(hooks) => (hooks.speech_provider)(factory),
+        Some(hooks) => (hooks.speech_provider)(factory, feature),
         None => Err(not_built_in()),
     }
 }

@@ -85,7 +85,9 @@ fn request(timeout: Duration) -> SpeechRequest<'static> {
         prompt: Some("Moqui, Ann"),
         user_id: None,
         purpose: "captions:TEST",
+        feature: "transcribe-live",
         timeout: Some(timeout),
+        max_seconds: None,
     }
 }
 

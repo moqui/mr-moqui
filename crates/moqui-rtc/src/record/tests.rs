@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The recording writers and the recorder: Ogg pages read back with their checksums and granule positions, a WebM file
-//! walked as EBML, and segments by period, cap and leg.
+//! The recording writers and the recorder: the recorder's Ogg pages read back with their checksums and granule positions
+//! (the Ogg writer alone is tested in moqui-audio), a WebM file walked as EBML, and segments by period, cap and leg.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,7 +21,7 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::ogg::{crc32, opus_packet_samples, OggOpusWriter};
+use super::ogg::crc32;
 use super::webm::{self, vp8_keyframe_size, WebmWriter};
 use super::{RecordConfig, RecordError, Recorder, Spool, TrackKind};
 use crate::audio::opus::OpusEncoder;
@@ -32,10 +32,7 @@ use crate::tap::{Kind, OwnedFrame, TapEvent};
 // ---------- reading the files back ----------
 
 struct Page {
-    header_type: u8,
     granule: u64,
-    serial: u32,
-    sequence: u32,
     packets: Vec<Vec<u8>>,
 }
 
@@ -66,10 +63,7 @@ fn pages(data: &[u8]) -> Vec<Page> {
             }
         }
         out.push(Page {
-            header_type: page[5],
             granule: u64::from_le_bytes(page[6..14].try_into().unwrap()),
-            serial: u32::from_le_bytes(page[14..18].try_into().unwrap()),
-            sequence: u32::from_le_bytes(page[18..22].try_into().unwrap()),
             packets,
         });
         at += total;
@@ -268,81 +262,6 @@ impl Spool for MemorySpool {
         self.files.borrow_mut().remove(name);
         self.discarded.borrow_mut().push(name.to_string());
     }
-}
-
-// ---------- Ogg ----------
-
-#[test]
-fn opus_packet_samples_follow_the_toc() {
-    assert_eq!(opus_packet_samples(&[0x78]), Some(960)); // config 15: hybrid FB 20 ms, one frame
-    assert_eq!(opus_packet_samples(&[0xF8]), Some(960)); // config 31: CELT FB 20 ms
-    assert_eq!(opus_packet_samples(&[0x08]), Some(960)); // config 1: SILK NB 20 ms
-    assert_eq!(opus_packet_samples(&[0x19]), Some(5_760)); // config 3: 60 ms, two frames
-    assert_eq!(opus_packet_samples(&[0xFB, 0x03]), Some(2_880)); // three frames of 20 ms
-    assert_eq!(opus_packet_samples(&[0x1B, 0x03]), None); // three frames of 60 ms: past 120 ms
-    assert_eq!(opus_packet_samples(&[]), None);
-}
-
-#[test]
-fn ogg_opus_pages_carry_the_headers_checksums_and_granule_positions() {
-    let mut writer = OggOpusWriter::new(Cursor::new(Vec::new()), 7, 312).unwrap();
-    let packet = vec![0xF8u8; 300]; // two lacing values: 255 and 45
-    for n in 0..60u64 {
-        assert!(writer.write(n * 960, 960, &packet).unwrap());
-    }
-    // a late one is dropped, and so is one too big for a page (packets are never continued)
-    assert!(!writer.write(10 * 960, 960, &packet).unwrap());
-    assert!(!writer
-        .write(60 * 960, 960, &vec![0xF8u8; super::ogg::MAX_PACKET + 1])
-        .unwrap());
-    let (out, bytes) = writer.finish().unwrap();
-    let data = out.into_inner();
-    assert_eq!(bytes, data.len() as u64);
-    let pages = pages(&data);
-    assert_eq!(pages[0].header_type, 0x02, "the first page begins the stream");
-    assert_eq!(&pages[0].packets[0][..8], b"OpusHead");
-    assert_eq!(pages[0].packets[0][9], 1, "mono");
-    assert_eq!(
-        u16::from_le_bytes([pages[0].packets[0][10], pages[0].packets[0][11]]),
-        312
-    );
-    assert_eq!(&pages[1].packets[0][..8], b"OpusTags");
-    assert_eq!((pages[0].granule, pages[1].granule), (0, 0));
-    assert!(pages.iter().all(|p| p.serial == 7));
-    assert!(pages.iter().enumerate().all(|(i, p)| p.sequence == i as u32));
-    let audio = &pages[2..];
-    assert_eq!(audio.iter().map(|p| p.packets.len()).sum::<usize>(), 60);
-    assert!(audio.iter().all(|p| p.packets.iter().all(|x| x.len() == 300)));
-    // one second a page: 50 packets, then the 10 left in the last page, which ends the stream
-    assert_eq!(audio[0].packets.len(), 50);
-    assert_eq!(audio[0].granule, 312 + 50 * 960);
-    let last = audio.last().unwrap();
-    assert_eq!(last.header_type, 0x04);
-    assert_eq!(last.granule, 312 + 60 * 960);
-}
-
-#[test]
-fn a_gap_is_a_jump_in_granule_positions_at_a_page_boundary() {
-    let mut writer = OggOpusWriter::new(Cursor::new(Vec::new()), 1, 0).unwrap();
-    for n in 0..10u64 {
-        writer.write(n * 960, 960, &[0xF8, 1, 2]).unwrap();
-    }
-    // two seconds missing
-    for n in 110..115u64 {
-        writer.write(n * 960, 960, &[0xF8, 1, 2]).unwrap();
-    }
-    assert_eq!(writer.duration_ms(), 115 * 20);
-    let (out, _) = writer.finish().unwrap();
-    let pages = pages(&out.into_inner());
-    let audio = &pages[2..];
-    assert_eq!(audio.len(), 2, "the gap ends a page");
-    assert_eq!((audio[0].packets.len(), audio[0].granule), (10, 10 * 960));
-    assert_eq!((audio[1].packets.len(), audio[1].granule), (5, 115 * 960));
-    assert_eq!(
-        audio.iter().map(|p| p.packets.len()).sum::<usize>(),
-        15,
-        "no packet made up for the gap"
-    );
 }
 
 // ---------- WebM ----------

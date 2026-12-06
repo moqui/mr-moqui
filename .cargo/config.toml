@@ -40,6 +40,11 @@ split-debuginfo = "unpacked"
 opt-level = 3
 debug = "line-tables-only"
 
+# The machine learning engine's own STFT, mel and sampling loops (plans/Machine-Learning.md §2.1, Build profile): at
+# level 0 they would be far too slow for the regression budget, so this one workspace crate builds optimized too.
+[profile.dev.package.moqui-ml]
+opt-level = 3
+
 # The Maximal package with the dev tools (`./moq build`, the default, and --release; docs/Build-Test.md).
 [profile.release]
 panic = "unwind"

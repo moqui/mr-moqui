@@ -332,8 +332,8 @@
         who join by one call link in a minute, whatever their client. -->
     <!-- Live captions (W6; docs/interfaces/WebRTC.md, Captions): off unless calls/captions@enabled is true. Someone in a call
         turns them on; its media node sends each speaker's audio, in chunks of at most calls/captions@chunk-seconds, to the
-        speech provider (the model bound to the transcribe feature; calls/captions@provider local is speech-local, not built
-        yet), at most calls/captions@workers at once, each within calls/captions@timeout-seconds; past calls/captions@queue
+        speech provider (the model bound to the transcribe-live feature, else to transcribe: an endpoint model or one on the
+        built-in engine's local endpoint), at most calls/captions@workers at once, each within calls/captions@timeout-seconds; past calls/captions@queue
         waiting chunks the oldest is dropped. calls/captions@language: an ISO 639-1 code, empty to let the model tell.
         calls/captions@store true keeps each caption as a CallTranscript (by default nothing is kept), for
         calls/captions@retention-days (the recording job removes older ones; 0 keeps them).
@@ -391,7 +391,7 @@
         <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
                 act-preview-ms="600" no-host-minutes="5" idle-minutes="30" max-minutes="240" failure-limit="3"
                 external-allow="" external-block=""/>
-        <captions enabled="false" provider="llm" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
+        <captions enabled="false" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
                 language="" store="false" retention-days="30" prompt-audio=""/>
         <queue tick-seconds="5" prompt-location=""/>
         <recording enabled="false" ack-required="false" policy-revision="1" retention-days="90" queue-frames="4096"
@@ -1145,9 +1145,14 @@
         (moqui_conf__llm_facade__model__DEFAULT__name), and a feature bound to it answers that the model is not
         configured. default-model is the model of a bind that names none (moqui_conf__llm_facade__default_model to move
         every such feature to another model). content-log enabled keeps the content of calls in LlmCall, redacted.
-        A2A, the MCP server and the gateway are off by default. -->
+        A2A, the MCP server and the gateway are off by default.
+        The local endpoint is the built-in engine (protocol local, no url; plans/Machine-Learning.md §2.2): a model on it
+        is answered in this process, and no model is on it or bound to a feature by default. Its name is the installed
+        model's id; a name of fake or fake:(anything) is the fake engine of the tests. A build without the ml feature
+        answers notBuiltIn for any other. -->
     <llm-facade enabled="true" default-model="default">
         <endpoint id="default" protocol="chat-completions" url="https://api.openai.com" api-key=""/>
+        <endpoint id="local" protocol="local" local="true"/>
         <model id="default" endpoint="default" name="" tier="balanced"/>
         <bind feature="assist" reasoning="low"/>
         <bind feature="title" reasoning="none"/>

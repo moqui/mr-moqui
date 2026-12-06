@@ -1,0 +1,472 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use super::need::{need_of_files, weight_bytes};
+use super::scratch::Scratch;
+use super::*;
+use crate::catalog::Catalog;
+
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A safetensors file with the given tensors (name, dtype, shape), zero filled.
+fn safetensors(tensors: &[(&str, &str, &[u64])]) -> Vec<u8> {
+    let mut header = serde_json::Map::new();
+    let mut offset = 0u64;
+    for (name, dtype, shape) in tensors {
+        let size: u64 = shape.iter().product::<u64>()
+            * match *dtype {
+                "F32" => 4,
+                "BF16" | "F16" => 2,
+                _ => 8,
+            };
+        header.insert(
+            (*name).to_string(),
+            serde_json::json!({"dtype": dtype, "shape": shape, "data_offsets": [offset, offset + size]}),
+        );
+        offset += size;
+    }
+    header.insert("__metadata__".to_string(), serde_json::json!({"format": "pt"}));
+    let header = serde_json::Value::Object(header).to_string();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.resize(bytes.len() + offset as usize, 0);
+    bytes
+}
+
+/// A catalog entry `id` over `files` (relative path, bytes), served by [`FakeFetch`] at `https://models.test/<path>`.
+fn entry(id: &str, files: &[(&str, &[u8])]) -> CatalogEntry {
+    let files: Vec<serde_json::Value> = files
+        .iter()
+        .map(|(path, bytes)| {
+            serde_json::json!({"path": path, "url": format!("https://models.test/{path}"),
+                               "sha256": sha(bytes), "size": bytes.len()})
+        })
+        .collect();
+    let text = serde_json::json!({"models": [{
+        "id": id, "mode": "chat", "script": "component://test/ml/x.js", "files": files,
+        "licence": {"code": "MIT", "weights": "MIT"}, "attribution": "test", "working_memory_mb": 1
+    }]})
+    .to_string();
+    let catalog = Catalog::parse(&text, "test").expect("catalog");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    catalog.models.into_iter().next().expect("an entry")
+}
+
+/// Serves bytes by URL; honours ranges unless told not to, and can fail after a number of bytes.
+struct FakeFetch {
+    files: HashMap<String, Vec<u8>>,
+    ranges: bool,
+    fail_after: RefCell<Option<usize>>,
+    requests: RefCell<Vec<(String, u64)>>,
+}
+
+impl FakeFetch {
+    fn new(files: &[(&str, &[u8])]) -> FakeFetch {
+        FakeFetch {
+            files: files
+                .iter()
+                .map(|(path, bytes)| (format!("https://models.test/{path}"), bytes.to_vec()))
+                .collect(),
+            ranges: true,
+            fail_after: RefCell::new(None),
+            requests: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Fetch for FakeFetch {
+    fn get(&self, url: &str, offset: u64, sink: &mut dyn Sink) -> Result<(), String> {
+        self.requests.borrow_mut().push((url.to_string(), offset));
+        let body = self.files.get(url).ok_or_else(|| format!("404 {url}"))?;
+        let from = if self.ranges { offset as usize } else { 0 };
+        sink.begin(from as u64).map_err(|e| e.to_string())?;
+        let mut sent = 0;
+        for chunk in body[from..].chunks(7) {
+            if let Some(limit) = *self.fail_after.borrow() {
+                if sent + chunk.len() > limit {
+                    sink.write(&chunk[..limit - sent]).map_err(|e| e.to_string())?;
+                    return Err("connection reset".to_string());
+                }
+            }
+            sink.write(chunk).map_err(|e| e.to_string())?;
+            sent += chunk.len();
+        }
+        Ok(())
+    }
+}
+
+fn store(scratch: &Scratch) -> Store {
+    Store::new(scratch.path().join("models"), vec![scratch.path().join("extra")])
+}
+
+#[test]
+fn a_fetch_lays_out_files_reports_progress_and_verifies() {
+    let scratch = Scratch::new("fetch");
+    let store = store(&scratch);
+    let weights = safetensors(&[("w", "BF16", &[4, 8])]);
+    let files: [(&str, &[u8]); 2] = [("model.safetensors", &weights), ("tok/merges.txt", b"a b\nab c\n")];
+    let model = entry("tiny", &files);
+    assert_eq!(store.status(&model), Status::Missing);
+    let fake = FakeFetch::new(&files);
+    let mut reports = Vec::new();
+    store
+        .fetch(&model, &fake, &mut |p| {
+            reports.push(p.clone());
+            true
+        })
+        .expect("fetches");
+    let last = reports.last().expect("progress");
+    assert_eq!(
+        (last.done, last.total),
+        (model.download_bytes(), model.download_bytes())
+    );
+    assert_eq!(last.file, "tok/merges.txt");
+    assert!(reports.windows(2).all(|w| w[0].done <= w[1].done));
+    assert_eq!(store.status(&model), Status::Present);
+    store.verify(&model).expect("verifies");
+    let listed = store.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "tiny");
+    let paths: Vec<&str> = listed[0].files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["model.safetensors", "tok/merges.txt"]);
+    assert!(!listed[0].partial);
+    // A second fetch finds everything right and asks for nothing.
+    fake.requests.borrow_mut().clear();
+    store.fetch(&model, &fake, &mut |_| true).expect("again");
+    assert!(fake.requests.borrow().is_empty());
+    // The memory need: the bf16 weights at f32 on a CPU, at bf16 when asked, plus the working memory.
+    let need = store.need(&model, true);
+    assert_eq!(need.weights_bytes, 4 * 8 * 4);
+    assert_eq!(need.working_bytes, 1024 * 1024);
+    assert!(need.exact);
+    let path = store.file_path("tiny", "model.safetensors").expect("path");
+    assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
+    assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);
+    store.remove("tiny").expect("removes");
+    assert!(store.list().is_empty());
+    assert!(!store.need(&model, true).exact);
+}
+
+#[test]
+fn a_stopped_fetch_resumes_where_it_stopped() {
+    let scratch = Scratch::new("resume");
+    let store = store(&scratch);
+    let big: Vec<u8> = (0..200u8).collect();
+    let files: [(&str, &[u8]); 1] = [("model.gguf", &big)];
+    let model = entry("resume", &files);
+    let fake = FakeFetch::new(&files);
+    *fake.fail_after.borrow_mut() = Some(50);
+    let err = store.fetch(&model, &fake, &mut |_| true).expect_err("reset");
+    assert!(err.to_string().contains("connection reset"), "{err}");
+    assert_eq!(store.status(&model), Status::Partial { have: 50, need: 200 });
+    assert!(store.list()[0].partial);
+    *fake.fail_after.borrow_mut() = None;
+    store.fetch(&model, &fake, &mut |_| true).expect("resumes");
+    assert_eq!(fake.requests.borrow().last().map(|r| r.1), Some(50));
+    store.verify(&model).expect("whole");
+    // A server that ignores the range sends it all again, and the part starts over.
+    std::fs::remove_file(store.file_path("resume", "model.gguf").expect("path")).expect("rm");
+    scratch.write("models/resume/model.gguf.part", &big[..120]);
+    let mut whole = FakeFetch::new(&files);
+    whole.ranges = false;
+    store.fetch(&model, &whole, &mut |_| true).expect("refetches");
+    assert_eq!(whole.requests.borrow()[0].1, 120);
+    store.verify(&model).expect("whole again");
+    // Stopping from the progress callback keeps what arrived.
+    store.remove("resume").expect("rm");
+    let err = store
+        .fetch(&model, &fake, &mut |p| p.file_done < 30)
+        .expect_err("stopped");
+    assert!(matches!(err, StoreError::Cancelled { .. }), "{err}");
+    assert!(matches!(store.status(&model), Status::Partial { have, .. } if have >= 30));
+}
+
+#[test]
+fn a_mismatch_is_removed_and_refused() {
+    let scratch = Scratch::new("mismatch");
+    let store = store(&scratch);
+    let good = b"{\"a\": 1}".to_vec();
+    let files: [(&str, &[u8]); 1] = [("config.json", &good)];
+    let model = entry("bad", &files);
+    let evil: [(&str, &[u8]); 1] = [("config.json", b"{\"a\": 2}")];
+    let fake = FakeFetch::new(&evil);
+    let err = store.fetch(&model, &fake, &mut |_| true).expect_err("mismatch");
+    assert!(matches!(err, StoreError::Mismatch { .. }), "{err}");
+    assert!(err.to_string().contains("removed"), "{err}");
+    let dir = store.model_dir("bad").expect("dir");
+    assert!(!dir.join("config.json").exists() && !dir.join("config.json.part").exists());
+    // Verify removes a file changed in place and names one missing.
+    let weights = safetensors(&[("w", "F32", &[2])]);
+    let files: [(&str, &[u8]); 3] = [("a.safetensors", &weights), ("b.json", b"{}"), ("c.txt", b"c")];
+    let model = entry("changed", &files);
+    store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect("fetch");
+    scratch.write("models/changed/a.safetensors", &vec![1u8; weights.len()]);
+    scratch.write("models/changed/b.json", b"{ }");
+    std::fs::remove_file(store.file_path("changed", "c.txt").expect("c")).expect("rm");
+    let StoreError::Verify { missing, removed, .. } = store.verify(&model).expect_err("changed") else {
+        panic!("a verify error");
+    };
+    assert_eq!(missing, ["c.txt"]);
+    assert_eq!(removed.len(), 2);
+    assert!(
+        removed[0].1.contains("SHA-256") && removed[1].1.contains("bytes"),
+        "{removed:?}"
+    );
+    assert!(!store.file_path("changed", "a.safetensors").expect("a").exists());
+}
+
+#[test]
+fn a_fetch_needs_the_disk_space_first() {
+    let scratch = Scratch::new("space");
+    let store = store(&scratch).with_free_space(Arc::new(|_| Some(100)));
+    let big = vec![7u8; 1000];
+    let files: [(&str, &[u8]); 1] = [("model.gguf", &big)];
+    let model = entry("big", &files);
+    let fake = FakeFetch::new(&files);
+    let err = store.fetch(&model, &fake, &mut |_| true).expect_err("no space");
+    assert!(
+        matches!(
+            err,
+            StoreError::DiskSpace {
+                need: 1000,
+                free: 100,
+                ..
+            }
+        ),
+        "{err}"
+    );
+    assert!(
+        err.to_string()
+            .starts_with("model 'big': not enough disk space: the fetch needs"),
+        "{err}"
+    );
+    assert!(fake.requests.borrow().is_empty());
+    // A part already there counts toward what is needed.
+    scratch.write("models/big/model.gguf.part", &big[..950]);
+    store.fetch(&model, &fake, &mut |_| true).expect("50 bytes fit");
+    assert!(free_space(scratch.path()).is_some_and(|free| free > 0));
+}
+
+#[test]
+fn pickles_and_paths_outside_the_roots_are_refused() {
+    let scratch = Scratch::new("outside");
+    let store = store(&scratch);
+    let mut model = entry("pickle", &[("model.safetensors", b"x")]);
+    model.files[0].path = "pytorch_model.bin".to_string();
+    let err = store
+        .fetch(&model, &FakeFetch::new(&[]), &mut |_| true)
+        .expect_err("pickle");
+    assert!(err.to_string().contains("pickle"), "{err}");
+    let mut model = entry("escape", &[("model.safetensors", b"x")]);
+    model.files[0].path = "../../escape.safetensors".to_string();
+    assert!(store.fetch(&model, &FakeFetch::new(&[]), &mut |_| true).is_err());
+    assert!(store.model_dir("../x").is_err() && store.remove("..").is_err());
+    // A directory linked out of the store is not followed.
+    scratch.write("elsewhere/model.safetensors", &safetensors(&[("w", "F32", &[1])]));
+    std::fs::create_dir_all(scratch.path().join("models")).expect("models");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(scratch.path().join("elsewhere"), scratch.path().join("models/linked"))
+            .expect("link");
+        let err = store
+            .inspect_hand_model(&scratch.path().join("models/linked"))
+            .expect_err("linked out");
+        assert!(matches!(err, StoreError::Outside { .. }), "{err}");
+        let linked = entry("linked", &[("model.safetensors", b"x")]);
+        assert!(matches!(store.verify(&linked), Err(StoreError::Outside { .. })));
+    }
+    assert!(store.allowed(&scratch.path().join("elsewhere")).is_err());
+    assert!(store.allowed(Path::new("/etc")).is_err());
+}
+
+#[test]
+fn a_model_added_by_hand_and_its_script_confirmed() {
+    let scratch = Scratch::new("hand");
+    let store = store(&scratch);
+    scratch.write(
+        "extra/mine/model-00001-of-00002.safetensors",
+        &safetensors(&[("a", "F32", &[3])]),
+    );
+    scratch.write(
+        "extra/mine/model-00002-of-00002.safetensors",
+        &safetensors(&[("b", "F16", &[5])]),
+    );
+    scratch.write(
+        "extra/mine/model.safetensors.index.json",
+        br#"{"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}"#,
+    );
+    scratch.write("extra/mine/run.js", b";({load: (w, c) => ({}), embed: () => []})");
+    scratch.write("extra/mine/training_args.bin", b"pickle");
+    let found = store
+        .inspect_hand_model(&scratch.path().join("extra/mine"))
+        .expect("a model");
+    assert_eq!(found.dir, scratch.path().join("extra/mine"));
+    let names = |paths: &[PathBuf]| -> Vec<String> {
+        paths
+            .iter()
+            .map(|p| p.file_name().expect("name").to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names(&found.weights), ["model.safetensors.index.json"]);
+    assert_eq!(names(&found.refused), ["training_args.bin"]);
+    assert_eq!(found.scripts.len(), 1);
+    let need = need_of_files(&found.weights, None, true, 10).expect("need");
+    assert_eq!((need.weights_bytes, need.total()), (3 * 4 + 5 * 4, 3 * 4 + 5 * 4 + 10));
+    let script = &found.scripts[0];
+    assert_eq!(store.hash_script(&script.path).expect("hash"), script.sha256);
+    store
+        .check_confirmed(&script.path, &script.sha256)
+        .expect("as confirmed");
+    scratch.write("extra/mine/run.js", b";({load: () => fetch('http://x')})");
+    let err = store
+        .check_confirmed(&script.path, &script.sha256)
+        .expect_err("changed");
+    assert!(err.to_string().contains("confirm it again"), "{err}");
+    // A single weight file is a model too; a directory with none is not.
+    let one = store
+        .inspect_hand_model(&scratch.path().join("extra/mine/model-00001-of-00002.safetensors"))
+        .expect("a file");
+    assert_eq!(names(&one.weights), ["model-00001-of-00002.safetensors"]);
+    scratch.write("extra/empty/readme.txt", b"x");
+    assert!(matches!(
+        store.inspect_hand_model(&scratch.path().join("extra/empty")),
+        Err(StoreError::NoModel { .. })
+    ));
+    assert!(store
+        .hash_script(&scratch.path().join("extra/empty/readme.txt"))
+        .is_err());
+}
+
+/// The model directories `hf download --local-dir` made in the main checkout, found from this crate upward (a worktree
+/// is inside the main checkout).
+fn find_up(rel: &str) -> Option<PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|dir| dir.join(rel))
+        .find(|p| p.exists())
+}
+
+#[test]
+#[ignore = "needs runtime/models/qwen3-embedding-0.6b and target/ml-ref/model-files.txt"]
+fn the_hf_layout_verifies_against_a_catalog_entry() {
+    let listing =
+        std::fs::read_to_string(find_up("target/ml-ref/model-files.txt").expect("model-files.txt")).expect("read");
+    let models = find_up("runtime/models/qwen3-embedding-0.6b").expect("the model");
+    let location = models.parent().expect("models").to_path_buf();
+    let files: Vec<serde_json::Value> = listing
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let (sha, size, path) = (parts.next()?, parts.next()?, parts.next()?);
+            let path = path.strip_prefix("./qwen3-embedding-0.6b/")?;
+            Some(serde_json::json!({"path": path, "sha256": sha, "size": size.parse::<u64>().ok()?}))
+        })
+        .collect();
+    assert!(files.len() >= 10, "{files:?}");
+    let text = serde_json::json!({"format": 1, "models": [{
+        "id": "qwen3-embedding-0.6b", "mode": "embed", "script": "component://framework/ml/qwen3_embed.js",
+        "repository": "Qwen/Qwen3-Embedding-0.6B", "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+        "files": files, "licence": {"code": "Apache-2.0", "weights": "Apache-2.0"},
+        "attribution": "Qwen3-Embedding, the Qwen team (Apache-2.0)", "embedding": {"dims": 1024}
+    }]})
+    .to_string();
+    let catalog = Catalog::parse(&text, "model-files.txt").expect("catalog");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let model = &catalog.models[0];
+    let store = Store::new(location, Vec::new());
+    assert_eq!(store.status(model), Status::Present);
+    store.verify(model).expect("the hf layout verifies");
+    let listed = store.list();
+    let mine = listed.iter().find(|m| m.id == model.id).expect("listed");
+    assert!(
+        mine.files.iter().all(|(p, _)| !p.starts_with(".cache")),
+        "{:?}",
+        mine.files
+    );
+    // bf16 on disk, f32 on a CPU: twice the file.
+    let need = store.need(model, true);
+    assert!(need.exact);
+    let file = model.weight_files().next().expect("weights").size;
+    assert!(
+        need.weights_bytes > file * 19 / 10,
+        "{} for a file of {file}",
+        need.weights_bytes
+    );
+}
+
+/// A fetch that tries to fetch the same model again from inside its own body.
+struct Reentrant<'a> {
+    store: &'a Store,
+    entry: &'a CatalogEntry,
+    inner: FakeFetch,
+    second: RefCell<Option<String>>,
+}
+
+impl Fetch for Reentrant<'_> {
+    fn get(&self, url: &str, offset: u64, sink: &mut dyn Sink) -> Result<(), String> {
+        if self.second.borrow().is_none() {
+            let again = self.store.fetch(self.entry, &self.inner, &mut |_| true);
+            *self.second.borrow_mut() = Some(again.map_or_else(|e| e.to_string(), |()| "fetched".to_string()));
+        }
+        self.inner.get(url, offset, sink)
+    }
+}
+
+#[test]
+fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
+    let scratch = Scratch::new("partlink");
+    let store = store(&scratch);
+    let body = b"merges".to_vec();
+    let files: [(&str, &[u8]); 1] = [("merges.txt", &body)];
+    let model = entry("linked-part", &files);
+    let target = scratch.write("outside.txt", b"keep me");
+    std::fs::create_dir_all(scratch.path().join("models/linked-part")).expect("dir");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, scratch.path().join("models/linked-part/merges.txt.part")).expect("link");
+    store
+        .fetch(&model, &FakeFetch::new(&files), &mut |_| true)
+        .expect("fetches");
+    assert_eq!(
+        std::fs::read(&target).expect("target"),
+        b"keep me",
+        "the link was not written through"
+    );
+    store.verify(&model).expect("verifies");
+    store.remove("linked-part").expect("rm");
+    let reentrant = Reentrant {
+        store: &store,
+        entry: &model,
+        inner: FakeFetch::new(&files),
+        second: RefCell::new(None),
+    };
+    store.fetch(&model, &reentrant, &mut |_| true).expect("the first fetch");
+    let second = reentrant.second.borrow().clone().expect("tried");
+    assert!(second.contains("already running"), "{second}");
+    // A file's hash is memoized by its identity, and a change of it is seen.
+    let path = store.file_path("linked-part", "merges.txt").expect("path");
+    assert_eq!(sha256_memo(&path).expect("memo"), sha(&body));
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    std::fs::write(&path, b"MERGES").expect("changed");
+    assert_eq!(sha256_memo(&path).expect("memo"), sha(b"MERGES"));
+}

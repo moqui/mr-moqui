@@ -509,7 +509,7 @@ function transcribe(p) {
     try {
       out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({ audioLocation: voicemail.audioLocation,
         mediaType: 'audio/ogg', userId: box ? box.userId : null, purpose: 'voicemail:' + voicemail.voicemailId,
-        language: property('voicemail@transcribe-language', '') || null }).requireNewTransaction(true).disableAuthz().call() || {}
+        language: property('voicemail@transcribe-language', '') || null, maxSeconds: maxSeconds() + 1 }).requireNewTransaction(true).disableAuthz().call() || {}
       if (ec.message.hasError()) out = { reasonCode: 'failed', errorText: ec.message.errorsString }
     } catch (err) {
       out = { reasonCode: 'failed', errorText: err && err.message ? err.message : String(err) }

@@ -161,16 +161,24 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
     let mut record = crate::usage::CallRecord::new(crate::usage::CallSource::Api, &target);
     record.user_id = Some(caller.user_id.clone());
     let started = std::time::Instant::now();
-    let answered = crate::speech::transcribe_with(
-        &target,
-        &moqui_core::llm_hooks::SpeechRequest {
-            audio: &bytes,
-            media_type: &media_type,
-            language: language.as_deref(),
-            purpose: "assist:transcribe",
-            ..moqui_core::llm_hooks::SpeechRequest::default()
-        },
-    );
+    let request = moqui_core::llm_hooks::SpeechRequest {
+        audio: &bytes,
+        media_type: &media_type,
+        language: language.as_deref(),
+        purpose: "assist:transcribe",
+        ..moqui_core::llm_hooks::SpeechRequest::default()
+    };
+    // the built-in engine's refusals keep their code (invalid audio, notBuiltIn), as speech::transcribe's do
+    let answered = if crate::local::is_local(&target) {
+        crate::speech::transcribe_local(&target, &request).map_err(|error| crate::speech::local_speech_error(&error))
+    } else {
+        crate::speech::transcribe_with(&target, &request).map_err(|error| {
+            moqui_core::llm_hooks::SpeechError::new(
+                "failed",
+                format!("the recording was not transcribed: {}", error.message()),
+            )
+        })
+    };
     record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     // the endpoint reports no tokens: estimated, the audio at about a token a kilobyte and the text at four characters
     record.usage_estimated = true;
@@ -182,8 +190,13 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
             record.usage.output = u64::try_from(text.chars().count() / 4).unwrap_or(0);
         }
         Err(error) => {
-            record.error_class = Some("server".to_string());
-            record.error_text = Some(error.message().chars().take(500).collect());
+            let class = match error.code {
+                "failed" => "server",
+                "timeout" => "timeout",
+                _ => "bad_request",
+            };
+            record.error_class = Some(class.to_string());
+            record.error_text = Some(error.message.chars().take(500).collect());
         }
     }
     if let Err(error) =
@@ -191,11 +204,19 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
     {
         tracing::error!("the transcription call of {} was not recorded: {error}", caller.user_id);
     }
-    let text = answered.map_err(|error| DrawerError {
-        status: 502,
-        code: "failed",
-        message: format!("the recording was not transcribed: {error}"),
-        retry_after: None,
+    let text = answered.map_err(|error| {
+        let (status, code) = match error.code {
+            "invalid" => (400, "invalid"),
+            "notBuiltIn" | "notConfigured" => (501, "not_available"),
+            "timeout" => (504, "timeout"),
+            _ => (502, "failed"),
+        };
+        DrawerError {
+            status,
+            code,
+            message: error.message,
+            retry_after: None,
+        }
     })?;
     Ok(json!({"text": text}))
 }

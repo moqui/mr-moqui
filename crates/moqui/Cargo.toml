@@ -20,8 +20,8 @@ maximal = ["moqui-host/maximal"]
 inbound-smtp = ["moqui-host/inbound-smtp"]
 # Calls (crates/moqui-rtc), in Enterprise, Maximal and Debug.
 rtc = ["moqui-host/rtc"]
-# Local speech to text (not built yet; off in every package).
-speech-local = ["moqui-host/speech-local"]
+# The built-in machine learning engine (crates/moqui-ml), in Enterprise, Maximal and Debug.
+ml = ["moqui-host/ml"]
 # The Assist presenter (plans/archive/Assist-Presenter.md), in Enterprise and Maximal.
 presenter = ["moqui-host/presenter"]
 # Phone calls (crates/moqui-sip), in Enterprise, Maximal and Debug.

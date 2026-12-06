@@ -12,12 +12,20 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Opus in Ogg (RFC 3533, RFC 7845), written in house: the call recorder's audio files (plans/archive/Comms-Framework.md §6.4,
-//! §10.1). The first page holds `OpusHead`, the second `OpusTags`, then the packets as they came, never re-encoded.
-//! Each page's granule position is the 48 kHz sample count at the end of its last packet. A gap (packets that never
-//! came) is a jump in the granule positions at a page boundary, so a player keeps the timing and no audio is made up.
+//! Opus in Ogg (RFC 3533, RFC 7845), written and read in house (plans/Machine-Learning.md §2.1.1).
+//!
+//! - [`OggOpusWriter`]: the call recorder's audio files (plans/archive/Comms-Framework.md §6.4, §10.1). The first page
+//!   holds `OpusHead`, the second `OpusTags`, then the packets as they came, never re-encoded. Each page's granule
+//!   position is the 48 kHz sample count at the end of its last packet. A gap (packets that never came) is a jump in
+//!   the granule positions at a page boundary, so a player keeps the timing and no audio is made up.
+//! - [`packets`]: the packets of an Ogg file's first logical stream, whole across pages.
+//! - [`OpusFile`] and [`encode_opus`]: 48 kHz PCM encoded to an Ogg Opus file, a frame at a time (voicemail's messages
+//!   and greetings, plans/archive/Comms-Framework.md §5.3); [`decode_opus`]: an Ogg Opus file back to 48 kHz PCM.
 
 use std::io::{self, Write};
+
+use crate::opus::{OpusDecoder, OpusEncoder, VOICE_BITRATE};
+use crate::{FRAME, RATE};
 
 /// The most lacing values in a page.
 const MAX_SEGMENTS: usize = 255;
@@ -233,3 +241,148 @@ impl<W: Write> OggOpusWriter<W> {
         Ok(())
     }
 }
+
+/// The packets of an Ogg file's first logical stream, its headers included, whole across pages (RFC 3533). Pages of
+/// other streams are skipped.
+pub fn packets(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let mut packets = Vec::new();
+    let mut partial: Vec<u8> = Vec::new();
+    let mut serial = None;
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let header = rest.get(..27).ok_or("a short Ogg page")?;
+        if &header[..4] != b"OggS" {
+            return Err("not an Ogg page".to_string());
+        }
+        let segments = usize::from(header[26]);
+        let lacing = rest.get(27..27 + segments).ok_or("a short Ogg page")?;
+        let body_len: usize = lacing.iter().map(|l| usize::from(*l)).sum();
+        let body = rest
+            .get(27 + segments..27 + segments + body_len)
+            .ok_or("a short Ogg page")?;
+        let page_serial = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
+        rest = &rest[27 + segments + body_len..];
+        if *serial.get_or_insert(page_serial) != page_serial {
+            continue;
+        }
+        let mut at = 0;
+        for size in lacing {
+            let size = usize::from(*size);
+            partial.extend_from_slice(&body[at..at + size]);
+            at += size;
+            if size < 255 {
+                packets.push(std::mem::take(&mut partial));
+            }
+        }
+    }
+    Ok(packets)
+}
+
+/// An Ogg Opus file as mono floats at `rate` (8, 12, 16, 24 or 48 kHz, which Opus decodes to directly), at most
+/// `max_seconds`: [`decode_opus`]'s steps with no 48 kHz copy and no resampling, so a long recording made 16 kHz for a
+/// speech model holds a third of the samples, once.
+pub fn decode_opus_at(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<f32>, String> {
+    let packets = packets(bytes)?;
+    let head = packets.first().ok_or("an empty Ogg file")?;
+    if head.len() < 19 || &head[..8] != b"OpusHead" {
+        return Err("not Ogg Opus".to_string());
+    }
+    // the pre-skip is counted at 48 kHz (RFC 7845 §4.2)
+    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]])) * rate as usize / RATE as usize;
+    let mut decoder = OpusDecoder::at_rate(rate).map_err(|e| e.to_string())?;
+    let limit = max_seconds.saturating_mul(rate as usize).saturating_add(pre_skip);
+    let mut out = Vec::new();
+    for packet in packets.iter().skip(2).filter(|p| !p.is_empty()) {
+        decoder.decode_f32(packet, &mut out).map_err(|e| e.to_string())?;
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out.truncate(limit);
+    out.drain(..pre_skip.min(out.len()));
+    Ok(out)
+}
+
+/// An Ogg Opus file as 48 kHz mono, at most `max_seconds`: its `OpusHead`, its `OpusTags`, then its packets decoded,
+/// less the pre-skip.
+pub fn decode_opus(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {
+    let packets = packets(bytes)?;
+    let head = packets.first().ok_or("an empty Ogg file")?;
+    if head.len() < 19 || &head[..8] != b"OpusHead" {
+        return Err("not Ogg Opus".to_string());
+    }
+    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
+    let mut decoder = OpusDecoder::new().map_err(|e| e.to_string())?;
+    let limit = max_seconds.saturating_mul(RATE as usize).saturating_add(pre_skip);
+    let mut out = Vec::new();
+    // the second packet is OpusTags
+    for packet in packets.iter().skip(2).filter(|p| !p.is_empty()) {
+        decoder.decode(packet, &mut out).map_err(|e| e.to_string())?;
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out.truncate(limit);
+    Ok(out.split_off(pre_skip.min(out.len())))
+}
+
+/// The encoder's delay in samples, which a player skips (RFC 7845 §4.2).
+pub const PRE_SKIP: u16 = 312;
+
+/// Writes 48 kHz mono audio as Ogg Opus, a frame (20 ms) at a time.
+pub struct OpusFile<W: Write> {
+    writer: OggOpusWriter<W>,
+    encoder: OpusEncoder,
+    frames: u64,
+}
+
+impl<W: Write> OpusFile<W> {
+    pub fn new(out: W, serial: u32) -> Result<Self, String> {
+        Ok(OpusFile {
+            writer: OggOpusWriter::new(out, serial, PRE_SKIP).map_err(|e| e.to_string())?,
+            encoder: OpusEncoder::new(VOICE_BITRATE).map_err(|e| e.to_string())?,
+            frames: 0,
+        })
+    }
+
+    /// One frame of [`FRAME`] samples (a shorter one is padded with silence).
+    pub fn push(&mut self, pcm: &[i16]) -> Result<(), String> {
+        let mut frame = [0i16; FRAME];
+        let n = pcm.len().min(FRAME);
+        frame[..n].copy_from_slice(&pcm[..n]);
+        let packet = self.encoder.encode(&frame).map_err(|e| e.to_string())?;
+        self.writer
+            .write(self.frames * FRAME as u64, FRAME as u32, packet)
+            .map_err(|e| e.to_string())?;
+        self.frames += 1;
+        Ok(())
+    }
+
+    /// The audio taken, in milliseconds.
+    pub fn duration_ms(&self) -> u64 {
+        self.frames * 20
+    }
+
+    /// The last page written, and the output back.
+    pub fn finish(mut self) -> Result<W, String> {
+        // the encoder's delay: a frame of silence flushes the last of the audio out of it
+        let silence = [0i16; FRAME];
+        if let Ok(packet) = self.encoder.encode(&silence) {
+            let _ = self.writer.write(self.frames * FRAME as u64, FRAME as u32, packet);
+        }
+        self.writer.finish().map(|(out, _)| out).map_err(|e| e.to_string())
+    }
+}
+
+/// 48 kHz mono audio as an Ogg Opus file.
+pub fn encode_opus(pcm: &[i16], serial: u32) -> Result<Vec<u8>, String> {
+    let mut file = OpusFile::new(Vec::new(), serial)?;
+    for frame in pcm.chunks(FRAME) {
+        file.push(frame)?;
+    }
+    file.finish()
+}
+
+#[cfg(test)]
+#[path = "ogg_tests.rs"]
+mod tests;

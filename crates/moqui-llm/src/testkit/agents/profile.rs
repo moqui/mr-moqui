@@ -356,10 +356,10 @@ pub fn feature_reasoning(factory: &ExecutionContextFactory, feature: &str) -> Re
         .map_or(ReasoningLevel::Low, |binding| binding.conf.reasoning)
 }
 
-/// Whether the endpoint takes a connection: the `fake` protocol always does; another must accept a TCP connection on
+/// Whether the endpoint takes a connection: the `fake` and `local` protocols always do; another must accept a TCP connection on
 /// its URL's host and port within a few seconds. `Err` says why not, for the skip line.
 pub fn endpoint_answers(endpoint: &EndpointConf) -> Result<(), String> {
-    if endpoint.protocol == ProtocolId::Fake {
+    if endpoint.protocol.in_process() {
         return Ok(());
     }
     let url = endpoint.url.trim();

@@ -1,0 +1,100 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The key/value cache: appends grow it, the maximum holds, truncate and reset.
+
+use candle_core::{DType, Device, Tensor};
+
+use super::*;
+
+fn step(len: usize, value: f32) -> Tensor {
+    Tensor::full(value, (1, 2, len, 4), &Device::Cpu).unwrap()
+}
+
+#[test]
+fn appends_along_the_sequence_and_grows_past_the_first_buffer() {
+    let mut cache = KVCache::new(2, 1000);
+    let (k, v) = cache.append(&step(3, 1.0), &step(3, -1.0)).unwrap();
+    assert_eq!(k.dims(), [1, 2, 3, 4]);
+    assert_eq!(v.dims(), [1, 2, 3, 4]);
+    for i in 0..300 {
+        cache.append(&step(1, i as f32), &step(1, i as f32)).unwrap();
+    }
+    assert_eq!(cache.len(), 303);
+    let k = cache.k().unwrap().unwrap();
+    let row: Vec<f32> = k.narrow(2, 0, 4).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(&row[..4], &[1.0; 4], "the first rows survive growing");
+    let last: f32 = k
+        .narrow(2, 302, 1)
+        .unwrap()
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap()[0];
+    assert_eq!(last, 299.0);
+}
+
+#[test]
+fn the_maximum_holds_and_truncate_and_reset_work() {
+    let mut cache = KVCache::new(2, 4);
+    cache.append(&step(3, 1.0), &step(3, 1.0)).unwrap();
+    let err = cache.append(&step(2, 2.0), &step(2, 2.0)).unwrap_err().to_string();
+    assert!(
+        err.contains("KVCache.append") && err.contains("5 positions are over the maximum of 4"),
+        "{err}"
+    );
+    cache.truncate(1);
+    let (k, _) = cache.append(&step(2, 5.0), &step(2, 5.0)).unwrap();
+    let values: Vec<f32> = k.i_col().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(values, vec![1.0, 5.0, 5.0]);
+    cache.reset();
+    assert!(cache.is_empty() && cache.k().unwrap().is_none());
+    assert_eq!(
+        cache.append(&step(1, 0.0), &step(1, 0.0)).unwrap().0.dtype(),
+        DType::F32
+    );
+}
+
+trait FirstCol {
+    fn i_col(&self) -> Tensor;
+}
+
+impl FirstCol for Tensor {
+    /// The first head's first feature at each position.
+    fn i_col(&self) -> Tensor {
+        self.narrow(1, 0, 1).unwrap().narrow(3, 0, 1).unwrap()
+    }
+}
+
+#[test]
+fn a_view_never_changes_and_clones_are_independent() {
+    let mut cache = KVCache::new(2, 64);
+    let (before, _) = cache.append(&step(3, 1.0), &step(3, 1.0)).unwrap();
+    cache.truncate(1);
+    cache.append(&step(2, 9.0), &step(2, 9.0)).unwrap();
+    let seen: Vec<f32> = before.i_col().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(
+        seen,
+        vec![1.0, 1.0, 1.0],
+        "a view from before the truncate is unchanged"
+    );
+
+    let mut copy = cache.clone();
+    let (mine, _) = cache.append(&step(1, 2.0), &step(1, 2.0)).unwrap();
+    let (theirs, _) = copy.append(&step(1, 3.0), &step(1, 3.0)).unwrap();
+    let mine: Vec<f32> = mine.i_col().flatten_all().unwrap().to_vec1().unwrap();
+    let theirs: Vec<f32> = theirs.i_col().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(mine, vec![1.0, 9.0, 9.0, 2.0]);
+    assert_eq!(theirs, vec![1.0, 9.0, 9.0, 3.0]);
+}

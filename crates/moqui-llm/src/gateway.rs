@@ -21,7 +21,8 @@
 //!   the alias's model. An alias (`gateway/alias` in the conf, an `LlmModelAlias` row over it) names a model or a
 //!   feature whose binding it follows; the request's `model` must be one, else 404 `model_not_found`.
 //! - Chat Completions goes only to a `chat-completions` endpoint and Responses only to a `responses` one; embeddings to
-//!   either (their `/v1/embeddings`). The upstream body is the request's allowlisted fields ([`Kind::fields`]; any other
+//!   either (their `/v1/embeddings`), or to a model on the built-in engine (the `local` protocol, plans/Machine-Learning.md
+//!   §2.2), which answers in this process with the OpenAI-shaped list ([`local_embeddings`]). The upstream body is the request's allowlisted fields ([`Kind::fields`]; any other
 //!   is 400 `unsupported_parameter`, so nothing the caller sends reaches another API or a base URL), with the model's
 //!   patches over them ([`provider::apply_model_patches`]), `n` only 1, the output limits clamped to the model's
 //!   `max-output`, `model` set to the provider's name, and the endpoint's key and headers; the caller's headers are never
@@ -244,7 +245,10 @@ impl Kind {
         match self {
             Kind::Chat => protocol == ProtocolId::ChatCompletions,
             Kind::Responses => protocol == ProtocolId::Responses,
-            Kind::Embeddings => matches!(protocol, ProtocolId::ChatCompletions | ProtocolId::Responses),
+            Kind::Embeddings => matches!(
+                protocol,
+                ProtocolId::ChatCompletions | ProtocolId::Responses | ProtocolId::Local
+            ),
         }
     }
 
@@ -1253,6 +1257,69 @@ pub fn count_gateway_hit(alias: &str) -> Result<(), Error> {
     .unwrap_or(Ok(()))
 }
 
+/// An embeddings request to a model on the built-in engine, within `call`: the vectors of the body's `input` (a text or
+/// a list of texts; token arrays are refused) as the OpenAI list, `model` the provider name, its usage estimated. A
+/// `dimensions` other than the model's own is refused (the engine does not shorten vectors); `encoding_format`
+/// `base64` gives each vector as base64 of its little-endian 32-bit floats, as OpenAI does.
+///
+/// # Errors
+///
+/// A bad request for input that is not text, dimensions the model does not give or an unknown encoding, else the
+/// engine's error.
+pub(crate) fn local_embeddings(
+    target: &Target,
+    body: &Json,
+    call: &crate::local::Call<'_>,
+) -> Result<Json, ProviderError> {
+    let refused = |message: String| ProviderError::new(ErrorClass::BadRequest, message);
+    let base64 = match body.get("encoding_format").and_then(Json::as_str) {
+        None | Some("float") => false,
+        Some("base64") => true,
+        Some(other) => return Err(refused(format!("encoding_format {other} is not float or base64"))),
+    };
+    let texts: Vec<String> = match body.get("input") {
+        Some(Json::String(text)) => vec![text.clone()],
+        Some(Json::Array(items)) if !items.is_empty() => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| {
+                refused("the built-in engine embeds text: input is a string or a list of strings".to_string())
+            })?,
+        _ => return Err(refused("input is a string or a list of strings".to_string())),
+    };
+    let (vectors, used) = super::embed::embed_local(target, &texts, call)?;
+    let size = vectors.first().map_or(0, Vec::len);
+    if let Some(asked) = body.get("dimensions").filter(|value| !value.is_null()) {
+        if asked.as_u64() != Some(size as u64) {
+            return Err(refused(format!(
+                "model {} gives vectors of {size} dimensions and does not shorten them; dimensions {asked} is refused",
+                target.model.name
+            )));
+        }
+    }
+    let data: Vec<Json> = vectors
+        .into_iter()
+        .enumerate()
+        .map(|(index, vector)| {
+            let embedding = if base64 {
+                use base64::Engine as _;
+                let bytes: Vec<u8> = vector.iter().flat_map(|value| value.to_le_bytes()).collect();
+                Json::String(base64::engine::general_purpose::STANDARD.encode(bytes))
+            } else {
+                json!(vector)
+            };
+            json!({"object": "embedding", "index": index, "embedding": embedding})
+        })
+        .collect();
+    Ok(json!({
+        "object": "list",
+        "data": data,
+        "model": target.model.name,
+        "usage": {"prompt_tokens": used.input, "total_tokens": used.input},
+    }))
+}
+
 /// A model server's error as the caller gets it, with a generic message (the detail, which may name the internal
 /// endpoint, is logged here and kept in `LlmCall`): its status for a request it refused, 429 for its rate limits, 502
 /// or 504 for what failed on the way (its refusal of the central key included, which the caller cannot fix).
@@ -1433,6 +1500,29 @@ impl Upstream<'_> {
     /// A whole call, dropped when the caller goes away (`cancel`).
     fn whole(&self, url: &str, body: &Json, started: Instant, cancel: &CancelToken) -> Outcome {
         let mut outcome = Outcome::default();
+        if crate::local::is_local(self.target) {
+            match local_embeddings(
+                self.target,
+                body,
+                &crate::local::Call::new(Some(started + self.timeout), Some(cancel)),
+            ) {
+                Ok(json) => {
+                    outcome.status = Some(200);
+                    outcome.first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+                    outcome.response = Some(json.to_string());
+                    self.read_body(&json, &mut outcome);
+                    outcome.reply = Some(Reply::json(200, &json));
+                }
+                // the caller's own request (its input, dimensions or encoding) is told why; the engine's refusals carry
+                // a code and answer as a model server's
+                Err(error) if error.class == ErrorClass::BadRequest && error.code.is_none() => {
+                    outcome.reply = Some(invalid(None, "invalid_value", &error.message));
+                    outcome.error = Some(error);
+                }
+                Err(error) => self.fail(&mut outcome, error),
+            }
+            return outcome;
+        }
         let limits = pump::Limits::new(self.timeout, Some(started + self.timeout));
         match super::embed::post(self.target, url, body, &limits, cancel, provider::MAX_JSON_BODY) {
             Ok(Some(posted)) => {

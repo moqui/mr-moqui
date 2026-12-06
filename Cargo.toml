@@ -24,6 +24,8 @@ members = [
     "crates/moqui-calc",
     # Optional Overture data for Maps (plans/archive/Maps-Overture.md); the host links it under its overture feature.
     "crates/moqui-maps",
+    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/Machine-Learning.md §2.1.1).
+    "crates/moqui-audio",
     "crates/moqui-rtc",
     "crates/moqui-sip",
     "crates/moqui-channels",
@@ -31,6 +33,9 @@ members = [
     # Mesh radios for Chat: the MeshCore codec, serial and TCP links, the fake radio (plans/archive/Chat-Mesh.md §4.1,
     # CM2).
     "crates/moqui-mesh",
+    # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
+    # (plans/Machine-Learning.md §2.1, M5); no framework dependency.
+    "crates/moqui-ml",
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
@@ -117,6 +122,10 @@ moqui-vault-server = { path = "crates/moqui-vault-server" }
 # Managed instances: kinds, provisioning, deploys, rotation and the manager's transit (plans/archive/Vault-Instances.md §4);
 # the host links it under its instances feature.
 moqui-instance = { path = "crates/moqui-instance" }
+# Audio shared by calls, phone calls and the machine learning engine: Opus, the resampler, Ogg and WAV read and
+# written (plans/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and moqui-ml
+# link it, and it builds for Android.
+moqui-audio = { path = "crates/moqui-audio" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }
@@ -308,7 +317,7 @@ protox = "0.10"
 getrandom = { version = "0.4", features = ["std"] }
 # The script engine, in safe Rust (plans/archive/Script-Engine-Oxide.md). The moqui fork, by exact revision;
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
-quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "ad56ffec86877daea9ea4b153912c812fac0bd23", default-features = false }
+quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "a93acb6abd695539873c8a79a12fce73b4fbb09e", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
 oxc_parser = "0.161"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
@@ -338,7 +347,8 @@ calamine = { version = "0.39", default-features = false }
 # rust_xlsxwriter already build; zip64 is part of the crate.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # The moqui-image port. Defaults (rayon, and every format including avif and exr) stay off; these are the formats the
-# Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG.
+# Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG. rayon itself comes in with candle
+# for moqui-ml (plans/Machine-Learning.md §2.1), not through image.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 
 # Line diffs for DbResource version history (stored reverse deltas) and the version compare view. Apache-2.0, no
@@ -467,7 +477,7 @@ mdns-sd = { version = "0.22", default-features = false }
 # own SFrame (webroot js/WebrootSFrame.js) runs too, against this independent implementation. rust-crypto: the CTR suites
 # as well, on the aes-gcm, hkdf, sha2, ctr and cipher already in the graph; not ring.
 sframe = { version = "2.1.0", default-features = false, features = ["rust-crypto"] }
-# Opus for the call audio core (moqui-rtc audio/, plans/archive/Comms-Framework.md §6.2 "The M0 gate"): a pure-Rust port of
+# Opus for the call audio core (moqui-audio opus.rs, plans/archive/Comms-Framework.md §6.2 "The M0 gate"): a pure-Rust port of
 # libopus 1.6 with no dependencies, chosen over rusty-opus and opus-pure, and over libopus through `opus` and cmake.
 opus-rs = "0.1.40"
 # SIP for phone calls (moqui-sip, plans/archive/Comms-Framework.md §5.2, "The V1 gate"): transactions, dialogs and the UDP, TCP
@@ -492,6 +502,35 @@ sasl = { version = "0.5", default-features = false }
 # USB mesh radios (moqui-mesh's serial feature, plans/archive/Chat-Mesh.md §4.1): MPL-2.0, used unmodified, a deny.toml exception.
 # default-features off leaves out libudev (a C library); Linux lists ports from sysfs.
 serialport = { version = "4.10", default-features = false }
+
+# --- moqui-ml (plans/Machine-Learning.md §2.1, §2.1.1) ---
+# The inference runtime, the only one (D9): tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant
+# loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
+# candle-transformers is not linked: its models are references for model scripts, not code we call.
+candle-core = { version = "0.11.1", default-features = false }
+# The fused norms, softmax and RoPE kernels candle has (moqui-ml src/ops). The same release as candle-core.
+candle-nn = { version = "0.11.1", default-features = false }
+# Hugging Face tokenizers, as candle-core itself takes it: fancy-regex only, so no Oniguruma (C), and esaxx-rs without its
+# C++ (esaxx_fast off).
+tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
+# The real FFT of moqui-ml's STFT and mel spectrogram, on rustfft. MIT OR Apache-2.0, pure Rust.
+realfft = "3.5"
+# `ec.ml.chat_template` (moqui-ml src/js): the Jinja that Hugging Face's chat templates are written in, with loop controls,
+# `namespace`, insertion-ordered maps (tool schemas print in their own order) and fuel (a downloaded template is bounded in
+# work and in the bytes it makes). Apache-2.0, pure Rust, no serde.
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "macros", "multi_template", "adjacent_loop_items", "std_collections", "loop_controls", "preserve_order", "fuel"] }
+# Python's string, list and dict methods in those templates (`startswith`, `split`, `strip`, `items`), as Jinja under
+# transformers has them. Apache-2.0.
+minijinja-contrib = { version = "3.1", default-features = false, features = ["pycompat"] }
+# A tensor's storage as bytes for a typed array, one copy (moqui-ml src/js, plans §2.1.2 rule 5). Already in the graph
+# through candle. Zlib OR Apache-2.0 OR MIT.
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+# The compute pool candle, gemm and tokenizers run on, which moqui-ml sizes once (`ml@threads`, src/session/pool.rs).
+# MIT OR Apache-2.0; already in the tree under candle.
+rayon = "1.12"
+# The Metal device's name and working set for moqui-ml's hardware report, in a metal build only. MIT; the release candle's
+# metal feature already links.
+objc2-metal = "0.3.2"
 
 # --- moqui-browser ---
 # The browser's local database (plans/archive/Wasm.md). bundled compiles the SQLite amalgamation with the

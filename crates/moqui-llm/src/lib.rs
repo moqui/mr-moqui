@@ -40,6 +40,7 @@ pub mod embed;
 pub mod facts;
 pub mod gateway;
 pub mod json_mode;
+pub mod local;
 pub mod mcp;
 pub mod memory;
 pub mod presenter;

@@ -531,6 +531,24 @@ fn fast<'a>(source: CallSource) -> CallOptions<'a> {
 }
 
 #[test]
+fn chat_on_the_built_in_engine_is_not_built_in_but_its_fake_answers() {
+    let mut target = target("local-chat", ProtocolId::Local, "");
+    let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));
+    let Finish::Error(error) = &reply.finish else {
+        panic!("{:?}", reply.finish);
+    };
+    assert_eq!(error.class, ErrorClass::BadRequest);
+    assert_eq!(error.code.as_deref(), Some("notBuiltIn"));
+    assert_eq!(reply.attempts, 1, "a refusal is not tried again");
+    fake::clear("local-chat");
+    target.model.name = "fake:chat".to_string();
+    let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));
+    assert_eq!(reply.finish, Finish::Stop);
+    assert_eq!(reply.text, "Fake reply to: Find the open orders");
+    assert_eq!(fake::requests("local-chat").len(), 1);
+}
+
+#[test]
 fn the_fake_follows_the_request_and_streams_in_pieces() {
     let target = fake_target("fake-follow");
     let mut options = fast(CallSource::Test);

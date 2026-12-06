@@ -598,7 +598,8 @@ the caller's own rows only; anything of another user's is 404.
   `nosniff`).
 - **`POST transcribe`**: a multipart form with `audio` (an `audio/*` type, at most `limits.maxAudioBytes`) and
   `language` (optional, `en`). The model bound to the `transcribe` feature on an OpenAI-compatible endpoint answers
-  (`<endpoint url>/v1/audio/transcriptions`, the model's name, `response_format=json`): `{"text"}`, which the drawer
+  (`<endpoint url>/v1/audio/transcriptions`, the model's name, `response_format=json`), or one on the built-in engine's
+  `local` endpoint (WAV or Ogg Opus audio): `{"text"}`, which the drawer
   puts in the composer to edit and never sends by itself. It is a model call as any other: the user's `api` quota is
   checked first (429 `quota`), it counts one hit of the AT_LLM tarpit (`assist:transcribe`, the seed's
   `AssistModelCalls` group: 60 a minute; 429 `tarpit`), the endpoint's address passes the private-network check, and

@@ -235,8 +235,6 @@ mod sip;
 mod sip;
 #[cfg(feature = "axum")]
 mod source_body;
-#[cfg(feature = "rtc")]
-mod speech_local;
 #[cfg(any(feature = "axum", all(feature = "git", feature = "ssh")))]
 mod stall;
 // the one block a server logs when it is ready
@@ -2602,7 +2600,7 @@ pub fn build_features() -> Vec<&'static str> {
         ("test-client", cfg!(feature = "test-client")),
         ("devtools", cfg!(feature = "devtools")),
         ("rtc", cfg!(feature = "rtc")),
-        ("speech-local", cfg!(feature = "speech-local")),
+        ("ml", cfg!(feature = "ml")),
         ("presenter", cfg!(feature = "presenter")),
         ("sip", cfg!(feature = "sip")),
         ("xmpp", cfg!(feature = "xmpp")),

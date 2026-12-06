@@ -1,0 +1,317 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The fake engine (plans/Machine-Learning.md §2.6, "A fake engine for tests"): a model on the local endpoint whose
+//! provider model name is `fake` or `fake:<anything>` ([`super::is_fake`]) is answered here, with no model, in every
+//! build. Every answer is deterministic:
+//!
+//! - **embed**: a hashed bag of words, L2-normalised: each lower-cased word adds ±1 at a place its FNV-1a hash picks, so
+//!   texts sharing words are near and a query finds its document. `api-config` `dimensions` (default 8).
+//! - **classify**: each label the text contains (case ignored) scores 0.9; any other a hashed score under 0.45. The
+//!   label is the best score, the first of equals in the caller's order. With no labels, the strings of the schema's
+//!   `enum` (or of its `label` property's), else `yes` and `no` for a boolean schema.
+//! - **transcribe**: one segment over the whole audio, its text `api-config` `text`, else `Fake transcript of 1.5
+//!   seconds of audio.`; the language asked for, else `api-config` `language`, else `en`; with timestamps, the words
+//!   spread evenly. A stream answers the same over the audio pushed, with the text so far as its partial.
+//! - **speak**: a 440 Hz tone of 60 ms per character (at least one frame), in frames of 80 ms at 24 kHz, the words timed
+//!   evenly over it; it stops at the first frame the callback refuses, and with a timeout error at the first frame past
+//!   the call's deadline (a cancel likewise). `rate` 2 halves the length.
+//! - **voices**: `fake-a` and `fake-b`; `status`: built in, downloaded and loaded.
+
+use serde_json::Value as Json;
+
+use super::{
+    Call, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions, Timing,
+    TranscribeOptions, TranscribeStream, Transcript, Voice, STT_RATE, TTS_RATE,
+};
+use crate::conf::ModelConf;
+
+/// The fake engine.
+pub struct FakeEngine;
+
+/// The dimensions of a fake embedder with none in its `api-config`.
+pub const DEFAULT_DIMENSIONS: usize = 8;
+/// A frame of fake speech: 80 ms at 24 kHz.
+pub const FRAME_SAMPLES: usize = TTS_RATE as usize * 80 / 1000;
+/// The speech per character of text.
+const SECONDS_PER_CHAR: f32 = 0.06;
+
+/// FNV-1a, 64 bits.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn config<'a>(model: &'a ModelConf, key: &str) -> Option<&'a Json> {
+    model.api_config.as_ref().and_then(|config| config.get(key))
+}
+
+fn config_text(model: &ModelConf, key: &str) -> Option<String> {
+    config(model, key)
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+/// The words of a text, lower case.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// The fake vector of `text` in `dimensions`.
+pub fn vector(text: &str, dimensions: usize) -> Vec<f32> {
+    let mut out = vec![0.0_f32; dimensions.max(1)];
+    let size = out.len() as u64;
+    for word in words(text) {
+        let hashed = hash(&word);
+        let at = usize::try_from(hashed % size).unwrap_or(0);
+        out[at] += if (hashed >> 32) & 1 == 1 { 1.0 } else { -1.0 };
+    }
+    let norm = out.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        for value in &mut out {
+            *value /= norm;
+        }
+    } else {
+        out[0] = 1.0;
+    }
+    out
+}
+
+/// The labels of a schema: its `enum` (or its `label` property's) strings, else yes and no for a boolean.
+fn schema_labels(schema: &Json) -> Vec<String> {
+    let strings = |values: Option<&Json>| -> Vec<String> {
+        values
+            .and_then(Json::as_array)
+            .map(|values| values.iter().filter_map(Json::as_str).map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    let mut labels = strings(schema.get("enum"));
+    if labels.is_empty() {
+        labels = strings(schema.pointer("/properties/label/enum"));
+    }
+    if labels.is_empty() && schema.get("type").and_then(Json::as_str) == Some("boolean") {
+        labels = vec!["yes".to_string(), "no".to_string()];
+    }
+    labels
+}
+
+fn transcript(model: &ModelConf, samples: usize, options: &TranscribeOptions) -> Transcript {
+    let seconds = samples as f32 / STT_RATE as f32;
+    let text =
+        config_text(model, "text").unwrap_or_else(|| format!("Fake transcript of {seconds:.1} seconds of audio."));
+    let words = if options.timestamps {
+        spread(&text, seconds)
+    } else {
+        Vec::new()
+    };
+    Transcript {
+        language: options
+            .language
+            .clone()
+            .or_else(|| config_text(model, "language"))
+            .or_else(|| Some("en".to_string())),
+        segments: vec![Segment {
+            start: 0.0,
+            end: seconds,
+            text,
+            words,
+        }],
+    }
+}
+
+/// The words of `text` timed evenly over `seconds`.
+fn spread(text: &str, seconds: f32) -> Vec<Timing> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let each = if words.is_empty() {
+        0.0
+    } else {
+        seconds / words.len() as f32
+    };
+    words
+        .iter()
+        .enumerate()
+        .map(|(at, word)| Timing {
+            start: at as f32 * each,
+            end: (at + 1) as f32 * each,
+            text: (*word).to_string(),
+        })
+        .collect()
+}
+
+impl LocalEngine for FakeEngine {
+    fn status(&self, _model: &ModelConf) -> ModelStatus {
+        ModelStatus {
+            built_in: true,
+            downloaded: true,
+            loaded: true,
+        }
+    }
+
+    fn embed(
+        &self,
+        model: &ModelConf,
+        texts: &[String],
+        _kind: EmbedKind,
+        call: &Call<'_>,
+    ) -> Result<Vec<Vec<f32>>, LocalError> {
+        call.check()?;
+        let dimensions = config(model, "dimensions")
+            .and_then(Json::as_u64)
+            .and_then(|dimensions| usize::try_from(dimensions).ok())
+            .filter(|dimensions| (1..=4096).contains(dimensions))
+            .unwrap_or(DEFAULT_DIMENSIONS);
+        Ok(texts.iter().map(|text| vector(text, dimensions)).collect())
+    }
+
+    fn classify(
+        &self,
+        _model: &ModelConf,
+        text: &str,
+        labels: &[String],
+        _instruction: Option<&str>,
+        schema: Option<&Json>,
+        call: &Call<'_>,
+    ) -> Result<Classified, LocalError> {
+        call.check()?;
+        let labels: Vec<String> = if labels.is_empty() {
+            schema.map(schema_labels).unwrap_or_default()
+        } else {
+            labels.to_vec()
+        };
+        if labels.is_empty() {
+            return Err(LocalError::Invalid(
+                "classify needs labels or a schema with values".to_string(),
+            ));
+        }
+        let lower = text.to_lowercase();
+        let scores: Vec<(String, f32)> = labels
+            .iter()
+            .map(|label| {
+                let score = if !label.trim().is_empty() && lower.contains(&label.trim().to_lowercase()) {
+                    0.9
+                } else {
+                    0.05 + (hash(&format!("{label}\n{text}")) % 400) as f32 / 1000.0
+                };
+                (label.clone(), score)
+            })
+            .collect();
+        let mut best = &scores[0];
+        for scored in &scores[1..] {
+            if scored.1 > best.1 {
+                best = scored;
+            }
+        }
+        Ok(Classified {
+            label: best.0.clone(),
+            scores,
+        })
+    }
+
+    fn transcribe(
+        &self,
+        model: &ModelConf,
+        pcm16k: &[f32],
+        options: &TranscribeOptions,
+        call: &Call<'_>,
+    ) -> Result<Transcript, LocalError> {
+        call.check()?;
+        Ok(transcript(model, pcm16k.len(), options))
+    }
+
+    fn open_transcribe(
+        &self,
+        model: &ModelConf,
+        options: &TranscribeOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn TranscribeStream>, LocalError> {
+        call.check()?;
+        Ok(Box::new(FakeStream {
+            model: model.clone(),
+            options: options.clone(),
+            samples: 0,
+        }))
+    }
+
+    fn voices(&self, _model: &ModelConf, call: &Call<'_>) -> Result<Vec<Voice>, LocalError> {
+        call.check()?;
+        Ok(["a", "b"]
+            .iter()
+            .map(|letter| Voice {
+                id: format!("fake-{letter}"),
+                name: format!("Fake {}", letter.to_uppercase()),
+                language: Some("en".to_string()),
+            })
+            .collect())
+    }
+
+    fn speak(
+        &self,
+        _model: &ModelConf,
+        text: &str,
+        options: &SpeakOptions,
+        on_frame: &mut dyn FnMut(&[f32], &[Timing]) -> bool,
+        call: &Call<'_>,
+    ) -> Result<(), LocalError> {
+        let rate = options
+            .rate
+            .filter(|rate| rate.is_finite() && *rate > 0.1)
+            .unwrap_or(1.0);
+        let seconds = text.chars().count() as f32 * SECONDS_PER_CHAR / rate;
+        let frames = ((seconds * TTS_RATE as f32) as usize).div_ceil(FRAME_SAMPLES).max(1);
+        let timings = spread(text, (frames * FRAME_SAMPLES) as f32 / TTS_RATE as f32);
+        let frame_seconds = FRAME_SAMPLES as f32 / TTS_RATE as f32;
+        for frame in 0..frames {
+            call.check()?;
+            let start = frame * FRAME_SAMPLES;
+            let pcm: Vec<f32> = (start..start + FRAME_SAMPLES)
+                .map(|at| 0.2 * (std::f32::consts::TAU * 440.0 * at as f32 / TTS_RATE as f32).sin())
+                .collect();
+            let (from, to) = (frame as f32 * frame_seconds, (frame + 1) as f32 * frame_seconds);
+            let here: Vec<Timing> = timings
+                .iter()
+                .filter(|timing| timing.start >= from && timing.start < to)
+                .cloned()
+                .collect();
+            if !on_frame(&pcm, &here) {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A fake stream: it counts the audio pushed.
+struct FakeStream {
+    model: ModelConf,
+    options: TranscribeOptions,
+    samples: usize,
+}
+
+impl TranscribeStream for FakeStream {
+    fn push(&mut self, pcm16k: &[f32], call: &Call<'_>) -> Result<Option<String>, LocalError> {
+        call.check()?;
+        self.samples += pcm16k.len();
+        Ok(Some(transcript(&self.model, self.samples, &self.options).text()))
+    }
+
+    fn finish(self: Box<Self>, call: &Call<'_>) -> Result<Transcript, LocalError> {
+        call.check()?;
+        Ok(transcript(&self.model, self.samples, &self.options))
+    }
+}

@@ -17,7 +17,11 @@
 //! A task type has typed input and a JSON schema for its output, and runs as one structured completion
 //! ([`crate::LlmFacade::complete`]: provider structured output when the model allows it, else the schema in the
 //! instructions, checked and asked again once) on the model of its feature (`summarize`, `classify`, `extract`, …, else
-//! `assist`), with the caller's text wrapped as untrusted. The framework's types are `summarize`, `classify`, `extract`,
+//! `assist`), with the caller's text wrapped as untrusted. A classification whose model is on the built-in engine (the
+//! `local` protocol; plans/Machine-Learning.md §2.5, D29) is no completion: the caller's labels go to
+//! [`crate::local::LocalEngine::classify`], and the output has the shape a chat model's has (`label`, or `labels` with
+//! `multiple`), so callers do not change. That is `classify`, and a component's task whose schema has the same shape
+//! (a `label` enum, or a `labels` array of an enum), whose prompt is then the text classified. The framework's types are `summarize`, `classify`, `extract`,
 //! `translate` and `generate`; a component adds its own with an `ai-task` element of the `llm-facade` conf naming a
 //! service that prepares the call (`org.moqui.agent.AiTaskServices.prepare#AiTask`: the system text, the prompt and
 //! the output schema). `ec.llm.summarize`, `classify` and `extract` are the same tasks for scripts.
@@ -342,7 +346,9 @@ pub struct TaskOutput {
 
 /// Run task `task_type` with `input` now, as the current user (its `api` quota): one structured completion on the
 /// task's feature (else `assist`), or `model` when given. The output fits the task's schema. With a transaction open
-/// on this thread the completion is refused unless `allow_in_transaction` (HL-041, [`crate::provider::call`]).
+/// on this thread the completion is refused unless `allow_in_transaction` (HL-041, [`crate::provider::call`]); so is a
+/// classification on the built-in engine, which with it runs with the transaction suspended and ends when the
+/// transaction would.
 ///
 /// # Errors
 ///
@@ -362,11 +368,35 @@ pub fn run_task(
     let prepared = prepare(&task, input).map_err(Error::new)?;
     let llm = crate::facade(factory);
     // the task's feature when something is bound to it, else the assistant's model
-    let feature = if model.is_none() && llm.resolve_feature(facade, &task.feature).is_err() {
+    let bound = model.is_none().then(|| llm.resolve_feature(facade, &task.feature));
+    let feature = if bound.as_ref().is_some_and(Result::is_err) {
         "assist".to_string()
     } else {
         task.feature.clone()
     };
+    // a classification on the built-in engine is the engine's classify, not a completion
+    let target = match (model, bound) {
+        (Some(model), _) => llm
+            .resolve(
+                facade,
+                &crate::registry::Want {
+                    model: Some(model),
+                    ..crate::registry::Want::default()
+                },
+            )
+            .ok(),
+        (None, Some(bound)) => bound.ok(),
+        (None, None) => None,
+    };
+    if let Some(target) = target.filter(crate::local::is_local) {
+        if let Some(asked) = local_classify_input(&task, input, &prepared) {
+            let output = classify_local(&llm, facade, &target, &asked, allow_in_transaction)?;
+            return Ok(TaskOutput {
+                output,
+                model_id: target.model.id,
+            });
+        }
+    }
     let completion = llm.complete(
         facade,
         &CompleteRequest {
@@ -386,6 +416,165 @@ pub fn run_task(
     Ok(TaskOutput {
         output,
         model_id: completion.model_id,
+    })
+}
+
+/// What a classification on the built-in engine is asked: the text, the labels, and whether several may apply.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ClassifyAsk {
+    pub text: String,
+    pub labels: Vec<String>,
+    pub multiple: bool,
+    /// The question asked of the text, when the task has one of its own (a component's system text).
+    pub instruction: Option<String>,
+    pub schema: Json,
+}
+
+/// The classification `task` asks for, when it is one: the framework's `classify` (the caller's text and labels), or a
+/// task whose schema is exactly `classify`'s shape, one property `label` with an enum or `labels`, an array of an enum
+/// (its prompt classified among the enum's values, its system text the question). A schema with any other property
+/// (a `reason`, a score) is not a classification: it goes to a completion, which a model on the engine refuses.
+pub(crate) fn local_classify_input(task: &TaskType, input: &Json, prepared: &Prepared) -> Option<ClassifyAsk> {
+    if task.service.is_none() && task.name == "classify" {
+        return Some(ClassifyAsk {
+            text: input_text(input, "text").ok()?,
+            labels: labels_of(input).ok()?,
+            multiple: input.get("multiple").and_then(Json::as_bool).unwrap_or(false),
+            instruction: None,
+            schema: prepared.schema.clone(),
+        });
+    }
+    let properties = prepared.schema.get("properties")?.as_object()?;
+    if properties.len() != 1 {
+        return None;
+    }
+    let strings = |pointer: &str| -> Option<Vec<String>> {
+        let values: Vec<String> = prepared
+            .schema
+            .pointer(pointer)?
+            .as_array()?
+            .iter()
+            .filter_map(Json::as_str)
+            .map(str::to_string)
+            .collect();
+        (!values.is_empty()).then_some(values)
+    };
+    let (labels, multiple) = match strings("/properties/label/enum") {
+        Some(labels) => (labels, false),
+        None if prepared
+            .schema
+            .pointer("/properties/labels/type")
+            .and_then(Json::as_str)
+            == Some("array") =>
+        {
+            (strings("/properties/labels/items/enum")?, true)
+        }
+        None => return None,
+    };
+    Some(ClassifyAsk {
+        text: prepared.prompt.clone(),
+        labels,
+        multiple,
+        instruction: Some(prepared.system.trim().to_string()).filter(|system| !system.is_empty()),
+        schema: prepared.schema.clone(),
+    })
+}
+
+/// The output of a classification in `classify`'s shape: the label, or with `multiple` every label scoring at least
+/// one half (the best one when none does), in the caller's order.
+pub(crate) fn classified_output(asked: &ClassifyAsk, classified: &crate::local::Classified) -> Json {
+    if !asked.multiple {
+        return json!({"label": classified.label});
+    }
+    let mut labels: Vec<&str> = classified
+        .scores
+        .iter()
+        .filter(|(_, score)| *score >= 0.5)
+        .map(|(label, _)| label.as_str())
+        .collect();
+    if labels.is_empty() {
+        labels.push(&classified.label);
+    }
+    json!({"labels": labels})
+}
+
+/// A classification on the built-in engine for the current user: refused with a transaction open unless
+/// `allow_in_transaction` (HL-041; then made with it suspended and cut to the time it has left), to an external user and
+/// over the `api` quota, as a completion is; within [`crate::COMPLETE_TIMEOUT`] and among the engine's places
+/// ([`crate::local::with_permit`]); kept as an `LlmCall` of source `api` with its use estimated.
+fn classify_local(
+    llm: &crate::LlmFacade,
+    facade: &EntityFacade,
+    target: &crate::registry::Target,
+    asked: &ClassifyAsk,
+    allow_in_transaction: bool,
+) -> Result<Json, Error> {
+    if let Some(refusal) = crate::provider::transaction_refusal(&target.model.id, allow_in_transaction) {
+        return Err(Error::new(refusal));
+    }
+    let user_id = moqui_core::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    if let Some(user_id) = &user_id {
+        if moqui_core::user::is_external_user(user_id) {
+            return Err(Error::new(
+                "the LLM call is refused: the models are not available to this user",
+            ));
+        }
+        let status = crate::usage::check_quota(facade, &llm.conf().limits, user_id, "api", run::now_millis())?;
+        if let Some(reason) = status.exceeded {
+            return Err(Error::new(format!("the LLM call is refused: {reason}")));
+        }
+    }
+    let mut record = crate::usage::CallRecord::new(crate::usage::CallSource::Api, target);
+    record.user_id.clone_from(&user_id);
+    record.usage_estimated = true;
+    record.usage.input = (asked.text.chars().count() as u64).div_ceil(4).max(1);
+    let started = std::time::Instant::now();
+    let answered = crate::provider::outside_transaction(Some(facade), &target.model.id, |ends| {
+        let limit = std::time::Instant::now() + crate::COMPLETE_TIMEOUT;
+        let call = crate::local::Call::new(Some(ends.map_or(limit, |ends| ends.min(limit))), None);
+        let engine = crate::local::engine_for(&target.model)?;
+        crate::local::with_permit(&call, || {
+            engine.classify(
+                &target.model,
+                &asked.text,
+                &asked.labels,
+                asked.instruction.as_deref(),
+                Some(&asked.schema),
+                &call,
+            )
+        })
+    })?;
+    record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let output = answered.as_ref().map(|classified| classified_output(asked, classified));
+    match &output {
+        Ok(output) => {
+            record.http_status = Some(200);
+            record.finish = Some("stop".to_string());
+            record.usage.output = 1;
+            if llm.conf().content_log.enabled {
+                record.response_json = Some(output.to_string());
+            }
+        }
+        Err(error) => {
+            record.finish = Some("error".to_string());
+            record.error_class = Some(error.to_provider().class.as_str().to_string());
+            record.error_text = Some(error.to_string());
+        }
+    }
+    if let Err(error) = quietly(|| llm.record_call(facade, target, &record)) {
+        tracing::error!(
+            "the classification call to model {} was not logged: {error}",
+            target.model.id
+        );
+    }
+    output.map_err(|error| {
+        Error::new(format!(
+            "the classification by model {} failed: {error}",
+            target.model.id
+        ))
     })
 }
 

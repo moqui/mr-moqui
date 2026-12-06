@@ -2088,6 +2088,395 @@ type MoquiFormListPackage<L extends string, R, X> = { [K in L]: MoquiStripped<R>
 /** The scope a server-static template expression sees: the package and the browser `ec`. */
 type MoquiStaticScope<P> = P & { readonly ec: MoquiBrowserEc };
 
+// ---- model scripts: ec.ml (docs/dev/JS-ML.md) ----
+
+/** A model script's restricted `ec`: the machine learning engine and the logger only. Any other member is absent. */
+interface MoquiMlEc {
+    readonly ml: MoquiMl;
+    readonly logger: MoquiMlLogger;
+}
+
+/** `ec.logger` of a model script: the arguments joined with spaces (a tensor prints its shape, dtype and device). */
+interface MoquiMlLogger {
+    trace(...parts: unknown[]): void;
+    debug(...parts: unknown[]): void;
+    info(...parts: unknown[]): void;
+    warn(...parts: unknown[]): void;
+    error(...parts: unknown[]): void;
+}
+
+/** PyTorch's dtype names (`bool` is `uint8`), and candle's. */
+type MoquiMlDType =
+    | "float32" | "float" | "float16" | "half" | "bfloat16" | "float64" | "double"
+    | "int64" | "long" | "int32" | "int" | "int16" | "short" | "uint8" | "bool" | "uint32"
+    | "f32" | "f16" | "bf16" | "f64" | "i64" | "i32" | "i16" | "u8" | "u32";
+/** `cpu`, `metal`, `metal:1`, `cuda`, `cuda:1` or `auto`. */
+type MoquiMlDevice = string;
+type MoquiMlPlace = { dtype?: MoquiMlDType; device?: MoquiMlDevice };
+/** Dims as numbers or one array: `x.view(2, 3)` or `x.view([2, 3])`; `-1` is inferred. */
+type MoquiMlDims = number[] | readonly number[];
+type MoquiMlNumberList = number[] | ArrayLike<number> | MoquiTensor;
+type MoquiMlTypedArray =
+    | Float32Array | Float64Array | Int32Array | Int16Array | Uint8Array | Uint32Array | BigInt64Array;
+type MoquiMlData = MoquiMlTypedArray | ArrayBuffer | number | boolean | MoquiMlNested | MoquiTensor;
+interface MoquiMlNested extends Array<number | boolean | MoquiMlNested> {}
+/** A binary operation's other side. */
+type MoquiMlOperand = MoquiTensor | number | boolean;
+/** `[values, indices]` that also reads as `.values` and `.indices`, as PyTorch's named tuples. */
+type MoquiMlPair = [MoquiTensor, MoquiTensor] & { readonly values: MoquiTensor; readonly indices: MoquiTensor };
+type MoquiMlDimArg = number | number[] | null | undefined;
+
+/** A tensor: PyTorch's `Tensor` methods on a candle tensor. Methods never change the receiver. */
+interface MoquiTensor {
+    readonly shape: number[];
+    readonly dtype: string;
+    readonly device: string;
+    readonly ndim: number;
+    dim(): number;
+    numel(): number;
+    size(): number[];
+    size(dim: number): number;
+    to(dtypeOrDevice: MoquiMlDType | MoquiMlDevice | MoquiMlPlace | MoquiTensor, other?: MoquiMlDType | MoquiMlDevice): MoquiTensor;
+    float(): MoquiTensor;
+    half(): MoquiTensor;
+    bfloat16(): MoquiTensor;
+    double(): MoquiTensor;
+    long(): MoquiTensor;
+    int(): MoquiTensor;
+    bool(): MoquiTensor;
+    contiguous(): MoquiTensor;
+    is_contiguous(): boolean;
+    clone(): MoquiTensor;
+    detach(): MoquiTensor;
+    /** Frees the tensor's storage now; any later method of it throws. */
+    dispose(): void;
+    toString(): string;
+    // out
+    /** The elements, row-major, as a typed array of their kind (half precision as Float32Array, int64 as BigInt64Array). */
+    to_array(): MoquiMlTypedArray;
+    item(): number;
+    tolist(): any;
+    // shape
+    view(...dims: number[]): MoquiTensor;
+    view(dims: MoquiMlDims): MoquiTensor;
+    reshape(...dims: number[]): MoquiTensor;
+    reshape(dims: MoquiMlDims): MoquiTensor;
+    transpose(dim0: number, dim1: number): MoquiTensor;
+    t(): MoquiTensor;
+    permute(...dims: number[]): MoquiTensor;
+    permute(dims: MoquiMlDims): MoquiTensor;
+    unsqueeze(dim: number): MoquiTensor;
+    squeeze(dim?: number | number[]): MoquiTensor;
+    expand(...dims: number[]): MoquiTensor;
+    expand(dims: MoquiMlDims): MoquiTensor;
+    repeat(...repeats: number[]): MoquiTensor;
+    repeat(repeats: MoquiMlDims): MoquiTensor;
+    flatten(start_dim?: number, end_dim?: number): MoquiTensor;
+    chunk(chunks: number, dim?: number): MoquiTensor[];
+    split(split_size_or_sections: number | number[], dim?: number): MoquiTensor[];
+    flip(...dims: number[]): MoquiTensor;
+    flip(dims: MoquiMlDims): MoquiTensor;
+    roll(shifts: number | number[], dims?: number | number[]): MoquiTensor;
+    // indexing
+    narrow(dim: number, start: number, length: number): MoquiTensor;
+    select(dim: number, index: number): MoquiTensor;
+    /** `x[:, start:end:step]` along `dim`, Python's bounds (negative from the end, clamped). Ours. */
+    slice(dim: number, start?: number | null, end?: number | null, step?: number): MoquiTensor;
+    index_select(dim: number, index: MoquiTensor): MoquiTensor;
+    gather(dim: number, index: MoquiTensor): MoquiTensor;
+    scatter(dim: number, index: MoquiTensor, src: MoquiTensor | number): MoquiTensor;
+    scatter_add(dim: number, index: MoquiTensor, src: MoquiTensor | number): MoquiTensor;
+    masked_fill(mask: MoquiTensor, value: number | MoquiTensor): MoquiTensor;
+    tril(diagonal?: number): MoquiTensor;
+    triu(diagonal?: number): MoquiTensor;
+    where(condition: MoquiTensor, other: MoquiMlOperand): MoquiTensor;
+    // math
+    add(other: MoquiMlOperand): MoquiTensor;
+    sub(other: MoquiMlOperand): MoquiTensor;
+    mul(other: MoquiMlOperand): MoquiTensor;
+    div(other: MoquiMlOperand): MoquiTensor;
+    pow(exponent: MoquiMlOperand): MoquiTensor;
+    maximum(other: MoquiMlOperand): MoquiTensor;
+    minimum(other: MoquiMlOperand): MoquiTensor;
+    matmul(other: MoquiTensor): MoquiTensor;
+    exp(): MoquiTensor;
+    log(): MoquiTensor;
+    sqrt(): MoquiTensor;
+    rsqrt(): MoquiTensor;
+    sin(): MoquiTensor;
+    cos(): MoquiTensor;
+    tanh(): MoquiTensor;
+    sigmoid(): MoquiTensor;
+    erf(): MoquiTensor;
+    reciprocal(): MoquiTensor;
+    abs(): MoquiTensor;
+    neg(): MoquiTensor;
+    square(): MoquiTensor;
+    sign(): MoquiTensor;
+    floor(): MoquiTensor;
+    ceil(): MoquiTensor;
+    /** Ties to even, as PyTorch. */
+    round(): MoquiTensor;
+    relu(): MoquiTensor;
+    clamp(min?: number | null, max?: number | null): MoquiTensor;
+    clamp(bounds: { min?: number; max?: number }): MoquiTensor;
+    sum(dim?: MoquiMlDimArg, keepdim?: boolean): MoquiTensor;
+    sum(options: { dim?: MoquiMlDimArg; keepdim?: boolean }): MoquiTensor;
+    mean(dim?: MoquiMlDimArg, keepdim?: boolean): MoquiTensor;
+    mean(options: { dim?: MoquiMlDimArg; keepdim?: boolean }): MoquiTensor;
+    std(dim?: MoquiMlDimArg, unbiased?: boolean, keepdim?: boolean): MoquiTensor;
+    std(dim: MoquiMlDimArg, options: { correction?: number; unbiased?: boolean; keepdim?: boolean }): MoquiTensor;
+    var(dim?: MoquiMlDimArg, unbiased?: boolean, keepdim?: boolean): MoquiTensor;
+    var(dim: MoquiMlDimArg, options: { correction?: number; unbiased?: boolean; keepdim?: boolean }): MoquiTensor;
+    norm(p?: number | "fro", dim?: MoquiMlDimArg, keepdim?: boolean): MoquiTensor;
+    max(): MoquiTensor;
+    max(other: MoquiTensor): MoquiTensor;
+    max(dim: number, keepdim?: boolean): MoquiMlPair;
+    min(): MoquiTensor;
+    min(other: MoquiTensor): MoquiTensor;
+    min(dim: number, keepdim?: boolean): MoquiMlPair;
+    argmax(dim?: number | null, keepdim?: boolean): MoquiTensor;
+    argmin(dim?: number | null, keepdim?: boolean): MoquiTensor;
+    cumsum(dim: number): MoquiTensor;
+    softmax(dim: number): MoquiTensor;
+    log_softmax(dim: number): MoquiTensor;
+    topk(k: number, dim?: number, largest?: boolean, sorted?: boolean): MoquiMlPair;
+    sort(dim?: number, descending?: boolean): MoquiMlPair;
+    sort(options: { dim?: number; descending?: boolean }): MoquiMlPair;
+    argsort(dim?: number, descending?: boolean): MoquiTensor;
+    multinomial(num_samples: number, replacement?: boolean, options?: { seed?: number }): MoquiTensor;
+    multinomial(num_samples: number, options: { replacement?: boolean; seed?: number }): MoquiTensor;
+    eq(other: MoquiMlOperand): MoquiTensor;
+    ne(other: MoquiMlOperand): MoquiTensor;
+    gt(other: MoquiMlOperand): MoquiTensor;
+    ge(other: MoquiMlOperand): MoquiTensor;
+    lt(other: MoquiMlOperand): MoquiTensor;
+    le(other: MoquiMlOperand): MoquiTensor;
+}
+
+/** A checkpoint's tensors by their own names, seen through a prefix. */
+interface MoquiMlStateDict {
+    readonly format: "safetensors" | "gguf" | "tensors";
+    readonly dtype: string;
+    readonly device: string;
+    get(name: string): MoquiTensor;
+    has(name: string): boolean;
+    is_quantized(name: string): boolean;
+    shape(name: string): number[];
+    keys(): string[];
+    prefix(prefix: string): MoquiMlStateDict;
+    /** safetensors' `__metadata__`, or a GGUF's keys; one key's value when named. */
+    meta(): Record<string, unknown>;
+    meta(key: string): unknown;
+}
+
+interface MoquiMlTokenizer {
+    readonly vocab_size: number;
+    encode(text: string, options?: { add_special_tokens?: boolean }): Int32Array;
+    decode(ids: MoquiMlNumberList, options?: { skip_special_tokens?: boolean }): string;
+    token_to_id(token: string): number | null;
+    id_to_token(id: number): string | null;
+}
+
+interface MoquiMlKVCache {
+    readonly k: MoquiTensor | null;
+    readonly v: MoquiTensor | null;
+    readonly length: number;
+    readonly max_len: number;
+    /** Appends along the cache's dim; the keys and values of every position so far. */
+    append(k: MoquiTensor, v: MoquiTensor): [MoquiTensor, MoquiTensor];
+    truncate(length: number): void;
+    reset(): void;
+    clone(): MoquiMlKVCache;
+}
+
+interface MoquiMlSampleOptions {
+    temperature?: number;
+    top_k?: number;
+    top_p?: number;
+    repetition_penalty?: number;
+    /** The tokens so far, for the repetition penalty: one list, or one per row. */
+    history?: MoquiMlNumberList | MoquiMlNumberList[];
+    seed?: number;
+}
+
+interface MoquiMlSampler {
+    sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+}
+
+/** A layer of `ec.ml.nn`. */
+interface MoquiMlModule {
+    readonly weight: MoquiTensor | null;
+    readonly bias: MoquiTensor | null;
+    forward(x: MoquiTensor): MoquiTensor;
+}
+
+interface MoquiMlLSTM {
+    forward(x: MoquiTensor, state?: [MoquiTensor, MoquiTensor]): [MoquiTensor, [MoquiTensor, MoquiTensor]];
+}
+
+type MoquiMlConvOptions = {
+    stride?: number | number[];
+    padding?: number | number[] | "same" | "valid";
+    dilation?: number | number[];
+    groups?: number;
+    output_padding?: number | number[];
+};
+
+interface MoquiMlModuleClass<O, M = MoquiMlModule> {
+    new (weights: MoquiMlStateDict, prefix?: string, options?: O): M;
+    (weights: MoquiMlStateDict, prefix?: string, options?: O): M;
+}
+
+interface MoquiMlNN {
+    Linear: MoquiMlModuleClass<{}>;
+    Conv1d: MoquiMlModuleClass<MoquiMlConvOptions>;
+    Conv2d: MoquiMlModuleClass<MoquiMlConvOptions>;
+    ConvTranspose1d: MoquiMlModuleClass<MoquiMlConvOptions>;
+    Embedding: MoquiMlModuleClass<{}>;
+    LayerNorm: MoquiMlModuleClass<{ eps?: number }>;
+    RMSNorm: MoquiMlModuleClass<{ eps?: number }>;
+    GroupNorm: MoquiMlModuleClass<{ num_groups: number; eps?: number }>;
+    BatchNorm1d: MoquiMlModuleClass<{ eps?: number }>;
+    LSTM: MoquiMlModuleClass<{ num_layers?: number; batch_first?: boolean }, MoquiMlLSTM>;
+}
+
+/** `torch.nn.functional`'s names; keyword arguments in PyTorch's positional order or a trailing options object. */
+interface MoquiMlFunctional {
+    linear(x: MoquiTensor, weight: MoquiTensor, bias?: MoquiTensor | null): MoquiTensor;
+    conv1d(x: MoquiTensor, weight: MoquiTensor, bias?: MoquiTensor | null, stride?: number | MoquiMlConvOptions, padding?: number | "same" | "valid", dilation?: number, groups?: number): MoquiTensor;
+    conv2d(x: MoquiTensor, weight: MoquiTensor, bias?: MoquiTensor | null, stride?: number | number[] | MoquiMlConvOptions, padding?: number | number[] | "same" | "valid", dilation?: number | number[], groups?: number): MoquiTensor;
+    conv_transpose1d(x: MoquiTensor, weight: MoquiTensor, bias?: MoquiTensor | null, stride?: number | MoquiMlConvOptions, padding?: number, output_padding?: number, groups?: number, dilation?: number): MoquiTensor;
+    layer_norm(x: MoquiTensor, normalized_shape: number | number[], weight?: MoquiTensor | null, bias?: MoquiTensor | null, eps?: number): MoquiTensor;
+    rms_norm(x: MoquiTensor, normalized_shape: number | number[], weight?: MoquiTensor | null, eps?: number): MoquiTensor;
+    group_norm(x: MoquiTensor, num_groups: number, weight?: MoquiTensor | null, bias?: MoquiTensor | null, eps?: number): MoquiTensor;
+    batch_norm(x: MoquiTensor, running_mean: MoquiTensor, running_var: MoquiTensor, weight?: MoquiTensor | null, bias?: MoquiTensor | null, training?: false, momentum?: number, eps?: number): MoquiTensor;
+    embedding(input: MoquiTensor, weight: MoquiTensor): MoquiTensor;
+    gelu(x: MoquiTensor, approximate?: "none" | "tanh" | { approximate?: "none" | "tanh" }): MoquiTensor;
+    silu(x: MoquiTensor): MoquiTensor;
+    relu(x: MoquiTensor): MoquiTensor;
+    sigmoid(x: MoquiTensor): MoquiTensor;
+    tanh(x: MoquiTensor): MoquiTensor;
+    elu(x: MoquiTensor, alpha?: number): MoquiTensor;
+    leaky_relu(x: MoquiTensor, negative_slope?: number): MoquiTensor;
+    glu(x: MoquiTensor, dim?: number): MoquiTensor;
+    softmax(x: MoquiTensor, dim?: number): MoquiTensor;
+    log_softmax(x: MoquiTensor, dim?: number): MoquiTensor;
+    normalize(x: MoquiTensor, p?: number | { p?: number; dim?: number; eps?: number }, dim?: number, eps?: number): MoquiTensor;
+    /** The identity: inference only. */
+    dropout(x: MoquiTensor, p?: number): MoquiTensor;
+    pad(x: MoquiTensor, pad: number[], mode?: "constant" | "reflect" | "replicate" | "circular" | { mode?: string; value?: number }, value?: number): MoquiTensor;
+    interpolate(x: MoquiTensor, options: { size?: number | number[]; scale_factor?: number | number[]; mode?: "nearest" | "linear" | "bilinear" | "trilinear"; align_corners?: boolean }): MoquiTensor;
+    interpolate(x: MoquiTensor, size?: number | number[] | null, scale_factor?: number | number[] | null, mode?: string, align_corners?: boolean): MoquiTensor;
+    /** Fused attention: `(b, h, s, d)` or `(h, s, d)`; grouped-query heads; a float or boolean mask; causal top left (`is_causal`) or bottom right (a step over a cache). */
+    scaled_dot_product_attention(q: MoquiTensor, k: MoquiTensor, v: MoquiTensor, attn_mask?: MoquiTensor | null | { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number }, options?: { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number; enable_gqa?: boolean } | number, is_causal?: boolean, scale?: number): MoquiTensor;
+    /** Rotary embedding of `x (b, h, s, d)`; cos and sin per pair (`rope_cos_sin`) or Hugging Face's full width. Ours. */
+    rope(x: MoquiTensor, cos: MoquiTensor, sin: MoquiTensor, options?: { style?: "half" | "interleaved"; layout?: "pairs" | "full" }): MoquiTensor;
+    /** `[cos, sin]`, `(positions, rot / 2)`; positions a count (0 to n - 1) or a list. Ours. */
+    rope_cos_sin(positions: number | MoquiMlNumberList, rot: number, options?: MoquiMlPlace & { theta?: number; offset?: number }): [MoquiTensor, MoquiTensor];
+}
+
+type MoquiMlStftOptions = {
+    n_fft: number;
+    hop_length?: number;
+    win_length?: number;
+    window?: MoquiTensor;
+    center?: boolean;
+    pad_mode?: "reflect" | "constant" | "replicate";
+    normalized?: boolean;
+};
+
+interface MoquiMlAudio {
+    /** WAV or Ogg Opus as a float32 mono signal in [-1, 1) at `rate` (16000 by default), at most `max_seconds` (600). */
+    decode(bytes: Uint8Array | ArrayBuffer, options?: { rate?: number; max_seconds?: number }): MoquiTensor;
+    /** At 16-bit precision, through the call audio's resampler. */
+    resample(x: MoquiTensor, from: number, to: number): MoquiTensor;
+    mel_filterbank(options: { n_freqs: number; f_min?: number; f_max?: number; n_mels?: number; sample_rate?: number; norm?: "none" | "slaney"; mel_scale?: "htk" | "slaney" }): MoquiTensor;
+    mel_spectrogram(x: MoquiTensor, options?: { sample_rate?: number; n_fft?: number; win_length?: number; hop_length?: number; f_min?: number; f_max?: number; n_mels?: number; power?: number; center?: boolean; pad_mode?: string; norm?: "none" | "slaney"; mel_scale?: "htk" | "slaney" }): MoquiTensor;
+    /** Whisper's (and Qwen3-ASR's) log-mel features. Ours. */
+    whisper_log_mel(x: MoquiTensor, options?: { sample_rate?: number; n_fft?: number; hop_length?: number; n_mels?: number }): MoquiTensor;
+    /** No complex dtype: the real and imaginary parts. */
+    stft(x: MoquiTensor, options: MoquiMlStftOptions): { real: MoquiTensor; imag: MoquiTensor };
+    istft(real: MoquiTensor, imag: MoquiTensor, options: MoquiMlStftOptions & { length?: number }): MoquiTensor;
+}
+
+/** `ec.ml`: PyTorch's names on candle. docs/dev/JS-ML.md is the reference. */
+interface MoquiMl {
+    readonly F: MoquiMlFunctional;
+    readonly nn: MoquiMlNN;
+    readonly audio: MoquiMlAudio;
+    readonly float32: "float32";
+    readonly float: "float32";
+    readonly float16: "float16";
+    readonly half: "float16";
+    readonly bfloat16: "bfloat16";
+    readonly float64: "float64";
+    readonly double: "float64";
+    readonly int64: "int64";
+    readonly long: "int64";
+    readonly int32: "int32";
+    readonly int: "int32";
+    readonly int16: "int16";
+    readonly uint8: "uint8";
+    readonly uint32: "uint32";
+    readonly bool: "uint8";
+    /** From a typed array (one copy; `shape` reshapes it), nested arrays (float32 unless `dtype` says), a number or a tensor (copied). */
+    tensor(data: MoquiMlData, options?: MoquiMlPlace & { shape?: number[] }): MoquiTensor;
+    zeros(...dims: (number | MoquiMlPlace)[]): MoquiTensor;
+    zeros(dims: MoquiMlDims, options?: MoquiMlPlace): MoquiTensor;
+    ones(...dims: (number | MoquiMlPlace)[]): MoquiTensor;
+    ones(dims: MoquiMlDims, options?: MoquiMlPlace): MoquiTensor;
+    full(size: number | MoquiMlDims, fill_value: number, options?: MoquiMlPlace): MoquiTensor;
+    zeros_like(x: MoquiTensor, options?: MoquiMlPlace): MoquiTensor;
+    ones_like(x: MoquiTensor, options?: MoquiMlPlace): MoquiTensor;
+    full_like(x: MoquiTensor, fill_value: number, options?: MoquiMlPlace): MoquiTensor;
+    /** int64 when every bound is a whole number, float32 otherwise. */
+    arange(end: number, options?: MoquiMlPlace): MoquiTensor;
+    arange(start: number, end: number, step?: number, options?: MoquiMlPlace): MoquiTensor;
+    linspace(start: number, end: number, steps: number, options?: MoquiMlPlace): MoquiTensor;
+    /** Seeded by `manual_seed` or `{seed}`; not PyTorch's stream. */
+    randn(...dims: (number | (MoquiMlPlace & { seed?: number }))[]): MoquiTensor;
+    randn(dims: MoquiMlDims, options?: MoquiMlPlace & { seed?: number }): MoquiTensor;
+    rand(...dims: (number | (MoquiMlPlace & { seed?: number }))[]): MoquiTensor;
+    rand(dims: MoquiMlDims, options?: MoquiMlPlace & { seed?: number }): MoquiTensor;
+    eye(n: number, m?: number | MoquiMlPlace, options?: MoquiMlPlace): MoquiTensor;
+    cat(tensors: MoquiTensor[], dim?: number): MoquiTensor;
+    stack(tensors: MoquiTensor[], dim?: number): MoquiTensor;
+    where(condition: MoquiTensor, x: MoquiMlOperand, y: MoquiMlOperand): MoquiTensor;
+    einsum(equation: string, ...operands: MoquiTensor[]): MoquiTensor;
+    einsum(equation: string, operands: MoquiTensor[]): MoquiTensor;
+    hann_window(n: number, options?: MoquiMlPlace & { periodic?: boolean }): MoquiTensor;
+    manual_seed(seed: number): void;
+    /** The devices this binary can compute on, the session's marked `default`. */
+    devices(): { name: string; kind: string; default: boolean; [key: string]: unknown }[];
+    // weights
+    /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
+    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean }): MoquiMlStateDict;
+    /** A state dict of tensors (tests, derived weights). */
+    state_dict(tensors: Record<string, MoquiTensor>): MoquiMlStateDict;
+    /** A shared library of the model scripts (`lib/transformer.js`): its value, run once per runtime. */
+    require(name: string): any;
+    // generating
+    KVCache: {
+        new (options?: { dim?: number; max_len?: number }): MoquiMlKVCache;
+        new (dim?: number, max_len?: number): MoquiMlKVCache;
+    };
+    Sampler: { new (seed?: number): MoquiMlSampler };
+    sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+    chat_template(template: string, messages: Record<string, unknown>[], options?: { tools?: unknown[]; add_generation_prompt?: boolean; [extra: string]: unknown }): string;
+    // tokens
+    tokenizer(source: string | MoquiMlStateDict): MoquiMlTokenizer;
+    // memory
+    /** Runs `fn`; every tensor made meanwhile is freed when it returns, except those in its result (in arrays and plain objects). */
+    scope<T>(fn: () => T): T;
+    /** Takes the tensors in `value` out of every open scope. */
+    keep<T>(value: T): T;
+    /** Frees the tensors in `value` (a tensor, or arrays and plain objects of them) now. */
+    dispose(value: unknown): void;
+    /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes. */
+    memory(): { tensors: number; bytes: number; scopes: number };
+}
+
 // ---- from the Rust constants ----
 
 /** The keys a form-list's pagination sets, after the list name. */

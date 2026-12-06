@@ -369,7 +369,6 @@ fn the_settings_come_from_the_properties_within_bounds() {
             "calls/captions@queue" => "3",
             "calls/captions@workers" => "0",
             "calls/captions@store" => "true",
-            "calls/captions@provider" => "local",
             "calls/captions@language" => "de",
             _ => "",
         }
@@ -379,15 +378,8 @@ fn the_settings_come_from_the_properties_within_bounds() {
     assert_eq!(settings.max_chunk, Duration::from_secs(30));
     assert_eq!((settings.queue, settings.workers), (3, 1));
     assert!(settings.store);
-    assert_eq!(settings.provider, "local");
     assert_eq!(settings.language.as_deref(), Some("de"));
     assert_eq!(Settings::from_properties(&|_: &str| String::new()), Settings::default());
-    // speech-local is not built in: its captions are unavailable with that reason
-    let local = LocalTranscriber { language: None };
-    assert_eq!(
-        local.transcribe(&wav(&[0; 16], SPEECH_RATE)).unwrap_err().code,
-        "notBuiltIn"
-    );
 }
 
 // ---------- the thread ----------

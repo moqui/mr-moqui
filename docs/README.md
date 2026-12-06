@@ -80,6 +80,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [A2A.md](ai/A2A.md) | The agent-to-agent server and client (A2A 1.0) |
 | [MCP.md](ai/MCP.md) | The MCP tool server for AI agents and coding assistants, and the MCP client |
 | [Gateway.md](ai/Gateway.md) | The OpenAI-compatible LLM gateway at `/llm/v1`, and the LLM embedder |
+| [Built-In-Models.md](ai/Built-In-Models.md) | The built-in engine's model catalog (`ml/catalog.json`), the model store, sessions, the `ml` settings and hardware detection |
 | [Agent-Code.md](ai/Agent-Code.md) | Agent Code: coding agents on conversations, the command pipeline, the `/agentws` socket and the settings |
 
 ## tools: The Framework Apps
@@ -127,6 +128,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [JS-Service-Scripts.md](dev/JS-Service-Scripts.md) | JavaScript in a service: implementation types, what the body sees, how results are returned, script modules, errors, transactions, parameter types |
 | [JS-XML-Actions.md](dev/JS-XML-Actions.md) | XML actions, expressions and conditions as JavaScript: each action element, names, truth and comparison, Groovy that does not carry over, rule actions |
 | [JS-Screen-Scripts.md](dev/JS-Screen-Scripts.md) | The JavaScript of a screen: actions, transitions and widget expressions on the server, server-static screens, the browser `ec` |
+| [JS-ML.md](dev/JS-ML.md) | The model script API `ec.ml`: PyTorch's names on candle, tensors, `F` and `nn`, weights, generating, audio, tokens, libraries, memory and errors |
 | [Fast-Bulk-Import.md](dev/Fast-Bulk-Import.md) | How to write a fast bulk import: the measured costs, `ec.resource.readSqlite`, batches in their own transactions, background jobs, progress and transaction time |
 | [JS-Framework-Services.md](dev/JS-Framework-Services.md) | The services the framework ships, by group, with their main parameters; the implicit entity-auto services; where the complete list is |
 | [JS-Fancy-Templates.md](dev/JS-Fancy-Templates.md) | The Fancy template dialect: syntax, escaping, trusted and locked templates, renderers by extension, porting from FreeMarker |

@@ -1,8 +1,8 @@
 # Calls: the WebRTC endpoint and the selective forwarding unit (SFU) on str0m (plans/archive/Comms-Framework.md §6, D-W1), and
-# the audio core: Opus, G.711, G.722, resampling and the mix-minus mixer (§5.1, §6.2 "The M0 gate"). It is sans-IO: no
-# sockets, threads or clock of its own, and no ExecutionContext, so it has no framework dependency. moqui-host
-# owns the media socket and the driver thread and links this crate under its rtc feature; the call state is the
-# framework's org.moqui.call.CallServices.
+# the audio core: Opus, G.711, G.722, resampling and the mix-minus mixer (§5.1, §6.2 "The M0 gate"; Opus, resampling and
+# Ogg are moqui-audio's, plans/Machine-Learning.md §2.1.1). It is sans-IO: no sockets, threads or clock of its own, and
+# no ExecutionContext, so it has no framework dependency. moqui-host owns the media socket and the driver thread and
+# links this crate under its rtc feature; the call state is the framework's org.moqui.call.CallServices.
 
 [package]
 name = "moqui-rtc"
@@ -15,7 +15,7 @@ publish.workspace = true
 [dependencies]
 base64 = { workspace = true }
 hmac = { workspace = true }
-opus-rs = { workspace = true }
+moqui-audio = { workspace = true }
 serde = { workspace = true }
 sha1 = { workspace = true }
 str0m = { workspace = true }

@@ -144,30 +144,6 @@ fn a_port_range_hands_out_free_ports_and_wraps() {
     assert!(PortRange::parse("3000-2000", "127.0.0.1".parse().unwrap()).is_err());
 }
 
-/// A WAV file of 16-bit PCM.
-fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
-    let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-    let mut out = Vec::new();
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 2 * u32::from(channels)).to_le_bytes());
-    out.extend_from_slice(&(2 * channels).to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    // a chunk the reader skips, with its pad byte
-    out.extend_from_slice(b"LIST");
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"abc\0");
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    out.extend_from_slice(&data);
-    out
-}
-
 #[test]
 fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     use prompt::{notice_prompt, Notice};
@@ -191,32 +167,6 @@ fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     assert_eq!(Notice::from_code(""), Notice::Recording);
     assert_eq!(Notice::Captions.audio_property(), "calls/captions@prompt-audio");
     assert_eq!(Notice::RecordingAck.audio_property(), "calls/recording@prompt-audio");
-}
-
-#[test]
-fn prompt_audio_is_a_wav_file_made_48_khz_mono() {
-    use prompt::wav_pcm48;
-    // 48 kHz mono as it is
-    assert_eq!(wav_pcm48(&wav(48_000, 1, &[1, 2, 3])).unwrap(), vec![1, 2, 3]);
-    // stereo is mixed down
-    assert_eq!(
-        wav_pcm48(&wav(48_000, 2, &[100, 300, -50, -150])).unwrap(),
-        vec![200, -100]
-    );
-    // 8 kHz is six times as many samples
-    assert_eq!(wav_pcm48(&wav(8_000, 1, &[1000; 800])).unwrap().len(), 4800);
-    // what is not 16-bit PCM WAV is refused, whatever its name
-    assert!(wav_pcm48(b"OggS not a wav").is_err());
-    let mut eight_bit = wav(8_000, 1, &[0; 10]);
-    eight_bit[34] = 8;
-    assert!(wav_pcm48(&eight_bit).unwrap_err().contains("16-bit"));
-    assert!(wav_pcm48(&wav(96_000, 1, &[0; 10])).is_err());
-    assert!(wav_pcm48(&wav(48_000, 6, &[0; 12])).is_err());
-    // a data chunk that claims more than the file has ends at the file
-    let mut short = wav(48_000, 1, &[5, 6]);
-    let n = short.len();
-    short[n - 8..n - 4].copy_from_slice(&1000u32.to_le_bytes());
-    assert_eq!(wav_pcm48(&short).unwrap(), vec![5, 6]);
 }
 
 #[test]

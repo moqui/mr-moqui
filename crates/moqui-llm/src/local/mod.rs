@@ -1,0 +1,476 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The built-in engine behind the `local` protocol (plans/Machine-Learning.md §2.2, §2.1.3, §2.6, D12): a model on an
+//! endpoint of protocol `local` is answered in this process, by the [`LocalEngine`] registered with [`set_engine`],
+//! through the facade's bindings like any other model (quotas and the `LlmCall` log apply, with no price).
+//!
+//! [`LocalEngine`] is the mode contract of §2.1.3 as Rust calls: `embed`, `classify`, `transcribe` (whole, or a stream
+//! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, and `status`. The engine is
+//! registered once per process ([`set_engine`]); moqui-ml fills it under the `ml` feature in a later batch. With none
+//! registered, and always without the `ml` feature, a model on the local endpoint answers [`LocalError::NotBuiltIn`].
+//!
+//! **The fake engine** ([`fake`], §2.6) is always compiled: a model whose provider model name is `fake`, or starts with
+//! `fake:` (the rest of the name is free, a label such as `fake:stt`), is answered by it with no model files, whatever
+//! engine is registered. Its answers are deterministic; [`fake`] says what each mode gives and which `api-config` keys
+//! change it. It is how the regression tests reach captions, voicemail, embeddings, classification and the gateway
+//! routes through a local binding.
+//!
+//! **Bounds.** Every engine call has a [`Call`]: a deadline and a cancel token, which the engine checks between its
+//! steps (a frame, a push) and answers [`LocalError::Timeout`] or [`LocalError::Canceled`] past. The facade's calls run
+//! under [`with_permit`], a process-wide count of engine calls at once (half the available parallelism, at least
+//! one), so a burst of requests queues instead of holding every decoded recording at once. A recording is decoded to
+//! 16 kHz floats once ([`pcm16k`]), Ogg Opus at 16 kHz directly, at most the seconds its caller allows. A model's name
+//! is an id ([`valid_name`]), never a path.
+
+pub mod fake;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use moqui_lib::sync::{lock, wait_timeout};
+
+use serde_json::Value as Json;
+
+use crate::conf::{ModelConf, ProtocolId};
+use crate::provider::CancelToken;
+use crate::registry::Target;
+
+/// The rate of the audio [`LocalEngine::transcribe`] hears.
+pub const STT_RATE: u32 = 16_000;
+/// The rate of the audio [`LocalEngine::speak`] gives.
+pub const TTS_RATE: u32 = 24_000;
+/// The longest recording decoded for the engine, in seconds, whatever its caller allows.
+pub const MAX_AUDIO_SECONDS: u32 = 30 * 60;
+/// The longest recording decoded when the caller names no limit: `voicemail@max-seconds`' own upper bound.
+pub const DEFAULT_AUDIO_SECONDS: u32 = 600;
+
+/// The bounds of one engine call: when it must end, and a token the caller cancels it by.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Call<'a> {
+    pub deadline: Option<Instant>,
+    pub cancel: Option<&'a CancelToken>,
+}
+
+impl<'a> Call<'a> {
+    /// A call that ends by `deadline` (when there is one) or when `cancel` is set.
+    pub fn new(deadline: Option<Instant>, cancel: Option<&'a CancelToken>) -> Self {
+        Self { deadline, cancel }
+    }
+
+    /// A call that ends `timeout` from now.
+    pub fn within(timeout: Duration) -> Self {
+        Self::new(Some(Instant::now() + timeout), None)
+    }
+
+    /// Whether the call may go on: [`LocalError::Canceled`] once canceled, [`LocalError::Timeout`] past the deadline.
+    ///
+    /// # Errors
+    ///
+    /// As said.
+    pub fn check(&self) -> Result<(), LocalError> {
+        if self.cancel.is_some_and(CancelToken::is_canceled) {
+            return Err(LocalError::Canceled(
+                "the built-in engine's call was canceled".to_string(),
+            ));
+        }
+        if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(LocalError::Timeout(
+                "the built-in engine's call ran out of time".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What a text is embedded as: a search query or a stored document (models with prefixes or instructions per kind).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmbedKind {
+    Query,
+    #[default]
+    Document,
+}
+
+/// A classification: the label chosen (one of the caller's), and a score in 0..=1 for each label, in the caller's order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Classified {
+    pub label: String,
+    pub scores: Vec<(String, f32)>,
+}
+
+/// The options of a transcription.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TranscribeOptions {
+    /// An ISO 639-1 code; `None` lets the model tell.
+    pub language: Option<String>,
+    /// Word timings in the segments.
+    pub timestamps: bool,
+}
+
+/// A word or a phoneme of a transcript or of spoken audio, with its times in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timing {
+    pub start: f32,
+    pub end: f32,
+    pub text: String,
+}
+
+/// A stretch of a transcript, its times in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    pub start: f32,
+    pub end: f32,
+    pub text: String,
+    /// With [`TranscribeOptions::timestamps`], where the model has them.
+    pub words: Vec<Timing>,
+}
+
+/// What [`LocalEngine::transcribe`] heard.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transcript {
+    pub language: Option<String>,
+    pub segments: Vec<Segment>,
+}
+
+impl Transcript {
+    /// The text of the segments, joined by a space.
+    pub fn text(&self) -> String {
+        self.segments
+            .iter()
+            .map(|segment| segment.text.trim())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// A transcription that hears its audio as it comes ([`LocalEngine::open_transcribe`]).
+pub trait TranscribeStream: Send {
+    /// More 16 kHz audio (about 100 ms a call); the text so far when the model has a partial one.
+    ///
+    /// # Errors
+    ///
+    /// The engine's error, or `call`'s bound; the stream is not usable after one.
+    fn push(&mut self, pcm16k: &[f32], call: &Call<'_>) -> Result<Option<String>, LocalError>;
+
+    /// The end of the audio: the final transcript.
+    ///
+    /// # Errors
+    ///
+    /// The engine's error, or `call`'s bound.
+    fn finish(self: Box<Self>, call: &Call<'_>) -> Result<Transcript, LocalError>;
+}
+
+/// The options of [`LocalEngine::speak`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpeakOptions {
+    /// One of [`LocalEngine::voices`]; `None` is the model's default (its `api-config` may name one).
+    pub voice: Option<String>,
+    /// The speed, 1.0 the model's own.
+    pub rate: Option<f32>,
+}
+
+/// A voice of a text to speech model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Voice {
+    pub id: String,
+    pub name: String,
+    pub language: Option<String>,
+}
+
+/// Whether a model can take a call here: the engine knows it, its files are here, and it is in memory now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModelStatus {
+    pub built_in: bool,
+    pub downloaded: bool,
+    pub loaded: bool,
+}
+
+/// Why the engine did not answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalError {
+    /// No engine in this binary or process for the model (§2.2: without `ml`, a local model answers this).
+    NotBuiltIn(String),
+    /// The model is bound but its files are not here yet (§2.6).
+    NotDownloaded(String),
+    /// The input: audio that does not decode, a mode the model does not have, no labels.
+    Invalid(String),
+    /// The engine failed.
+    Failed(String),
+    /// The call's deadline passed ([`Call`]).
+    Timeout(String),
+    /// The caller canceled the call ([`Call`]).
+    Canceled(String),
+}
+
+impl LocalError {
+    /// `notBuiltIn`, `notDownloaded`, `invalid` or `failed`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            LocalError::NotBuiltIn(_) => "notBuiltIn",
+            LocalError::NotDownloaded(_) => "notDownloaded",
+            LocalError::Invalid(_) => "invalid",
+            LocalError::Failed(_) => "failed",
+            LocalError::Timeout(_) => "timeout",
+            LocalError::Canceled(_) => "canceled",
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            LocalError::NotBuiltIn(message)
+            | LocalError::NotDownloaded(message)
+            | LocalError::Invalid(message)
+            | LocalError::Failed(message)
+            | LocalError::Timeout(message)
+            | LocalError::Canceled(message) => message,
+        }
+    }
+
+    /// As a provider error: the input's and the configuration's are refusals (not retried, no breaker), the engine's a
+    /// server error; the code is [`Self::code`].
+    pub fn to_provider(&self) -> crate::provider::ProviderError {
+        use crate::provider::{ErrorClass, ProviderError};
+        let class = match self {
+            LocalError::Failed(_) => ErrorClass::Server,
+            LocalError::Timeout(_) | LocalError::Canceled(_) => ErrorClass::Timeout,
+            _ => ErrorClass::BadRequest,
+        };
+        let mut error = ProviderError::new(class, self.message());
+        error.code = Some(self.code().to_string());
+        error
+    }
+}
+
+impl std::fmt::Display for LocalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message(), self.code())
+    }
+}
+
+/// The built-in engine: the mode contract of a model script (plans/Machine-Learning.md §2.1.3) as Rust calls. `model` is
+/// the model on the local endpoint: its `name` is the installed model's id, its `api_config` the model's settings (a text
+/// to speech model's voice, an embedder's dimensions). A model without a mode answers [`LocalError::Invalid`]. Every
+/// call but `status` has its [`Call`], whose bounds the engine checks between its steps.
+pub trait LocalEngine: Send + Sync {
+    /// Whether `model` is known, downloaded and loaded.
+    fn status(&self, model: &ModelConf) -> ModelStatus;
+
+    /// One vector per text, in order.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn embed(
+        &self,
+        model: &ModelConf,
+        texts: &[String],
+        kind: EmbedKind,
+        call: &Call<'_>,
+    ) -> Result<Vec<Vec<f32>>, LocalError>;
+
+    /// The label of `text` among `labels` (else among the values `schema` allows), with a score for each.
+    /// `instruction` is the question asked of the text, when the caller has one (a reranker scores each label against
+    /// it).
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn classify(
+        &self,
+        model: &ModelConf,
+        text: &str,
+        labels: &[String],
+        instruction: Option<&str>,
+        schema: Option<&Json>,
+        call: &Call<'_>,
+    ) -> Result<Classified, LocalError>;
+
+    /// The transcript of 16 kHz mono audio.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn transcribe(
+        &self,
+        model: &ModelConf,
+        pcm16k: &[f32],
+        options: &TranscribeOptions,
+        call: &Call<'_>,
+    ) -> Result<Transcript, LocalError>;
+
+    /// A transcription fed as the audio comes.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn open_transcribe(
+        &self,
+        model: &ModelConf,
+        options: &TranscribeOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn TranscribeStream>, LocalError>;
+
+    /// The voices of a text to speech model.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn voices(&self, model: &ModelConf, call: &Call<'_>) -> Result<Vec<Voice>, LocalError>;
+
+    /// `text` spoken: `on_frame` gets each chunk of 24 kHz mono audio (about 80 ms) with the timings the model has, and
+    /// returns false to stop (barge-in), which ends the call with `Ok`. Past `call`'s deadline it ends with
+    /// [`LocalError::Timeout`].
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn speak(
+        &self,
+        model: &ModelConf,
+        text: &str,
+        options: &SpeakOptions,
+        on_frame: &mut dyn FnMut(&[f32], &[Timing]) -> bool,
+        call: &Call<'_>,
+    ) -> Result<(), LocalError>;
+}
+
+static ENGINE: OnceLock<Box<dyn LocalEngine>> = OnceLock::new();
+
+/// Register the process's engine; the first one stays, and a later one comes back as the error.
+///
+/// # Errors
+///
+/// The engine given, when one is registered already.
+pub fn set_engine(engine: Box<dyn LocalEngine>) -> Result<(), Box<dyn LocalEngine>> {
+    ENGINE.set(engine)
+}
+
+/// The registered engine, if any.
+pub fn engine() -> Option<&'static dyn LocalEngine> {
+    ENGINE.get().map(|engine| &**engine)
+}
+
+/// Whether `name` (a model's provider name) is the fake engine's: `fake`, or `fake:` and anything.
+pub fn is_fake(name: &str) -> bool {
+    name == "fake" || name.starts_with("fake:")
+}
+
+/// Whether `name` is a model id the engine takes: 1 to 200 of `A-Z a-z 0-9 . _ : -`, with no `..`, so a row's
+/// `providerModel` can never name a path.
+pub fn valid_name(name: &str) -> bool {
+    (1..=200).contains(&name.len())
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
+}
+
+/// Whether `target` is a model on the built-in engine (an endpoint of protocol `local`).
+pub fn is_local(target: &Target) -> bool {
+    target.endpoint.protocol == ProtocolId::Local
+}
+
+/// The engine that answers `model`: the fake for a fake name, else the registered engine.
+///
+/// # Errors
+///
+/// [`LocalError::Invalid`] for a name that is not an id ([`valid_name`]); [`LocalError::NotBuiltIn`] when no engine is
+/// registered (always without the `ml` feature).
+pub fn engine_for(model: &ModelConf) -> Result<&'static dyn LocalEngine, LocalError> {
+    if !valid_name(&model.name) {
+        return Err(LocalError::Invalid(format!(
+            "model {} names {:?}, which is not a model id (letters, digits, '.', '_', ':' and '-', no '..')",
+            model.id, model.name
+        )));
+    }
+    if is_fake(&model.name) {
+        return Ok(&fake::FakeEngine);
+    }
+    engine().ok_or_else(|| {
+        LocalError::NotBuiltIn(if cfg!(feature = "ml") {
+            format!(
+                "model {} is on the built-in engine, which is not running in this process",
+                model.id
+            )
+        } else {
+            format!(
+                "model {} is on the built-in engine, which this binary does not have (the ml feature)",
+                model.id
+            )
+        })
+    })
+}
+
+/// `bytes` (a WAV or an Ogg Opus file) as 16 kHz mono samples in -1..1, at most `max_seconds` (and
+/// [`MAX_AUDIO_SECONDS`]): Ogg Opus decoded at 16 kHz directly, with no 48 kHz copy.
+///
+/// # Errors
+///
+/// [`LocalError::Invalid`] for audio that is neither, or does not decode.
+pub fn pcm16k(bytes: &[u8], max_seconds: u32) -> Result<Vec<f32>, LocalError> {
+    let seconds = usize::try_from(max_seconds.min(MAX_AUDIO_SECONDS)).unwrap_or(0);
+    moqui_audio::decode::decode_f32(bytes, STT_RATE, seconds)
+        .map_err(|problem| LocalError::Invalid(format!("the built-in engine reads WAV or Ogg Opus audio: {problem}")))
+}
+
+/// The engine calls the facade makes at once, process-wide: half the available parallelism, at least one.
+pub fn max_concurrent() -> usize {
+    static MAX: OnceLock<usize> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .div_ceil(2)
+            .max(1)
+    })
+}
+
+static RUNNING: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+/// The longest wait between two checks of a waiting call's cancel token.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// Run `work` (a decode and an engine call) when one of the [`max_concurrent`] places is free, waiting within `call`'s
+/// bounds.
+///
+/// # Errors
+///
+/// [`LocalError::Timeout`] or [`LocalError::Canceled`] when the call's bound comes first, else `work`'s error.
+pub fn with_permit<T>(call: &Call<'_>, work: impl FnOnce() -> Result<T, LocalError>) -> Result<T, LocalError> {
+    {
+        let mut running = lock(&RUNNING);
+        while *running >= max_concurrent() {
+            call.check()?;
+            let wait = call.deadline.map_or(CANCEL_POLL, |deadline| {
+                deadline.saturating_duration_since(Instant::now()).min(CANCEL_POLL)
+            });
+            running = wait_timeout(&FREED, running, wait).0;
+        }
+        *running += 1;
+    }
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            *lock(&RUNNING) -= 1;
+            FREED.notify_one();
+        }
+    }
+    let _release = Release;
+    call.check()?;
+    work()
+}
