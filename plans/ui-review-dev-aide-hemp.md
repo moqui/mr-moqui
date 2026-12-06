@@ -1,6 +1,6 @@
 # MR Moqui — UI review: Dev AIDE HEMP
 
-**December 6, 2026 · Draft for review.** First live batch HEMP-B01 covers the Overview, phase entry points and story navigation. The [batch record and layout comparison](#hemp-b01--overview-and-application-navigation) give the baseline measurements and approved layouts. HEMP-01 includes the three implemented tabs and the full diagram.
+**December 6, 2026 · Workflow review at `ac88b896c`.** All 17 activities have live observations. B02–B05 cover requirements, design, delivery and the Overview. The tables give each exercised branch and the work still open, including provider-backed Assist proposals. The [initial layout review](#hemp-b01--overview-and-application-navigation) records the design decision. The [Overview and change-diagnostics review](#hemp-b05--overview-book-and-change-diagnostics) records the implemented behavior.
 
 ## 1. Purpose, scope and sources
 
@@ -173,25 +173,25 @@ For later fixes, choose a focused regression for the failed behavior. Full story
 
 | Activity | First live evidence to retain | Status |
 | --- | --- | --- |
-| HEMP-01 | Phases, Relationships, Coverage, full diagram and terminal list. Baseline map, list, phase and book handoffs in HEMP-B01 | Exercised / partial · HEMP-B01 |
-| HEMP-02 | Objective and activity read from both ends, actor rename | Pending |
-| HEMP-03 | Find → View, expanded story and read-only context. Editing, restore, time flow and print await review. | Exercised / partial · HEMP-B01 |
-| HEMP-04 | Competing saves, moved reference and rewritten files | Pending |
-| HEMP-05 | Analysis, story row and Overview for the same activity | Pending |
-| HEMP-06 | Outline, prototype, finished screen and corresponding state | Pending |
-| HEMP-07 | Sketch, regenerated frame, terminal links and both conflict versions | Pending |
-| HEMP-08 | Statement, extension field and its two mapping consumers | Pending |
-| HEMP-09 | Design links and implementation tags before and after unlink | Pending |
-| HEMP-10 | Both trace directions, ambiguous name and diagnostic location | Pending |
-| HEMP-11 | Two reviewers, two rounds, mark and acceptance history | Pending |
-| HEMP-12 | Scenario and generated spec after the second save | Pending |
-| HEMP-13 | Selected trailer, commit and matching story row | Pending |
-| HEMP-14 | Screen prompt, skill, proposed diff and file after each decision | Pending |
-| HEMP-15 | Saved warning, file and line in Problems, corrected story and reload entry | Pending |
-| HEMP-16 | Renamed service and board link, pull warning and trace after repair | Pending |
-| HEMP-17 | Site template story, component/worktree selection and read-only handoff | Pending |
+| HEMP-01 | Browser phases, focus, coverage and book. Terminal list and story agree on the site/upstream split. Coverage → Screen opens the global tree. | Exercised · finding · B05 |
+| HEMP-02 | Actor, objectives, statement, idea and experience link to one sentence. Read and Edit retain the hierarchy and paragraph order. | Exercised / partial · B02 |
+| HEMP-03 | Edited, copied and transferred rows, added a detail and read it expanded and numbered. Print retained hierarchy and sequence, and time flow used the named period. | Exercised / partial · B02 |
+| HEMP-04 | Stale save refused, intended change recovered, destination row and glossary inspected after cross-component copy. | Exercised / partial · B02 |
+| HEMP-05 | Gap, partial overlap, no system interaction, named upstream screen and restored description. | Exercised / partial · B02 |
+| HEMP-06 | Two outlines, form, field, target, images, generated screen, Preview and Finish. | Exercised / partial · B03 |
+| HEMP-07 | Saved a sketch, refreshed Flow while retaining an annotation, and recovered both editors’ scenes after a conflict. | Exercised / partial · B03 |
+| HEMP-08 | Statement → upstream entity extension → two mapped consumers → owning interface. Save warning disagreed with the saved field. | Exercised / partial · B03 |
+| HEMP-09 | Process steps, interface fields, Built as, unlink and re-link. Success and missing-tag warning appeared together. | Exercised / partial · B03 |
+| HEMP-10 | Outline element → Browser → Trace → story activity. Terminal displayed the renamed service on its board. | Exercised / partial · B03, B05 |
+| HEMP-11 | Detailed activities, two identities, mark/accept history, note, filters, clearing acceptance and new round. | Exercised / partial · B04 |
+| HEMP-12 | Edited and restored steps, generated and extended a spec, refused a name collision. Step-to-activity navigation is missing. | Exercised · finding · B04 |
+| HEMP-13 | Overview, list and Workspace published to a local remote. Verified trailers in commits and activity history. | Exercised / partial · B04 |
+| HEMP-14 | Read 11 screen suggestions and inspected the selected skill in the composer. | Exercised / partial · provider required for proposed edits · B04 |
+| HEMP-15 | Story warnings named file and line. Workspace stored a duplicate ID. Terminal Check missed two warnings reported by the CLI. | Exercised / partial · B02 |
+| HEMP-16 | Examined and applied an LSP rename. Workspace Save, local fast-forward pulls, their diagnostics and repair on a disposable root. | Exercised · see channel-specific outcomes · B05 |
+| HEMP-17 | Created a site, found its Summary, compared the first activity with Overview, selected another working copy and checked read-only cues. | Exercised / partial · B04 |
 
-**Findings.** HEMP-B01 records the first two findings. Retain the ID, priority, activity, evidence and recheck outcome as each is addressed.
+**Findings.** B01 records the two implemented Overview improvements. B02–B05 record six open HEMP findings (003–008). The companion checks record one Workspace and one authoring finding. Retain the IDs when rechecking each affected activity.
 
 **Batch record.** December 6, 2026 · Source inventory and activity design at `104a293a6`. The second source pass added HEMP-15–17 and the handoffs to existing tools. All 17 activities were pending at that point. For each later batch, record the build, identities, fixture revisions, modes, observed branch outcomes and remaining checks. Link the receipts under `mr-moqui-info/ui-review/`.
 
@@ -234,8 +234,71 @@ inputs and four outputs. Following Data Mapping and returning with Back restored
 7 stories, 104 activities and 25 outlines, and its Data Mapping link preserved the component. The full diagram showed
 23 cards and opened the grouped list. The empty framework component showed zero totals and no progress bars.
 
-These checks exercise the Overview implementation. The site/upstream, role, terminal and broader workflow branches
-remain in the activity ledger for the next review.
+At the end of B01, the site/upstream split, role checks, terminal and broader workflows were still open. B02–B05 record their subsequent coverage.
+
+### HEMP-B02 — Requirements, story editing and analysis
+
+On the December 6 build `ac88b896c`, the requirements reviewer used the writable `review-req` and `review-destination` fixture components, separate sessions, and the upstream example. Sessions used review.extender and review.peer. The fixtures started at `2fadb93` and `7b5638d` respectively. The application was served on loopback port 18561. The run used Material in Chrome. Evidence is under `mr-moqui-info/ui-review/2026-12-06-dev-aide-hemp-workflows/requirements/`.
+
+| Activity | What happened | Still to verify |
+| --- | --- | --- |
+| 02 | Created Coordinator, Review Handoff and a conditioned first activity. Linked the business objective, statement, incorporated idea and experience paragraph. The objective backlink named the same sentence. Business Case Read retained distinct general and detailed priorities. Experience Read retained paragraph order. The transferred rows showed the renamed Handoff Owner. | Cancellation after a no-match picker and the protected actor-delete branch. |
+| 03–04 | Added a paragraph and alternate flow, generated a detailed story, read the expanded numbered hierarchy and saw the custom Handoff hour in time flow. Two-session stale submission produced a refusal. Reloading allowed the intended edit against the current revision. Copy and move produced destination rows. A cross-component copy saved Courier and its description in the destination glossary as well as the activity. Print opened an HTML print view whose numbered parent and detail rows retained the actors and reading order. | Cycle and unavailable-detail recovery, second-user clipboard isolation, rename aliases across every consumer and rollback of a refused transfer. |
+| 05 | Restored a deleted gap description, set a second row to partial overlap and a third to no system interaction. The upstream picker linked Dev AIDE Overview to the analysis. | Least-advanced detail across divergent states, site-target refusal and the broken-overlap state after an upstream removal. |
+| 15 | Saving an actorless row beginning with “submits” produced both warnings at line 7. Text opened the correct XML. Marking an unlinked idea Incorporated produced a line-4 warning with the corrective action. The same idea subsequently showed the linked sentence. In Workspace, a duplicate activity ID reached disk and Save returned a duplicate-ID error at line 5 naming line 2. Background Check cleared the error from Problems. Removing the duplicate produced a clean save. | Book-rule link and Reloads after prose repair. Terminal Check produced no Problems row to follow (B05). |
+
+**HEMP-UI-003 · P2 · Cross-file save diagnostics.** Copying Courier warned that the actor was undefined in the destination. The saved destination activity names Courier and its glossary contains the copied description. The same disagreement occurs when linking services and extending an entity in B03. Validate the completed set of changed files before showing a missing-target or missing-tag warning. The two warning screenshots and the corresponding file checks distinguish these messages from the genuine actorless-row warning.
+
+### HEMP-B03 — Design, boards and trace
+
+The design reviewer used a writable Git copy of `example`, starting at `9907357` with the framework entity available upstream, Material at 1920 × 1080 and the demo administrator on port 18562. Authoring actions landed in the fixture copy. Evidence is under `mr-moqui-info/ui-review/2026-12-06-dev-aide-hemp-workflows/design/`.
+
+| Activity | What happened | Still to verify |
+| --- | --- | --- |
+| 06 | Created Review Intake and Review Resolution. Resolve intake appeared as the named Flow transition. Added a form, field and activity link. The two wireframe files opened with matching “Empty” and “Populated” contents. Removed one, generated a Gallery subscreen, opened its live Preview and used Finish. The saved outline and form both name the generated implementation. Temporarily moving the generated file made the outline explain its disappearance and offer Create screen again. Restored the file. | State advancement when this is the only design, and form-link removal. |
+| 07 | Opened the derived flow as a board. Saved the Review Intake sketch, added Owner note to the outline, used Add what it lacks, and read the new name in the saved preview. Boards showed an empty-state action for an interview board. An empty board directory also produced a server-side missing-directory error on this fixture. An external change cleared the stale sketch thumbnail. After renaming a flow target, regenerating the frame updated its label and preserved the outside annotation. Two editors drew different shapes on IntakeInterview. The second save offered Download yours and Open theirs. The downloaded and saved scenes each retained their distinct shape, and Open theirs cleared the conflict. | Attachment from the free board, following its link through Refs, and regeneration of a story-derived frame. |
+| 08 | Entered the new Task statement from an activity and found it by concept. Add to data model opened the modeler with a site extension of `moqui.basic.Enumeration`. Mapped the outline and interface fields to `intakeReviewNote`. Data Mapping showed the uses and reopened Intake exchange. The save announced both a successful extension and a missing field. With two temporary mappings the list distinguished a removed column in a loaded entity (“not in the model”) from an unverifiable field in an unloaded package. | Upstream byte comparison and the Tools → Schema entry. |
+| 09 | Edited and reordered two process steps, created a JSON/HTTPS interface, linked their activities and linked each design to a site service. Unlink followed by re-link repeated the warning below. | ECA and REST targets, the upstream write refusal and navigation back from Tools → Service Detail. |
+| 10 | Trace on Record intake opened the Browser on the outline element. Trace listed its activity, and selecting the activity recentered the Browser. After the repair in B05, Trace found ReconcileTasks from the renamed service and named the old exact ID in its no-match message. | Continuation of truncated results, ambiguous names and further unloaded-artifact navigation. |
+
+**HEMP-UI-003, reproduced on design writes.** Link with its tag reported that the process link was saved into `service/example/ExampleServices.xml` and that the service had no tag naming the process. Both the outline link and the service tag were present immediately afterwards, and a fresh HEMP check found no missing tag. Unlinking and re-linking reproduced the warning. The interface link and the extension field showed the same symptom. See `process-built-warning.png`, `modeler-extension.png` and `mapping-uses.png`.
+
+**HEMP-UI-008 · P3 · Empty Boards logs an error.** On a new site, Boards offers the correct creation actions. When the optional `hemp/board` directory does not yet exist, opening that page also logs an error from `WorkspaceServices.list#Directory`. This occurred in B01 and B03. Handle the absent directory as an empty board set so a normal first visit leaves a clean server log.
+
+### HEMP-B04 — Review, delivery and site setup
+
+The delivery reviewer started with no site, created `delivery-site`, restarted the disposable runtime and used a local Git remote on port 18563. The named extender and a second authorized reviewer worked on the same detailed story. The view-only and upstream checks used separate contexts. Evidence is under `mr-moqui-info/ui-review/2026-12-06-dev-aide-hemp-workflows/delivery/`.
+
+| Activity | What happened | Still to verify |
+| --- | --- | --- |
+| 11 | The first round named its starting revision and included the detail story. The extender marked three activities with distinct outcomes. The second reviewer accepted a supported item. A note-only edit, return to Undecided, filtering and changing a mark after acceptance were exercised. The second round retained the earlier marks and attribution. | A separate expert-user identity with only the intended grants, and an explicit unsupported-item acceptance refusal. |
+| 12 | Reordered steps, deleted and restored one, then generated an acceptance spec with three ignored features. Saving again after a fourth step kept the earlier features and the handwritten fixture assertion. The fourth feature appeared once in the saved file. An unrelated existing filename was refused. The generated file opened in Workspace. The Low Level entry explained which specs are regression and which acceptance. | See HEMP-UI-004 for the link from the step to the story row. |
+| 13 | Overview, grouped-list Publish and Workspace each reached the local remote. Commits `c8ecb09` and `d0edf8a` carried the two selected activity trailers. Workspace commit `58328fe` carried the one retained activity and task DLV-17. History also found a fixture commit made outside Dev AIDE with a closing line and an activity trailer. | Zero-match history and a before/after comparison of the unchanged review mark. |
+| 14 | Eleven prompts were inspected across story, statement, analysis, outline, data, process, interface and implementation review screens. The Interview chip populated the composer. | The fixture had no configured review provider. Proposal content, decline, approval, tags and effects on marks remain unverified. |
+| 17 | Settings named the new site. The empty Summary accepted its first activity as an extender. Text opened the site file, and Coverage showed one story and one activity. The diagram and list showed the restart banner. The viewer saw the site as read only, the extender saw the upstream reason, and the story picker opened the alternate worktree. | Compare Copy to and Text from the alternate worktree after the same valid edit. |
+
+**HEMP-UI-004 · P2 · Scenario steps.** A step’s Tests cell names the activity and the Activities dialog offers Link and Remove. Neither opens the referenced story row. A reviewer has to leave the scenario and find the sentence again. Add a link to the referenced story and activity on the step while keeping membership editing available.
+
+### HEMP-B05 — Overview, book and change diagnostics
+
+The Overview and Workspace checks used a disposable `review-hub` site, the upstream `example` story, and named view and extend accounts. Browser checks used Material in Chrome 158. Standard HTML also rendered the selected site’s Actor Definitions and Requirement Statements forms with their empty-state guidance. The terminal used the grouped Overview and Workspace at 132 × 44. The rename and incoming changes used a separate fixture Git root and a file-only remote. The evidence directory is `mr-moqui-info/ui-review/2026-12-06-dev-aide-hemp-workflows/overview/`.
+
+| Activity | Observed result |
+| --- | --- |
+| 01 · Phases and layout | One site Summary activity linked to an upstream detail with ten activities. Phases, Requirements, the full diagram and the grouped terminal list agreed on two stories and eleven activities. Terminal Find opened the upstream story as read only. All six phase summaries opened. At 1920 × 1080, 1280 × 800 and 390 × 844, all six headings fit the opening viewport in light and dark themes. At phone width the sixth began at y=598 and all three tabs fit horizontally. Muted artifact counts sampled at 6.19:1 in light and 6.29:1 in dark. |
+| 01 · Relationships and full diagram | The component picker worked in all three tabs. Arrow keys and Enter switched views. Following the dashed relationship from Screen Outline to Screen Flow Diagram updated focus. Back and the copied URL restored the selected view and focus. Screen Outline showed two joint inputs and four outputs. The full diagram retained 23 cards, 36 arrows including nine dashed, one AND join and five maker roles. Keyboard actions from Process Story opened its artifact or book chapter. |
+| 01 · Coverage and book | The six rows showed 0/11 activities linked to an objective, 0/11 without analysis, 5/11 gap activities covered by an outline, four unmapped fields, 0/1 finished screens and 0/2 stories with a scenario. The empty framework component offered a first story. After indexing, the site displayed zero entities/extensions and zero data files, and Search found the upstream detail. Five Coverage links opened in the visible component context. The Screen link opened the global builder (DEVA-UI-004). Three book-only cards opened their sections. The HEMP figure rendered, “role playing” found seven lines, and a no-match search and unavailable chapter offered a way back. Terminal book search also returned matching lines. |
+| 15 · Terminal warnings | The local terminal’s File → Check on `hemp/story/ReviewWarning.xml` reported “No problems”. On the same saved bytes, `moqui check --hemp` reported an actorless activity and the system-specific verb “submits”, both at line 2. The browser story editor had already shown warnings for this combination in B02. |
+| 16 · Rename | Inspected the LSP rename preview and applied four edits in three files. The service definition, its caller, process link (line 3) and board link (line 12) changed from `reconcileHempFixture#Tasks` to `auditHempFixture#Tasks`. Built as and the terminal board showed the new service. Its HEMP tag still named ReconcileTasks. |
+| 16 · Save, pull and repair | Removing the target through browser Workspace Save reloaded the service and briefly showed two warnings. A background Check cleared them within 1.5 seconds. Neither row named or opened the referring file. Restored the target, then fast-forwarded to an incoming removal. Browser Pull reported two broken HEMP links. Show opened the board at line 12 and listed the process at line 3. A fresh local terminal Pull named the same two files and lines. Repositories → Pull all counted two and skipped the fixture root without a remote. After restoring the service, Trace again reached ReconcileTasks. |
+
+**HEMP-UI-005 · P3 · View-only Publish.** With one changed site file, the viewer could open Publish 1. The confirmation explained that offering activities required the extend tier and still offered Publish. The reviewer cancelled. Gate the entry point on the publish capability and show the read-only reason there. This check establishes the misleading affordance only.
+
+**HEMP-UI-006 · P2 · Background Check clears Workspace save diagnostics.** The Save response returned two broken-link warnings. Problems showed line 12 and line 3 with no source filename or link. The subsequent Check returned zero problems, and both rows disappeared within 1.5 seconds while the sources still referenced the missing service. The same sequence erased a duplicate-ID error on a saved story. Preserve applicable save diagnostics across background checks and offer the same file-and-line navigation as Pull → Show. See `overview/workspace-save.json`.
+
+**HEMP-UI-007 · P2 · Terminal Check misses HEMP diagnostics.** File → Check reported a clean story on the same file for which the CLI identified two warnings. Include the HEMP checks for a story file and let the reviewer select a warning to open its line.
+
+**Companion findings.** Repositories can give the site badge to the wrong root when tracking-branch and site ownership differ. Coverage → Screen loses the visible component context in the global screen builder. Repository operations and authoring handoffs have separate receipts. [Workspace review](ui-review-dev-aide-workspace.md#december-6-companion-check--hemp-delivery) · [Authoring review](ui-review-dev-aide-authoring.md#december-6-companion-check--hemp-design-handoffs)
 
 ## 7. Decisions
 

@@ -33,6 +33,12 @@ Contents: [scope](#1-purpose-scope-and-sources) · [method](#2-review-method-and
 [verification](#5-existing-checks-and-future-verification) · [record](#6-coverage-findings-and-running-record) ·
 [decisions](#7-decisions).
 
+## December 6 companion check · HEMP delivery
+
+At `ac88b896c`, the HEMP reviewer created a disposable site from Repositories, checked Settings, opened its story and generated acceptance spec in Workspace, sampled the Tasks filters and switched to a worktree. Workspace Publish pushed to a local remote. Its one selected activity and DLV-17 task trailer matched the commit and the story history. HEMP-B04 records identities, commit IDs and screenshots. HEMP-B05 records the Git Pull notification and its Show action. Hosted merge requests, pipelines and the rest of the Workspace regression matrix were outside this light sample. [HEMP workflow review](ui-review-dev-aide-hemp.md#hemp-b04--review-delivery-and-site-setup)
+
+**DEVW-UI-005 · P2 · Repository ownership label.** As the extender, Repositories displayed `trace-bootstrap (site)` on the upstream root with no tracking branch, and displayed `review-hub` on the configured site tracking `origin/master`. Opening that second root in Workspace correctly displayed `review-hub (site)`. The repository row uses `upstream` for both the ownership flag and the Git tracking branch. Keep the values separate and use the ownership flag for the site label. Evidence is in `mr-moqui-info/ui-review/2026-12-06-dev-aide-hemp-workflows/overview/root-labels.txt`.
+
 ## 1. Purpose, scope and sources
 
 Review the developer's workspace loop: select the right root/task, edit and recover safely, inspect changes, commit

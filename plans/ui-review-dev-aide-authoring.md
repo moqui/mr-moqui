@@ -35,6 +35,12 @@ Contents: [scope](#1-purpose-scope-and-sources) · [method](#2-review-method-and
 [verification](#5-existing-checks-and-future-verification) · [record](#6-coverage-findings-and-running-record) ·
 [decisions](#7-decisions).
 
+## December 6 companion check · HEMP design handoffs
+
+At `ac88b896c`, Review Intake opened the screen builder on the generated Gallery subscreen and Preview rendered its content. Add to data model opened the entity modeler for the new site extension of `moqui.basic.Enumeration`. Data Mapping led back to Intake exchange. Trace opened the Artifact Browser on the chosen outline element and recentered on its linked activity. These handoffs used the disposable example site. The full guided-editor, service execution and schema-change matrices retain their earlier statuses. [HEMP design, board and trace receipts](ui-review-dev-aide-hemp.md#hemp-b03--design-boards-and-trace)
+
+**DEVA-UI-004 · P3 · Screen-builder entry from Coverage.** In a second fixture, Coverage → Screen preserved `component=review-hub` in the URL but opened the global `/qapps` tree with Comms, Gallery and System. The visible tree gave no site or outline context. Offer a list of the selected component’s outline implementations here, with a way to open the global builder. [HEMP Overview handoffs](ui-review-dev-aide-hemp.md#hemp-b05--overview-book-and-change-diagnostics)
+
 ## 1. Purpose, scope and sources
 
 Review the guided development loop from a discovered artifact to a deliberate, recoverable change: understand its
