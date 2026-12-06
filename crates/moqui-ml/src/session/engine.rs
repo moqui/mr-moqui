@@ -108,7 +108,7 @@ pub struct EngineConfig {
     pub load_timeout: Duration,
     /// How long a stopped call has to return before it is interrupted.
     pub stop_grace: Duration,
-    /// A session's script heap beyond twice its model's need (tensors count toward the heap's cap as external bytes).
+    /// A session's script heap before its working memory: see [`script_heap_bytes`].
     pub heap_floor_mb: u64,
 }
 
@@ -651,6 +651,19 @@ impl Engine {
     }
 }
 
+/// A session's heap cap: `heap_floor_mb` plus the model's working memory (its catalog entry's, or a quarter of its
+/// weights when it has none). The weights are not in it: tensors of a loaded, shared state dict declare no bytes to
+/// the collector (admission accounts for them), while the tensors a script makes as it computes do count toward the
+/// cap as the runtime's external bytes, and they are what the working memory is.
+pub(super) fn script_heap_bytes(heap_floor_mb: u64, need: &Need) -> u64 {
+    let working = if need.working_bytes > 0 {
+        need.working_bytes
+    } else {
+        need.weights_bytes / 4
+    };
+    heap_floor_mb.saturating_mul(MIB).saturating_add(working)
+}
+
 /// A confirmed script must still be the one confirmed.
 fn confirmed(spec: &ModelSpec) -> Result<(), ErrorKind> {
     let Some(expected) = &spec.script_sha256 else {
@@ -898,11 +911,7 @@ impl Inner {
     ) -> Result<Sender<ToWorker>, SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let device = device::device(self.device_kind(spec)).map_err(|e| fail(ErrorKind::Config(e.to_string())))?;
-        let heap = self
-            .config
-            .heap_floor_mb
-            .saturating_mul(MIB)
-            .saturating_add(need.total().saturating_mul(2));
+        let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
         let (loaded_tx, loaded): (Sender<Result<(), SessionError>>, Receiver<_>) = mpsc::channel();
         let hook = Arc::clone(&self.hooks.logger);

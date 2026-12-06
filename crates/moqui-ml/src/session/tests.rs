@@ -957,3 +957,19 @@ fn one_caller_cannot_hold_every_thread() {
     drop(a1);
     assert_eq!(a3.join().expect("joined").expect("A's turn came"), "shared");
 }
+
+#[test]
+fn the_heap_cap_is_the_floor_and_the_working_memory_not_the_weights() {
+    let mib = 1024 * 1024;
+    let with_working = Need {
+        weights_bytes: 2048 * mib,
+        working_bytes: 300 * mib,
+        exact: true,
+    };
+    assert_eq!(super::engine::script_heap_bytes(256, &with_working), 556 * mib);
+    let without = Need {
+        working_bytes: 0,
+        ..with_working
+    };
+    assert_eq!(super::engine::script_heap_bytes(256, &without), (256 + 512) * mib);
+}

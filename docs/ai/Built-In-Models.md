@@ -111,8 +111,11 @@ the model is pinned to that hash, and a changed file is refused until it is conf
 A session is one model in use by one caller: a leg's captions, an agent's voice, a gateway request, an embedding batch.
 It has a thread and a script runtime of its own (a runtime cannot move between threads):
 
-1. The runtime is made with a heap cap (`heap-floor` plus twice the model's need, since tensors count toward the cap)
-   and an interrupt that answers the call's deadline, or a stop that was not heeded within the grace.
+1. The runtime is made with a heap cap: the heap floor (256 MiB) plus the model's working memory (the catalog
+   entry's `working_memory_mb`, or a quarter of its weights when there is none). The weights are not in it: tensors of
+   a loaded, shared state dict declare no bytes to the collector, as admission accounts for them; the tensors a script
+   makes as it computes count toward the cap. It has an interrupt that answers the call's deadline, a stop that was
+   not heeded within the grace, or the engine closing the session.
 2. `ec` is installed with only `ec.ml` and `ec.logger`: no transaction, entity, resource or network access.
 3. The script is evaluated; its value is an object of functions, as a script module is written.
 4. The catalog's SHA-256 of each file is checked first (once per file identity, so a file copied in by hand is
@@ -143,7 +146,10 @@ A contract function may be `async`; its promise is settled before the response. 
 - an exception answers the request with the script's error and stack, naming the model and mode, and the session goes
   on;
 - the call's deadline (and a stop not heeded within the grace) interrupts the script, and the session goes on;
-- a panic in native code poisons the runtime: that request is answered, the session ends, and no other is touched;
+- a panic inside an `ec.ml` binding is rethrown to the script as a catchable error, so it surfaces as a script error
+  and the session goes on;
+- a panic elsewhere in native code (the session's own code, the conversions at its boundary) is caught by the
+  session's `catch_unwind`: that request is answered, the session ends, and no other is touched;
 - an array a script returns may claim at most 16 777 216 elements (a `length` is the script's to set).
 
 ## The engine and its settings

@@ -28,8 +28,10 @@
 //!   `Float32Array` (or an `Int16Array` when given as 16-bit samples), embeddings and frames come back as
 //!   `Float32Array`s copied into `Vec<f32>`; the rest crosses as JSON-shaped values.
 //! - **A failure stays in its session.** Every call runs under `catch_unwind` and the call's deadline. An exception or
-//!   an interrupt answers that request with an error naming the model and mode, and the session goes on; a panic in
-//!   native code poisons the runtime, so that session ends, and no other is touched.
+//!   an interrupt answers that request with an error naming the model and mode, and the session goes on. A panic in an
+//!   `ec.ml` binding is rethrown to the script as a catchable error, so it is a script error too; a panic elsewhere in
+//!   native code (this module's own, the conversions) poisons the runtime, so that session ends, and no other is
+//!   touched.
 //! - **The engine** ([`Engine`], [`EngineConfig`]): `ml@max-concurrent` session threads, a bounded queue per mode with a
 //!   fair share per caller, `ml@threads` compute threads (rayon's global pool, sized once, at a low priority: see
 //!   [`pool`]), admission against free memory and `ml@max-memory-mb` before a load, load at first use, sessions of a
