@@ -5763,10 +5763,16 @@ version = "0.1.0"
 dependencies = [
  "candle-core",
  "candle-nn",
+ "libc",
+ "objc2-metal",
+ "quickjs-oxide",
+ "rayon",
  "realfft",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokenizers",
+ "tracing",
 ]
 
 [[package]]
