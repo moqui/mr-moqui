@@ -40,6 +40,8 @@ run -p moqui-host --no-default-features --features manage --all-targets "$@"
 run -p moqui-host --no-default-features --features lan --all-targets "$@"
 # the Assist presenter alone (rtc, llm and pdf, no server package around it)
 run -p moqui-host --no-default-features --features presenter --all-targets "$@"
+# the built-in machine learning engine alone (ml, with llm; plans/Machine-Learning.md D18)
+run -p moqui-host --no-default-features --features ml --all-targets "$@"
 run -p moqui-vault --no-default-features --all-targets "$@"
 run -p moqui-vault --no-default-features --features wasm --lib --target wasm32-unknown-unknown "$@"
 # The vault's browser module takes its randomness from the page: no getrandom and no wasm-bindgen in its tree

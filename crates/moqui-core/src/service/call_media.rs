@@ -633,11 +633,21 @@ fn edge_caller_allowed(facade: &EntityFacade, call: &str, leg_node: Option<&str>
     Ok(linked.as_deref() == Some("Y"))
 }
 
+/// The longest caption chunk, `calls/captions@chunk-seconds` within its bounds (1 to 30, 5 by default), as the media
+/// node cuts them.
+fn caption_chunk_seconds() -> u32 {
+    crate::context::conf_env::setting_or_property("calls/captions@chunk-seconds")
+        .trim()
+        .parse::<u32>()
+        .map_or(5, |seconds| seconds.clamp(1, 30))
+}
+
 /// The most audio one caption chunk may carry: 30 seconds of 16 kHz mono WAV is under 1 MiB; this leaves room.
 const MAX_CAPTION_AUDIO: usize = 4 * 1024 * 1024;
 
 /// `org.moqui.call.CallCaptionServices.transcribe#CaptionAudio` (W6, plans/archive/Edge-Node.md §5.4 E7): an edge node's chunk
-/// of a call's audio (`audioBase64`, WAV) through [`crate::llm_hooks::transcribe`] on this node, counted against
+/// of a call's audio (`audioBase64`, WAV) through [`crate::llm_hooks::transcribe`] on this node (the `transcribe-live`
+/// binding, else `transcribe`), counted against
 /// `userId` (who must be a participant of `callSessionId`) and kept as an `LlmCall` with the client
 /// `captions:<callSessionId>`. A refusal is `errorCode` and `errorMessage`, not a service error, so the media node keeps
 /// its code.
@@ -695,7 +705,11 @@ fn transcribe_caption_audio(
         prompt: None,
         user_id: (!user.is_empty()).then_some(user.as_str()),
         purpose: &purpose,
+        // captions: the live model, else the transcribe one
+        feature: "transcribe-live",
         timeout: Some(std::time::Duration::from_secs(seconds)),
+        // a chunk is at most calls/captions@chunk-seconds (1 to 30)
+        max_seconds: Some(caption_chunk_seconds() + 1),
     };
     match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => Ok(BTreeMap::from([("text".to_string(), Value::string(text))])),

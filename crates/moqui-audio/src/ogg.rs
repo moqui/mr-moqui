@@ -278,6 +278,31 @@ pub fn packets(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(packets)
 }
 
+/// An Ogg Opus file as mono floats at `rate` (8, 12, 16, 24 or 48 kHz, which Opus decodes to directly), at most
+/// `max_seconds`: [`decode_opus`]'s steps with no 48 kHz copy and no resampling, so a long recording made 16 kHz for a
+/// speech model holds a third of the samples, once.
+pub fn decode_opus_at(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<f32>, String> {
+    let packets = packets(bytes)?;
+    let head = packets.first().ok_or("an empty Ogg file")?;
+    if head.len() < 19 || &head[..8] != b"OpusHead" {
+        return Err("not Ogg Opus".to_string());
+    }
+    // the pre-skip is counted at 48 kHz (RFC 7845 §4.2)
+    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]])) * rate as usize / RATE as usize;
+    let mut decoder = OpusDecoder::at_rate(rate).map_err(|e| e.to_string())?;
+    let limit = max_seconds.saturating_mul(rate as usize).saturating_add(pre_skip);
+    let mut out = Vec::new();
+    for packet in packets.iter().skip(2).filter(|p| !p.is_empty()) {
+        decoder.decode_f32(packet, &mut out).map_err(|e| e.to_string())?;
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out.truncate(limit);
+    out.drain(..pre_skip.min(out.len()));
+    Ok(out)
+}
+
 /// An Ogg Opus file as 48 kHz mono, at most `max_seconds`: its `OpusHead`, its `OpusTags`, then its packets decoded,
 /// less the pre-skip.
 pub fn decode_opus(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {

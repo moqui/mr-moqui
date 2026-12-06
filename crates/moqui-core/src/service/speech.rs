@@ -13,7 +13,8 @@
  */
 
 //! `org.moqui.call.SpeechServices` (plans/archive/Comms-Framework.md §6.4, §10.1): speech to text for server code, through
-//! [`crate::llm_hooks::transcribe`] (the model bound to the `transcribe` feature on an OpenAI-compatible endpoint).
+//! [`crate::llm_hooks::transcribe`] (the model bound to the `transcribe` feature, or `transcribe-live` for captions, on an
+//! OpenAI-compatible endpoint or the built-in engine).
 //! Call captions, voicemail (V2) and recordings (W5) use it. Both services are internal (`allow-remote="false"`): the
 //! audio location they read is the caller's to check. A transcription that does not work is an answer, not a failed
 //! service: `reasonCode` (the [`crate::llm_hooks::SpeechError`] code) and `errorText`, so a job keeps its audio and
@@ -87,12 +88,18 @@ fn transcribe_audio(
     let prompt = text(parameters, "prompt");
     let user_id = text(parameters, "userId").or_else(|| crate::user::session::current_user_id().ok().flatten());
     let purpose = text(parameters, "purpose").unwrap_or_else(|| "transcribe#Audio".to_string());
+    let feature = text(parameters, "feature").unwrap_or_default();
     let timeout = parameters
         .get("timeoutSeconds")
         .map(to_plain_string)
         .and_then(|seconds| seconds.trim().parse::<u64>().ok())
         .filter(|seconds| *seconds > 0)
         .map(|seconds| std::time::Duration::from_secs(seconds.min(600)));
+    let max_seconds = parameters
+        .get("maxSeconds")
+        .map(to_plain_string)
+        .and_then(|seconds| seconds.trim().parse::<u32>().ok())
+        .filter(|seconds| *seconds > 0);
     let request = SpeechRequest {
         audio: &audio,
         media_type: &media_type,
@@ -100,7 +107,9 @@ fn transcribe_audio(
         prompt: prompt.as_deref(),
         user_id: user_id.as_deref(),
         purpose: &purpose,
+        feature: &feature,
         timeout,
+        max_seconds,
     };
     Ok(match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => BTreeMap::from([("text".to_string(), Value::string(text))]),
@@ -108,14 +117,16 @@ fn transcribe_audio(
     })
 }
 
-/// `get#SpeechProvider`: whether speech to text works now, and what a consent notice names (`providerLabel`, and
-/// `local` when the endpoint is on this deployment's own network).
+/// `get#SpeechProvider`: whether speech to text works now for `feature` (`transcribe` by default; captions ask about
+/// `transcribe-live`), and what a consent notice names (`providerLabel`, and `local` when the endpoint is on this
+/// deployment's own network).
 fn get_speech_provider(
-    _parameters: &BTreeMap<String, Value>,
+    parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let factory = factory()?;
-    Ok(match crate::llm_hooks::speech_provider(&factory) {
+    let feature = text(parameters, "feature").unwrap_or_default();
+    Ok(match crate::llm_hooks::speech_provider(&factory, &feature) {
         Ok(provider) => BTreeMap::from([
             ("available".to_string(), Value::Bool(true)),
             ("providerLabel".to_string(), Value::string(provider.label)),

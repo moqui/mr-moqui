@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
     <entity entity-name="LlmEndpoint" package="moqui.llm" use="configuration" cache="true">
-        <description>A model server: its protocol (chat-completions, responses, anthropic-messages or fake), base URL and
+        <description>A model server: its protocol (chat-completions, responses, anthropic-messages, fake, or local for the
+            built-in engine in this process, which has no URL), base URL and
             path, and how to authenticate. The key is apiKey (encrypted); a property or environment variable can name it only
             in the conf (api-key-env). A row whose baseUrl moves the endpoint to another host does not send the conf's
             key: it needs its own. An endpoint URL is admin configuration and may be local (LM Studio, llama.cpp, Ollama);
@@ -30,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
             stays on the site, for agents limited to local endpoints.</description>
         <field name="endpointId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
-        <field name="protocol" type="text-short"><description>chat-completions, responses, anthropic-messages or fake</description></field>
+        <field name="protocol" type="text-short"><description>chat-completions, responses, anthropic-messages, fake or local</description></field>
         <field name="baseUrl" type="text-medium"/>
         <field name="path" type="text-medium"><description>Empty is the protocol's own (/v1/chat/completions,
             /v1/responses, /v1/messages)</description></field>
@@ -113,7 +114,8 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
-        <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, or a component's own),
+        <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
+            transcribe-live, speak, text-action, or a component's own),
             the model to fall back to when that one is disabled or not configured, and the reasoning level.</description>
         <field name="featureId" type="id" is-pk="true"/>
         <field name="modelId" type="id"/>

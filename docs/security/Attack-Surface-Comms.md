@@ -126,8 +126,9 @@ Call captions (W6, [WebRTC](../interfaces/WebRTC.md#captions)) send call audio o
 unless `calls/captions@enabled` is `true`. `start#Captions` and `stop#Captions` (the Calls screen's `startCaptions`,
 `stopCaptions`) need a signed-in user with an answered leg in the call; anyone else gets `notFound`. An end-to-end
 encrypted call is refused. Every leg, a late joiner's and a guest's too, gets the notice naming the provider before its
-audio is captioned. The provider is the `transcribe` model binding, reached through `moqui-llm`'s address guard (a
-private address needs `allow-private-network`), counted against the quota of the user who turned captions on, and kept
+audio is captioned. The provider is the `transcribe-live` model binding, else the `transcribe` one, reached through
+`moqui-llm`'s address guard (a private address needs `allow-private-network`), or a model on the built-in engine's
+`local` endpoint, where the audio stays in the server's process; either is counted against the quota of the user who turned captions on, and kept
 as an `LlmCall`. No screen transition names `org.moqui.call.SpeechServices.transcribe#Audio` or `get#SpeechProvider`:
 other services call them (captions, voicemail transcription, mr-mantle's process checks;
 [services and `allow-remote`](Attack-Surface-Web.md#services-and-allow-remote)).

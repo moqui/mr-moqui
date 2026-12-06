@@ -101,6 +101,37 @@ fn ec_llm_tasks_in_a_transaction_are_refused_unless_they_opt_in() {
     assert_eq!(crate::provider::fake::requests("task-tx-fake").len(), 3);
 }
 
+/// A classification on the built-in engine (a fake model on a local endpoint) answers from the engine, and inside a
+/// transaction is refused as a completion is, unless it opts in (HL-041).
+#[test]
+fn ec_llm_classify_on_the_built_in_engine_stays_out_of_a_transaction() {
+    clear_context_stack();
+    let conf = r#"<moqui-conf><llm-facade>
+    <endpoint id="local" protocol="local" local="true"/>
+    <model id="local-classifier" endpoint="local" name="fake:classify"/>
+    <bind feature="classify" model="local-classifier" reasoning="none"/>
+</llm-facade></moqui-conf>"#;
+    let context = ExecutionContextFactory::test_context_with_conf(conf);
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    assert!(eval_condition(r#"ec.llm.classify("Invoice #12", ["invoice", "other"]) === "invoice""#).unwrap());
+    let transactions = facade.transactions_for("moqui.basic.Enumeration").unwrap();
+    let in_transaction = |expression: &str| {
+        transactions.run(moqui_core::transaction::TransactionAttribute::UseOrBegin, None, || {
+            Ok(eval_condition(expression)?)
+        })
+    };
+    let refused = in_transaction(r#"ec.llm.classify("Invoice #12", ["invoice", "other"]) !== null"#)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(crate::provider::IN_TRANSACTION), "{refused}");
+    assert!(in_transaction(
+        r#"ec.llm.classify("Invoice #12", ["invoice", "other"], {allowInTransaction: true}) === "invoice""#
+    )
+    .unwrap());
+}
+
 /// `ec.llm.embed` needs a feature or a model, refuses an open transaction, and reaches the embeddings API only
 /// after `allowInTransaction` (the fake protocol has none, so nothing is posted).
 #[test]

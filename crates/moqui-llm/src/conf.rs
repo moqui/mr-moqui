@@ -42,15 +42,32 @@ pub enum ProtocolId {
     AnthropicMessages,
     /// The scripted fake of the tests.
     Fake,
+    /// The built-in engine, in this process (plans/Machine-Learning.md §2.2, D12): no URL, no HTTP ([`crate::local`]).
+    Local,
 }
 
 impl ProtocolId {
-    pub const ALL: [ProtocolId; 4] = [
+    pub const ALL: [ProtocolId; 5] = [
         ProtocolId::ChatCompletions,
         ProtocolId::Responses,
         ProtocolId::AnthropicMessages,
         ProtocolId::Fake,
+        ProtocolId::Local,
     ];
+
+    /// The names of [`Self::ALL`] for a message: `chat-completions, responses, anthropic-messages, fake or local`.
+    pub fn names() -> String {
+        let names: Vec<&str> = Self::ALL.iter().map(|protocol| protocol.as_str()).collect();
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            _ => names.join(""),
+        }
+    }
+
+    /// Whether the protocol answers in this process, with no URL and no HTTP: the fake and the built-in engine.
+    pub fn in_process(self) -> bool {
+        matches!(self, ProtocolId::Fake | ProtocolId::Local)
+    }
 
     pub fn parse(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|protocol| protocol.as_str() == text)
@@ -62,6 +79,7 @@ impl ProtocolId {
             ProtocolId::Responses => "responses",
             ProtocolId::AnthropicMessages => "anthropic-messages",
             ProtocolId::Fake => "fake",
+            ProtocolId::Local => "local",
         }
     }
 
@@ -71,7 +89,7 @@ impl ProtocolId {
             ProtocolId::ChatCompletions => "/v1/chat/completions",
             ProtocolId::Responses => "/v1/responses",
             ProtocolId::AnthropicMessages => "/v1/messages",
-            ProtocolId::Fake => "",
+            ProtocolId::Fake | ProtocolId::Local => "",
         }
     }
 
@@ -364,9 +382,11 @@ pub struct BindConf {
 }
 
 /// The features the framework binds; a component may bind its own.
-/// `transcribe` (dictation in the drawer) and `text-action` (the inline text actions) are bound only by a site that wants
-/// them: a text action falls back to the fast tier, dictation to the browser's speech API when the admin allows it.
-pub const FEATURES: [&str; 8] = [
+/// `transcribe` (dictation in the drawer, voicemail, voice notes) and `text-action` (the inline text actions) are bound
+/// only by a site that wants them: a text action falls back to the fast tier, dictation to the browser's speech API when
+/// the admin allows it. `transcribe-live` is speech to text for captions and the call worker, which falls back to
+/// `transcribe` when unbound; `speak` is text to speech (plans/Machine-Learning.md §2.2).
+pub const FEATURES: [&str; 10] = [
     "assist",
     "title",
     "summarize",
@@ -374,6 +394,8 @@ pub const FEATURES: [&str; 8] = [
     "ai-field",
     "embed",
     "transcribe",
+    "transcribe-live",
+    "speak",
     "text-action",
 ];
 
@@ -1013,7 +1035,10 @@ fn endpoint_from(element: &MNode) -> Result<EndpointConf, String> {
     let protocol = match attr(element, "protocol") {
         None => ProtocolId::ChatCompletions,
         Some(text) => ProtocolId::parse(&text).ok_or_else(|| {
-            format!("llm-facade endpoint {id} protocol {text} is not chat-completions, responses, anthropic-messages or fake; the endpoint is left out")
+            format!(
+                "llm-facade endpoint {id} protocol {text} is not {}; the endpoint is left out",
+                ProtocolId::names()
+            )
         })?,
     };
     let mut endpoint = EndpointConf::new(&id, protocol, attr(element, "url").unwrap_or_default());

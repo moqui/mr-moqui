@@ -13,11 +13,14 @@
  */
 
 //! Speech to text (plans/archive/Comms-Framework.md §6.4, §10.1): one audio file to text by the model bound to the `transcribe`
-//! feature, on an OpenAI-compatible endpoint (`POST <endpoint>/v1/audio/transcriptions`, a multipart form). The
-//! drawer's dictation ([`crate::assist`]) and the server's jobs (call captions, and later voicemail and recordings)
-//! share [`transcribe_with`]; the jobs come through [`moqui_core::llm_hooks::transcribe`] to [`transcribe`], which
-//! resolves the binding, checks the user's `api` quota (kept for [`QUOTA_TTL`], since a call's captions ask every few
-//! seconds) and keeps each call as an `LlmCall` whose use is estimated (the endpoint reports no tokens).
+//! feature (or `transcribe-live` for captions, which falls back to `transcribe` when unbound; plans/Machine-Learning.md
+//! §2.2), on an OpenAI-compatible endpoint (`POST <endpoint>/v1/audio/transcriptions`, a multipart form) or on the
+//! built-in engine (an endpoint of protocol `local`: the audio, WAV or Ogg Opus, decoded to 16 kHz and given to
+//! [`crate::local::LocalEngine::transcribe`]). The drawer's dictation ([`crate::assist`]) and the server's jobs (call
+//! captions, voicemail, voice notes and recordings) share [`transcribe_with`]; the jobs come through
+//! [`moqui_core::llm_hooks::transcribe`] to [`transcribe`], which resolves the binding, checks the user's `api` quota
+//! (kept for [`QUOTA_TTL`], since a call's captions ask every few seconds) and keeps each call as an `LlmCall` whose use
+//! is estimated (the endpoint reports no tokens).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -35,6 +38,8 @@ use crate::usage::{CallRecord, CallSource};
 
 /// The feature a transcription model is bound to.
 pub const FEATURE: &str = "transcribe";
+/// The feature of live speech to text (captions, the call worker); it falls back to [`FEATURE`] when unbound.
+pub const LIVE_FEATURE: &str = "transcribe-live";
 /// How long a provider may take when the caller sets no limit.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a user's quota answer is kept before it is checked again.
@@ -59,33 +64,63 @@ fn audio_type(media_type: &str) -> Option<String> {
     (media_type.starts_with("audio/") || media_type == "video/webm").then_some(media_type)
 }
 
-/// The model bound to `transcribe`. Not configured when the facade is off or nothing is bound (a fallback model is a
-/// chat model, not a speech one, so it is not used).
-fn target(factory: &ExecutionContextFactory) -> Result<Target, SpeechError> {
+/// The speech feature a caller asks for: empty is [`FEATURE`]; only `transcribe` and `transcribe-live` are taken.
+///
+/// # Errors
+///
+/// `invalid` for any other name.
+pub fn speech_feature(asked: &str) -> Result<&'static str, SpeechError> {
+    match asked.trim() {
+        "" | FEATURE => Ok(FEATURE),
+        LIVE_FEATURE => Ok(LIVE_FEATURE),
+        other => Err(SpeechError::new(
+            "invalid",
+            format!("{other} is not a speech feature: transcribe or transcribe-live"),
+        )),
+    }
+}
+
+/// The feature a request for `asked` (a [`speech_feature`]) goes to, by what is bound: `transcribe-live` falls back to
+/// `transcribe` when it is unbound. `None` when neither is.
+pub fn bound_feature(asked: &'static str, bound: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if bound(asked) {
+        Some(asked)
+    } else if asked == LIVE_FEATURE && bound(FEATURE) {
+        Some(FEATURE)
+    } else {
+        None
+    }
+}
+
+/// The model bound to `feature` (as [`bound_feature`] picks it). Not configured when the facade is off or nothing is
+/// bound (a fallback model is a chat model, not a speech one, so it is not used).
+fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target, SpeechError> {
     let llm = crate::facade(factory);
     if !llm.enabled() {
         return Err(SpeechError::new("notConfigured", "the llm-facade is disabled"));
     }
+    let asked = speech_feature(feature)?;
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     let registry = quietly(|| llm.registry(&facade));
-    if !registry.bindings.contains_key(FEATURE) {
+    let Some(feature) = bound_feature(asked, |name| registry.bindings.contains_key(name)) else {
         return Err(SpeechError::new(
             "notConfigured",
-            "no model is bound to the transcribe feature",
+            format!("no model is bound to the {asked} feature"),
         ));
-    }
+    };
     registry
-        .resolve_feature(FEATURE)
+        .resolve_feature(feature)
         .map_err(|error| SpeechError::new("notConfigured", error.message()))
 }
 
-/// The provider [`transcribe`] would use: the endpoint and model, and whether the endpoint is marked local.
+/// The provider [`transcribe`] would use for `feature` (empty is `transcribe`): the endpoint and model, and whether the
+/// endpoint is marked local.
 ///
 /// # Errors
 ///
-/// `notConfigured` as [`transcribe`].
-pub fn provider(factory: &ExecutionContextFactory) -> Result<SpeechProvider, SpeechError> {
-    let target = target(factory)?;
+/// `invalid` for a feature that is not a speech one, `notConfigured` as [`transcribe`].
+pub fn provider(factory: &ExecutionContextFactory, feature: &str) -> Result<SpeechProvider, SpeechError> {
+    let target = target(factory, feature)?;
     Ok(SpeechProvider {
         label: format!("{} ({})", target.endpoint.id, target.model.name),
         local: target.endpoint.local,
@@ -97,7 +132,8 @@ pub fn provider(factory: &ExecutionContextFactory) -> Result<SpeechProvider, Spe
 ///
 /// # Errors
 ///
-/// A [`SpeechError`]: `invalid` audio, `notConfigured`, `quota`, `timeout` or `failed`.
+/// A [`SpeechError`]: `invalid` audio, `notConfigured`, `notBuiltIn` (a model on the built-in engine with no engine
+/// here), `quota`, `timeout` or `failed`.
 pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<String, SpeechError> {
     if request.audio.is_empty() {
         return Err(SpeechError::new("invalid", "there is no audio"));
@@ -113,7 +149,7 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     if request.audio.len() as u64 > max {
         return Err(SpeechError::new("invalid", format!("the audio is over {max} bytes")));
     }
-    let target = target(factory)?;
+    let target = target(factory, request.feature)?;
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     if let Some(user_id) = request.user_id.filter(|id| !id.is_empty()) {
         if let Some(reason) = quota_exceeded(factory, user_id)? {
@@ -133,7 +169,13 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     record.user_id = request.user_id.map(str::to_string);
     record.client_id = Some(request.purpose.chars().take(60).collect()).filter(|purpose: &String| !purpose.is_empty());
     let started = Instant::now();
-    let answered = transcribe_with(&target, &request);
+    // the built-in engine's refusals keep their code (notBuiltIn, invalid audio); an endpoint's are failures
+    let answered = if crate::local::is_local(&target) {
+        transcribe_local(&target, &request).map_err(|error| local_speech_error(&error))
+    } else {
+        transcribe_with(&target, &request)
+            .map_err(|error| SpeechError::new("failed", format!("the audio was not transcribed: {}", error.message())))
+    };
     let elapsed = started.elapsed();
     record.duration_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
     // the endpoint reports no tokens: estimated, the audio at about a token a kilobyte and the text at four characters
@@ -147,8 +189,13 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
             record.usage.output = u64::try_from(text.chars().count() / 4).unwrap_or(0);
         }
         Err(error) => {
-            record.error_class = Some(if timed_out { "timeout" } else { "server" }.to_string());
-            record.error_text = Some(error.message().chars().take(500).collect());
+            let class = match error.code {
+                _ if timed_out => "timeout",
+                "failed" => "server",
+                _ => "bad_request",
+            };
+            record.error_class = Some(class.to_string());
+            record.error_text = Some(error.message.chars().take(500).collect());
         }
     }
     if let Err(error) =
@@ -160,10 +207,56 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
         );
     }
     answered.map_err(|error| {
-        SpeechError::new(
-            if timed_out { "timeout" } else { "failed" },
-            format!("the audio was not transcribed: {}", error.message()),
-        )
+        if timed_out && error.code == "failed" {
+            SpeechError::new("timeout", error.message)
+        } else {
+            error
+        }
+    })
+}
+
+/// A [`crate::local::LocalError`] as a [`SpeechError`]: `notBuiltIn`, `invalid` and `failed` keep their code; a model
+/// whose files are not here is `notConfigured` (plans/Machine-Learning.md §2.6).
+pub(crate) fn local_speech_error(error: &crate::local::LocalError) -> SpeechError {
+    let code = match error {
+        crate::local::LocalError::NotBuiltIn(_) => "notBuiltIn",
+        crate::local::LocalError::NotDownloaded(_) => "notConfigured",
+        crate::local::LocalError::Invalid(_) => "invalid",
+        crate::local::LocalError::Failed(_) | crate::local::LocalError::Canceled(_) => "failed",
+        crate::local::LocalError::Timeout(_) => "timeout",
+    };
+    SpeechError::new(code, format!("the audio was not transcribed: {}", error.message()))
+}
+
+/// One transcription on the built-in engine, within the request's timeout and among the engine's places
+/// ([`crate::local::with_permit`]): the audio decoded to 16 kHz (WAV or Ogg Opus only, at most the request's
+/// `max_seconds`, else [`crate::local::DEFAULT_AUDIO_SECONDS`]) and transcribed in the language asked for.
+///
+/// # Errors
+///
+/// [`crate::local::LocalError::Invalid`] for audio of another kind or that does not decode, `Timeout` past the request's
+/// timeout, else the engine's.
+pub(crate) fn transcribe_local(
+    target: &Target,
+    request: &SpeechRequest<'_>,
+) -> Result<String, crate::local::LocalError> {
+    let engine = crate::local::engine_for(&target.model)?;
+    let call = crate::local::Call::within(request.timeout.unwrap_or(DEFAULT_TIMEOUT));
+    crate::local::with_permit(&call, || {
+        let seconds = request.max_seconds.unwrap_or(crate::local::DEFAULT_AUDIO_SECONDS);
+        let pcm = crate::local::pcm16k(request.audio, seconds)?;
+        let options = crate::local::TranscribeOptions {
+            language: request
+                .language
+                .filter(|language| plain_language(language))
+                .map(str::to_string),
+            timestamps: false,
+        };
+        Ok(engine
+            .transcribe(&target.model, &pcm, &options, &call)?
+            .text()
+            .trim()
+            .to_string())
     })
 }
 
@@ -194,8 +287,12 @@ fn quota_exceeded(factory: &ExecutionContextFactory, user_id: &str) -> Result<Op
 ///
 /// # Errors
 ///
-/// Returns an error when the address is refused, the endpoint cannot be reached or does not answer 200 in time.
+/// Returns an error when the address is refused, the endpoint cannot be reached or does not answer 200 in time. On the
+/// built-in engine, as [`transcribe_local`].
 pub fn transcribe_with(target: &Target, request: &SpeechRequest<'_>) -> Result<String, Error> {
+    if crate::local::is_local(target) {
+        return transcribe_local(target, request).map_err(|error| Error::new(error.to_string()));
+    }
     // the guard every model call has: a private address needs allow-private-network
     crate::provider::check_address(target).map_err(Error::new)?;
     let boundary = format!("moqui-{}", run::now_millis());

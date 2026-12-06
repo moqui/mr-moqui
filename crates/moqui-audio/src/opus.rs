@@ -58,10 +58,12 @@ impl OpusEncoder {
     }
 }
 
-/// Decodes Opus packets of any frame size to 48 kHz mono, conceals lost ones, and recovers them from the next packet's
-/// in-band FEC.
+/// Decodes Opus packets of any frame size to 48 kHz mono (or another rate Opus decodes to, [`OpusDecoder::at_rate`]),
+/// conceals lost ones, and recovers them from the next packet's in-band FEC.
 pub struct OpusDecoder {
     inner: opus_rs::OpusDecoder,
+    /// The rate it decodes to.
+    rate: u32,
     pcm: Vec<f32>,
     /// Packets refused as not Opus (RFC 6716 §3.4) or that made the library panic, on this leg.
     failures: u32,
@@ -153,9 +155,17 @@ pub fn packet_valid(packet: &[u8]) -> bool {
 
 impl OpusDecoder {
     pub fn new() -> Result<Self, CodecError> {
-        let inner = opus_rs::OpusDecoder::new(RATE as i32, 1).map_err(|e| CodecError(format!("opus decoder: {e}")))?;
+        Self::at_rate(RATE)
+    }
+
+    /// A decoder whose output is at `rate`: 8, 12, 16, 24 or 48 kHz, which Opus decodes to directly (a speech model's
+    /// 16 kHz with no resampling and a third of the samples).
+    pub fn at_rate(rate: u32) -> Result<Self, CodecError> {
+        let inner = opus_rs::OpusDecoder::new(i32::try_from(rate).unwrap_or(0), 1)
+            .map_err(|e| CodecError(format!("opus decoder at {rate} Hz: {e}")))?;
         Ok(OpusDecoder {
             inner,
+            rate,
             pcm: vec![0.0; MAX_PACKET_SAMPLES],
             failures: 0,
         })
@@ -170,7 +180,7 @@ impl OpusDecoder {
             Ok(value) => Some(value),
             Err(_) => {
                 self.failed("the opus decoder panicked on a packet; it is made anew and the packet dropped");
-                if let Ok(fresh) = opus_rs::OpusDecoder::new(RATE as i32, 1) {
+                if let Ok(fresh) = opus_rs::OpusDecoder::new(i32::try_from(self.rate).unwrap_or(0), 1) {
                     self.inner = fresh;
                 }
                 None
@@ -195,6 +205,20 @@ impl OpusDecoder {
 
     /// Decodes a packet, appending its samples to `out`; the count appended.
     pub fn decode(&mut self, packet: &[u8], out: &mut Vec<i16>) -> Result<usize, CodecError> {
+        let n = self.decode_packet(packet)?;
+        out.extend(self.pcm[..n].iter().copied().map(to_i16));
+        Ok(n)
+    }
+
+    /// [`Self::decode`] with the samples as floats in -1..1, as a model hears them.
+    pub fn decode_f32(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<usize, CodecError> {
+        let n = self.decode_packet(packet)?;
+        out.extend(self.pcm[..n].iter().map(|sample| sample.clamp(-1.0, 1.0)));
+        Ok(n)
+    }
+
+    /// Decodes a packet into the decoder's buffer; the count of samples in it.
+    fn decode_packet(&mut self, packet: &[u8]) -> Result<usize, CodecError> {
         if packet.is_empty() {
             return Err(CodecError("an empty opus packet".to_string()));
         }
@@ -212,7 +236,6 @@ impl OpusDecoder {
             .ok_or_else(|| CodecError("opus decode: the decoder panicked".to_string()))?
             .map_err(|e| CodecError(format!("opus decode: {e}")))?
             .min(self.pcm.len());
-        out.extend(self.pcm[..n].iter().copied().map(to_i16));
         Ok(n)
     }
 

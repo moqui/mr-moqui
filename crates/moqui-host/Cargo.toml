@@ -21,7 +21,7 @@ default = ["maximal", "devtools"]
 # gRPC (the cluster's transport, and the OTLP receiver when it is turned on).
 lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite", "lan"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
-enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan", "presenter"]
+enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan", "presenter", "ml"]
 # Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded, and
 # the iMessage adapter (imessage).
 maximal = ["enterprise", "embedded-postgres", "imessage"]
@@ -103,9 +103,10 @@ rtc = ["axum", "dep:moqui-rtc", "dep:moqui-audio", "dep:turn-client-proto", "dep
 # Chromium per presenter session behind its own filtering proxy, and the node's side (src/presenter/): the workers it
 # dials, the sessions, the browser tool's provider. In Maximal and Enterprise; not Lite.
 presenter = ["rtc", "llm", "pdf", "dep:url"]
-# Local speech to text for call captions (Whisper on candle, plans/archive/Comms-Framework.md §6.4): not built yet, off in every
-# package; src/speech_local.rs answers notBuiltIn. Captions go through the moqui-llm endpoint meanwhile.
-speech-local = []
+# The built-in machine learning engine (crates/moqui-ml on candle, plans/Machine-Learning.md §2.1, §2.2, D18): models on the
+# llm-facade's local endpoint (embeddings, classification, speech) answered in this process. In Maximal, Enterprise and
+# Debug; not Lite. Until the engine is wired in, a local model that is not the fake answers notBuiltIn.
+ml = ["llm", "moqui-llm/ml"]
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.

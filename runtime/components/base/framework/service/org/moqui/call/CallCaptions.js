@@ -71,8 +71,10 @@ function check(callSessionId, forStart) {
   return { session, userId }
 }
 
+/** The live speech binding (transcribe-live, else transcribe) the media node's captions use. */
 function provider() {
-  return ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').disableAuthz().call() || {}
+  return ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider')
+    .parameters({ feature: 'transcribe-live' }).disableAuthz().call() || {}
 }
 
 function control(session, message) {

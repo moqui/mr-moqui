@@ -1,6 +1,7 @@
 // Call captions (org.moqui.call.CallCaptionServices and CallCaptions.js; plans/archive/Comms-Framework.md §6.4, W6): the policy
-// switch, someone not in the call, an end-to-end encrypted call, and turning captions on and off. Every refusal uses the
-// same parameters as the case that works. The media node's side (chunking, order, timeouts, backpressure) is
+// switch, someone not in the call, an end-to-end encrypted call, turning captions on and off (their provider is the
+// transcribe-live binding, else transcribe), and a fake model on the built-in engine's local endpoint answering
+// transcribe-live (plans/Machine-Learning.md §2.2, §2.6). Every refusal uses the same parameters as the case that works. The media node's side (chunking, order, timeouts, backpressure) is
 // crates/moqui-host rtc/captions_tests.rs; this spec's media node is a row, so no audio goes anywhere.
 // Run: ./moq test framework --spec CallCaptions
 const A = "CAPTIONS_SPEC_A"
@@ -79,6 +80,26 @@ function provider(present) {
             row.create()
         }
     })
+}
+
+/** A WAV of `samples` of 16 kHz mono silence. */
+function silentWav(samples) {
+    const bytes = new Uint8Array(44 + samples * 2)
+    const view = new DataView(bytes.buffer)
+    const text = (at, value) => { for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i) }
+    text(0, "RIFF")
+    view.setUint32(4, 36 + samples * 2, true)
+    text(8, "WAVEfmt ")
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, 16000, true)
+    view.setUint32(28, 32000, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    text(36, "data")
+    view.setUint32(40, samples * 2, true)
+    return bytes
 }
 
 let theCall = null
@@ -240,5 +261,49 @@ feature("transcribe#Audio answers a reason, not a failure, when there is no audi
     then(out) {
         out.reasonCode == "invalid"
         out.errorText.includes("audioLocation or audio")
+    }
+})
+
+feature("a fake model on the built-in engine's local endpoint transcribes for captions through transcribe-live", {
+    requires: ["llm"],
+    when() {
+        const LOCAL_MODEL = "captions-spec-local-stt"
+        const remove = () => sys(() => {
+            ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe-live", modelId: LOCAL_MODEL}).deleteAll()
+            ec.entity.find("moqui.llm.LlmModel").condition("modelId", LOCAL_MODEL).deleteAll()
+        })
+        remove()
+        sys(() => {
+            for (const [entity, fields] of [
+                ["moqui.llm.LlmModel", {modelId: LOCAL_MODEL, endpointId: "local", providerModel: "fake:stt",
+                    apiConfigJson: JSON.stringify({text: "Hello from the fake engine"})}],
+                ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe-live", modelId: LOCAL_MODEL, reasoningLevel: "none"}],
+            ]) {
+                const row = ec.entity.makeValue(entity)
+                row.setFields(fields, true, null, null)
+                row.create()
+            }
+        })
+        try {
+            const speech = (parameters) => sys(() => ec.service.sync().name("org.moqui.call.SpeechServices." + parameters.verb)
+                .parameters(parameters.with).call()) || {}
+            const live = speech({verb: "get#SpeechProvider", with: {feature: "transcribe-live"}})
+            const audio = StringUtilities.base64Encode(silentWav(1600))
+            const heard = speech({verb: "transcribe#Audio", with: {mediaType: "audio/wav", audio, feature: "transcribe-live",
+                purpose: "captions:spec"}})
+            const webm = speech({verb: "transcribe#Audio", with: {mediaType: "audio/webm",
+                audio: StringUtilities.base64Encode("not audio"), feature: "transcribe-live"}})
+            return {live, heard, webm}
+        } finally {
+            remove()
+        }
+    },
+    then({live, heard, webm}) {
+        live.available == true
+        live.local == true
+        live.providerLabel == "local (fake:stt)"
+        heard.text == "Hello from the fake engine"
+        webm.reasonCode == "invalid"
+        webm.errorText.includes("WAV or Ogg")
     }
 })

@@ -5689,6 +5689,7 @@ dependencies = [
  "indexmap",
  "inventory",
  "jiff",
+ "moqui-audio",
  "moqui-core",
  "moqui-db",
  "moqui-devkit",

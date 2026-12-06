@@ -343,13 +343,6 @@ const protocols = [
         on: facts => ({on: yes(facts.prop("calls/presenter@enabled")), reason: ec.l10n.localize("calls/presenter@enabled is not true")})
     },
     {
-        protocolKey: "speechLocal",
-        title: ec.l10n.localize("Local speech to text"),
-        description: ec.l10n.localize("Captions without a speech provider"),
-        feature: "speech-local",
-        on: () => ({on: true})
-    },
-    {
         protocolKey: "wopi",
         title: ec.l10n.localize("Office documents"),
         description: ec.l10n.localize("Editing documents in an office suite over WOPI"),

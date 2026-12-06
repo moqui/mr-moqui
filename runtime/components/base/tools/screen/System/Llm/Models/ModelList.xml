@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="CreateEndpoint" transition="createEndpoint">
                     <field name="endpointId"><default-field title="ID"><text-line size="20"/></default-field></field>
                     <field name="protocol"><default-field><drop-down>
-                        <option key="chat-completions"/><option key="responses"/><option key="anthropic-messages"/><option key="fake"/>
+                        <option key="chat-completions"/><option key="responses"/><option key="anthropic-messages"/><option key="fake"/><option key="local"/>
                     </drop-down></default-field></field>
                     <field name="baseUrl"><default-field title="Base URL"><text-line size="50"/></default-field></field>
                     <field name="isLocal"><default-field title="Local"><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Feature Bindings"/><box-toolbar>
             <container-dialog id="CreateBindingDialog" button-text="Bind Feature">
                 <form-single name="CreateBinding" transition="storeBinding">
-                    <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, or a component's own">
+                    <field name="featureId"><default-field title="Feature" tooltip="assist, title, summarize, classify, ai-field, embed, transcribe, transcribe-live, speak, text-action, or a component's own">
                         <text-line size="20"/></default-field></field>
                     <field name="modelId"><default-field title="Model"><drop-down>
                         <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>

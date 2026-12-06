@@ -32,6 +32,14 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmModel modelId="gate-model" endpointId="gate-fake" providerModel="fake-1" tier="fast" priceInput="2"
         priceOutput="8" currencyUomId="USD"/>
     <moqui.llm.LlmFeatureBinding featureId="classify" modelId="gate-model" reasoningLevel="none"/>
+    <moqui.llm.LlmModel modelId="gate-local-embed" endpointId="local" providerModel="fake:embed"
+        apiConfigJson="{&quot;dimensions&quot;: 16}"/>
+    <moqui.llm.LlmModel modelId="gate-local-stt" endpointId="local" providerModel="fake:stt"
+        apiConfigJson="{&quot;text&quot;: &quot;Call me back at four&quot;}"/>
+    <moqui.llm.LlmModel modelId="gate-local-classify" endpointId="local" providerModel="fake"/>
+    <moqui.llm.LlmModel modelId="gate-local-real" endpointId="local" providerModel="qwen3-embedding-0.6b"/>
+    <moqui.llm.LlmFeatureBinding featureId="embed" modelId="gate-local-embed" reasoningLevel="none"/>
+    <moqui.llm.LlmFeatureBinding featureId="transcribe" modelId="gate-local-stt" reasoningLevel="none"/>
     <moqui.agent.AgentToolExposure toolName="gate_find_enums" serviceName="org.moqui.impl.BasicServices.find#Enumeration"
         title="Find enumerations" lockVersion="1"/>
     <moqui.agent.AgentToolPolicy agentId="assist" sequenceNum="90" toolPattern="gate_*" classificationEnumId="AgclRead"/>
@@ -381,6 +389,96 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         assert_eq!(probe[0].0, "8");
         assert!(probe[0].1.parse::<f64>().is_ok_and(|cost| cost > 0.0), "{probe:?}");
         assert_eq!(by_source("test").first().map(|(calls, _)| calls.as_str()), Some("1"));
+
+        // the built-in engine's local endpoint (the framework conf's, protocol local, no url) with fake models bound
+        // through rows (plans/Machine-Learning.md §2.2, §2.6): embeddings, speech to text and classification answer in
+        // process, each call logged; a model that is not the fake is not built in
+        let embedder = llm.resolve_feature(&facade, "embed").unwrap();
+        assert_eq!(embedder.endpoint.protocol.as_str(), "local");
+        let vectors = llm
+            .embed(
+                &facade,
+                &embedder,
+                &["open orders".to_string(), "the weather".to_string()],
+                None,
+            )
+            .unwrap();
+        assert_eq!((vectors.len(), vectors[0].len()), (2, 16));
+        let real = llm
+            .resolve(
+                &facade,
+                &moqui_llm::registry::Want {
+                    model: Some("gate-local-real"),
+                    ..moqui_llm::registry::Want::default()
+                },
+            )
+            .unwrap();
+        let refused = llm.embed(&facade, &real, &["x".to_string()], None).unwrap_err();
+        assert!(refused.message().contains("notBuiltIn"), "{refused}");
+        // a second of 16 kHz mono silence as a WAV
+        let mut wav = Vec::new();
+        for part in [
+            &b"RIFF"[..],
+            &(36_u32 + 32_000).to_le_bytes(),
+            b"WAVEfmt ",
+            &16_u32.to_le_bytes(),
+        ] {
+            wav.extend_from_slice(part);
+        }
+        for part in [1_u16.to_le_bytes(), 1_u16.to_le_bytes()] {
+            wav.extend_from_slice(&part);
+        }
+        for part in [16_000_u32.to_le_bytes(), 32_000_u32.to_le_bytes()] {
+            wav.extend_from_slice(&part);
+        }
+        for part in [2_u16.to_le_bytes(), 16_u16.to_le_bytes()] {
+            wav.extend_from_slice(&part);
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&32_000_u32.to_le_bytes());
+        wav.resize(wav.len() + 32_000, 0);
+        let heard = moqui_core::llm_hooks::transcribe(
+            &factory,
+            &moqui_core::llm_hooks::SpeechRequest {
+                audio: &wav,
+                media_type: "audio/wav",
+                user_id: Some("EX_JOHN_DOE"),
+                purpose: "gate:local",
+                feature: "transcribe-live",
+                ..moqui_core::llm_hooks::SpeechRequest::default()
+            },
+        );
+        assert_eq!(heard.as_deref(), Ok("Call me back at four"));
+        let provider = moqui_core::llm_hooks::speech_provider(&factory, "transcribe-live").unwrap();
+        assert_eq!(provider.label, "local (fake:stt)");
+        assert!(provider.local);
+        let classified = moqui_llm::ai_task::run_task(
+            &factory,
+            &facade,
+            "classify",
+            &serde_json::json!({"text": "A question for support", "labels": ["billing", "support"]}),
+            Some("gate-local-classify"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(classified.output, serde_json::json!({"label": "support"}));
+        assert_eq!(classified.model_id, "gate-local-classify");
+        let local_calls = facade
+            .find("moqui.llm.LlmCall")
+            .unwrap()
+            .eq("endpointId", Value::string("local"))
+            .list()
+            .unwrap();
+        let sources: BTreeSet<String> = local_calls
+            .iter()
+            .map(|row| to_plain_string(row.get("source").unwrap()))
+            .collect();
+        assert_eq!(
+            local_calls.len(),
+            4,
+            "two embeddings, one refused, a transcription and a classification"
+        );
+        assert_eq!(sources, BTreeSet::from(["api".to_string(), "embed".to_string()]));
 
         // a client message id and a client request id are unique with the user
         let duplicate = |entity: &str, fields: &[(&str, Value)]| {

@@ -32,6 +32,18 @@ pub fn decode(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<i16>, S
     }
 }
 
+/// `bytes` as mono floats in -1..1 at `rate`, at most `max_seconds`, for a speech model: Ogg Opus decoded at that rate
+/// directly when Opus decodes to it (8, 12, 16, 24 or 48 kHz, [`ogg::decode_opus_at`]), else as [`decode`] does.
+pub fn decode_f32(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<f32>, String> {
+    if bytes.starts_with(b"OggS") && [8_000, 12_000, 16_000, 24_000, 48_000].contains(&rate) {
+        return ogg::decode_opus_at(bytes, rate, max_seconds);
+    }
+    Ok(decode(bytes, rate, max_seconds)?
+        .into_iter()
+        .map(|sample| f32::from(sample) / 32_768.0)
+        .collect())
+}
+
 /// `bytes` as 48 kHz mono, the call audio's rate: [`decode`] at [`RATE`].
 pub fn decode_48k(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {
     decode(bytes, RATE, max_seconds)

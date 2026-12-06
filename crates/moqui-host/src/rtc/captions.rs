@@ -37,8 +37,9 @@
 //! (counted), and a provider that hangs holds a worker, never this loop. Captions stop with `stop#Captions`
 //! ([`stop`]: `state: 'off'`) or when the call's room closes.
 //!
-//! The transcriber is a trait ([`Transcriber`]): the `moqui-llm` endpoint ([`moqui_core::llm_hooks::transcribe`]), or
-//! `speech-local` (`moqui_conf__calls__captions__provider=local`, not built yet, see `crate::speech_local`). With
+//! The transcriber is a trait ([`Transcriber`]): the model bound to `transcribe-live`, else to `transcribe`
+//! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine, plans/Machine-Learning.md
+//! §2.2). With
 //! `moqui_conf__calls__captions__store=true` each caption is kept as a `CallTranscript` row (`store#CallTranscript`); by default
 //! nothing is stored. Speakers are named by `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
 //! run on its local node (delegated), and so does transcription (`transcribe#CaptionAudio`, [`DelegatedTranscriber`]),
@@ -71,6 +72,8 @@ pub(crate) const PAUSE: Duration = Duration::from_millis(600);
 pub(crate) const MIN_SPEECH: Duration = Duration::from_millis(300);
 /// The rate a chunk is sent at.
 pub(crate) const SPEECH_RATE: u32 = 16_000;
+/// The feature whose model transcribes captions; unbound, the `transcribe` model does.
+const LIVE_FEATURE: &str = "transcribe-live";
 /// The frames the tap holds for this thread: 4 seconds of every leg's audio at five legs.
 const TAP_QUEUE: usize = 1_000;
 const TICK: Duration = Duration::from_millis(FRAME_MS);
@@ -88,8 +91,6 @@ pub(crate) struct Settings {
     pub timeout: Duration,
     /// Keep each caption as a `CallTranscript`.
     pub store: bool,
-    /// `llm` (the moqui-llm endpoint) or `local` (speech-local).
-    pub provider: String,
     pub language: Option<String>,
 }
 
@@ -101,7 +102,6 @@ impl Default for Settings {
             workers: 2,
             timeout: Duration::from_secs(20),
             store: false,
-            provider: "llm".to_string(),
             language: None,
         }
     }
@@ -123,10 +123,6 @@ impl Settings {
             workers: number("calls/captions@workers", 1, 16, base.workers as u64) as usize,
             timeout: Duration::from_secs(number("calls/captions@timeout-seconds", 1, 300, 20)),
             store: property("calls/captions@store").trim() == "true",
-            provider: match property("calls/captions@provider").trim() {
-                "local" => "local".to_string(),
-                _ => "llm".to_string(),
-            },
             language: (!language.is_empty()).then_some(language),
         }
     }
@@ -685,11 +681,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
     // a paired node's room (E12) is that node's call: its services go down its link
     let (paired, call) = moqui_core::edge::media::split_room(room);
     let owner = moqui_core::edge::media::room_owner(room);
-    let transcriber: Arc<dyn Transcriber> = if settings.provider == "local" {
-        Arc::new(LocalTranscriber {
-            language: settings.language.clone(),
-        })
-    } else if paired.is_some() || moqui_core::edge::settings(factory).edge_node() {
+    let transcriber: Arc<dyn Transcriber> = if paired.is_some() || moqui_core::edge::settings(factory).edge_node() {
         // the agent runtime, the quota and the LlmCall are the local node's (plans/archive/Edge-Node.md §5.4)
         Arc::new(DelegatedTranscriber {
             factory: Arc::clone(factory),
@@ -706,6 +698,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
             language: settings.language.clone(),
             purpose: format!("captions:{call}"),
             timeout: settings.timeout,
+            max_seconds: u32::try_from(settings.max_chunk.as_secs()).unwrap_or(30) + 1,
         })
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -903,13 +896,15 @@ const SPEAKER_SERVICE: &str = "org.moqui.call.CallCaptionServices.get#CaptionSpe
 const STORE_SERVICE: &str = "org.moqui.call.CallCaptionServices.store#CallTranscript";
 const TRANSCRIBE_SERVICE: &str = "org.moqui.call.CallCaptionServices.transcribe#CaptionAudio";
 
-/// The `moqui-llm` endpoint bound to `transcribe`.
+/// The model bound to `transcribe-live`, else to `transcribe`.
 struct LlmTranscriber {
     factory: Arc<ExecutionContextFactory>,
     user_id: Option<String>,
     language: Option<String>,
     purpose: String,
     timeout: Duration,
+    /// The longest chunk, `calls/captions@chunk-seconds`, and a second.
+    max_seconds: u32,
 }
 
 impl Transcriber for LlmTranscriber {
@@ -923,7 +918,9 @@ impl Transcriber for LlmTranscriber {
                 prompt: None,
                 user_id: self.user_id.as_deref(),
                 purpose: &self.purpose,
+                feature: LIVE_FEATURE,
                 timeout: Some(self.timeout),
+                max_seconds: Some(self.max_seconds),
             },
         )
     }
@@ -991,17 +988,6 @@ fn speech_code(code: &str) -> &'static str {
         "timeout" => "timeout",
         "notAllowed" => "notAllowed",
         _ => "failed",
-    }
-}
-
-/// `speech-local`: not built yet.
-struct LocalTranscriber {
-    language: Option<String>,
-}
-
-impl Transcriber for LocalTranscriber {
-    fn transcribe(&self, wav: &[u8]) -> Result<String, SpeechError> {
-        crate::speech_local::transcribe(wav, self.language.as_deref())
     }
 }
 

@@ -1482,7 +1482,9 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
         r#"<llm-facade>
     <endpoint id="gw-up" protocol="chat-completions" url="http://127.0.0.1:{}"/>
     <model id="gw-chat" endpoint="gw-up" name="upstream-chat"/>
-    <gateway enabled="true" require-client="false" timeout="3"><alias name="fast" model="gw-chat"/></gateway>
+    <model id="gw-local" endpoint="local" name="fake:embed"><api-config>{{"dimensions": 4}}</api-config></model>
+    <gateway enabled="true" require-client="false" timeout="3"><alias name="fast" model="gw-chat"/>
+        <alias name="local-embed" model="gw-local"/></gateway>
 </llm-facade>"#,
         upstream.port
     );
@@ -1526,6 +1528,37 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
         "model": "fast", "messages": [{"role": "user", "content": "hi"}]}),
     );
     assert_eq!(status, 200, "{body}");
+    // embeddings of a model on the built-in engine (the framework conf's local endpoint, a fake model) answer in
+    // process, logged as any gateway call; chat with it is not taken
+    let sent = upstream.count();
+    let (status, _, body) = send(
+        address,
+        &format!("Bearer {ann}"),
+        "POST",
+        "/embeddings",
+        &json!({"model": "local-embed", "input": ["forgot password", "ship order"]}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"][1]["embedding"].as_array().map(Vec::len), Some(4), "{body}");
+    assert_eq!(upstream.count(), sent);
+    let logged = calls(&factory, "GW_ANN");
+    let logged = logged.last().unwrap();
+    assert_eq!(
+        (field(logged, "endpointId").as_str(), field(logged, "source").as_str()),
+        ("local", "gateway")
+    );
+    let (status, _, body) = send(
+        address,
+        &format!("Bearer {ann}"),
+        "POST",
+        "/chat/completions",
+        &json!({"model": "local-embed", "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (400, Some("unsupported_model")),
+        "{body}"
+    );
     let app_password = {
         let context = factory.new_context();
         let _entered = context.enter();

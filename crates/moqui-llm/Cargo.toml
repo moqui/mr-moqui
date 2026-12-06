@@ -11,8 +11,15 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The built-in engine (plans/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml. Empty until
+# the engine is wired in; without it a local model that is not the fake answers notBuiltIn (src/local).
+[features]
+ml = []
+
 [dependencies]
 moqui-core = { workspace = true, features = ["http"] }
+# A recording decoded to 16 kHz for the built-in engine's speech to text (src/local).
+moqui-audio = { workspace = true }
 # The spec runner (agent specs on moqui test) and the screen checks of the screen drafts (plans/archive/Crate-Split.md).
 moqui-devkit = { workspace = true }
 moqui-db = { workspace = true }

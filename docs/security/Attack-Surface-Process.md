@@ -82,11 +82,11 @@ The sets in `crates/moqui-host/Cargo.toml` are these. No `dev` set exists; its l
 
 | Set or feature | Holds | Not in it |
 |---|---|---|
-| `lite` | `axum` (the HTTP and HTTPS listeners, ACME), `embedded-postgres`, `pdf`, `smtp` (outbound mail), `tui`, `llm`, `test-client`, `telemetry`, `web-push`, `backup-s3`, `grpc` | `mysql`, `mail` and `imap`, `inbound-smtp`, `git`, `ssh`, `sso`, `print`, `image`, `xlsx`, `rtc`, `sip`, `channels`, `xmpp`, `edge` |
-| `enterprise` | `axum`, `postgres`, `mysql`, `pdf`, `mail`, `git`, `image`, `xlsx`, `ssh`, `sso`, `print`, `inbound-smtp`, `tui`, `llm`, `test-client`, `telemetry`, `grpc`, `web-push`, `backup-s3`, `rtc`, `sip`, `channels`, `xmpp`, `edge` | `embedded-postgres`, `devtools` |
+| `lite` | `axum` (the HTTP and HTTPS listeners, ACME), `embedded-postgres`, `pdf`, `smtp` (outbound mail), `tui`, `llm`, `test-client`, `telemetry`, `web-push`, `backup-s3`, `grpc` | `mysql`, `mail` and `imap`, `inbound-smtp`, `git`, `ssh`, `sso`, `print`, `image`, `xlsx`, `rtc`, `sip`, `channels`, `xmpp`, `edge`, `ml` |
+| `enterprise` | `axum`, `postgres`, `mysql`, `pdf`, `mail`, `git`, `image`, `xlsx`, `ssh`, `sso`, `print`, `inbound-smtp`, `tui`, `llm`, `test-client`, `telemetry`, `grpc`, `web-push`, `backup-s3`, `rtc`, `sip`, `channels`, `xmpp`, `edge`, `ml` (the built-in engine, which reads no request and opens no port) | `embedded-postgres`, `devtools` |
 | `maximal` | `enterprise` and `embedded-postgres` | `devtools` |
 | `devtools` | The file watcher of `moqui-devkit` and the LSP crates; in `crates/moqui` also the `dev-aide` and `example` crates | |
-| `embed-production`, `embed-all`, `embed-opensearch`, `embed-chromium`, `speech-local`, `ic-stats` | In no set. `speech-local` is empty | |
+| `embed-production`, `embed-all`, `embed-opensearch`, `embed-chromium`, `ic-stats` | In no set | |
 
 `./moq build` makes one of four packages, each with `--no-default-features`. Maximal, the default, is `--profile release -F maximal,devtools` and gives `target/release/moqui`. Debug is `--profile dev -F maximal,devtools` and gives `target/debug/moqui`. Lite is `--profile lite -F lite` and gives `target/lite/moqui`. Enterprise is `--profile enterprise -F enterprise` and gives `target/enterprise/moqui`. The default release build therefore has `devtools`; Lite and Enterprise do not. `--embed production|all`, `--embed-opensearch` and `--embed-chromium` add the `embed-*` features.
 
