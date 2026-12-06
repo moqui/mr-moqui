@@ -478,8 +478,11 @@ Suggested prompts for the page: `path` (the page path), `entityName`, `recordId`
 drawer's header shows on every app page for an agent the user has (the dev-aide's "Customize this screen" opens Dev
 Assist on the page). The prompts are the admin's `AgentSuggestedPrompt` rows
 for the agent or any agent whose `screenPathPattern` (a regular expression over the whole `/apps/…` path) and
-`entityName` fit, then the registered providers' (`source` is the provider's name). With `send` the chip sends at once,
-else it fills the composer. Components register a provider in Rust:
+`entityName` fit, then the apps' `assist-prompt` shell providers for the page, then the registered providers' (`source`
+is the provider's name), then the procedure skills whose `screens` hold the page (`source` `skill`, the text `@name `),
+the most specific first: by the longest of its screens that holds the page, then by name, so a skill of the page's own
+screens comes before a recipe of every app page (`/apps`) at the cut. With `send` the chip sends at once, else it fills
+the composer. Components register a provider in Rust:
 
 ```rust
 #[derive(Default)]

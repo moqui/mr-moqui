@@ -25,6 +25,7 @@ use super::{Answer, Caller, DrawerError, Params};
 use crate::approval::{self, ApprovalView};
 use crate::prompt::Surface;
 use crate::run::{self, quietly, AgentDef, RunRow, RunState};
+use crate::skills::Skill;
 use crate::tools::PauseKind;
 use crate::{int_of, millis_of, text_of};
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -1170,18 +1171,14 @@ pub(super) fn prompts(caller: &Caller, params: &Params) -> Answer {
                 surface: Some(crate::prompt::Surface::Drawer),
             },
         );
-        for skill in &index.skills {
-            let on_page = skill.kind == "procedure"
-                && skill
-                    .screens
-                    .iter()
-                    .any(|screen| !screen.is_empty() && (path == screen || path.starts_with(&format!("{screen}/"))));
-            if on_page && out.len() < MAX_PROMPTS {
-                out.push(
-                    json!({"promptId": Json::Null, "label": skill.title, "text": format!("@{} ", skill.name),
-                    "send": false, "source": "skill"}),
-                );
+        for skill in page_skills(&index.skills, path) {
+            if out.len() >= MAX_PROMPTS {
+                break;
             }
+            out.push(
+                json!({"promptId": Json::Null, "label": skill.title, "text": format!("@{} ", skill.name),
+                "send": false, "source": "skill"}),
+            );
         }
     }
     out.truncate(MAX_PROMPTS);
@@ -1208,6 +1205,28 @@ pub(super) fn prompts(caller: &Caller, params: &Params) -> Answer {
         })
         .collect();
     Ok(json!({"prompts": out, "responseActions": actions, "pageActions": page_actions}))
+}
+
+/// The procedure skills whose `screens` hold `path` (an `/apps` path), for the drawer's chips: the most specific first,
+/// by the longest of its screens that holds the page, then in the index's order. A role skill of `/apps/dev/Requirements`
+/// comes before a recipe of every app's page (`/apps`), so the cut at [`MAX_PROMPTS`] keeps the page's own skills.
+pub(super) fn page_skills<'a>(skills: &'a [Skill], path: &str) -> Vec<&'a Skill> {
+    let mut found: Vec<(usize, &Skill)> = skills
+        .iter()
+        .filter(|skill| skill.kind == "procedure")
+        .filter_map(|skill| {
+            skill
+                .screens
+                .iter()
+                .filter(|screen| !screen.is_empty() && (path == *screen || path.starts_with(&format!("{screen}/"))))
+                .map(String::len)
+                .max()
+                .map(|longest| (longest, skill))
+        })
+        .collect();
+    // a stable sort: skills as specific as each other keep the index's order
+    found.sort_by_key(|(longest, _)| std::cmp::Reverse(*longest));
+    found.into_iter().map(|(_, skill)| skill).collect()
 }
 
 /// Whether an app's assist prompt applies on `path` (an `/apps` path) for a record of `entity`: its page is the path or

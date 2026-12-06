@@ -994,8 +994,9 @@ existing spec recipes'.
 The existing recipes then start from a design: "add a field and show it" from a data statement and an outline
 element. Before changing an artifact the agent asks the `artifact` tool for its trace (§3.5), so it knows the
 activity and the design it is changing. The Assist prompts on HEMP screens name the artifact open, as the artifact
-prompts do today. (Amended 2026-12-05, in P7: each also loads its role's skill by its `@name`, as the
-procedure skills' own chips come after the app's prompts and are cut at eight.)
+prompts do today. (Amended 2026-12-05, in P7: each also loads its role's skill by its `@name`, so the task runs
+with its skill; the skill's own chip, which the drawer orders by its most specific screen, only fills the composer with
+the name.)
 
 ---
 
@@ -1032,8 +1033,8 @@ where it says so:
   upstream entity with no field names the site's `extend-entity:` (§3.1, amended in P4).
 - P7's role skills are `DA/skill/hemp-interview.md`, `hemp-analysis.md`, `hemp-outline.md`, `hemp-data.md` and
   `hemp-review.md`, and `moqui-dev.md` says how a `hemp/` file is written; the Assist prompts of the HEMP screens load
-  their role's skill by its `@name`, since the drawer's prompts stop at eight before the skills' own chips sort in
-  (§10, amended in P7). The evals of the interview and the outline skills replay hand-authored model replies, as the
+  their role's skill by its `@name`, so the task runs with its skill (§10, amended in P7); the drawer's skill chips
+  put the most specific `screens` first, so the role skill's own chip comes before the recipes of every app page. The evals of the interview and the outline skills replay hand-authored model replies, as the
   other dev agent tasks do (`DA/test/agent/replay/README.md`), with a third of `hemp-data` writing a built-for link with
   its tag; a live model's run of them is what tests the skills' wording. `hemp-review` follows P5's files: a story's
   scenario and its spec's features, and its review's newest round, whose marks stay the user's (§7.5).
