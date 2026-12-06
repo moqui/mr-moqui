@@ -468,11 +468,28 @@ pub(crate) fn http_headers(target: &Target) -> Vec<(String, String)> {
 
 fn open_http(call: &HttpCall, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
     let body = serde_json::to_vec(&call.body).map_err(|error| Error::new(format!("the request body: {error}")))?;
+    open_post(
+        call.url.clone(),
+        call.headers.clone(),
+        bytes::Bytes::from(body),
+        timeout,
+        abort,
+    )
+}
+
+/// A POST of `body` to a model endpoint's `url`, abortable.
+fn open_post(
+    url: String,
+    headers: Vec<(String, String)>,
+    body: bytes::Bytes,
+    timeout: Duration,
+    abort: &pump::Abort,
+) -> Result<OpenResponse, Error> {
     let request = moqui_core::outbound::OpenRequest {
         method: moqui_core::outbound::Method::Post,
-        url: call.url.clone(),
-        headers: call.headers.clone(),
-        body: Some(bytes::Bytes::from(body)),
+        url,
+        headers,
+        body: Some(body),
         timeout: Some(timeout),
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
@@ -1649,6 +1666,33 @@ pub(crate) fn open_json(
     limits: &pump::Limits,
     cancel: &CancelToken,
 ) -> Result<Option<OpenedJson>, ProviderError> {
+    let body = serde_json::to_vec(body)
+        .map_err(|error| ProviderError::new(ErrorClass::BadRequest, format!("the request body: {error}")))?;
+    open_body(
+        target,
+        url,
+        bytes::Bytes::from(body),
+        "application/json",
+        accept,
+        limits,
+        cancel,
+    )
+}
+
+/// [`open_json`] with a body of `content_type` (the gateway's multipart form for `/v1/audio/transcriptions`).
+///
+/// # Errors
+///
+/// As [`open_json`].
+pub(crate) fn open_body(
+    target: &Target,
+    url: &str,
+    body: bytes::Bytes,
+    content_type: &str,
+    accept: &str,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+) -> Result<Option<OpenedJson>, ProviderError> {
     if target.endpoint.protocol.in_process() {
         let what = match target.endpoint.protocol {
             ProtocolId::Local => "the built-in engine",
@@ -1664,18 +1708,15 @@ pub(crate) fn open_json(
         return Ok(None);
     };
     let mut headers = http_headers(target);
-    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("accept"));
+    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("accept") && !name.eq_ignore_ascii_case("content-type"));
     headers.push(("Accept".to_string(), accept.to_string()));
-    let call = HttpCall {
-        url: url.to_string(),
-        headers,
-        body: body.clone(),
-    };
+    headers.push(("Content-Type".to_string(), content_type.to_string()));
     let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
         deadline.saturating_duration_since(Instant::now())
     });
+    let url = url.to_string();
     let opener: pump::Opener = Box::new(move |abort| {
-        open_http(&call, limit, &abort)
+        open_post(url, headers, body, limit, &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| error.to_string())
     });

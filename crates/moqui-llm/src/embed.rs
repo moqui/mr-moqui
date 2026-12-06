@@ -54,6 +54,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// The URL of an endpoint's embeddings API: its path with a last `chat/completions` or `responses` replaced by
 /// `embeddings`, else `/v1/embeddings` on its base URL.
 pub fn embeddings_url(endpoint: &EndpointConf) -> String {
+    api_url(endpoint, "embeddings")
+}
+
+/// The URL of an OpenAI API of an endpoint beside its chat path (`embeddings`, `audio/transcriptions`,
+/// `audio/speech`): its path with a last `chat/completions` or `responses` replaced by `api`, else `/v1/<api>` on its
+/// base URL.
+pub fn api_url(endpoint: &EndpointConf, api: &str) -> String {
     let base = endpoint.url.trim_end_matches('/');
     let path = endpoint
         .path
@@ -62,11 +69,11 @@ pub fn embeddings_url(endpoint: &EndpointConf) -> String {
         .and_then(|path| {
             path.strip_suffix("chat/completions")
                 .or_else(|| path.strip_suffix("responses"))
-                .map(|prefix| format!("{prefix}embeddings"))
+                .map(|prefix| format!("{prefix}{api}"))
         });
     match path {
         Some(path) => format!("{base}/{}", path.trim_start_matches('/')),
-        None => format!("{base}/v1/embeddings"),
+        None => format!("{base}/v1/{api}"),
     }
 }
 
