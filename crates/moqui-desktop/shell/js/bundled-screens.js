@@ -31518,6 +31518,9 @@ const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(tex
 let composeCount = 0;
 // whether the user has a drive for Attach from Files, asked once per transition URL (pickerData checkOnly)
 const driveChecks = {};
+// the most a save posted as the page goes may carry: a keepalive request's body is capped at about 64 KB (as WebrootRum's)
+const UNLOAD_LIMIT = 60000;
+const newRef = (prefix) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 // the chrome of each layout around the one form (its slot): the dock card, the pop-out dialog, the page's box, nothing
 const shellTemplate = '' +
     '<q-card v-if="layout === \'dock\'" flat bordered class="column no-wrap shadow-10" :style="dockStyle">' +
@@ -31564,6 +31567,10 @@ module.exports = {
             // MD5: the server's draftStamp of the draft as this composer last saw it (a queued send's baseStamp), whether the
             // app's outbox takes an internal message's send (its kinds().internalSend), and the conflict this copy was kept from
             draftStamp: null, internalSend: false, copyOf: null, keptFor: null, composeUrl: null, saveUrl: null, composeBase: null, startSeq: 0, sendDone: null, leaving: null, unmounted: false,
+            // a page that is left as a new document (COM-UI-041): a browser's new draft's reference, which makes its first
+            // save and the one posted as the page goes one draft (the desktop client's is clientRef), the save in flight's
+            // saveRef and baseStamp, and the saveRef the next save reuses after the page is shown again
+            webRef: null, inflight: null, nextSaveRef: null,
             picker: { open: false, drives: [], driveId: null, path: '', crumbs: [], rows: [], loading: false, text: '', searching: false, chosen: {}, saving: false }
         };
     },
@@ -31722,7 +31729,10 @@ module.exports = {
             this.draftStamp = null;
             this.copyOf = null;
             const host = moqui.hostOutbox();
-            this.clientRef = host ? 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) : null;
+            this.clientRef = host ? newRef('m') : null;
+            this.webRef = host ? null : newRef('w');
+            this.inflight = null;
+            this.nextSaveRef = null;
             if (host && typeof host.kinds === 'function') {
                 Promise.resolve(host.kinds()).then((kinds) => { this.internalSend = !!(kinds && kinds.internalSend); }, () => { this.internalSend = false; });
             }
@@ -31942,6 +31952,8 @@ module.exports = {
             else if (d.parentEmailMessageId) { params.parentEmailMessageId = d.parentEmailMessageId; params.isForward = d.isForward ? 'true' : 'false'; }
             // the desktop client: the draft's first save is taken once by its clientRef (one written offline, saved later)
             if (this.clientRef && !d.emailMessageId) params.clientRef = this.clientRef;
+            // a browser's: its new draft's first save and one posted as the page goes are one draft
+            else if (this.webRef && !d.emailMessageId && this.mode === 'email') params.clientRef = this.webRef;
             // the server's draft as this composer last saw it: one saved elsewhere since is a conflict, not overwritten (MD5)
             if (this.mode === 'email' && d.emailMessageId && this.draftStamp != null) params.baseStamp = String(this.draftStamp);
             return params;
@@ -31957,7 +31969,14 @@ module.exports = {
             if (this.mode !== 'internal' && this.noFrom && !this.noConnection) return Promise.resolve(this.saveFailed({message: this.fromMessage}));
             this.saving = true;
             const content = this.draftContent();
-            const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params: this.draftParams() }).then((result) => {
+            const params = this.mode === 'internal' ? null : this.draftParams();
+            if (params) {
+                // each save's own reference; after a page shown again, the one posted as it went (the draft's last save)
+                params.saveRef = this.nextSaveRef || newRef('s');
+                this.nextSaveRef = null;
+                this.inflight = { saveRef: params.saveRef, baseStamp: params.baseStamp };
+            }
+            const persisted = this.mode === 'internal' ? this.saveLocal() : moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params }).then((result) => {
                 const json = result.json || {};
                 if (json.errors || json.conflict || !json.emailMessageId) {
                     // told once: the next save, the user's, keeps what is open here
@@ -31985,12 +32004,14 @@ module.exports = {
             });
             this.savePromise = persisted.then((saved) => {
                 this.saving = false;
+                this.inflight = null;
                 if (saved === false) return false;
                 this.saveError = null;
                 if (this.dirty) return this.save(force);
                 return true;
             }, (err) => {
                 this.saving = false;
+                this.inflight = null;
                 return this.saveFailed(err);
             });
             return this.savePromise;
@@ -32544,6 +32565,55 @@ module.exports = {
             this.leaving = Promise.resolve(waited).catch(() => {}).finally(() => { this.leaving = null; });
             return this.leaving;
         },
+        // Whether there is writing the page would lose as it goes: a timed save waiting, or a change not yet saved, of a
+        // draft a save would keep (not sent or being sent, not an empty new email, not an email with no identity to send from).
+        unsaved() {
+            if (this.state !== 'ready' || this.sent || this.sending || !(this.saveTimer || this.dirty)) return false;
+            if (this.mode === 'internal') return true;
+            return !(this.isEmpty && !this.draftId && !this.offlineDraft) && !(this.noFrom && !this.noConnection);
+        },
+        // The save posted as the page goes: the draft's parameters, with the save in flight's saveRef and baseStamp (it
+        // lands first: this one is the draft's own save, not a conflict; it lands last: the server compares the content),
+        // else a saveRef of its own; null when it is over UNLOAD_LIMIT, which no keepalive request carries.
+        unloadParams() {
+            const params = this.draftParams();
+            if (this.saving && this.inflight) {
+                params.saveRef = this.inflight.saveRef;
+                if (this.inflight.baseStamp != null) params.baseStamp = this.inflight.baseStamp;
+                else delete params.baseStamp;
+            } else params.saveRef = newRef('s');
+            return new TextEncoder().encode(moqui.objToSearch(params)).length <= UNLOAD_LIMIT ? params : null;
+        },
+        // The page is going as a document (browser Back or a link to another page, the tab closed; COM-UI-041): Vue does
+        // not unmount it, so leave() never runs and the timed save dies with the page. What waits is posted now with
+        // keepalive, which outlives the page; an internal message is kept here, as its timed save keeps it. Its answer,
+        // when the page is kept and shown again (the back/forward cache), is taken as a save's.
+        onPageHide() {
+            if (!this.unsaved()) return;
+            if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+            if (this.mode === 'internal') { this.saveLocal(); return; }
+            const params = this.unloadParams();
+            if (!params) return;
+            this.nextSaveRef = params.saveRef;
+            moqui.request(this.saveUrl || this.url('saveDraft'), { method: 'POST', params, keepalive: true }).then((result) => {
+                const json = (result && result.json) || {};
+                if (json.errors || json.conflict || !json.emailMessageId) return;
+                if (!this.draft.emailMessageId) this.draft.emailMessageId = json.emailMessageId;
+                if (json.draftStamp != null) this.draftStamp = json.draftStamp;
+                this.savedAt = Date.now();
+            }, () => {});
+        },
+        // shown again from the back/forward cache: what is still unsaved is saved, as the draft's last save (nextSaveRef)
+        onPageShow(event) { if (event && event.persisted && this.unsaved()) this.save(); },
+        // hidden (another tab, the phone's home screen, often the last a phone tells a page): saved now, the page still here
+        onVisibility() { if (document.visibilityState === 'hidden' && this.unsaved() && !this.saving) this.save(); },
+        // too much to post as the page goes: the browser asks before leaving, and the save starts meanwhile
+        onBeforeUnload(event) {
+            if (this.mode === 'internal' || !this.unsaved() || this.unloadParams()) return;
+            if (!this.saving) this.save();
+            event.preventDefault();
+            event.returnValue = '';
+        },
         close() {
             // a send under way is waited for: made, it closes the composer itself (afterSend); failed, Close goes on
             // (and Close again only once the send is over, so a send that ended oddly cannot loop here)
@@ -32594,8 +32664,17 @@ module.exports = {
             return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4] || 8), Number(match[5] || 0)).getTime();
         }
     },
-    mounted() { this.start(); this.checkDrive(); },
+    created() {
+        this.pageListeners = [[window, 'pagehide', (event) => this.onPageHide(event)], [window, 'pageshow', (event) => this.onPageShow(event)],
+            [window, 'beforeunload', (event) => this.onBeforeUnload(event)], [document, 'visibilitychange', () => this.onVisibility()]];
+    },
+    mounted() {
+        this.start();
+        this.checkDrive();
+        this.pageListeners.forEach(([target, name, fn]) => target.addEventListener(name, fn));
+    },
     beforeUnmount() {
+        this.pageListeners.forEach(([target, name, fn]) => target.removeEventListener(name, fn));
         // a dock closed or a page left (Back, another screen, not Close): what was written is saved and kept for offline,
         // as Close keeps it (a leave the parameters' watcher began goes on)
         this.unmounted = true;

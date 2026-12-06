@@ -565,7 +565,9 @@
             // part of itself the same way (plans/archive/design-dev-aide.md F14)
             if (moqui.previewToken) headers["X-Moqui-Preview"] = moqui.previewToken;
             if (moqui.aideMode) headers["X-Moqui-Aide"] = moqui.aideMode;
+            // keepalive: the request outlives the page (a save as it is left), its body at most about 64 KB
             const init = { method, headers, credentials: "same-origin", signal: opts.signal };
+            if (opts.keepalive) init.keepalive = true;
             let target = url;
             const data = opts.params;
             if (data instanceof root.FormData) init.body = data;

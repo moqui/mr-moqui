@@ -76,7 +76,8 @@ fn list_repositories(
                     Ok(out) => {
                         let status = git::parse_status(&out);
                         row["branch"] = json!(status.branch);
-                        row["upstream"] = json!(status.upstream);
+                        // the branch it tracks; `upstream` stays the root's ownership (no site component in it)
+                        row["tracking"] = json!(status.upstream);
                         row["ahead"] = json!(status.ahead);
                         row["behind"] = json!(status.behind);
                         row["changes"] = json!(status.entries.iter().filter(|entry| entry.index != '!').count());

@@ -1,6 +1,7 @@
 // The users and numbers of Chat's browser walks in the acceptance suite (test/acceptance/client: ChatSendLater, ChatInvites,
 // ChatPhoneNumbers, ChatSpam; plans/archive/Comms-Messaging2.md §1 Tests): chat.walk.a and chat.walk.b, with a password of their own,
-// and a phone number of chat.walk.a's that texts and takes room texts, on an SMS bridge left disabled (nothing is sent: a
+// a mail account of chat.walk.a's for Compose's walk (ComposeBack), whose SMTP server is never reached (a draft only), and a phone
+// number of chat.walk.a's that texts and takes room texts, on an SMS bridge left disabled (nothing is sent: a
 // text out fails, as the walks expect), with a pair room of that number already in chat.walk.a's Spam & blocked, as the
 // spam filter leaves one. ./moq accept basic-comms runs this spec on its server's scratch database (the suite's server
 // specs); for another server:
@@ -132,5 +133,36 @@ feature("a pair room of chat.walk.a's number is in their Spam & blocked, as the 
     then({opened, member}) {
         opened.chatRoomId != null
         member.filterEnumId == "CmfSpam"
+    }
+})
+
+feature("chat.walk.a has a mail account to write drafts from, whose server is never reached", {
+    when() {
+        const address = "chat.walk.a@example.com"
+        ec.user.internalLoginUser("chat.walk.a")
+        const userId = ec.user.userId
+        const owned = () =>
+            Array.from(
+                sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition({emailAddress: address, ownerUserId: userId}).list())
+            )
+        if (!owned().length)
+            sys(() =>
+                call("org.moqui.mail.EmailClientServices.create#EmailAccount", {
+                    accountKindEnumId: "EakHosted",
+                    emailAddress: address,
+                    accountName: "Walk mail",
+                    smtpHost: "127.0.0.1",
+                    smtpPort: "1",
+                    smtpStartTls: "N"
+                })
+            )
+        const account = owned()[0]
+        const identities = sys(() =>
+            ec.entity.find("moqui.basic.email.EmailIdentity").condition("emailAccountId", account.emailAccountId).count()
+        )
+        return {identities}
+    },
+    then({identities}) {
+        identities > 0
     }
 })
