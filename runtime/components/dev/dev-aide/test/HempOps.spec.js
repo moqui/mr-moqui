@@ -17,8 +17,8 @@
 // a stale hash, a narrative renamed keeping its text. Review (P5, §7.5): an Implementation Review's rounds, marks and
 // acceptance changing the derived state, and a High Level Test Scenario saved as a spec with its link and tags. The
 // features run in order on the same files. The story editor's feature renders it once, and each Technical Design
-// screen, the Screen Outline, the Screen Flow Diagram and the two Review screens are rendered once, in the terminal's
-// mode.
+// screen, the Screen Outline, the Screen Flow Diagram, Implementation's screens of the component and the two Review
+// screens are rendered once, in the terminal's mode.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -794,6 +794,15 @@ feature("an outline is built, its screen created, finished and linked, and the s
         outlines.out.includes("hops-site/hemp/outline/Pack.xml")
         outlines.out.includes('"text":"finished"') && outlines.out.includes("Open in screen builder")
         outlines.out.includes("Carrier collects the shipment.") && outlines.out.includes("Pack.png")
+        // the Overview's Screen (Implementation/Screens with the component): this component's screens from its outlines,
+        // not the global tree (DEVA-UI-004)
+        const screens = render("Implementation/Screens", {})
+        screens.status == 200 && screens.errors == 0 && !screens.out.includes("Error rendering")
+        screens.out.includes("Screens of hops-site's outlines")
+        screens.out.includes('"finished","component://hops-site/screen/Pack/PackScreen.xml"')
+        screens.out.includes("Implementation/Screens/Design?rootId=" + ROOT + "&path=hops-site/screen/Pack/PackScreen.xml")
+        screens.out.includes("UiDesign/Outlines?component=hops-site") && screens.out.includes("All screens")
+        !screens.out.includes("/qapps/gallery")
         const diagram = render("UiDesign/Flow", {})
         diagram.status == 200 && diagram.errors == 0
         diagram.out.includes('"button":"About the Screen Flow Diagram"')

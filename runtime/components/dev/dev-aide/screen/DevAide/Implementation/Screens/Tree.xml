@@ -15,13 +15,18 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The screen tree (plans/archive/design-dev-aide.md 11.1): a screen's subscreens as the screen facade mounts them (a file in
     the parent's directory, a subscreens-item, a conf mount, a row), each with its menu title and index, whether it is the
     default, its render modes and authentication; Children goes a level down, Design opens it in the builder. New
-    subscreen makes a file from a gallery archetype in the parent's directory. A list, so the terminal reaches it. -->
+    subscreen makes a file from a gallery archetype in the parent's directory. A list, so the terminal reaches it.
+    Given a component (the Overview's Screen, Implementation's phase page: DEVA-UI-004), it lists that component's
+    screens instead, those its Screen Outlines have (get#HempOutlines: a prototype, finished, or missing), each with
+    its outline and Design, and All screens opens the tree. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Screens" default-menu-index="1">
     <parameter name="location"/>
     <parameter name="path"/>
     <parameter name="parentRootId"/>
     <parameter name="parentPath"/>
+    <parameter name="component"/>
+    <parameter name="rootId"/>
     <transition name="children"><default-response url="."/></transition>
     <transition name="design"><default-response url="../Design"/></transition>
     <transition name="updateSubscreen">
@@ -45,6 +50,21 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
+        <!-- a component's screens, from its outlines -->
+        <script><![CDATA[
+            outlineScreens = []
+            if (component) {
+                const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                const pick = lib.picker(component, rootId)
+                const list = lib.read('get#HempOutlines', {component: pick.component, rootId: pick.rootId})
+                hempHead = lib.head(pick, list, '', 'Screen')
+                outlineScreens = (list.outlines || []).filter(row => row.screenState && row.screenState != 'none').map(row => Object.assign({}, row, {
+                    outlineUrl: '/qapps/dev/UiDesign/Outlines?component=' + encodeURIComponent(hempHead.component) +
+                        (hempHead.rootId ? '&rootId=' + encodeURIComponent(hempHead.rootId) : '') + '&outline=' + encodeURIComponent(row.name),
+                    screenText: String(row.screenArtifact || '').replace(/^screen:/, '')}))
+                outlinesUrl = '/qapps/dev/UiDesign/Outlines?component=' + encodeURIComponent(hempHead.component)
+            }
+            ]]></script>
         <service-call name="org.moqui.devaide.ScreenServices.get#ScreenChildren" out-map="found" in-map="{location: location, path: path}"/>
         <set field="screens" from="found.children || []"/>
         <set field="shownPath" from="path || '/qapps'"/>
@@ -52,10 +72,30 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="nameOptions" from="screens.map((item) => ({ key: item.name, text: item.menuTitle + ' (' + item.name + ')' }))"/>
     </actions>
     <widgets>
+        <section name="ComponentScreens" condition="component"><widgets>
+            <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+            <container-row><row-col md="8">
+                <label text="Screens of ${hempHead.component}'s outlines" type="h6"/>
+            </row-col><row-col md="4" style="text-right">
+                <link url="." text="All screens" link-type="anchor" icon="sym_o_account_tree" parameter-map="{component: '', rootId: ''}"
+                        tooltip="Every screen as the screen facade mounts them, under /qapps"/>
+            </row-col></container-row>
+            <label type="p" style="m-muted" condition="!outlineScreens.length"
+                    text="No outline of ${hempHead.component} has a screen yet: Create screen on a Screen Outline makes one."/>
+            <link url="${outlinesUrl}" url-type="plain" text="Screen Outlines" link-type="anchor" condition="!outlineScreens.length"/>
+            <form-list name="OutlineScreens" list="outlineScreens" skip-form="true" paginate="false">
+                <field name="title"><default-field title="Outline"><link url="${outlineUrl}" url-type="plain" text="${title}" link-type="anchor"/></default-field></field>
+                <field name="screenStateText"><default-field title="State"><display/></default-field></field>
+                <field name="screenText"><default-field title="Screen"><display/></default-field></field>
+                <field name="design"><default-field title="">
+                    <link url="${builderUrl}" url-type="plain" text="Design" link-type="anchor" condition="builderUrl"/></default-field></field>
+            </form-list>
+        </widgets></section>
+        <section name="ScreenTree" condition="!component"><widgets>
         <label text="${shownPath}" type="h6"/>
         <form-list name="ScreenList" list="screens" skip-form="true">
             <field name="menuTitle"><default-field title="Screen">
-                <link url="children" text="${menuTitle}" parameter-map="{location: location, path: path, parentRootId: rootId, parentPath: relativePath}" link-type="anchor"/></default-field></field>
+                <link url="children" text="${menuTitle}" parameter-map="{location: location, path: path, parentRootId: rootId, parentPath: relativePath, component: ''}" link-type="anchor"/></default-field></field>
             <field name="name"><default-field title="Name"><display/></default-field></field>
             <field name="menuIndex"><default-field title="Menu"><display text="${menuIndex == null ? '' : menuIndex}${menuInclude ? (menuIncludeWhen ? ' (when ' + menuIncludeWhen + ')' : '') : ' (hidden)'}${isDefault ? ' · default' : ''}"/></default-field></field>
             <field name="mountedBy"><default-field title="Mounted by"><display text="${(mountedBy || '').split('/').slice(-2).join('/')}"/></default-field></field>
@@ -124,5 +164,6 @@ along with this software (see the LICENSE.md file). If not, see
                 </q-expansion-item>]]></text><text type="tui"><![CDATA[{"t": "text", "id": "DevArchetypePreview", "text": "Archetypes: the gallery (/apps/gallery) shows each one."}]]></text></render-mode>
             </widgets>
         </section>
+        </widgets></section>
     </widgets>
 </screen>
