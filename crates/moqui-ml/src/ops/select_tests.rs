@@ -45,6 +45,37 @@ fn topk_and_sort_along_a_middle_dim_give_values_and_int64_indices() {
 }
 
 #[test]
+#[ignore = "needs a Metal device: cargo test -p moqui-ml --features metal -- --ignored"]
+fn topk_and_sort_run_on_metal() {
+    let Ok(metal) = Device::new_metal(0) else {
+        panic!("no Metal device in this build or on this machine");
+    };
+    let cpu = t(&[3.0, 1.0, 4.0, 1.5, 9.0, 2.0], &[1, 3, 2]);
+    for dtype in [DType::F32, DType::BF16] {
+        let x = cpu.to_dtype(dtype).unwrap().to_device(&metal).unwrap();
+        let (v, i) = topk(&x, 2, 1, true, true).unwrap();
+        assert!(v.device().is_metal() && i.device().is_metal());
+        assert_eq!(v.dtype(), dtype);
+        assert_eq!(
+            v.to_dtype(DType::F32)
+                .unwrap()
+                .flatten_all()
+                .unwrap()
+                .to_vec1::<f32>()
+                .unwrap(),
+            vec![9.0, 2.0, 4.0, 1.5]
+        );
+        assert_eq!(i.flatten_all().unwrap().to_vec1::<i64>().unwrap(), vec![2, 2, 1, 1]);
+        let (s, si) = sort(&x.flatten_all().unwrap(), 0, true).unwrap();
+        assert_eq!(
+            s.to_dtype(DType::F32).unwrap().to_vec1::<f32>().unwrap(),
+            vec![9.0, 4.0, 3.0, 2.0, 1.5, 1.0]
+        );
+        assert_eq!(si.to_vec1::<i64>().unwrap(), vec![4, 2, 0, 5, 3, 1]);
+    }
+}
+
+#[test]
 fn nan_sorts_above_every_number() {
     let x = t(&[1.0, f32::NAN, -2.0], &[3]);
     let (_, i) = sort(&x, 0, true).unwrap();

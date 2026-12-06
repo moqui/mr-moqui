@@ -79,6 +79,7 @@ pinned revision with only the files its script reads:
 | `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
 | `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -111,14 +112,40 @@ pinned revision with only the files its script reads:
   on, the previous output less its last 5 tokens is fed back as the start of the answer (the reference's streaming), so
   the decode only continues it. Past `stream_max_seconds` it commits the audio before a quiet point as a segment of its
   own (whose text may differ from what the partials showed) and drops it; `finish` gives the whole transcript.
-- Qwen3-TTS joins the catalog with its script in the speech phase (M5b); until then its entry is kept, unloaded, in
-  `crates/moqui-ml/testdata/qwen3_audio/catalog_entries.json`.
+- **Text to speech** (D32: the nine preset speakers, no cloning) is the reference's `generate_custom_voice`, ported in
+  the script's header: the talker (a Qwen3 decoder on `ml/lib/transformer.js`, fed embeddings: the prompt's text
+  through its text projection over codec tags, the speaker's embedding and the language's tag) samples codebook 0 of
+  each 80 ms frame; the code predictor (a 5-layer Qwen3 decoder) samples codebooks 1 to 15; the first `first_push_frames`
+  frames, then every `push_frames`, go through the 12 Hz codec's stream (`ml/lib/codec/qwen3_tts_tokenizer.js`), and each frame's 1920 samples
+  at 24 kHz go to `onFrame` with `{frame, start, end}` (no word timings: the model has none). Sampling is
+  generation_config.json's (temperature 0.9, top-k 50, repetition penalty 1.05), each overridable by a setting or a
+  call option of the reference's name (`do_sample: false` is greedy, `subtalker_*` for the predictor), and `seed` makes
+  a call reproducible. It stops at the end-of-speech code, at `max_frames` (2400 frames, 192 s, and at most 60 + 8 per
+  text token), or at once when `onFrame` answers false; a blank text speaks no frames, and a text over
+  `max_text_tokens` (512) is refused, for the caller to speak in parts. `voice` and `language` (an ISO code or the model's name; `auto` by default) may
+  be call options too. `rate` is not supported (the model has no speed control, and resampling would change the
+  pitch): a rate other than 1 is logged and ignored. `voices` lists the config's speakers with the model card's name,
+  native language and gender. A push costs the codec a fixed part, so 4 frames a push is cheaper than 2; one frame first
+  gives the first audio sooner (on an M1 Pro's CPU about 0.45 s, against 1.2 s with 4 first). The code predictor's 15
+  steps a frame are about two thirds of the time on a CPU.
+- **Its memory** beyond the weights is mostly the talker's key/value cache: 224 KiB a position in f32 (28 layers, 8
+  key/value heads of 128), 112 KiB in bf16, for the prompt (the text's tokens and about 11 more) and every frame. At
+  the defaults' worst case, 512 text tokens and 2400 frames, that is about 2,920 positions, 640 MiB in f32 (320 MiB in
+  bf16), and up to half again for a moment while a buffer doubles; the catalog's `working_memory_mb` (1536) covers it
+  with the prefill's attention (chunks of 512 queries) and the codec's stream. A larger `max_frames` or
+  `max_text_tokens` needs a larger `working_memory_mb`.
 
 Tests: `cargo test -p moqui-ml --test qwen3_asr` runs the speech script on a tiny Qwen3-ASR (the checkpoint's names)
 whose text model follows a fixed chain of tokens, for the prompt's layout, the decode's end, the parse, long audio and a
 stream's partials; `-- --ignored --nocapture` runs the real model against `qwen_asr`'s tokens and text
 (`testdata/gen/qwen3_asr.py`), on WAV, 24 kHz and Ogg Opus input (`testdata/fox16k.opus`), and prints the real-time
-factor and a stream's partial latency. `cargo test -p moqui-ml --test qwen3_text` runs both text scripts on a tiny Qwen3 with the checkpoints' tensor
+factor and a stream's partial latency.
+`cargo test -p moqui-ml --test qwen3_tts` runs the text to speech script on a tiny model with the
+checkpoint's names (voices, frames and their timings, a seed's reproducibility, a stop within one push, the end of
+speech, live tensors flat per frame); `-- --ignored --nocapture` checks the real model against the reference fed the
+reference's own codes (`testdata/gen/qwen3_tts.py`: the same top logit at every step, and the same greedy codes) and
+speaks a sentence to `target/qwen3_tts/*.wav`, printing the real-time factor, the first audio and where the time goes.
+`cargo test -p moqui-ml --test qwen3_text` runs both text scripts on a tiny Qwen3 with the checkpoints' tensor
 names against what transformers computes on the same weights, checks batching and that live tensors do not grow, and
 parses the catalog. `-- --ignored --nocapture` runs the real models against references made with sentence-transformers
 and the model card's code (`testdata/gen/qwen3_text.py --real`), and prints their speed; `--features metal,accelerate`
