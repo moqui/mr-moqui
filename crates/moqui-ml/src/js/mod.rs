@@ -186,10 +186,30 @@ pub(crate) struct Ml {
     pub rng: RefCell<Sampler>,
     /// `require`'s libraries by resolved path: their values, or `None` while one is loading (a cycle).
     pub libraries: RefCell<Vec<(PathBuf, Option<Value>)>>,
+    /// Every load `ec.ml.load` gave this runtime, held until the runtime is dropped: a script keeps the modules and
+    /// tensors it made from a state dict and drops the state dict, and the weight cache shares a load only while a
+    /// holder has it (weights.rs, [`Ml::hold`]).
+    pub loads: RefCell<Vec<crate::weights::StateDict>>,
     /// With [`count_calls`] on: the bindings this runtime called, and the nanoseconds spent in them (`memory()`'s
     /// `calls` and `native_ms`).
     pub calls: Cell<u64>,
     pub native_ns: Cell<u64>,
+}
+
+impl Ml {
+    /// Holds `sd`'s load for the runtime's life, so every tensor and module made from it, whatever the script keeps,
+    /// is the weight cache's shared copy for as long as the session lives, and the next session's load of the same
+    /// files finds it. A load of the same files read again (they changed under `verify`) takes the old one's place in
+    /// the hold; the old copy then lives on in the modules and tensors made from it until the session ends, and
+    /// admission does not count it.
+    pub fn hold(&self, sd: &crate::weights::StateDict) {
+        let mut loads = self.loads.borrow_mut();
+        if loads.iter().any(|held| held.same_load(sd)) {
+            return;
+        }
+        loads.retain(|held| !held.same_files(sd));
+        loads.push(sd.clone());
+    }
 }
 
 /// Whether bindings are counted and timed: off but for measurements (plans/Machine-Learning.md §2.1.1, script
@@ -412,6 +432,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         scopes: RefCell::new(Vec::new()),
         rng: RefCell::new(Sampler::new(0)),
         libraries: RefCell::new(Vec::new()),
+        loads: RefCell::new(Vec::new()),
         calls: Cell::new(0),
         native_ns: Cell::new(0),
     });

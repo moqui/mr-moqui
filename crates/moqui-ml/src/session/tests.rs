@@ -969,3 +969,67 @@ fn the_heap_cap_is_the_floor_and_the_working_memory_not_the_weights() {
     };
     assert_eq!(super::engine::script_heap_bytes(256, &without), (256 + 512) * mib);
 }
+
+/// A script as the model scripts are written: `load` keeps a module made from the state dict and drops the state dict.
+const SHARED: &str = r"
+function load(weights, conf) {
+  let sd = ec.ml.load(weights.files['model.safetensors']);
+  const lin = new ec.ml.nn.Linear(sd, 'lin');
+  sd = null;
+  return {lin};
+}
+function reset(model) { return model; }
+function embed(model, texts) {
+  return texts.map((t) => model.lin.forward(ec.ml.tensor([[t.length, 1]])).flatten().to_array());
+}
+;({load, reset, embed})
+";
+
+#[test]
+fn sessions_share_the_weights_after_the_collector_frees_the_state_dict_and_free_them_when_unloaded() {
+    use crate::weights::{is_cached, reads};
+    let scratch = Scratch::new("shared");
+    let mut model = spec(&scratch, "shared", Mode::Embed, SHARED, 1);
+    let file = model.dir.join("model.safetensors");
+    let weight = candle_core::Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &candle_core::Device::Cpu).unwrap();
+    candle_core::safetensors::save(&std::collections::HashMap::from([("lin.weight", weight)]), &file).unwrap();
+    model.files.push("model.safetensors".to_string());
+    let files = [file.clone()];
+    let cached = || is_cached(&files, &crate::weights::LoadOptions::default());
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let first = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    assert_eq!(embed(&first, &["abc"]).expect("embeds"), [vec![5.0, 13.0]]);
+    // The release resets the model and runs the collector, which frees the script's state dict.
+    drop(first);
+    settled(&engine);
+    let again = engine
+        .open(&model, "a", serde_json::json!({}))
+        .expect("the idle session");
+    let second = engine
+        .open(&model, "b", serde_json::json!({}))
+        .expect("a second session");
+    assert_eq!(embed(&second, &["a"]).expect("embeds"), [vec![3.0, 7.0]]);
+    assert_eq!(
+        reads(&file),
+        1,
+        "the second session's load found the first one's weights"
+    );
+    let loaded = engine.loaded();
+    assert_eq!(
+        (loaded[0].busy, loaded[0].bytes),
+        (2, 3 * 1024 * 1024),
+        "the weights counted once"
+    );
+    drop((again, second));
+    settled(&engine);
+    assert!(cached(), "idle sessions keep the weights");
+    assert_eq!(engine.unload_idle(Instant::now() + Duration::from_secs(16 * 60)), 2);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cached() {
+        assert!(
+            Instant::now() < deadline,
+            "the weights stayed after every session was unloaded"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}

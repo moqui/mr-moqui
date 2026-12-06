@@ -26,8 +26,10 @@
 //!   mode the caller holding the fewest sessions is served, then the one served longest ago, then the earliest.
 //! - **Admission**, before a load: the model's need (its weights at the dtype it runs in and its working memory; only
 //!   the working memory when a session of the same weights, dtype and device already holds them, which the weight
-//!   cache shares) against the free memory less what loads under way will take, and `max_memory_mb` less what loaded
-//!   models hold. Idle sessions are unloaded to make room; if it still does not fit, it is refused with the numbers.
+//!   cache shares: each session's runtime holds its loads until it is dropped, so a slot's weights are there for as
+//!   long as the slot is, and go a moment after it with its thread) against the free memory less what loads under way
+//!   will take, and `max_memory_mb` less what loaded models hold. Idle sessions are unloaded to make room; if it still
+//!   does not fit, it is refused with the numbers.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
