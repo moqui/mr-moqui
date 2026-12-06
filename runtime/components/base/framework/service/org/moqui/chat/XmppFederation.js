@@ -85,19 +85,43 @@ function policyOf(userId) {
 
 /** The federation bridge, made the first time. */
 function federationBridge() {
-  let bridge = one(BRIDGE, { chatBridgeId: FEDERATION })
+  const bridge = one(BRIDGE, { chatBridgeId: FEDERATION })
   if (bridge) return bridge
-  try {
-    bridge = ec.entity.makeValue(BRIDGE)
-    bridge.setFields({ chatBridgeId: FEDERATION, typeEnumId: 'CbtXmpp', adapterName: 'xmpp', name: 'XMPP federation',
-      statusId: 'CbsNotConnected', createdDate: ec.user.nowTimestamp }, true, null, null)
-    bridge.create()
-  } catch (err) {
-    // another first conversation made it at once
-    bridge = one(BRIDGE, { chatBridgeId: FEDERATION })
-    if (!bridge) throw err
+  // made in a transaction of its own (create#FederationBridge): the node's start and the first conversations of several
+  // users may make it at once, and a second insert fails only at its own commit, never the caller's (whose stanza would
+  // be lost); asked again, it finds the row the first one made. The caller's transaction is not asked: it may not see a
+  // row committed after it read there was none (a transaction cache keeps what it first read), and what it writes refers
+  // to the bridge by its id, which the committed row answers
+  let failure = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    failure = makeFederationBridge()
+    if (failure == null) return { chatBridgeId: FEDERATION }
   }
-  return bridge
+  throw new Error('The federation bridge was not made: ' + failure)
+}
+
+/** create#FederationBridge in a transaction of its own, as a probe: what failed, or null when the bridge is there. */
+function makeFederationBridge() {
+  ec.message.pushErrors()
+  try {
+    ec.service.sync().name('org.moqui.chat.XmppServices.create#FederationBridge').requireNewTransaction(true).disableAuthz().call()
+    return ec.message.hasError() ? ec.message.errorsString : null
+  } catch (err) {
+    return String(err)
+  } finally {
+    ec.message.clearErrors()
+    ec.message.popErrors()
+  }
+}
+
+/** create#FederationBridge: the federation bridge's row when there is none, in the caller's new transaction. */
+function createFederationBridge() {
+  if (one(BRIDGE, { chatBridgeId: FEDERATION })) return {}
+  const bridge = ec.entity.makeValue(BRIDGE)
+  bridge.setFields({ chatBridgeId: FEDERATION, typeEnumId: 'CbtXmpp', adapterName: 'xmpp', name: 'XMPP federation',
+    statusId: 'CbsNotConnected', createdDate: ec.user.nowTimestamp }, true, null, null)
+  bridge.create()
+  return {}
 }
 
 /** The conversation's key on the bridge: the local user's bare JID and the remote's. */
@@ -530,6 +554,7 @@ function noteSubscription(p) {
 const operations = {
   // made when federation starts, so first conversations do not race to make it
   ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
+  createFederationBridge,
   ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence,
   remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
   remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),

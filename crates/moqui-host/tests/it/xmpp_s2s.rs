@@ -623,3 +623,81 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
     drop(gate);
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
 }
+
+/// The first conversations of several users with other servers at once, on a node where nothing has made the federation
+/// bridge yet (no s2s port, so its start does not make it first): each conversation is made, and so is the one bridge.
+/// Each first conversation made the bridge in its caller's transaction, and all but one failed at commit on its key: on the
+/// receiving side that dropped a contact's first message (the federation test above, under the full suite's load).
+#[test]
+fn first_conversations_at_once_make_one_federation_bridge() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const USERS: usize = 6;
+    let users: String = (0..USERS)
+        .map(|n| format!(r#"<moqui.security.UserAccount userId="XMPP_FIRST_{n}" username="xmpp.first{n}" userFullName="First {n}"/>"#))
+        .collect();
+    let data = format!(r#"<entity-facade-xml type="seed">{users}</entity-facade-xml>"#);
+    let gate = crate::common::start_with_conf_files(
+        "xmpp-first-bridge",
+        Some(&data),
+        r#"<xmpp-server port="" tls-port=""/>"#,
+        &[
+            ("moqui_conf__xmpp_server__enabled", "true"),
+            ("moqui_conf__xmpp_server__domain", "moqui.local"),
+        ],
+        &[],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let start = Arc::new(std::sync::Barrier::new(USERS));
+    let threads: Vec<_> = (0..USERS)
+        .map(|n| {
+            let factory = Arc::clone(&factory);
+            let start = Arc::clone(&start);
+            std::thread::spawn(move || {
+                crate::xmpp::as_user(&factory, &format!("xmpp.first{n}"), || {
+                    let parameters = [
+                        (
+                            "localJid".to_string(),
+                            Value::string(format!("xmpp.first{n}@moqui.local")),
+                        ),
+                        ("remoteJid".to_string(), Value::string(format!("friend{n}@b.example"))),
+                    ]
+                    .into_iter()
+                    .collect();
+                    start.wait();
+                    let out = moqui_core::service::sync("org.moqui.chat.XmppServices.get#RemoteRoom", &parameters);
+                    let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
+                        let mut message = ec.message();
+                        let errors = message.errors().to_vec();
+                        message.clear_errors();
+                        errors
+                    })
+                    .unwrap_or_default();
+                    match out {
+                        Ok(out) if errors.is_empty() => Ok(crate::xmpp::get(&out, "chatRoomId")),
+                        Ok(_) => Err(format!("{errors:?}")),
+                        Err(err) => Err(err.to_string()),
+                    }
+                })
+            })
+        })
+        .collect();
+    let rooms: Vec<Result<String, String>> = threads.into_iter().map(|thread| thread.join().unwrap()).collect();
+    assert!(
+        rooms.iter().all(|room| room.as_ref().is_ok_and(|id| !id.is_empty())),
+        "each first conversation made: {rooms:?}"
+    );
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let bridge = factory
+        .entity()
+        .unwrap()
+        .find("moqui.chat.ChatBridge")
+        .unwrap()
+        .eq("chatBridgeId", Value::string("XMPP_FEDERATION"))
+        .one()
+        .unwrap();
+    assert!(bridge.is_some(), "the federation bridge");
+}

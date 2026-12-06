@@ -360,6 +360,13 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteOccupants', context))</script></actions>
     </service>
 
+    <service verb="create" noun="FederationBridge" authenticate="false" allow-remote="false">
+        <description>Internal (ensure#FederationBridge and a first conversation, each calling it in a transaction of its own): the
+            federation bridge's row, XMPP_FEDERATION, when there is none. Several callers at once make one row: the others fail at
+            their own commit on its key, and find the row when they ask again.</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('createFederationBridge', context))</script></actions>
+    </service>
+
     <service verb="ensure" noun="FederationBridge" authenticate="false" allow-remote="false">
         <description>Internal (an XMPP node that starts federating): the bridge of federation, XMPP_FEDERATION (CbtXmpp, adapter
             xmpp), made when there is none.</description>
