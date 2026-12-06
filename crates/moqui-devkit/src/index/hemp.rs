@@ -1070,6 +1070,70 @@ pub fn take_broken_links(
     moqui_lib::sync::lock(&super::state(factory).broken).take(paths)
 }
 
+/// Of `links` (taken from [`take_broken_links`]), those the index holds broken still: a link whose row is gone (its
+/// file rewrote it: another name, another place) or now resolves to an item that is not removed is dropped. A change
+/// set writes its files one at a time, so a link one file broke can be repaired by a later file of the same set. When
+/// the index cannot be read every link is kept.
+#[must_use]
+pub fn still_broken(factory: &moqui_core::context::ExecutionContextFactory, links: Vec<BrokenLink>) -> Vec<BrokenLink> {
+    if links.is_empty() {
+        return links;
+    }
+    let Some(facade) = factory.entity() else {
+        return links;
+    };
+    let _lifted = moqui_core::entity::fence::lift();
+    links
+        .into_iter()
+        .filter(|link| match broken_still(&facade, link) {
+            Ok(broken) => broken,
+            Err(err) => {
+                tracing::warn!(
+                    "HEMP broken link {} in {}: not checked again: {err}",
+                    link.to_name,
+                    link.path
+                );
+                true
+            }
+        })
+        .collect()
+}
+
+/// Whether the index has `link`'s row unresolved, or resolved to a removed item.
+fn broken_still(facade: &moqui_core::entity::EntityFacade, link: &BrokenLink) -> Result<bool, moqui_lib::error::Error> {
+    use moqui_lib::object::Value;
+    let rows = facade
+        .find(super::REF)?
+        .disable_authz()
+        .eq("filePath", Value::string(&link.path))
+        .eq("fromArtifactId", Value::string(&link.from))
+        .eq("refType", Value::string(&link.ref_type))
+        .eq("toName", Value::string(&link.to_name))
+        .list()?
+        .into_values();
+    for row in &rows {
+        let reference = super::ref_of(row);
+        if !reference.resolved {
+            return Ok(true);
+        }
+        let Some(target) = reference.to_id else {
+            return Ok(true);
+        };
+        let removed = facade
+            .find(super::ARTIFACT)?
+            .disable_authz()
+            .eq("artifactId", Value::string(&target))
+            .one()?
+            .as_ref()
+            .map(super::artifact_of)
+            .is_none_or(|artifact| is_removed(&artifact));
+        if removed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 #[path = "hemp_tests.rs"]
 mod tests;
