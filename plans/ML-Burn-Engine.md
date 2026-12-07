@@ -1,0 +1,84 @@
+# The built-in engine on Burn
+
+Status 2026-12-07: plan, started. The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
+put `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text,
+text to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade).
+Burn becomes the engine, and candle goes, if it runs them as well; candle stays as the light default otherwise.
+
+## 1. Where it starts
+
+- `crates/moqui-ml` is about 20,000 lines; about 11,000 touch candle: the `ec.ml` bindings (`src/js/`, about 5,000:
+  the Tensor class, `F`, `nn`, creation, conversion, weights, generation), the fused blocks (`src/ops/`, about 3,500:
+  attention, linear, the decoder layer, RoPE, norms, KV cache, conv, LSTM, interpolate, pad, snake, einsum, sampling),
+  the weight loaders and cache (`src/weights/`), the audio front end (`src/audio/`), devices (`src/device.rs`) and the
+  error type.
+- About 100 distinct candle operations are called (`dims`, `dtype`, `to_dtype`, `reshape`, `narrow`, the
+  `broadcast_*` family, `matmul`, reductions, `index_select`, `gather`, `scatter_add`, `where_cond`, conv1d/2d,
+  conv_transpose1d, interpolate, `cumsum`, `arange`, `cat`, `stack`, …), plus candle_nn's softmax, norms and rope.
+- Past the Tensor API: CPU fast paths read candle's storage directly (`storage_and_layout` in `ops/attention.rs`,
+  `ops/linear.rs`, `js/convert.rs`, `js/tensor.rs`), `ops/snake.rs` is a candle `CustomOp1`, quantized weights are
+  candle's `QMatMul`/`QTensor` (`weights/mod.rs`, `ops/linear.rs`, `js/nn.rs`, `js/weights.rs`), and GGUF files are
+  read with candle's `gguf_file` (`weights/gguf.rs`, `tokenizer.rs`).
+- The parity harness is there: `crates/moqui-ml/tests/qwen3_text.rs`, `qwen3_asr.rs`, `qwen3_tts.rs` and
+  `qwen3_audio_libs.rs` run the model scripts on tiny random weights with the checkpoint's names (regression), and opt
+  in the real models; the four real models (`qwen3-embedding-0.6b`, `qwen3-reranker-0.6b`, `qwen3-asr-0.6b`,
+  `qwen3-tts-0.6b-customvoice`) are in this checkout's `runtime/models`.
+- Burn 0.22.1 facts from the spike: the typed `Tensor<D>` has a compile-time rank, but `burn_dispatch::Dispatch` and
+  its `DispatchTensor` take run-time shapes through `burn_backend::ops::{FloatTensorOps, IntTensorOps, BoolTensorOps,
+  ActivationOps, ModuleOps}`; reduced precision is `Device::configure(FloatDType::…)` before any tensor on the device;
+  Flex needs Burn's `rayon` and `simd` features; `persistence` caches kernels and autotune results (its directory set
+  through CubeCL's cache config); NVIDIA's Vulkan has no bf16.
+
+## 2. Design
+
+- **One tensor type, two engines.** `moqui_ml::tensor` holds `Tensor`, `DType`, `Device` and the shape helpers the
+  crate uses, with candle's names and semantics (explicit `broadcast_*`, `narrow`, `dims`, `to_dtype`, …), so the rest
+  of the crate changes its imports, not its logic. `Tensor` is an engine enum: `Candle(candle_core::Tensor)` and, with
+  the `burn` feature, `Burn(...)` over `DispatchTensor` (float, int and bool kinds; `uint8` as PyTorch's bool is to
+  candle). Mixing engines in one operation is an error naming both.
+- **The engine is chosen at run time** by a conf setting, `ml@engine` (`candle`, the default until the decision, or
+  `burn`), with its XSD attribute and conf schema entry (AGENTS.md, Conf settings), so one binary runs the same script
+  on both and the tests compare them. `ml@device` keeps its names; on Burn `cpu` is Flex, `cuda` is Burn's CUDA,
+  `vulkan` is new, `auto` takes CUDA, then Vulkan's discrete GPU, then Flex.
+- **Features.** `moqui-ml`: `burn` (Flex: Burn with `flex`, `rayon`, `simd`), `burn-cuda` and `burn-vulkan`
+  (each with `fusion`, `autotune` and `persistence`); forwarded by `moqui-llm`, `moqui-host` and `moqui`. Which go in
+  which package is decided at the end (§4); the Burn crates are added to the workspace (one lockfile), `deny.toml`
+  passes them (licences and the provenance check), and `scripts/check-packages.sh` lints the burn features.
+- **Fused blocks** keep candle's code, and its CPU fast paths, in the candle arm; the Burn arm is composed from the
+  facade's operations or calls Burn's own (`attention`, conv, interpolate). `snake` and the storage reads have Burn
+  arms of their own.
+- **Weights.** The loaders make facade tensors; on Burn a safetensors tensor is made from its bytes at the device's
+  dtype, and a GGUF's quantized tensor is dequantized to float at load (Burn reads no GGUF and its quantized matmul
+  dequantizes anyway: the accepted CPU trade). candle's `gguf_file` reader stays for the metadata until candle goes.
+- **Kernel cache.** With `persistence`, CubeCL's cache goes under the models location (`<models>/.kernels`), never a
+  workspace `target/`; a model's load warms its common shapes where the script says them (an embedder's batch
+  buckets).
+
+## 3. Phases
+
+Each phase is one implementing agent in its own worktree and a fresh reviewing agent before it is merged
+(orchestrated; the plan's only writer is the orchestrator). Focused tests at each phase, `./moq test-framework` once at
+the end.
+
+| Phase | What | Done when |
+| --- | --- | --- |
+| B1 | The facade over candle alone: `moqui_ml::tensor` with the operations in use, every module of the crate (and its tests) on it, no behaviour change | `cargo test -p moqui-ml` (lib and tests, the ignored real-model ones skipped), `moqui-llm`'s and the host's engine tests pass unchanged; `cargo lint`, `cargo lint-min` |
+| B2 | Burn under the facade: the `Burn` arm of every core operation, the `burn` features and dependencies (deny.toml, check-packages), `ml@engine`, devices (Flex, CUDA, Vulkan), dtypes, conversions in and out | The `ec.ml` API tests (`src/js/api_tests.rs` and the op tests) pass on both engines (an engine switch for the tests: `MOQUI_ML_TEST_ENGINE=burn`, `MOQUI_ML_TEST_DEVICE`) |
+| B3 | The fused blocks and the weights on Burn: attention, linear (and GGUF dequantized), decoder layer, RoPE, norms, softmax, KV cache, conv, LSTM, interpolate, pad, snake, einsum, sampling; safetensors and the cache | `src/ops/*_tests.rs` and `src/weights/` tests pass on Burn (Flex), within each test's tolerance |
+| B4 | The model types end to end: `qwen3_text.rs` (embed, rerank), `qwen3_asr.rs`, `qwen3_tts.rs`, `qwen3_audio_libs.rs` on Burn; the kernel cache directory and warming | The tiny-weight regression tests pass on Burn Flex; the real models' opt-in tests pass on Flex, CUDA and Vulkan against candle's answers |
+| B5 | Measurements and the decision: M0b's numbers per engine and device (load, speed, memory, script overhead, cold start), binary sizes, the packages' features; candle's removal if Burn holds | The numbers in this plan and Machine-Learning; the user's decision |
+
+## 4. Decisions
+
+| # | Decision | By |
+| --- | --- | --- |
+| BE1 | `ec.ml` on Burn through one engine-enum tensor type, chosen at run time (`ml@engine`), candle the default until the decision | Proposed 2026-12-07 |
+| BE2 | GPUs before quantized CPU LLMs: a dequantized GGUF on Burn is accepted | The user's, 2026-12-07 |
+
+## 5. Open points
+
+1. The packages: whether Vulkan (about 67 MB) and CUDA (about 118 MB with LLVM) go in the default build or stay the
+   operator's own, as CUDA is today (D19).
+2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
+   script's own chains, or more fused blocks.
+3. Metal on the Mac desktop: Burn's `metal` against candle's.
