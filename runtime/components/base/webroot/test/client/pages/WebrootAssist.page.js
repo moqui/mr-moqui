@@ -604,6 +604,37 @@ test("the page state of a turn: the screen context mapped to the contract, and t
     assert.equal(assist.isSecret("username"), false);
 });
 
+test("the agent's name: the user's own name for Assist from the bootstrap fills {name}; a settings answer renames it at once", () => {
+    const state = assist.state;
+    const before = { bootstrap: state.bootstrap, agentId: state.agentId, convo: state.convo };
+    try {
+        state.convo = assist.emptyState();
+        state.bootstrap = { agents: [{ agentId: "assist", name: "Pip" }, { agentId: "books", name: "Bookkeeper" }] };
+        state.agentId = "assist";
+        assert.equal(assist.agentName(), "Pip");
+        const labels = assist.namedLabels();
+        assert.equal(labels.placeholder, "Ask Pip — / for commands, @ for records");
+        assert.equal(labels.filled, "Pip filled");
+        assert.equal(labels.settingsTitle, "Assist settings", "the feature keeps its name");
+        assert.equal(assist.labels.placeholder.indexOf("{name}") >= 0, true, "the labels stay templates");
+        // another agent picked is called by its own name
+        state.agentId = "books";
+        assert.equal(assist.namedLabels().askAssist, "Ask Bookkeeper");
+        state.agentId = "assist";
+        // the settings answer's name: set, then cleared back to the default
+        assist.applyName({ value: "Max", default: "Assist" });
+        assert.equal(assist.agentName(), "Max");
+        assert.equal(state.bootstrap.agents[1].name, "Bookkeeper");
+        assist.applyName({ value: null, default: "Assist" });
+        assert.equal(assist.agentName(), "Assist");
+        // before the bootstrap: "Assist"
+        state.bootstrap = null;
+        assert.equal(assist.agentName(), "Assist");
+    } finally {
+        Object.assign(state, before);
+    }
+});
+
 test("the shell's hooks: the palette's Ask row and record rows, the form answers, late registration, the components", () => {
     const sources = [{ group: "Records", label: "Records", prefix: null }];
     const input = { labels: { askAssist: "Ask Assist" }, ask: true, screens: [], actions: [], savedFinds: [],
@@ -619,6 +650,10 @@ test("the shell's hooks: the palette's Ask row and record rows, the form answers
     assert.deepEqual(palette.groups(palette.parse("?what", sources), input).map((group) => group.key), ["ask"]);
     assert.deepEqual(palette.groups(palette.parse("close", sources), Object.assign({}, input, { ask: false })).map((group) => group.key), ["source:Records"]);
     assert.deepEqual(palette.groups(palette.parse("?", sources), input), []);
+    // the Ask row names the agent as the user knows it ({name}: the user's own name for Assist)
+    const named = palette.groups(palette.parse("?hello", sources), Object.assign({}, input, { labels: { askAssist: "Ask {name}" }, assistName: "Pip" }));
+    assert.equal(named[0].rows[0].title, "Ask Pip ‘hello’");
+    assert.equal(palette.groups(palette.parse("?hello", sources), Object.assign({}, input, { labels: { askAssist: "Ask {name}" } }))[0].rows[0].title, "Ask Assist ‘hello’");
     // moqui.onFormAnswer: once per answer of m-form, a refused one too; off takes it back
     const told = [];
     const off = moqui.onFormAnswer((answer) => told.push([answer.form.me, answer.ok, answer.json]));

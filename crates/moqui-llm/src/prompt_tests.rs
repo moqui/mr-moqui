@@ -112,6 +112,8 @@ fn every_prompt_file_reads_and_the_core_and_its_addenda_fit_their_budgets() {
         user_name: "u".repeat(200),
         language_name: "English".to_string(),
         room_name: "r".repeat(200),
+        // a name is at most name::MAX_CHARS (name::clean)
+        agent_name: "a".repeat(crate::name::MAX_CHARS),
     };
     for surface in Surface::ALL {
         for variant in VARIANTS {
@@ -317,6 +319,7 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
         user_name: "John Doe".to_string(),
         language_name: "German".to_string(),
         room_name: String::new(),
+        agent_name: "Assist".to_string(),
     };
     let catalog = Catalog {
         entries: (0..14)
@@ -409,6 +412,21 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
                 .system_text
                 .contains("\n\n## In the drawer\nThe user sees the page beside you.")
     );
+}
+
+#[test]
+fn the_core_prompt_calls_the_agent_by_the_users_name_for_it() {
+    let texts = framework_texts();
+    let vars = PromptVars {
+        agent_name: "Pip".to_string(),
+        ..PromptVars::default()
+    };
+    let text = fill(&texts.core, &vars);
+    assert!(
+        text.starts_with("# Assist\n\nYou are Pip, the assistant in Moqui."),
+        "{text}"
+    );
+    assert!(fill(&texts.core, &PromptVars::default()).contains("You are Assist, the assistant in Moqui."));
 }
 
 fn target(protocol: ProtocolId) -> Target {

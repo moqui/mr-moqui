@@ -268,6 +268,9 @@ pub struct PromptVars {
     pub user_name: String,
     pub language_name: String,
     pub room_name: String,
+    /// What the agent is called: the user's name for Assist where it applies, else "Assist"
+    /// ([`crate::name::assistant_name`]).
+    pub agent_name: String,
 }
 
 impl Default for PromptVars {
@@ -277,6 +280,7 @@ impl Default for PromptVars {
             user_name: "the user".to_string(),
             language_name: "English".to_string(),
             room_name: String::new(),
+            agent_name: crate::name::DEFAULT_NAME.to_string(),
         }
     }
 }
@@ -289,6 +293,7 @@ pub fn fill(text: &str, vars: &PromptVars) -> String {
         .replace("${userName}", &value(&vars.user_name))
         .replace("${languageName}", &value(&vars.language_name))
         .replace("${roomName}", &value(&vars.room_name))
+        .replace("${agentName}", &value(&vars.agent_name))
 }
 
 /// One line of at most `cap` characters, wrapper markers elided: a value from outside put inside a prompt line.

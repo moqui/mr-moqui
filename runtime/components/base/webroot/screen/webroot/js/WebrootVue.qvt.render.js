@@ -2667,8 +2667,8 @@
               ]))
             }
         } },
-        "m-assist-settings": { hash: "f14c499d", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle } = Vue
+        "m-assist-settings": { hash: "fa7360ca", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_space = _resolveComponent("q-space")
@@ -2678,9 +2678,9 @@
               const _component_q_badge = _resolveComponent("q-badge")
               const _component_q_tabs = _resolveComponent("q-tabs")
               const _component_q_spinner_dots = _resolveComponent("q-spinner-dots")
+              const _component_q_input = _resolveComponent("q-input")
               const _component_q_toggle = _resolveComponent("q-toggle")
               const _component_q_icon = _resolveComponent("q-icon")
-              const _component_q_input = _resolveComponent("q-input")
               const _component_q_item_section = _resolveComponent("q-item-section")
               const _component_q_item = _resolveComponent("q-item")
               const _component_q_item_label = _resolveComponent("q-item-label")
@@ -2801,8 +2801,31 @@
                                   class: "q-pa-sm",
                                   id: "m-assist-settings-general"
                                 }, [
+                                  (_ctx.nameInfo)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "q-mb-md",
+                                        style: {"max-width":"360px"}
+                                      }, [
+                                        _createVNode(_component_q_input, {
+                                          dense: "",
+                                          outlined: "",
+                                          "model-value": _ctx.nameValue,
+                                          "onUpdate:modelValue": _ctx.editName,
+                                          onBlur: _ctx.saveName,
+                                          onKeydown: _withKeys(_withModifiers(_ctx.saveName, ["prevent"]), ["enter"]),
+                                          label: _ctx.labels.settingsName,
+                                          placeholder: _ctx.nameInfo.default,
+                                          maxlength: "32",
+                                          for: "m-assist-settings-name",
+                                          error: !!_ctx.st.nameError,
+                                          "error-message": _ctx.st.nameError
+                                        }, null, 8, ["model-value", "onUpdate:modelValue", "onBlur", "onKeydown", "label", "placeholder", "error", "error-message"]),
+                                        _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.labels.settingsNameNote), 1)
+                                      ]))
+                                    : _createCommentVNode("", true),
                                   (_ctx.memoryOn)
-                                    ? (_openBlock(), _createElementBlock("div", { key: 0 }, [
+                                    ? (_openBlock(), _createElementBlock("div", { key: 1 }, [
                                         _createVNode(_component_q_toggle, {
                                           "model-value": _ctx.memory.preference,
                                           label: _ctx.labels.remember,
@@ -2813,7 +2836,7 @@
                                     : _createCommentVNode("", true),
                                   _createElementVNode("div", { class: "text-caption m-muted q-ml-xl q-mb-sm" }, _toDisplayString(_ctx.labels.memoryNote), 1),
                                   (_ctx.canvasOn)
-                                    ? (_openBlock(), _createElementBlock("div", { key: 1 }, [
+                                    ? (_openBlock(), _createElementBlock("div", { key: 2 }, [
                                         _createVNode(_component_q_toggle, {
                                           "model-value": _ctx.canvasExternal,
                                           label: _ctx.labels.settingsCanvasExternal,
@@ -2824,7 +2847,7 @@
                                     : _createCommentVNode("", true),
                                   (_ctx.surfaces)
                                     ? (_openBlock(), _createElementBlock("div", {
-                                        key: 2,
+                                        key: 3,
                                         class: "text-caption q-mt-md",
                                         id: "m-assist-settings-surfaces"
                                       }, _toDisplayString(_ctx.labels.settingsAppliesTo) + ": " + _toDisplayString(_ctx.surfaces), 1))

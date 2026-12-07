@@ -56,6 +56,8 @@ pub struct Tab {
 
 /// The General row of the memory gate.
 pub const MEMORY: &str = "memory";
+/// The General row of the user's name for Assist (docs/ai/Assist.md "The assistant's name"), edited with Enter.
+pub const NAME: &str = "name";
 
 /// One row: what it is, whether it is on, and why it cannot change when it cannot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,6 +80,9 @@ pub struct Settings {
     pub filters: [String; 4],
     pub at: usize,
     pub loading: bool,
+    /// The user's name for Assist (empty: none) and the name without one, from `general.name`; `None` from a server
+    /// without it.
+    pub name: Option<(String, String)>,
 }
 
 fn text(value: &Value, name: &str) -> String {
@@ -136,10 +141,30 @@ impl Settings {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
-        self.lists[0] = vec![
+        self.name = general.get("name").map(|name| {
+            let default = Some(text(name, "default"))
+                .filter(|default| !default.is_empty())
+                .unwrap_or_else(|| "Assist".to_string());
+            (text(name, "value"), default)
+        });
+        self.lists[0] = Vec::new();
+        if let Some((value, default)) = &self.name {
+            self.lists[0].push(Row {
+                id: NAME.to_string(),
+                label: if value.is_empty() {
+                    format!("Name: {default} (the default)")
+                } else {
+                    format!("Name: {value}")
+                },
+                detail: "what you call your assistant; its replies use it from the next conversation".to_string(),
+                on: true,
+                ..Row::default()
+            });
+        }
+        self.lists[0].extend([
             Row {
                 id: MEMORY.to_string(),
-                label: "Assist may remember what I ask".to_string(),
+                label: format!("{} may remember what I ask", self.shown_name()),
                 detail: "what it remembers is still used when this is off".to_string(),
                 on: memory,
                 ..Row::default()
@@ -152,7 +177,7 @@ impl Settings {
                 locked: true,
                 ..Row::default()
             },
-        ];
+        ]);
         self.lists[1] = rows("tools")
             .into_iter()
             .map(|tool| Row {
@@ -287,6 +312,21 @@ impl Settings {
         self.at = 0;
     }
 
+    /// The name the user knows Assist by: theirs, else the default.
+    pub fn shown_name(&self) -> String {
+        match &self.name {
+            Some((value, _)) if !value.is_empty() => value.clone(),
+            Some((_, default)) => default.clone(),
+            None => "Assist".to_string(),
+        }
+    }
+
+    /// The user's name for Assist when the row at is General's name row: what Enter edits.
+    pub fn name_at(&self) -> Option<String> {
+        let at_name = self.tab().kind.is_empty() && self.shown().get(self.at).is_some_and(|row| row.id == NAME);
+        at_name.then(|| self.name.as_ref().map(|(value, _)| value.clone()).unwrap_or_default())
+    }
+
     /// Space: the row at turned the other way at once, and the call that says so to the server: `POST settings`
     /// (`kind`, `id`, `on`, `agentId`), or for General's memory row `POST memory` (op `setting`). None for a row that
     /// cannot change.
@@ -294,7 +334,7 @@ impl Settings {
         let id = self
             .shown()
             .get(self.at)
-            .filter(|row| !row.locked)
+            .filter(|row| !row.locked && !(self.tab().kind.is_empty() && row.id == NAME))
             .map(|row| row.id.clone())?;
         let tab = self.tab();
         let row = self.lists[self.tab].iter_mut().find(|row| row.id == id)?;

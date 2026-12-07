@@ -113,6 +113,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                         PromptThen::SaveFind(_) => "Enter=Save  Esc=Cancel",
                         PromptThen::AssistText => "Alt+Enter=Send  Esc=Back to the composer",
                         PromptThen::AssistConfirm | PromptThen::AssistCode(_) => "Enter=Confirm  Esc=Cancel",
+                        PromptThen::AssistName => "Enter=Save (empty: the default)  Esc=Cancel",
                         _ => "Enter=Send  Esc=Cancel",
                     }
                     .to_string(),
@@ -783,7 +784,10 @@ fn settings_box(paint: &mut Painter, settings: &crate::assist::settings::Setting
         }
         for (at, row) in shown.iter().enumerate() {
             let mark = if at == settings.at { ">" } else { " " };
+            let named = tab.kind.is_empty() && row.id == crate::assist::settings::NAME;
             let state = match (row.locked, row.on) {
+                // the name is text, edited with Enter
+                _ if named => "[.]",
                 (true, true) => "[=]",
                 (true, false) => "[-]",
                 (false, true) => "[x]",
@@ -808,7 +812,11 @@ fn settings_box(paint: &mut Painter, settings: &crate::assist::settings::Setting
         "Applies to Assist in the browser and the terminal from the next message.",
         room,
     ));
-    lines.push("Space=On/off  Tab=Next list  type to filter  Esc=Close".to_string());
+    lines.push(if tab.kind.is_empty() {
+        "Space=On/off  Enter=Edit the name  Tab=Next list  Esc=Close".to_string()
+    } else {
+        "Space=On/off  Tab=Next list  type to filter  Esc=Close".to_string()
+    });
     let rows = usize::from(canvas.height.saturating_sub(2));
     if lines.len() > rows {
         // keep the tabs and the filter on top and the hints below; the rows scroll to the one at

@@ -143,8 +143,9 @@ function build(ec, sri, options) {
             pushFailed: ec.l10n.localize('Could not turn on notifications on this device'),
             // the drawer's rail toggle
             expandMenu: ec.l10n.localize('Expand the menu'), collapseMenu: ec.l10n.localize('Collapse the menu'), resizeMenu: ec.l10n.localize('Resize the menu'),
-            // Assist (js/WebrootAssist.js; its other texts are moqui.assist.labels)
-            assist: ec.l10n.localize('Assist'), askAssist: ec.l10n.localize('Ask Assist') }
+            // Assist (js/WebrootAssist.js; its other texts are moqui.assist.labels); {name} is the agent's name as the user
+            // knows it (their own name for Assist), filled in the page
+            assist: ec.l10n.localize('Assist'), askAssist: ec.l10n.localize('Ask {name}') }
     }
 }
 

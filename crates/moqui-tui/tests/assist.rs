@@ -559,6 +559,62 @@ fn settings_from_the_pane_list_filter_and_turn_off() {
     assert!(!view.screen_text(100, 40).contains("Assist settings"));
 }
 
+/// `GET settings` with the user's name for Assist (`general.name`, docs/ai/Assist.md "The assistant's name").
+fn settings_named(name: Option<&str>) -> Value {
+    let mut answer = settings_answer(true);
+    answer["general"]["name"] = json!({"value": name, "default": "Assist"});
+    answer
+}
+
+/// General's name row: Enter edits it in a prompt, the name is posted as `settings` kind `name`, and the pane calls
+/// the agent by it at once.
+#[test]
+fn the_users_name_for_assist_is_set_in_settings_and_shown_in_the_pane() {
+    let (mut view, link, _) = asked("");
+    link.answer_json("/assist/settings", BTreeMap::new(), settings_named(None));
+    let named = params(&[
+        ("kind", "name"),
+        ("value", "Pip"),
+        ("agentId", "assist"),
+        ("surface", "tui"),
+    ]);
+    link.answer_json("/assist/settings", named.clone(), settings_named(Some("Pip")));
+    press(&mut view, Key::F(10));
+    press(&mut view, Key::Char('s'));
+    press(&mut view, Key::BackTab);
+    let text = view.screen_text(100, 40);
+    for shown in [
+        "[General]",
+        "> [.] Name: Assist (the default)",
+        "[x] Assist may remember what I ask",
+        "Enter=Edit the name",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    // Enter opens the prompt; the name typed is posted, then the lists read again as the server has them
+    link.answer_json(
+        "/assist/settings",
+        params(&[("agentId", "assist"), ("surface", "tui")]),
+        settings_named(Some("Pip")),
+    );
+    press(&mut view, Key::Enter);
+    assert!(view
+        .screen_text(100, 40)
+        .contains("Your assistant's name (empty: Assist)"));
+    typed(&mut view, "Pip");
+    press(&mut view, Key::Enter);
+    let calls = assist_calls(&link, "settings");
+    assert!(calls.contains(&named), "{calls:?}");
+    let text = view.screen_text(100, 40);
+    assert!(
+        text.contains("> [.] Name: Pip") && text.contains("Pip may remember what I ask"),
+        "{text}"
+    );
+    press(&mut view, Key::Escape);
+    let text = view.screen_text(180, 50);
+    assert!(text.contains("Pip · New conversation"), "{text}");
+}
+
 /// Quick toggles of several rows each go to the server at once, none replacing another that waits.
 #[test]
 fn quick_settings_toggles_all_post() {

@@ -1484,6 +1484,7 @@ impl Turn {
                         .unwrap_or_else(|| "the user".to_string()),
                     language_name: prompt::language_name(fact("locale").as_deref()),
                     room_name: crate::chat::room_name(facade, &conversation_id).unwrap_or_default(),
+                    agent_name: crate::name::assistant_name(&self.agent.agent_id, &self.run.user_id, self.run.surface),
                     ..PromptVars::default()
                 };
                 let constitution = self

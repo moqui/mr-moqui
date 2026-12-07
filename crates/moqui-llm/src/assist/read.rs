@@ -135,9 +135,18 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 .into_iter()
                 .map(|tier| tier.as_str())
                 .collect();
+            // the user's own name for Assist (crate::name), else the agent's
+            let user_name = (agent.agent_id == crate::name::AGENT_ID)
+                .then(|| crate::name::user_name(&caller.user_id))
+                .flatten();
+            let name = match user_name {
+                Some(name) => name,
+                None if agent.name.is_empty() => agent.agent_id.clone(),
+                None => agent.name.clone(),
+            };
             json!({
                 "agentId": agent.agent_id,
-                "name": if agent.name.is_empty() { agent.agent_id.clone() } else { agent.name.clone() },
+                "name": name,
                 "description": text_of(row, "description"),
                 "tier": agent.tier.map(|tier| tier.as_str()),
                 "tierFixed": agent.tier.is_some(),

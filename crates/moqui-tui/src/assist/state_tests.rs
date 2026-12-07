@@ -18,6 +18,7 @@ use serde_json::json;
 const ME: Ctx = Ctx {
     client_id: "tui-1",
     follow_on: true,
+    agent_name: "Assist",
 };
 
 fn event(seq: u64, kind: &str, payload: Value) -> Value {

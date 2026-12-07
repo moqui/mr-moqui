@@ -92,15 +92,18 @@ pub(super) fn read(caller: &Caller, params: &Params) -> Answer {
     answer(caller, &chosen, &withheld)
 }
 
-/// `POST settings`: `kind` (`tool`, `permission` or `authz`), `id` or `ids` (a list, or JSON text of one), `on`
-/// (true removes the user's rows, false adds them), `surface` and `agentId` as for the read. Answers the lists as the
-/// read does. Two changes at once both hold: a row another call made meanwhile is taken as made.
+/// `POST settings`: `kind` (`tool`, `permission` or `authz`; `name` is [`change_name`]), `id` or `ids` (a list, or JSON
+/// text of one), `on` (true removes the user's rows, false adds them), `surface` and `agentId` as for the read. Answers
+/// the lists as the read does. Two changes at once both hold: a row another call made meanwhile is taken as made.
 pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
+    if params.text("kind").as_deref() == Some("name") {
+        return change_name(caller, params);
+    }
     let kind = params
         .text("kind")
         .as_deref()
         .and_then(Kind::parse)
-        .ok_or_else(|| DrawerError::invalid("kind is tool, permission or authz"))?;
+        .ok_or_else(|| DrawerError::invalid("kind is tool, permission, authz or name"))?;
     let on = params
         .flag("on")
         .ok_or_else(|| DrawerError::invalid("on (true or false) is required"))?;
@@ -132,6 +135,19 @@ pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
     }
     let withheld = withhold::load_withheld(&caller.user_id)?;
     answer(caller, &chosen, &withheld)
+}
+
+/// `POST settings` with `kind` `name`: `value` is the user's name for Assist ([`crate::name::clean`]; 400 with the reason
+/// when it is not one), and empty clears it. Answers as the read does.
+fn change_name(caller: &Caller, params: &Params) -> Answer {
+    let name = params
+        .text("value")
+        .map(|value| crate::name::clean(&value))
+        .transpose()
+        .map_err(DrawerError::invalid)?;
+    moqui_core::user::set_preference(crate::name::PREFERENCE, name.as_deref())
+        .map_err(|error| DrawerError::invalid(error.to_string()))?;
+    read(caller, params)
 }
 
 /// Add (off) or remove (on) the caller's rows of `kind` for `ids`, in one transaction.
@@ -403,6 +419,8 @@ fn answer(caller: &Caller, chosen: &Chosen, withheld: &Withheld) -> Answer {
         "general": {
             "memory": {"preference": crate::memory::preference(&caller.user_id, llm.conf().assist.memory_default)},
             "canvasExternal": super::read::canvas_external(&caller.user_id),
+            // the user's name for Assist (null when none) and the name without one
+            "name": {"value": crate::name::user_name(&caller.user_id), "default": crate::name::DEFAULT_NAME},
             "surfaces": surfaces,
         },
         "off": {"tools": off(&tools), "permissions": off(&permissions), "authorizations": off(&authorizations)},

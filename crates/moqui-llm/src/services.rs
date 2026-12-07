@@ -1157,6 +1157,11 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
             .or_else(|| fact("username"))
             .unwrap_or_else(|| "the user".to_string()),
         language_name: prompt::language_name(fact("locale").as_deref()),
+        agent_name: if user_id.is_empty() {
+            crate::name::DEFAULT_NAME.to_string()
+        } else {
+            crate::name::assistant_name(&agent_id, &user_id, surface)
+        },
         ..PromptVars::default()
     };
     // another user's memory is their content: it is shown only for the viewer's own user

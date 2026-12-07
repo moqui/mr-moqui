@@ -180,6 +180,15 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
         "# {}",
         text_of(conversation, "title").unwrap_or_else(|| "Conversation".to_string())
     )];
+    // the agent as the user knows it: their own name for Assist on the drawer and the terminal (crate::name)
+    let surface = text_of(conversation, "surfaceEnumId")
+        .and_then(|surface| crate::prompt::Surface::parse(&surface))
+        .unwrap_or_default();
+    let agent_name = crate::name::assistant_name(
+        &text_of(conversation, "agentId").unwrap_or_default(),
+        &text_of(conversation, "userId").unwrap_or_default(),
+        surface,
+    );
     for (index, message) in messages.iter().enumerate() {
         let message_id = text_of(message, "messageId").unwrap_or_default();
         let parts = quietly(|| {
@@ -201,7 +210,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             let who = if text_of(message, "role").as_deref() == Some("user") {
                 "You"
             } else {
-                "Assist"
+                agent_name.as_str()
             };
             let date = when(message, "createdDate");
             let head = if date.is_empty() {

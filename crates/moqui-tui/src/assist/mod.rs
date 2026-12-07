@@ -200,6 +200,21 @@ impl Assist {
         self.client_id.clone()
     }
 
+    /// The agent's name as the user knows it, from the bootstrap: for `assist` their own name for it (docs/ai/Assist.md
+    /// "The assistant's name"); "Assist" before the bootstrap.
+    pub fn agent_name(&self) -> String {
+        self.agent_name_ref().to_string()
+    }
+
+    fn agent_name_ref(&self) -> &str {
+        self.bootstrap
+            .as_ref()
+            .and_then(|boot| boot.agents.iter().find(|(id, _)| *id == self.agent_id))
+            .map(|(_, name)| name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Assist")
+    }
+
     pub fn client_id_now(&self) -> &str {
         &self.client_id
     }
@@ -214,6 +229,7 @@ impl Assist {
         state::Ctx {
             client_id: &self.client_id,
             follow_on: !self.follow_off,
+            agent_name: self.agent_name_ref(),
         }
     }
 

@@ -4940,8 +4940,9 @@
                     source = { selected: !sel.empty, from: sel.from, to: sel.to, text: sel.empty ? moqui.richText.toPlain(this.local) : editor.state.doc.textBetween(sel.from, sel.to, "\n\n") };
                 } else return;
                 const languages = item.key === "translate" && assist.textLanguages ? assist.textLanguages() : [];
-                this.proposal = { token: "", key: item.key, state: "loading", label: assist.labels.proposing, source, plain: this.isPlain, text: "",
-                    error: "", labels: assist.labels, languages, language: languages.length ? languages[0].code : "" };
+                const labels = assist.namedLabels ? assist.namedLabels() : assist.labels;
+                this.proposal = { token: "", key: item.key, state: "loading", label: labels.proposing, source, plain: this.isPlain, text: "",
+                    error: "", labels, languages, language: languages.length ? languages[0].code : "" };
                 this.runProposal();
             },
             // The proposal's action on the text it was asked for (its source, whatever the selection is now), in the language
@@ -9660,7 +9661,7 @@
         // rows each; a source prefix only the provider groups of its sources. The provider groups of input.lead (the
         // current app's switcher sources, those with a prefix: Comms' Chat rooms) come first with no prefix, before
         // Screens, so a few letters and Enter open one. Every row is a copy with its index in the whole list (the arrow keys
-        // move over it).
+        // move over it). With input.ask the last group asks Assist the text, by input.assistName (the user's own name for it).
         groups(query, input) {
             const given = input || {};
             const labels = given.labels || {};
@@ -9705,8 +9706,11 @@
             // the last group: Ask Assist the text (given.ask: Assist is there for this user), alone after ?
             if (given.ask && text && (query.mode === "all" || query.mode === "ask")) {
                 const asked = text.length > 80 ? text.slice(0, 79) + "…" : text;
+                // the agent's name as the user knows it (their own name for Assist, docs/ai/Assist.md) in place of {name}
+                const name = given.assistName || labels.assist || "Assist";
+                const ask = (labels.askAssist || "Ask {name}").split("{name}").join(name);
                 out.push({ key: "ask", label: labels.assist || "Assist", icon: "sym_o_auto_awesome",
-                    rows: [{ ask: true, text, title: (labels.askAssist || "Ask Assist") + " ‘" + asked + "’", icon: "sym_o_auto_awesome" }] });
+                    rows: [{ ask: true, text, title: ask + " ‘" + asked + "’", icon: "sym_o_auto_awesome" }] });
             }
             let index = 0;
             out.forEach((group) => group.rows.forEach((row) => { row.index = index; index += 1; }));
@@ -9952,7 +9956,8 @@
             groups() {
                 const root_ = this.$root;
                 return palette.groups(this.query, { recent: root_.paletteRecent, screens: root_.paletteScreens, savedFinds: root_.paletteSavedFinds,
-                    actions: root_.paletteActions, remote: this.remote, labels: root_.labels, ask: !!root_.assistOn, lead: root_.paletteLead || [] });
+                    actions: root_.paletteActions, remote: this.remote, labels: root_.labels, ask: !!root_.assistOn, lead: root_.paletteLead || [],
+                    assistName: moqui.assist && moqui.assist.agentName ? moqui.assist.agentName() : "" });
             },
             // a lead group (the current app's switcher) may answer this text: Enter waits for the answer
             leadWanted() { return this.query.mode === "all" && !!this.query.text && (this.$root.paletteLead || []).length > 0; },
@@ -10623,7 +10628,7 @@
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", recent: "Recent",
         screens: "Screens", savedFinds: "Saved finds", actions: "Actions", more: "More", noResults: "Nothing found",
         paletteHint: "Search screens, records and actions", paletteEmpty: "Type to search screens, records, people and actions",
-        paletteKeys: "↑ ↓ to move, Enter to open, Ctrl+Enter in a new tab", assist: "Assist", askAssist: "Ask Assist",
+        paletteKeys: "↑ ↓ to move, Enter to open, Ctrl+Enter in a new tab", assist: "Assist", askAssist: "Ask {name}",
         expandMenu: "Expand the menu", collapseMenu: "Collapse the menu", resizeMenu: "Resize the menu",
         // the account menu's Theme, and the Appearance dialog
         theme: "Theme", appearance: "Appearance", appearanceMode: "Mode", modeLight: "Light", modeDark: "Dark", modeAuto: "Auto (system)", colorScheme: "Color scheme",

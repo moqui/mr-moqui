@@ -27,6 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ExamplePerm"
             fromDate="1265184000000" thruDate=""/>
     <moqui.security.UserLoginHistory userId="EX_JOHN_DOE" fromDate="1265184000000" successfulLogin="Y"/>
+    <!-- his own name for Assist (docs/ai/Assist.md "The assistant's name") -->
+    <moqui.security.UserPreference userId="EX_JOHN_DOE" preferenceKey="ASSIST_NAME" preferenceValue="Pip"/>
 
     <!-- ========== Artifact Tarpit Example ========== -->
     <moqui.security.ArtifactGroup artifactGroupId="ALL_SCREENS" description="All Screens"/>

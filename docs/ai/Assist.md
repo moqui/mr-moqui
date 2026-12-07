@@ -154,6 +154,33 @@ read-only: a deny is never turned off.
 - **What the agent is told.** The drawer prompt says the user can turn things off and that what is off is off; the
   `discover` tool marks a result `off` and names the item; refusals name it.
 
+## The assistant's name
+
+A user may give Assist a name of their own ("Pip"): the user preference `ASSIST_NAME` (a `UserPreferenceKey`
+enumeration, so the UserAccount screens offer it). The demo user `john.doe` calls his Pip. The code is
+`crates/moqui-llm/src/name.rs`.
+
+- **What a name is** (`name::clean`): one to three words, at most 32 characters, of letters (any script, with their
+  marks), apostrophes, hyphens and periods, starting with a letter, and not only a word said before a name ("hey",
+  "ok"). Spaces are collapsed. A stored value that is not a name (set by hand) is logged and not used.
+- **Where it applies.** The system agent `assist` on the user's own surfaces: the drawer and the terminal show it
+  (bootstrap's `agents[].name` for `assist`), and the prompt of their drawer and terminal runs calls the agent by it
+  (`${agentName}` in `prompt/core.md`, `name::assistant_name`). Other agents keep the names their admins gave them,
+  and their prompts say "Assist" as before. Chat keeps "Assist": there the agent is one chat user (`_AGENT_ASSIST_`)
+  that every member of a room sees, and the node room's commands are answered by Node. The Markdown export names the
+  agent's turns by it.
+- **When.** The drawer and the terminal show a new name at once. The model is told it from the next conversation: a
+  conversation's prompt prefix is frozen when it starts.
+- **Setting it.** Settings › General in the drawer (a text field) and in the terminal (the Name row, Enter), over
+  `POST settings` with `kind` `name` ([below](#get-settings-post-settings)); empty goes back to "Assist".
+- **The wake word.** The name is what voice listens for: in a call (Assist in calls, plans/Machine-Learning.md §2.8)
+  and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
+  heard text begins with it (after up to two words like "hey"), and `Some("")` for the name alone. It takes speech to
+  text's ways with a name: any case and punctuation, accents, the words joined by any space, hyphen or period, a
+  doubled last letter ("Pipp"), and one letter off in a word of five or more letters. A word that only begins with the
+  name ("Pipeline", "Pip's") and the name later in a sentence do not wake. Once a user has a name only it wakes their
+  assistant ("Assist, …" does not); with none, "Assist" does (`name::wake_name`).
+
 ## The calls
 
 ### `GET bootstrap`
@@ -188,7 +215,8 @@ What the drawer needs before anything else.
   `dialects` are the canvas dialects the drawer offers it (built on this server, with the drawer's `ui.write:<name>`
   capability, and named by the agent's `canvasDialects`, empty being `openui` only): `openui`, and `vue-sfc` for an
   agent that names it. `features.canvas` says whether any agent has one; `features.canvasExternal` is the user's
-  preference `ASSIST_CANVAS_EXTERNAL` (a Vue SFC canvas may open other sites and show their images).
+  preference `ASSIST_CANVAS_EXTERNAL` (a Vue SFC canvas may open other sites and show their images). The `name` of
+  `assist` is the user's own name for it when they have one ([The assistant's name](#the-assistants-name)).
 - `features.screenFollow` is false on a server without the screen sessions (no follow events will come);
   `features.preview` says whether approvals can be previewed (the sim overlay); `admin` and `audit` are the user's
   `AgentAdmin` and `AgentAudit`, for the admin `/` commands.
@@ -353,7 +381,8 @@ The history's own calls (plans/archive/LLM-A2A-Assist2.md AS24), on the user's o
   `{"conversationId", "recordEntityName", "recordId"}`.
 - **`exportConversation`**: `conversationId`. The transcript as Markdown: the title, each message's text (the
   user's turns and the agent's answers; no reasoning, tool calls or tool results), and each run's approvals after its
-  last message (the target, the decision, who and when, the feedback; never the arguments).
+  last message (the target, the decision, who and when, the feedback; never the arguments). The agent's turns are
+  headed by its name as the user knows it ([The assistant's name](#the-assistants-name)).
   `{"conversationId", "fileName", "markdown"}`.
 
 Archived or not, a conversation is deleted with its runs, messages and files 365 days after its last message
@@ -515,7 +544,8 @@ user may not use on that surface is 404.
 
 ```json
 {"agentId": "assist", "surface": "drawer", "surfaces": ["drawer", "tui"],
- "general": {"memory": {"preference": true}, "canvasExternal": false, "surfaces": ["drawer", "tui"]},
+ "general": {"memory": {"preference": true}, "canvasExternal": false, "name": {"value": "Pip", "default": "Assist"},
+             "surfaces": ["drawer", "tui"]},
  "off": {"tools": 1, "permissions": 0, "authorizations": 2},
  "tools": [{"name": "run_tool", "kind": "builtin|service|remote|other", "classification": "READ", "description": "…",
             "on": true}],
@@ -531,7 +561,9 @@ An item turned off that the user no longer holds stays listed with `on: false` a
 on. `POST`: `kind` (`tool`, `permission` or `authz`), `id` or `ids` (a list or its JSON text, at most 500), `on`, and
 `agentId`/`surface` as for `GET`; it answers the lists again. Turning off something the user does not hold, `AgentUse`
 or a deny-only group is 400; turning on deletes the caller's own row. The General tab's memory gate and "Other sites"
-use the `memory` call and the `ASSIST_CANVAS_EXTERNAL` preference.
+use the `memory` call and the `ASSIST_CANVAS_EXTERNAL` preference. `general.name` is the user's name for Assist (`value`,
+null when none) and the name without one (`default`); `POST` with `kind` `name` and `value` sets it (400 `invalid`
+with the reason when it is not a name, [The assistant's name](#the-assistants-name)), and an empty `value` clears it.
 
 ### `GET mentions`
 
@@ -991,10 +1023,10 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   kept for …". A completed run's done line has Save as skill
   (`features.saveSkill`), which opens the skill editor on the draft.
 - **Settings** (`m-assist-settings`, "Settings…" in the header menu): a large dialog, full screen on a phone, with the
-  tabs General (Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
+  tabs General (the assistant's name, Follow, Remember, Other sites), Tools, Permissions and Authorizations. Each list has a filter, its counts
   and Turn all on / Turn all off for the rows shown; a row's toggle saves at once (an error puts it back), a locked row
   shows why, a deny row is read only, and an authorization opens to its artifacts. The note above the tabs says where
-  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle).
+  the settings apply. The terminal's F10 menu has the same lists (Settings: filter, Space to toggle, Enter on the Name row).
 - **Panes**: Memory (the memories with add, edit and forget, "Assist may remember what I ask" with "only for this
   conversation", and the user's lessons with their status and Delete for a proposed one) and My skills (open and edit,
   retire, share for review), from the header menu, which also toggles the permanent memory gate.
@@ -1024,7 +1056,7 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   on a rich-text field `[data-assist-text-actions]`, `[data-assist-text-action=rewrite|shorten|translate|grammar]`,
   `[data-assist-text-proposal][data-state]`, `[data-assist-text-apply=replace|insert|discard]`; Settings
   `#m-assist-settings-item`, `#m-assist-settings` (`-close`, `-note`, `-error`, `-tabs`,
-  `-tab-general|tools|permissions|authorizations`, `-general`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
+  `-tab-general|tools|permissions|authorizations`, `-general`, `-name`, `-memory`, `-canvas-external`, `-surfaces`, `-filter`,
   `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
@@ -1035,7 +1067,10 @@ work on its text.
 **Labels.** The drawer's labels (`moqui.assist.labels`) are English in the script and localized once when Assist starts,
 through the page's l10n catalog (`moqui.l10n.localize`, [Qvt-Client](../ui/Qvt-Client.md)), as the chat card's are; the
 English stays in `moqui.assist.labelsEn`. mr-l10n carries their es and zh rows (`EsWebrootDelta.xml`,
-`ZhWebrootDelta.xml`); a label's `{placeholders}` are kept in its translation.
+`ZhWebrootDelta.xml`); a label's `{placeholders}` are kept in its translation. A label where the agent acts ("Ask
+{name}", "{name} filled") has `{name}`, filled with the agent's name as the user knows it (`moqui.assist.agentName()`:
+the picked agent's from the bootstrap, for `assist` the user's own name); a label of the feature ("Assist settings",
+the button) keeps "Assist".
 
 ## The canvas
 

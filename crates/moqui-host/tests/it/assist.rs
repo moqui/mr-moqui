@@ -260,6 +260,7 @@ fn the_drawer_calls_over_http_on_postgres() {
         .unwrap();
     assert_eq!(assist["tiers"], json!(["fast", "thorough"]), "{boot}");
     assert_eq!(assist["tierFixed"], false);
+    assert_eq!(assist["name"], "Pip", "john's own name for Assist (demo data): {boot}");
     assert!(boot["secretFields"]["contains"]
         .as_array()
         .unwrap()
@@ -411,7 +412,11 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_eq!(status, 200, "{exported}");
     let markdown = exported["markdown"].as_str().unwrap_or_default();
     assert!(markdown.starts_with("# Pricing questions\n"), "{markdown}");
-    assert!(markdown.contains("**You**") && markdown.contains("**Assist**"), "{markdown}");
+    // john's own name for Assist (his demo preference ASSIST_NAME) names the agent's turns
+    assert!(
+        markdown.contains("**You**") && markdown.contains("**Pip**"),
+        "{markdown}"
+    );
     assert_eq!(exported["fileName"], "Pricing-questions.md");
     let (status, _) = ann.post("exportConversation", &json!({"conversationId": conversation_id}));
     assert_eq!(status, 404);
@@ -2288,6 +2293,36 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(withheld_rows(&factory, "AST_ANN").len(), 2);
     let (status, _) = ann.get("settings", "agentId=no_such_agent");
     assert_eq!(status, 404);
+
+    // her own name for Assist (docs/ai/Assist.md "The assistant's name"): none at first, set, refused, cleared
+    let assist_name = |client: &Client| {
+        let (status, boot) = client.get("bootstrap", "");
+        assert_eq!(status, 200, "{boot}");
+        find(&boot["agents"], "agentId", "assist")["name"].clone()
+    };
+    assert_eq!(
+        settings["general"]["name"],
+        json!({"value": null, "default": "Assist"}),
+        "{settings}"
+    );
+    assert_eq!(assist_name(&ann), "Assist");
+    let (status, named) = ann.post("settings", &json!({"kind": "name", "value": "  Pip "}));
+    assert_eq!(status, 200, "{named}");
+    assert_eq!(named["general"]["name"]["value"], "Pip", "{named}");
+    assert_eq!(assist_name(&ann), "Pip");
+    for bad in ["Pipeline!!", "Pip the very helpful one", "hey"] {
+        let (status, refused) = ann.post_form("settings", &[("kind", "name"), ("value", bad)]);
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (400, Some("invalid")),
+            "{bad}: {refused}"
+        );
+    }
+    assert_eq!(assist_name(&ann), "Pip", "a refused name leaves hers");
+    let (status, cleared) = ann.post("settings", &json!({"kind": "name", "value": ""}));
+    assert_eq!(status, 200, "{cleared}");
+    assert_eq!(cleared["general"]["name"]["value"], Json::Null, "{cleared}");
+    assert_eq!(assist_name(&ann), "Assist");
 
     // summarize answers over its transition
     let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));

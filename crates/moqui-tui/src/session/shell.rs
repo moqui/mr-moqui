@@ -154,6 +154,8 @@ pub enum PromptThen {
     AssistConfirm,
     /// The code of the user's second factor after that password (kept until it is sent with the code).
     AssistCode(crate::assist::Secret),
+    /// The user's name for Assist (Settings › General): `POST settings` with `kind` `name`; empty clears it.
+    AssistName,
 }
 
 /// The shared shell publishes browser links; terminal screens live under the matching apps mount.
