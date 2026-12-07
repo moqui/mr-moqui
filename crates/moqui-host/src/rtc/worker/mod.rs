@@ -65,7 +65,7 @@ use self::speaking::Say;
 use self::speech::Voices;
 use super::agent::{message_pcm, pcm_message, IN_RATE, OUT_RATE};
 use super::transport::{self, ChannelTransport, Msg, Received, Transport};
-use super::voice::{frames_ms, voiced, Gate, Step, MIN_SPEECH};
+use super::voice::{frames_ms, voiced, Gate, Step, MIN_SPEECH, PRE_ROLL_SAMPLES};
 
 /// The URL scheme of the built-in worker.
 pub(crate) const SCHEME: &str = "local:";
@@ -466,6 +466,9 @@ struct Turn {
 /// The session's hearing: the gate and the turn, on the session's thread.
 struct Listener {
     gate: Gate,
+    /// While the gate is closed, the last [`super::voice::PRE_ROLL`] heard, which a turn starts with (with `hear`
+    /// `turns`): a soft first sound is quieter than the gate.
+    lead: Vec<f32>,
     /// The frames heard: the heard clock.
     heard: u64,
     turn: Option<Turn>,
@@ -479,12 +482,19 @@ impl Listener {
         let at_ms = self.heard * FRAME_MS;
         self.heard += 1;
         match self.gate.step(voiced(pcm)) {
-            Step::Silent => return,
+            Step::Silent => {
+                if self.hearing.is_some() {
+                    self.lead.extend(pcm.iter().map(|sample| f32::from(*sample) / 32_768.0));
+                    let over = self.lead.len().saturating_sub(PRE_ROLL_SAMPLES);
+                    self.lead.drain(..over);
+                }
+                return;
+            }
             Step::Opened => {
                 self.turn = Some(Turn {
                     start_ms: at_ms,
                     announced: false,
-                    pending: Vec::new(),
+                    pending: std::mem::take(&mut self.lead),
                 });
             }
             Step::Open => {}
@@ -622,6 +632,7 @@ fn session(mut worker: ChannelTransport, defaults: &Map<String, Json>, resolve: 
     out.event(&json!({"type": "session.ready", "hear": options.hear.name(), "transcribe": hears, "speak": speaks}));
     let mut listener = Listener {
         gate: Gate::default(),
+        lead: Vec::new(),
         heard: 0,
         turn: None,
         hearing,

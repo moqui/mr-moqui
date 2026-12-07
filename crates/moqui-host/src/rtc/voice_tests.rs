@@ -67,3 +67,38 @@ fn speech_opens_the_gate_and_a_pause_ends_the_stretch() {
     assert_eq!(gate.frames(), 5);
     assert!(!gate.close().expect("open").enough());
 }
+
+/// A chunk starts with the 200 ms before the frame that opened the gate, so a soft first sound is in it; a chunk cut at
+/// the longest length is followed by one with none (no audio twice).
+#[test]
+fn a_chunk_starts_with_the_audio_just_before_the_speech() {
+    assert_eq!(PRE_ROLL_SAMPLES, 3_200);
+    let mut chunker = Chunker::new();
+    // a second of quiet (a soft sound under the gate), then 400 ms of speech and a pause
+    let quiet = tone(40.0, FRAME);
+    let loud = tone(8_000.0, FRAME);
+    for _ in 0..50 {
+        assert_eq!(chunker.push(Some(&quiet), Duration::from_secs(5)), None);
+    }
+    for _ in 0..20 {
+        assert_eq!(chunker.push(Some(&loud), Duration::from_secs(5)), None);
+    }
+    let mut chunk = None;
+    for _ in 0..30 {
+        chunk = chunk.or(chunker.push(None, Duration::from_secs(5)));
+    }
+    let chunk = chunk.expect("the pause ends the chunk");
+    // 200 ms before, 400 ms of speech, 600 ms of pause, at 16 kHz
+    assert_eq!(chunk.len(), PRE_ROLL_SAMPLES + 16 * 1_000);
+    assert!(
+        chunk[..PRE_ROLL_SAMPLES].iter().any(|sample| *sample != 0),
+        "the quiet sound is kept"
+    );
+    // a long talk cut at a second: the next chunk goes on from where the first stopped
+    let mut chunks = Vec::new();
+    for _ in 0..100 {
+        chunks.extend(chunker.push(Some(&loud), Duration::from_secs(1)));
+    }
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[1].len(), 16_000, "no pre-roll after a cut: {}", chunks[1].len());
+}

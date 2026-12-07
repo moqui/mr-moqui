@@ -95,7 +95,8 @@ A `say`'s `opts` (`voice`, `language`, `speed`) are over these for that say.
 
 **Hearing.** The room's audio (less the agent's) goes through the level gate captions use (−50 dBov, 20 ms frames). A
 turn starts at the first speech and is announced once it has 300 ms of speech (a click is not a turn); it ends after
-600 ms of silence, or at 30 s. Each announced turn is streamed to speech to text about 100 ms at a time and finished at
+600 ms of silence, or at 30 s. Its audio starts 200 ms before the frame that opened the gate (`voice::PRE_ROLL`): a soft
+first sound, such as the "p" of a name said first, is quieter than the gate and would be lost. Each announced turn is streamed to speech to text about 100 ms at a time and finished at
 its end (on an endpoint model, which has no stream, the turn is sent whole at its end). Speech announced while the agent
 talks (a say queued or speaking, or its audio still playing) is barge-in.
 

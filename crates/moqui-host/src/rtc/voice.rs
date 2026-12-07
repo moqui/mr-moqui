@@ -21,6 +21,9 @@
 //!   [`MIN_SPEECH`] of speech is not enough ([`Closed::enough`]): a cough, a click.
 //! - [`Chunker`] is captions' use of it ([`super::captions`]): one leg's 48 kHz audio cut into chunks of speech at
 //!   16 kHz, at a pause or at the longest chunk.
+//! - A chunk or turn starts [`PRE_ROLL`] before the frame that opened the gate: a soft first sound (the "p" of "Pip, …")
+//!   is quieter than the gate and would be cut off, and speech to text then hears another word ("Hip"), which loses
+//!   a wake word most of all (docs/ai/Assist.md "The assistant's name").
 //!
 //! The worker ([`super::worker`]) gates the 16 kHz audio the bridge sends it with the same [`Gate`].
 
@@ -37,6 +40,10 @@ pub(crate) const PAUSE: Duration = Duration::from_millis(600);
 pub(crate) const MIN_SPEECH: Duration = Duration::from_millis(300);
 /// The rate speech goes to speech to text at.
 pub(crate) const SPEECH_RATE: u32 = 16_000;
+/// The audio before the gate opened that a chunk or turn starts with.
+pub(crate) const PRE_ROLL: Duration = Duration::from_millis(200);
+/// [`PRE_ROLL`] in samples at [`SPEECH_RATE`].
+pub(crate) const PRE_ROLL_SAMPLES: usize = PRE_ROLL.as_millis() as usize * SPEECH_RATE as usize / 1_000;
 
 /// The milliseconds of `frames` 20 ms frames.
 pub(crate) fn frames_ms(frames: u32) -> u64 {
@@ -150,7 +157,7 @@ impl Gate {
 /// One leg's audio cut into chunks of speech (captions).
 pub(crate) struct Chunker {
     resampler: Resampler,
-    /// The chunk so far, at 16 kHz.
+    /// The chunk so far, at 16 kHz; while the gate is closed, the last [`PRE_ROLL`] of the leg's audio.
     samples: Vec<i16>,
     gate: Gate,
 }
@@ -171,17 +178,16 @@ impl Chunker {
 
     /// The leg's next 20 ms at 48 kHz (`None`: it sent nothing); a finished chunk at 16 kHz when this frame ends one.
     pub(crate) fn push(&mut self, pcm: Option<&[i16]>, max_chunk: Duration) -> Option<Vec<i16>> {
-        match self.gate.step(pcm.is_some_and(voiced)) {
-            Step::Silent => return None,
-            Step::Opened => {
-                self.samples.clear();
-                self.resampler = Resampler::new(moqui_rtc::audio::RATE, SPEECH_RATE);
-            }
-            Step::Open => {}
-        }
+        let step = self.gate.step(pcm.is_some_and(voiced));
         match pcm {
             Some(pcm) => self.resampler.process(pcm, &mut self.samples),
             None => self.resampler.process(&[0; FRAME], &mut self.samples),
+        }
+        if step == Step::Silent {
+            // the pre-roll: the next chunk starts with what came just before it
+            let over = self.samples.len().saturating_sub(PRE_ROLL_SAMPLES);
+            self.samples.drain(..over);
+            return None;
         }
         if self.gate.paused() || u128::from(frames_ms(self.gate.frames())) >= max_chunk.as_millis() {
             return self.finish();
@@ -192,7 +198,8 @@ impl Chunker {
     /// Ends the chunk (a pause, the longest chunk, the leg leaving): its samples, when it had enough speech.
     pub(crate) fn finish(&mut self) -> Option<Vec<i16>> {
         let closed = self.gate.close()?;
-        closed.enough().then(|| std::mem::take(&mut self.samples))
+        let chunk = std::mem::take(&mut self.samples);
+        closed.enough().then_some(chunk)
     }
 }
 
