@@ -421,6 +421,72 @@ fn speak_refuses_with_no_binding_a_model_not_built_in_an_external_user_and_a_spe
     assert_eq!(error.code, "quota", "{error}");
 }
 
+/// The call agent's worker keeps each sentence and turn as an `LlmCall` with its estimated use and no price on the
+/// built-in engine, counted against the user's quota, which the cached check then refuses.
+#[test]
+fn a_call_agent_s_speech_calls_are_kept_and_its_quota_is_checked() {
+    use crate::speech::{quota_exceeded, record_speech_call, SpeechCall, SpeechUse};
+    let (context, facade) = test_factory(r#"<bind feature="speak" model="tts"/>"#);
+    let _entered = context.enter();
+    let factory = context.factory();
+    let target = crate::facade(factory)
+        .registry(&facade)
+        .resolve_feature(FEATURE)
+        .unwrap();
+    let failed = SpeechError::new("failed", "the model failed");
+    for (used, outcome) in [
+        (
+            SpeechUse::Spoken {
+                chars: 20,
+                audio_ms: 1_500,
+            },
+            Ok(()),
+        ),
+        (
+            SpeechUse::Heard {
+                audio_ms: 5_000,
+                chars: 40,
+            },
+            Ok(()),
+        ),
+        (SpeechUse::Spoken { chars: 8, audio_ms: 0 }, Err(&failed)),
+    ] {
+        let call = SpeechCall {
+            target: &target,
+            user_id: Some("AGENT_SPEAKS"),
+            client_id: "call-agent:CS1",
+            used,
+            took: Duration::from_millis(300),
+            outcome,
+        };
+        record_speech_call(factory, &call);
+    }
+    let calls = facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .eq("clientId", Value::string("call-agent:CS1"))
+        .list()
+        .unwrap();
+    assert_eq!(calls.len(), 3);
+    let field = |call: &moqui_core::entity::EntityValue, name: &str| {
+        call.get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let mut inputs: Vec<String> = calls.iter().map(|call| field(call, "inputTokens")).collect();
+    inputs.sort();
+    assert_eq!(
+        inputs,
+        ["160", "2", "5"],
+        "chars / 4, and the audio heard at 32 bytes a millisecond / 1000"
+    );
+    assert!(calls.iter().all(|call| field(call, "userId") == "AGENT_SPEAKS"));
+    assert!(calls.iter().any(|call| field(call, "errorClass") == "server"));
+    // the calls count against the user's quota (the conf's 50 tokens a day): spent, while another user is not
+    assert_eq!(quota_exceeded(factory, "AGENT_FRESH").unwrap(), None);
+    assert!(quota_exceeded(factory, "AGENT_SPEAKS").unwrap().is_some());
+}
+
 /// A text of this run's own, so a cache left by an earlier run is not found.
 fn unique(text: &str) -> String {
     let nanos = std::time::SystemTime::now()

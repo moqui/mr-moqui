@@ -962,6 +962,7 @@ fn deliver_signal(message: &TopicMessage) {
                         session: body.get("session").and_then(Json::as_object).cloned().unwrap_or_default(),
                         events: list("events"),
                         room_events: list("roomEvents"),
+                        user: Some(text("userId")).filter(|id| !id.is_empty()),
                     };
                     if !options.leg.is_empty() {
                         crate::rtc::agent::start(&factory, &room, options);

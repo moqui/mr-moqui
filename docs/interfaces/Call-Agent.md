@@ -1,8 +1,9 @@
 # Voice agents in calls
 
 A voice agent is a chat room member with the `CmrAgent` role that can take part in the room's calls. Its voice comes
-from a speech worker on this machine or its private network. The media node connects the call to the worker over a
-WebSocket, the agent bridge.
+from a speech worker: the built-in one in the media node's own process (`local:`, on the server's speech models), or an
+external one on this machine or its private network over a WebSocket. The media node connects the call to the worker,
+the agent bridge; the messages and events are the same either way.
 
 ## Flow
 
@@ -15,7 +16,8 @@ WebSocket, the agent bridge.
    preferences, and a room owner may make a member an agent.
 3. That service applies the app's own rules. To join, it calls `org.moqui.call.CallAgentServices.join#AgentLeg`.
 4. `join#AgentLeg` makes an answered leg of type `CltAgent` and sends `startAgent` to the call's media node.
-5. The media node (`crates/moqui-host/src/rtc/agent.rs`) connects to the worker and runs the leg.
+5. The media node (`crates/moqui-host/src/rtc/agent.rs`) connects to the worker, or starts the built-in one, and runs
+   the leg.
 6. The worker's events go to `eventService`. That service answers with `send#AgentLeg` (`say`, `clear`).
 7. The agent leaves with `leave#AgentLeg`, when the worker goes, or when the call ends. The call ends when the last
    person leaves. An agent leg is not a person.
@@ -26,8 +28,9 @@ All three services are internal (`allow-remote="false"`).
 
 | Setting | Use |
 | --- | --- |
-| `calls/agent@url` | The worker's URL. Only `ws://`. |
-| `calls/agent@token` | The bearer token, sent as `Authorization: Bearer <token>`. |
+| `calls/agent@url` | The worker: `local:` for the built-in worker ([below](#the-built-in-worker)), with options as a query (`local:?hear=barge&voice=ryan`), or an external worker's `ws://` URL. |
+| `calls/agent@token` | The bearer token of an external worker, sent as `Authorization: Bearer <token>`. |
+| `calls/agent@local-legs` | The most agent legs on the built-in worker one node runs at once (default 1); a further one is refused `busy`. |
 | `calls/agent@token-file` | A file with the token, used when `calls/agent@token` is empty. `~/` is the home directory. |
 | `calls/agent@services` | A comma list of the services an agent's `moqui.call.agentService` preference may name. Empty: no agent is asked to join. |
 
@@ -51,7 +54,8 @@ drops all held and queued audio (barge-in).
 `eventList` names the events that go to `eventService`, in order, as `{callSessionId, callLegId, event}`. The default
 is `session.ready`, `session.error`, `turn.final`, `barge`, `ignored`, `say.first_audio`, `say.done`, `say.error`.
 The service always gets `{type: "agent.ended", reason}` at the end. The reason is `stopped`, `roomClosed`,
-`workerClosed`, `workerRefused`, `unreachable`, `refused`, `notConfigured`, `badUrl` or `tokenUnreadable`.
+`workerClosed`, `workerRefused`, `unreachable`, `refused`, `notConfigured`, `badUrl`, `tokenUnreadable` or
+`notBuiltIn` (`local:` in a build without the agent runtime).
 
 `roomEventList` names the events that every leg gets as `{rtc: "agent", leg, event}`. The default is `say.visemes`,
 `clear`, `barge`, `vad.start`, `vad.end`. The times `from_ms` and `cues[i][0]` are moved to the leg's played clock.
@@ -61,6 +65,69 @@ The service always gets `{type: "agent.ended", reason}` at the end. The reason i
 The played clock counts the agent's audio sent into the call, 20 ms per frame. It stops while the agent is silent.
 While the agent speaks, every leg gets `{rtc: "agent", leg, clock: {playedMs, queuedMs}}` every 200 ms, and once more
 when it stops.
+
+## The built-in worker
+
+`calls/agent@url` `local:` runs the worker in the media node's process (`crates/moqui-host/src/rtc/worker/`,
+plans/Machine-Learning.md §2.7), over a pair of channels instead of a socket, with no token. It needs two models
+bound in the LLM facade ([Built-in models](../ai/Built-In-Models.md#the-built-in-speech-worker)): `speak`, and with
+`hear` `turns` also `transcribe-live` (else `transcribe`), in the media node's own facade (an edge node's own
+bindings, not its local node's). A session whose models are not bound answers `session.error` (`notConfigured`), and
+the leg ends with `workerRefused`; so does one past `calls/agent@local-legs` (`busy`), and one whose principal's quota
+is spent (`quotaExceeded`).
+
+**Metering.** `join#AgentLeg` names the leg's principal to the media node: the agent user, else the call's host. Its
+`api` quota is checked when the session starts and before each say (`say.error` `quotaExceeded`) and each turn
+(`ignored` `failed`, `error` `quotaExceeded`), and each sentence spoken and each turn heard is kept as an `LlmCall`
+(`clientId` `call-agent:<callSessionId>`, its use estimated, no price on the built-in engine). A turn the session's end
+cuts is not kept.
+
+**Options** are the URL's query, with the fields of `session.start` (`join#AgentLeg`'s `sessionOptions`) over them:
+
+| Option | Use |
+| --- | --- |
+| `hear` | `turns` (the default): voice activity, turns and speech to text. `barge`: voice activity for barge-in only, no speech to text (Assist in calls, which hears through captions). |
+| `language` | An ISO 639-1 code for speech to text and for speaking; empty lets the models tell. |
+| `voice` | The voice says speak in (the Qwen3 model's speakers: `ryan`, `aiden`, ...); empty is the model's default. |
+| `speed` | The speaking speed, 1.0 the model's own. |
+
+A `say`'s `opts` (`voice`, `language`, `speed`) are over these for that say.
+
+**Hearing.** The room's audio (less the agent's) goes through the level gate captions use (−50 dBov, 20 ms frames). A
+turn starts at the first speech and is announced once it has 300 ms of speech (a click is not a turn); it ends after
+600 ms of silence, or at 30 s. Each announced turn is streamed to speech to text about 100 ms at a time and finished at
+its end (on an endpoint model, which has no stream, the turn is sent whole at its end). Speech announced while the agent
+talks (a say queued or speaking, or its audio still playing) is barge-in.
+
+**Speaking.** Says are spoken in the order they come, each sentence by sentence, as 20 ms frames of 24 kHz audio.
+Before each sentence a say waits while more than 10 s of its audio is sent and not yet played, so the media node, which
+holds 60 s, never drops any. A barge-in or a `clear` from the app stops the say being spoken and drops every say queued
+before it; the worker sends `clear`, which is what stops playback on the server. A barge-in after a say's audio was all
+made but while it still plays names that say in `barge`'s `id`: its `say.done` came already with `interrupted` false,
+and the `barge` is the report that its end was not heard.
+
+**Events.** `start_ms` and `end_ms` (of `vad.*`, `turn.final`, `ignored` and `barge`) are on the heard clock (the
+frames the bridge sent since the session started, 20 ms each), and are not moved; `from_ms` and the cues' times are on the worker's out clock (its frames sent, 20 ms each), which the
+bridge moves to the leg's played clock for the room's events.
+
+| Event | Fields |
+| --- | --- |
+| `session.ready` | `hear`, `transcribe` and `speak` (the models, as `endpoint (model)`; `transcribe` null with `hear` `barge`) |
+| `session.error` | `error` (`notConfigured`, `invalid`, `busy`, `quotaExceeded`, `failed` when its hearing or speaking broke), `message` |
+| `vad.start` | `start_ms` |
+| `vad.end` | `start_ms`, `end_ms` (the end of the speech, before the pause) |
+| `turn.final` | `text`, `language`, `start_ms`, `end_ms`, `took_ms` (from the turn's end to its text) |
+| `ignored` | `reason` (`noText`: no words heard; `failed`, with `error` and `message`), `start_ms`, `end_ms` |
+| `barge` | `id` (the say it cut: being spoken, or spoken and still playing; else null), `start_ms` |
+| `clear` | none |
+| `say.first_audio` | `id`, `from_ms`, `latency_ms` (from the say's arrival) |
+| `say.visemes` | `id`, `from_ms`, `cues`: `[[ms, shape], ...]`, every 200 ms of audio and at the say's end. The shapes come from the audio's energy (the models give no phoneme timings): `X` at rest, `B` nearly closed, `C` open, `D` wide open. A cue is given where the shape changes. |
+| `say.done` | `id`, `interrupted` (stopped or dropped by a barge-in or a clear), `audio_ms` (the audio sent) |
+| `say.error` | `id`, `error`, `message`: a sentence was not spoken; the rest of the say is not, and no `say.done` follows |
+
+The session's end (`session.end`, the leg leaving, the call ending) cancels the model calls at their next step. On a
+CPU, Qwen3-TTS-0.6B speaks slower than real time, so a long say stalls as it plays; a GPU keeps up for about one leg
+([Built-in models, Performance](../ai/Built-In-Models.md#performance)).
 
 ## In the browser
 

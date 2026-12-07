@@ -274,8 +274,8 @@ fn fake_speech_is_a_tone_in_frames_of_80_ms_that_stops_when_refused() {
     // twice the rate, half the frames (rounded up); an empty text still has a frame
     let mut fast = 0;
     let options = SpeakOptions {
-        voice: None,
         rate: Some(2.0),
+        ..SpeakOptions::default()
     };
     FakeEngine
         .speak(

@@ -1074,7 +1074,9 @@ impl LocalEngine for BuiltIn {
         on_frame: &mut dyn FnMut(&[f32], &[Timing]) -> bool,
         call: &Call<'_>,
     ) -> Result<(), LocalError> {
-        let session = self.session(model, Mode::Tts, Json::Null, call)?;
+        // the language as a session option, as the stream's is: the script reads it under each call's own
+        let extra = serde_json::json!({"language": options.language});
+        let session = self.session(model, Mode::Tts, extra, call)?;
         let request = Request::Speak {
             text: text.to_string(),
             voice: options.voice.clone(),

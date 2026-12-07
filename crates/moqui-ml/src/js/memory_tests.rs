@@ -15,7 +15,8 @@
 //! A model script's memory (plans/Machine-Learning.md §2.1.4): a tiny transformer block written in JavaScript on random
 //! weights with real names decodes 50 steps with `scope` around each and its live tensors do not grow; without `scope`
 //! the tensors' declared bytes make the collector run under a small heap cap (D25), while holding them hits the cap;
-//! `scope`, `keep` and `dispose` free what they should, and a disposed tensor says so.
+//! `scope`, `keep` and `dispose` free what they should, and a disposed tensor says so; with the count of calls on,
+//! `memory()` gives the bindings called and the time in them.
 
 use super::test_util::{js, runtime_with};
 
@@ -102,6 +103,24 @@ fn a_transformer_block_decodes_fifty_steps_without_growing() {
         r["tokens"].as_array().unwrap().iter().all(|t| t.as_u64().unwrap() < 50),
         "{report}"
     );
+}
+
+#[test]
+fn counted_calls_give_the_bindings_called_and_the_time_in_them() {
+    // the count is process-wide; another test turning it off at the same time is not a case (only this one sets it)
+    super::count_calls(true);
+    let js = js();
+    let r: serde_json::Value = serde_json::from_str(&js.text(
+        "const before = ec.ml.memory();
+         ec.ml.scope(() => { const a = ec.ml.ones(64, 64); for (let i = 0; i < 10; i++) a.matmul(a); });
+         const after = ec.ml.memory();
+         JSON.stringify({calls: after.calls - before.calls, ms: after.native_ms - before.native_ms})",
+    ))
+    .unwrap();
+    super::count_calls(false);
+    // scope, ones, ten matmuls (each `a.matmul` a binding) and the second memory (a call counts itself)
+    assert_eq!(r["calls"], 13, "{r}");
+    assert!(r["ms"].as_f64().unwrap() > 0.0, "{r}");
 }
 
 #[test]

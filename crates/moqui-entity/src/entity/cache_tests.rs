@@ -887,6 +887,8 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.llm.LlmCallSummary",
         "moqui.llm.LlmEndpoint",
         "moqui.llm.LlmFeatureBinding",
+        "moqui.llm.LlmLocalModel",
+        "moqui.llm.LlmLocalModelSpeed",
         "moqui.llm.LlmModel",
         "moqui.llm.LlmModelAlias",
         "moqui.llm.LlmModelCapability",

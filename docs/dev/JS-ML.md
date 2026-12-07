@@ -198,6 +198,10 @@ or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(n
 `prefix(p)`, `meta(key?)`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
 absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
 ([moqui-ml](../../crates/moqui-ml/README.md)); floating point loads at float32 on the CPU unless a dtype is asked for.
+The session holds each whole load (not only what its layers use) until it ends, so a script may drop the state dict
+once its layers are made and the layers' weights stay the shared copy
+([Built-In-Models, Sessions](../ai/Built-In-Models.md#sessions)). What a session loads only accumulates until then:
+load in `load()`, not per request.
 A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes one from tensors (tests, derived
 weights).
 
@@ -310,8 +314,11 @@ Still, free what you are done with:
 - **`x.dispose()`** or **`ec.ml.dispose(value)`** frees a tensor object's hold on its storage now; the storage goes
   when nothing else holds it (another view, a cache, a layer). A method of a freed tensor throws
   `<method>: the tensor was disposed`.
-- **`ec.ml.memory()`** gives `{tensors, bytes, scopes}`: the live tensor objects, the bytes they declare and the
-  open scopes. A regression test fails a script whose live tensors or bytes grow per step.
+- **`ec.ml.memory()`** gives `{tensors, bytes, scopes, calls, native_ms}`: the live tensor objects, the bytes they
+  declare and the open scopes. A regression test fails a script whose live tensors or bytes grow per step. `calls`
+  and `native_ms` are the `ec.ml` calls the runtime made and the milliseconds spent in them, for measuring a script's
+  overhead: they count only while a measurement has turned the count on (`moqui_ml::js::count_calls`, never on in a
+  server), and stay 0 until it is. `scope` and `require` are counted but not timed, since they run script code.
 
 ## Errors
 

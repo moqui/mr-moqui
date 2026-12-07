@@ -66,7 +66,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
         (0, 4, 0)
     );
     assert_eq!(defaults.idle_unload_minutes, 30);
-    assert_eq!(defaults.device, DeviceKind::Cpu);
+    assert_eq!(defaults.device, DeviceKind::Auto);
     assert_eq!(defaults.isolation, Isolation::InProcess);
 
     let set = MlSettings::read(runtime, |name| {
