@@ -19,9 +19,15 @@
 //!
 //! postgresql_embedded's own `bundled` feature did this from a build script that compiled a second HTTP and TLS stack
 //! (reqwest, rustls, aws-lc) for the build machine, about two minutes of CPU on every clean build.
+//!
+//! On x86-64 Linux it also links the libxml2 forwarding library (`build/xmlshim.rs`), which the binary carries.
 
 use std::io::Read;
 use std::path::PathBuf;
+
+#[cfg(feature = "embedded-postgres")]
+#[path = "build/xmlshim.rs"]
+mod xmlshim;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=MOQUI_PG_ARCHIVE");
@@ -59,7 +65,15 @@ fn main() {
             archive.display()
         );
     }
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("postgresql.tar.gz");
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    #[cfg(feature = "embedded-postgres")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+    {
+        println!("cargo:rerun-if-changed=build/xmlshim.rs");
+        xmlshim::build(&out_dir);
+    }
+    let out = out_dir.join("postgresql.tar.gz");
     std::fs::write(&out, &bytes).unwrap_or_else(|err| panic!("could not write {}: {err}", out.display()));
     println!("cargo:rustc-env=MOQUI_PG_VERSION={version}");
 }

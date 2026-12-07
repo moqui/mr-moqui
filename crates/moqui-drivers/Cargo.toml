@@ -14,7 +14,7 @@ publish.workspace = true
 [features]
 # Postgres embedded in the process (theseus archive, staged by build.rs).
 # Its dumps can be sealed to an age recipient (database-backup@recipient, SEC-CLI-114): moqui-lib's age.
-embedded-postgres = ["postgres", "dep:postgresql_embedded", "dep:tar", "dep:flate2", "dep:close_fds", "moqui-lib/age"]
+embedded-postgres = ["postgres", "dep:cc", "dep:postgresql_embedded", "dep:tar", "dep:flate2", "dep:close_fds", "moqui-lib/age"]
 postgres = ["dep:postgres-protocol", "dep:postgres-types", "dep:fallible-iterator", "dep:rustls", "dep:webpki-roots", "dep:socket2"]
 mysql = ["dep:mysql"]
 
@@ -43,8 +43,10 @@ socket2 = { workspace = true, optional = true }
 [target.'cfg(unix)'.dependencies]
 close_fds = { workspace = true, optional = true }
 
-# build.rs stages and checks the Postgres archive of embedded-postgres.
+# build.rs stages and checks the Postgres archive of embedded-postgres, and on x86-64 Linux links its libxml2
+# forwarding library with cc (build/xmlshim.rs).
 [build-dependencies]
+cc = { workspace = true, optional = true }
 tar = { workspace = true }
 flate2 = { workspace = true }
 

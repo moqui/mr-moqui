@@ -973,10 +973,10 @@ mod cluster {
     /// `postgres` needs `libxml2.so.2`. When the host lacks it, [`crate::xmlshim`] puts a shim in the install's
     /// `lib`, which [`install`] has unpacked before `setup` runs initdb.
     fn provide_libxml2(settings: &Settings) -> Result<(), Error> {
-        let Some(host) = crate::xmlshim::needed() else {
+        if !crate::xmlshim::needed() {
             return Ok(());
-        };
-        crate::xmlshim::provide(&settings.installation_dir.join("lib"), &host)
+        }
+        crate::xmlshim::provide(&settings.installation_dir.join("lib"))
     }
 
     /// Unpack [`ARCHIVE`] into `install_dir` (`<install>/<version>`) when it is not there yet. The archive's top

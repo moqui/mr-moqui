@@ -136,7 +136,7 @@ fn embedded_cluster_queries_stream_cache_and_drops() {
     let library_path = std::env::var_os("LD_LIBRARY_PATH");
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     assert_eq!(std::env::var_os("LD_LIBRARY_PATH"), library_path);
-    if crate::xmlshim::needed().is_some() {
+    if crate::xmlshim::needed() {
         let shim = dir.join("install").join(SHIPPED_VERSION).join("lib/libxml2.so.2");
         assert!(shim.is_file(), "{} missing", shim.display());
         assert!(!dir.join("unpack").exists());
@@ -156,7 +156,13 @@ fn embedded_cluster_queries_stream_cache_and_drops() {
     let buffers = show(&mut conn, "shared_buffers");
     assert!(buffers == "128MB" || buffers == "131072kB", "shared_buffers={buffers}");
 
-    let selected = conn.query_once("SELECT 1", &[]).unwrap();
+    // through the libxml2 shim where the host has only libxml2.so.16 (xmlshim): a forwarded function runs
+    let selected = conn
+        .query_once(
+            "SELECT cardinality(xpath('/root/item', '<root><item/></root>'::xml))",
+            &[],
+        )
+        .unwrap();
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].columns[0].1, Value::I32(1));
 
