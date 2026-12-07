@@ -6541,7 +6541,7 @@
               ], 10, ["id", "data-stacked"]))
             }
         } },
-        "m-date-period": { hash: "7e6e9c", make: function (Vue) {
+        "m-date-period": { hash: "5cc75b5e", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -6687,7 +6687,7 @@
                           default: _withCtx(() => [
                             _createVNode(_component_q_tooltip, null, {
                               default: _withCtx(() => [
-                                _createTextVNode(_toDisplayString(_ctx.controlLabels.choosePeriod), 1)
+                                _createTextVNode(_toDisplayString(_ctx.periodDates || _ctx.controlLabels.choosePeriod), 1)
                               ]),
                               _: 1
                             }),
@@ -6706,11 +6706,12 @@
                                     name: _ctx.name+'_period',
                                     "bg-color": _ctx.changed(_ctx.name+'_period'),
                                     "stack-label": "",
-                                    label: "Period",
-                                    options: _ctx.datePeriods,
+                                    label: _ctx.controlLabels.period,
+                                    options: _ctx.periodOptions,
+                                    clearable: _ctx.allowEmpty,
                                     form: _ctx.form,
                                     behavior: "menu"
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "options", "form"]),
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "label", "options", "clearable", "form"]),
                                   _createVNode(_component_q_select, {
                                     dense: "",
                                     outlined: "",
@@ -6723,11 +6724,12 @@
                                     name: _ctx.name+'_poffset',
                                     "bg-color": _ctx.changed(_ctx.name+'_poffset'),
                                     "stack-label": "",
-                                    label: "Offset",
-                                    options: _ctx.dateOffsets,
+                                    label: _ctx.controlLabels.offset,
+                                    options: _ctx.offsetOptions,
+                                    clearable: _ctx.allowEmpty,
                                     form: _ctx.form,
                                     behavior: "menu"
-                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "options", "form"])
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "bg-color", "label", "options", "clearable", "form"])
                                 ])
                               ]),
                               _: 1
@@ -14613,6 +14615,191 @@
                     }
                   : undefined
               ]), 1040, ["label", "prefix", "model-value", "onUpdate:modelValue", "type", "for", "name", "size", "maxlength", "form", "loading", "rules", "disable", "bg-color", "mask", "fill-mask", "reverse-fill-mask", "autocomplete"]))
+            }
+        } },
+        "m-time-range": { hash: "4dde9a37", make: function (Vue) {
+            const { createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, withModifiers: _withModifiers, withKeys: _withKeys, normalizeClass: _normalizeClass } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_q_date = _resolveComponent("q-date")
+              const _component_q_popup_proxy = _resolveComponent("q-popup-proxy")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
+              const _component_q_list = _resolveComponent("q-list")
+              const _component_q_menu = _resolveComponent("q-menu")
+              const _component_q_field = _resolveComponent("q-field")
+              const _directive_close_popup = _resolveDirective("close-popup")
+
+              return (_openBlock(), _createElementBlock("div", { class: "m-time-range row no-wrap items-center" }, [
+                _createElementVNode("input", {
+                  type: "hidden",
+                  name: _ctx.fromName,
+                  value: _ctx.fields[_ctx.fromName] || '',
+                  form: _ctx.form
+                }, null, 8, ["name", "value", "form"]),
+                _createElementVNode("input", {
+                  type: "hidden",
+                  name: _ctx.thruName,
+                  value: _ctx.fields[_ctx.thruName] || '',
+                  form: _ctx.form
+                }, null, 8, ["name", "value", "form"]),
+                _createVNode(_component_q_field, {
+                  dense: "",
+                  outlined: "",
+                  "stack-label": "",
+                  label: _ctx.label,
+                  for: _ctx.id,
+                  class: "cursor-pointer",
+                  style: {"min-width":"14em"},
+                  tabindex: "0",
+                  role: "button",
+                  "aria-haspopup": "dialog",
+                  "aria-expanded": _ctx.open ? 'true' : 'false',
+                  "aria-label": _ctx.labels.choose + (_ctx.rangeText ? ': ' + _ctx.rangeText : ''),
+                  onKeydown: [
+                    _withKeys(_withModifiers($event => (_ctx.open = true), ["prevent"]), ["enter"]),
+                    _withKeys(_withModifiers($event => (_ctx.open = true), ["prevent"]), ["space"])
+                  ]
+                }, {
+                  prepend: _withCtx(() => [
+                    _createVNode(_component_q_icon, {
+                      name: "schedule",
+                      size: "xs"
+                    })
+                  ]),
+                  control: _withCtx(() => [
+                    _createElementVNode("div", {
+                      id: _ctx.id,
+                      class: "self-center no-outline"
+                    }, _toDisplayString(_ctx.rangeText), 9, ["id"])
+                  ]),
+                  append: _withCtx(() => [
+                    _createVNode(_component_q_icon, { name: "arrow_drop_down" })
+                  ]),
+                  default: _withCtx(() => [
+                    (_ctx.tooltip || _ctx.rangeDetail)
+                      ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 0 }, {
+                          default: _withCtx(() => [
+                            _createTextVNode(_toDisplayString(_ctx.tooltip || _ctx.rangeDetail), 1)
+                          ]),
+                          _: 1
+                        }))
+                      : _createCommentVNode("", true),
+                    _createVNode(_component_q_menu, {
+                      modelValue: _ctx.open,
+                      "onUpdate:modelValue": $event => ((_ctx.open) = $event),
+                      class: "m-time-range-menu",
+                      onBeforeShow: _ctx.reset
+                    }, {
+                      default: _withCtx(() => [
+                        _createElementVNode("div", { class: "row no-wrap q-pa-sm q-gutter-md" }, [
+                          _createElementVNode("div", {
+                            class: "column q-gutter-y-sm",
+                            style: {"min-width":"15em"}
+                          }, [
+                            _createElementVNode("div", { class: "text-caption text-weight-medium" }, _toDisplayString(_ctx.labels.custom), 1),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.parts, (part) => {
+                              return (_openBlock(), _createBlock(_component_q_input, {
+                                key: part.key,
+                                dense: "",
+                                outlined: "",
+                                "stack-label": "",
+                                label: part.label,
+                                modelValue: _ctx.drafts[part.key],
+                                "onUpdate:modelValue": $event => ((_ctx.drafts[part.key]) = $event),
+                                class: _normalizeClass('m-time-range-' + part.key),
+                                onKeydown: _withKeys(_withModifiers(_ctx.apply, ["prevent"]), ["enter"])
+                              }, {
+                                append: _withCtx(() => [
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    round: "",
+                                    dense: "",
+                                    size: "sm",
+                                    icon: "event",
+                                    "aria-label": part.pick,
+                                    onClick: _withModifiers(() => {}, ["stop"])
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_popup_proxy, {
+                                        cover: "",
+                                        "transition-show": "scale",
+                                        "transition-hide": "scale"
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _withDirectives(_createVNode(_component_q_date, {
+                                            "model-value": _ctx.dayOf(_ctx.drafts[part.key]),
+                                            mask: "YYYY-MM-DD",
+                                            "today-btn": "",
+                                            "onUpdate:modelValue": (day) => { _ctx.drafts[part.key] = day; }
+                                          }, null, 8, ["model-value", "onUpdate:modelValue"]), [
+                                            [_directive_close_popup]
+                                          ])
+                                        ]),
+                                        _: 2
+                                      }, 1024)
+                                    ]),
+                                    _: 2
+                                  }, 1032, ["aria-label", "onClick"])
+                                ]),
+                                _: 2
+                              }, 1032, ["label", "modelValue", "onUpdate:modelValue", "class", "onKeydown"]))
+                            }), 128)),
+                            _createElementVNode("div", { class: "text-caption text-grey-7" }, _toDisplayString(_ctx.labels.hint), 1),
+                            _createVNode(_component_q_btn, {
+                              dense: "",
+                              unelevated: "",
+                              "no-caps": "",
+                              color: "primary",
+                              class: "m-time-range-apply",
+                              label: _ctx.labels.apply,
+                              onClick: _ctx.apply
+                            }, null, 8, ["label", "onClick"])
+                          ]),
+                          _createElementVNode("div", { class: "column" }, [
+                            _createElementVNode("div", { class: "text-caption text-weight-medium" }, _toDisplayString(_ctx.labels.quick), 1),
+                            _createVNode(_component_q_list, {
+                              dense: "",
+                              class: "m-time-range-quick",
+                              style: {"columns":"2"}
+                            }, {
+                              default: _withCtx(() => [
+                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.quickRanges, (range) => {
+                                  return _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: range.from + '|' + range.thru,
+                                    clickable: "",
+                                    active: range.from === _ctx.fields[_ctx.fromName] && range.thru === (_ctx.fields[_ctx.thruName] || 'now'),
+                                    onClick: $event => (_ctx.choose(range))
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(range.text), 1)
+                                        ]),
+                                        _: 2
+                                      }, 1024)
+                                    ]),
+                                    _: 2
+                                  }, 1032, ["active", "onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
+                                }), 128))
+                              ]),
+                              _: 1
+                            })
+                          ])
+                        ])
+                      ]),
+                      _: 1
+                    }, 8, ["modelValue", "onUpdate:modelValue", "onBeforeShow"])
+                  ]),
+                  _: 1
+                }, 8, ["label", "for", "aria-expanded", "aria-label", "onKeydown"])
+              ]))
             }
         } },
         "m-tree-item": { hash: "cca8c87d", make: function (Vue) {

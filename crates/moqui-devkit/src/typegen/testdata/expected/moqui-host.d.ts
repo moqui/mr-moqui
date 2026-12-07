@@ -975,7 +975,9 @@ interface MoquiUserFacade {
     serverGrant(purpose: string, subject: string, ttlSeconds?: number | null): string;
     /** Whether the token is a serverGrant of this purpose and subject that has not expired; false for a null token. */
     checkServerGrant(purpose: string, subject: string, token: string | null): boolean;
-    /** Such as "This Month (2026-11-01 to 2026-11-30)". */
+    /** The range a period choice gives, in words: "Last 90 Days" for 30d at -3, "This Month", "2 Quarters Ago"; localized. */
+    getPeriodLabel(period: string, poffset?: string | number | null): string;
+    /** The label, the date it counts from and its dates: "Last 90 Days from 2026-10-17 (2026-07-19 to 2026-10-17)". */
     getPeriodDescription(period: string, poffset?: string | number | null, pdate?: string | null): string;
     /** The effective time as a Date. */
     getNowCalendar(): Date;
@@ -2515,8 +2517,8 @@ interface MoquiMl {
     keep<T>(value: T): T;
     /** Frees the tensors in `value` (a tensor, or arrays and plain objects of them) now. */
     dispose(value: unknown): void;
-    /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes. */
-    memory(): { tensors: number; bytes: number; scopes: number };
+    /** The live tensor objects, the bytes they declare (a loaded weight and its views declare 0), the open scopes; with the engine's count of calls on (a measurement's, `moqui_ml::js::count_calls`), the `ec.ml` calls made and the milliseconds spent in them, else 0. */
+    memory(): { tensors: number; bytes: number; scopes: number; calls: number; native_ms: number };
 }
 
 // ---- from the Rust constants ----

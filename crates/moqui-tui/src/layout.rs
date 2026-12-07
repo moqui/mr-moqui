@@ -1703,8 +1703,12 @@ fn lay_field(id: &str, title: &str, widget: &Widget, mode: LabelMode, label_widt
         Widget::TextLine { size, .. } if *size > 0 => usize::try_from(*size).unwrap_or(VALUE_DEFAULT) + 2,
         Widget::TextArea { .. } => room,
         Widget::DateTime { .. } => 20,
-        Widget::DateFind { .. } | Widget::DatePeriod { .. } => 30,
+        Widget::DateFind { .. } => 30,
+        // the period choice and, for a range, from – thru
+        Widget::DatePeriod { .. } => 50,
         Widget::RangeFind { .. } => 24,
+        // the range's name and its two texts
+        Widget::TimeRange { .. } => 56,
         Widget::Check { options, .. } | Widget::Radio { options, .. } => options
             .iter()
             .map(|choice| display_width(&choice.label) + 6)

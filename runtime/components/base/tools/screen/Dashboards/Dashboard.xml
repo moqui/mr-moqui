@@ -257,8 +257,7 @@
                     <field name="definitionId"><default-field><hidden/></default-field></field>
                     <field name="panelId"><default-field><hidden/></default-field></field>
                     <field name="variableValuesJson" from="JSON.stringify(dashboardDefinition.variableValues || {})"><default-field><hidden/></default-field></field>
-                    <field name="from"><default-field title="From"><text-line/></default-field></field>
-                    <field name="thru"><default-field title="Through"><text-line/></default-field></field>
+                    <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
                     <field name="refresh"><default-field><submit text="Refresh"/></default-field></field>
                 </form-single>
             </widgets></section>

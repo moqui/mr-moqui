@@ -40,8 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="systemMessageRemoteId"/>
     <parameter name="direction"/>
     <parameter name="reference"/>
-    <parameter name="fromDate"/>
-    <parameter name="thruDate"/>
+    <parameter name="initDate_period"/><parameter name="initDate_poffset"/><parameter name="initDate_pdate"/>
+    <parameter name="initDate_from"/><parameter name="initDate_thru"/>
     <parameter name="pageIndex"/>
     <parameter name="bulkIds"/>
     <parameter name="bulkAction"/>
@@ -54,7 +54,8 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 let filters = {}
                 try { filters = JSON.parse(filterJson || '{}') } catch (error) { filters = {} }
-                ec.context.putAll(Object.fromEntries(['state', 'systemMessageTypeId', 'systemMessageRemoteId', 'direction', 'reference', 'fromDate', 'thruDate', 'pageIndex']
+                ec.context.putAll(Object.fromEntries(['state', 'systemMessageTypeId', 'systemMessageRemoteId', 'direction',
+                    'reference', 'initDate_period', 'initDate_poffset', 'initDate_pdate', 'initDate_from', 'initDate_thru', 'pageIndex']
                     .map(name => [name, filters[name] == null ? null : String(filters[name])])))
                 let chosen = []
                 try { chosen = JSON.parse(targetsJson || '[]') } catch (error) { chosen = [] }
@@ -94,10 +95,13 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
+        <!-- the date-period's range, [from, thru) as millis, which the service reads -->
+        <script>const periodRange = ec.user.getPeriodRange('initDate', context); periodFrom = periodRange[0] == null ? null : ec.user.timestampMillis(periodRange[0])
+            periodThru = periodRange[1] == null ? null : ec.user.timestampMillis(periodRange[1])</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <service-call name="org.moqui.admin.OperationServices.find#Messages" out-map="found" transaction="force-new" ignore-error="true"
                 in-map="{state:(state || null), systemMessageTypeId:(systemMessageTypeId || null), systemMessageRemoteId:(systemMessageRemoteId || null),
-                    direction:(direction || null), reference:(reference || null), fromDate:(fromDate || null), thruDate:(thruDate || null),
+                    direction:(direction || null), reference:(reference || null), fromDate:periodFrom, thruDate:periodThru,
                     pageIndex:(pageIndex || 0), pageSize:50}"/>
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.messageList"/>
@@ -130,9 +134,11 @@ along with this software (see the LICENSE.md file). If not, see
             stateOptions = Array.from(found?.stateList || []).map(row => ({value: row.state, label: row.text}))
             typeOptions = Array.from(found?.typeList || []).map(row => ({value: row.systemMessageTypeId, label: row.description}))
             findValues = {state: state || 'attention', systemMessageTypeId: systemMessageTypeId, direction: direction, reference: reference,
-                fromDate: fromDate, thruDate: thruDate, systemMessageRemoteId: systemMessageRemoteId}
+                initDate_period: initDate_period, initDate_poffset: initDate_poffset, initDate_pdate: initDate_pdate,
+                    initDate_from: initDate_from, initDate_thru: initDate_thru, systemMessageRemoteId: systemMessageRemoteId}
             const filters = {state: state, systemMessageTypeId: systemMessageTypeId, systemMessageRemoteId: systemMessageRemoteId, direction: direction,
-                reference: reference, fromDate: fromDate, thruDate: thruDate, pageIndex: pageIndex}
+                reference: reference, initDate_period: initDate_period, initDate_poffset: initDate_poffset,
+                    initDate_pdate: initDate_pdate, initDate_from: initDate_from, initDate_thru: initDate_thru, pageIndex: pageIndex}
             filterJson = JSON.stringify(filters)
             // bulk recovery: what of this page may be chosen, by the action
             bulkActions = [{value: 'retry', label: ec.l10n.localize('Retry now'), flag: 'retryEligible'}, {value: 'requeue', label: ec.l10n.localize('Queue again'), flag: 'requeueEligible'},
@@ -253,7 +259,10 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="Review: ${reviewAction?.label || 'recover'} ${reviewRows.length} ${reviewRows.length === 1 ? 'message' : 'messages'}"/>
                             <box-toolbar>
                                 <link url="." text="Back to the list" icon="sym_o_close" parameter-map="{state:state, systemMessageTypeId:systemMessageTypeId,
-                                    systemMessageRemoteId:systemMessageRemoteId, direction:direction, reference:reference, fromDate:fromDate, thruDate:thruDate, pageIndex:pageIndex}"/>
+                                    systemMessageRemoteId:systemMessageRemoteId, direction:direction, reference:reference,
+                                        initDate_period:initDate_period, initDate_poffset:initDate_poffset,
+                                        initDate_pdate:initDate_pdate, initDate_from:initDate_from, initDate_thru:initDate_thru,
+                                        pageIndex:pageIndex}"/>
                             </box-toolbar>
                             <box-body>
                                 <label type="p" style="text-negative" condition="reviewFailure" text="${reviewFailure}"/>
@@ -309,13 +318,12 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field title="Reference" tooltip="A whole id: the message's, its envelope's or the other system's"><text-line size="24"/></default-field>
                     </field>
                     <field name="systemMessageRemoteId"><default-field><hidden/></default-field></field>
-                    <field name="fromDate"><default-field title="From" tooltip="Empty shows the last ${found.defaultDays} days"><date-time type="date"/></default-field></field>
-                    <field name="thruDate"><default-field title="Before"><date-time type="date"/></default-field></field>
+                    <field name="initDate"><default-field title="Date" tooltip="Empty shows the last ${found.defaultDays} days"><date-period/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout>
                         <field-row-big>
                             <field-ref name="state"/><field-ref name="systemMessageTypeId"/><field-ref name="direction"/><field-ref name="reference"/>
-                            <field-ref name="fromDate"/><field-ref name="thruDate"/><field-ref name="submitButton"/>
+                            <field-ref name="initDate"/><field-ref name="submitButton"/>
                         </field-row-big>
                     </field-layout>
                 </form-single>
@@ -324,7 +332,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="q-mb-sm">
                             <label text="Of the remote ${systemMessageRemoteId}." style="q-mr-sm"/>
                             <link url="." text="Every remote" link-type="anchor" parameter-map="{state:state, systemMessageTypeId:systemMessageTypeId, direction:direction,
-                                fromDate:fromDate, thruDate:thruDate, systemMessageRemoteId:''}"/>
+                                initDate_period:initDate_period, initDate_poffset:initDate_poffset, initDate_pdate:initDate_pdate,
+                                    initDate_from:initDate_from, initDate_thru:initDate_thru, systemMessageRemoteId:''}"/>
                         </container>
                     </widgets>
                 </section>
@@ -382,8 +391,11 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="systemMessageRemoteId"><default-field><hidden/></default-field></field>
                                     <field name="direction"><default-field><hidden/></default-field></field>
                                     <field name="reference"><default-field><hidden/></default-field></field>
-                                    <field name="fromDate"><default-field><hidden/></default-field></field>
-                                    <field name="thruDate"><default-field><hidden/></default-field></field>
+                                    <field name="initDate_period"><default-field><hidden/></default-field></field>
+                                    <field name="initDate_poffset"><default-field><hidden/></default-field></field>
+                                    <field name="initDate_pdate"><default-field><hidden/></default-field></field>
+                                    <field name="initDate_from"><default-field><hidden/></default-field></field>
+                                    <field name="initDate_thru"><default-field><hidden/></default-field></field>
                                     <field name="pageIndex"><default-field><hidden/></default-field></field>
                                     <field name="bulkIds">
                                         <default-field title="Messages">

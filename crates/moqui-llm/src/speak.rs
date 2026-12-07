@@ -195,6 +195,7 @@ fn speak_local(
     let options = SpeakOptions {
         voice: speech.voice.map(str::to_string),
         rate: speech.speed,
+        language: speech.language.map(str::to_string),
     };
     crate::local::with_permit(call, || {
         engine.speak(

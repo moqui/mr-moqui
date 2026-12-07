@@ -28,6 +28,28 @@
     // `values`, left to right, lowest at the bottom, broken where a value is not a number. A report's stat panel and
     // table cells draw it (WebrootReport.js), and a number-card's sparkline (WebrootVue.qvt.js).
     const finiteNumber = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    // The quick ranges of a time range (date math, crates/moqui-core/src/search/time.rs): the dashboard's time picker
+    // (WebrootReport.js) and a form's m-time-range (WebrootVue.qvt.js) list these, and the terminal the same
+    // (ScreenTui.js $timeChoices). Hours, days and minutes stay separate texts: Spanish gender follows the unit. Last 1
+    // hour stays singular.
+    moqui.timeRanges = [
+        ["now-5m", "now", "Last {0} minutes", 5], ["now-15m", "now", "Last {0} minutes", 15], ["now-30m", "now", "Last {0} minutes", 30], ["now-1h", "now", "Last 1 hour"],
+        ["now-3h", "now", "Last {0} hours", 3], ["now-6h", "now", "Last {0} hours", 6], ["now-12h", "now", "Last {0} hours", 12], ["now-24h", "now", "Last {0} hours", 24],
+        ["now-2d", "now", "Last {0} days", 2], ["now-7d", "now", "Last {0} days", 7], ["now-30d", "now", "Last {0} days", 30], ["now-90d", "now", "Last {0} days", 90],
+        ["now/d", "now/d", "Today"], ["now/d", "now", "Today so far"], ["now-1d/d", "now-1d/d", "Yesterday"], ["now/w", "now/w", "This week"],
+        ["now/w", "now", "This week so far"], ["now-1w/w", "now-1w/w", "Previous week"], ["now/M", "now/M", "This month"], ["now-1M/M", "now-1M/M", "Previous month"],
+        ["now/y", "now/y", "This year"], ["now-1y/y", "now-1y/y", "Previous year"]
+    ].map(([from, thru, label, count]) => ({ from, thru, label, count }));
+    // A quick range's name in the viewer's language ("Last 7 days"), or null for a range that is not one; a missing
+    // thru is now.
+    moqui.timeRangeName = (range) => {
+        if (!range || !range.from) return null;
+        const quick = moqui.timeRanges.find((item) => item.from === range.from && item.thru === (range.thru || "now"));
+        if (!quick) return null;
+        const text = moqui.l10n && typeof moqui.l10n.localize === "function" ? moqui.l10n.localize(quick.label) : quick.label;
+        return quick.count == null ? text : text.split("{0}").join(String(quick.count));
+    };
+
     moqui.sparklinePath = (values) => {
         const nums = (values || []).filter(finiteNumber).map(Number);
         if (!nums.length) return "";

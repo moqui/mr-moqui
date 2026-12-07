@@ -24,7 +24,8 @@ use moqui_lib::object::{basic_convert, Value};
 use crate::error::Error;
 
 /// The range for `period` (`day`, `week`, `weeks`, `month`, `months`, `quarter`, `year`, `7d`,
-/// `30r`, and so on), shifted by `offset` periods from `basis`, or from today when `basis` is empty.
+/// `30r`, and so on), shifted by `offset` periods from `basis`, or from today when `basis` is empty. A `r` period is
+/// plus or minus `offset` (at least one) counts of days around `basis`.
 ///
 /// # Errors
 ///
@@ -108,8 +109,11 @@ fn range_dates(period: &str, offset: i32, basis: Date) -> Result<(Date, Date), E
     let numbered = period.chars().next().is_some_and(|ch| ch.is_ascii_digit());
     if let Some(count) = period.strip_suffix('d').filter(|_| numbered) {
         let days = days_of(&period, count)?;
+        // the last N days are N days, today the last of them, as their label says ("Last 7 Days"); Java's range was
+        // one day longer
         return if offset < 0 {
-            Ok((add_days(basis, offset.saturating_mul(days))?, add_days(basis, 1)?))
+            let back = offset.saturating_mul(days).saturating_add(1);
+            Ok((add_days(basis, back)?, add_days(basis, 1)?))
         } else {
             let count = offset.checked_add(1).ok_or_else(|| offset_error(offset))?;
             Ok((basis, add_days(basis, count.saturating_mul(days))?))
@@ -117,11 +121,14 @@ fn range_dates(period: &str, offset: i32, basis: Date) -> Result<(Date, Date), E
     }
     if let Some(count) = period.strip_suffix('r').filter(|_| numbered) {
         let days = days_of(&period, count)?;
+        // an offset of 0 is the same as 1; plus or minus N days is the N days before the date, the date and the N after
+        // it, the last of them included (Java's ended a day short)
         let around = offset
             .checked_abs()
             .ok_or_else(|| offset_error(offset))?
+            .max(1)
             .saturating_mul(days);
-        return Ok((add_days(basis, -around)?, add_days(basis, around)?));
+        return Ok((add_days(basis, -around)?, add_days(basis, around.saturating_add(1))?));
     }
     match period.as_str() {
         "week" => {
@@ -263,13 +270,18 @@ mod tests {
 
     #[test]
     fn counted_ranges_look_back_forward_or_around() {
-        // Past 7 days including today, next 7 days from today, and plus or minus 7.
+        // The 7 days through today, the 7 from today, and 7 days either side of the date.
         assert_eq!(
             range("7d", -1, "2026-10-14"),
-            ("2026-10-07".into(), "2026-10-15".into())
+            ("2026-10-08".into(), "2026-10-15".into())
         );
         assert_eq!(range("7d", 0, "2026-10-14"), ("2026-10-14".into(), "2026-10-21".into()));
-        assert_eq!(range("7r", 1, "2026-10-14"), ("2026-10-07".into(), "2026-10-21".into()));
+        assert_eq!(range("7r", 1, "2026-10-14"), ("2026-10-07".into(), "2026-10-22".into()));
+        assert_eq!(range("7r", 0, "2026-10-14"), range("7r", 1, "2026-10-14"));
+        assert_eq!(
+            range("30r", -3, "2026-10-14"),
+            ("2026-07-16".into(), "2027-01-13".into())
+        );
         assert_eq!(
             range("months", -2, "2026-10-14"),
             ("2026-09-01".into(), "2026-11-01".into())

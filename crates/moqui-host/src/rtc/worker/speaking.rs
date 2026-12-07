@@ -1,0 +1,390 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The worker's speaking thread (plans/Machine-Learning.md §2.7): the says in the order they came, each spoken
+//! sentence by sentence ([`sentences`]) through the `speak` model, as 20 ms frames of 24 kHz audio on the worker's out
+//! clock.
+//!
+//! - `say.first_audio {id, from_ms, latency_ms}` follows a say's first frame (`latency_ms` from the say's arrival);
+//! - `say.visemes {id, from_ms, cues: [[ms, shape], ...]}` every [`VISEME_FRAMES`] frames and at the say's end: mouth
+//!   shapes from each frame's energy ([`shape`]), since the models give no phoneme timings; a cue is sent only where
+//!   the shape changes (and at each event's start);
+//! - `say.done {id, interrupted, audio_ms}` ends it: `interrupted` when a barge or a clear stopped it or dropped it
+//!   from the queue, `audio_ms` the audio sent (its frames, 20 ms each); `say.error {id, error, message}` ends it instead when a sentence was not spoken (the rest of the say is
+//!   not).
+//!
+//! A say's `opts` (`voice`, `language`, `speed`) are over the session's. Before each say the principal's quota is
+//! checked (`say.error` `quotaExceeded`), and before each sentence the say waits while more audio than the session's
+//! bound ([`super::MAX_AHEAD`]) is sent and not yet played, never inside a sentence. A panic here ends the session
+//! (`session.error` `failed`).
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use moqui_core::llm_hooks::SpeechError;
+use moqui_llm::local::Call;
+use moqui_llm::provider::CancelToken;
+use moqui_llm::speak::Speech;
+use moqui_rtc::audio::{level_dbov, to_i16, FRAME_MS};
+use serde_json::{json, Map, Value as Json};
+
+use super::speech::Voices;
+use super::{Options, Out, OUT_FRAME};
+
+/// The longest one sentence may take to speak.
+const SENTENCE_TIMEOUT: Duration = Duration::from_secs(120);
+/// The longest sentence spoken in one call, in characters: a longer one is cut at a comma or a space.
+pub(crate) const MAX_SENTENCE_CHARS: usize = 400;
+/// How long one wait for the play to catch up is, at most.
+const PACE_POLL: Duration = Duration::from_millis(100);
+/// A `say.visemes` event this often, in frames (200 ms).
+pub(crate) const VISEME_FRAMES: usize = 10;
+
+/// A say to speak.
+pub(crate) struct Say {
+    /// The say's `id`, as given (`null` when none).
+    id: Json,
+    text: String,
+    voice: Option<String>,
+    language: Option<String>,
+    speed: Option<f32>,
+    /// The generation it was queued in: stale once a barge or clear came after it.
+    generation: u64,
+    received: Instant,
+}
+
+impl Say {
+    /// The say of a `say` message, queued in `generation`.
+    pub(crate) fn of(message: &Map<String, Json>, generation: u64) -> Say {
+        let opts = message.get("opts").and_then(Json::as_object);
+        let text_of = |name: &str| {
+            opts.and_then(|opts| opts.get(name))
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        Say {
+            id: message.get("id").cloned().unwrap_or(Json::Null),
+            text: message
+                .get("text")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            voice: text_of("voice"),
+            language: text_of("language"),
+            speed: opts
+                .and_then(|opts| opts.get("speed"))
+                .and_then(Json::as_f64)
+                .map(|speed| speed as f32),
+            generation,
+            received: Instant::now(),
+        }
+    }
+}
+
+/// Starts the speaking thread: the queue of says, and the thread.
+///
+/// # Errors
+///
+/// `failed` when the thread did not start.
+pub(super) fn spawn(
+    voices: Arc<dyn Voices>,
+    out: Arc<Out>,
+    cancel: CancelToken,
+    options: &Options,
+    ahead: Duration,
+) -> Result<(Sender<Say>, JoinHandle<()>), SpeechError> {
+    let (says, queue) = mpsc::channel();
+    let options = options.clone();
+    let thread = std::thread::Builder::new()
+        .name("moqui-rtc-agent-speak".to_string())
+        .spawn(move || {
+            let speaker = Speaker {
+                voices: &*voices,
+                out: &out,
+                cancel: &cancel,
+                options: &options,
+                ahead,
+            };
+            let spoke = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| speaker.speak_all(&queue)));
+            if spoke.is_err() {
+                // the session cannot speak any more: it ends, rather than taking says it never answers
+                tracing::error!("the built-in call agent worker's speaking thread panicked; the session ends");
+                out.event(&json!({"type": "session.error", "error": "failed",
+                    "message": "the built-in worker's speaking failed"}));
+            }
+        })
+        .map_err(|err| SpeechError::new("failed", format!("the speaking thread did not start: {err}")))?;
+    Ok((says, thread))
+}
+
+/// The speaking thread's part of a session.
+struct Speaker<'a> {
+    voices: &'a dyn Voices,
+    out: &'a Out,
+    cancel: &'a CancelToken,
+    options: &'a Options,
+    ahead: Duration,
+}
+
+impl Speaker<'_> {
+    fn speak_all(&self, queue: &Receiver<Say>) {
+        let out = self.out;
+        for say in queue {
+            if self.cancel.is_canceled() {
+                out.done();
+                continue;
+            }
+            if say.generation != out.generation() {
+                // queued before a barge or a clear
+                out.event(&json!({"type": "say.done", "id": say.id, "interrupted": true, "audio_ms": 0}));
+                out.done();
+                continue;
+            }
+            let ended = match self.voices.check_quota() {
+                Ok(()) => {
+                    out.saying(Some(say.id.clone()));
+                    let ended = self.speak_one(&say);
+                    out.saying(None);
+                    ended
+                }
+                Err(error) => {
+                    json!({"type": "say.error", "id": say.id, "error": error.code, "message": error.message})
+                }
+            };
+            out.event(&ended);
+            out.done();
+        }
+    }
+
+    /// Waits while more than [`Speaker::ahead`] of audio sent has not played: false when the say became stale or the
+    /// session ended meanwhile.
+    fn wait_for_room(&self, generation: u64) -> bool {
+        loop {
+            if self.cancel.is_canceled() || self.out.generation() != generation {
+                return false;
+            }
+            let ahead = self.out.ahead();
+            if ahead <= self.ahead {
+                return true;
+            }
+            std::thread::sleep((ahead - self.ahead).min(PACE_POLL));
+        }
+    }
+
+    /// One say spoken: the event that ends it (`say.done` or `say.error`).
+    fn speak_one(&self, say: &Say) -> Json {
+        let (out, cancel, options) = (self.out, self.cancel, self.options);
+        let id = &say.id;
+        let generation = say.generation;
+        let mut carry: Vec<i16> = Vec::with_capacity(OUT_FRAME * 8);
+        let mut interrupted = false;
+        let mut progress = Progress::default();
+        // one frame out: false when the say is stale (a barge or a clear) or the bridge is gone
+        let send = |frame: &[i16], progress: &mut Progress| -> bool {
+            let Some(at_ms) = out.audio(generation, frame) else {
+                return false;
+            };
+            progress.frames += 1;
+            if progress.frames == 1 {
+                let latency = u64::try_from(say.received.elapsed().as_millis()).unwrap_or(u64::MAX);
+                out.say_event(
+                    generation,
+                    &json!({"type": "say.first_audio", "id": id, "from_ms": at_ms, "latency_ms": latency}),
+                );
+            }
+            if let Some(cues) = progress.visemes.push(at_ms, frame) {
+                out.say_event(generation, &visemes_event(id, &cues));
+            }
+            true
+        };
+        for sentence in sentences(&say.text) {
+            // between sentences, never inside one: the audio ahead of the play stays under the bound
+            if !self.wait_for_room(generation) {
+                interrupted = true;
+                break;
+            }
+            let speech = Speech {
+                text: &sentence,
+                voice: say.voice.as_deref().or(options.voice.as_deref()),
+                language: say.language.as_deref().or(options.language.as_deref()),
+                speed: say.speed.or(options.speed),
+            };
+            let call = Call::new(Some(Instant::now() + SENTENCE_TIMEOUT), Some(cancel));
+            let spoken = self.voices.speak(
+                &speech,
+                &mut |pcm: &[f32]| {
+                    carry.extend(pcm.iter().map(|sample| to_i16(*sample)));
+                    while carry.len() >= OUT_FRAME {
+                        let frame: Vec<i16> = carry.drain(..OUT_FRAME).collect();
+                        if !send(&frame, &mut progress) {
+                            interrupted = true;
+                            return false;
+                        }
+                    }
+                    true
+                },
+                &call,
+            );
+            if interrupted || cancel.is_canceled() {
+                interrupted = true;
+                break;
+            }
+            if let Err(error) = spoken {
+                tracing::warn!("the built-in call agent worker did not speak a sentence: {error}");
+                return json!({"type": "say.error", "id": id, "error": error.code, "message": error.message});
+            }
+        }
+        if !interrupted && !carry.is_empty() {
+            carry.resize(OUT_FRAME, 0);
+            let frame = std::mem::take(&mut carry);
+            interrupted = !send(&frame, &mut progress);
+        }
+        if !interrupted {
+            if let Some(cues) = progress.visemes.flush() {
+                out.say_event(generation, &visemes_event(id, &cues));
+            }
+        }
+        let audio_ms = progress.frames * FRAME_MS;
+        json!({"type": "say.done", "id": id, "interrupted": interrupted, "audio_ms": audio_ms})
+    }
+}
+
+/// What a say has sent so far.
+#[derive(Default)]
+struct Progress {
+    frames: u64,
+    visemes: Visemes,
+}
+
+fn visemes_event(id: &Json, cues: &[(u64, &'static str)]) -> Json {
+    let from = cues.first().map_or(0, |cue| cue.0);
+    let cues: Vec<Json> = cues.iter().map(|(at, shape)| json!([at, shape])).collect();
+    json!({"type": "say.visemes", "id": id, "from_ms": from, "cues": cues})
+}
+
+/// The mouth shape of a 20 ms frame by its energy, in the letters of Rhubarb Lip Sync's basic shapes: `X` at rest
+/// (silence), `B` nearly closed, `C` open, `D` wide open.
+pub(crate) fn shape(frame: &[i16]) -> &'static str {
+    let level = level_dbov(frame);
+    if level < -45.0 {
+        "X"
+    } else if level < -32.0 {
+        "B"
+    } else if level < -22.0 {
+        "C"
+    } else {
+        "D"
+    }
+}
+
+/// The cues of a say since its last `say.visemes`.
+#[derive(Default)]
+pub(crate) struct Visemes {
+    cues: Vec<(u64, &'static str)>,
+    frames: usize,
+}
+
+impl Visemes {
+    /// A frame at `at_ms` on the out clock: the cues to send when [`VISEME_FRAMES`] frames have gathered.
+    pub(crate) fn push(&mut self, at_ms: u64, frame: &[i16]) -> Option<Vec<(u64, &'static str)>> {
+        let shape = shape(frame);
+        if self.cues.last().is_none_or(|last| last.1 != shape) {
+            self.cues.push((at_ms, shape));
+        }
+        self.frames += 1;
+        if self.frames >= VISEME_FRAMES {
+            self.flush()
+        } else {
+            None
+        }
+    }
+
+    /// The cues gathered, if any.
+    pub(crate) fn flush(&mut self) -> Option<Vec<(u64, &'static str)>> {
+        self.frames = 0;
+        (!self.cues.is_empty()).then(|| std::mem::take(&mut self.cues))
+    }
+}
+
+/// Whether `ch` ends a sentence wherever it is (the full-width marks of Chinese and Japanese).
+fn ends_alone(ch: char) -> bool {
+    matches!(ch, '。' | '！' | '？' | '…')
+}
+
+/// Whether `ch` closes a quote or a bracket, which stays with the sentence it ends.
+fn closes(ch: char) -> bool {
+    matches!(ch, '"' | '\'' | ')' | ']' | '”' | '’' | '」')
+}
+
+/// `text` cut into sentences: after `.`, `!` or `?` before a space, after a full-width mark, and at a line break; a
+/// sentence over [`MAX_SENTENCE_CHARS`] is cut again at its last comma, semicolon or colon, else its last space, else
+/// at the length. Blank pieces are left out.
+pub(crate) fn sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\n' || ch == '\r' {
+            push_sentence(&mut out, &mut current);
+            continue;
+        }
+        current.push(ch);
+        let next_ends = chars.peek().is_none_or(|next| next.is_whitespace() || closes(*next));
+        if ends_alone(ch) || (matches!(ch, '.' | '!' | '?') && next_ends) {
+            // closing quotes and brackets stay with their sentence
+            while let Some(&next) = chars.peek() {
+                if closes(next) {
+                    current.push(next);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            push_sentence(&mut out, &mut current);
+        }
+    }
+    push_sentence(&mut out, &mut current);
+    out
+}
+
+/// The sentence so far, cut to [`MAX_SENTENCE_CHARS`] pieces, onto `out`.
+fn push_sentence(out: &mut Vec<String>, current: &mut String) {
+    let mut rest = std::mem::take(current).trim().to_string();
+    while rest.chars().count() > MAX_SENTENCE_CHARS {
+        let cut_at = rest
+            .char_indices()
+            .nth(MAX_SENTENCE_CHARS)
+            .map_or(rest.len(), |(at, _)| at);
+        let head = &rest[..cut_at];
+        let cut = head
+            .rfind([',', ';', ':', '，', '；'])
+            .map(|at| at + head[at..].chars().next().map_or(1, char::len_utf8))
+            .or_else(|| head.rfind(char::is_whitespace))
+            .filter(|at| *at > 0)
+            .unwrap_or(cut_at);
+        let (piece, tail) = rest.split_at(cut);
+        let piece = piece.trim();
+        if !piece.is_empty() {
+            out.push(piece.to_string());
+        }
+        rest = tail.trim().to_string();
+    }
+    if !rest.is_empty() {
+        out.push(rest);
+    }
+}

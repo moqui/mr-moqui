@@ -55,8 +55,7 @@
             <field name="maxDuration"><default-field title="Maximum duration (ms)"><text-line size="10"/></default-field></field>
             <field name="userId"><default-field title="User"><text-line size="20"/></default-field></field>
             <field name="queryString"><default-field title="Query"><text-line size="70"/></default-field></field>
-            <field name="from"><default-field title="From"><text-line default-value="now-7d"/></default-field></field>
-            <field name="thru"><default-field title="Through"><text-line default-value="now"/></default-field></field>
+            <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
             <field name="spanKind"><default-field title="Spans"><drop-down><option key="requests" text="Requests"/><option key="all" text="All spans"/></drop-down></default-field></field>
             <field name="order"><default-field title="Order"><drop-down><option key="newest" text="Newest first"/><option key="oldest" text="Oldest first"/></drop-down></default-field></field>
             <field name="pageSize"><default-field title="Page size"><drop-down><option key="50"/><option key="100"/><option key="250"/></drop-down></default-field></field>
@@ -68,7 +67,7 @@
                     <field-ref name="queryString"/>
                 </field-group>
                 <field-group title="Time range and results">
-                    <field-row><field-ref name="from"/><field-ref name="thru"/><field-ref name="spanKind"/></field-row>
+                    <field-row><field-ref name="timeRange"/><field-ref name="spanKind"/></field-row>
                     <field-row><field-ref name="order"/><field-ref name="pageSize"/></field-row>
                 </field-group>
                 <field-row-big><field-ref name="find"/></field-row-big>

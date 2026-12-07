@@ -36,8 +36,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="changedByUserId"/>
     <parameter name="recordKey"/>
     <parameter name="correlation"/>
-    <parameter name="fromDate"/>
-    <parameter name="thruDate"/>
+    <parameter name="changedDate_period"/><parameter name="changedDate_poffset"/><parameter name="changedDate_pdate"/>
+    <parameter name="changedDate_from"/><parameter name="changedDate_thru"/>
     <parameter name="madeBy"/>
     <parameter name="pageIndex"/>
     <parameter name="pageNoLimit"/>
@@ -45,6 +45,9 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="log"/>
 
     <actions>
+        <!-- the date-period's range, [from, thru) as millis, which the service reads -->
+        <script>const periodRange = ec.user.getPeriodRange('changedDate', context); periodFrom = periodRange[0] == null ? null : ec.user.timestampMillis(periodRange[0])
+            periodThru = periodRange[1] == null ? null : ec.user.timestampMillis(periodRange[1])</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <set field="showLog" from="mount.raw &amp;&amp; log === 'Y'"/>
         <set field="renderMode" from="sri.getRenderMode()"/>
@@ -52,7 +55,8 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- the print and the file are one bounded page of the same projection -->
         <set field="exporting" from="printing || pageNoLimit === 'true' || ['csv', 'xlsx', 'text'].includes(renderMode)"/>
         <set field="findValues" from="{category:category, auditProjectionId:auditProjectionId, changedByUserId:changedByUserId,
-            recordKey:recordKey, correlation:correlation, fromDate:fromDate, thruDate:thruDate, madeBy:(madeBy || 'people')}"/>
+            recordKey:recordKey, correlation:correlation, changedDate_period:changedDate_period, changedDate_poffset:changedDate_poffset,
+            changedDate_pdate:changedDate_pdate, changedDate_from:changedDate_from, changedDate_thru:changedDate_thru, madeBy:(madeBy || 'people')}"/>
         <if condition="mount.raw &amp;&amp; showLog">
             <entity-find entity-name="moqui.entity.EntityAuditLog" list="entityAuditLogList" limit="50" use-clone="true">
                 <search-form-inputs default-order-by="-changedDate" require-parameters="true"/>
@@ -62,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
                     changed: a data load's own rows, which name no user, are listed only when asked for -->
                 <set field="called" from="ec.resource.script('component://framework/service/org/moqui/admin/AdminCalls.js').read('org.moqui.admin.AuditServices.find#Changes',
                         Object.assign({category:(category || null), auditProjectionId:(auditProjectionId || null), changedByUserId:(changedByUserId || null),
-                            recordKey:(recordKey || null), correlation:(correlation || null), fromDate:(fromDate || null), thruDate:(thruDate || null),
+                            recordKey:(recordKey || null), correlation:(correlation || null), fromDate:periodFrom, thruDate:periodThru,
                             actorOnly:(madeBy !== 'all')}, exporting ? {forExport:true} : {pageIndex:Math.max(Number(pageIndex) || 0, 0), pageSize:50}),
                         'Changes are not available to you.')"/>
                 <set field="found" from="called.out"/>
@@ -75,8 +79,9 @@ along with this software (see the LICENSE.md file). If not, see
             // by its url and parameters. A link carries what its target declares of this screen's context, so this screen's
             // own find values are sent empty: only the record's key goes with it
             const mountLib = ec.resource.script('component://tools/template/AdminMount.js')
-            const ownEmpty = {category: '', auditProjectionId: '', changedByUserId: '', recordKey: '', correlation: '', fromDate: '',
-                thruDate: '', madeBy: '', pageIndex: '', pageNoLimit: '', log: ''}
+            const ownEmpty = {category: '', auditProjectionId: '', changedByUserId: '', recordKey: '', correlation: '',
+                changedDate_period: '', changedDate_poffset: '', changedDate_pdate: '', changedDate_from: '', changedDate_thru: '',
+                madeBy: '', pageIndex: '', pageNoLimit: '', log: ''}
             const recordLink = row => {
                 const link = (row.linkKey ? mountLib.link(mount.routes, row.linkKey, row.linkId) : null) || {}
                 return {recordHref: link.plain ? link.href : '', recordUrl: link.plain ? '' : link.url || '',
@@ -99,7 +104,9 @@ along with this software (see the LICENSE.md file). If not, see
             projectionOptions = Array.from(found?.projectionList || []).map(row => ({value: row.auditProjectionId, label: row.description}))
             narrowed = [changedByUserId && 'one user', recordKey && 'one record', correlation && 'one session'].filter(Boolean).join(', ')
             // what a narrowing link keeps of the find: the rest, and the page, is sent empty
-            clearValues = {category: category, auditProjectionId: auditProjectionId, fromDate: fromDate, thruDate: thruDate, madeBy: madeBy,
+            clearValues = {category: category, auditProjectionId: auditProjectionId, changedDate_period: changedDate_period,
+                changedDate_poffset: changedDate_poffset, changedDate_pdate: changedDate_pdate, changedDate_from: changedDate_from,
+                changedDate_thru: changedDate_thru, madeBy: madeBy,
                 changedByUserId: '', recordKey: '', correlation: '', pageIndex: ''}
             madeByOptions = [{value: 'people', label: ec.l10n.localize('People')}, {value: 'all', label: ec.l10n.localize('Anyone, data loads too')}]
             problemText = Array.from(found?.sourceProblems || []).join(', ')
@@ -143,11 +150,10 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="madeBy">
                                 <default-field title="Changed by" tooltip="A data load's own changes name no user"><drop-down><list-options list="madeByOptions" key="${value}" text="${label}"/></drop-down></default-field>
                             </field>
-                            <field name="fromDate"><default-field title="From"><date-time type="date"/></default-field></field>
-                            <field name="thruDate"><default-field title="Before"><date-time type="date"/></default-field></field>
+                            <field name="changedDate"><default-field title="Changed"><date-period/></default-field></field>
                             <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                             <field-layout>
-                                <field-row-big><field-ref name="category"/><field-ref name="auditProjectionId"/><field-ref name="madeBy"/><field-ref name="fromDate"/><field-ref name="thruDate"/><field-ref name="submitButton"/></field-row-big>
+                                <field-row-big><field-ref name="category"/><field-ref name="auditProjectionId"/><field-ref name="madeBy"/><field-ref name="changedDate"/><field-ref name="submitButton"/></field-row-big>
                             </field-layout>
                         </form-single>
                     </widgets>

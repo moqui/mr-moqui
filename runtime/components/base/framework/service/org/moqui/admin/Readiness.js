@@ -84,7 +84,8 @@ function plainScope(value) {
     const source = value.getMap ? value.getMap() : value
     for (const name of Object.keys(source)) {
         const found = source[name]
-        if (!/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(name) || found == null || found === "") continue
+        // a name of letters and digits, and the underscore of a find field's own (startTime_from)
+        if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) || found == null || found === "") continue
         if (["string", "number", "boolean"].includes(typeof found)) out[name] = String(found).slice(0, 255)
     }
     return out
@@ -376,7 +377,7 @@ const instanceChecks = {
                                   count: failed.length,
                                   jobs: jobs.slice(0, 3).join(", ")
                               }),
-                      {fixRoute: "adminJobRuns", fixParameters: {state: "failed", fromDate: ec.l10n.format(since, "yyyy-MM-dd")}}
+                      {fixRoute: "adminJobRuns", fixParameters: {state: "failed", startTime_from: ec.l10n.format(since, "yyyy-MM-dd")}}
                   )
                 : ready("admin.jobRuns", "Job runs", ec.l10n.localize("No job run failed in the last day"))
         ]

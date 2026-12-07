@@ -34,8 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="state"/>
     <parameter name="binding"/>
     <parameter name="emailServerId"/>
-    <parameter name="fromDate"/>
-    <parameter name="thruDate"/>
+    <parameter name="updatedDate_period"/><parameter name="updatedDate_poffset"/><parameter name="updatedDate_pdate"/>
+    <parameter name="updatedDate_from"/><parameter name="updatedDate_thru"/>
     <parameter name="pageIndex"/>
 
     <transition name="retryOutcome">
@@ -45,7 +45,8 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 let filters = {}
                 try { filters = JSON.parse(filterJson || '{}') } catch (error) { filters = {} }
-                ec.context.putAll(Object.fromEntries(['state', 'binding', 'emailServerId', 'fromDate', 'thruDate', 'pageIndex']
+                ec.context.putAll(Object.fromEntries(['state', 'binding', 'emailServerId', 'updatedDate_period', 'updatedDate_poffset',
+                    'updatedDate_pdate', 'updatedDate_from', 'updatedDate_thru', 'pageIndex']
                     .map(name => [name, filters[name] == null ? null : String(filters[name])])))
             ]]></script>
             <service-call name="org.moqui.admin.OperationServices.retry#MailOutcome" out-map="done"
@@ -64,7 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 let filters = {}
                 try { filters = JSON.parse(filterJson || '{}') } catch (error) { filters = {} }
-                ec.context.putAll(Object.fromEntries(['state', 'binding', 'emailServerId', 'fromDate', 'thruDate', 'pageIndex']
+                ec.context.putAll(Object.fromEntries(['state', 'binding', 'emailServerId', 'updatedDate_period', 'updatedDate_poffset',
+                    'updatedDate_pdate', 'updatedDate_from', 'updatedDate_thru', 'pageIndex']
                     .map(name => [name, filters[name] == null ? null : String(filters[name])])))
             ]]></script>
             <service-call name="org.moqui.admin.OperationServices.reconcile#MailOutcome" out-map="done"
@@ -81,10 +83,13 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
+        <!-- the date-period's range, [from, thru) as millis, which the service reads -->
+        <script>const periodRange = ec.user.getPeriodRange('updatedDate', context); periodFrom = periodRange[0] == null ? null : ec.user.timestampMillis(periodRange[0])
+            periodThru = periodRange[1] == null ? null : ec.user.timestampMillis(periodRange[1])</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <service-call name="org.moqui.admin.OperationServices.find#MailOutcomes" out-map="found" transaction="force-new" ignore-error="true"
-                in-map="{state:(state || null), binding:(binding || null), emailServerId:(emailServerId || null), fromDate:(fromDate || null),
-                    thruDate:(thruDate || null), pageIndex:(pageIndex || 0), pageSize:50}"/>
+                in-map="{state:(state || null), binding:(binding || null), emailServerId:(emailServerId || null), fromDate:periodFrom,
+                    thruDate:periodThru, pageIndex:(pageIndex || 0), pageSize:50}"/>
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.outcomeList"/>
         <script><![CDATA[
@@ -122,8 +127,12 @@ along with this software (see the LICENSE.md file). If not, see
             outcomesPageRangeHigh = Math.min((outcomesPageIndex + 1) * outcomesPageSize, outcomesCount)
             stateOptions = Array.from(found?.stateList || []).map(row => ({value: row.state, label: row.text}))
             unansweredText = Array.from(found?.unansweredOwnerList || []).join(', ')
-            findValues = {state: state || 'attention', binding: binding, emailServerId: emailServerId, fromDate: fromDate, thruDate: thruDate}
-            filterJson = JSON.stringify({state: state, binding: binding, emailServerId: emailServerId, fromDate: fromDate, thruDate: thruDate, pageIndex: pageIndex})
+            findValues = {state: state || 'attention', binding: binding, emailServerId: emailServerId,
+                updatedDate_period: updatedDate_period, updatedDate_poffset: updatedDate_poffset, updatedDate_pdate: updatedDate_pdate,
+                updatedDate_from: updatedDate_from, updatedDate_thru: updatedDate_thru}
+            filterJson = JSON.stringify({state: state, binding: binding, emailServerId: emailServerId,
+                updatedDate_period: updatedDate_period, updatedDate_poffset: updatedDate_poffset, updatedDate_pdate: updatedDate_pdate,
+                updatedDate_from: updatedDate_from, updatedDate_thru: updatedDate_thru, pageIndex: pageIndex})
         ]]></script>
     </actions>
     <widgets>
@@ -149,12 +158,11 @@ along with this software (see the LICENSE.md file). If not, see
                         </default-field>
                     </field>
                     <field name="emailServerId"><default-field><hidden/></default-field></field>
-                    <field name="fromDate"><default-field title="From" tooltip="Empty shows the last ${found.defaultDays} days"><date-time type="date"/></default-field></field>
-                    <field name="thruDate"><default-field title="Before"><date-time type="date"/></default-field></field>
+                    <field name="updatedDate"><default-field title="Updated" tooltip="Empty shows the last ${found.defaultDays} days"><date-period/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout>
                         <field-row-big>
-                            <field-ref name="state"/><field-ref name="binding"/><field-ref name="fromDate"/><field-ref name="thruDate"/>
+                            <field-ref name="state"/><field-ref name="binding"/><field-ref name="updatedDate"/>
                             <field-ref name="submitButton"/>
                         </field-row-big>
                     </field-layout>
@@ -163,7 +171,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <widgets>
                         <container style="q-mb-sm">
                             <label text="Sent through ${emailServerId}." style="q-mr-sm"/>
-                            <link url="." text="Every server" link-type="anchor" parameter-map="{state:state, binding:binding, fromDate:fromDate, thruDate:thruDate, emailServerId:''}"/>
+                            <link url="." text="Every server" link-type="anchor" parameter-map="{state:state, binding:binding,
+                                updatedDate_period:updatedDate_period, updatedDate_poffset:updatedDate_poffset,
+                                updatedDate_pdate:updatedDate_pdate, updatedDate_from:updatedDate_from,
+                                updatedDate_thru:updatedDate_thru, emailServerId:''}"/>
                         </container>
                     </widgets>
                 </section>

@@ -666,6 +666,8 @@ fn every_phase_two_widget_and_region_is_a_node_the_client_reads() {
     parameters.insert("descr_not".to_string(), Value::string("Y"));
     parameters.insert("amount_from".to_string(), Value::string("5"));
     parameters.insert("flag".to_string(), Value::string("N"));
+    parameters.insert("period_period".to_string(), Value::string("30D"));
+    parameters.insert("period_poffset".to_string(), Value::string("-3"));
     parameters.insert(
         "body".to_string(),
         Value::string("<p>Hello <b>world</b></p><p>Two&nbsp;lines</p>"),
@@ -683,6 +685,7 @@ fn every_phase_two_widget_and_region_is_a_node_the_client_reads() {
                 <field name="descr"><default-field><text-find/></default-field></field>
                 <field name="when"><default-field><date-find type="date"/></default-field></field>
                 <field name="period"><default-field><date-period/></default-field></field>
+                <field name="window"><default-field><time-range default-from="now-24h"/></default-field></field>
                 <field name="amount"><default-field><range-find/></default-field></field>
                 <field name="upload"><default-field><file multiple="true"/></default-field></field>
                 <field name="shown"><default-field><display text="Shown"/></default-field></field>
@@ -717,6 +720,30 @@ fn every_phase_two_widget_and_region_is_a_node_the_client_reads() {
     assert_eq!(field("descr")["w"]["not"], json!(true));
     assert_eq!(field("when")["w"]["kind"], json!("dateFind"));
     assert_eq!(field("period")["w"]["kind"], json!("datePeriod"));
+    // the period choices name their ranges; the field's own choice is among them, and the empty one is a range of dates
+    let choices = field("period")["w"]["choices"].as_array().cloned().unwrap_or_default();
+    let label_of = |value: &str| {
+        choices
+            .iter()
+            .find(|choice| choice["value"] == json!(value))
+            .map(|choice| choice["label"].clone())
+    };
+    assert_eq!(label_of(""), Some(json!("Range")), "{choices:?}");
+    assert_eq!(label_of("30d:-1"), Some(json!("Last 30 Days")), "{choices:?}");
+    assert_eq!(label_of("30d:-3"), Some(json!("Last 90 Days")), "{choices:?}");
+    assert_eq!(label_of("month:-1"), Some(json!("Last Month")), "{choices:?}");
+    assert_eq!(field("period")["w"]["period"], json!("30d"));
+    // a time range: its two texts, as asked for or defaulted, and the quick ranges by name
+    assert_eq!(field("window")["w"]["kind"], json!("timeRange"));
+    assert_eq!(
+        [&field("window")["w"]["from"], &field("window")["w"]["thru"]],
+        [&json!("now-24h"), &json!("now")]
+    );
+    let quick = field("window")["w"]["choices"].as_array().cloned().unwrap_or_default();
+    assert!(
+        quick.contains(&json!({"value": "now-7d|now", "label": "Last 7 days"})),
+        "{quick:?}"
+    );
     assert_eq!(field("amount")["w"]["from"], json!("5"));
     assert_eq!(field("upload")["w"]["multiple"], json!(true));
     assert_eq!(field("shown")["w"]["text"], json!("Shown"));
@@ -759,6 +786,7 @@ fn every_phase_two_widget_and_region_is_a_node_the_client_reads() {
         }
     });
     assert!(kinds.contains(&"DatePeriod".to_string()), "{kinds:?}");
+    assert!(kinds.contains(&"TimeRange".to_string()), "{kinds:?}");
 }
 
 /// The document read as the client reads it: no node or widget is one the client does not know (from_json makes those

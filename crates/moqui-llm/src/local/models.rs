@@ -117,7 +117,7 @@ impl MlSettings {
         };
         let device_text = text("device");
         let device = if device_text.is_empty() {
-            DeviceKind::Cpu
+            DeviceKind::Auto
         } else {
             DeviceKind::parse(&device_text).unwrap_or_else(|error| {
                 tracing::error!("ml@device: {error}; cpu is used");

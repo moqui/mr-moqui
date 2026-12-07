@@ -982,6 +982,13 @@
             if (target && target.tagName === "SELECT" && target.classList.contains("submit-on-close") && !target.classList.contains("tomselected") && target.form) {
                 target.form.requestSubmit();
             }
+            // a date-period's offsets read as the ranges they give with the period chosen (ScreenHtml.js datePeriod)
+            if (target && target.tagName === "SELECT" && target.dataset.offsetLabels) {
+                const labels = JSON.parse(target.dataset.offsetLabels);
+                const offsets = target.closest(".date-period") && target.closest(".date-period").querySelector("select[name$='_poffset']");
+                const texts = labels[target.value] || labels[""];
+                if (offsets && texts) Array.from(offsets.options).filter((item) => item.value !== "").forEach((item, index) => { item.textContent = texts[index]; });
+            }
             // the quick saved-find select goes to the find it names
             const select = target.closest && target.closest("select[data-saved-finds]");
             const option = select && select.selectedOptions[0];

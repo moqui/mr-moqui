@@ -304,7 +304,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // the list shows its last days unless it is told from when: from the oldest of these
                 const oldest = found.map(row => Number(row.initDate)).filter(time => Number.isFinite(time) && time > 0).sort((first, second) => first - second)[0]
                 if (errors > 0) item(others, {key: 'systemMessages', severity: 'warning', count: errors,
-                    link: '/apps/system/Integrations/SystemMessages', parameters: {state: 'failed', fromDate: oldest ? ec.l10n.format(oldest, 'yyyy-MM-dd') : null},
+                    link: '/apps/system/Integrations/SystemMessages', parameters: {state: 'failed', initDate_from: oldest ? ec.l10n.format(oldest, 'yyyy-MM-dd') : null},
                     text: errors === 1 ? say('1 system message in error') : say('${count} system messages in error', {count: counted(errors)})})
             })
             check('incidents', () => {

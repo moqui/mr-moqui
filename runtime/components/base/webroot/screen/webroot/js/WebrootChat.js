@@ -2492,10 +2492,10 @@
             if (wall.weekday === 5 || wall.weekday === 6) list.push({ key: "monday", at: dayAt(8 - wall.weekday, 8) });
             return list;
         },
-        // A date and time picked (a datetime-local input's yyyy-MM-ddTHH:mm) as a time stamp, read in the user's zone; NaN
-        // for anything else.
+        // A date and time picked (m-date-time's yyyy-MM-dd HH:mm, or a datetime-local input's yyyy-MM-ddTHH:mm) as a time
+        // stamp, read in the user's zone; NaN for anything else.
         wallTime(text) {
-            const match = /^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d)/.exec(String(text || ""));
+            const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d):(\d\d)/.exec(String(text || ""));
             return match ? l10n().wallMillis(match[1], Number(match[2]), Number(match[3])) : NaN;
         },
         // A time to come as a choice says it, in the user's language and zone: the time today, the weekday and time this week,

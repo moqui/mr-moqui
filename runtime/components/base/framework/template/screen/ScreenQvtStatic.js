@@ -488,6 +488,8 @@
                 out.push([name + "_thru", "$mq.fmt(" + scopeRef(name + "_thru") + "||" + (at(widget, "default-value-thru") ? exp(at(widget, "default-value-thru"), widget, "default-value-thru", false) : "''") + "," + sq(format) + "," + type + ")"]);
             } else if (kind === "date-period") {
                 ["_poffset", "_period", "_pdate", "_from", "_thru"].forEach((suffix) => out.push([name + suffix, "$mq.nul(" + scopeRef(name + suffix) + ")"]));
+            } else if (kind === "time-range") {
+                timeRangeValues(widget).forEach((pair) => out.push(pair));
             } else if (kind === "range-find") {
                 out.push([name + "_from", "$mq.nul(" + scopeRef(name + "_from") + ")"]);
                 out.push([name + "_thru", "$mq.nul(" + scopeRef(name + "_thru") + ")"]);
@@ -733,6 +735,22 @@
             tipOf(n, out);
             Object.assign(out, bindOnly(n, field, "$mq.fmt(" + baseValue(field, at(n, "default-value")) + "," + sq(format) + "," + sq(at(n, "type") || "date-time") + ")"));
             w("<m-date-time" + A(out) + "></m-date-time>");
+        };
+
+        // A time-range's from and thru (date math) as [name, expression], as asked for, else its defaults.
+        const timeRangeNames = (n) => [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
+        const timeRangeValues = (n) => {
+            const names = timeRangeNames(n);
+            const value = (name, attrName, fallback) => "$mq.str(" + scopeRef(name) + "||" + exp(at(n, attrName) || fallback, n, attrName, false) + ")";
+            return [[names[0], value(names[0], "default-from", "now-7d")], [names[1], value(names[1], "default-thru", "now")]];
+        };
+        const timeRange = (n) => {
+            const names = timeRangeNames(n);
+            const out = Object.assign({ name: nameOf(n), "from-name": names[0], "thru-name": names[1], form: owner() }, idAttrs(n));
+            labelAttr(n, out);
+            tipOf(n, out);
+            out[":fields"] = st.inForm ? "formProps.fields" : "{" + timeRangeValues(n).map((pair) => sq(pair[0]) + ":" + pair[1]).join(",") + "}";
+            w("<m-time-range" + A(out) + "></m-time-range>");
         };
 
         const dateFind = (n) => {
@@ -1454,7 +1472,7 @@
 
         const widgetFns = {
             "text-line": textLine, "lookup": textLine, "scan-input": scanInput, "text-area": textArea, "password": password, "file": file, "hidden": hidden, "reset": reset_, "submit": submit,
-            "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
+            "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "time-range": timeRange, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
             "check": (n) => checkOrRadio(n, "checkbox"), "radio": (n) => checkOrRadio(n, "radio"), "display": displayWidget, "display-entity": displayEntity,
             "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable
         };

@@ -17,8 +17,10 @@
 //! it resolves to and the device. [`Verify::Sha256`] is a check on top, not another identity: the whole file's hash
 //! (remembered by path, size and modified time, so a hit does not read the file again) is recorded on the load, and a
 //! load whose recorded hash differs is read again. The cache holds each load weakly: every session that loaded
-//! the same files shares one copy, and the copy is freed when the last one lets go. Keeping a model loaded while no
-//! session holds it (`ml@idle-unload-minutes`) is the model store's, which holds a [`super::StateDict`] for that time.
+//! the same files shares one copy, and the copy is freed when the last one lets go. A tensor taken from a load does
+//! not hold it, so a session's runtime holds every load its script made until it is dropped (`Ml::hold` in src/js):
+//! the copy lives while any session of it is loaded, busy or idle (`ml@idle-unload-minutes`), whatever the script
+//! kept, and goes with the last.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -99,17 +101,42 @@ pub(super) fn load_shared(files: &[PathBuf], options: &LoadOptions) -> Result<Ar
                 return Ok(loaded);
             }
         }
-        let fresh = Arc::new(read_files(&canonical, options)?);
+        let fresh = Arc::new(read(&canonical, options)?);
         let _ = fresh.sha256.set(hashes);
         *held = Arc::downgrade(&fresh);
         return Ok(fresh);
     }
-    let loaded = Arc::new(read_files(&canonical, options)?);
+    let loaded = Arc::new(read(&canonical, options)?);
     if let Some(hashes) = hashes {
         let _ = loaded.sha256.set(hashes);
     }
     *held = Arc::downgrade(&loaded);
     Ok(loaded)
+}
+
+/// Reads the files of a miss, counting the read for the tests.
+fn read(canonical: &[PathBuf], options: &LoadOptions) -> Result<Loaded> {
+    #[cfg(test)]
+    if let Some(first) = canonical.first() {
+        *reads_map().entry(first.clone()).or_default() += 1;
+    }
+    read_files(canonical, options)
+}
+
+#[cfg(test)]
+fn reads_map() -> std::sync::MutexGuard<'static, HashMap<PathBuf, usize>> {
+    static READS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    READS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How many times the cache has read a load whose first file is `file` (for the tests: a hit reads nothing).
+#[cfg(test)]
+pub(crate) fn reads(file: &Path) -> usize {
+    let path = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    reads_map().get(&path).copied().unwrap_or(0)
 }
 
 /// How many loads the cache has alive now (for tests and the engine's memory report).
@@ -122,7 +149,7 @@ pub fn cached_count() -> usize {
 
 /// Whether the cache holds a live load of `files` as `options` ask (for the tests).
 #[cfg(test)]
-pub(super) fn is_cached(files: &[PathBuf], options: &LoadOptions) -> bool {
+pub(crate) fn is_cached(files: &[PathBuf], options: &LoadOptions) -> bool {
     let canonical: Vec<PathBuf> = files.iter().filter_map(|f| f.canonicalize().ok()).collect();
     let Ok(key) = key(&canonical, options) else {
         return false;

@@ -93,8 +93,7 @@
                 <option key="max" text="Maximum"/><option key="last" text="Last value"/><option key="p50" text="p50"/><option key="p95" text="p95"/><option key="p99" text="p99"/>
             </drop-down></default-field></field>
             <field name="groupBy"><default-field title="Group by"><drop-down allow-empty="true"><list-options list="groupByOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
-            <field name="from"><default-field title="From"><text-line/></default-field></field>
-            <field name="thru"><default-field title="Through"><text-line/></default-field></field>
+            <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
             <field name="chart"><default-field><submit text="Chart metric"/></default-field></field>
         </form-single>
         <label condition="!metricName" text="Pick a metric to chart it over time. Group by splits the chart by an attribute, showing the ten largest groups." type="p"/>

@@ -2986,10 +2986,10 @@ const whenTemplate = `
         </q-item>
     </q-list>
     <div class="row items-center no-wrap q-gutter-x-sm q-mt-sm">
-        <q-input v-model="custom" dense outlined stack-label type="datetime-local" class="col" name="chatWhenCustom" :label="t('Pick a date and time')"></q-input>
+        <m-date-time v-model="custom" class="col" name="chatWhenCustom" :label="t('Pick a date and time')"></m-date-time>
         <q-btn dense unelevated no-caps color="primary" class="m-chat-when-set" :label="t('Set')" :disable="customAt == null" @click="$emit('pick', customAt)"></q-btn>
     </div>
-    <div v-if="custom && customAt == null" class="text-caption text-negative q-mt-xs">{{t('Pick a time at least a minute from now and within a year')}}</div>
+    <div v-if="customTyped && customAt == null" class="text-caption text-negative q-mt-xs">{{t('Pick a time at least a minute from now and within a year')}}</div>
     <div v-if="current" class="row q-mt-md"><q-btn flat dense no-caps color="negative" class="m-chat-when-clear" :label="t('Cancel the reminder')" @click="$emit('clear')"></q-btn></div>
 </m-dialog>`;
 const chatWhen = {
@@ -3002,6 +3002,8 @@ const chatWhen = {
             return moqui.chat.whenChoices(this.kind, this.now).map((choice) => Object.assign({ label: t(WHEN_LABELS[choice.key] || choice.key),
                 text: moqui.chat.whenText(choice.at, this.now) }, choice));
         },
+        // a date and time typed or picked in full (m-date-time keeps the unfilled places of its mask as _)
+        customTyped() { return !!this.custom && !/_/.test(this.custom); },
         // the date and time picked, in this device's zone, when it may be used
         customAt() {
             // read in the user's zone, as the choices and their labels are

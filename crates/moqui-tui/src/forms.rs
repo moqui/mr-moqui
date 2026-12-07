@@ -898,6 +898,20 @@ impl Index {
     }
 
     pub fn choices(&self, field_id: &str) -> &[Choice] {
+        // a date period's period part (`id#period`) chooses from the field's period choices
+        if let Some(id) = field_id.strip_suffix("#period") {
+            return match self.fields.get(id).map(|field| &field.widget) {
+                Some(Widget::DatePeriod { choices, .. }) => choices,
+                _ => &[],
+            };
+        }
+        // a time range's range part (`id#range`) chooses from its quick ranges
+        if let Some(id) = field_id.strip_suffix("#range") {
+            return match self.fields.get(id).map(|field| &field.widget) {
+                Some(Widget::TimeRange { choices, .. }) => choices,
+                _ => &[],
+            };
+        }
         match self.fields.get(field_id).map(|field| &field.widget) {
             Some(Widget::DropDown { options, .. } | Widget::Radio { options, .. } | Widget::Check { options, .. }) => {
                 options
@@ -971,7 +985,17 @@ fn focus_parts(id: &str, widget: &Widget) -> Vec<(String, FocusKind)> {
                 one(FocusKind::Text)
             }
         }
-        Widget::DateFind { .. } | Widget::RangeFind { .. } | Widget::DatePeriod { .. } => vec![
+        Widget::DateFind { .. } | Widget::RangeFind { .. } => vec![
+            (format!("{id}#from"), FocusKind::Text),
+            (format!("{id}#thru"), FocusKind::Text),
+        ],
+        Widget::TimeRange { .. } => vec![
+            (format!("{id}#range"), FocusKind::DropDown),
+            (format!("{id}#from"), FocusKind::Text),
+            (format!("{id}#thru"), FocusKind::Text),
+        ],
+        Widget::DatePeriod { .. } => vec![
+            (format!("{id}#period"), FocusKind::DropDown),
             (format!("{id}#from"), FocusKind::Text),
             (format!("{id}#thru"), FocusKind::Text),
         ],
@@ -1020,9 +1044,28 @@ fn initial_parts(id: &str, widget: &Widget) -> Vec<(String, String)> {
             }
             out
         }
-        Widget::DateFind { from, thru, .. }
-        | Widget::RangeFind { from, thru }
-        | Widget::DatePeriod { from, thru, .. } => vec![part("from", from), part("thru", thru)],
+        Widget::DateFind { from, thru, .. } | Widget::RangeFind { from, thru } => {
+            vec![part("from", from), part("thru", thru)]
+        }
+        Widget::TimeRange { from, thru, .. } => vec![
+            part("range", &format!("{from}|{thru}")),
+            part("from", from),
+            part("thru", thru),
+        ],
+        Widget::DatePeriod {
+            period,
+            poffset,
+            from,
+            thru,
+            ..
+        } => {
+            let chosen = if period.is_empty() {
+                String::new()
+            } else {
+                format!("{period}:{}", if poffset.is_empty() { "0" } else { poffset })
+            };
+            vec![part("period", &chosen), part("from", from), part("thru", thru)]
+        }
         Widget::Display { value, .. } => value.as_deref().map(main).unwrap_or_default(),
         Widget::Submit { .. }
         | Widget::Reset { .. }
@@ -1084,10 +1127,27 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
             }
             out
         }
-        Widget::DateFind { .. } | Widget::RangeFind { .. } | Widget::DatePeriod { .. } => vec![
+        Widget::DateFind { .. } | Widget::RangeFind { .. } => vec![
             (format!("{name}_from"), part("from")),
             (format!("{name}_thru"), part("thru")),
         ],
+        // the two texts; the range part only fills them
+        Widget::TimeRange {
+            from_name, thru_name, ..
+        } => vec![(from_name.clone(), part("from")), (thru_name.clone(), part("thru"))],
+        // a chosen period (`30d:-1`) is the range, counted from the date the field came with; else from and thru
+        Widget::DatePeriod { pdate, .. } => {
+            let chosen = part("period");
+            let (period, offset) = chosen.split_once(':').unwrap_or((chosen.as_str(), ""));
+            let pdate = if period.is_empty() { "" } else { pdate.as_str() };
+            vec![
+                (format!("{name}_period"), period.to_string()),
+                (format!("{name}_poffset"), offset.to_string()),
+                (format!("{name}_pdate"), pdate.to_string()),
+                (format!("{name}_from"), part("from")),
+                (format!("{name}_thru"), part("thru")),
+            ]
+        }
         Widget::Display { value, .. } => {
             if value.is_some() {
                 vec![(name.clone(), values(id))]
@@ -1391,5 +1451,117 @@ mod tests {
         );
         let day = jiff::civil::date(2026, 10, 21);
         assert_eq!(date_text(day, "2026-10-20 14:30", "", "date-time"), "2026-10-21 14:30");
+    }
+
+    #[test]
+    fn a_time_range_posts_its_two_texts_by_their_names() {
+        let widget = Widget::TimeRange {
+            from_name: "from".to_string(),
+            thru_name: "until".to_string(),
+            from: "now-7d".to_string(),
+            thru: "now".to_string(),
+            choices: Vec::new(),
+        };
+        let keys: Vec<String> = focus_parts("t", &widget).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, ["t#range", "t#from", "t#thru"]);
+        assert_eq!(
+            initial_parts("t", &widget)[0],
+            ("t#range".to_string(), "now-7d|now".to_string())
+        );
+        let field = FieldInfo {
+            id: "t".to_string(),
+            name: "window".to_string(),
+            title: String::new(),
+            form: None,
+            list: None,
+            required: false,
+            maxlength: 0,
+            rules: Vec::new(),
+            tooltip: String::new(),
+            visible_when: None,
+            require_when: None,
+            widget,
+        };
+        let posted = field_parameters(&field, &|key: &str| match key {
+            "t#from" => "2026-11-01".to_string(),
+            "t#thru" => "now/d".to_string(),
+            _ => "now-1h|now".to_string(),
+        });
+        assert_eq!(
+            posted,
+            [
+                ("from".to_string(), "2026-11-01".to_string()),
+                ("until".to_string(), "now/d".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_date_period_posts_its_chosen_period_or_its_range() {
+        let field = FieldInfo {
+            id: "f".to_string(),
+            name: "entryDate".to_string(),
+            title: String::new(),
+            form: None,
+            list: None,
+            required: false,
+            maxlength: 0,
+            rules: Vec::new(),
+            tooltip: String::new(),
+            visible_when: None,
+            require_when: None,
+            widget: Widget::DatePeriod {
+                choices: Vec::new(),
+                period: "30d".to_string(),
+                poffset: "-3".to_string(),
+                pdate: "2026-10-17".to_string(),
+                from: String::new(),
+                thru: String::new(),
+                allow_empty: true,
+                time: false,
+            },
+        };
+        let keys: Vec<String> = focus_parts("f", &field.widget)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(keys, ["f#period", "f#from", "f#thru"]);
+        assert_eq!(
+            initial_parts("f", &field.widget)[0],
+            ("f#period".to_string(), "30d:-3".to_string())
+        );
+        let posted = |period: &str| {
+            field_parameters(&field, &|key: &str| match key {
+                "f#period" => period.to_string(),
+                "f#from" => "2026-01-01".to_string(),
+                _ => String::new(),
+            })
+        };
+        let value = |pairs: &[(String, String)], name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        };
+        let chosen = posted("month:-1");
+        assert_eq!(
+            [
+                value(&chosen, "entryDate_period"),
+                value(&chosen, "entryDate_poffset"),
+                value(&chosen, "entryDate_pdate")
+            ],
+            ["month", "-1", "2026-10-17"]
+        );
+        // with no period the range is the from and thru, with no period date
+        let range = posted("");
+        assert_eq!(
+            [
+                value(&range, "entryDate_period"),
+                value(&range, "entryDate_pdate"),
+                value(&range, "entryDate_from")
+            ],
+            ["", "", "2026-01-01"]
+        );
     }
 }

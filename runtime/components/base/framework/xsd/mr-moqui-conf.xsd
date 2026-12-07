@@ -2047,9 +2047,9 @@ along with this software (see the LICENSE.md file). If not, see
                 models may hold in all; 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="idle-unload-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="device" type="xs:string" default="cpu"><xs:annotation><xs:documentation>cpu, metal, cuda
-                (metal:1, cuda:1 for another) or auto (the best this build has). cpu by default, so memory and speed are
-                what the fit check and the tests assume; a GPU build sets auto or cuda.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="device" type="xs:string" default="auto"><xs:annotation><xs:documentation>cpu, metal, cuda
+                (metal:1, cuda:1 for another) or auto (the best this build has: CUDA in a cuda build, else Metal, which
+                every macOS build has, else the CPU, as in the Linux packages).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process;
                 worker (a child process of the same binary) is later.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
@@ -2846,9 +2846,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" name="agent"><xs:annotation><xs:documentation>The agent bridge: the speech worker voice agents in calls talk through (docs/interfaces/Call-Agent.md).</xs:documentation></xs:annotation><xs:complexType>
-                    <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>The worker's WebSocket URL; only ws://. Empty: agents cannot join calls.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>The worker: local: for the built-in worker in this process (options as a query, local:?hear=barge), or an external worker's WebSocket URL, only ws://. Empty: agents cannot join calls.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="token" type="xs:string"><xs:annotation><xs:documentation>The bearer token sent to the worker (a secret).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="local-legs" type="xs:string" default="1"><xs:annotation><xs:documentation>The most agent legs on the built-in worker (url local:) one node runs at once; a further one is refused (session.error busy). Each holds its speech models' compute for the length of the call.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="services" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of the services an agent user's moqui.call.agentService preference may name; a preference naming another service is ignored. Empty: no agent is asked to join a call.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="presenter"><xs:annotation><xs:documentation>The Assist presenter: a browser worker's Chromium on a call's stage, worked by an agent (plans/archive/Assist-Presenter.md).</xs:documentation></xs:annotation><xs:complexType>

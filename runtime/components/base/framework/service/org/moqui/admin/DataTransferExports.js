@@ -676,6 +676,9 @@ function findExportTransfers(p) {
             .filter(([value]) => value !== "other")
             .map(([value, label]) => ({state: value, text: label})),
         kindList,
+        // the range read, after the defaults and the cut to rangeDays
+        fromDate: new Date(since).toISOString(),
+        thruDate: new Date(until).toISOString(),
         defaultDays,
         rangeDays,
         timeZone: zone()

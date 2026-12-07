@@ -146,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="dtTime"><default-field title="date-time type=time"><date-time type="time"/></default-field></field>
                 <field name="dtDateTime"><default-field title="date-time type=date-time"><date-time type="date-time"/></default-field></field>
                 <field name="period"><default-field title="date-period"><date-period allow-empty="true"/></default-field></field>
+                <field name="timeRange"><default-field title="time-range"><time-range from-name="rangeFrom" thru-name="rangeThru"/></default-field></field>
                 <field name="dateFind"><default-field title="date-find type=date"><date-find type="date"/></default-field></field>
                 <field name="rangeFind"><default-field title="range-find"><range-find size="6"/></default-field></field>
                 <field name="textFind"><default-field title="text-find"><text-find size="20"/></default-field></field>

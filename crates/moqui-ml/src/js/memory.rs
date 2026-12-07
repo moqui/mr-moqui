@@ -170,6 +170,11 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
                 key("scopes"),
                 InitValue::Value(Value::number(ml.scopes.borrow().len() as f64)),
             ),
+            (key("calls"), InitValue::Value(Value::number(ml.calls.get() as f64))),
+            (
+                key("native_ms"),
+                InitValue::Value(Value::number(ml.native_ns.get() as f64 / 1e6)),
+            ),
         ];
         Ok(Value::Object(s.new_object_from(&entries)?))
     })?;

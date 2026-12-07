@@ -61,7 +61,15 @@ pub(crate) mod media;
 pub(crate) mod recorder;
 pub(crate) mod stop;
 mod tcp;
+pub(crate) mod transport;
 pub(crate) mod turn;
+pub(crate) mod voice;
+// the built-in speech worker of `calls/agent@url` `local:` (plans/Machine-Learning.md §2.7), on the llm facade's speech
+#[cfg(feature = "llm")]
+pub(crate) mod worker;
+#[cfg(not(feature = "llm"))]
+#[path = "worker_off.rs"]
+pub(crate) mod worker;
 // the edge wizard's TURN check, which only the edge link calls
 #[cfg(feature = "edge")]
 pub(crate) mod turn_probe;

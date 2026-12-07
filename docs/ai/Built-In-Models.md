@@ -156,6 +156,35 @@ adds Metal at f32 and bf16. `tests/candle_bench.rs` (ignored) times candle's CPU
 `MOQUI_ML_BENCH_THREADS` sets the compute threads of these timings. Speed is measured in a release build (`--release`):
 the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
+## Performance
+
+Measured on an M1 Pro (6 performance cores, 32 GB) in release builds, one model per process
+(`crates/moqui-ml/tests/m0b.rs`; plans §2.3 and §2.7 have the whole tables). "CPU" is candle's own kernels, what the
+Linux packages run; `accelerate` and `metal` are build features. RTF is compute time over audio time (under 1 keeps up).
+
+| | CPU | CPU + Accelerate | Metal bf16 |
+| --- | --- | --- | --- |
+| Embedding: 253-token documents, 16 a call | 1.7/s | 4.1/s | 4.2/s |
+| Embedding: a short query alone | 100 ms | 135 ms | 27 ms |
+| Classification: 4 labels in one call | 1.06 s | 0.47 s | 0.26 s |
+| Speech to text: RTF (5.5 s clip / 65 s) | 0.26 / 0.21 | 0.21 / 0.16 | 0.09 / 0.08 |
+| Speech to text: a stream's final after a 5.5 s turn ends | 1.3 s | 0.7 s | 0.3 s |
+| Text to speech: RTF; first audio of a short sentence | 1.6; 0.26 s | 1.5; 0.25 s | 0.9; 0.11 s |
+| Memory after load (CPU: f32; Metal: bf16) | 2.5 / 2.5 / 3.7 / 4.4 GB | the same | about the files' size |
+
+The memory row is embedding / classification / speech to text / text to speech. A further session of a loaded model
+adds tens of MB, however long the first has run. Load takes 0.5 to 0.9 s from the page cache, 0.15 s for a session of
+a model already loaded.
+
+**On a CPU-only server**, expect the CPU column or slower (a server's memory bandwidth per core is usually lower, and
+these models are bound by it at batch 1; 4 compute threads did as well as 6):
+
+- embeddings, classification and transcription of recordings, voicemail and files run well in the background;
+- live captions keep up, but a stream's final text comes about 1.3 s after the speaker stops;
+- text to speech runs slower than real time (1.5x), so it suits prompts spoken ahead of time (`speak#Text`, cached by
+  text), not a live voice agent: the built-in speech worker ([below](#the-built-in-speech-worker)) answers in time but
+  its speech stalls as it plays; it needs a GPU (§2.7 of the plan).
+
 ## The store
 
 Models are kept under `ml@models-location` (the runtime's `models/` by default; the desktop and the phone use their app
@@ -216,6 +245,13 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    `dir`) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
    the session lives.
 
+**Weights are shared by every session.** The weight cache keys a load by its files (path, size, modified time and a
+hash of the header), dtype and device, and holds it only while something has it. A session's runtime holds every load
+its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
+the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
+since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped
+(idle unload, unload, shutdown, a failed reset or load), and the memory returns.
+
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
 request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request
 cannot outlive its session. A stop reaches only the calls sent before it. A session let go stops what it still runs,
@@ -250,7 +286,7 @@ environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="30" device="cpu" isolation="in-process"/>
+    max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"/>
 ```
 
 | Setting | |
@@ -262,7 +298,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. |
 | `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has). `cpu` by default: the packages CI builds are CPU only (D19), and on a Mac with a metal build `auto` would move a server's models to the GPU, whose memory, numbers and speed are not those the fit check and the tests assume. A GPU build sets `auto` or `cuda`. |
+| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has), the default: CUDA in a `cuda` build, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19). Set `cpu` to keep a Mac's models off the GPU. |
 | `isolation` | `in-process`; `worker` (a child process of the same binary) is later. |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
@@ -271,10 +307,10 @@ environment name, `moqui_conf__ml__download=auto`):
   is served, then the one served longest ago.
 - **Admission**, before a load: the model's need (its weights at the dtype it runs in, from the safetensors headers,
   plus its working memory; only the working memory when the same weights at the same dtype and device are already
-  loaded, since the weight cache shares them) against the free memory less what loads under way will take, and
-  `max-memory-mb` less what loaded models hold. A need estimated before a download is measured again from the files. Idle models are unloaded to make
-  room; a model that still does not fit is refused with the numbers. System's fit mark (fits, tight, too large) is the
-  same check.
+  loaded, since the weight cache shares them for as long as a session of them is loaded) against the free memory less
+  what loads under way will take, and `max-memory-mb` less what loaded models hold. A need estimated before a download
+  is measured again from the files. Idle models are unloaded to make room; a model that still does not fit is refused
+  with the numbers. System's fit mark (fits, tight, too large) is the same check.
 - **Load at first use, shared, unloaded when idle.** A session whose caller lets it go stays loaded for the next caller
   of the same model, script and settings, and is unloaded after `idle-unload-minutes` or when its thread or memory is
   wanted.
@@ -354,6 +390,32 @@ for a server that answers raw PCM, or `send_language` true to send the `language
   streamed WAV's header names no length; a whole one has its lengths.
 - **Readiness.** A `speak` binding to a built-in model that is not downloaded is named under "Needs attention" as any
   other feature's.
+
+### The built-in speech worker
+
+A voice agent in a call whose `calls/agent@url` is `local:` talks through the built-in worker
+([Call-Agent](../interfaces/Call-Agent.md#the-built-in-worker), plans §2.7; `crates/moqui-host/src/rtc/worker/`): the
+agent bridge's worker in the media node's process, on two bindings, `speak` and (unless the session's `hear` is
+`barge`) `transcribe-live`, else `transcribe`. Bound to built-in models, it hears through the engine's live
+transcription (each turn streamed 100 ms at a time and finished at the turn's end) and speaks through `speak_with`,
+sentence by sentence; an endpoint model works too (a turn is sent whole at its end). Each leg has a session thread, a
+hearing thread and a speaking thread; no model call runs on a media thread or the service pool, and the session's end
+cancels them at their next step. A turn's stream holds one of the engine's places (`moqui_llm::local::permit`) for the
+turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default). Each sentence and turn is
+an `LlmCall` counted against the leg's principal (the agent user, else the call's host), whose quota is checked at the
+start and before each say and turn. A say waits between sentences while more than 10 s of its audio has not played.
+The worker's turns use the level gate of captions (`rtc/voice.rs`), and its mouth shapes come from the audio's energy.
+The `speak` binding's `language` reaches a built-in model as its session's `language` option.
+
+Measured by its acceptance test (`cargo test -p moqui-host --lib -- --ignored --nocapture
+rtc::agent::tests::acceptance_`, a debug build with optimized dependencies, M1 Pro, 2026-12-06): a person's 5.5 s turn
+played into the call in real time, then a 70-character answer.
+
+| §2.7 target | CPU + Accelerate (`ml@device` `cpu`) | Metal (`auto`) |
+| --- | --- | --- |
+| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met |
+| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met |
+| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly |
 
 ### `moqui models`
 

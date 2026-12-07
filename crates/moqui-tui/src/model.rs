@@ -106,7 +106,7 @@ const NODE_TYPES: [&str; 30] = [
 ];
 
 /// The `kind` values of [`Widget`].
-const WIDGET_KINDS: [&str; 19] = [
+const WIDGET_KINDS: [&str; 20] = [
     "textLine",
     "textArea",
     "textFind",
@@ -114,6 +114,7 @@ const WIDGET_KINDS: [&str; 19] = [
     "dateTime",
     "dateFind",
     "datePeriod",
+    "timeRange",
     "rangeFind",
     "file",
     "display",
@@ -1154,9 +1155,13 @@ pub enum Widget {
         #[serde(default)]
         thru: String,
     },
-    /// Posts `name_period`, `name_poffset`, `name_pdate`, `name_from` and `name_thru`.
+    /// Posts `name_period`, `name_poffset`, `name_pdate`, `name_from` and `name_thru`. Its period part (`id#period`) is
+    /// a choice of `choices`, each value `period:offset` (`30d:-1`) with the range it names as its label; with none
+    /// chosen the from and thru parts make the range.
     #[serde(rename_all = "camelCase")]
     DatePeriod {
+        #[serde(default)]
+        choices: Vec<Choice>,
         #[serde(default)]
         period: String,
         #[serde(default)]
@@ -1171,6 +1176,21 @@ pub enum Widget {
         allow_empty: bool,
         #[serde(default)]
         time: bool,
+    },
+    /// A range of time as two date math texts (`now-7d`, `now/d`): posts `from_name` and `thru_name`. Its range part
+    /// (`id#range`) picks one of `choices`, each value `from|thru` with its name ("Last 7 days"), into the two texts.
+    #[serde(rename_all = "camelCase")]
+    TimeRange {
+        #[serde(default)]
+        from_name: String,
+        #[serde(default)]
+        thru_name: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        thru: String,
+        #[serde(default)]
+        choices: Vec<Choice>,
     },
     /// Posts `name_from` and `name_thru`.
     RangeFind {
@@ -1288,7 +1308,10 @@ impl Widget {
             | Self::Reset { text }
             | Self::Label { text, .. }
             | Self::Editable { text, .. } => text,
-            Self::DateFind { from, .. } | Self::DatePeriod { from, .. } | Self::RangeFind { from, .. } => from,
+            Self::DateFind { from, .. }
+            | Self::DatePeriod { from, .. }
+            | Self::TimeRange { from, .. }
+            | Self::RangeFind { from, .. } => from,
             Self::Password {} | Self::File { .. } | Self::Image { .. } => "",
         }
     }

@@ -234,6 +234,29 @@ const $plainCell = ($cell) => {
     return $cell == null ? "" : $cell;
 };
 const $range = ($from, $thru) => ($from && $thru ? $from + " – " + $thru : $from ? $from + " –" : $thru ? "– " + $thru : "");
+// A date period's choices: the common periods, each period:offset with the range it names ("Last 30 Days"), and the
+// field's own when it is another. The empty choice is a range of dates (from and thru).
+const $periodChoices = ($period, $poffset) => {
+    const $common = ["day:0", "day:-1", "weeks:0", "week:-1", "7d:-1", "30d:-1", "month:0", "month:-1", "30d:-3", "months:-3",
+        "quarter:0", "quarter:-1", "year:0", "year:-1", "7d:0", "30d:0"];
+    const $own = $period ? String($period).toLowerCase() + ":" + ($poffset || "0") : "";
+    if ($own && !$common.includes($own)) $common.push($own);
+    return [{ value: "", label: ec.l10n.localize("Range") }].concat($common.map(($value) => {
+        const [$p, $o] = $value.split(":");
+        return { value: $value, label: ec.user.getPeriodLabel($p, $o) };
+    }));
+};
+// A time range's quick ranges, each from|thru with its name, as the browser's (moqui.timeRanges in WebrootVue.qvt.js).
+const $timeChoices = () => [
+    ["now-15m", "now", "Last {0} minutes", 15], ["now-1h", "now", "Last 1 hour"], ["now-6h", "now", "Last {0} hours", 6],
+    ["now-24h", "now", "Last {0} hours", 24], ["now-7d", "now", "Last {0} days", 7], ["now-30d", "now", "Last {0} days", 30],
+    ["now-90d", "now", "Last {0} days", 90], ["now/d", "now/d", "Today"], ["now-1d/d", "now-1d/d", "Yesterday"],
+    ["now/w", "now/w", "This week"], ["now-1w/w", "now-1w/w", "Previous week"], ["now/M", "now/M", "This month"],
+    ["now-1M/M", "now-1M/M", "Previous month"], ["now/y", "now/y", "This year"]
+].map(($r) => ({ value: $r[0] + "|" + $r[1], label: ec.l10n.localize($r[2]).split("{0}").join(String($r[3] ?? "")) }));
+// A date period's text: the period's description, else its range of dates.
+const $periodText = ($period, $poffset, $pdate, $from, $thru) =>
+    ($period ? ec.user.getPeriodDescription(String($period).toLowerCase(), String($poffset || "0"), $pdate || "") : $range($from, $thru));
 // A list of ids: an array, a list, or a comma list.
 const $ids = ($value) => {
     if ($value == null) return [];
@@ -577,7 +600,12 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             return `{kind:"dateFind",type:${jsString(attr(widget, "type") || "timestamp")},format:${jsString(format)},from:${formatted("_from", attr(widget, "default-value-from"))},thru:${formatted("_thru", attr(widget, "default-value-thru"))}}`;
         }
         if (widget.name === "date-period") {
-            return `{kind:"datePeriod",period:${findValue(field, "_period")}.toLowerCase(),poffset:${findValue(field, "_poffset")},pdate:${findValue(field, "_pdate")},from:${findValue(field, "_from")},thru:${findValue(field, "_thru")},allowEmpty:${attr(widget, "allow-empty") !== "false"},time:${flag(widget, "time")}}`;
+            return `{kind:"datePeriod",choices:$periodChoices(${findValue(field, "_period")}, ${findValue(field, "_poffset")}),period:${findValue(field, "_period")}.toLowerCase(),poffset:${findValue(field, "_poffset")},pdate:${findValue(field, "_pdate")},from:${findValue(field, "_from")},thru:${findValue(field, "_thru")},allowEmpty:${attr(widget, "allow-empty") !== "false"},time:${flag(widget, "time")}}`;
+        }
+        if (widget.name === "time-range") {
+            const fromName = attr(widget, "from-name") || "from", thruName = attr(widget, "thru-name") || "thru";
+            const time = (name, fallback) => `(() => { const $v = ec.context.get(${jsString(name)}); return $v == null || $v === "" || $v === "null" ? String(${exprNoL10n(fallback)} || "") : String($v); })()`;
+            return `{kind:"timeRange",fromName:${jsString(fromName)},thruName:${jsString(thruName)},from:${time(fromName, attr(widget, "default-from") || "now-7d")},thru:${time(thruName, attr(widget, "default-thru") || "now")},choices:$timeChoices()}`;
         }
         if (widget.name === "range-find") {
             return `{kind:"rangeFind",from:${findValue(field, "_from", jsString(attr(widget, "default-value-from")))},thru:${findValue(field, "_thru", jsString(attr(widget, "default-value-thru")))}}`;
@@ -801,7 +829,8 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             const formatted = (suffix) => `(() => { const $raw = ${findValue(field, suffix)}; if (!$raw) return ""; try { return String(ec.l10n.format($raw, ${jsString(format)})); } catch ($err) { return $raw; } })()`;
             return `$range(${formatted("_from")}, ${formatted("_thru")})`;
         }
-        if (widget.name === "date-period" || widget.name === "range-find") return `$range(${findValue(field, "_from")}, ${findValue(field, "_thru")})`;
+        if (widget.name === "date-period") return `$periodText(${findValue(field, "_period")}, ${findValue(field, "_poffset")}, ${findValue(field, "_pdate")}, ${findValue(field, "_from")}, ${findValue(field, "_thru")})`;
+        if (widget.name === "range-find") return `$range(${findValue(field, "_from")}, ${findValue(field, "_thru")})`;
         if (widget.name === "label") {
             const condition = attr(widget, "condition");
             return condition ? `((${condition}) ? String(${S.labelTextExpr(widget)} || "") : "")` : `String(${S.labelTextExpr(widget)} || "")`;
@@ -1860,7 +1889,7 @@ ${items}$closeChildren();
 
     // Elements a form, link or list macro reads for itself, and elements the terminal does not draw (context).
     const formInternals = [
-        "check", "date-find", "date-period", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
+        "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
         "text-area", "text-find", "text-line", "scan-input", "entity-options", "list-options", "option", "depends-on", "field-layout",
         "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",

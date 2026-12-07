@@ -379,6 +379,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="unansweredTargetList" type="List"/>
             <parameter name="stateList" type="List"/>
             <parameter name="kindList" type="List"/>
+            <parameter name="fromDate"/>
+            <parameter name="thruDate"/>
             <parameter name="defaultDays" type="Integer"/>
             <parameter name="rangeDays" type="Integer"/>
             <parameter name="timeZone"/>
@@ -509,6 +511,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="kindList" type="List"/>
             <parameter name="targetList" type="List"/>
             <parameter name="canRun" type="Boolean"/>
+            <parameter name="fromDate"/>
+            <parameter name="thruDate"/>
             <parameter name="defaultDays" type="Integer"/>
             <parameter name="rangeDays" type="Integer"/>
             <parameter name="timeZone"/>
@@ -600,6 +604,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="stateList" type="List"/>
             <parameter name="targetList" type="List"/>
             <parameter name="canRun" type="Boolean"/>
+            <parameter name="fromDate"/>
+            <parameter name="thruDate"/>
             <parameter name="defaultDays" type="Integer"/>
             <parameter name="rangeDays" type="Integer"/>
             <parameter name="timeZone"/>

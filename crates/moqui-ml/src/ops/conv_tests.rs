@@ -65,7 +65,7 @@ fn a_depthwise_convolution_is_candles() {
 #[test]
 fn other_convolutions_are_left_to_candle() {
     let x = seeded(&[1, 4, 20], 5);
-    // a stride, two groups of two, f16
+    // a stride, two groups of two, another dtype
     let w = seeded(&[4, 4, 3], 6);
     assert!(max_diff(&conv1d(&x, &w, 1, 2, 1, 1).unwrap(), &x.conv1d(&w, 1, 2, 1, 1).unwrap()) < 1e-6);
     let wg = seeded(&[4, 2, 3], 7);
@@ -75,7 +75,8 @@ fn other_convolutions_are_left_to_candle() {
             &x.conv1d(&wg, 0, 1, 1, 2).unwrap()
         ) < 1e-6
     );
-    let (xh, wh) = (x.to_dtype(DType::F16).unwrap(), w.to_dtype(DType::F16).unwrap());
+    // another dtype than f32 (f64: Accelerate, which every macOS build has, refuses f16 matrix multiplies)
+    let (xh, wh) = (x.to_dtype(DType::F64).unwrap(), w.to_dtype(DType::F64).unwrap());
     assert_eq!(conv1d(&xh, &wh, 0, 1, 1, 1).unwrap().dims(), &[1, 4, 18]);
     // a kernel longer than the padded input is an error
     assert!(conv1d(&x, &seeded(&[4, 4, 30], 8), 0, 1, 1, 1).is_err());

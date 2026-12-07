@@ -1841,6 +1841,18 @@ impl Session {
                 let date = forms::date_of(self.buffer(&item.key), &format, &date_type);
                 self.overlays.push(Overlay::Picker(Picker { key: item.key, date }));
             }
+            // F4 on any part of a time range lists its quick ranges
+            Some(Widget::TimeRange { .. }) => {
+                let field = item.key.split('#').next().unwrap_or(&item.key).to_string();
+                self.open_dropdown(&format!("{field}#range"));
+            }
+            // F4 on a date period's period part lists the periods; on its from or thru, the calendar
+            Some(Widget::DatePeriod { .. }) if item.key.ends_with("#period") => self.open_dropdown(&item.key),
+            Some(Widget::DatePeriod { time, .. }) => {
+                let date_type = if time { "date-time" } else { "date" };
+                let date = forms::date_of(self.buffer(&item.key), "", date_type);
+                self.overlays.push(Overlay::Picker(Picker { key: item.key, date }));
+            }
             Some(Widget::TextArea { editor_type, .. }) if editor_type == "md" => {
                 // F4 on a Markdown text area shows its preview, and again its source (D12).
                 if !self.previews.remove(&item.key) {
@@ -2277,6 +2289,15 @@ impl Session {
 
     /// The focus order of the current scope: what a dialog or the find dialog holds while it is open, else the
     /// screen, without fields their `visible-when` hides.
+    /// Whether a part is a date period's from or thru while a period is chosen: then they are not drawn, nor focused.
+    fn period_hides(&self, key: &str) -> bool {
+        let Some(id) = key.strip_suffix("#from").or_else(|| key.strip_suffix("#thru")) else {
+            return false;
+        };
+        matches!(self.field_widget(key), Some(Widget::DatePeriod { .. }))
+            && !self.edits.get(&format!("{id}#period")).is_empty()
+    }
+
     fn rebuild_focus(&mut self) {
         let mut previous = self.focus_id().to_string();
         if previous.is_empty() {
@@ -2292,6 +2313,7 @@ impl Session {
                 item.scope == scope
                     && self.index.visible(&item.node, &values)
                     && item.boxes.iter().all(|id| !self.is_collapsed(id))
+                    && !self.period_hides(&item.key)
             })
             .cloned()
             .collect();

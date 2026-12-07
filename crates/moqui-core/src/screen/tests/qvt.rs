@@ -121,9 +121,16 @@ fn form_single_with_every_field_type() {
         "'flagOn':['Y']",
         "'flags':['A','B']",
         "'allFlags':['A','B']",
+        // a time-range's two texts, its default from and the default through
+        "'windowFrom':'now-24h'",
+        "'thru':'now'",
     ] {
         assert!(out.contains(initial), "{initial} in {out}");
     }
+    assert!(
+        out.contains(r#"<m-time-range name="window" id="Everything_window" from-name="windowFrom" thru-name="thru""#),
+        "{out}"
+    );
     assert!(
         out.contains(r#"<div class="q-my-md"><m-form name="Everything""#),
         "{out}"

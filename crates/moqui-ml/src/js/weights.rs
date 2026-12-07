@@ -14,9 +14,10 @@
 
 //! Weights in `ec.ml` (plans/Machine-Learning.md §2.1.2, Weights): `load(files, {dtype, device})` gives a state dict
 //! read by the checkpoint's own names (`get`, `prefix`, `has`, `keys`, `meta`), loaded once per process by the weight
-//! cache (src/weights) and shared by every session. A relative file is under the model's directory (`MlEnv::root`),
-//! and every file must resolve inside it. `state_dict({name: tensor})` makes one from tensors, for tests and for
-//! weights a script derives.
+//! cache (src/weights) and shared by every session; the runtime holds each load until it is dropped ([`Ml::hold`]),
+//! as the cache shares a load only while something holds it and a script keeps its layers, not the state dict. A
+//! relative file is under the model's directory (`MlEnv::root`), and every file must resolve inside it.
+//! `state_dict({name: tensor})` makes one from tensors, for tests and for weights a script derives.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -246,6 +247,7 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         root: ml.env.root.clone(),
     };
     let sd = weights::load(&files, &options)?;
+    ml.hold(&sd);
     wrap_dict(s, ml, Dict::Loaded(sd))
 }
 

@@ -479,14 +479,40 @@
             const empty = at(n, "allow-empty") !== "false" ? "<option value=\"\"></option>" : "";
             const option = (value, text, current) => "<option" + A({ value, selected: current === value ? true : null }) + ">" + e(text) + "</option>";
             const common = { title: tip(n), form: owner() };
-            const offsets = [["0", L("This")], ["-1", L("Last")], ["1", L("Next")], ["-2", "-2"], ["2", "+2"], ["-3", "-3"], ["-4", "-4"], ["-6", "-6"], ["-12", "-12"]];
-            const periods = [["day", L("Day")], ["7d", "7 " + L("Days")], ["30d", "30 " + L("Days")], ["week", L("Week")], ["weeks", L("Weeks")],
-                ["month", L("Month")], ["months", L("Months")], ["quarter", L("Quarter")], ["year", L("Year")], ["7r", "+/-7d"], ["30r", "+/-30d"]];
+            // Each offset reads as the range it gives with the period ("Last 90 Days" for -3 with 30 Days); the period select carries the
+            // labels for every period, and moqui-html.js relabels the offsets when it changes.
+            const offsetValues = ["0", "-1", "1", "-2", "2", "-3", "-4", "-6", "-12"];
+            const offsetWord = (value) => { const count = Number(value); return Math.abs(count) <= 1 ? L(["Last", "This", "Next"][count + 1]) :
+                L(count < 0 ? "{0} Back" : "{0} Ahead").split("{0}").join(String(Math.abs(count))); };
+            const periods = [["day", L("Day")], ["7d", L("7 Days")], ["30d", L("30 Days")], ["week", L("Week")], ["weeks", L("Weeks")],
+                ["month", L("Month")], ["months", L("Months")], ["quarter", L("Quarter")], ["year", L("Year")], ["7r", L("±7 Days")], ["30r", L("±30 Days")]];
+            const offsetLabels = { "": offsetValues.map(offsetWord) };
+            periods.forEach((item) => { offsetLabels[item[0]] = offsetValues.map((value) => ec.user.getPeriodLabel(item[0], value)); });
+            const offsets = offsetValues.map((value, index) => [value, (offsetLabels[period] || offsetLabels[""])[index]]);
             w('<span class="find date-period"><select' + A(Object.assign({ name: name + "_poffset", id: id + "_poffset" }, common)) + ">" + empty +
                 offsets.map((item) => option(item[0], item[1], offset)).join("") + "</select><select" +
-                A(Object.assign({ name: name + "_period", id: id + "_period" }, common)) + ">" + empty +
+                A(Object.assign({ name: name + "_period", id: id + "_period", "data-offset-labels": JSON.stringify(offsetLabels) }, common)) + ">" + empty +
                 periods.map((item) => option(item[0], item[1], period)).join("") + "</select><input" +
                 A({ type: "date", name: name + "_pdate", id: id + "_pdate", value: date, form: owner() }) + "></span>");
+        };
+
+        // A time-range: a from and a through text of date math, each offered the common times by a datalist.
+        const timeRange = (n) => {
+            const id = fid(n);
+            const names = [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
+            const value = (name, fallback) => { const v = ec.context.get(name); return v === null || v === undefined || v === "" ? x(fallback) : String(v); };
+            const list = id + "_times";
+            const hint = tip(n) || L("A time such as now-7d, now/d or 2026-11-01");
+            const common = { type: "text", size: "16", list, title: hint, form: owner(), autocomplete: "off" };
+            // each text named with the field's title, so two ranges on a form read apart ("First range From")
+            const title = at(n.parent, "title") ? x(at(n.parent, "title")) + " " : "";
+            const times = [["now", L("Now")], ["now-1h", L("1 hour ago")], ["now-24h", L("24 hours ago")], ["now-7d", L("7 days ago")],
+                ["now-30d", L("30 days ago")], ["now-90d", L("90 days ago")], ["now/d", L("Today")], ["now-1d/d", L("Yesterday")],
+                ["now/w", L("This week")], ["now/M", L("This month")], ["now/y", L("This year")]];
+            w('<span class="find time-range"><datalist' + A({ id: list }) + ">" + times.map((time) => "<option" + A({ value: time[0], label: time[1] }) + "></option>").join("") +
+                "</datalist><label><span>" + e(L("From")) + "</span> <input" + A(Object.assign({ name: names[0], id: id + "_from", "aria-label": title + L("From"), value: value(names[0], at(n, "default-from") || "now-7d") }, common)) +
+                "></label> <label><span>" + e(L("Through")) + "</span> <input" + A(Object.assign({ name: names[1], id: id + "_thru", "aria-label": title + L("Through"), value: value(names[1], at(n, "default-thru") || "now") }, common)) +
+                "></label></span>");
         };
 
         const rangeFind = (n) => {
@@ -1672,15 +1698,8 @@
                 if (period) {
                     const offset = String(ec.context.get(name + "_poffset") ?? "0");
                     const date = ec.context.get(name + "_pdate") || "";
-                    const range = ec.user.getPeriodRange(period, offset, date);
-                    const periods = { day: L("Day"), "7d": "7 " + L("Days"), "30d": "30 " + L("Days"),
-                        week: L("Week"), weeks: L("Weeks"), month: L("Month"), months: L("Months"),
-                        quarter: L("Quarter"), year: L("Year"), "7r": "+/-7d", "30r": "+/-30d" };
-                    const offsets = { "0": L("This"), "-1": L("Last"), "1": L("Next") };
-                    return (offsets[offset] || offset) + " " + (periods[period] || "") +
-                        (date ? " " + L("from##period") + " " + date : "") + " (" +
-                        formatted(range[0], "yyyy-MM-dd") + " " + L("to##period") + " " +
-                        formatted(range[1] - 1, "yyyy-MM-dd") + ")";
+                    // "Last 90 Days (2026-07-20 to 2026-10-17)": the label and its dates, the end date inclusive
+                    return ec.user.getPeriodDescription(period, offset, date);
                 }
             }
             if (type === "date-find" || type === "date-period" || type === "range-find") {
@@ -1903,7 +1922,7 @@
 
         const h = {
             reset, enter, leave, e, lib, fid, fnm,
-            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, rangeFind, textFind,
+            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display, displayEntity,
             image, label, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
             subscreensMenu, subscreensPanel, formOpen, formClose, fieldOpen, fieldClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
@@ -2500,6 +2519,7 @@
         "check": widget("check"),
         "date-find": widget("dateFind", false),
         "date-period": widget("datePeriod", false),
+        "time-range": widget("timeRange", false),
         "date-time": widget("dateTime", false),
         "display": widget("display", true),
         "display-entity": widget("displayEntity", false),

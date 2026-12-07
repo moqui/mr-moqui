@@ -3106,17 +3106,95 @@
         return dates.formatDate(dates.addToDate(date, { [change[1]]: (shift ? -1 : 1) * change[2] }), format);
     };
 
-    moqui.dateOffsets = [{ value: "0", label: "This" }, { value: "-1", label: "Last" }, { value: "1", label: "Next" }, { value: "-2", label: "-2" },
-        { value: "2", label: "+2" }, { value: "-3", label: "-3" }, { value: "-4", label: "-4" }, { value: "-6", label: "-6" }, { value: "-12", label: "-12" }];
+    // The offsets and periods of a date-period. The offset labels here are for no period yet; once a period is chosen each offset
+    // reads as the range it gives (offsetOptions, moqui.periodLabel).
+    moqui.dateOffsets = ["0", "-1", "1", "-2", "2", "-3", "-4", "-6", "-12"].map((value) => ({ value, label: value }));
     moqui.datePeriods = [{ value: "day", label: "Day" }, { value: "7d", label: "7 Days" }, { value: "30d", label: "30 Days" }, { value: "week", label: "Week" },
         { value: "weeks", label: "Weeks" }, { value: "month", label: "Month" }, { value: "months", label: "Months" }, { value: "quarter", label: "Quarter" },
-        { value: "year", label: "Year" }, { value: "7r", label: "+/-7d" }, { value: "30r", label: "+/-30d" }];
+        { value: "year", label: "Year" }, { value: "7r", label: "±7 Days" }, { value: "30r", label: "±30 Days" }];
+    // An offset with no period: This, Last, Next, 2 Back, 2 Ahead.
+    moqui.offsetLabel = (offset) => {
+        const count = Number.parseInt(String(offset ?? "0"), 10) || 0;
+        if (count >= -1 && count <= 1) return locText(["Last", "This", "Next"][count + 1]);
+        return locText(count < 0 ? "{0} Back" : "{0} Ahead").split("{0}").join(String(Math.abs(count)));
+    };
+    // The name of a period choice, the range of the server's getPeriodRange in words: "Last 90 Days" for 30d at -3, "This Month",
+    // "2 Quarters Ago". The same rules as ec.user.getPeriodLabel (crates/moqui-core/src/script/host/user.rs).
+    moqui.periodLabel = (period, poffset) => {
+        const T = (text, count) => locText(text).split("{0}").join(String(count));
+        period = String(period ?? "").trim().toLowerCase() || "day";
+        const offset = Number.parseInt(String(poffset ?? "0").trim() || "0", 10) || 0;
+        const days = /^(\d+)([dr])$/.exec(period);
+        if (days) {
+            const count = Number(days[1]);
+            if (days[2] === "r") return T("±{0} Days", Math.max(Math.abs(offset), 1) * count);
+            return offset < 0 ? T("Last {0} Days", -offset * count) : T("Next {0} Days", (offset + 1) * count);
+        }
+        const units = { day: "Day", week: "Week", weeks: "Week", month: "Month", months: "Month", quarter: "Quarter", year: "Year" };
+        const unit = units[period] || "Day";
+        if (period === "weeks" || period === "months") {
+            if (offset >= -1 && offset <= 1) return T("This " + unit);
+            return offset < 0 ? T("Last {0} " + unit + "s", -offset) : T("Next {0} " + unit + "s", offset);
+        }
+        if (unit === "Day" && offset >= -1 && offset <= 1) return T(["Yesterday", "Today", "Tomorrow"][offset + 1]);
+        if (offset >= -1 && offset <= 1) return T(["Last ", "This ", "Next "][offset + 1] + unit);
+        return offset < 0 ? T("{0} " + unit + "s Ago", -offset) : T("In {0} " + unit + "s", offset);
+    };
+    // The dates a period choice covers, [first, last] as yyyy-MM-dd with the last inclusive, from `pdate` (yyyy-MM-dd) or today in the
+    // user's zone; null for a date that does not read. crates/moqui-entity/src/period.rs in JavaScript (the week starts on Sunday).
+    moqui.periodRange = (period, poffset, pdate) => {
+        const today = moqui.l10n && moqui.l10n.dayKey ? moqui.l10n.dayKey(Date.now()) : new Date().toISOString().slice(0, 10);
+        const basisText = /^\d{4}-\d\d-\d\d$/.test(String(pdate || "")) ? String(pdate) : today;
+        const [y, m, d] = basisText.split("-").map(Number);
+        const basis = Date.UTC(y, m - 1, d);
+        if (!Number.isFinite(basis)) return null;
+        const DAY = 86400000;
+        const addDays = (at, days) => at + days * DAY;
+        const addMonths = (at, months) => { const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, date.getUTCDate()); };
+        const monthStart = (at) => { const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1); };
+        const weekStart = (at) => addDays(at, -new Date(at).getUTCDay());
+        period = String(period ?? "").trim().toLowerCase() || "day";
+        const offset = Number.parseInt(String(poffset ?? "0").trim() || "0", 10) || 0;
+        let range;
+        const days = /^(\d+)([dr])$/.exec(period);
+        if (days && days[2] === "d") {
+            const count = Number(days[1]);
+            range = offset < 0 ? [addDays(basis, offset * count + 1), addDays(basis, 1)] : [basis, addDays(basis, (offset + 1) * count)];
+        } else if (days) {
+            const around = Math.max(Math.abs(offset), 1) * Number(days[1]);
+            range = [addDays(basis, -around), addDays(basis, around + 1)];
+        } else if (period === "week") {
+            const from = addDays(weekStart(basis), offset * 7);
+            range = [from, addDays(from, 7)];
+        } else if (period === "weeks") {
+            const week = weekStart(basis);
+            range = offset < 0 ? [addDays(week, (offset + 1) * 7), addDays(week, 7)] : [week, addDays(week, (offset === 0 ? 1 : offset) * 7)];
+        } else if (period === "month") {
+            const from = addMonths(monthStart(basis), offset);
+            range = [from, addMonths(from, 1)];
+        } else if (period === "months") {
+            const month = monthStart(basis);
+            range = offset < 0 ? [addMonths(month, offset + 1), addMonths(month, 1)] : [month, addMonths(month, offset === 0 ? 1 : offset)];
+        } else if (period === "quarter") {
+            const date = new Date(basis);
+            const from = addMonths(Date.UTC(date.getUTCFullYear(), Math.floor(date.getUTCMonth() / 3) * 3, 1), offset * 3);
+            range = [from, addMonths(from, 3)];
+        } else if (period === "year") {
+            const from = Date.UTC(new Date(basis).getUTCFullYear() + offset, 0, 1);
+            range = [from, Date.UTC(new Date(from).getUTCFullYear() + 1, 0, 1)];
+        } else {
+            const from = addDays(basis, offset);
+            range = [from, addDays(from, 1)];
+        }
+        const text = (at) => new Date(at).toISOString().slice(0, 10);
+        return [text(range[0]), text(Math.max(range[0], range[1] - DAY))];
+    };
 
     component("m-date-period", {
         name: "mDatePeriod",
         props: { fields: { type: Object, required: true }, name: { type: String, required: true }, id: String, allowEmpty: Boolean,
             fromThruType: { type: String, default: "date" }, form: String, tooltip: String, label: String },
-        data() { return { fromThruMode: false, dateOffsets: moqui.dateOffsets.slice(), datePeriods: moqui.datePeriods.slice(), fieldsOriginal: Object.assign({}, this.fields) }; },
+        data() { return { fromThruMode: false, fieldsOriginal: Object.assign({}, this.fields) }; },
         template:
             '<div v-if="fromThruMode" class="row">' +
                 '<m-date-time :name="name+\'_from\'" :id="id+\'_from\'" :label="label+\' From\'" :form="form" :type="fromThruType" v-model="fields[name+\'_from\']"></m-date-time>' +
@@ -3143,12 +3221,12 @@
                 '</template>' +
                 '<template v-slot:append>' +
                     '<q-btn flat dense no-caps size="sm" icon="event_repeat" :aria-label="controlLabels.choosePeriod" :round="!periodText" :label="periodText || undefined" :color="periodText ? \'primary\' : \'grey-6\'">' +
-                        '<q-tooltip>{{controlLabels.choosePeriod}}</q-tooltip>' +
+                        '<q-tooltip>{{periodDates || controlLabels.choosePeriod}}</q-tooltip>' +
                         '<q-menu class="m-date-period-options q-pa-sm"><div class="column q-gutter-y-xs">' +
                             '<q-select dense outlined options-dense emit-value map-options hide-bottom-space v-model="fields[name+\'_period\']"' +
-                                ' :name="name+\'_period\'" :bg-color="changed(name+\'_period\')" stack-label label="Period" :options="datePeriods" :form="form" behavior="menu"></q-select>' +
+                                ' :name="name+\'_period\'" :bg-color="changed(name+\'_period\')" stack-label :label="controlLabels.period" :options="periodOptions" :clearable="allowEmpty" :form="form" behavior="menu"></q-select>' +
                             '<q-select dense outlined options-dense emit-value map-options hide-bottom-space v-model="fields[name+\'_poffset\']"' +
-                                ' :name="name+\'_poffset\'" :bg-color="changed(name+\'_poffset\')" stack-label label="Offset" :options="dateOffsets" :form="form" behavior="menu"></q-select>' +
+                                ' :name="name+\'_poffset\'" :bg-color="changed(name+\'_poffset\')" stack-label :label="controlLabels.offset" :options="offsetOptions" :clearable="allowEmpty" :form="form" behavior="menu"></q-select>' +
                         '</div></q-menu>' +
                     '</q-btn>' +
                 '</template>' +
@@ -3161,21 +3239,36 @@
             controlLabels() {
                 const label = (text) => fieldControlLabel(text, this.label, this.name);
                 return { periodMode: label("Use a period for {field}"), rangeMode: label("Use a date range for {field}"),
-                    choosePeriod: label("Choose a period for {field}"), clear: label("Clear {field} filter") };
+                    choosePeriod: label("Choose a period for {field}"), clear: label("Clear {field} filter"),
+                    period: locText("Period"), offset: locText("Offset") };
             },
-            // the choice as its labels, "Last Month"; empty until a period or an offset is chosen
+            chosenPeriod() { const period = this.fields[this.name + "_period"]; return period === undefined || period === null ? "" : String(period); },
+            chosenOffset() { const offset = this.fields[this.name + "_poffset"]; return offset === undefined || offset === null ? "" : String(offset); },
+            periodOptions() { return moqui.datePeriods.map((option) => ({ value: option.value, label: locText(option.label) })); },
+            // each offset as the range it gives with the chosen period ("Last 90 Days" for -3 with 30 Days), else This, Last, 2 Back
+            offsetOptions() {
+                return moqui.dateOffsets.map((option) => ({ value: option.value,
+                    label: this.chosenPeriod ? moqui.periodLabel(this.chosenPeriod, option.value) : moqui.offsetLabel(option.value) }));
+            },
+            // the choice as the range it names, "Last 90 Days"; empty until a period or an offset is chosen
             periodText() {
-                const labelOf = (list, value) => { const found = list.find((option) => option.value === String(value)); return found ? found.label : String(value); };
-                const parts = [];
-                const offset = this.fields[this.name + "_poffset"];
-                const period = this.fields[this.name + "_period"];
-                if (offset !== undefined && offset !== null && offset !== "") parts.push(labelOf(this.dateOffsets, offset));
-                if (period !== undefined && period !== null && period !== "") parts.push(labelOf(this.datePeriods, period));
-                return parts.join(" ");
+                if (this.chosenPeriod) return moqui.periodLabel(this.chosenPeriod, this.chosenOffset || "0");
+                return this.chosenOffset ? moqui.offsetLabel(this.chosenOffset) : "";
+            },
+            // the dates of the chosen period, "2026-09-08 to 2026-12-06", for the button's tooltip
+            periodDates() {
+                if (!this.chosenPeriod) return "";
+                const range = moqui.periodRange(this.chosenPeriod, this.chosenOffset || "0", this.fields[this.name + "_pdate"]);
+                return range ? this.periodText + ": " + range[0] + " " + locText("to##period") + " " + range[1] : "";
             }
         },
         methods: {
-            toggleMode() { this.fromThruMode = !this.fromThruMode; },
+            // one mode at a time: the server reads a period before from and thru, so the mode left is cleared
+            toggleMode() {
+                this.fromThruMode = !this.fromThruMode;
+                const cleared = this.fromThruMode ? ["_period", "_poffset", "_pdate"] : ["_from", "_thru"];
+                cleared.forEach((suffix) => { this.fields[this.name + suffix] = null; });
+            },
             hideDate() { if (this.$refs.qDateProxy) this.$refs.qDateProxy.hide(); },
             clearAll() { ["_pdate", "_poffset", "_period", "_from", "_thru"].forEach((suffix) => { this.fields[this.name + suffix] = null; }); },
             changed(name) { return moqui.equalsOrPlaceholder(this.fields[name], this.fieldsOriginal[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1"); }
@@ -3184,6 +3277,92 @@
             const fromDate = this.fields[this.name + "_from"];
             const thruDate = this.fields[this.name + "_thru"];
             if ((fromDate && fromDate.length) || (thruDate && thruDate.length)) this.fromThruMode = true;
+        }
+    });
+
+    // A time range of two date math texts (now-7d, now/d, a date): one labeled field named by the range ("Last 7 days", or the two
+    // texts), whose menu has the quick ranges (moqui.timeRanges, as the dashboard's time picker) and the From and Through texts to
+    // type, each with a calendar. It posts fields[fromName] and fields[thruName]; the server resolves them (search/time.rs).
+    component("m-time-range", {
+        name: "mTimeRange",
+        props: { fields: { type: Object, required: true }, name: String, id: String, fromName: { type: String, default: "from" },
+            thruName: { type: String, default: "thru" }, form: String, tooltip: String, label: String },
+        data() { return { open: false, drafts: { from: "", thru: "" } }; },
+        template:
+            '<div class="m-time-range row no-wrap items-center">' +
+                '<input type="hidden" :name="fromName" :value="fields[fromName] || \'\'" :form="form">' +
+                '<input type="hidden" :name="thruName" :value="fields[thruName] || \'\'" :form="form">' +
+                '<q-field dense outlined stack-label :label="label" :for="id" class="cursor-pointer" style="min-width:14em" tabindex="0"' +
+                        ' role="button" aria-haspopup="dialog" :aria-expanded="open ? \'true\' : \'false\'" :aria-label="labels.choose + (rangeText ? \': \' + rangeText : \'\')"' +
+                        ' @keydown.enter.prevent="open = true" @keydown.space.prevent="open = true">' +
+                    '<template v-slot:prepend><q-icon name="schedule" size="xs"></q-icon></template>' +
+                    '<template v-slot:control><div :id="id" class="self-center no-outline">{{rangeText}}</div></template>' +
+                    '<template v-slot:append><q-icon name="arrow_drop_down"></q-icon></template>' +
+                    '<q-tooltip v-if="tooltip || rangeDetail">{{tooltip || rangeDetail}}</q-tooltip>' +
+                    '<q-menu v-model="open" class="m-time-range-menu" @before-show="reset">' +
+                        '<div class="row no-wrap q-pa-sm q-gutter-md">' +
+                            '<div class="column q-gutter-y-sm" style="min-width:15em">' +
+                                '<div class="text-caption text-weight-medium">{{labels.custom}}</div>' +
+                                '<template v-for="part in parts" :key="part.key">' +
+                                    '<q-input dense outlined stack-label :label="part.label" v-model="drafts[part.key]" :class="\'m-time-range-\' + part.key"' +
+                                            ' @keydown.enter.prevent="apply">' +
+                                        '<template v-slot:append>' +
+                                            '<q-btn flat round dense size="sm" icon="event" :aria-label="part.pick" @click.stop>' +
+                                                '<q-popup-proxy cover transition-show="scale" transition-hide="scale">' +
+                                                    '<q-date :model-value="dayOf(drafts[part.key])" mask="YYYY-MM-DD" today-btn' +
+                                                        ' @update:model-value="(day) => { drafts[part.key] = day; }" v-close-popup></q-date>' +
+                                                '</q-popup-proxy>' +
+                                            '</q-btn>' +
+                                        '</template>' +
+                                    '</q-input>' +
+                                '</template>' +
+                                '<div class="text-caption text-grey-7">{{labels.hint}}</div>' +
+                                '<q-btn dense unelevated no-caps color="primary" class="m-time-range-apply" :label="labels.apply" @click="apply"></q-btn>' +
+                            '</div>' +
+                            '<div class="column">' +
+                                '<div class="text-caption text-weight-medium">{{labels.quick}}</div>' +
+                                '<q-list dense class="m-time-range-quick" style="columns:2">' +
+                                    '<q-item v-for="range in quickRanges" :key="range.from + \'|\' + range.thru" clickable v-close-popup' +
+                                            ' :active="range.from === fields[fromName] && range.thru === (fields[thruName] || \'now\')" @click="choose(range)">' +
+                                        '<q-item-section>{{range.text}}</q-item-section>' +
+                                    '</q-item>' +
+                                '</q-list>' +
+                            '</div>' +
+                        '</div>' +
+                    '</q-menu>' +
+                '</q-field>' +
+            '</div>',
+        computed: {
+            labels() {
+                return { choose: fieldControlLabel("Choose a time range for {field}", this.label, this.name), custom: locText("From and through"),
+                    quick: locText("Quick ranges"), apply: locText("Apply time range"), hint: locText("A time such as now-7d, now/d or 2026-11-01") };
+            },
+            parts() {
+                return [{ key: "from", label: locText("From"), pick: fieldControlLabel("Choose a from date for {field}", this.label, this.name) },
+                    { key: "thru", label: locText("Through"), pick: fieldControlLabel("Choose a through date for {field}", this.label, this.name) }];
+            },
+            quickRanges() { return moqui.timeRanges.map((range) => Object.assign({ text: moqui.timeRangeName(range) }, range)); },
+            // "Last 7 days", or the two texts
+            rangeText() {
+                const from = this.fields[this.fromName], thru = this.fields[this.thruName];
+                if (!from && !thru) return "";
+                return moqui.timeRangeName({ from, thru }) || (from || "") + " – " + (thru || "now");
+            },
+            rangeDetail() {
+                const from = this.fields[this.fromName], thru = this.fields[this.thruName];
+                return from && moqui.timeRangeName({ from, thru }) ? from + " – " + (thru || "now") : "";
+            }
+        },
+        methods: {
+            reset() { this.drafts.from = this.fields[this.fromName] || ""; this.drafts.thru = this.fields[this.thruName] || ""; },
+            dayOf(text) { return /^\d{4}-\d\d-\d\d/.test(String(text || "")) ? String(text).slice(0, 10) : null; },
+            choose(range) { this.fields[this.fromName] = range.from; this.fields[this.thruName] = range.thru; },
+            apply() {
+                // a text left empty keeps what the field had
+                this.fields[this.fromName] = String(this.drafts.from || "").trim() || this.fields[this.fromName] || "now-7d";
+                this.fields[this.thruName] = String(this.drafts.thru || "").trim() || this.fields[this.thruName] || "now";
+                this.open = false;
+            }
         }
     });
 

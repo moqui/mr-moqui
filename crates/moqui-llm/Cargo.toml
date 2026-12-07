@@ -42,6 +42,12 @@ tracing = { workspace = true }
 # The Constitution's reference URLs and trusted origins (src/constitution).
 url = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto
+# picks (plans/Machine-Learning.md §2.1.1, M0b: Accelerate doubles prefill, Metal bf16 is the only target that speaks
+# faster than real time). Both are the system's own frameworks: nothing to ship.
+moqui-ml = { workspace = true, optional = true, features = ["accelerate", "metal"] }
+
 [dev-dependencies]
 # moqui_core::testing, the in-memory entity facade the tests open; telemetry for the gen_ai spans test.
 moqui-core = { workspace = true, features = ["http", "test-support", "telemetry"] }
