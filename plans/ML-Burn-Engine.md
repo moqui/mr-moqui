@@ -1,6 +1,6 @@
 # The built-in engine on Burn
 
-Status 2026-12-07: plan, started. The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
+Status 2026-12-07: B1 done (c3ba1bf2b); B2 under way. The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
 put `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text,
 text to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade).
 Burn becomes the engine, and candle goes, if it runs them as well; candle stays as the light default otherwise.
@@ -62,11 +62,19 @@ the end.
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| B1 | The facade over candle alone: `moqui_ml::tensor` with the operations in use, every module of the crate (and its tests) on it, no behaviour change | `cargo test -p moqui-ml` (lib and tests, the ignored real-model ones skipped), `moqui-llm`'s and the host's engine tests pass unchanged; `cargo lint`, `cargo lint-min` |
+| B1 | **Done 2026-12-07** (6277a3260, c3ba1bf2b): `src/tensor/` (mod, create, elementwise, reduce, layout, convert, nn); candle reached only by the marked escapes (the CPU fast paths' storage reads, snake's custom op, quantized weights as `ops::linear::LinearWeight`, the GGUF reader, devices, the pool's thread count); the shape vocabulary is candle's, re-exported; benches unchanged. The facade over candle alone: `moqui_ml::tensor` with the operations in use, every module of the crate (and its tests) on it, no behaviour change | `cargo test -p moqui-ml` (lib and tests, the ignored real-model ones skipped), `moqui-llm`'s and the host's engine tests pass unchanged; `cargo lint`, `cargo lint-min` |
 | B2 | Burn under the facade: the `Burn` arm of every core operation, the `burn` features and dependencies (deny.toml, check-packages), `ml@engine`, devices (Flex, CUDA, Vulkan), dtypes, conversions in and out | The `ec.ml` API tests (`src/js/api_tests.rs` and the op tests) pass on both engines (an engine switch for the tests: `MOQUI_ML_TEST_ENGINE=burn`, `MOQUI_ML_TEST_DEVICE`) |
 | B3 | The fused blocks and the weights on Burn: attention, linear (and GGUF dequantized), decoder layer, RoPE, norms, softmax, KV cache, conv, LSTM, interpolate, pad, snake, einsum, sampling; safetensors and the cache | `src/ops/*_tests.rs` and `src/weights/` tests pass on Burn (Flex), within each test's tolerance |
 | B4 | The model types end to end: `qwen3_text.rs` (embed, rerank), `qwen3_asr.rs`, `qwen3_tts.rs`, `qwen3_audio_libs.rs` on Burn; the kernel cache directory and warming | The tiny-weight regression tests pass on Burn Flex; the real models' opt-in tests pass on Flex, CUDA and Vulkan against candle's answers |
 | B5 | Measurements and the decision: M0b's numbers per engine and device (load, speed, memory, script overhead, cold start), binary sizes, the packages' features; candle's removal if Burn holds | The numbers in this plan and Machine-Learning; the user's decision |
+
+**B2 starts from the B1 review** (all low, none blocking): the CPU device has two spellings (`Device::Cpu` and
+`Device::Candle(Cpu)`), so `is_cpu`, `same_device`, the weight cache and `target_dtype` can disagree; `DType::from_candle`
+ends in `unreachable!` for a dtype candle may add; `Tensor::device()` clones a GPU device per call on hot paths; a
+`LinearWeight::Quantized(QMatMul::Tensor)` skips the dense checks. And the facade is still candle-shaped where B2 adds an
+arm: `Device::as_candle()` cannot fail and every creation function goes through it; `Device::Cpu` is used as the host
+staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in pad, select, js/tensor, js/convert);
+`TensorOrScalar` converts to candle; `storage_of` (memory accounting) and `tensor_to_typed` match the candle arm alone.
 
 ## 4. Decisions
 
