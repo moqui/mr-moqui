@@ -99,6 +99,11 @@ fn members_and_data_out() {
         js.text("typeof ec.ml.devices()[0].name + ec.ml.devices().some(d => d.default)"),
         "stringtrue"
     );
+    // a NaN fill of an integer dtype is candle's 0 on every device (made on the host and converted there)
+    assert_eq!(
+        js.text("JSON.stringify(['uint8', 'int32', 'int64'].map(d => ec.ml.full([2], NaN, {dtype: d}).tolist()))"),
+        "[[0,0],[0,0],[0,0]]"
+    );
 }
 
 #[test]

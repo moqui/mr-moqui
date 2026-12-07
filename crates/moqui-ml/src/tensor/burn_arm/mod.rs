@@ -281,18 +281,25 @@ impl BurnTensor {
     /// A tensor of `dims` and `dtype` filled with `value`.
     pub fn filled(dims: &[usize], dtype: DType, value: f64, device: &BurnDevice) -> Result<BurnTensor> {
         device.check_dtype(dtype, "full")?;
-        if dims.iter().product::<usize>() <= 1 {
-            // Burn 0.22.1's fusion (CubeCL's Vulkan) fuses a one-element full with a pending operation over no
-            // elements (1 broadcasts to 0), runs the kernel on no threads and leaves the output unset or stale:
-            // zeros(0) then full(5.0, [1]) reads 1.0 (an upstream bug). A fill of at most one element is uploaded
-            // as data instead, which costs nothing.
+        // Burn 0.22.1's fusion (CubeCL's Vulkan) fuses a full with a pending operation of its rank over no elements
+        // when the full has 1 in a dim where that operation has 0 (1 broadcasts to 0): the kernel runs on no threads
+        // and the output is left unset or stale (zeros(0) then full(5.0, [1]) reads 1.0; x.narrow(0, 0, 0) * 3 then
+        // full(5.0, (1, 4)) reads x's old values), an upstream bug. So a fill of at most one element is uploaded as
+        // data (free for one element), and a larger one with a dim of 1 is filled flat and reshaped.
+        let count = dims.iter().product::<usize>();
+        if count <= 1 {
             let host =
                 candle_core::Tensor::full(value, dims, &candle_core::Device::Cpu)?.to_dtype(dtype.to_candle())?;
             return BurnTensor::from_candle_cpu(&host, device);
         }
-        let shape = burn_shape(dims);
+        let flat = dims.len() > 1 && dims.contains(&1);
+        let shape = if flat {
+            burn_std::Shape::from(vec![count])
+        } else {
+            burn_shape(dims)
+        };
         let d = device.dispatch();
-        let t = if dtype.is_float() {
+        let mut t = if dtype.is_float() {
             let fd = float_dtype(dtype, "full")?;
             run("full", || Dispatch::float_full(shape, Scalar::Float(value), d, fd))?
         } else {
@@ -300,6 +307,14 @@ impl BurnTensor {
             let scalar = scalar_at(value, dtype);
             run("full", || Dispatch::int_full(shape, scalar, d, id))?
         };
+        if flat {
+            let to = burn_shape(dims);
+            t = if dtype.is_float() {
+                run("full", || Dispatch::float_reshape(t, to))?
+            } else {
+                run("full", || Dispatch::int_reshape(t, to))?
+            };
+        }
         BurnTensor::wrap(t, dims.to_vec())
     }
 

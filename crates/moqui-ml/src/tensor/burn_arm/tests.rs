@@ -394,3 +394,64 @@ fn one_element_fills_after_an_empty_operation_read_back() {
     check(&empty);
     check(&narrowed);
 }
+
+/// A fill with a dim of 1 after an operation of its rank over no elements reads what it was filled with (Burn's
+/// fusion, on Vulkan, would leave it stale): read with to_vec2/to_vec3, as a flatten first would hide it.
+#[test]
+fn fills_with_a_dim_of_one_after_an_empty_operation_read_back() {
+    let device = burn();
+    let m = Tensor::from_slice(&[1f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], (2, 4), &device).unwrap();
+    let rows = || {
+        let _ = (m.narrow(0, 0, 0).unwrap() * 3.0).unwrap();
+    };
+    let cols = || {
+        let _ = (m.narrow(1, 0, 0).unwrap() * 3.0).unwrap();
+    };
+    rows();
+    assert_eq!(
+        Tensor::full(5f32, (1, 4), &device).unwrap().to_vec2::<f32>().unwrap(),
+        [[5.0; 4]]
+    );
+    rows();
+    assert_eq!(
+        Tensor::zeros((1, 4), DType::F32, &device)
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap(),
+        [[0.0; 4]]
+    );
+    rows();
+    assert_eq!(
+        Tensor::ones((1, 4), DType::F32, &device)
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap(),
+        [[1.0; 4]]
+    );
+    rows();
+    assert_eq!(
+        Tensor::ones((1, 4), DType::U32, &device)
+            .unwrap()
+            .to_vec2::<u32>()
+            .unwrap(),
+        [[1; 4]]
+    );
+    cols();
+    assert_eq!(
+        Tensor::full(5f32, (2, 1), &device).unwrap().to_vec2::<f32>().unwrap(),
+        [[5.0], [5.0]]
+    );
+    let cube = Tensor::from_slice(&[1f32; 24], (3, 2, 4), &device).unwrap();
+    let _ = (cube.narrow(1, 0, 0).unwrap() * 3.0).unwrap();
+    assert_eq!(
+        Tensor::full(5f32, (3, 1, 4), &device)
+            .unwrap()
+            .to_vec3::<f32>()
+            .unwrap(),
+        [[[5.0; 4]]; 3]
+    );
+    rows();
+    let like = m.narrow(0, 0, 1).unwrap().zeros_like().unwrap();
+    let sum = (&like + &Tensor::ones((1, 4), DType::F32, &device).unwrap()).unwrap();
+    assert_eq!(sum.to_vec2::<f32>().unwrap(), [[1.0; 4]]);
+}
