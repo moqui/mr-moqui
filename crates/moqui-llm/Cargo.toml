@@ -18,6 +18,11 @@ ml = ["dep:moqui-ml"]
 # The built-in engine on NVIDIA GPUs (candle's CUDA backend; `ml@device` `cuda` or `auto`). Needs the CUDA toolkit
 # (nvcc) to build; in no package (plans/Machine-Learning.md D19).
 cuda = ["ml", "moqui-ml/cuda"]
+# The built-in engine on Burn (`ml@engine` `burn`, plans/ML-Burn-Engine.md): Flex on the CPU, and CubeCL's CUDA and
+# Vulkan. In no package yet.
+burn = ["ml", "moqui-ml/burn"]
+burn-cuda = ["burn", "moqui-ml/burn-cuda"]
+burn-vulkan = ["burn", "moqui-ml/burn-vulkan"]
 
 [dependencies]
 moqui-core = { workspace = true, features = ["http"] }
