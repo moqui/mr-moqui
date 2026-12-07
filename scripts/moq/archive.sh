@@ -83,6 +83,11 @@ EOF
     } >"$file"
 }
 
+# Whether the archive takes a database: the embedded Postgres cluster in the runtime, made (its data has PG_VERSION).
+archive_has_database() {
+    [ -f "$CLUSTER_DIR/data/PG_VERSION" ]
+}
+
 # The exclude patterns of crates/moqui-embedded/archive-excludes.txt, which the runtime built into the binary leaves out
 # too, for an archive whose top directory is $1: a name at any depth, a name ending in / at the top of a component.
 archive_excludes() {
@@ -316,6 +321,17 @@ task_archive() {
         ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the test set ($TEST_SET) and each component's test/, plan/ and plans/
   (--with-tests keeps them),"
     fi
+    # The seal goes with the database whose keys it keeps (plans/archive/Sealed-Secrets.md §3.3): an archive with no
+    # database in it (an external one, none made yet, or --no-data) carries no seal of this runtime's, whatever its
+    # method, and its first start makes its own (moqui operator init, or moqui at a terminal).
+    local seal_left=''
+    if [ -z "$no_data" ] && ! archive_has_database; then
+        excludes+=("$name/db/seal.json" "$name/db/seal.json.*" "$name/db/sealed-by-operator" "$name/db/operator.sock")
+        ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the seal (db/seal.json: no database goes in with it),"
+        if [ -e "$RUNTIME_DIR/db/seal.json" ]; then
+            seal_left=1
+        fi
+    fi
 
     # Beside the archive, so the binary is linked or copied onto the disk the archive goes to.
     local stage
@@ -327,6 +343,9 @@ task_archive() {
     ) || exit $?
     dry_run && return 0
     info "Created $(rel "$out") ($(tidy_human_kb "$(du -sk "$out" | awk '{print $1}')")), which expands to $name/"
+    if [ -n "$seal_left" ]; then
+        info "Left out db/seal.json: the archive holds no database ($(rel "$CLUSTER_DIR") has none), so its first start makes its own seal"
+    fi
     if [ -z "$no_data" ] && { [ -e "$RUNTIME_DIR/.env" ] || [ -d "$RUNTIME_DIR/cert" ]; }; then
         warn "the archive holds .env and cert/, the secrets of this instance; keep it private"
     fi
@@ -413,7 +432,10 @@ without .zip or .tgz. That directory is a runtime directory with the binary in i
   README.txt      how to run it, the package, and what went in
   LICENSE.md
   and all of runtime/ (.env, components, conf, db, ...) except log/, tmp/, save/ and
-  install/, with Chromium, OpenSearch and the embedded database when they are there
+  install/, with Chromium, OpenSearch and the embedded database when they are there. The
+  seal (db/seal.json) goes in only with the embedded database: with none in the runtime (an
+  external database, or none made yet) it is left out, and the archive's first start makes
+  its own (moqui operator init, or moqui at a terminal)
 Started in that directory (cd <dir> && ./moqui), the binary uses it as the runtime, since it
 has components/base/, and merges the MoquiConf.xml there; the runtime is found from the working
 directory, never from the binary. On its first start it unpacks the embedded Postgres into

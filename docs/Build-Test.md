@@ -472,7 +472,7 @@ mr-moqui-20261019/
   LICENSE.md
   .env, components/, conf/, db/, opensearch/, ...
                    runtime/ without log/, tmp/, save/ (--with-save adds it), install/, db/install, .git,
-                   component target/
+                   component target/; db/seal.json only with the embedded database in db/embedded
   install/         not in the archive: the first start unpacks the embedded Postgres into install/postgres/
 ```
 

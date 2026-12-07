@@ -1550,6 +1550,9 @@ with the binary in it.
   in another, such as `conf/edge/MoquiEdgeConf.xml`); `README.txt`; and all of `runtime/` except `log/`, `tmp/`, `save/` and `install/`.
 - **`--no-data`** leaves out the database, the OpenSearch data, `.env` and `cert/`, for a fresh instance or an upgrade.
   Without it the embedded database goes in as files, so stop the server first.
+- **The seal** (`db/seal.json`) goes in only with the embedded database whose keys it keeps, whatever its method: with
+  no database in the archive (an external one, none made yet, or `--no-data`) it is left out, and the archive's first
+  start makes its own ([sealed start](#sealed-start)): `moqui operator init`, or `moqui load` or `moqui` at a terminal.
 - **Platform**: the binary runs on the OS and CPU it was built for, so build on the server's platform.
 - **By hand**: copy the binary into a runtime directory with a `MoquiConf.xml` in it, or set
   `MOQUI_CONF=conf/MoquiProductionConf.xml`. From a checkout, `./moq run-production` does the same.
@@ -1735,8 +1738,8 @@ root key, the bootstrap secrets, the `SecretValue` data key and the keyring's ke
 made and printed once. It needs no server: with none running it works on the files. The data keys themselves predate
 it, as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
 load` and the other commands refuse such a runtime until then, unless run at a terminal, where they offer to make it.
-An archive of a development runtime (`./moq archive`) carries its `dev` seal, so on a production host its first
-`moqui load` or `moqui` at a terminal asks for the production seal's passphrase. On a cluster, rekey one member off the dev seal,
+An archive of a development runtime (`./moq archive`) carries its `dev` seal only with its embedded database; on a
+production host its first `moqui load` or `moqui` at a terminal then asks for the production seal's passphrase. On a cluster, rekey one member off the dev seal,
 then restore the others from its recovery bundle. The desktop app does this itself when its Developer tools go off, and
 gives a seal its recovery shares opened a new passphrase (its
 [README](../crates/moqui-desktop/README.md#node-modes-and-lifecycle)).

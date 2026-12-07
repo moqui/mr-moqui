@@ -1528,6 +1528,10 @@ if have zip && have unzip && have tar && have gzip; then
     : >"$R/runtime/cert/dev-ca/signer/issuer.key"
     : >"$R/runtime/cert/dev-ca/ca.crt"
     echo 'secret=1' >"$R/runtime/.env"
+    # a seal with no embedded database beside it: left out, as the database it keeps the keys of is not in the archive
+    mkdir -p "$R/runtime/db"
+    echo '{"format":"moqui-seal"}' >"$R/runtime/db/seal.json"
+    : >"$R/runtime/db/seal.json.lock"
     echo '<moqui-conf dev-override=""/>' >"$R/runtime/MoquiConf.xml"
     # tests and the dev set stay out of a production archive; a deeper directory named test stays in
     mkdir -p "$R/runtime/components/base/fw-z/test/acceptance" "$R/runtime/components/base/fw-z/service/z/test" \
@@ -1578,7 +1582,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
             cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
-            fw-z/target/ __pycache__ 'Edit\.xml~' mr-gpl-helper; do
+            fw-z/target/ __pycache__ 'Edit\.xml~' mr-gpl-helper db/seal.json; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
         rm -rf "$O/x"
@@ -1593,6 +1597,8 @@ if have zip && have unzip && have tar && have gzip; then
             cmp "$O/x/$top/MoquiConf.xml" "$R/runtime/conf/MoquiProductionConf.xml"
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
         check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
+            cat "$O/x/$top/README.txt"
+        check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
             cat "$O/x/$top/README.txt"
     done
     rm -f "$R/runtime/MoquiConf.xml"
@@ -1642,6 +1648,14 @@ if have zip && have unzip && have tar && have gzip; then
     kill "$live" 2>/dev/null
     wait "$live" 2>/dev/null
     rm -f "$R/runtime/db/embedded/data/postmaster.pid"
+    # with the embedded database made, the seal goes in with it
+    echo 18 >"$R/runtime/db/embedded/data/PG_VERSION"
+    check "archive with the database keeps the seal" 0 ' withdb/db/seal.json' -- \
+        sh -c "'$M' archive '$O/withdb.zip' && unzip -l '$O/withdb.zip'"
+    check "archive with the database keeps its data" 0 ' withdb/db/embedded/data/PG_VERSION' -- unzip -l "$O/withdb.zip"
+    lacks "archive --no-data still leaves out the seal" 'db/seal.json' -- \
+        sh -c "'$M' archive --no-data '$O/nodata.zip' && unzip -l '$O/nodata.zip'"
+    rm -rf "$R/runtime/db/embedded" "$R/runtime/db/seal.json" "$R/runtime/db/seal.json.lock"
     rm -f "$R/cargo.log"
     check "archive --binary" 0 "Created $O/bin/moqui-[0-9]{8}\.gz .*production runtime built in" -- \
         sh -c "mkdir -p '$O/bin' && '$M' archive --binary '$O/bin/'"
