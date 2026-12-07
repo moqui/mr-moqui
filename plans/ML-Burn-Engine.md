@@ -1,6 +1,7 @@
 # The built-in engine on Burn
 
-Status 2026-12-07: B1 done (c3ba1bf2b); B2 under way. The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
+Status 2026-12-07: B1 done (c3ba1bf2b); B2 paused before its merge (see "Where B2 stopped" in §3). The user asked to
+pause after B2 is merged: do not start B3 without asking. The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
 put `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text,
 text to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade).
 Burn becomes the engine, and candle goes, if it runs them as well; candle stays as the light default otherwise.
@@ -68,6 +69,21 @@ the end.
 | B4 | The model types end to end: `qwen3_text.rs` (embed, rerank), `qwen3_asr.rs`, `qwen3_tts.rs`, `qwen3_audio_libs.rs` on Burn; the kernel cache directory and warming | The tiny-weight regression tests pass on Burn Flex; the real models' opt-in tests pass on Flex, CUDA and Vulkan against candle's answers |
 | B5 | Measurements and the decision: M0b's numbers per engine and device (load, speed, memory, script overhead, cold start), binary sizes, the packages' features; candle's removal if Burn holds | The numbers in this plan and Machine-Learning; the user's decision |
 
+**Where B2 stopped (2026-12-07).** Branch `worktree-agent-a4f8f31c256a8fe86`, worktree
+`.claude/worktrees/agent-a4f8f31c256a8fe86`, not merged: 9 commits (1c73a5086 … d6f8cee6e), each review round's fixes
+reviewed by a fresh agent and found correct. Five review rounds; the last found the real cause of the Vulkan garbage
+the fill fixes chased: Burn 0.22.1's fusion (burn-fusion stream/context.rs:71 gives size 1 relative shape id 0;
+burn-cubecl-fusion engine/fuser.rs:826 `output_is_compatible` treats `new == 0` as broadcast) lets any op with a 1
+where a pending same-rank op has 0 join that op's zero-element block, so it is never written — fills and element-wise
+ops alike (on Vulkan after `m.narrow(0,0,0)*3`, a (1,4) `a*2`, `a+a`, `a.exp().log()` read stale or zero). The fix
+asked for and under way when the session stopped (uncommitted edits in the worktree, 10 files under
+crates/moqui-ml/src/tensor/ and js/api_tests.rs — read and finish or redo): no zero-element op reaches Burn's stream
+(the arm builds empty results itself, at one choke point if possible; reductions over an empty dim, cat with an
+empty part, etc. correct), then drop the `filled` workarounds (≤1-element upload, flat-then-reshape) unless a test
+needs them, keep their tests, add the element-wise tests (read with to_vec2/3, never through flatten, which hides the
+bug), a JS `full([1], NaN, {dtype:int})` case, an accurate comment, and an upstream issue text for tracel-ai/burn for
+the user. Then a fresh review, the merge, `./moq test-framework` once, and the pause.
+
 **B2 starts from the B1 review** (all low, none blocking): the CPU device has two spellings (`Device::Cpu` and
 `Device::Candle(Cpu)`), so `is_cpu`, `same_device`, the weight cache and `target_dtype` can disagree; `DType::from_candle`
 ends in `unreachable!` for a dtype candle may add; `Tensor::device()` clones a GPU device per call on hot paths; a
@@ -90,3 +106,10 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
    script's own chains, or more fused blocks.
 3. Metal on the Mac desktop: Burn's `metal` against candle's.
+4. `burn-cuda` and `ring`: Burn's CUDA backend links LLVM through cubecl-llvm, whose build dependency
+   tracel-llvm-bundler downloads the prebuilt LLVM with ureq on rustls and `ring`, which deny.toml bans (AWS-LC is the
+   one crypto library). A build-only use, not linked; `cargo deny` on the default graph is unaffected. Before a package
+   takes `burn-cuda`: a narrow build-dependency exception, or a fork of the bundler on aws-lc-rs (docs/Build-Test.md,
+   Forks), or the LLVM files fetched another way.
+5. TF32: Burn's CUDA f32 matmul runs in TF32 (about 1e-3 relative), so 26 of the 174 ec.ml-against-PyTorch cases miss
+   their 1e-4 tolerance on CUDA; no CubeCL switch found to turn it off. Per-device tolerances, or f32 kept exact.
