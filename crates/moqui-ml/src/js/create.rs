@@ -73,8 +73,9 @@ fn full(value: f64, dims: &[usize], dtype: DType, device: &Device, name: &str) -
         Tensor::zeros(dims, dtype, device)
     } else if value == 1.0 {
         Tensor::ones(dims, dtype, device)
-    } else if device.is_metal() || !device.supports_dtype(DType::F64) {
-        // made at f64 on the engine's CPU and then moved: Metal and some Vulkan GPUs have no f64
+    } else if device.is_metal() || !device.supports_dtype(DType::F64) || !value.is_finite() {
+        // made at f64 on the engine's CPU and then moved: Metal and some Vulkan GPUs have no f64, and a NaN or an
+        // infinity converts to an integer dtype as candle's CPU converts it (NaN is 0, inf the largest)
         Tensor::full(value, dims, &device.host())
             .and_then(|t| t.to_dtype(dtype))
             .and_then(|t| t.to_device(device))

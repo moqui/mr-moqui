@@ -281,6 +281,15 @@ impl BurnTensor {
     /// A tensor of `dims` and `dtype` filled with `value`.
     pub fn filled(dims: &[usize], dtype: DType, value: f64, device: &BurnDevice) -> Result<BurnTensor> {
         device.check_dtype(dtype, "full")?;
+        if dims.iter().product::<usize>() <= 1 {
+            // Burn 0.22.1's fusion (CubeCL's Vulkan) fuses a one-element full with a pending operation over no
+            // elements (1 broadcasts to 0), runs the kernel on no threads and leaves the output unset or stale:
+            // zeros(0) then full(5.0, [1]) reads 1.0 (an upstream bug). A fill of at most one element is uploaded
+            // as data instead, which costs nothing.
+            let host =
+                candle_core::Tensor::full(value, dims, &candle_core::Device::Cpu)?.to_dtype(dtype.to_candle())?;
+            return BurnTensor::from_candle_cpu(&host, device);
+        }
         let shape = burn_shape(dims);
         let d = device.dispatch();
         let t = if dtype.is_float() {

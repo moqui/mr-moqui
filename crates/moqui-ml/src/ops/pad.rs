@@ -128,7 +128,7 @@ fn constant(t: &Tensor, dim: usize, left: i64, right: i64, value: f64) -> tensor
         if value == 0.0 {
             return Tensor::zeros(dims, t.dtype(), &t.device());
         }
-        // made on the engine's CPU: Metal (and Vulkan) neither fills nor converts f64
+        // made on the engine's CPU: Metal and some Vulkan GPUs neither fill nor convert f64
         Tensor::full(value, dims, &t.device().host())?
             .to_dtype(t.dtype())?
             .to_device(&t.device())

@@ -297,9 +297,20 @@ fn edge_cases_give_candles_answers() {
     );
     // powf of an exponent Burn's scalar power cannot take as an i64
     let (cp, bp) = both(&[1.0, 2.0, 3.5, 0.5, -1.0, -2.0, 0.0], &[7]);
-    for e in [f64::INFINITY, f64::NEG_INFINITY, 1e19, -1e19] {
+    for e in [f64::INFINITY, f64::NEG_INFINITY, 1e19, -1e19, f64::NAN] {
         let (rc, rb) = (flat(&cp.powf(e).unwrap()), flat(&bp.powf(e).unwrap()));
-        assert_eq!(rc, rb, "powf({e})");
+        let same = rc.iter().zip(&rb).all(|(x, y)| x == y || (x.is_nan() && y.is_nan()));
+        assert!(same, "powf({e}): candle {rc:?}, burn {rb:?}");
+    }
+    // an exponent past the dtype's largest is its infinity, as candle takes it (f16's 1e5)
+    if burn().supports_dtype(DType::F16) {
+        let (ch, bh) = both(&[1.0, -1.0, -2.0, -0.5, f32::NEG_INFINITY], &[5]);
+        let (ch, bh) = (ch.to_dtype(DType::F16).unwrap(), bh.to_dtype(DType::F16).unwrap());
+        for e in [1e5, 100001.0, -100001.0] {
+            let (rc, rb) = (flat(&ch.powf(e).unwrap()), flat(&bh.powf(e).unwrap()));
+            let same = rc.iter().zip(&rb).all(|(x, y)| x == y || (x.is_nan() && y.is_nan()));
+            assert!(same, "f16 powf({e}): candle {rc:?}, burn {rb:?}");
+        }
     }
     let odd = Tensor::full(f32::NAN, 2, &burn()).unwrap().to_vec1::<f32>().unwrap();
     assert!(odd.iter().all(|v| v.is_nan()), "{odd:?}");
@@ -310,6 +321,15 @@ fn edge_cases_give_candles_answers() {
     assert_eq!(inf, [f32::NEG_INFINITY; 2]);
     let refused = |t: &Tensor| t.where_cond(t, t).unwrap_err().to_string();
     assert_eq!(refused(&b), refused(&c));
+    // the values' dtypes before the condition's, with candle's text
+    let (cm, bm) = (c.gt(0.0).unwrap(), b.gt(0.0).unwrap());
+    let (ch, bh) = (c.to_dtype(DType::F16).unwrap(), b.to_dtype(DType::F16).unwrap());
+    let (ce, be) = (
+        cm.where_cond(&c, &ch).unwrap_err().to_string(),
+        bm.where_cond(&b, &bh).unwrap_err().to_string(),
+    );
+    assert_eq!(be, ce);
+    assert!(be.contains("dtype mismatch in where"), "{be}");
     // the shapes are checked before the condition's dtype, as candle's
     let (c2, b2) = both(&[1.0, 2.0], &[2]);
     let mismatch = |x: &Tensor, y: &Tensor| x.where_cond(y, y).unwrap_err().to_string();
@@ -333,4 +353,44 @@ fn a_dtype_the_device_lacks_is_refused_on_the_way_to_it() {
             assert!(refused.contains("does not compute in"), "{dtype}: {refused}");
         }
     }
+}
+
+/// A one-element fill after an operation over no elements reads what it was filled with: Burn's fusion (on Vulkan)
+/// would run the pair on no threads and leave it unset or stale.
+#[test]
+fn one_element_fills_after_an_empty_operation_read_back() {
+    let device = burn();
+    let check = |before: &dyn Fn()| {
+        before();
+        assert_eq!(
+            Tensor::zeros(1, DType::F32, &device).unwrap().to_vec1::<f32>().unwrap(),
+            [0.0]
+        );
+        before();
+        assert_eq!(Tensor::full(5f32, 1, &device).unwrap().to_vec1::<f32>().unwrap(), [5.0]);
+        before();
+        assert_eq!(Tensor::full(7u32, 1, &device).unwrap().to_vec1::<u32>().unwrap(), [7]);
+        before();
+        assert_eq!(
+            Tensor::zeros((), DType::F32, &device)
+                .unwrap()
+                .to_scalar::<f32>()
+                .unwrap(),
+            0.0
+        );
+        before();
+        let f = Tensor::full(5f64, 1, &device).and_then(|t| t.to_dtype(DType::F32));
+        if device.supports_dtype(DType::F64) {
+            assert_eq!(f.unwrap().to_vec1::<f32>().unwrap(), [5.0]);
+        }
+    };
+    let empty = || {
+        let _ = Tensor::zeros(0, DType::F32, &device).unwrap();
+    };
+    let x = Tensor::from_slice(&[5f32, 6.0], 2, &device).unwrap();
+    let narrowed = || {
+        let _ = (x.narrow(0, 0, 0).unwrap() * 3.0).unwrap();
+    };
+    check(&empty);
+    check(&narrowed);
 }

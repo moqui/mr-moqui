@@ -354,16 +354,29 @@ impl BurnTensor {
 
     pub fn powf(&self, e: f64) -> Result<BurnTensor> {
         self.float_only("powf")?;
+        // the exponent at the tensor's dtype first, as candle takes it (f16's 1e5 is inf)
+        let e = match self.dtype {
+            DType::F16 => burn_std::f16::from_f64(e).to_f64(),
+            DType::BF16 => burn_std::bf16::from_f64(e).to_f64(),
+            DType::F32 => f64::from(e as f32),
+            _ => e,
+        };
         let t = self.inner();
-        // Burn's scalar power takes a whole exponent as an i64 (to_i64 unwrapped): an infinite one, or one past
+        // Burn's scalar power takes a whole exponent as an i64 (to_i64 unwrapped): a NaN or infinite one, or one past
         // i64 (an even number, as every f64 past 2^53 is), goes as a tensor of the exponent over |x|, with Rust's
-        // powf's 1 for |x| = 1 (a GPU's exp(e log x) gives NaN there)
+        // powf's 1 where it has one (a GPU's exp(e log x) gives NaN there): for |x| = 1, or for x = 1 alone when the
+        // exponent is NaN
         if !e.is_finite() || e.abs() >= 9.223_372_036_854_776e18 {
+            let one = BurnTensor::filled(&self.dims, self.dtype, 1.0, &self.device())?;
+            if e.is_nan() {
+                // NaN everywhere but at 1 (Flex's own powf of |x| would give -1's 1 too)
+                let nan = BurnTensor::filled(&self.dims, self.dtype, f64::NAN, &self.device())?;
+                return self.eq(Rhs::Scalar(1.0))?.where_cond(&one, &nan);
+            }
             let a = self.abs()?;
             let exponent = BurnTensor::filled(&self.dims, self.dtype, e, &self.device())?.inner();
             let base = a.inner();
             let p = self.like(run("powf", || Dispatch::float_powf(base, exponent))?)?;
-            let one = BurnTensor::filled(&self.dims, self.dtype, 1.0, &self.device())?;
             return a.eq(Rhs::Scalar(1.0))?.where_cond(&one, &p);
         }
         self.like(run("powf", || Dispatch::float_powf_scalar(t, Scalar::Float(e)))?)
@@ -524,10 +537,10 @@ impl BurnTensor {
     pub fn where_cond(&self, on_true: &BurnTensor, on_false: &BurnTensor) -> Result<BurnTensor> {
         self.same_shape(on_true, "where_cond")?;
         on_true.same_shape(on_false, "where_cond")?;
+        on_true.same_dtype(on_false, "where")?;
         if self.is_float() {
             return Err(CandleError::UnsupportedDTypeForOp(self.dtype.to_candle(), "where-cond").into());
         }
-        on_true.same_dtype(on_false, "where_cond")?;
         let bd = self.bool_dtype();
         let c = self.inner();
         let zero = self.scalar(0.0);
@@ -609,18 +622,9 @@ impl BurnTensor {
 
     pub fn sum_all(&self) -> Result<BurnTensor> {
         if self.dims.iter().product::<usize>() == 0 {
-            return self.empty_result(0.0);
+            return BurnTensor::filled(&[], self.dtype, 0.0, &self.device());
         }
         self.all("sum_all", Dispatch::float_sum, Dispatch::int_sum)
-    }
-
-    /// The rank 0 answer of a reduction over no elements (`value` at the tensor's dtype), uploaded as data rather than
-    /// made by `full`. Burn 0.22.1's fusion (CubeCL's Vulkan) fuses a `[1]` full with the pending `[0]`-shaped
-    /// operation it follows (1 broadcasts to 0), runs the kernel on no threads and leaves the output unset: zeros(0)
-    /// then full(5.0) reads 1.0 (an upstream bug).
-    fn empty_result(&self, value: f64) -> Result<BurnTensor> {
-        let host = candle_core::Tensor::new(value, &candle_core::Device::Cpu)?.to_dtype(self.dtype.to_candle())?;
-        BurnTensor::from_candle_cpu(&host, &self.device())
     }
 
     /// The sum over the element count, as candle's (an `affine` at the dtype: an integer tensor's is 0 past one
@@ -629,7 +633,12 @@ impl BurnTensor {
         let count = self.dims.iter().product::<usize>();
         if count == 0 {
             // candle's 0 * inf: NaN for floats, 0 for integers (u32::MAX times 0)
-            return self.empty_result(if self.is_float() { f64::NAN } else { 0.0 });
+            return BurnTensor::filled(
+                &[],
+                self.dtype,
+                if self.is_float() { f64::NAN } else { 0.0 },
+                &self.device(),
+            );
         }
         self.sum_all()?.affine(1.0 / count as f64, 0.0)
     }
