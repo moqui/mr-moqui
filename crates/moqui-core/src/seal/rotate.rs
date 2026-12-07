@@ -12,8 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `rekey` and `rotate-root` (plans/archive/Sealed-Secrets.md §3.3), both authorized by the recovery shares. `rekey` keeps the
-//! root key and wraps it under another method (or the same with new input); only it changes the method. `rotate-root`
+//! `rekey` and `rotate-root` (plans/archive/Sealed-Secrets.md §3.3). `rekey` keeps the root key and wraps it under another
+//! method (or the same with new input), authorized by the recovery shares or a `passphrase` seal's passphrase; only it
+//! changes the method. From the `dev` seal, whose file holds its root key, it is the way to a seal that guards
+//! something: a new root key, the recovery shares made for the first time (see [`RekeyAuth::Dev`]). `rotate-root`,
+//! authorized by the recovery shares, `rotate-root`
 //! makes a new root key: the method wrap, the recovery wrap (under the same recovery key, so the shares stay), the
 //! bootstrap secrets and the `SecretValue` data key are written beside the old ones in a new `seal.json`, which
 //! replaces the old file in one rename. A crash before the rename leaves the old root in use. Either one, given the
@@ -21,7 +24,7 @@
 
 use zeroize::Zeroizing;
 
-use super::{bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, RootKey, SealFile};
+use super::{bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, OpenedBy, RootKey, SealFile};
 use crate::context::Error;
 
 /// Why a `rotate-root` is refused on a member of a cluster with other live members (`peers`), unless `force`d
@@ -79,10 +82,22 @@ pub fn cluster_check(peers: Option<Result<Vec<String>, Error>>, force: bool) -> 
     }
 }
 
-/// What `rekey` changes to.
+/// What authorizes a `rekey`.
+pub enum RekeyAuth {
+    /// The recovery shares, at least the threshold; they open any seal but the `dev` one.
+    RecoveryShares(Vec<Zeroizing<String>>),
+    /// The current `passphrase` seal's passphrase; a wrong one is counted as at `unseal`.
+    Passphrase(Zeroizing<String>),
+    /// The current seal is the `dev` seal, which has no secret: its file holds its root key, so whoever could read
+    /// the file had the key. The rekey makes a new root key, moves the bootstrap secrets, the `SecretValue` data key and
+    /// the keyring's key onto it (as `rotate-root`), and makes the recovery shares; the data keys themselves predate it
+    /// (`moqui operator rotate field` makes new ones).
+    Dev,
+}
+
+/// What `rekey` changes to, and what authorizes it.
 pub struct Rekey {
-    /// The recovery shares, at least the threshold.
-    pub shares: Vec<Zeroizing<String>>,
+    pub auth: RekeyAuth,
     pub method: MethodKind,
     /// The new passphrase of the `passphrase` method.
     pub passphrase: Option<Zeroizing<String>>,
@@ -97,21 +112,50 @@ pub struct RotateRoot {
 }
 
 impl Keeper {
+    /// Refused while the wait after a wrong entry runs.
+    fn not_waiting(inner: &Inner) -> Result<(), Error> {
+        match inner
+            .retry_at
+            .and_then(|at| at.checked_duration_since(std::time::Instant::now()))
+        {
+            Some(wait) => Err(Error::new(format!(
+                "wait {:.1} s before the next attempt (after a wrong entry)",
+                wait.as_secs_f64()
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// The root key from the current `passphrase` seal's passphrase; a wrong one is counted as at `unseal`.
+    fn root_by_passphrase(&self, inner: &mut Inner, passphrase: &str) -> Result<RootKey, Error> {
+        Self::not_waiting(inner)?;
+        let conf = self.conf();
+        let seal = inner
+            .file
+            .as_ref()
+            .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        if seal.method_kind() != MethodKind::Passphrase.name() {
+            return Err(Error::new(format!(
+                "this seal ({}) takes no passphrase: its recovery shares authorize a rekey",
+                seal.method_kind()
+            )));
+        }
+        match super::methods::passphrase::unwrap(&seal.method, passphrase, &conf)? {
+            Some(root) => {
+                check_root(seal, &root, OpenedBy::Method)?;
+                Ok(root)
+            }
+            None => Err(self.wrong_entry(inner, &conf, "passphrase")),
+        }
+    }
+
     /// The root key and the recovery key from the recovery shares; a wrong share is counted as at `unseal`.
     fn recover(
         &self,
         inner: &mut Inner,
         shares: &[Zeroizing<String>],
     ) -> Result<(RootKey, moqui_vault::keys::Key32), Error> {
-        if let Some(wait) = inner
-            .retry_at
-            .and_then(|at| at.checked_duration_since(std::time::Instant::now()))
-        {
-            return Err(Error::new(format!(
-                "wait {:.1} s before the next attempt (after a wrong entry)",
-                wait.as_secs_f64()
-            )));
-        }
+        Self::not_waiting(inner)?;
         let conf = self.conf();
         let seal = inner
             .file
@@ -125,16 +169,18 @@ impl Keeper {
             return Err(self.wrong_entry(inner, &conf, "recovery share"));
         };
         let root = recovery::open_root(&key, &recovery)?;
-        check_root(seal, &root, super::OpenedBy::Recovery)?;
+        check_root(seal, &root, OpenedBy::Recovery)?;
         Ok((root, key))
     }
 
-    /// Wrap the root key under another method, authorized by the recovery shares (plans/archive/Sealed-Secrets.md §3.3). The
-    /// recovery shares and the root key stay; the method's own shares are issued for `shamir`.
+    /// Wrap the root key under another method (plans/archive/Sealed-Secrets.md §3.3), authorized by the recovery shares or
+    /// the current passphrase. The recovery shares and the root key stay; the method's own shares are issued for
+    /// `shamir`. From the `dev` seal ([`RekeyAuth::Dev`]) the root key is new and the recovery shares are issued.
     ///
     /// # Errors
     ///
-    /// Too few or wrong shares, the `dev` seal on a production instance, or the new method cannot wrap.
+    /// Too few or wrong shares, a wrong passphrase, an authorization that is not this seal's, the `dev` seal on a
+    /// production instance, or the new method cannot wrap.
     pub fn rekey(&self, request: Rekey) -> Result<Issued, Error> {
         let Some(_attempt) = moqui_lib::sync::try_lock(&self.attempt) else {
             return Err(Error::new("another unseal attempt is running; try again when it ends"));
@@ -146,7 +192,11 @@ impl Keeper {
         let mut inner = self.inner();
         let held = file::lock(&self.path)?;
         self.refresh(&mut inner, &held)?;
-        let (root, _) = self.recover(&mut inner, &request.shares)?;
+        let root = match &request.auth {
+            RekeyAuth::RecoveryShares(shares) => self.recover(&mut inner, shares)?.0,
+            RekeyAuth::Passphrase(passphrase) => self.root_by_passphrase(&mut inner, passphrase)?,
+            RekeyAuth::Dev => return self.rekey_from_dev(&mut inner, &request),
+        };
         let (method, issued) = self.wrap_method(
             &root,
             request.method,
@@ -165,6 +215,51 @@ impl Keeper {
         self.opened(&mut inner, root);
         tracing::warn!(
             "Rekeyed: the root key is wrapped by the {} method now, in place of {old}",
+            request.method.name()
+        );
+        Ok(issued)
+    }
+
+    /// [`RekeyAuth::Dev`]: off the `dev` seal, with a new root key and the recovery shares made.
+    fn rekey_from_dev(&self, inner: &mut Inner, request: &Rekey) -> Result<Issued, Error> {
+        let conf = self.conf();
+        let old = inner
+            .file
+            .clone()
+            .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        if old.method_kind() != MethodKind::Dev.name() {
+            return Err(Error::new(format!(
+                "this seal is {}, not the dev seal: its recovery shares or its passphrase authorize a rekey",
+                old.method_kind()
+            )));
+        }
+        if request.method == MethodKind::Dev {
+            return Err(Error::new("the seal is the dev seal already"));
+        }
+        let old_root = super::methods::automatic(MethodKind::Dev)?.unwrap(&old.method, &conf)?;
+        check_root(&old, &old_root, OpenedBy::Method)?;
+        let root = RootKey::random()?;
+        let (method, mut issued) = self.wrap_method(
+            &root,
+            request.method,
+            request.passphrase.as_deref().map(String::as_str),
+            &conf,
+        )?;
+        let (recovery, shares) = recovery::make(&root, &conf)?;
+        issued.recovery_shares = shares;
+        let mut seal = old.clone();
+        seal.method = method;
+        seal.recovery = Some(recovery);
+        seal.generation += 1;
+        seal.root_id = root.id();
+        bootstrap::rewrap(&old, &old_root, &mut seal, &root)?;
+        file::stage(&self.path, &mut seal, &root)?.commit()?;
+        inner.file = Some(seal);
+        self.opened(inner, root);
+        tracing::warn!(
+            "Rekeyed off the dev seal: a new root key wrapped by the {} method, and recovery shares made. The field \
+             data keys predate it (the dev seal's file held what wraps them): `moqui operator rotate field` makes new \
+             ones",
             request.method.name()
         );
         Ok(issued)

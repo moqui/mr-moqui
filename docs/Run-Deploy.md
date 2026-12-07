@@ -1628,7 +1628,7 @@ over its link (`surface-report`).
 | `shamir` | No: `seal@threshold` of `seal@shares` operators each enter a share | Separation of duties |
 | `kms` | Yes: a cloud KMS key wraps the root key, and unwraps it at each start (below) | A cloud host; the default for an edge node in the cloud |
 | `transit` | Yes: an OpenBao or Vault Transit key wraps it (below) | Where an OpenBao or Vault runs already; a managed instance, whose manager keeps its transit key |
-| `dev` | Yes: the key is in `seal.json` itself, so its recovery bundle carries the root key in the clear | Development and tests only; refused when `instance@purpose` is `production` |
+| `dev` | Yes: the key is in `seal.json` itself, so its recovery bundle carries the root key in the clear | Development and tests only; a production server waits with it for `rekey` off it (below), and other commands refuse it |
 
 **`kms` and `transit`.** No cloud SDK: each is a few HTTPS calls (S11). `seal.json` keeps only the wrapped root key;
 where it is sent and whose credential goes with it are `seal` attributes read from the conf files only (an environment
@@ -1697,11 +1697,22 @@ production without its `seal.json`.
 
 **Recovery shares** (3 of 5 by default, `seal@threshold` of `seal@shares`) are made at init for every method but
 `dev`, printed once and never stored on the server: give each to a different holder. They unseal when the TPM or the
-passphrase is lost, and they authorize `rekey` and `rotate-root`. `rekey` keeps the root key and the recovery shares;
+passphrase is lost, and they authorize `rekey` and `rotate-root`; a `passphrase` seal's current passphrase authorizes
+`rekey` too (`moqui operator rekey --method M` asks for it; `--recovery` asks for the shares instead), a wrong one counted
+as at `unseal`. `rekey` keeps the root key and the recovery shares;
 `rotate-root` makes a new root key, writes the new wraps beside the old ones and switches `seal.json` in one rename (a
 crash before it leaves the old root in use), and keeps the recovery shares. Run `rotate-root` first after a process
 compromise. A cluster member unseals on its own with its own `seal.json`; a new member is unsealed the first time
 with a copy of the bundle and the recovery shares, then rekeyed to its own method.
+
+**Off the `dev` seal.** A runtime first started as a dev or test instance has the `dev` seal, whose file holds its root
+key, and no recovery shares. Started as production, the server does not open it: it waits sealed, saying "a dev seal on
+a production instance", and `moqui operator rekey --method passphrase` (or another method) makes its production seal,
+with nothing to enter but the new method's input: a new root key, the bootstrap secrets, the `SecretValue` data key and
+the keyring's key moved onto it, and the recovery shares made and printed once. The data keys themselves predate it,
+as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
+load` and the other commands still refuse such a runtime until then. On a cluster, rekey one member off the dev seal,
+then restore the others from its recovery bundle.
 
 **`rotate-root` on a cluster.** Every member's `seal.json` holds the same root key, each wrapped under its own method,
 so `rotate-root` is refused on a member while the cluster has other live members (it names them), and also when it

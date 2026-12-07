@@ -54,7 +54,7 @@ pub mod v2_only;
 
 pub use file::SealFile;
 pub use methods::{Method, MethodKind};
-pub use rotate::{Rekey, RotateRoot};
+pub use rotate::{Rekey, RekeyAuth, RotateRoot};
 
 /// The settings of the `seal` conf element (plans/archive/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
 #[derive(Clone, Debug)]
@@ -657,9 +657,14 @@ impl Drop for SealWatch {
 fn dev_refused() -> Error {
     Error::new(
         "the dev seal is refused on a production instance (plans/archive/Sealed-Secrets.md §3.8): instance@purpose is \
-         production; seal it with another method (moqui operator rekey, with the recovery shares) or set the purpose",
+         production; start the server, which waits, and make its production seal with `moqui operator rekey --method \
+         <method>` (a new root key and recovery shares), or set the purpose",
     )
 }
+
+/// Why a production server's start waits with the dev seal: [`dev_refused`], and the way off it.
+const DEV_ON_PRODUCTION: &str =
+    "a dev seal on a production instance: `moqui operator rekey --method <method>` makes its production seal";
 
 impl Keeper {
     /// A keeper of the seal at `path`, loaded when the file is there.
@@ -845,7 +850,15 @@ impl Keeper {
             );
         }
         if kind == MethodKind::Dev && conf.production() {
-            return Err(dev_refused());
+            // the dev seal's file holds its root key: a production server opens nothing with it, and waits for the
+            // rekey off it (rotate::RekeyAuth::Dev)
+            return match mode {
+                Mode::Operator => {
+                    inner.reason = DEV_ON_PRODUCTION.to_string();
+                    Ok(Start::Waiting(DEV_ON_PRODUCTION.to_string()))
+                }
+                Mode::Unattended | Mode::NoSocket => Err(dev_refused()),
+            };
         }
         if let Some(recorded) = inner.file.as_ref().map(SealFile::zone) {
             if recorded != conf.zone {

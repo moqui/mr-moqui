@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::listeners::{Actor, Change};
-use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RotateRoot, UnsealInput};
+use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, UnsealInput};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -46,6 +46,10 @@ struct Request {
     emergency: bool,
     /// The recovery shares of `rekey` and `rotate-root`.
     shares: Vec<Zeroizing<String>>,
+    /// What authorizes a `rekey`: `shares` (the default), `passphrase` (with `current_passphrase`) or `dev`.
+    auth: Option<String>,
+    /// The current `passphrase` seal's passphrase, for a `rekey` it authorizes (`passphrase` is the new one).
+    current_passphrase: Option<Zeroizing<String>>,
     /// A recovery bundle to restore (`init --from`).
     bundle: Option<String>,
     /// A secret's name and value (`secret put`, `secret rm`); a listener's name (`listener`).
@@ -78,6 +82,8 @@ impl Request {
         let command = text("command").ok_or("a request names its command")?;
         let method = text("method");
         let passphrase = text("passphrase").map(Zeroizing::new);
+        let auth = text("auth");
+        let current_passphrase = text("current_passphrase").map(Zeroizing::new);
         let share = text("share").map(Zeroizing::new);
         let bundle = text("bundle");
         let name = text("name");
@@ -102,6 +108,8 @@ impl Request {
             command,
             method,
             passphrase,
+            auth,
+            current_passphrase,
             share,
             recovery: value["recovery"] == Value::Bool(true),
             take_shares: value["take_shares"] == Value::Bool(true),
@@ -216,12 +224,31 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let method = request.method.filter(|method| !method.is_empty()).ok_or_else(|| {
                 Error::new("name the new unseal method: rekey --method tpm|kms|transit|passphrase|shamir|dev")
             })?;
+            let auth = match request.auth.as_deref().unwrap_or("shares") {
+                "shares" => RekeyAuth::RecoveryShares(request.shares),
+                "passphrase" => RekeyAuth::Passphrase(
+                    request
+                        .current_passphrase
+                        .ok_or_else(|| Error::new("rekey by the passphrase: give the current one"))?,
+                ),
+                "dev" => RekeyAuth::Dev,
+                other => {
+                    return Err(Error::new(format!(
+                        "rekey is authorized by shares, passphrase or dev, not {other}"
+                    )))
+                }
+            };
             let issued = keeper.rekey(Rekey {
-                shares: request.shares,
+                auth,
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
-            Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
+            Ok(json!({
+                "ok": true,
+                "method_shares": texts(&issued.method_shares),
+                "recovery_shares": texts(&issued.recovery_shares),
+                "status": status(keeper),
+            }))
         }
         "rotate-root" => {
             // the root key every member's seal.json holds: not rotated on one member alone unless forced, and refused

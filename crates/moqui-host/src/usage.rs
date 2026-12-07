@@ -893,8 +893,11 @@ moqui operator <command> [--socket PATH]
     unseal [--recovery]      Give the passphrase or one share; --recovery a recovery share, which opens any
                              method's seal; an automatic method unseals with nothing entered
     seal                     Drop every key from memory now and close the listeners
-    rekey --method M         Wrap the root key under another method (or new input), with the recovery
-                             shares; the root key and the recovery shares stay
+    rekey --method M [--recovery]
+                             Wrap the root key under another method (or new input), authorized by the current
+                             passphrase (a passphrase seal), else, or with --recovery, the recovery shares; the
+                             root key and the recovery shares stay. From the dev seal (a production server waits
+                             with one): a new root key, and the recovery shares made and shown once
     rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
                              switched in one rename, with the recovery shares. Refused on a member of a cluster with
                              other live members (each member's seal.json holds the same root key); --force rotates
@@ -1329,7 +1332,7 @@ pub fn command_usage(command: &str) -> Error {
         "models" => "moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] [--socket PATH]"

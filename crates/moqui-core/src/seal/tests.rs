@@ -105,13 +105,141 @@ fn the_dev_seal_is_refused_on_a_production_instance() {
         refused.to_string().contains("refused on a production instance"),
         "{refused}"
     );
-    // a dev seal made on a dev instance does not open once the purpose is production
+    // a dev seal made on a dev instance does not open once the purpose is production: a server waits for the rekey
+    // off it, an unattended boot is refused naming it
     keeper(&scratch, "dev").start(Mode::Operator).unwrap();
     let production = keeper(&scratch, "production");
-    let err = production.start(Mode::Operator).unwrap_err();
-    assert!(err.to_string().contains("refused on a production instance"), "{err}");
+    match production.start(Mode::Operator).unwrap() {
+        Start::Waiting(reason) => assert!(reason.contains("rekey --method"), "{reason}"),
+        Start::Unsealed => panic!("a production server opened the dev seal"),
+    }
+    assert!(production.status().reason.contains("dev seal on a production instance"));
+    let err = keeper(&scratch, "production").start(Mode::Unattended).unwrap_err();
+    assert!(
+        err.to_string().contains("refused on a production instance") && err.to_string().contains("rekey"),
+        "{err}"
+    );
     assert!(production.unseal(UnsealInput::Automatic).is_err());
     assert!(!production.is_unsealed());
+}
+
+/// Off the dev seal on a production instance: the rekey makes a new root key, the method's wrap and the recovery
+/// shares; the bootstrap secrets, the `SecretValue` data key and the keyring's key are moved onto the new root, the old
+/// dev key opens nothing after, and a restart opens the new seal by its passphrase.
+#[test]
+fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let dev = keeper(&scratch, "dev");
+    dev.start(Mode::Operator).unwrap();
+    dev.set_bootstrap_secret("transactional-password", b"pg-secret")
+        .unwrap();
+    let data_key = dev.secret_value_key().unwrap();
+    let keyring_key = dev.keyring().unwrap().key;
+    let dev_root = dev.status().root_id;
+    let dev_file = dev.seal_file().unwrap();
+    drop(dev);
+
+    let production = keeper(&scratch, "production");
+    assert!(matches!(production.start(Mode::Operator).unwrap(), Start::Waiting(_)));
+    let to_dev = production
+        .rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Dev,
+            method: MethodKind::Dev,
+            passphrase: None,
+        })
+        .unwrap_err();
+    assert!(
+        to_dev.to_string().contains("refused on a production instance"),
+        "{to_dev}"
+    );
+    drop(production);
+    // the rekey itself under the test purpose: a production one wraps at the server's Argon2 cost, too slow for a test
+    let production = keeper(&scratch, "test");
+    let issued = production
+        .rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Dev,
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap();
+    assert_eq!(issued.recovery_shares.len(), 5);
+    assert!(production.is_unsealed());
+    let status = production.status();
+    assert_ne!(status.root_id, dev_root);
+    assert_eq!((status.method.as_str(), status.generation), ("passphrase", 2));
+    assert_eq!(
+        production
+            .bootstrap_secret("transactional-password")
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        b"pg-secret"
+    );
+    assert_eq!(production.secret_value_key().unwrap().as_bytes(), data_key.as_bytes());
+    assert_eq!(production.keyring().unwrap().key.as_bytes(), keyring_key.as_bytes());
+    // a second rekey by the dev authorization is refused: the seal is a passphrase seal now
+    assert!(production
+        .rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Dev,
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .is_err());
+    drop(production);
+
+    // the old dev key no longer names this seal's root
+    let file = file::load(&scratch.seal_path()).unwrap().unwrap();
+    let old_root = methods::automatic(MethodKind::Dev)
+        .unwrap()
+        .unwrap(&dev_file.method, &SealConf::with_purpose("dev"))
+        .unwrap();
+    assert!(check_root(&file, &old_root, OpenedBy::Method).is_err());
+    let restarted = keeper(&scratch, "test");
+    assert!(matches!(restarted.start(Mode::Operator).unwrap(), Start::Waiting(_)));
+    restarted
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(restarted.is_unsealed());
+    let recovered = keeper(&scratch, "test");
+    enter_recovery(&recovered, &issued.recovery_shares[..3]).unwrap();
+    assert!(recovered.is_unsealed());
+}
+
+/// A rekey authorized by the current passphrase: a wrong one is refused and counted, the right one rewraps the same
+/// root key under the new passphrase, which opens it after; the old one no longer does.
+#[test]
+fn a_rekey_by_the_current_passphrase_sets_a_new_one() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let keeper = keeper(&scratch, "test");
+    keeper.set_base_delay(Duration::from_millis(1));
+    init(&keeper, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    let root = keeper.status().root_id;
+    let rekey = |current: &str| {
+        keeper.rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Passphrase(Zeroizing::new(current.to_string())),
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new("a new passphrase, long enough".to_string())),
+        })
+    };
+    let wrong = rekey("not the passphrase at all").unwrap_err();
+    assert!(wrong.to_string().contains("wrong passphrase"), "{wrong}");
+    assert_eq!(keeper.status().failures, 1);
+    std::thread::sleep(Duration::from_millis(5));
+    rekey(MAC_PASSPHRASE).unwrap();
+    assert_eq!(keeper.status().root_id, root);
+    let next = reopen(&scratch, "test");
+    next.set_base_delay(Duration::from_millis(1));
+    assert!(next
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .is_err());
+    std::thread::sleep(Duration::from_millis(5));
+    next.unseal(UnsealInput::Passphrase(Zeroizing::new(
+        "a new passphrase, long enough".to_string(),
+    )))
+    .unwrap();
+    assert!(next.is_unsealed());
 }
 
 #[test]
@@ -446,7 +574,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     let before = keeper.seal_file().unwrap();
     let rekeyed = keeper
         .rekey(rotate::Rekey {
-            shares: texts(&issued.recovery_shares[..3]),
+            auth: rotate::RekeyAuth::RecoveryShares(texts(&issued.recovery_shares[..3])),
             method: MethodKind::Shamir,
             passphrase: None,
         })
@@ -482,7 +610,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     // too few or wrong recovery shares do not rekey
     assert!(reopened
         .rekey(rotate::Rekey {
-            shares: texts(&issued.recovery_shares[..2]),
+            auth: rotate::RekeyAuth::RecoveryShares(texts(&issued.recovery_shares[..2])),
             method: MethodKind::Shamir,
             passphrase: None
         })
@@ -491,7 +619,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     wrong.push(foreign_share());
     assert!(reopened
         .rekey(rotate::Rekey {
-            shares: wrong,
+            auth: rotate::RekeyAuth::RecoveryShares(wrong),
             method: MethodKind::Shamir,
             passphrase: None
         })
@@ -793,7 +921,7 @@ fn writes_from_two_processes_keep_each_others_changes_and_a_stale_rekey_is_refus
         .contains("another process"));
     assert!(second
         .rekey(rotate::Rekey {
-            shares: texts(&issued.recovery_shares[..3]),
+            auth: rotate::RekeyAuth::RecoveryShares(texts(&issued.recovery_shares[..3])),
             method: MethodKind::Shamir,
             passphrase: None,
         })

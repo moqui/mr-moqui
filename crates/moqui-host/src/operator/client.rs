@@ -96,12 +96,30 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
         }
         ["init", options @ ..] => init(&socket, options),
         ["unseal", options @ ..] => unseal(&socket, options),
-        ["rekey", "--method", method] => {
+        ["rekey", "--method", method, options @ ..] => {
+            let by_recovery = match options {
+                [] => false,
+                ["--recovery"] => true,
+                _ => return Err(crate::usage::command_usage("operator")),
+            };
             let mut request = json!({"command": "rekey", "method": method});
+            // authorized by the current seal: the dev seal has no secret; a passphrase seal's passphrase, unless
+            // --recovery; else the recovery shares
+            let status = call(&socket, json!({"command": "status"}))?;
+            match status["status"]["method"].as_str().unwrap_or("") {
+                "dev" => request["auth"] = json!("dev"),
+                "passphrase" if !by_recovery => {
+                    request["auth"] = json!("passphrase");
+                    request["current_passphrase"] = Value::String(read_secret("Current passphrase: ")?.to_string());
+                }
+                _ => {
+                    request["auth"] = json!("shares");
+                    with_recovery_shares(&socket, &mut request)?;
+                }
+            }
             if *method == "passphrase" {
                 request["passphrase"] = Value::String(new_passphrase()?.to_string());
             }
-            with_recovery_shares(&socket, &mut request)?;
             let mut answer = call(&socket, request)?;
             print_shares(&answer);
             print_status(&answer["status"]);
