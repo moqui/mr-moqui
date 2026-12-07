@@ -7,12 +7,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -96,31 +99,38 @@ object MediaPlayback {
     // ---- This app's calls pause the media, and their end plays it again. Calls of the phone or of other apps need
     // nothing here: the WebView holds the audio focus of its media, and gives it up and takes it back by itself.
 
-    /** This app has a call. */
-    private var inCall = false
-    /** The media was playing when this app's call paused it: it plays again when the call is over. */
-    private var pausedForCall = false
+    private val calls = MediaCallPause()
 
     /** This app's calls changed ([CallManager]): [busy] while one is joined. */
     fun callsChanged(busy: Boolean) {
-        main.post {
-            if (busy == inCall) return@post
-            inCall = busy
-            if (busy) {
-                if (active && state.playing) {
-                    pausedForCall = true
-                    tellPage("pause")
-                }
-            } else if (pausedForCall) {
-                pausedForCall = false
-                if (active && !state.playing) tellPage("play")
-            }
+        main.post { calls.callsChanged(busy, active, state.playing)?.let { tellPage(it) } }
+    }
+
+    /**
+     * The media's output went away: Android's ACTION_AUDIO_BECOMING_NOISY, when the headphones are unplugged or the
+     * Bluetooth headphones or car disconnect. The media pauses at once, so Android does not move it to the phone's
+     * speaker: the page hears "pause", and its media elements pause now too. It stays paused until the user plays it
+     * (no play at the end of a call). On the main thread.
+     */
+    fun outputLost() {
+        calls.forget()
+        if (!active) return
+        Log.i(TAG, "The audio output went away: the media pauses")
+        tellPage("pause")
+        CallManager.appActivity()?.let { findWebView(it.window.decorView) }?.evaluateJavascript(MediaRules.PAUSE_PAGE_MEDIA, null)
+        val s = state
+        if (s.playing) {
+            s.position = positionNow()
+            s.at = SystemClock.elapsedRealtime()
+            s.playing = false
+            service?.refresh()
+            if (s.video) CallManager.appActivity()?.updatePip()
         }
     }
 
     private fun apply(app: Context, action: String, given: JSONObject) {
         if (action == "stop") {
-            pausedForCall = false
+            calls.forget()
             if (state.video) { state.video = false; CallManager.appActivity()?.updatePip() }
             if (active) {
                 if (service?.foreground == true) app.stopService(Intent(app, MediaPlaybackService::class.java))
@@ -140,7 +150,7 @@ object MediaPlayback {
         val wasPlaying = s.playing
         if (given.has("playing")) s.playing = given.optBoolean("playing")
         // played again by the user during the call: the call's end must not touch it
-        if (s.playing && !wasPlaying) pausedForCall = false
+        if (s.playing && !wasPlaying) calls.forget()
         if (given.has("position")) { s.position = (given.optDouble("position") * 1000).toLong(); s.at = SystemClock.elapsedRealtime() }
         if (given.has("duration")) s.duration = (given.optDouble("duration") * 1000).toLong()
         if (given.has("rate")) s.rate = given.optDouble("rate", 1.0).toFloat()
@@ -252,6 +262,12 @@ class MediaPlaybackService : Service() {
     }
 
     private lateinit var session: MediaSession
+    /** The headphones or the car went away (ACTION_AUDIO_BECOMING_NOISY): the media pauses ([MediaPlayback.outputLost]). */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) MediaPlayback.outputLost()
+        }
+    }
     /** Whether startForeground ran (a stop before it must wait for it: MediaPlayback.stopWhenStarted). */
     @Volatile internal var foreground = false
 
@@ -282,6 +298,10 @@ class MediaPlaybackService : Service() {
         launchIntent()?.let { session.setSessionActivity(it) }
         session.isActive = true
         MediaPlayback.service = this
+        // Android sends it to receivers registered in code only; a system broadcast reaches a receiver not exported
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(noisy, filter)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -326,6 +346,7 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(noisy) } catch (err: IllegalArgumentException) { /* not registered */ }
         foreground = false
         MediaPlayback.service = null
         MediaPlayback.active = false
@@ -351,17 +372,12 @@ class MediaPlaybackService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
         if (s.duration > 0) meta.putLong(MediaMetadata.METADATA_KEY_DURATION, s.duration)
-        s.artwork?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ART, it) }
+        // a car's screen reads the album art; the system's controls read the art
+        s.artwork?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
         session.setMetadata(meta.build())
-        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_STOP or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_FAST_FORWARD or
-            PlaybackState.ACTION_REWIND
-        // the system's media controls show Next and Previous for these (Android 13 and later build them from the session)
-        if (s.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if (s.hasPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         session.setPlaybackState(
             PlaybackState.Builder()
-                .setActions(actions)
+                .setActions(MediaRules.actions(s.hasNext, s.hasPrevious))
                 .setState(if (s.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, s.position,
                     if (s.playing) s.rate else 0f, s.at)
                 .build()
