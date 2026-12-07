@@ -1712,7 +1712,9 @@ with nothing to enter but the new method's input: a new root key, the bootstrap 
 the keyring's key moved onto it, and the recovery shares made and printed once. The data keys themselves predate it,
 as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
 load` and the other commands still refuse such a runtime until then. On a cluster, rekey one member off the dev seal,
-then restore the others from its recovery bundle.
+then restore the others from its recovery bundle. The desktop app does this itself when its Developer tools go off, and
+gives a seal its recovery shares opened a new passphrase (its
+[README](../crates/moqui-desktop/README.md#node-modes-and-lifecycle)).
 
 **`rotate-root` on a cluster.** Every member's `seal.json` holds the same root key, each wrapped under its own method,
 so `rotate-root` is refused on a member while the cluster has other live members (it names them), and also when it

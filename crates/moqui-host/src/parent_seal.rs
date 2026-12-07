@@ -16,7 +16,9 @@
 //! node (crates/moqui-desktop/README.md, "Node modes and lifecycle"). The app runs the node as the person's own user, so
 //! the operator socket, whose rule gives the server's own user `status` only, has no operator for it; the app answers
 //! the gate instead. It keeps the seal's passphrase in the OS wallet and asks the person only when the wallet cannot
-//! answer, and it shows a new seal's recovery shares once.
+//! answer, and it shows a new seal's recovery shares once. A production node whose seal is still the dev one (a profile
+//! made as a dev instance) gets its production seal the same way, by `rekey` off the dev seal; and one opened by its
+//! recovery shares is given a new passphrase by `rekey`, so it does not ask for them at every start.
 //!
 //! In process the app installs its answers as a function ([`install`]), which the boot's gate calls ([`hook`]). A
 //! sidecar `moqui` started with [`FLAG`] first gets them over its stdin ([`from_stdin`]): a Unix socket of a
@@ -28,7 +30,7 @@
 use std::sync::{Arc, Mutex};
 
 use moqui_core::context::Error;
-use moqui_core::seal::{GateRequest, Init, Keeper, MethodKind, Mode, Start, UnsealHook, UnsealInput};
+use moqui_core::seal::{GateRequest, Init, Keeper, MethodKind, Mode, Rekey, RekeyAuth, Start, UnsealHook, UnsealInput};
 #[cfg(any(unix, test))]
 use serde_json::{json, Value};
 use zeroize::{Zeroize, Zeroizing};
@@ -43,9 +45,13 @@ const MAX_FRAME: usize = 64 * 1024;
 /// What the node asks the program that started it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// The passphrase that opens the seal, or recovery shares. `create`: there is no seal yet, and the passphrase
-    /// answered makes it. `error`: why the last answer did not open it, empty at the first ask.
-    Open { create: bool, error: String },
+    /// The passphrase that opens the seal, or recovery shares. `create`: the passphrase answered makes the seal, as
+    /// there is none yet, or (`dev`) the seal is the dev seal of a production node, which the rekey off it replaces.
+    /// `error`: why the last answer did not open it, empty at the first ask.
+    Open { create: bool, dev: bool, error: String },
+    /// A new passphrase for the seal its recovery shares just opened (the passphrase was lost), which `rekey` wraps the
+    /// root key under. `error`: why the last one was not taken. A cancel keeps the old passphrase.
+    Rekey { error: String },
     /// The recovery shares the new seal issued, for the person to keep away from this computer; answered [`Answer::Saved`].
     /// They are never shown again.
     Recovery { shares: Vec<String>, threshold: u8 },
@@ -119,35 +125,60 @@ pub(crate) fn hook() -> Option<UnsealHook> {
 /// The prompt was closed, or `parent` cannot be asked.
 pub(crate) fn open(keeper: &Keeper, parent: &Parent) -> Result<(), Error> {
     let mut error = String::new();
+    // the recovery shares given so far, which authorize the rekey to a new passphrase once they open the seal
+    let mut given: Vec<Zeroizing<String>> = Vec::new();
     loop {
-        let create = !keeper.status().initialized;
+        let status = keeper.status();
+        let dev = status.initialized && status.method == MethodKind::Dev.name();
+        let create = !status.initialized || dev;
         let answer = parent(&Ask::Open {
             create,
+            dev,
             error: std::mem::take(&mut error),
         })?;
+        let made = |issued: Result<moqui_core::seal::Issued, Error>| match issued {
+            Ok(issued) => {
+                let shares: Vec<String> = issued.recovery_shares.iter().map(|share| share.to_string()).collect();
+                keep_shares(keeper, parent, shares)
+            }
+            Err(err) => Err(err),
+        };
         let tried = match &answer {
             Answer::Cancel => return Err(Error::new("the node's seal was not opened: its prompt was closed")),
-            Answer::Passphrase(passphrase) if create => match keeper.init(Init {
+            Answer::Passphrase(passphrase) if dev => made(keeper.rekey(Rekey {
+                auth: RekeyAuth::Dev,
                 method: MethodKind::Passphrase,
                 passphrase: Some(Zeroizing::new(passphrase.clone())),
-            }) {
-                Ok(issued) => {
-                    let shares: Vec<String> = issued.recovery_shares.iter().map(|share| share.to_string()).collect();
-                    keep_shares(keeper, parent, shares)
-                }
-                Err(err) => Err(err),
-            },
+            })),
+            Answer::Passphrase(passphrase) if create => made(keeper.init(Init {
+                method: MethodKind::Passphrase,
+                passphrase: Some(Zeroizing::new(passphrase.clone())),
+            })),
             Answer::Passphrase(passphrase) => keeper
                 .unseal(UnsealInput::Passphrase(Zeroizing::new(passphrase.clone())))
                 .map(drop),
             Answer::Shares(_) if create => Err(Error::new(
-                "there is no seal yet to open with recovery shares: choose a passphrase",
+                "there is no production seal yet to open with recovery shares: choose a passphrase",
             )),
-            Answer::Shares(shares) => recover(keeper, shares),
+            Answer::Shares(shares) => {
+                for share in shares
+                    .iter()
+                    .map(|share| share.trim())
+                    .filter(|share| !share.is_empty())
+                {
+                    if !given.iter().any(|kept| kept.as_str() == share) {
+                        given.push(Zeroizing::new(share.to_string()));
+                    }
+                }
+                recover(keeper, shares)
+            }
             Answer::Saved => Err(Error::new("the seal is not open yet")),
         };
         match tried {
             Ok(()) if keeper.is_unsealed() => {
+                if matches!(answer, Answer::Shares(_)) && keeper.status().method == MethodKind::Passphrase.name() {
+                    new_passphrase(keeper, parent, &given)?;
+                }
                 parent(&Ask::Opened)?;
                 return Ok(());
             }
@@ -162,6 +193,41 @@ pub(crate) fn open(keeper: &Keeper, parent: &Parent) -> Result<(), Error> {
             Err(err) if keeper.is_unsealed() => return Err(err),
             // a wrong entry's wait is in the keeper's own message
             Err(err) => error = err.to_string(),
+        }
+    }
+}
+
+/// After the recovery shares opened a passphrase seal: ask `parent` for a new passphrase and rekey to it, authorized by
+/// those `shares`, until one is taken. A cancel keeps the old passphrase: the shares open the seal at the next start
+/// again.
+fn new_passphrase(keeper: &Keeper, parent: &Parent, shares: &[Zeroizing<String>]) -> Result<(), Error> {
+    let mut error = String::new();
+    loop {
+        let answer = parent(&Ask::Rekey {
+            error: std::mem::take(&mut error),
+        })?;
+        match &answer {
+            Answer::Passphrase(passphrase) => {
+                let rekeyed = keeper.rekey(Rekey {
+                    auth: RekeyAuth::RecoveryShares(shares.to_vec()),
+                    method: MethodKind::Passphrase,
+                    passphrase: Some(Zeroizing::new(passphrase.clone())),
+                });
+                match rekeyed {
+                    Ok(_) => {
+                        tracing::warn!("The node's seal has a new passphrase, its recovery shares having opened it");
+                        return Ok(());
+                    }
+                    Err(err) => error = err.to_string(),
+                }
+            }
+            Answer::Cancel => {
+                tracing::warn!(
+                    "The node's seal keeps its passphrase, which was lost: its recovery shares open it at each start"
+                );
+                return Ok(());
+            }
+            _ => error = "a new passphrase is asked for".to_string(),
         }
     }
 }
@@ -221,6 +287,13 @@ pub(crate) fn open_for_tool(runtime_dir: &std::path::Path) -> Result<(), Error> 
         let purpose = moqui_core::context::conf_env::instance_purpose();
         let keeper = keeper_for(runtime_dir, SealConf::with_purpose(&purpose))?;
         if let Start::Waiting(_) = keeper.start(Mode::Operator)? {
+            // a backup never makes the node's production seal: its start does
+            if keeper.status().method == MethodKind::Dev.name() {
+                return Err(Error::new(
+                    "the node's seal is still the dev seal of a production node: start the node, which makes its \
+                     production seal, then back it up",
+                ));
+            }
             return open(&keeper, &parent);
         }
     }
@@ -230,7 +303,8 @@ pub(crate) fn open_for_tool(runtime_dir: &std::path::Path) -> Result<(), Error> 
 #[cfg(any(unix, test))]
 fn ask_value(ask: &Ask) -> Value {
     match ask {
-        Ask::Open { create, error } => json!({"ask": "open", "create": create, "error": error}),
+        Ask::Open { create, dev, error } => json!({"ask": "open", "create": create, "dev": dev, "error": error}),
+        Ask::Rekey { error } => json!({"ask": "rekey", "error": error}),
         Ask::Recovery { shares, threshold } => json!({"ask": "recovery", "shares": shares, "threshold": threshold}),
         Ask::Opened => json!({"ask": "opened"}),
     }
@@ -241,6 +315,10 @@ fn ask_of(value: &Value) -> Option<Ask> {
     match value.get("ask")?.as_str()? {
         "open" => Some(Ask::Open {
             create: value.get("create")?.as_bool()?,
+            dev: value.get("dev")?.as_bool()?,
+            error: value.get("error")?.as_str()?.to_string(),
+        }),
+        "rekey" => Some(Ask::Rekey {
             error: value.get("error")?.as_str()?.to_string(),
         }),
         "recovery" => Some(Ask::Recovery {

@@ -78,6 +78,7 @@ fn ask_and_reply(answers: &Arc<Answers>, ask: Ask, reply: impl FnOnce(Shown) -> 
 fn open(error: &str) -> Ask {
     Ask::Open {
         create: false,
+        dev: false,
         error: error.to_string(),
     }
 }
@@ -89,6 +90,7 @@ fn the_wallet_keeps_a_generated_passphrase_and_answers_with_it() {
     let (answers, shown) = answers(Some(wallet.clone()));
     let created = answers.answer(&Ask::Open {
         create: true,
+        dev: false,
         error: String::new(),
     });
     let Answer::Passphrase(passphrase) = &created else {
@@ -113,11 +115,12 @@ fn with_no_wallet_the_person_chooses_and_a_backup_answers_from_memory() {
         &answers,
         Ask::Open {
             create: true,
+            dev: false,
             error: String::new(),
         },
         |shown| {
             assert!(
-                matches!(&shown, Shown::Choose { error } if error.contains("cannot keep")),
+                matches!(&shown, Shown::Choose { error, renew: false } if error.contains("cannot keep")),
                 "{shown:?}"
             );
             assert_eq!(
@@ -140,7 +143,10 @@ fn with_no_wallet_the_person_chooses_and_a_backup_answers_from_memory() {
 /// The refusal of a short passphrase while the choose prompt is shown.
 fn answers_short() -> Result<(), String> {
     let prompts = Prompts::default();
-    moqui_lib::sync::lock(&prompts.state).shown = Some(Shown::Choose { error: String::new() });
+    moqui_lib::sync::lock(&prompts.state).shown = Some(Shown::Choose {
+        error: String::new(),
+        renew: false,
+    });
     prompts.answer(Answer::Passphrase("too short".to_string()))
 }
 
@@ -202,4 +208,56 @@ fn a_new_start_cancels_the_last_one() {
     assert!(!second.canceled.load(Ordering::SeqCst));
     unlock.cancel();
     assert!(second.canceled.load(Ordering::SeqCst));
+}
+
+/// After the recovery shares opened the seal, a new passphrase: generated and kept in the wallet, or with no wallet
+/// chosen by the person on the renew prompt.
+#[test]
+fn a_new_passphrase_after_the_shares_comes_from_the_wallet_or_the_person() {
+    let wallet = Wallet::default();
+    let (answers, shown) = answers(Some(wallet.clone()));
+    let renewed = answers.answer(&Ask::Rekey { error: String::new() });
+    let Answer::Passphrase(passphrase) = &renewed else {
+        panic!("{renewed:?}");
+    };
+    assert_eq!(wallet.get("node-seal:/runtime").as_deref(), Some(passphrase.as_str()));
+    assert_eq!(shown.load(Ordering::SeqCst), 0);
+
+    let (answers, _) = answers_without_wallet();
+    let chosen = ask_and_reply(&answers, Ask::Rekey { error: String::new() }, |shown| {
+        assert!(matches!(&shown, Shown::Choose { renew: true, .. }), "{shown:?}");
+        assert_eq!(shown.to_json()["renew"], true);
+        Answer::Passphrase("a renewed passphrase".to_string())
+    });
+    assert_eq!(chosen, Answer::Passphrase("a renewed passphrase".to_string()));
+}
+
+/// The dev seal of a node now production: replaced with no prompt when the wallet has nothing for it; when the wallet
+/// keeps a production passphrase for it, the person is asked, since the seal file may have been swapped.
+#[test]
+fn the_dev_seal_is_replaced_quietly_only_when_the_wallet_has_nothing_for_it() {
+    let dev = Ask::Open {
+        create: true,
+        dev: true,
+        error: String::new(),
+    };
+    let wallet = Wallet::default();
+    let (answers_a, shown) = answers(Some(wallet.clone()));
+    assert!(matches!(answers_a.answer(&dev), Answer::Passphrase(_)));
+    assert_eq!(shown.load(Ordering::SeqCst), 0);
+    assert!(wallet.get("node-seal:/runtime").is_some());
+
+    let (answers_b, _) = answers(Some(wallet));
+    let replied = ask_and_reply(&answers_b, dev, |shown| {
+        assert!(
+            matches!(&shown, Shown::Choose { error, renew: false } if error.contains("development seal")),
+            "{shown:?}"
+        );
+        Answer::Cancel
+    });
+    assert_eq!(replied, Answer::Cancel);
+}
+
+fn answers_without_wallet() -> (Arc<Answers>, Arc<AtomicUsize>) {
+    answers(None)
 }

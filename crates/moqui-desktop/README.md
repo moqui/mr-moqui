@@ -40,10 +40,14 @@ process.
   shows the recovery shares once, until the person says they are saved; they open the node where the wallet no longer
   holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or an entry
   that does not open the seal, the splash page asks: for a passphrase to choose at the first start, else for the
-  passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one. A dev
-  node's seal is the dev seal, which opens by itself. The sidecar gets the answers over its stdin, a Unix socket (`moqui
-  --parent-seal`), on Linux and macOS; a Windows sidecar, and one `MOQUI_DESKTOP_MOQUI` names, starts as a plain
-  server, which needs a seal that opens with no operator.
+  passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one. Opened by
+  its recovery shares, the seal gets a new passphrase at once (`rekey`, authorized by those shares), from the wallet or
+  chosen, so the shares are not asked for again. A dev node's seal is the dev seal, which opens by itself; when the
+  Developer tools go off, the production start replaces it as at a first run (`rekey` off the dev seal: a new root key,
+  the recovery shares shown once), unless the wallet already keeps a production passphrase for this node, when the
+  person is asked first, since the seal file may have been swapped. The sidecar gets the answers over its stdin, a
+  Unix socket (`moqui --parent-seal`), on Linux and macOS; a Windows sidecar, and one `MOQUI_DESKTOP_MOQUI` names,
+  starts as a plain server, which needs a seal that opens with no operator.
 - **Stop:** the app holds the node's stdin open, and the node runs with `moqui_stop_on_stdin_close=true`
   (`crates/moqui-host/src/http.rs`), so closing it, or the app ending however it ends, stops the node gracefully.
   Then SIGTERM after 30 seconds, then a kill after 10 more.

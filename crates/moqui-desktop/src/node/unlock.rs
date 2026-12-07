@@ -37,8 +37,9 @@ use tauri::{AppHandle, Manager};
 /// What the splash page shows while the node waits on the person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Shown {
-    /// No seal yet, and no wallet to keep a generated passphrase: the person chooses one.
-    Choose { error: String },
+    /// A passphrase for the person to choose: no seal yet (or the dev seal to replace) and no wallet to keep a generated
+    /// one, or (`renew`) a new one after the recovery shares opened the seal.
+    Choose { error: String, renew: bool },
     /// The seal is there and the wallet did not open it: the passphrase or the recovery shares.
     Open { error: String },
     /// The new seal's recovery shares, to keep away from this computer.
@@ -49,7 +50,9 @@ impl Shown {
     /// What the splash page reads (`node_unlock_shown`).
     pub(crate) fn to_json(&self) -> Value {
         match self {
-            Self::Choose { error } => json!({"kind": "choose", "error": error, "minLength": MIN_LENGTH}),
+            Self::Choose { error, renew } => {
+                json!({"kind": "choose", "error": error, "renew": renew, "minLength": MIN_LENGTH})
+            }
             Self::Open { error } => json!({"kind": "open", "error": error}),
             Self::Recovery { shares, threshold } => {
                 json!({"kind": "recovery", "shares": shares, "threshold": threshold})
@@ -253,18 +256,64 @@ impl Answers {
     /// The answer to `ask`.
     pub(crate) fn answer(&self, ask: &Ask) -> Answer {
         match ask {
-            Ask::Open { create: true, error } if error.is_empty() => {
+            Ask::Open {
+                create: true,
+                dev,
+                error,
+            } if error.is_empty() => {
+                // a dev seal to replace while the wallet keeps this node's production passphrase: its file may have been
+                // swapped, so the person decides
+                if *dev
+                    && self
+                        .wallet
+                        .as_ref()
+                        .and_then(|wallet| wallet.get(&self.account))
+                        .is_some()
+                {
+                    return self.typed(Shown::Choose {
+                        renew: false,
+                        error: "This node's seal is a development seal, though this computer's OS wallet keeps a \
+                                production passphrase for it: its seal file may have been replaced. Choose a passphrase \
+                                to make a new production seal from it, or Cancel and put back the seal file."
+                            .to_string(),
+                    });
+                }
                 if let Some(passphrase) = self.generated() {
                     return self.passphrase(Source::Wallet, passphrase);
                 }
                 self.typed(Shown::Choose {
+                    renew: false,
                     error: "The OS wallet cannot keep this node's passphrase, so choose one. The app asks for it at \
                             each start while there is no wallet."
                         .to_string(),
                 })
             }
-            Ask::Open { create: true, error } => self.typed(Shown::Choose { error: error.clone() }),
-            Ask::Open { create: false, error } if error.is_empty() => {
+            Ask::Open {
+                create: true, error, ..
+            } => self.typed(Shown::Choose {
+                renew: false,
+                error: error.clone(),
+            }),
+            // its recovery shares opened the seal (the passphrase was lost): a new one, as at a first start
+            Ask::Rekey { error } if error.is_empty() => {
+                if let Some(passphrase) = self.generated() {
+                    return self.passphrase(Source::Wallet, passphrase);
+                }
+                self.typed(Shown::Choose {
+                    renew: true,
+                    error:
+                        "The recovery shares opened this node. Choose a new passphrase for it; the OS wallet cannot \
+                            keep one, so the app asks for it at each start."
+                            .to_string(),
+                })
+            }
+            Ask::Rekey { error } => self.typed(Shown::Choose {
+                renew: true,
+                error: error.clone(),
+            }),
+            Ask::Open {
+                create: false, error, ..
+            } if error.is_empty() => {
                 if let Some(passphrase) = self.wallet.as_ref().and_then(|wallet| wallet.get(&self.account)) {
                     return self.passphrase(Source::Wallet, zeroize::Zeroizing::new(passphrase));
                 }
@@ -275,7 +324,9 @@ impl Answers {
                     error: "The OS wallet does not hold this node's passphrase.".to_string(),
                 })
             }
-            Ask::Open { create: false, error } => {
+            Ask::Open {
+                create: false, error, ..
+            } => {
                 let error = match moqui_lib::sync::lock(&self.last).0 {
                     Source::Wallet => format!("The passphrase in the OS wallet did not open this node: {error}"),
                     _ => error.clone(),

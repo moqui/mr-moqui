@@ -21,11 +21,12 @@ use super::*;
 
 const PASSPHRASE: &str = "the node's wallet-held passphrase";
 
-/// A keeper of a new production runtime's seal, started as a gate starts it: waiting.
+/// A keeper of the seal in `dir`, as a gate finds it before it is opened. The test purpose, with the cheap passphrase
+/// cost every test of this process may set (a production instance refuses it).
 fn keeper_in(dir: &std::path::Path) -> Keeper {
-    let keeper = Keeper::open(&dir.join("seal.json"), SealConf::with_purpose("production")).unwrap();
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let keeper = Keeper::open(&dir.join("seal.json"), SealConf::with_purpose("test")).unwrap();
     keeper.set_base_delay(Duration::from_millis(1));
-    assert!(matches!(keeper.start(Mode::Operator).unwrap(), Start::Waiting(_)));
     keeper
 }
 
@@ -107,16 +108,82 @@ fn the_app_makes_the_seal_shows_its_shares_once_and_opens_it_again() {
     assert!(asked[1].contains("wrong passphrase"), "{}", asked[1]);
     drop(canceled);
 
+    // the passphrase lost: the shares open the seal, and a new passphrase is asked for, a short one again
     let by_shares = keeper_in(&dir);
     let (parent, asked) = scripted(vec![
         Answer::Shares(vec![shares[0].clone()]),
         Answer::Shares(vec![String::new(), shares[3].clone(), shares[4].clone()]),
+        Answer::Passphrase("short".into()),
+        Answer::Passphrase(NEW_PASSPHRASE.into()),
         Answer::Saved,
     ]);
     open(&by_shares, &parent).unwrap();
     assert_eq!(by_shares.status().root_id, root);
     let asked = asked.lock().unwrap().clone();
     assert!(asked[1].contains("1 of the 3 recovery shares"), "{}", asked[1]);
+    assert!(
+        asked[2].contains(r#""ask":"rekey""#) && asked[2].contains(r#""error":"""#),
+        "{}",
+        asked[2]
+    );
+    assert!(
+        asked[3].contains(r#""ask":"rekey""#) && asked[3].contains("12 characters"),
+        "{}",
+        asked[3]
+    );
+    assert_eq!(asked[4], r#"{"ask":"opened"}"#);
+    drop(by_shares);
+    let next = keeper_in(&dir);
+    let (parent, _) = scripted(vec![Answer::Passphrase(NEW_PASSPHRASE.into()), Answer::Saved]);
+    open(&next, &parent).unwrap();
+    assert_eq!(next.status().root_id, root);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+const NEW_PASSPHRASE: &str = "the passphrase made after the shares";
+
+/// The dev seal of a node that now starts as production: the passphrase answered goes to the rekey off it, which makes
+/// a new root and the recovery shares, shown until saved; the next start opens it by that passphrase. A cancel of the
+/// new passphrase after a recovery keeps the old one, and the boot goes on.
+#[test]
+fn the_dev_seal_is_replaced_and_a_cancelled_new_passphrase_keeps_the_old() {
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-parent-seal").unwrap();
+    let dev = Keeper::open(&dir.join("seal.json"), SealConf::with_purpose("dev")).unwrap();
+    dev.start(Mode::Operator).unwrap();
+    let dev_root = dev.status().root_id;
+    drop(dev);
+    let keeper = keeper_in(&dir);
+    let (parent, asked) = scripted(vec![
+        Answer::Passphrase(PASSPHRASE.into()),
+        Answer::Saved,
+        Answer::Saved,
+    ]);
+    open(&keeper, &parent).unwrap();
+    let asked = asked.lock().unwrap().clone();
+    assert!(
+        asked[0].contains(r#""create":true"#) && asked[0].contains(r#""dev":true"#),
+        "{}",
+        asked[0]
+    );
+    let shares = shares_of(&asked);
+    assert_eq!(shares.len(), 5);
+    let status = keeper.status();
+    assert_eq!(status.method, "passphrase");
+    assert_ne!(status.root_id, dev_root);
+    drop(keeper);
+
+    let by_shares = keeper_in(&dir);
+    let (parent, asked) = scripted(vec![
+        Answer::Shares(shares[..3].to_vec()),
+        Answer::Cancel,
+        Answer::Saved,
+    ]);
+    open(&by_shares, &parent).unwrap();
+    assert!(by_shares.is_unsealed());
+    assert!(asked.lock().unwrap()[1].contains(r#""ask":"rekey""#));
+    drop(by_shares);
+    let (parent, _) = scripted(vec![Answer::Passphrase(PASSPHRASE.into()), Answer::Saved]);
+    open(&keeper_in(&dir), &parent).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -137,8 +204,10 @@ fn asks_and_answers_round_trip_and_others_are_refused() {
     for ask in [
         Ask::Open {
             create: true,
+            dev: true,
             error: "why".into(),
         },
+        Ask::Rekey { error: "why".into() },
         Ask::Recovery {
             shares: vec!["a".into(), "b".into()],
             threshold: 3,
@@ -174,6 +243,7 @@ fn the_app_answers_on_the_socket_until_the_seal_opens() {
         for ask in [
             Ask::Open {
                 create: false,
+                dev: false,
                 error: String::new(),
             },
             Ask::Opened,

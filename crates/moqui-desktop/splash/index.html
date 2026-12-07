@@ -92,7 +92,8 @@
             const first = el('input', {type: 'password', id: 'pass1', minLength: shown.minLength, required: true});
             const again = el('input', {type: 'password', id: 'pass2', required: true});
             again.oninput = function () { again.setCustomValidity(''); };
-            unlock.append(el('h1', {textContent: 'Choose a passphrase for this computer\'s node'}), ...error,
+            unlock.append(el('h1', {textContent: shown.renew ? 'Choose a new passphrase for this computer\'s node'
+                : 'Choose a passphrase for this computer\'s node'}), ...error,
                 el('p', {textContent: 'The node keeps its data sealed. At least ' + shown.minLength + ' characters.'}),
                 el('label', {htmlFor: 'pass1', textContent: 'Passphrase'}), first,
                 el('label', {htmlFor: 'pass2', textContent: 'The same again'}), again,
