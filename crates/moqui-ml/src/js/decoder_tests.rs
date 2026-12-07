@@ -52,9 +52,6 @@ globalThis.sd = ec.ml.state_dict(w)
 
 #[test]
 fn transformer_js_with_fused_layers_matches_its_separate_calls() {
-    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
-        return;
-    }
     let js = runtime_with_libs(vec![framework_ml()]);
     js.eval(SETUP).unwrap();
     let worst = js.number(
@@ -91,9 +88,6 @@ fn transformer_js_with_fused_layers_matches_its_separate_calls() {
 
 #[test]
 fn a_layer_declares_no_bytes_of_its_own_and_sizes_the_cache() {
-    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
-        return;
-    }
     let js = runtime_with_libs(vec![framework_ml()]);
     js.eval(SETUP).unwrap();
     let out = js.text(

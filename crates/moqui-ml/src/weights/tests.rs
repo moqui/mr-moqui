@@ -49,6 +49,14 @@ impl Drop for Scratch {
     }
 }
 
+/// A load on the test device (either engine).
+fn test_opts() -> LoadOptions {
+    LoadOptions {
+        device: crate::testdata::test_device(),
+        ..Default::default()
+    }
+}
+
 fn tiny() -> PathBuf {
     dir("weights").join("tiny.safetensors")
 }
@@ -64,9 +72,13 @@ fn values(t: &Tensor) -> Vec<f32> {
 
 #[test]
 fn reads_the_reference_writers_file_at_f32() {
-    let sd = load(&[tiny()], &LoadOptions::default()).unwrap();
+    let sd = load(&[tiny()], &test_opts()).unwrap();
     assert_eq!(sd.format(), Format::Safetensors);
-    assert_eq!(sd.dtype(), DType::F32);
+    // f32 on a CPU; a GPU keeps the file's own (bf16, f16 and f32 here) where it computes in them
+    let cpu = crate::testdata::test_device().is_cpu();
+    if cpu {
+        assert_eq!(sd.dtype(), DType::F32);
+    }
     assert_eq!(
         sd.keys(),
         [
@@ -77,7 +89,8 @@ fn reads_the_reference_writers_file_at_f32() {
         ]
     );
     let w = sd.get("model.layers.0.weight").unwrap();
-    assert_eq!((w.dims(), w.dtype()), ([2usize, 3].as_slice(), DType::F32));
+    let file_dtype = if cpu { DType::F32 } else { DType::BF16 };
+    assert_eq!((w.dims(), w.dtype()), ([2usize, 3].as_slice(), file_dtype));
     assert_eq!(values(&w), [0.5, -1.25, 3.0, 2.0, -0.125, 1024.0]);
     assert_eq!(values(&sd.get("model.layers.0.bias").unwrap()), [1.5, -2.5]);
     let ids = sd.get("model.position_ids").unwrap();
@@ -88,7 +101,7 @@ fn reads_the_reference_writers_file_at_f32() {
 
 #[test]
 fn a_prefix_view_reads_by_the_short_names() {
-    let sd = load(&[tiny()], &LoadOptions::default()).unwrap();
+    let sd = load(&[tiny()], &test_opts()).unwrap();
     let layer = sd.prefix("model.layers.0");
     assert_eq!(layer.keys(), ["bias", "weight"]);
     assert!(layer.has("weight") && !layer.has("model.norm.weight"));
@@ -100,10 +113,10 @@ fn a_prefix_view_reads_by_the_short_names() {
 
 #[test]
 fn loads_at_a_requested_dtype_as_a_separate_copy() {
-    let f32s = load(&[tiny()], &LoadOptions::default()).unwrap();
+    let f32s = load(&[tiny()], &test_opts()).unwrap();
     let opts = LoadOptions {
         dtype: Some(DType::BF16),
-        ..Default::default()
+        ..test_opts()
     };
     let bf16 = load(&[tiny()], &opts).unwrap();
     assert_eq!(bf16.get("model.norm.weight").unwrap().dtype(), DType::BF16);
@@ -136,7 +149,7 @@ fn shards_are_read_through_their_index() {
     });
     let index_path = d.join("model.safetensors.index.json");
     std::fs::write(&index_path, index.to_string()).unwrap();
-    let sd = load(std::slice::from_ref(&index_path), &LoadOptions::default()).unwrap();
+    let sd = load(std::slice::from_ref(&index_path), &test_opts()).unwrap();
     assert_eq!(sd.keys(), ["a.weight", "b.weight"]);
     assert_eq!(sd.files().len(), 2);
     assert_close(&sd.get("a.weight").unwrap(), &a, 0.0, 0.0, "shard a");
@@ -155,7 +168,7 @@ fn shards_are_read_through_their_index() {
     ] {
         let escape = serde_json::json!({"weight_map": {"a.weight": bad}});
         std::fs::write(&index_path, escape.to_string()).unwrap();
-        let err = load(std::slice::from_ref(&index_path), &LoadOptions::default())
+        let err = load(std::slice::from_ref(&index_path), &test_opts())
             .unwrap_err()
             .to_string();
         assert!(
@@ -172,7 +185,7 @@ fn the_cache_shares_frees_and_sees_a_changed_file() {
     let first = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
     save_safetensors(&HashMap::from([("w", first)]), &path).unwrap();
     let files = [path.clone()];
-    let opts = LoadOptions::default();
+    let opts = test_opts();
     let one = load(&files, &opts).unwrap();
     let two = load(&files, &opts).unwrap();
     assert!(one.same_load(&two));
@@ -187,7 +200,7 @@ fn the_cache_shares_frees_and_sees_a_changed_file() {
         &files,
         &LoadOptions {
             verify: Verify::Sha256,
-            ..Default::default()
+            ..test_opts()
         },
     )
     .unwrap();
@@ -250,12 +263,19 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     .unwrap();
     drop(file);
 
-    let sd = load(&[path], &LoadOptions::default()).unwrap();
+    let on_candle = load(std::slice::from_ref(&path), &LoadOptions::default()).unwrap();
+    let sd = load(&[path], &test_opts()).unwrap();
     assert_eq!(sd.format(), Format::Gguf);
-    assert!(matches!(
-        sd.weight("blk.0.ffn_up.weight").unwrap(),
-        Weight::Quantized(_)
-    ));
+    // quantized on candle, dequantized at load on Burn (BE2), every tensor at the load's dtype
+    if crate::testdata::test_engine() == crate::device::Engine::Burn {
+        assert_eq!(sd.get("blk.0.ffn_up.weight").unwrap().dtype(), sd.dtype());
+        assert_eq!(sd.get("output_norm.weight").unwrap().dtype(), sd.dtype());
+    }
+    let quantized_here = matches!(sd.weight("blk.0.ffn_up.weight").unwrap(), Weight::Quantized(_));
+    assert_eq!(
+        quantized_here,
+        crate::testdata::test_engine() == crate::device::Engine::Candle
+    );
     assert!(matches!(sd.weight("output_norm.weight").unwrap(), Weight::Dense(_)));
     assert_eq!(sd.weight("blk.0.ffn_up.weight").unwrap().dims(), [4, 256]);
     assert_eq!(values(&sd.get("output_norm.weight").unwrap()), [1.0, 2.0, 3.0, 4.0]);
@@ -263,19 +283,26 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     assert_eq!(sd.meta()["test.list"], serde_json::json!([1, 2]));
     assert_eq!(sd.meta()["general.architecture"], "qwen3");
 
-    // x @ w.T through the quantized weight, against the same with the dequantized weight.
+    // x @ w.T through the quantized weight on candle's CPU, against the same with the dequantized weight, and against
+    // the test device's weight (Burn's dequantized one)
     let x = Tensor::from_vec(
         (0..2 * 256).map(|i| (i % 7) as f32 / 7.0).collect(),
         (2, 256),
         &Device::Cpu,
     )
     .unwrap();
-    let mm = sd.matmul("blk.0.ffn_up.weight").unwrap();
+    let mm = on_candle.matmul("blk.0.ffn_up.weight").unwrap();
     assert!(matches!(&mm, LinearWeight::Quantized(q) if matches!(q.as_qmatmul(), QMatMul::QTensor(_))));
     let quantized = Linear::new(mm, None).forward(&x).unwrap();
-    let reference = x.matmul(&sd.get("blk.0.ffn_up.weight").unwrap().t().unwrap()).unwrap();
+    let reference = x
+        .matmul(&on_candle.get("blk.0.ffn_up.weight").unwrap().t().unwrap())
+        .unwrap();
     assert_eq!(quantized.dims(), [2, 4]);
     assert_close(&quantized, &reference, 0.5, 0.02, "q4k matmul");
+    let here = Linear::new(sd.matmul("blk.0.ffn_up.weight").unwrap(), None)
+        .forward(&crate::testdata::on_test_device(&x))
+        .unwrap();
+    assert_close(&here, &quantized, 0.5, 0.02, "q4k matmul on the test device");
 }
 
 #[test]

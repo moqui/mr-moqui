@@ -75,9 +75,6 @@ function step(token, pos) {
 
 #[test]
 fn a_transformer_block_decodes_fifty_steps_without_growing() {
-    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
-        return;
-    }
     let js = js();
     js.eval(BLOCK).expect("the block builds");
     let report = js.text(

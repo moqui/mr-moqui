@@ -63,7 +63,10 @@ impl KVCache {
         }
     }
 
-    /// Appends `k` and `v` (equal lengths along the dim) and gives the keys and values of every position so far.
+    /// Appends `k` and `v` (equal lengths along the dim) and gives the keys and values of every position so far. Keys
+    /// and values that do not match the positions held (their other dims, their device) are refused with the cache
+    /// unchanged; an append that fails past those checks empties the cache, which never then serves a lost buffer's
+    /// positions as zeros.
     pub fn append(&mut self, k: &Tensor, v: &Tensor) -> Result<(Tensor, Tensor)> {
         let operands = [("key", k), ("value", v)];
         let add = k.dim(self.dim).op(OP, &operands)?;
@@ -78,18 +81,46 @@ impl KVCache {
                 format!("{needed} positions are over the maximum of {}", self.max_len),
             ));
         }
+        let dim = self.dim;
+        let fits = |buf: &Option<Tensor>, t: &Tensor| {
+            buf.as_ref().is_none_or(|b| {
+                b.rank() == t.rank()
+                    && b.device().same_device(&t.device())
+                    && b.dims()
+                        .iter()
+                        .zip(t.dims())
+                        .enumerate()
+                        .all(|(i, (x, y))| i == dim || x == y)
+            })
+        };
+        if self.len > 0 && !(fits(&self.k, k) && fits(&self.v, v)) {
+            return Err(Error::op(
+                OP,
+                &operands,
+                "the keys or values do not match the positions held (their other dims or their device)",
+            ));
+        }
         let at = Slot {
-            dim: self.dim,
+            dim,
             at: self.len,
             needed,
             max_len: self.max_len,
             fresh: self.fresh_buffers,
         };
-        let k_all = grow_and_set(&mut self.k, k, &at).op(OP, &operands)?;
-        let v_all = grow_and_set(&mut self.v, v, &at).op(OP, &operands)?;
-        self.len = needed;
-        self.fresh_buffers = false;
-        Ok((k_all, v_all))
+        // the buffers are taken for the write (Burn writes in place into a buffer it holds alone): on a failure here
+        // one may be gone, so the cache is emptied rather than left with fewer positions than it says
+        let both = grow_and_set(&mut self.k, k, &at).and_then(|k_all| Ok((k_all, grow_and_set(&mut self.v, v, &at)?)));
+        match both {
+            Ok(all) => {
+                self.len = needed;
+                self.fresh_buffers = false;
+                Ok(all)
+            }
+            Err(e) => {
+                self.reset();
+                Err(Error::op(OP, &operands, e))
+            }
+        }
     }
 
     /// The bytes an append of `add` positions of keys and values shaped as `like` (one of them, any length along the
@@ -180,7 +211,8 @@ struct Slot {
 }
 
 /// Writes `src` at `slot.at` in `buf`, first making a new buffer (twice as long, up to `max_len`, with the kept rows)
-/// when `buf` is too short, of another dtype, or `slot.fresh`; gives the view of the first `slot.needed`.
+/// when `buf` is too short, of another dtype, or `slot.fresh`; gives the view of the first `slot.needed`. The buffer is
+/// taken out of `buf` for the write and put back, so on Burn it is the write's only holder and written in place.
 fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> tensor::Result<Tensor> {
     let Slot {
         dim,
@@ -189,21 +221,21 @@ fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> tensor::
         max_len,
         fresh,
     } = *slot;
-    let b = match buf.as_ref() {
-        Some(b) if !fresh && b.dim(dim)? >= needed && b.dtype() == src.dtype() => b.clone(),
+    let b = match buf.take() {
+        Some(b) if !fresh && b.dim(dim)? >= needed && b.dtype() == src.dtype() => b,
         old => {
-            let capacity = old.map_or(0, |b| b.dim(dim).unwrap_or(0));
+            let capacity = old.as_ref().map_or(0, |b| b.dim(dim).unwrap_or(0));
             let new_capacity = needed.max(capacity * 2).max(FIRST.min(max_len)).min(max_len);
             let mut shape = src.dims().to_vec();
             shape[dim] = new_capacity;
-            let new = Tensor::zeros(shape, src.dtype(), &src.device())?;
+            let mut new = Tensor::zeros(shape, src.dtype(), &src.device())?;
             if let Some(old) = old.filter(|_| at > 0) {
-                new.slice_set(&old.narrow(dim, 0, at)?.to_dtype(src.dtype())?.contiguous()?, dim, 0)?;
+                new = new.slice_assign(&old.narrow(dim, 0, at)?.to_dtype(src.dtype())?.contiguous()?, dim, 0)?;
             }
             new
         }
     };
-    b.slice_set(&src.contiguous()?, dim, at)?;
+    let b = b.slice_assign(&src.contiguous()?, dim, at)?;
     let view = b.narrow(dim, 0, needed)?;
     *buf = Some(b);
     Ok(view)

@@ -61,6 +61,23 @@ impl Tensor {
         }
     }
 
+    /// The tensor on `device` of either engine: [`Tensor::to_device`] within an engine, through the host between two
+    /// (a copy of every element: a load's or a test's, not an operation's).
+    pub fn to_any_device(&self, device: &Device) -> Result<Tensor> {
+        #[cfg(feature = "burn")]
+        match (self, device) {
+            (Tensor::Candle(t), Device::Burn(d)) => {
+                let host = t.to_device(&candle_core::Device::Cpu)?;
+                return Ok(Tensor::Burn(super::burn_arm::BurnTensor::from_candle_cpu(&host, d)?));
+            }
+            (Tensor::Burn(t), Device::Cpu | Device::Candle(_)) => {
+                return Tensor::Candle(t.to_candle_cpu()?).to_device(device)
+            }
+            _ => {}
+        }
+        self.to_device(device)
+    }
+
     /// The one element of a rank 0 tensor, which must be of `T`'s dtype.
     #[inline]
     pub fn to_scalar<T: WithDType>(&self) -> Result<T> {

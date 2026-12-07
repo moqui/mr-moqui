@@ -17,7 +17,13 @@
 
 use super::*;
 
+/// On the test device (either engine).
 fn t(values: &[f32], dims: &[usize]) -> Tensor {
+    Tensor::from_slice(values, dims, &crate::testdata::test_device()).unwrap()
+}
+
+/// On candle's CPU, for what is candle's own (its device, its error texts).
+fn cpu(values: &[f32], dims: &[usize]) -> Tensor {
     Tensor::from_slice(values, dims, &Device::Cpu).unwrap()
 }
 
@@ -50,7 +56,7 @@ fn dtypes_map_both_ways_by_name() {
 
 #[test]
 fn the_cpu_is_one_device() {
-    let x = t(&[1.0, 2.0], &[2]);
+    let x = cpu(&[1.0, 2.0], &[2]);
     assert!(x.device().is_cpu() && x.device().same_device(&Device::Cpu));
     assert!(matches!(Device::from_candle(&candle_core::Device::Cpu), Device::Cpu));
     assert!(Device::Cpu.as_candle().is_some_and(candle_core::Device::is_cpu));
@@ -96,8 +102,8 @@ fn operators_and_scalars_give_candles_answers() {
 
 #[test]
 fn an_engines_error_keeps_its_text() {
-    let a = t(&[1.0, 2.0, 3.0], &[3]);
-    let b = t(&[1.0, 2.0], &[2]);
+    let a = cpu(&[1.0, 2.0, 3.0], &[3]);
+    let b = cpu(&[1.0, 2.0], &[2]);
     let ours = a.add(&b).unwrap_err().to_string();
     let candles = a
         .as_candle()
@@ -116,7 +122,7 @@ fn an_engines_error_keeps_its_text() {
 
 #[test]
 fn shapes_take_holes_and_dims_from_the_end() {
-    let x = Tensor::arange(0f32, 12.0, &Device::Cpu).unwrap();
+    let x = Tensor::arange(0f32, 12.0, &crate::testdata::test_device()).unwrap();
     let r = x.reshape((2, (), 3)).unwrap();
     assert_eq!(r.dims(), [2, 2, 3]);
     assert_eq!(r.dim(D::Minus1).unwrap(), 3);

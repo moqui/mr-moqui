@@ -14,7 +14,7 @@
 
 //! Shape and layout: reshape, views (`narrow`, `transpose`, `permute`, `squeeze`, `broadcast_as`), copies
 //! (`contiguous`, `copy`, `flip`, `roll`, `repeat`, `pad_with_zeros`), indexing and gathering (`get`,
-//! `index_select`, `gather`, `scatter`, `scatter_add`, `embedding`), and `slice_set`, the one write into a storage.
+//! `index_select`, `gather`, `scatter`, `scatter_add`, `embedding`), and `slice_assign`, the one write into a tensor's elements.
 
 #[cfg(feature = "burn")]
 use super::Error;
@@ -205,17 +205,20 @@ impl Tensor {
         }
     }
 
-    /// Writes `src` into this tensor's storage along `dim` from `offset`: every tensor sharing the storage sees it.
-    /// candle's alone: a Burn tensor is a value, and the key/value cache and the convolutions that write in place have
-    /// their Burn arms in phase B3.
+    /// This tensor with `src` written along `dim` from `offset`. Taken by value and given back: candle writes into
+    /// the storage in place (every tensor sharing it sees the write), Burn makes a new value, in the same buffer when
+    /// this tensor is its only holder (a key/value cache's buffer that the caller moves in and keeps the result of).
     #[inline]
-    pub fn slice_set<I: Dim>(&self, src: &Tensor, dim: I, offset: usize) -> Result<()> {
+    pub fn slice_assign<I: Dim>(self, src: &Tensor, dim: I, offset: usize) -> Result<Tensor> {
         match (self, src) {
-            (Tensor::Candle(t), Tensor::Candle(src)) => Ok(t.slice_set(src, dim, offset)?),
+            (Tensor::Candle(t), Tensor::Candle(src)) => {
+                t.slice_set(src, dim, offset)?;
+                Ok(Tensor::Candle(t))
+            }
             #[cfg(feature = "burn")]
-            (Tensor::Burn(_), Tensor::Burn(_)) => Err(Error::not_on_burn("slice_set")),
+            (Tensor::Burn(t), Tensor::Burn(src)) => Ok(Tensor::Burn(t.slice_assign(src, dim, offset)?)),
             #[cfg(feature = "burn")]
-            (a, b) => Err(Error::mixed("slice_set", &[a, b])),
+            (a, b) => Err(Error::mixed("slice_assign", &[&a, b])),
         }
     }
 }

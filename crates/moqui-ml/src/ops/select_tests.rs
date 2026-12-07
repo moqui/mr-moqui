@@ -14,12 +14,13 @@
 
 //! topk, sort, the triangles and round on small hand-checked values; PyTorch's own are in the `ec.ml` fixture tests.
 
-use crate::tensor::{Device, Tensor};
+use crate::tensor::Tensor;
 
 use super::*;
+use crate::testdata::test_device;
 
 fn t(v: &[f32], shape: &[usize]) -> Tensor {
-    Tensor::from_vec(v.to_vec(), shape, &Device::Cpu).unwrap()
+    Tensor::from_vec(v.to_vec(), shape, &test_device()).unwrap()
 }
 
 #[test]
@@ -85,7 +86,7 @@ fn nan_sorts_above_every_number() {
 
 #[test]
 fn triangles_and_ties_to_even() {
-    let x = Tensor::ones((3, 3), crate::tensor::DType::F32, &Device::Cpu).unwrap();
+    let x = Tensor::ones((3, 3), crate::tensor::DType::F32, &test_device()).unwrap();
     let lower = triangle(&x, 0, false).unwrap().to_vec2::<f32>().unwrap();
     assert_eq!(
         lower,

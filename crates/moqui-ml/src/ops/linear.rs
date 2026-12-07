@@ -176,6 +176,8 @@ fn dense_product(x: &Tensor, w: &Tensor) -> tensor::Result<Tensor> {
     let w = match *x.dims() {
         [b1, b2, _, _] => w.broadcast_left((b1, b2))?.t()?,
         [bsize, _, _] => w.broadcast_left(bsize)?.t()?,
+        // a vector is one row, as PyTorch's linear takes it
+        [_] => return x.unsqueeze(0)?.matmul(&w.t()?)?.squeeze(0),
         _ => w.t()?,
     };
     x.matmul(&w)

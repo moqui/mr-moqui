@@ -17,6 +17,8 @@
 //! [`run`], or composes Burn's ops where Burn has none of candle's (`affine`, `elu`, tanh's GELU, the norms, rotary
 //! embeddings, `roll`, `pad_with_zeros`).
 
+use std::sync::Arc;
+
 use burn_backend::ops::{ActivationOps, FloatTensorOps, IntTensorOps, ModuleOps};
 use burn_backend::TensorMetadata;
 use burn_dispatch::{Dispatch, DispatchTensor};
@@ -1226,6 +1228,47 @@ impl BurnTensor {
         BurnTensor::wrap(t, dims)
     }
 
+    /// `self` with `src` written along `dim` from `offset` (candle's `slice_set`, as a value). Burn writes in place when
+    /// `self` holds its tensor alone (no clone or view of it alive), else it copies first.
+    pub fn slice_assign<I: Dim>(self, src: &BurnTensor, dim: I, offset: usize) -> Result<BurnTensor> {
+        let d = self.index(dim, "slice_assign")?;
+        self.same_dtype(src, "slice_assign")?;
+        let fits = src.dims.len() == self.dims.len()
+            && src
+                .dims
+                .iter()
+                .zip(&self.dims)
+                .enumerate()
+                .all(|(i, (&a, &b))| if i == d { offset + a <= b } else { a == b });
+        if !fits {
+            return Err(Error::msg(format!(
+                "slice_assign: a source of {:?} does not fit {:?} at {offset} along dim {d}",
+                src.dims, self.dims
+            )));
+        }
+        if src.is_empty() {
+            return Ok(self);
+        }
+        let slices: Vec<Slice> = (0..self.dims.len())
+            .map(|i| {
+                if i == d {
+                    Slice::new(offset as isize, Some((offset + src.dims[d]) as isize), 1)
+                } else {
+                    Slice::full()
+                }
+            })
+            .collect();
+        let (dims, float) = (self.dims.clone(), self.is_float());
+        let t = Arc::try_unwrap(self.t).unwrap_or_else(|shared| (*shared).clone());
+        let value = src.inner();
+        let out = if float {
+            run("slice_assign", || Dispatch::float_slice_assign(t, &slices, value))?
+        } else {
+            run("slice_assign", || Dispatch::int_slice_assign(t, &slices, value))?
+        };
+        BurnTensor::wrap(out, dims)
+    }
+
     /// `parts` stacked along a new dim `dim`.
     pub fn stack<D: Dim>(parts: &[&BurnTensor], dim: D) -> Result<BurnTensor> {
         let Some(first) = parts.first() else {
@@ -1451,6 +1494,34 @@ impl BurnTensor {
             }
         }
         Ok(())
+    }
+
+    /// Burn's attention over `[batch, heads, seq, dim]` (`k` and `v` with `self`'s heads), bottom-right causal when
+    /// `causal`, `scale` `1 / sqrt(dim)` when `None`.
+    pub fn attention(&self, k: &BurnTensor, v: &BurnTensor, scale: Option<f64>, causal: bool) -> Result<BurnTensor> {
+        let fits = self.dims.len() == 4
+            && k.dims.len() == 4
+            && v.dims.len() == 4
+            && k.dims[..2] == self.dims[..2]
+            && v.dims[..3] == k.dims[..3]
+            && k.dims[3] == self.dims[3];
+        if !fits {
+            return Err(shape_mismatch("attention", &self.dims, &k.dims));
+        }
+        self.same_dtype(k, "attention")?;
+        self.same_dtype(v, "attention")?;
+        self.float_only("attention")?;
+        let dims = vec![self.dims[0], self.dims[1], self.dims[2], v.dims[3]];
+        let options = burn_std::AttentionModuleOptions {
+            scale,
+            softcap: None,
+            is_causal: causal,
+        };
+        let (q, k, v) = (self.inner(), k.inner(), v.inner());
+        let t = run("attention", || {
+            <Dispatch as ModuleOps<Dispatch>>::attention(q, k, v, None, None, options)
+        })?;
+        BurnTensor::wrap(t, dims)
     }
 
     /// A 1D convolution: `self` `[batch, in, length]`, `kernel` `[out, in / groups, k]`.

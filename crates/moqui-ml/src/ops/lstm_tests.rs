@@ -14,15 +14,16 @@
 
 //! An LSTM's shapes and its state carried across calls; PyTorch's numbers are in the `ec.ml` fixture tests.
 
-use crate::tensor::{DType, Device, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use super::*;
+use crate::testdata::test_device;
 
 fn cell(input: usize, hidden: usize) -> LstmCell {
     LstmCell {
-        weight_ih: Tensor::randn(0f32, 0.3, (4 * hidden, input), &Device::Cpu).unwrap(),
-        weight_hh: Tensor::randn(0f32, 0.3, (4 * hidden, hidden), &Device::Cpu).unwrap(),
-        bias: Some(Tensor::zeros(4 * hidden, DType::F32, &Device::Cpu).unwrap()),
+        weight_ih: Tensor::randn(0f32, 0.3, (4 * hidden, input), &test_device()).unwrap(),
+        weight_hh: Tensor::randn(0f32, 0.3, (4 * hidden, hidden), &test_device()).unwrap(),
+        bias: Some(Tensor::zeros(4 * hidden, DType::F32, &test_device()).unwrap()),
     }
 }
 
@@ -33,7 +34,7 @@ fn two_steps_in_one_call_equal_two_calls_with_the_state() {
         hidden: 4,
         batch_first: true,
     };
-    let x = Tensor::randn(0f32, 1.0, (2, 2, 3), &Device::Cpu).unwrap();
+    let x = Tensor::randn(0f32, 1.0, (2, 2, 3), &test_device()).unwrap();
     let whole = lstm.forward(&x, None).unwrap();
     assert_eq!(whole.output.dims(), &[2, 2, 4]);
     assert_eq!(whole.h.dims(), &[2, 2, 4]);

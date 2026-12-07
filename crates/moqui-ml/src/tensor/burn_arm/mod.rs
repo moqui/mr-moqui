@@ -25,7 +25,8 @@
 //!   call into Burn runs under `catch_unwind` (`run`), so what is left is an error too.
 //! - **Host data** (a tensor from host values, a read of one) goes through a candle CPU tensor and its bytes: candle's
 //!   shapes, dtypes, host conversions and random numbers serve both engines.
-//! - **Not yet** (phase B3): a write into a storage (`slice_set`), which a Burn tensor, a value, has no form of.
+//! - **Writes.** A Burn tensor is a value: `slice_assign` gives a new one, which Burn writes in the same buffer when
+//!   the tensor it is given is that buffer's only holder.
 
 use std::fmt;
 use std::sync::Arc;

@@ -38,14 +38,15 @@ pub fn test_device() -> Device {
     crate::device::device(test_engine(), kind).unwrap_or_else(|e| panic!("the test device: {e}"))
 }
 
-/// Whether a test that needs what the Burn arm does not have yet (`why`: a fused block, a weight format, phase B3)
-/// skips itself: true, said on stderr, on the Burn engine.
-pub fn skip_on_burn(why: &str) -> bool {
-    let skip = test_engine() == Engine::Burn;
-    if skip {
-        eprintln!("skipped on burn: {why}");
+/// A test's tolerances widened for what `device` computes less exactly: Burn's CUDA multiplies f32 matrices in TF32
+/// (a 10-bit mantissa, about 1e-3 relative, plans/ML-Burn-Engine.md §5, open point 5), so its floor is 2e-3 absolute and
+/// relative; every other device keeps the test's own.
+pub fn device_tolerance(atol: f64, rtol: f64, device: &Device) -> (f64, f64) {
+    if device.engine() == Engine::Burn && device.is_cuda() {
+        (atol.max(2e-3), rtol.max(2e-3))
+    } else {
+        (atol, rtol)
     }
-    skip
 }
 
 pub fn dir(area: &str) -> PathBuf {
@@ -77,14 +78,23 @@ pub fn array(area: &str, name: &str) -> (Vec<f32>, Vec<usize>) {
     (data, shape)
 }
 
+/// A fixture tensor on the test device ([`test_device`]), so the tests built on fixtures check either engine.
 pub fn tensor(area: &str, name: &str) -> Tensor {
     let (data, shape) = array(area, name);
-    Tensor::from_vec(data, shape, &Device::Cpu).expect("a fixture tensor")
+    Tensor::from_vec(data, shape, &test_device()).expect("a fixture tensor")
+}
+
+/// `t` (made on candle's CPU) on the test device: through the host when that is Burn's.
+pub fn on_test_device(t: &Tensor) -> Tensor {
+    t.to_any_device(&test_device()).expect("the tensor on the test device")
 }
 
 /// Fails unless `actual` has `expected`'s shape and every element is within `atol + rtol * |expected|`.
+/// The tolerances are widened by [`device_tolerance`] for `actual`'s device.
 pub fn assert_close(actual: &Tensor, expected: &Tensor, atol: f32, rtol: f32, what: &str) {
     assert_eq!(actual.dims(), expected.dims(), "{what}: shape");
+    let (atol, rtol) = device_tolerance(f64::from(atol), f64::from(rtol), &actual.device());
+    let (atol, rtol) = (atol as f32, rtol as f32);
     let a: Vec<f32> = actual
         .to_dtype(DType::F32)
         .unwrap()

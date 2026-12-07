@@ -262,7 +262,7 @@ impl StateDict {
         match self.weight_ref(name)? {
             Weight::Dense(t) => Ok(t.clone()),
             Weight::Quantized(q) => {
-                // a quantized weight is candle's, on a candle device (a GGUF loads on candle alone until phase B3)
+                // a quantized weight is candle's, on a candle device (a GGUF on Burn loads dense)
                 let device = self.loaded.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
                 let t = q
                     .dequantize(device)

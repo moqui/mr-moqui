@@ -14,12 +14,13 @@
 
 //! The key/value cache: appends grow it, the maximum holds, truncate and reset.
 
-use crate::tensor::{DType, Device, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use super::*;
+use crate::testdata::test_device;
 
 fn step(len: usize, value: f32) -> Tensor {
-    Tensor::full(value, (1, 2, len, 4), &Device::Cpu).unwrap()
+    Tensor::full(value, (1, 2, len, 4), &test_device()).unwrap()
 }
 
 #[test]
@@ -102,7 +103,7 @@ fn a_view_never_changes_and_clones_are_independent() {
 #[test]
 fn append_bytes_are_the_new_buffers_at_a_capacity_boundary() {
     let mut c = KVCache::new(2, 1000);
-    let one = Tensor::zeros((1, 2, 1, 4), crate::tensor::DType::F32, &crate::tensor::Device::Cpu).unwrap();
+    let one = Tensor::zeros((1, 2, 1, 4), crate::tensor::DType::F32, &test_device()).unwrap();
     let f32 = crate::tensor::DType::F32;
     // the first buffers: 256 positions, keys and values
     assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 256 * 8 * 4);
@@ -114,4 +115,18 @@ fn append_bytes_are_the_new_buffers_at_a_capacity_boundary() {
     assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 512 * 8 * 4);
     c.truncate(10);
     assert_eq!(c.append_bytes(one.dims(), 1, f32), 2 * 512 * 8 * 4);
+}
+
+/// Keys of another shape are refused with the positions held kept, not lost to a buffer dropped mid-append.
+#[test]
+fn a_refused_append_keeps_the_positions_held() {
+    let mut cache = KVCache::new(2, 1000);
+    cache.append(&step(1, 7.0), &step(1, 7.0)).unwrap();
+    let wide = Tensor::full(1f32, (1, 3, 1, 4), &test_device()).unwrap();
+    let err = cache.append(&wide, &wide).unwrap_err().to_string();
+    assert!(err.contains("do not match the positions held"), "{err}");
+    assert_eq!(cache.len(), 1);
+    let (k, _) = cache.append(&step(1, 8.0), &step(1, 8.0)).unwrap();
+    let firsts: Vec<f32> = k.narrow(3, 0, 1).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(firsts, [7.0, 8.0, 7.0, 8.0]);
 }

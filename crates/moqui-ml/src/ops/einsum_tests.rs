@@ -14,9 +14,10 @@
 
 //! einsum against matmul, transpose and sums; PyTorch's own are in the `ec.ml` fixture tests.
 
-use crate::tensor::{Device, Tensor};
+use crate::tensor::Tensor;
 
 use super::*;
+use crate::testdata::test_device;
 
 fn close(a: &Tensor, b: &Tensor) {
     let d = a
@@ -33,8 +34,8 @@ fn close(a: &Tensor, b: &Tensor) {
 
 #[test]
 fn contractions_match_matmul_and_reductions() {
-    let a = Tensor::randn(0f32, 1.0, (2, 3, 4), &Device::Cpu).unwrap();
-    let b = Tensor::randn(0f32, 1.0, (2, 4, 5), &Device::Cpu).unwrap();
+    let a = Tensor::randn(0f32, 1.0, (2, 3, 4), &test_device()).unwrap();
+    let b = Tensor::randn(0f32, 1.0, (2, 4, 5), &test_device()).unwrap();
     close(
         &einsum("bij,bjk->bik", &[a.clone(), b.clone()]).unwrap(),
         &a.matmul(&b).unwrap(),
@@ -51,8 +52,8 @@ fn contractions_match_matmul_and_reductions() {
         &einsum("bij->", std::slice::from_ref(&a)).unwrap(),
         &a.sum_all().unwrap(),
     );
-    let v = Tensor::randn(0f32, 1.0, 3, &Device::Cpu).unwrap();
-    let w = Tensor::randn(0f32, 1.0, 4, &Device::Cpu).unwrap();
+    let v = Tensor::randn(0f32, 1.0, 3, &test_device()).unwrap();
+    let w = Tensor::randn(0f32, 1.0, 4, &test_device()).unwrap();
     let outer = einsum("i,j->ij", &[v.clone(), w.clone()]).unwrap();
     close(
         &outer,
@@ -62,7 +63,7 @@ fn contractions_match_matmul_and_reductions() {
 
 #[test]
 fn bad_equations_are_named() {
-    let a = Tensor::zeros((2, 2), crate::tensor::DType::F32, &Device::Cpu).unwrap();
+    let a = Tensor::zeros((2, 2), crate::tensor::DType::F32, &test_device()).unwrap();
     let err = einsum("ii->i", std::slice::from_ref(&a)).unwrap_err().to_string();
     assert!(err.contains("diagonals"), "{err}");
     let err = einsum("ijk->i", &[a]).unwrap_err().to_string();

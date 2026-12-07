@@ -239,3 +239,22 @@ pub fn rope_i(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
         _ => Err(Error::mixed("rope_i", &[xs, cos, sin])),
     }
 }
+
+/// Burn's own scaled dot-product attention, `softmax(q @ k.T * scale) @ v` over `[batch, heads, seq, dim]` with as
+/// many key/value heads as query heads, bottom-right causal when `causal`, `scale` `1 / sqrt(dim)` when `None`: `None`
+/// on candle, whose attention is composed by the caller (`ops::attention`). On a GPU Burn's fused (flash) kernel takes
+/// only the default scale (burn-cubecl sends a given one to its composed fallback); on Flex it is composed. A row with
+/// every key masked gives zeros, not an even row: the caller sends none.
+#[inline]
+pub fn burn_attention(q: &Tensor, k: &Tensor, v: &Tensor, scale: Option<f64>, causal: bool) -> Result<Option<Tensor>> {
+    match (q, k, v) {
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(q), Tensor::Burn(k), Tensor::Burn(v)) if !(q.is_empty() || k.is_empty() || v.is_empty()) => {
+            Ok(Some(Tensor::Burn(q.attention(k, v, scale, causal)?)))
+        }
+        _ => {
+            let _ = (scale, causal);
+            Ok(None)
+        }
+    }
+}

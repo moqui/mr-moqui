@@ -21,7 +21,7 @@ use crate::tensor::{DType, Device, Tensor};
 use super::*;
 use crate::ops::attention::general_path;
 use crate::ops::{randn, rope_cos_sin, Sampler};
-use crate::testdata::assert_close;
+use crate::testdata::{assert_close, on_test_device, test_device};
 
 fn random(shape: &[usize], seed: u64, scale: f64) -> Tensor {
     (randn(shape, &mut Sampler::new(seed), DType::F32, &Device::Cpu).unwrap() * scale).unwrap()
@@ -175,7 +175,7 @@ fn steps(device: &Device, d: usize, mut call: impl FnMut(&Tensor, &mut KVCache, 
         let mask = Tensor::from_vec(flat, (b, 1, 1, width), &Device::Cpu).unwrap();
         seed += 1;
         let h = random(&[b, t, 16], seed, 1.0);
-        let on = |x: &Tensor| x.to_device(device).unwrap();
+        let on = |x: &Tensor| x.to_any_device(device).unwrap();
         let (cos, sin, mask, h) = (on(&cos), on(&sin), on(&mask), on(&h));
         let step = Step {
             cos: &cos,
@@ -187,16 +187,19 @@ fn steps(device: &Device, d: usize, mut call: impl FnMut(&Tensor, &mut KVCache, 
         };
         let out = call(&h, &mut cache, &step);
         assert_eq!(out.dims(), &[b, t, 16]);
-        outs.push(out.to_device(&Device::Cpu).unwrap());
+        outs.push(out.to_any_device(&Device::Cpu).unwrap());
     }
     assert_eq!(cache.len(), 9);
     outs
 }
 
-/// The fused layer against the reference over [`steps`], each with a cache of its own.
+/// The fused layer on the test device against the reference on candle's CPU over [`steps`], each with a cache of its
+/// own.
 fn prefill_and_steps(l: &DecoderLayer, what: &str) {
-    let got = steps(&Device::Cpu, l.head_dim, |h, cache, step| {
-        l.forward(h, Some(cache), step).unwrap()
+    let device = test_device();
+    let here = moved(l, &device);
+    let got = steps(&device, l.head_dim, |h, cache, step| {
+        here.forward(h, Some(cache), step).unwrap()
     });
     let want = steps(&Device::Cpu, l.head_dim, |h, cache, step| {
         reference(l, h, Some(cache), step)
@@ -235,7 +238,15 @@ fn without_a_cache_or_mask_and_with_full_width_angles() {
         chunk: 0,
     };
     let want = reference(&l, &h, None, &step);
-    let got = l.forward(&h, None, &step).unwrap();
+    let device = test_device();
+    let (here, d) = (moved(&l, &device), |x: &Tensor| on_test_device(x));
+    let (cos_d, sin_d, h_d) = (d(&cos), d(&sin), d(&h));
+    let step_d = Step {
+        cos: &cos_d,
+        sin: &sin_d,
+        ..step
+    };
+    let got = here.forward(&h_d, None, &step_d).unwrap();
     assert_close(&got, &want, 1e-4, 1e-4, "no cache");
     // Hugging Face's full width: each half of the angles repeated
     let full_cos = Tensor::cat(&[&cos, &cos], 2).unwrap();
@@ -270,7 +281,7 @@ fn wrong_heads_are_refused() {
 
 /// A layer's tensors moved to `device`.
 fn moved(l: &DecoderLayer, device: &Device) -> DecoderLayer {
-    let t = |x: &Tensor| x.to_device(device).unwrap();
+    let t = |x: &Tensor| x.to_any_device(device).unwrap();
     let opt = |x: &Option<Tensor>| x.as_ref().map(t);
     let lin = |x: &Linear| Linear::dense(t(x.dense_weight().unwrap()), opt(&x.bias));
     DecoderLayer {

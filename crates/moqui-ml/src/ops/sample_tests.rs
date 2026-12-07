@@ -15,9 +15,10 @@
 //! Sampling: the distribution against transformers' processors in generate's order (testdata/gen/ops.py, within 1e-5),
 //! greedy, and a seed's repeatability.
 
-use crate::tensor::{Device, Tensor};
+use crate::tensor::Tensor;
 
 use super::*;
+use crate::testdata::test_device;
 use crate::testdata::{array, manifest};
 
 fn previous() -> Vec<u32> {
@@ -49,7 +50,7 @@ fn the_distribution_matches_transformers() {
 fn greedy_takes_the_highest_after_the_penalty() {
     let (logits, _) = array("ops", "sample_logits");
     let greedy = manifest("ops")["sample_greedy"].as_u64().unwrap() as u32;
-    let t = Tensor::from_vec(logits, 32, &Device::Cpu).unwrap();
+    let t = Tensor::from_vec(logits, 32, &test_device()).unwrap();
     let opts = SampleOptions {
         temperature: 0.0,
         repetition_penalty: 1.3,
@@ -60,7 +61,7 @@ fn greedy_takes_the_highest_after_the_penalty() {
 
 #[test]
 fn a_seed_repeats_and_draws_follow_the_distribution() {
-    let logits = Tensor::new(&[[0.0f32, 1.0, 2.0, 3.0], [3.0, 2.0, 1.0, 0.0]], &Device::Cpu).unwrap();
+    let logits = Tensor::new(&[[0.0f32, 1.0, 2.0, 3.0], [3.0, 2.0, 1.0, 0.0]], &test_device()).unwrap();
     let opts = SampleOptions::default();
     let mut a = Sampler::new(42);
     let mut b = Sampler::new(42);
@@ -69,7 +70,7 @@ fn a_seed_repeats_and_draws_follow_the_distribution() {
     assert_eq!(first, second);
     let mut counts = [0usize; 4];
     let mut s = Sampler::new(1);
-    let row = Tensor::new(&[0.0f32, 1.0, 2.0, 3.0], &Device::Cpu).unwrap();
+    let row = Tensor::new(&[0.0f32, 1.0, 2.0, 3.0], &test_device()).unwrap();
     for _ in 0..4000 {
         counts[s.sample(&row, &opts, &[]).unwrap()[0] as usize] += 1;
     }
@@ -84,7 +85,7 @@ fn a_seed_repeats_and_draws_follow_the_distribution() {
 
 #[test]
 fn bad_options_are_refused() {
-    let row = Tensor::new(&[0.0f32, 1.0], &Device::Cpu).unwrap();
+    let row = Tensor::new(&[0.0f32, 1.0], &test_device()).unwrap();
     let bad = SampleOptions {
         top_p: Some(1.5),
         ..Default::default()
@@ -108,7 +109,7 @@ fn nan_and_infinite_logits_are_refused() {
         [f32::NEG_INFINITY; 3],
         [0.0, f32::INFINITY, 1.0],
     ] {
-        let t = Tensor::new(&row, &Device::Cpu).unwrap();
+        let t = Tensor::new(&row, &test_device()).unwrap();
         let err = sample(&t, &opts, &[], 0).unwrap_err().to_string();
         assert!(err.starts_with("sample (logits [3] f32): row 0:"), "{err}");
     }
@@ -116,13 +117,13 @@ fn nan_and_infinite_logits_are_refused() {
         temperature: 0.0,
         ..Default::default()
     };
-    let t = Tensor::new(&[f32::NEG_INFINITY; 3], &Device::Cpu).unwrap();
+    let t = Tensor::new(&[f32::NEG_INFINITY; 3], &test_device()).unwrap();
     assert!(sample(&t, &greedy, &[], 0).is_err(), "greedy too");
 }
 
 #[test]
 fn each_row_has_its_own_history() {
-    let logits = Tensor::new(&[[2.0f32, 1.9], [2.0, 1.9]], &Device::Cpu).unwrap();
+    let logits = Tensor::new(&[[2.0f32, 1.9], [2.0, 1.9]], &test_device()).unwrap();
     let opts = SampleOptions {
         temperature: 0.0,
         repetition_penalty: 2.0,

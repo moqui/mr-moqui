@@ -24,7 +24,8 @@
 //!   written into the one output as it is made, so the transient buffer stays bounded.
 //! - **Depthwise** (`groups` = in = out, one input channel per group): the sum over taps of a shifted view times the
 //!   tap's weight per channel.
-//! - Anything else (a stride, other groupings, half precision) is candle's own `conv1d`.
+//! - Anything else (a stride, other groupings, half precision) is candle's own `conv1d`, and on Burn every convolution
+//!   is Burn's own (its kernels, not these row copies, which are for candle's CPU).
 //!
 //! The bias is the caller's, as for candle's.
 
@@ -54,7 +55,8 @@ pub fn conv1d_blocked(
 ) -> Result<Tensor> {
     let operands = [("input", x), ("weight", w)];
     let candle = || x.conv1d(w, padding, stride, dilation, groups).op(OP, &operands);
-    let plain = matches!(x.dtype(), DType::F32 | DType::F64)
+    let plain = x.as_candle().is_some()
+        && matches!(x.dtype(), DType::F32 | DType::F64)
         && w.dtype() == x.dtype()
         && x.rank() == 3
         && w.rank() == 3
@@ -109,12 +111,12 @@ pub fn conv1d_blocked(
         return columns(0, l_out).op(OP, &operands);
     }
     // each block written into the one output as it is made: the blocks are never all held at once
-    let out = Tensor::zeros((batch, c_out, l_out), x.dtype(), &x.device()).op(OP, &operands)?;
+    let mut out = Tensor::zeros((batch, c_out, l_out), x.dtype(), &x.device()).op(OP, &operands)?;
     let mut t0 = 0;
     while t0 < l_out {
         let n = cols.min(l_out - t0);
-        columns(t0, n)
-            .and_then(|part| out.slice_set(&part, 2, t0))
+        out = columns(t0, n)
+            .and_then(|part| out.slice_assign(&part, 2, t0))
             .op(OP, &operands)?;
         t0 += n;
     }

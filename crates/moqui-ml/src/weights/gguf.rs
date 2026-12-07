@@ -15,7 +15,10 @@
 //! The GGUF reader (plans/Machine-Learning.md §2.1.1, quantized matrix multiplies): candle's own GGUF loader, with the
 //! file's metadata kept. Block-quantized tensors (the k-quants among them) stay quantized for `QMatMul`; f32, f16 and
 //! bf16 tensors are dense, at the load's dtype. The reader is candle's (a candle escape, plans/ML-Burn-Engine.md §2,
-//! Weights): its tensors are made on candle and kept as facade tensors.
+//! Weights): its tensors are made on candle and kept as facade tensors. On Burn, which has no quantized multiply of
+//! GGUF's blocks, every tensor is read on candle's CPU and dequantized there at load (BE2: a dequantized GGUF is the
+//! accepted trade), then made dense on the Burn device, all at one dtype: the load's, else f32 on the CPU, else bf16
+//! or f16 where the GPU computes in it (half the bytes of f32; four times a file's 4-bit blocks).
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -38,16 +41,31 @@ type Metadata = BTreeMap<String, Value>;
 pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metadata, DType)> {
     let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
     let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
-    // What quantized tensors dequantize to in StateDict::get.
-    let dtype = options.dtype.unwrap_or(DType::F32);
-    let mut tensors = BTreeMap::new();
-    // a GGUF is candle's to read: another engine's load of one is phase B3's (dequantized at load)
-    let Some(device) = options.device.as_candle() else {
-        return Err(Error::format(path, crate::tensor::Error::not_on_burn("a GGUF file")));
+    // candle reads the file; on another engine's device on its CPU, each tensor then dequantized and moved, every
+    // floating point one at one dtype (two half types would not meet in an operation)
+    let elsewhere = options.device.as_candle().is_none();
+    // What quantized tensors dequantize to (in StateDict::get on candle, at load elsewhere).
+    let dtype = if elsewhere {
+        dequantized_dtype(options.dtype, &options.device)
+    } else {
+        options.dtype.unwrap_or(DType::F32)
     };
+    let mut tensors = BTreeMap::new();
+    let device = options.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
     for (name, info) in &content.tensor_infos {
         let fail = |e: candle_core::Error| Error::format(path, format!("tensor '{name}': {e}"));
         let q = info.read(&mut file, content.tensor_data_offset, device).map_err(fail)?;
+        if elsewhere {
+            let t = q
+                .dequantize(device)
+                .and_then(|t| t.to_dtype(dtype.to_candle()))
+                .map_err(fail)?;
+            let t = Tensor::from_candle(t)
+                .and_then(|t| t.to_any_device(&options.device))
+                .map_err(|e| Error::format(path, format!("tensor '{name}': {e}")))?;
+            tensors.insert(name.clone(), Weight::Dense(t));
+            continue;
+        }
         let file_dtype = match q.dtype() {
             GgmlDType::F32 => Some(DType::F32),
             GgmlDType::F16 => Some(DType::F16),
@@ -73,6 +91,21 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metad
     }
     let meta = content.metadata.into_iter().collect();
     Ok((tensors, meta, dtype))
+}
+
+/// The dtype a block-quantized tensor dequantizes to on another engine than candle: the one asked for, else f32 on the
+/// CPU, else bf16 or f16 where the GPU computes in it, else f32.
+fn dequantized_dtype(asked: Option<DType>, device: &crate::tensor::Device) -> DType {
+    if let Some(d) = asked {
+        return d;
+    }
+    if device.is_cpu() {
+        return DType::F32;
+    }
+    [DType::BF16, DType::F16]
+        .into_iter()
+        .find(|&d| device.supports_dtype(d))
+        .unwrap_or(DType::F32)
 }
 
 /// The bytes of a GGUF file before its tensor data (magic, metadata and tensor table), for its identity.

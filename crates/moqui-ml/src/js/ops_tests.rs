@@ -79,8 +79,11 @@ fn every_operation_matches_pytorch() {
             failures.push(format!("{name}: {} outputs, expected {}", actual.len(), expected.len()));
             continue;
         }
-        let atol = case["atol"].as_f64().unwrap_or(1e-5);
-        let rtol = case["rtol"].as_f64().unwrap_or(1e-4);
+        let (atol, rtol) = crate::testdata::device_tolerance(
+            case["atol"].as_f64().unwrap_or(1e-5),
+            case["rtol"].as_f64().unwrap_or(1e-4),
+            &crate::testdata::test_device(),
+        );
         for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
             let shape: Vec<usize> = e["shape"]
                 .as_array()

@@ -155,6 +155,37 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         }
     }
 
+    // Burn's own attention where it gives ours: f32 or f64 (it computes in the input's dtype), no mask, and a causal
+    // mask aligned bottom right (Burn's) that masks no row whole (Burn's row of none is zeros, ours an even one)
+    let bottom_right = match opts.causal {
+        Causal::None => Some(false),
+        _ => (opts.causal.diagonal(sq, skv) == Some(skv as isize - sq as isize) && sq <= skv).then_some(true),
+    };
+    if let (Some(causal), None, DType::F32 | DType::F64) = (bottom_right, opts.attn_mask, dtype) {
+        let burn = || -> tensor::Result<Option<Tensor>> {
+            // grouped key/value heads repeated to the query heads: (b, hkv, s, d) to (b, hkv * groups, s, d)
+            let expand = |t: &Tensor, width: usize| -> tensor::Result<Tensor> {
+                if groups == 1 {
+                    return Ok(t.clone());
+                }
+                t.unsqueeze(2)?
+                    .broadcast_as((b, hkv, groups, skv, width))?
+                    .reshape((b, hq, skv, width))
+            };
+            if q4.as_candle().is_some() {
+                return Ok(None);
+            }
+            let out = tensor::nn::burn_attention(&q4, &expand(&k4, d)?, &expand(&v4, dv)?, opts.scale, causal)?;
+            match out {
+                Some(out) if rank == 3 => out.squeeze(0).map(Some),
+                out => Ok(out),
+            }
+        };
+        if let Some(out) = burn().op(OP, &all)? {
+            return Ok(out);
+        }
+    }
+
     let compute = || -> tensor::Result<Tensor> {
         // Query heads of one key/value head side by side: (b, hkv, groups * sq, d), so one batched matmul serves the
         // group without repeating keys and values.

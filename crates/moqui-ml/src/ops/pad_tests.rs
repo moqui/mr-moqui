@@ -14,13 +14,14 @@
 
 //! The pad modes on one short row; PyTorch's own are in the `ec.ml` fixture tests.
 
-use crate::tensor::{Device, Tensor};
+use crate::tensor::Tensor;
 
 use super::*;
+use crate::testdata::test_device;
 
 #[test]
 fn each_mode_fills_as_pytorch_does() {
-    let x = Tensor::new(&[[1f32, 2.0, 3.0]], &Device::Cpu).unwrap();
+    let x = Tensor::new(&[[1f32, 2.0, 3.0]], &test_device()).unwrap();
     let row = |kind, pads: &[i64]| pad(&x, pads, kind).unwrap().to_vec2::<f32>().unwrap().remove(0);
     assert_eq!(row(PadKind::Reflect, &[2, 2]), vec![3.0, 2.0, 1.0, 2.0, 3.0, 2.0, 1.0]);
     assert_eq!(row(PadKind::Replicate, &[1, 2]), vec![1.0, 1.0, 2.0, 3.0, 3.0, 3.0]);

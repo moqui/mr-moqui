@@ -10,8 +10,9 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   with the `burn` feature, Burn's (`src/tensor/burn_arm`: the dispatch backend's tensor with candle's checks, dtypes
   and errors). A device carries its engine; two engines in one operation are an error. What reaches past the facade
   into candle (the CPU fast paths' storage reads, `snake`'s `CustomOp1`, quantized weights, the GGUF reader) goes
-  through `Tensor::as_candle`, `Tensor::from_candle` and the `Tensor::Candle` arm; on Burn the key/value cache's
-  in-place write and GGUF files are phase B3's ("not on burn yet").
+  through `Tensor::as_candle`, `Tensor::from_candle` and the `Tensor::Candle` arm. On Burn the fused blocks take
+  their general paths (Burn's own convolution and, where it gives the same answer, its attention), `slice_assign`
+  writes a key/value cache's buffer in place, and a GGUF is dequantized at load.
 
 - `src/device.rs`: the engine (`ml@engine`, candle or burn) and its devices as built: on candle the CPU, Metal and
   CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA, Vulkan and Metal (features
@@ -73,8 +74,9 @@ The catalog, store, session and engine design and settings, and the framework's 
 against `testdata/qwen3_audio`, printing timings (`MOQUI_ML_TEST_DEVICE=metal` with `--features metal` for the GPU).
 
 `MOQUI_ML_TEST_ENGINE` (`candle`, the default, or `burn`) and `MOQUI_ML_TEST_DEVICE` (`cpu`, the default, `cuda`,
-`vulkan`, `metal`) choose the device of the `ec.ml` tests (`src/js`) and of the Burn arm's own; a test that needs what
-Burn has not yet (the key/value cache) says so and passes. Burn's CUDA needs `PATH` to hold the CUDA toolkit's `bin`
+`vulkan`, `metal`) choose the device of the lib tests (`ec.ml`'s, the fused blocks', the weights' and the Burn arm's own:
+fixtures and inputs made there, references on candle's CPU); a check of candle's own CPU path runs on candle alone.
+Burn's CUDA needs `PATH` to hold the CUDA toolkit's `bin`
 to build, and compiles its kernels at run time.
 
 The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b`,

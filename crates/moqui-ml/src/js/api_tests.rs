@@ -373,9 +373,6 @@ fn the_logger_joins_its_arguments() {
 
 #[test]
 fn kv_cache_grows_and_truncates() {
-    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
-        return;
-    }
     let js = js();
     let r = js.text(
         "const c = new ec.ml.KVCache({dim: 2, max_len: 8});
@@ -424,9 +421,6 @@ fn loaded_weights_declare_nothing_and_what_is_made_from_them_does() {
 
 #[test]
 fn caches_dicts_and_layers_declare_what_they_hold() {
-    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
-        return;
-    }
     let js = js();
     let size = |source: &str| -> usize {
         let value = js.eval(source).unwrap();

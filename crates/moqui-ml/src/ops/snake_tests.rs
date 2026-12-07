@@ -1,9 +1,10 @@
 //! SnakeBeta's loop against its definition composed from candle's operations, with log-scale and plain parameters,
 //! small and parallel sizes, a strided input and the composed path for other dtypes.
 
-use crate::tensor::{DType, Device, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use super::*;
+use crate::testdata::test_device;
 
 fn seeded(shape: &[usize], seed: u64) -> Tensor {
     let n: usize = shape.iter().product();
@@ -14,7 +15,7 @@ fn seeded(shape: &[usize], seed: u64) -> Tensor {
             (((s >> 40) as f32) / ((1u64 << 24) as f32) - 0.5) * 4.0
         })
         .collect();
-    Tensor::from_vec(data, shape, &Device::Cpu).unwrap()
+    Tensor::from_vec(data, shape, &test_device()).unwrap()
 }
 
 /// `x + sin(x * exp(alpha))^2 / (exp(beta) + 1e-9)` by candle's operations.
@@ -84,13 +85,16 @@ fn plain_parameters_strides_and_other_dtypes() {
             &expected
         ) < 1e-5
     );
-    let x64 = x.to_dtype(DType::F64).unwrap();
-    assert!(
-        max_diff(
-            &snake_beta(&x64, &alpha, &beta, &SnakeOptions::default()).unwrap(),
-            &expected
-        ) < 1e-5
-    );
+    // f64 where the device has it (not Metal)
+    if x.device().supports_dtype(DType::F64) {
+        let x64 = x.to_dtype(DType::F64).unwrap();
+        assert!(
+            max_diff(
+                &snake_beta(&x64, &alpha, &beta, &SnakeOptions::default()).unwrap(),
+                &expected
+            ) < 1e-5
+        );
+    }
     let x16 = x.to_dtype(DType::F16).unwrap();
     let half = snake_beta(&x16, &alpha, &beta, &SnakeOptions::default()).unwrap();
     assert_eq!(half.dtype(), DType::F16);

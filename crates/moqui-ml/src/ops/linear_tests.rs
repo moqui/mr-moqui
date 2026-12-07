@@ -12,13 +12,29 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The row path of `linear` against candle's product, on random weights.
+//! `linear` on the test device (the row path on candle's CPU, the engine's product elsewhere) against the general
+//! product on candle's CPU, on random weights.
 
 use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 use crate::ops::{randn, Sampler};
-use crate::testdata::assert_close;
+use crate::testdata::{assert_close, on_test_device};
+
+/// The layer on the test device.
+fn on_test(l: &Linear) -> Linear {
+    match &l.weight {
+        LinearWeight::Dense(w) => Linear::dense(on_test_device(w), l.bias.as_ref().map(on_test_device)),
+        LinearWeight::Quantized(_) => unreachable!("dense weights only"),
+    }
+}
+
+/// Whether the test device is candle's CPU, where the row path runs.
+fn rows_here() -> bool {
+    crate::testdata::test_device()
+        .as_candle()
+        .is_some_and(candle_core::Device::is_cpu)
+}
 
 fn random(shape: &[usize], seed: u64) -> Tensor {
     randn(shape, &mut Sampler::new(seed), DType::F32, &Device::Cpu).unwrap()
@@ -40,7 +56,7 @@ fn a_few_rows_match_candles_product_with_and_without_bias() {
         let x = random(&shape, 3);
         for bias in [None, Some(b.clone())] {
             let layer = Linear::dense(w.clone(), bias.clone());
-            let got = layer.forward(&x).unwrap();
+            let got = on_test(&layer).forward(&on_test_device(&x)).unwrap();
             // candle's product takes a vector as one row
             let want = if x.rank() == 1 {
                 with_candle(&x.unsqueeze(0).unwrap(), &layer)
@@ -53,11 +69,13 @@ fn a_few_rows_match_candles_product_with_and_without_bias() {
             assert_eq!(got.dims(), want.dims(), "{shape:?}");
             assert_close(&got, &want, 1e-5, 1e-5, &format!("{shape:?} bias {}", bias.is_some()));
             let rows: usize = shape[..shape.len() - 1].iter().product();
-            assert_eq!(
-                few_rows(&x, &[&layer]).unwrap().is_some(),
-                rows <= FEW_ROWS,
-                "{shape:?}"
-            );
+            if rows_here() {
+                assert_eq!(
+                    few_rows(&x, &[&layer]).unwrap().is_some(),
+                    rows <= FEW_ROWS,
+                    "{shape:?}"
+                );
+            }
         }
     }
 }
@@ -71,8 +89,9 @@ fn many_layers_in_one_pass_match_each_alone() {
         Linear::dense(random(&[128, 256], 7), None),
         Linear::dense(random(&[130, 256], 8), None),
     ];
-    let refs: Vec<&Linear> = layers.iter().collect();
-    let got = linear_many(&x, &refs).unwrap();
+    let here: Vec<Linear> = layers.iter().map(on_test).collect();
+    let refs: Vec<&Linear> = here.iter().collect();
+    let got = linear_many(&on_test_device(&x), &refs).unwrap();
     for (g, l) in got.iter().zip(&layers) {
         assert_close(g, &with_candle(&x, l).unwrap(), 1e-4, 1e-5, "one pass");
     }
@@ -82,10 +101,11 @@ fn many_layers_in_one_pass_match_each_alone() {
 fn other_dtypes_and_a_wrong_shape_go_to_candle() {
     let w = random(&[8, 6], 9).to_dtype(DType::BF16).unwrap();
     let x = random(&[1, 6], 10);
-    let layer = Linear::dense(w, None);
+    let layer = on_test(&Linear::dense(w, None));
+    let x = on_test_device(&x);
     assert!(few_rows(&x, &[&layer]).unwrap().is_none());
     assert_eq!(layer.forward(&x).unwrap().dtype(), DType::BF16);
-    let wrong = Linear::dense(random(&[8, 5], 11), None);
+    let wrong = on_test(&Linear::dense(random(&[8, 5], 11), None));
     assert!(few_rows(&x, &[&wrong]).unwrap().is_none());
     assert!(wrong.forward(&x).is_err());
 }
@@ -95,7 +115,7 @@ fn a_strided_input_is_made_contiguous() {
     let w = random(&[16, 4], 12);
     let x = random(&[4, 2], 13).t().unwrap();
     let layer = Linear::dense(w, None);
-    let got = layer.forward(&x).unwrap();
+    let got = on_test(&layer).forward(&on_test_device(&x)).unwrap();
     assert_close(
         &got,
         &with_candle(&x.contiguous().unwrap(), &layer).unwrap(),

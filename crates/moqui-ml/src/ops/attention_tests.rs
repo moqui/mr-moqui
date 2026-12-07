@@ -18,7 +18,7 @@
 use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
-use crate::testdata::{assert_close, tensor};
+use crate::testdata::{assert_close, on_test_device, tensor, test_device};
 
 fn t(name: &str) -> Tensor {
     tensor("ops", name)
@@ -116,8 +116,8 @@ fn takes_three_dims_and_half_precision() {
 
 #[test]
 fn errors_name_the_operation_shapes_and_dtypes() {
-    let q = Tensor::zeros((1, 3, 5, 8), DType::F32, &Device::Cpu).unwrap();
-    let k = Tensor::zeros((1, 2, 5, 8), DType::F32, &Device::Cpu).unwrap();
+    let q = Tensor::zeros((1, 3, 5, 8), DType::F32, &test_device()).unwrap();
+    let k = Tensor::zeros((1, 2, 5, 8), DType::F32, &test_device()).unwrap();
     let err = scaled_dot_product_attention(&q, &k, &k, &SdpaOptions::default())
         .unwrap_err()
         .to_string();
@@ -162,7 +162,7 @@ fn integer_masks_are_boolean_and_offsets_match_bottom_right() {
 /// stay finite, and the real rows give what the same sequence gives alone.
 #[test]
 fn a_left_padded_batch_stays_finite_through_two_layers() {
-    let dev = Device::Cpu;
+    let dev = test_device();
     let x = Tensor::randn(0f32, 1.0, (2, 2, 4, 8), &dev).unwrap();
     // Batch 0 has two padding positions on the left; batch 1 none.
     let pad = Tensor::new(&[[0u8, 0, 1, 1], [1, 1, 1, 1]], &dev)
@@ -197,6 +197,8 @@ fn random(shape: &[usize], seed: u64) -> Tensor {
     crate::ops::randn(shape, &mut crate::ops::Sampler::new(seed), DType::F32, &Device::Cpu).unwrap()
 }
 
+/// On candle's CPU the direct path against the general one; on another device, the device's attention against the
+/// general path on candle's CPU.
 #[test]
 fn the_direct_path_for_a_few_queries_matches_the_general_one() {
     // keys and values as a cache's view: the first 7 of a buffer of 12 positions, not contiguous
@@ -210,9 +212,10 @@ fn the_direct_path_for_a_few_queries_matches_the_general_one() {
         .reshape((2, 1, 1, 7))
         .unwrap();
     let float_mask = random(&[2, 1, 1, 7], 3);
-    for sq in 1..=FEW_QUERIES {
-        let q = random(&[2, 4, sq, 16], 4 + sq as u64);
-        let cases = [
+    let (mask_d, float_mask_d) = (on_test_device(&mask), on_test_device(&float_mask));
+    let (k_d, v_d) = (on_test_device(&k), on_test_device(&v));
+    fn cases<'a>(mask: &'a Tensor, float_mask: &'a Tensor, sq: usize) -> [(&'static str, SdpaOptions<'a>); 5] {
+        [
             ("plain", SdpaOptions::default()),
             (
                 "causal below the cache",
@@ -224,7 +227,7 @@ fn the_direct_path_for_a_few_queries_matches_the_general_one() {
             (
                 "padding mask, causal",
                 SdpaOptions {
-                    attn_mask: Some(&mask),
+                    attn_mask: Some(mask),
                     causal: Causal::Offset(7 - sq as isize),
                     ..Default::default()
                 },
@@ -232,7 +235,7 @@ fn the_direct_path_for_a_few_queries_matches_the_general_one() {
             (
                 "float mask, scale",
                 SdpaOptions {
-                    attn_mask: Some(&float_mask),
+                    attn_mask: Some(float_mask),
                     scale: Some(0.3),
                     ..Default::default()
                 },
@@ -244,9 +247,17 @@ fn the_direct_path_for_a_few_queries_matches_the_general_one() {
                     ..Default::default()
                 },
             ),
-        ];
-        for (what, opts) in cases {
-            let got = scaled_dot_product_attention(&q, &k, &v, &opts).unwrap();
+        ]
+    }
+    for sq in 1..=FEW_QUERIES {
+        let q = random(&[2, 4, sq, 16], 4 + sq as u64);
+        let q_d = on_test_device(&q);
+        for ((what, opts), (_, opts_d)) in
+            cases(&mask, &float_mask, sq)
+                .into_iter()
+                .zip(cases(&mask_d, &float_mask_d, sq))
+        {
+            let got = scaled_dot_product_attention(&q_d, &k_d, &v_d, &opts_d).unwrap();
             let want = general_path(&q, &k, &v, &opts).unwrap();
             assert_eq!(got.dims(), &[2, 4, sq, 8]);
             assert_close(&got, &want, 1e-5, 1e-5, &format!("{what}, {sq} queries"));
@@ -255,17 +266,24 @@ fn the_direct_path_for_a_few_queries_matches_the_general_one() {
     // without the batch dim
     let q3 = random(&[4, 1, 16], 9);
     let (k3, v3) = (k.get(0).unwrap(), v.get(0).unwrap());
-    let got = scaled_dot_product_attention(&q3, &k3, &v3, &SdpaOptions::default()).unwrap();
+    let got = scaled_dot_product_attention(
+        &on_test_device(&q3),
+        &on_test_device(&k3),
+        &on_test_device(&v3),
+        &SdpaOptions::default(),
+    )
+    .unwrap();
     let want = general_path(&q3, &k3, &v3, &SdpaOptions::default()).unwrap();
     assert_close(&got, &want, 1e-5, 1e-5, "(h, s, d)");
 }
 
 #[test]
 fn no_queries_or_no_value_width_give_an_empty_result() {
-    let k = random(&[1, 2, 3, 4], 20);
-    let none = scaled_dot_product_attention(&random(&[1, 2, 0, 4], 21), &k, &k, &SdpaOptions::default()).unwrap();
+    let d = |t: Tensor| on_test_device(&t);
+    let k = d(random(&[1, 2, 3, 4], 20));
+    let none = scaled_dot_product_attention(&d(random(&[1, 2, 0, 4], 21)), &k, &k, &SdpaOptions::default()).unwrap();
     assert_eq!(none.dims(), &[1, 2, 0, 4]);
-    let v = Tensor::zeros((1, 2, 3, 0), DType::F32, &Device::Cpu).unwrap();
-    let narrow = scaled_dot_product_attention(&random(&[1, 2, 1, 4], 22), &k, &v, &SdpaOptions::default()).unwrap();
+    let v = Tensor::zeros((1, 2, 3, 0), DType::F32, &test_device()).unwrap();
+    let narrow = scaled_dot_product_attention(&d(random(&[1, 2, 1, 4], 22)), &k, &v, &SdpaOptions::default()).unwrap();
     assert_eq!(narrow.dims(), &[1, 2, 1, 0]);
 }
