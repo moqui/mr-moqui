@@ -201,8 +201,9 @@ fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
 }
 
 /// The Metal device through candle in a metal build; on Apple silicon without one, the chip's GPU by its name (Metal
-/// names it as the chip), not used.
+/// names it as the chip), not used. Elsewhere it pushes nothing, and its arguments are unused.
 #[allow(unused_variables)]
+#[cfg_attr(not(target_vendor = "apple"), allow(clippy::ptr_arg))]
 fn apple_gpu(built: &device::BuiltWith, gpus: &mut Vec<Gpu>) {
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
     if let Ok(candle_core::Device::Metal(metal)) = device::device(device::DeviceKind::Metal(0)) {
