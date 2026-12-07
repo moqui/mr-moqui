@@ -501,9 +501,10 @@ fn take_backup(app: &AppHandle, start: &NodeStart, kind: &str) -> Result<PathBuf
     tracing::info!("Backing up the database to {}", path.display());
     let dumped = match start.mode {
         Mode::Sidecar => run_moqui(
+            app,
             &node::moqui_binary()?,
             false,
-            &start.runtime,
+            start,
             &partial,
             recipient.as_deref(),
         ),
@@ -527,20 +528,68 @@ fn take_backup(app: &AppHandle, start: &NodeStart, kind: &str) -> Result<PathBuf
     Ok(path)
 }
 
-/// Run `moqui save-db` or `moqui load-save` (`restore`) on `runtime` and `dump`, and wait for it; `key` is the save's
-/// recipient or the restore's identity, which goes on its stdin ([`tool_args`]).
-fn run_moqui(binary: &Path, restore: bool, runtime: &Path, dump: &Path, key: Option<&str>) -> Result<(), String> {
+/// Run `moqui save-db` or `moqui load-save` (`restore`) on the runtime of `start` and `dump`, and wait for it; `key` is
+/// the save's recipient or the restore's identity, which goes on its stdin ([`tool_args`]). It runs with the node's
+/// purpose, so a dev node's dev seal opens. On Unix the app's own `moqui` has the node's seal opened by the app, from the
+/// wallet or the passphrase typed at this run's start (`node::unlock::Answers::for_tool`), on a socket that is its
+/// stdin; the restore's identity follows on it once the seal is open.
+fn run_moqui(
+    app: &AppHandle,
+    binary: &Path,
+    restore: bool,
+    start: &NodeStart,
+    dump: &Path,
+    key: Option<&str>,
+) -> Result<(), String> {
     use std::io::Write as _;
-    let mut child = Command::new(binary)
+    let runtime = &start.runtime;
+    let mut command = Command::new(binary);
+    #[cfg(unix)]
+    let seal = if node::unlock::sidecar_answers() {
+        let (socket, theirs) =
+            std::os::unix::net::UnixStream::pair().map_err(|err| format!("no socket for moqui: {err}"))?;
+        command
+            .arg(moqui_host::parent_seal::FLAG)
+            .stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs)));
+        let prompts = app.state::<node::unlock::Unlock>().current();
+        Some((socket, node::unlock::Answers::for_tool(runtime, prompts)))
+    } else {
+        command.stdin(std::process::Stdio::piped());
+        None
+    };
+    #[cfg(not(unix))]
+    {
+        let _ = app;
+        command.stdin(std::process::Stdio::piped());
+    }
+    let purpose = start
+        .properties
+        .iter()
+        .filter(|(name, _)| *name == node::PURPOSE_PROPERTY);
+    let mut child = command
         .args(tool_args(restore, runtime, dump, key))
         .env("MOQUI_RUNTIME", runtime)
-        .stdin(std::process::Stdio::piped())
+        .envs(purpose.map(|(name, value)| (*name, value.as_str())))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|err| format!("could not run {}: {err}", binary.display()))?;
+    // the command holds moqui's end of the socket: dropped, an early end of moqui is seen at once
+    drop(command);
+    let identity = key.filter(|_| restore);
+    #[cfg(unix)]
+    if let Some((mut socket, answers)) = seal {
+        if let Err(err) = moqui_host::parent_seal::answer(&mut socket, true, &|ask| answers.answer(ask)) {
+            tracing::warn!("The seal socket of {}: {err}", binary.display());
+        }
+        // a moqui that ended without opening the seal says why on its stderr, below
+        if let Some(identity) = identity {
+            let _ = socket.write_all(identity.as_bytes());
+        }
+        let _ = socket.shutdown(std::net::Shutdown::Write);
+    }
     if let Some(mut stdin) = child.stdin.take() {
-        if let (true, Some(identity)) = (restore, key) {
+        if let Some(identity) = identity {
             stdin
                 .write_all(identity.as_bytes())
                 .map_err(|err| format!("could not hand moqui the backup key: {err}"))?;
@@ -853,12 +902,17 @@ fn restore(app: &AppHandle, dump: &Path, key: Option<&str>) {
     if let Some(node) = node {
         node.stop();
     }
+    let in_this_process = || {
+        moqui_host::db::embedded::load_save_with(&start.runtime, &cluster_dir(&start.runtime), dump, key)
+            .map_err(|err| err.to_string())
+    };
     let restored = match start.mode {
-        Mode::Sidecar => node::moqui_binary().and_then(|binary| run_moqui(&binary, true, &start.runtime, dump, key)),
+        Mode::Sidecar => node::moqui_binary().and_then(|binary| run_moqui(app, &binary, true, &start, dump, key)),
+        // Windows has no socket to open the seal of another moqui: this process's seal is still open
+        Mode::InProcess if cfg!(not(unix)) => in_this_process(),
         Mode::InProcess => match node::moqui_binary() {
-            Ok(binary) => run_moqui(&binary, true, &start.runtime, dump, key),
-            Err(_) => moqui_host::db::embedded::load_save_with(&start.runtime, &cluster_dir(&start.runtime), dump, key)
-                .map_err(|err| err.to_string()),
+            Ok(binary) => run_moqui(app, &binary, true, &start, dump, key),
+            Err(_) => in_this_process(),
         },
         Mode::Client => Err("a client of a server has no database to restore".to_string()),
     };
@@ -935,8 +989,11 @@ fn save_key(app: &AppHandle) {
 
 /// Show a dialog that `open` makes, on the main thread as macOS needs, and hand its answer to `then` on a thread of
 /// its own.
-fn pick<F, T>(app: &AppHandle, open: impl FnOnce() -> F + Send + 'static, then: impl FnOnce(T) + Send + 'static)
-where
+pub(crate) fn pick<F, T>(
+    app: &AppHandle,
+    open: impl FnOnce() -> F + Send + 'static,
+    then: impl FnOnce(T) + Send + 'static,
+) where
     F: std::future::Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {

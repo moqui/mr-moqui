@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- The window while the node starts; the host then sends it to the node's /qapps, or back here with ?failed=<message>
      when the node does not start or ends (src/splash.rs). Restart calls the host's restart_node, which only this page
-     may call (capabilities/splash.json). -->
+     may call (capabilities/splash.json). With ?unlock the node's seal waits on the person (src/node/unlock.rs): the
+     page reads what to ask with node_unlock_shown and answers with node_unlock_answer, so no secret is in the URL. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -19,6 +20,17 @@
     #error { display: none; color: var(--err); text-align: left; white-space: pre-wrap; font-family: ui-monospace, monospace;
         font-size: 13px; }
     #restart { display: none; margin: 16px auto 0; padding: 6px 18px; font: inherit; }
+    #unlock { display: none; text-align: left; }
+    #unlock h1 { font-size: 18px; margin: 8px 0; text-align: center; }
+    #unlock .error { color: var(--err); white-space: pre-wrap; }
+    #unlock label { display: block; margin: 10px 0 4px; }
+    #unlock input[type=password], #unlock textarea { width: 100%; box-sizing: border-box; padding: 6px; font: inherit; }
+    #unlock textarea { font-family: ui-monospace, monospace; font-size: 13px; }
+    #unlock pre { padding: 8px; border: 1px solid var(--muted); white-space: pre-wrap; word-break: break-all;
+        font-size: 13px; user-select: all; }
+    #unlock .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+    #unlock button { padding: 6px 18px; font: inherit; }
+    #unlock details { margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -27,6 +39,7 @@
     <p id="status">Starting the node…</p>
     <pre id="error"></pre>
     <button id="restart" type="button">Restart</button>
+    <form id="unlock" autocomplete="off"></form>
 </main>
 <script>
     window.moquiStartFailed = function (message) {
@@ -47,6 +60,98 @@
     });
     const failed = new URLSearchParams(location.search).get('failed');
     if (failed !== null) window.moquiStartFailed(failed);
+
+    // The node's seal (src/node/unlock.rs): a passphrase to choose when the OS wallet cannot keep one, the passphrase
+    // or recovery shares when the wallet does not open it, and a new seal's recovery shares, shown once.
+    const unlock = document.getElementById('unlock');
+    function el(tag, props, children) {
+        const node = Object.assign(document.createElement(tag), props || {});
+        for (const child of children || []) node.append(child);
+        return node;
+    }
+    function answer(value) {
+        unlock.style.display = 'none';
+        document.getElementById('status').style.display = '';
+        document.getElementById('status').textContent = 'Starting the node…';
+        window.__TAURI_INTERNALS__.invoke('node_unlock_answer', {answer: value}).catch(function (err) {
+            document.getElementById('status').textContent = String(err);
+            unlock.style.display = 'block';
+        });
+    }
+    function actions(buttons) {
+        return el('div', {className: 'actions'}, buttons);
+    }
+    function cancelButton() {
+        return el('button', {type: 'button', textContent: 'Cancel', onclick: function () { answer({answer: 'cancel'}); }});
+    }
+    function show(shown) {
+        unlock.replaceChildren();
+        unlock.onsubmit = null;
+        const error = shown.error ? [el('p', {className: 'error', textContent: shown.error})] : [];
+        if (shown.kind === 'choose') {
+            const first = el('input', {type: 'password', id: 'pass1', minLength: shown.minLength, required: true});
+            const again = el('input', {type: 'password', id: 'pass2', required: true});
+            again.oninput = function () { again.setCustomValidity(''); };
+            unlock.append(el('h1', {textContent: 'Choose a passphrase for this computer\'s node'}), ...error,
+                el('p', {textContent: 'The node keeps its data sealed. At least ' + shown.minLength + ' characters.'}),
+                el('label', {htmlFor: 'pass1', textContent: 'Passphrase'}), first,
+                el('label', {htmlFor: 'pass2', textContent: 'The same again'}), again,
+                actions([cancelButton(), el('button', {type: 'submit', textContent: 'Continue'})]));
+            unlock.onsubmit = function (event) {
+                event.preventDefault();
+                if (first.value !== again.value) { again.setCustomValidity('The two differ'); again.reportValidity(); return; }
+                answer({answer: 'passphrase', passphrase: first.value});
+            };
+            first.focus();
+        } else if (shown.kind === 'open') {
+            const pass = el('input', {type: 'password', id: 'pass'});
+            const shares = el('textarea', {id: 'shares', rows: 4, placeholder: 'One share a line'});
+            const withShares = el('button', {type: 'button', textContent: 'Open with the shares', onclick: function () {
+                if (shares.value.trim()) answer({answer: 'shares', shares: shares.value});
+            }});
+            unlock.append(el('h1', {textContent: 'Open this computer\'s node'}), ...error,
+                el('label', {htmlFor: 'pass', textContent: 'Passphrase'}), pass,
+                actions([cancelButton(), el('button', {type: 'submit', textContent: 'Open'})]),
+                el('details', {}, [el('summary', {textContent: 'Use recovery shares instead'}),
+                    el('label', {htmlFor: 'shares', textContent: 'Recovery shares'}), shares, actions([withShares])]));
+            unlock.onsubmit = function (event) {
+                event.preventDefault();
+                if (pass.value) answer({answer: 'passphrase', passphrase: pass.value});
+            };
+            pass.focus();
+        } else if (shown.kind === 'recovery') {
+            const saved = el('input', {type: 'checkbox', id: 'saved'});
+            const next = el('button', {type: 'submit', textContent: 'Continue', disabled: true});
+            const note = el('span', {});
+            saved.onchange = function () { next.disabled = !saved.checked; };
+            const save = el('button', {type: 'button', textContent: 'Save to a file…', onclick: function () {
+                window.__TAURI_INTERNALS__.invoke('node_unlock_save').then(function (written) {
+                    note.textContent = written ? ' Saved.' : '';
+                }).catch(function (err) { note.textContent = ' ' + err; });
+            }});
+            unlock.append(el('h1', {textContent: 'Recovery shares'}),
+                el('p', {textContent: 'This computer\'s OS wallet keeps the passphrase of the node\'s sealed data. If the ' +
+                    'wallet is lost (another computer, a reset), any ' + shown.threshold + ' of these shares open it. ' +
+                    'Keep them away from this computer, and from each other: they are not shown again.'}),
+                el('pre', {textContent: shown.shares.join('\n')}),
+                el('p', {}, [save, note]),
+                el('p', {}, [saved, el('label', {htmlFor: 'saved', textContent: ' I have saved them', style: 'display: inline'})]),
+                actions([next]));
+            unlock.onsubmit = function (event) {
+                event.preventDefault();
+                if (saved.checked) answer({answer: 'saved'});
+            };
+        } else {
+            return;
+        }
+        document.getElementById('status').style.display = 'none';
+        unlock.style.display = 'block';
+    }
+    if (new URLSearchParams(location.search).has('unlock') && window.__TAURI_INTERNALS__) {
+        window.__TAURI_INTERNALS__.invoke('node_unlock_shown').then(function (shown) {
+            if (shown) show(shown);
+        }).catch(function (err) { window.moquiStartFailed(String(err)); });
+    }
 </script>
 </body>
 </html>

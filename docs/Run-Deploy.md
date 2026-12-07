@@ -1827,11 +1827,17 @@ none of the database's `SecretValue` rows refuses to read them, with an alert. `
 SecretValue data key, so the bundle exported right after it carries them; export it again once the first member serves,
 for the embedded cluster's password. Copying `.env` between members carries no secret now.
 
-A boot with no seal (`moqui tui`, the desktop app or a tool on a production runtime before `moqui operator init`) holds
-its root key in memory only and keeps nothing: the crypt pass is unset unless the conf files or the environment give
+A boot with no seal (`moqui tui` or a tool on a production runtime before `moqui operator init`) holds its root key in
+memory only and keeps nothing: the crypt pass is unset unless the conf files or the environment give
 one, so the first encrypted field written or read fails with an error naming `moqui operator init`; a session or
 signing key it makes lives in that process only, logged as an error; and `secret put` is refused. `moqui load` refuses
 such a runtime outright, unless the environment gives the crypt pass. Run the server and make the seal first.
+
+The desktop app's node is not opened by an operator: the app runs it as the person's own user, which the operator socket
+gives `status` only. The app opens its seal instead (`moqui_host::parent_seal`): a production node's first start makes a
+passphrase seal with a passphrase the app generates and keeps in the OS wallet, and shows the recovery shares once;
+later starts answer from the wallet, and the person is asked only when it cannot. See the desktop app's
+[README](../crates/moqui-desktop/README.md#node-modes-and-lifecycle).
 
 **Backup and restore.** A database backup is useless without the matching `seal.json`. Write the recovery bundle at
 init and after each `rekey`, `rotate-root` and bootstrap-secret change, and keep it with the offline backups, apart

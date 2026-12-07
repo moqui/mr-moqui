@@ -16,8 +16,9 @@
 //! opens before anything else, the peer check of that socket, its commands, and the `moqui operator` client.
 //!
 //! The gate is the `moqui` binary's server's (`moqui`, `moqui serve`): [`require_gate`] turns it on, and a test of the
-//! sealed start turns it on too. A program that embeds the host without it (the desktop app, the other tests) boots
-//! unattended, as `moqui load` does ([`moqui_core::seal::open_unattended`]).
+//! sealed start turns it on too. The desktop app's node has the app open its seal instead ([`crate::parent_seal`]). A
+//! program that embeds the host with neither (the other tests) boots unattended, as `moqui load` does
+//! ([`moqui_core::seal::open_unattended`]).
 
 pub mod client;
 

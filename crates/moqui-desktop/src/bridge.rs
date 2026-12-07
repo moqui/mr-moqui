@@ -82,11 +82,13 @@ struct TrayState {
 }
 
 /// The bridge on the app: its state, the notification plugin and the commands. The one invoke handler of the app, so
-/// it also has the splash page's [`crate::splash::restart_node`], which only the app's own pages may call
-/// (`capabilities/splash.json`).
+/// it also has the splash page's [`crate::splash::restart_node`] and its seal prompt's `node_unlock_` commands, which
+/// only the app's own pages may call (`capabilities/splash.json`).
 pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
     builder
         .manage(Bridge::default())
+        // the node's seal prompts (src/node/unlock.rs), answered from the splash page
+        .manage(crate::node::unlock::Unlock::default())
         .manage(crate::capture::Capture::default())
         .manage(crate::tools::call::Calls::default())
         .manage(crate::browser::Browser::default())
@@ -113,6 +115,9 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::capture::capture_ink,
             crate::capture::capture_overlay_close,
             crate::splash::restart_node,
+            crate::splash::node_unlock_shown,
+            crate::splash::node_unlock_answer,
+            crate::splash::node_unlock_save,
             moqui_client_tauri::client_state,
             moqui_client_tauri::client_sign_in,
             moqui_client_tauri::client_send_code,

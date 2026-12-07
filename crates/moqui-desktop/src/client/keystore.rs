@@ -150,6 +150,23 @@ fn open(dir: &Path) -> (Box<dyn KeyStore>, &'static str) {
     (Box::new(FileKeyStore::new(dir)), "file")
 }
 
+/// The OS key store for the node's seal passphrase (`crate::node::unlock`), when it answers: never the file, which
+/// beside the runtime's `seal.json` would guard nothing. A development run has it only with `MOQUI_DESKTOP_KEY_STORE`
+/// `os`, as the device keys ([`chosen`]).
+pub(crate) fn node_store() -> Option<Box<dyn KeyStore>> {
+    let variable = std::env::var("MOQUI_DESKTOP_KEY_STORE").ok();
+    if chosen(variable.as_deref(), tauri::is_dev()) != "os" {
+        return None;
+    }
+    match OsKeyStore::available() {
+        Ok(()) => Some(Box::new(OsKeyStore)),
+        Err(err) => {
+            tracing::warn!("No OS key store for the node's passphrase ({err}): the app asks for it");
+            None
+        }
+    }
+}
+
 /// Where the app keeps a secret of its own, the backup key (`crate::backup_key`): the OS key store, or where there is
 /// none, a file in a directory of its own that only the user can read, chosen as the device keys' store is ([`open`]).
 /// Unlike [`Keys`], a read tells an entry that is not there from a store that did not answer, so no caller takes the

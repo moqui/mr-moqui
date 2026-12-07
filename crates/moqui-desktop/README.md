@@ -34,6 +34,16 @@ process.
 - **Start:** `MOQUI_RUNTIME` and the listen properties as `-D` arguments; started at its `Listening on` line once
   `/health` answers ready. Its output goes to the app's log. It runs in a process group of its own, so a ctrl-c to the
   app's group reaches only the app.
+- **Seal:** the app opens the node's seal in both modes (`src/node/unlock.rs`, `moqui_host::parent_seal`). A production
+  node's first start makes a passphrase seal with a passphrase the app generates and keeps in the OS wallet (Keychain,
+  Credential Manager, Secret Service; a development run only with `MOQUI_DESKTOP_KEY_STORE=os`), and the splash page
+  shows the recovery shares once, until the person says they are saved; they open the node where the wallet no longer
+  holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or an entry
+  that does not open the seal, the splash page asks: for a passphrase to choose at the first start, else for the
+  passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one. A dev
+  node's seal is the dev seal, which opens by itself. The sidecar gets the answers over its stdin, a Unix socket (`moqui
+  --parent-seal`), on Linux and macOS; a Windows sidecar, and one `MOQUI_DESKTOP_MOQUI` names, starts as a plain
+  server, which needs a seal that opens with no operator.
 - **Stop:** the app holds the node's stdin open, and the node runs with `moqui_stop_on_stdin_close=true`
   (`crates/moqui-host/src/http.rs`), so closing it, or the app ending however it ends, stops the node gracefully.
   Then SIGTERM after 30 seconds, then a kill after 10 more.
@@ -263,6 +273,10 @@ backup, Save backup key…, and the last backup's time. The folder and whether t
   database's dump is refused), and starts it again. A sealed dump is opened with the key from the store, or a key file
   the user picks when that is not the key it was sealed to, checked before anything stops; the key goes to `moqui
   load-save --identity -` on its stdin.
+- **The seal of `save-db` and `load-save`:** they run with the node's purpose, and on Linux and macOS with
+  `--parent-seal`, so the app opens the seal from the wallet, or the passphrase typed at this run's start, never with a
+  prompt; the restore's key follows on the same socket. A node in process on Windows restores in the app's process,
+  whose seal is open.
 - **Sleep:** `src/wake.rs` compares the wall clock with the monotonic one; after a sleep it asks the node's `/health`
   again and logs the answer. A nightly backup missed in a sleep runs once soon after the wake.
 

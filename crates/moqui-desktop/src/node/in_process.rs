@@ -15,7 +15,8 @@
 //! The node in the app's process (plans/archive/Mobile-Desktop.md, configuration 2): booted on a thread of its own with
 //! [`moqui_host::start_embedded_with`], with no port (the window reaches it in process, [`super::scheme`]) or, when
 //! the user opens them, listening on a loopback HTTP port too; stopped when the app quits, which stops the embedded
-//! Postgres. A restart the node asks for (`moqui_core::devtools::restart`) restarts the app.
+//! Postgres. A restart the node asks for (`moqui_core::devtools::restart`) restarts the app. Its boot's gate asks the
+//! app for the seal ([`super::unlock`]).
 //! This is the default mode; [`super::sidecar`] is the other.
 
 use std::path::PathBuf;
@@ -40,6 +41,7 @@ impl Node {
         port: u16,
         ports: bool,
         properties: Vec<(&'static str, String)>,
+        answers: super::unlock::Answers,
         events: impl Fn(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (stop, stopped) = channel::<()>();
@@ -49,6 +51,9 @@ impl Node {
                 for (name, value) in super::listen_properties(port).into_iter().chain(properties) {
                     moqui_lib::env::set_property(name, value);
                 }
+                // the boot's gate asks the app for the seal (moqui_host::parent_seal)
+                let answers = std::sync::Arc::new(answers);
+                moqui_host::parent_seal::install(Some(std::sync::Arc::new(move |ask| Ok(answers.answer(ask)))));
                 let server = match moqui_host::start_embedded_with(&runtime, ports) {
                     Ok(server) => server,
                     Err(err) => {

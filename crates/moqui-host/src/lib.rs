@@ -114,6 +114,9 @@ mod manage_link;
 // (plans/archive/Sealed-Secrets.md §3.3).
 #[cfg(unix)]
 pub mod operator;
+// The seal of a node the program that started it opens: the desktop app's (plans/archive/Sealed-Secrets.md §3.3).
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+pub mod parent_seal;
 // gRPC clients on HTTP/2 connections of our own: the cluster's, the PASS authority's and the edge link's.
 #[cfg(feature = "grpc")]
 mod grpc_client;
@@ -978,6 +981,23 @@ where
             }
         }
         moqui_lib::env::set_property("MOQUI_INSTALLED_RUNTIME", runtime.to_string_lossy());
+    }
+    // the desktop app's sidecar node and its backups: stdin is the app's socket, which opens the seal (parent_seal)
+    #[cfg(all(unix, feature = "axum", any(feature = "postgres", feature = "mysql")))]
+    if args.first().is_some_and(|arg| arg == parent_seal::FLAG) {
+        let rest = args.split_off(1);
+        parent_seal::from_stdin()?;
+        match rest.first().map(String::as_str) {
+            Some("save-db" | "load-save") => parent_seal::open_for_tool(&runtime_framework_dirs().0)?,
+            _ if usage::is_server_invocation(&rest) => {}
+            _ => {
+                return Err(moqui_lib::error::Error::new(format!(
+                    "{} goes before a server's arguments, save-db or load-save",
+                    parent_seal::FLAG
+                )))
+            }
+        }
+        return dispatch(rest);
     }
     if let Some(help) = usage::help_request(&args) {
         return help.map(Some);
@@ -2150,14 +2170,17 @@ fn boot_server_factory(
             Listeners::None => None,
         },
         test_confs: TEST_CONFS.load(std::sync::atomic::Ordering::Relaxed),
-        // the operator gate of the moqui binary's server, before the database and every listener
-        // (plans/archive/Sealed-Secrets.md §3.3); none boots unattended
+        // the gate before the database and every listener (plans/archive/Sealed-Secrets.md §3.3): the app that started
+        // this node opens its seal (parent_seal), else the operator gate of the moqui binary's server; none boots
+        // unattended
         #[cfg(unix)]
-        unseal: operator::hook(),
+        unseal: parent_seal::hook().or_else(operator::hook),
         #[cfg(not(unix))]
-        unseal: NO_SOCKET_GATE
-            .load(std::sync::atomic::Ordering::SeqCst)
-            .then(|| std::sync::Arc::new(moqui_core::seal::open_without_socket) as moqui_core::seal::UnsealHook),
+        unseal: parent_seal::hook().or_else(|| {
+            NO_SOCKET_GATE
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| std::sync::Arc::new(moqui_core::seal::open_without_socket) as moqui_core::seal::UnsealHook)
+        }),
         ..moqui_core::context::BootOptions::default()
     };
     let factory =

@@ -17,8 +17,9 @@
 //!
 //! The app manifest names the page bridge's commands (src/bridge.rs). With it every app command is checked against
 //! the ACL, also from the app's own pages, and gets an `allow-<command>` permission (`_` as `-`); only the capability
-//! the bridge adds at run time grants them. `restart_node` is the splash page's: `capabilities/splash.json` grants it
-//! to the app's own pages, never to the node's origin. The `client_` and `socket_` commands are the client's
+//! the bridge adds at run time grants them. `restart_node` and the `node_unlock_` commands (the node's seal prompt,
+//! src/node/unlock.rs) are the splash page's: `capabilities/splash.json` grants them to the app's own pages, never to
+//! the node's origin. The `client_` and `socket_` commands are the client's
 //! (src/client/): its capabilities grant the shell's origin both and an app window's origin the sockets only. The
 //! `outbox_`, `draft_` and `file_save` commands are the client's outbox and drafts, granted to both, each for the
 //! calling window's account. The `vault_` commands are the vault module the app runs natively for the app windows' pages
@@ -48,6 +49,9 @@ fn main() {
         "capture_ink",
         "capture_overlay_close",
         "restart_node",
+        "node_unlock_shown",
+        "node_unlock_answer",
+        "node_unlock_save",
         "client_state",
         "client_sign_in",
         "client_send_code",

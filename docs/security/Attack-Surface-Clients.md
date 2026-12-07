@@ -44,7 +44,7 @@ A page calls a command through Tauri's IPC. Which page may call which command is
 
 | Capability | Granted to | Commands |
 |---|---|---|
-| `splash` (desktop, file) | Local pages of the webview `main` | `restart_node` |
+| `splash` (desktop, file) | Local pages of the webview `main` | `restart_node`, `node_unlock_shown`, `node_unlock_answer`, `node_unlock_save` |
 | `node-bridge` (desktop, sidecar) | Remote origin `http://127.0.0.1:<port>` in the webview `main`, not local pages | `notify`, `set_counts`, `set_presence`, `call_state`, `call_status`, `open_external`, `set_comms_root`, `notification:allow-is-permission-granted` |
 | `node-bridge` (desktop, node in process) | Local pages of the webview `main` | the same, and `socket_open`, `socket_send`, `socket_close` |
 | `client-shell` (desktop, client mode) | Local pages of the webview `main` | the twelve `client_*` commands, `socket_*`, `outbox_*`, `draft_*`, `file_save`, `notify`, `set_counts`, `set_presence`, `call_state`, `call_status`, `open_external` |
@@ -59,6 +59,7 @@ What each command does and what it checks:
 | Command | Arguments from the page | Effect outside the page | Check in the command |
 |---|---|---|---|
 | `restart_node` (`splash.rs`) | none | Stops and starts the node | The webview's URL is the splash page's origin or `tauri.localhost` |
+| `node_unlock_shown`, `node_unlock_answer`, `node_unlock_save` (`splash.rs`, `node/unlock.rs`) | an answer: a passphrase, recovery shares, saved or cancel | Answers what the node's seal asks while its boot waits on the person: a passphrase (one to choose at least 12 characters), the recovery shares, or that a new seal's shares are saved; `node_unlock_shown` reads what is asked, a new seal's recovery shares included; `node_unlock_save` writes those shares to a file the person picks (0600). An answer that does not fit what is asked is refused | As `restart_node`, and only while the node waits on the person |
 | `notify` (desktop `bridge.rs`, mobile `commands.rs`) | `title`, `body`, `link`, `tag` | An OS notification; title cut to 200 characters and body to 1000, control characters removed. On the desktop a click opens `link` only when it is on the node's (or app) origin | none on the caller |
 | `set_counts`, `set_presence` (desktop) | numbers; one of four presence names | Tray title, tooltip and badge | none |
 | `call_state`, `call_status` (desktop, `src/tools/call.rs`) | `callSessionId`, `state` (joined, voice, video, held, left; the phone's screen states are ignored, any other refused), `name`; `status` {`muted`, `pushToTalk`, `talking`, `speaker`, `since`} | The call controls' state: the mini window shows the name and speaker (clipped to 200 characters, set as text), the microphone and the time; it shows over other applications while a call is live and the main window is not in front. The global call key and the mini window's buttons run `moqui.call.hostAction` with one of six fixed actions in the main webview | The webview's label is `main` |
@@ -189,7 +190,7 @@ polled for waiting messages.
 | `xdg-open` or `open` | one URL | The URL of a page's navigation or of `open_external`: `http`, `https`, `mailto`, `tel`, `sip` only, parsed as a URL first |
 | `xdg-mime default`, `update-desktop-database` | the app's `.desktop` file, fixed MIME types, a directory | no |
 | `hostname` | none | no |
-| The sidecar `moqui` | `-D name=value` pairs the app builds | no |
+| The sidecar `moqui` | `--parent-seal` (Linux and macOS) and `-D name=value` pairs the app builds; on that flag its stdin is a Unix socket of a `socketpair`, on which the node asks for its seal and the app answers (length-prefixed JSON, 64 KiB at most a frame, `moqui_host::parent_seal`) | no: the passphrase is the wallet's or the person's |
 | `moqui save-db` and `moqui load-save` in sidecar mode, the drivers' `save_db` in process, and the folder opener (`crates/moqui-desktop/src/backup.rs`) | The tray's Back up now: a dump into the backup folder (default `~/Documents/MR-Moqui Backups`, a new one made with `private_fs::create_dir_all`; the dump made 0600 before `pg_dump` writes it, `save_database` `private_dump`), sealed to the app's backup key (`.dump.age`, `src/backup_key.rs`); Restore: a `-before-restore` backup, then the `.dump` or `.dump.age` the user picks, a sealed one opened with the key from the store or a key file the user picks, handed to `load-save` on its stdin; Save backup key…; Choose folder and Open folder | The file and folder the user picks, and a key file |
 
 ## The mobile app on Android

@@ -1,7 +1,12 @@
 {
   "identifier": "splash",
-  "description": "The app's own splash page (splash/index.html) on the main window's own webview (a webview label, so a child webview of the window gets nothing): its Restart button. Local pages only; the node's origin gets the bridge's commands at run time (src/bridge.rs) and not this one.",
+  "description": "The app's own splash page (splash/index.html) on the main window's own webview (a webview label, so a child webview of the window gets nothing): its Restart button, and the node seal's prompt (src/node/unlock.rs). Local pages only; the node's origin gets the bridge's commands at run time (src/bridge.rs) and not this one.",
   "local": true,
   "webviews": ["main"],
-  "permissions": ["allow-restart-node"]
+  "permissions": [
+    "allow-restart-node",
+    "allow-node-unlock-shown",
+    "allow-node-unlock-answer",
+    "allow-node-unlock-save"
+  ]
 }

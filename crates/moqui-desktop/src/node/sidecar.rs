@@ -17,6 +17,10 @@
 //! `/health` answers ready, and stops it by closing its stdin (`moqui_stop_on_stdin_close`), then with SIGTERM, then a
 //! kill. The app ending closes that pipe too, so the node never outlives it. A restart the node asks for replaces the
 //! process in place on Unix (same pid and pipes), and its next `Listening on` line is a second start.
+//!
+//! On Unix the app's own `moqui` gets its seal's answers from the app ([`super::unlock`]): its stdin is a Unix socket of
+//! a `socketpair` rather than a pipe (`moqui_host::parent_seal::FLAG`), on which a thread of the app answers what the
+//! node asks, through its restarts in place. Shutting the socket down stops the node as closing the pipe does.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -47,38 +51,88 @@ const TAIL_LINES: usize = 50;
 pub(crate) struct Node {
     child: Arc<Mutex<Child>>,
     /// Held open for the node's life: closing it stops the node.
-    stdin: Option<ChildStdin>,
+    stdin: Option<Stdin>,
     stopping: Arc<AtomicBool>,
     watch: JoinHandle<()>,
 }
 
+/// The app's end of the node's stdin.
+pub(super) enum Stdin {
+    Pipe(ChildStdin),
+    /// The seal's socket, which a thread of the app also answers on.
+    #[cfg(unix)]
+    Seal(std::os::unix::net::UnixStream),
+}
+
+impl Stdin {
+    /// Close it: the node sees its stdin end. The seal's socket is shut down, since the answering thread holds it too.
+    fn close(self) {
+        match self {
+            Self::Pipe(pipe) => drop(pipe),
+            #[cfg(unix)]
+            Self::Seal(socket) => {
+                let _ = socket.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+}
+
 impl Node {
-    /// Start `moqui` on `runtime`, listening on 127.0.0.1 at `port`. `events` hears when it starts, fails or ends by
-    /// itself, on the threads that read and watch it.
+    /// Start `moqui` on `runtime`, listening on 127.0.0.1 at `port`, its seal opened by `answers` when it is the app's
+    /// own on Unix ([`super::unlock::sidecar_answers`]). `events` hears when it starts, fails or ends by itself, on the
+    /// threads that read and watch it.
     pub(super) fn start(
         runtime: &Path,
         port: u16,
         properties: &[(&'static str, String)],
+        answers: super::unlock::Answers,
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let binary = binary().map_err(std::io::Error::other)?;
-        Self::start_binary(&binary, runtime, port, properties, events)
+        #[cfg(unix)]
+        let answers = super::unlock::sidecar_answers().then_some(answers);
+        #[cfg(not(unix))]
+        let answers = {
+            // no socketpair: a Windows sidecar opens only a seal that needs no operator (README, "Node modes")
+            drop(answers);
+            None
+        };
+        Self::start_binary(&binary, runtime, port, properties, answers, events)
     }
 
-    /// [`Self::start`] with `binary` as `moqui`.
-    fn start_binary(
+    /// [`Self::start`] with `binary` as `moqui`, its seal answered by `answers` (Unix), or by nobody.
+    pub(super) fn start_binary(
         binary: &Path,
         runtime: &Path,
         port: u16,
         properties: &[(&'static str, String)],
+        answers: Option<super::unlock::Answers>,
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         tracing::info!("Starting the sidecar node {}", binary.display());
         let mut command = Command::new(binary);
+        #[cfg(unix)]
+        let seal = match answers {
+            Some(answers) => {
+                let (app, node) = std::os::unix::net::UnixStream::pair()?;
+                command
+                    .arg(moqui_host::parent_seal::FLAG)
+                    .stdin(Stdio::from(std::os::fd::OwnedFd::from(node)));
+                Some((app, answers))
+            }
+            None => {
+                command.stdin(Stdio::piped());
+                None
+            }
+        };
+        #[cfg(not(unix))]
+        {
+            let _ = answers;
+            command.stdin(Stdio::piped());
+        }
         command
             .args(args(port, properties))
             .env("MOQUI_RUNTIME", runtime)
-            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // the first administrator's setup secret, which the app hands its window (super::setup_properties)
@@ -98,7 +152,23 @@ impl Node {
         let mut child = command
             .spawn()
             .map_err(|err| std::io::Error::other(format!("could not start {}: {err}", binary.display())))?;
-        let stdin = child.stdin.take();
+        // the command holds the node's end of the socket: dropped, the node is its only holder, so its end is seen
+        drop(command);
+        let stdin = child.stdin.take().map(Stdin::Pipe);
+        #[cfg(unix)]
+        let stdin = match seal {
+            Some((socket, answers)) => {
+                let mut answering = socket.try_clone()?;
+                spawn("moqui-desktop-seal", move || {
+                    if let Err(err) = moqui_host::parent_seal::answer(&mut answering, false, &|ask| answers.answer(ask))
+                    {
+                        tracing::warn!("The sidecar node's seal socket: {err}");
+                    }
+                })?;
+                Some(Stdin::Seal(socket))
+            }
+            None => stdin,
+        };
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let events: Arc<dyn Fn(Event) + Send + Sync> = Arc::new(events);
@@ -371,11 +441,13 @@ pub(super) fn get_health(address: SocketAddr) -> Option<String> {
 /// status, waited for in every case; None only when waiting fails.
 pub(super) fn stop_child(
     child: &Mutex<Child>,
-    stdin: Option<ChildStdin>,
+    stdin: Option<Stdin>,
     grace: Duration,
     term_grace: Duration,
 ) -> Option<ExitStatus> {
-    drop(stdin);
+    if let Some(stdin) = stdin {
+        stdin.close();
+    }
     if let Some(status) = wait_for(child, grace) {
         return Some(status);
     }

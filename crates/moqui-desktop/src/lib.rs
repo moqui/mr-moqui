@@ -172,6 +172,8 @@ pub fn run() {
         RunEvent::Reopen { .. } => show_main(app),
         RunEvent::Opened { urls } => os::opened(app, urls),
         RunEvent::Exit => {
+            // a boot waiting on the person for the node's seal ends
+            app.state::<node::unlock::Unlock>().cancel();
             os::exit();
             let node = moqui_lib::sync::lock(&app.state::<NodeState>().node).take();
             if let Some(node) = node {
@@ -597,19 +599,29 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
     } = start;
     let origin = Arc::clone(&app.state::<NodeState>().origin);
     let events_app = app.clone();
-    let node = Node::start(mode, runtime, port, ports, properties, move |event| match event {
-        Event::Started(address) => node_listens(&events_app, &origin, &format!("http://{address}/qapps")),
-        Event::StartedInProcess(local) => {
-            if let Some(state) = events_app.try_state::<node::scheme::Local>() {
-                state.started(local);
+    let prompts = app.state::<node::unlock::Unlock>().begin();
+    let answers = node::unlock::Answers::new(app, &runtime, prompts);
+    let node = Node::start(
+        mode,
+        runtime,
+        port,
+        ports,
+        properties,
+        answers,
+        move |event| match event {
+            Event::Started(address) => node_listens(&events_app, &origin, &format!("http://{address}/qapps")),
+            Event::StartedInProcess(local) => {
+                if let Some(state) = events_app.try_state::<node::scheme::Local>() {
+                    state.started(local);
+                }
+                pdf::install_if_none(&events_app);
+                node_listens(&events_app, &origin, &format!("{}/qapps", node::scheme::NODE_ORIGIN));
             }
-            pdf::install_if_none(&events_app);
-            node_listens(&events_app, &origin, &format!("{}/qapps", node::scheme::NODE_ORIGIN));
-        }
-        Event::Failed(err) => start_failed(&events_app, &err),
-        Event::Stopped { restart: true } => events_app.request_restart(),
-        Event::Stopped { restart: false } => events_app.exit(0),
-    });
+            Event::Failed(err) => start_failed(&events_app, &err),
+            Event::Stopped { restart: true } => events_app.request_restart(),
+            Event::Stopped { restart: false } => events_app.exit(0),
+        },
+    );
     // A sidecar binary that is not there is said on the splash page, as other start failures are.
     let node = match node {
         Ok(node) => node,

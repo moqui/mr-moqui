@@ -1,0 +1,380 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The node's seal, opened by the app (`moqui_host::parent_seal`, plans/archive/Sealed-Secrets.md §3.3; the README's
+//! "Node modes and lifecycle"). A production node's first start makes a passphrase seal with a passphrase the app
+//! generates and keeps in the OS wallet (the macOS Keychain, the Windows Credential Manager, the Secret Service), and
+//! the splash page shows its recovery shares once. Later starts answer from the wallet. The person is asked only when
+//! the wallet cannot answer (none, locked, or its entry does not open the seal): for a passphrase they choose at the
+//! first start, else for the passphrase or the recovery shares; a passphrase typed that opens the seal goes into the
+//! wallet when there is one. Never a file: beside the runtime's `seal.json` it would guard nothing.
+//!
+//! Each start of the node has its own [`Prompts`]; stopping the node or quitting cancels them, which ends a boot that
+//! waits on the person. A backup's or restore's `moqui` (sidecar `save-db` and `load-save`) is answered from the wallet,
+//! or the passphrase typed at this run's start, never by a prompt that would take the window from the node.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use moqui_client::keys::KeyStore;
+use moqui_host::parent_seal::{Answer, Ask};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+
+/// What the splash page shows while the node waits on the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// No seal yet, and no wallet to keep a generated passphrase: the person chooses one.
+    Choose { error: String },
+    /// The seal is there and the wallet did not open it: the passphrase or the recovery shares.
+    Open { error: String },
+    /// The new seal's recovery shares, to keep away from this computer.
+    Recovery { shares: Vec<String>, threshold: u8 },
+}
+
+impl Shown {
+    /// What the splash page reads (`node_unlock_shown`).
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Self::Choose { error } => json!({"kind": "choose", "error": error, "minLength": MIN_LENGTH}),
+            Self::Open { error } => json!({"kind": "open", "error": error}),
+            Self::Recovery { shares, threshold } => {
+                json!({"kind": "recovery", "shares": shares, "threshold": threshold})
+            }
+        }
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        if let Self::Recovery { shares, .. } = self {
+            zeroize::Zeroize::zeroize(shares);
+        }
+    }
+}
+
+/// The shortest passphrase the seal takes (`moqui_core::seal`'s passphrase method).
+pub(crate) const MIN_LENGTH: usize = 12;
+
+/// One start's prompts: what is shown, the person's answer, and whether the start was canceled.
+#[derive(Default)]
+pub(crate) struct Prompts {
+    state: Mutex<PromptState>,
+    changed: Condvar,
+    canceled: AtomicBool,
+    /// The passphrase typed at this start that opened the seal, when no wallet keeps it: a backup's `moqui` asks for it
+    /// while the app runs. The node in process holds the seal's root key in this process anyway.
+    opened_with: Mutex<Option<zeroize::Zeroizing<String>>>,
+}
+
+#[derive(Default)]
+struct PromptState {
+    shown: Option<Shown>,
+    answer: Option<Answer>,
+}
+
+impl Prompts {
+    /// Show `shown` (`navigate` sends the window to the splash page) and wait for the person's answer, or a cancel.
+    fn ask(&self, shown: Shown, navigate: &dyn Fn()) -> Answer {
+        {
+            let mut state = moqui_lib::sync::lock(&self.state);
+            state.shown = Some(shown);
+            state.answer = None;
+        }
+        navigate();
+        let mut state = moqui_lib::sync::lock(&self.state);
+        loop {
+            if self.canceled.load(Ordering::SeqCst) {
+                state.shown = None;
+                return Answer::Cancel;
+            }
+            if let Some(answer) = state.answer.take() {
+                state.shown = None;
+                return answer;
+            }
+            state = moqui_lib::sync::wait_timeout(&self.changed, state, Duration::from_millis(500)).0;
+        }
+    }
+
+    /// What the splash page is to show now, if the node waits on the person.
+    pub(crate) fn shown(&self) -> Option<Shown> {
+        moqui_lib::sync::lock(&self.state).shown.clone()
+    }
+
+    /// The person's answer to what is shown.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is shown, or the answer is not one to it (a short passphrase, shares for a new seal).
+    pub(crate) fn answer(&self, answer: Answer) -> Result<(), String> {
+        let mut state = moqui_lib::sync::lock(&self.state);
+        let fits = match (&state.shown, &answer) {
+            (None, _) => return Err("the node is not waiting for an answer".to_string()),
+            (Some(_), Answer::Cancel) => true,
+            (Some(Shown::Choose { .. }), Answer::Passphrase(passphrase)) => passphrase.chars().count() >= MIN_LENGTH,
+            (Some(Shown::Open { .. }), Answer::Passphrase(passphrase)) => !passphrase.is_empty(),
+            (Some(Shown::Open { .. }), Answer::Shares(shares)) => shares.iter().any(|share| !share.trim().is_empty()),
+            (Some(Shown::Recovery { .. }), Answer::Saved) => true,
+            _ => false,
+        };
+        if !fits {
+            return Err("that answer does not fit what the node asks".to_string());
+        }
+        state.answer = Some(answer);
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.canceled.store(true, Ordering::SeqCst);
+        let _state = moqui_lib::sync::lock(&self.state);
+        self.changed.notify_all();
+    }
+}
+
+/// The app's state: the prompts of the node's current start.
+#[derive(Default)]
+pub(crate) struct Unlock {
+    current: Mutex<Option<Arc<Prompts>>>,
+}
+
+impl Unlock {
+    /// New prompts for a start of the node; the last start's are canceled.
+    pub(crate) fn begin(&self) -> Arc<Prompts> {
+        let prompts = Arc::new(Prompts::default());
+        if let Some(old) = moqui_lib::sync::lock(&self.current).replace(Arc::clone(&prompts)) {
+            old.cancel();
+        }
+        prompts
+    }
+
+    /// Cancel the current start's prompts: the node stops, or the app quits.
+    pub(crate) fn cancel(&self) {
+        if let Some(prompts) = moqui_lib::sync::lock(&self.current).as_ref() {
+            prompts.cancel();
+        }
+    }
+
+    /// The current start's prompts.
+    pub(crate) fn current(&self) -> Option<Arc<Prompts>> {
+        moqui_lib::sync::lock(&self.current).clone()
+    }
+}
+
+/// The wallet entry of the node of `runtime`, one for each runtime.
+pub(crate) fn account(runtime: &Path) -> String {
+    format!("node-seal:{}", runtime.display())
+}
+
+/// How the last passphrase answered came: a typed one that opens the seal goes into the wallet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    None,
+    Wallet,
+    /// The passphrase typed at this run's start ([`Prompts::opened_with`]).
+    Memory,
+    Typed,
+}
+
+/// The app's answers to the node's asks for one start ([`moqui_host::parent_seal::Ask`]).
+pub(crate) struct Answers {
+    account: String,
+    wallet: Option<Box<dyn KeyStore>>,
+    prompts: Arc<Prompts>,
+    /// Sends the window to the splash page's prompt; none for a backup's `moqui`, which never asks the person.
+    navigate: Option<Box<dyn Fn() + Send + Sync>>,
+    last: Mutex<(Source, Option<zeroize::Zeroizing<String>>)>,
+}
+
+impl Answers {
+    /// The answers for the node of `runtime`, with the OS wallet, showing prompts on the main window's splash page.
+    pub(crate) fn new(app: &AppHandle, runtime: &Path, prompts: Arc<Prompts>) -> Self {
+        let app = app.clone();
+        Self::with(
+            account(runtime),
+            crate::client::keystore::node_store(),
+            prompts,
+            Some(Box::new(move || {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.navigate(crate::splash::unlock_url());
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            })),
+        )
+    }
+
+    /// The answers for a backup's or restore's `moqui` on the node of `runtime`: the wallet, or the passphrase typed at
+    /// this run's start (`prompts`, the node's); never a prompt. Unix only: Windows has no socket to hand them over.
+    #[cfg(any(unix, test))]
+    pub(crate) fn for_tool(runtime: &Path, prompts: Option<Arc<Prompts>>) -> Self {
+        Self::with(
+            account(runtime),
+            crate::client::keystore::node_store(),
+            prompts.unwrap_or_default(),
+            None,
+        )
+    }
+
+    /// [`Self::new`] with its parts: the tests' wallet and window.
+    pub(crate) fn with(
+        account: String,
+        wallet: Option<Box<dyn KeyStore>>,
+        prompts: Arc<Prompts>,
+        navigate: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        Self {
+            account,
+            wallet,
+            prompts,
+            navigate,
+            last: Mutex::new((Source::None, None)),
+        }
+    }
+
+    /// This start's prompts.
+    pub(crate) fn prompts(&self) -> Arc<Prompts> {
+        Arc::clone(&self.prompts)
+    }
+
+    /// The answer to `ask`.
+    pub(crate) fn answer(&self, ask: &Ask) -> Answer {
+        match ask {
+            Ask::Open { create: true, error } if error.is_empty() => {
+                if let Some(passphrase) = self.generated() {
+                    return self.passphrase(Source::Wallet, passphrase);
+                }
+                self.typed(Shown::Choose {
+                    error: "The OS wallet cannot keep this node's passphrase, so choose one. The app asks for it at \
+                            each start while there is no wallet."
+                        .to_string(),
+                })
+            }
+            Ask::Open { create: true, error } => self.typed(Shown::Choose { error: error.clone() }),
+            Ask::Open { create: false, error } if error.is_empty() => {
+                if let Some(passphrase) = self.wallet.as_ref().and_then(|wallet| wallet.get(&self.account)) {
+                    return self.passphrase(Source::Wallet, zeroize::Zeroizing::new(passphrase));
+                }
+                if let Some(passphrase) = moqui_lib::sync::lock(&self.prompts.opened_with).clone() {
+                    return self.passphrase(Source::Memory, passphrase);
+                }
+                self.typed(Shown::Open {
+                    error: "The OS wallet does not hold this node's passphrase.".to_string(),
+                })
+            }
+            Ask::Open { create: false, error } => {
+                let error = match moqui_lib::sync::lock(&self.last).0 {
+                    Source::Wallet => format!("The passphrase in the OS wallet did not open this node: {error}"),
+                    _ => error.clone(),
+                };
+                self.typed(Shown::Open { error })
+            }
+            Ask::Recovery { shares, threshold } => self.person(Shown::Recovery {
+                shares: shares.clone(),
+                threshold: *threshold,
+            }),
+            Ask::Opened => {
+                self.keep_typed();
+                Answer::Saved
+            }
+        }
+    }
+
+    /// A new passphrase, kept in the wallet before the seal is made with it; none with no wallet, or one that will
+    /// not keep it.
+    fn generated(&self) -> Option<zeroize::Zeroizing<String>> {
+        let wallet = self.wallet.as_ref()?;
+        let passphrase = moqui_core::seal::secrets::random_secret()
+            .map_err(|err| tracing::error!("No passphrase for the node's seal: {err}"))
+            .ok()?;
+        match wallet.set(&self.account, &passphrase) {
+            Ok(()) => Some(passphrase),
+            Err(err) => {
+                tracing::warn!("The OS wallet did not keep the node's passphrase: {err}");
+                None
+            }
+        }
+    }
+
+    fn passphrase(&self, source: Source, passphrase: zeroize::Zeroizing<String>) -> Answer {
+        let answer = Answer::Passphrase(passphrase.to_string());
+        *moqui_lib::sync::lock(&self.last) = (source, Some(passphrase));
+        answer
+    }
+
+    /// Ask the person; a backup's `moqui` has none to ask, and is canceled.
+    fn person(&self, shown: Shown) -> Answer {
+        match &self.navigate {
+            Some(navigate) => self.prompts.ask(shown, &**navigate),
+            None => {
+                tracing::warn!(
+                    "The node's seal needs its passphrase, which neither the OS wallet nor this run holds: open the node \
+                     first"
+                );
+                Answer::Cancel
+            }
+        }
+    }
+
+    /// Ask the person, and remember a passphrase they type.
+    fn typed(&self, shown: Shown) -> Answer {
+        let answer = self.person(shown);
+        let typed = match &answer {
+            Answer::Passphrase(passphrase) => Some(zeroize::Zeroizing::new(passphrase.clone())),
+            _ => None,
+        };
+        *moqui_lib::sync::lock(&self.last) = (Source::Typed, typed);
+        answer
+    }
+
+    /// The seal opened: a typed passphrase that opened it goes into the wallet, if there is one that keeps it, else into
+    /// this run's memory for the backups' `moqui`.
+    fn keep_typed(&self) {
+        let (source, passphrase) = std::mem::replace(&mut *moqui_lib::sync::lock(&self.last), (Source::None, None));
+        let (Source::Typed, Some(passphrase)) = (source, passphrase) else {
+            return;
+        };
+        let kept = match self
+            .wallet
+            .as_ref()
+            .map(|wallet| wallet.set(&self.account, &passphrase))
+        {
+            Some(Ok(())) => {
+                tracing::info!("The node's passphrase is kept in the OS wallet");
+                true
+            }
+            Some(Err(err)) => {
+                tracing::warn!("The OS wallet did not keep the node's passphrase: {err}");
+                false
+            }
+            None => false,
+        };
+        if !kept {
+            *moqui_lib::sync::lock(&self.prompts.opened_with) = Some(passphrase);
+        }
+    }
+}
+
+/// Whether the sidecar `moqui` takes its seal's answers from the app (`moqui_host::parent_seal::FLAG`): the app's own
+/// binary, not one `MOQUI_DESKTOP_MOQUI` names, which may be another build and starts as a plain server.
+#[cfg(unix)]
+pub(crate) fn sidecar_answers() -> bool {
+    std::env::var_os("MOQUI_DESKTOP_MOQUI").is_none_or(|path| path.is_empty())
+}
+
+#[cfg(test)]
+#[path = "unlock_tests.rs"]
+mod tests;
