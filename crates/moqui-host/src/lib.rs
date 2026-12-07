@@ -280,6 +280,9 @@ fn run_server(detached: bool) -> Result<(), moqui_lib::error::Error> {
         let cluster = runtime.join("db/embedded");
         if detached {
             logging::install_without_console();
+            // its terminal is not its own: the operator socket alone opens its seal
+            #[cfg(unix)]
+            operator::terminal::uninstall();
         } else {
             logging::install();
         }
@@ -856,6 +859,9 @@ pub fn main() {
     if let Some(status) = terminal_helper(&args) {
         std::process::exit(status);
     }
+    // at a terminal, a boot asks there for what the seal needs instead of stopping (plans/archive/Sealed-Secrets.md §3.3)
+    #[cfg(unix)]
+    operator::terminal::install();
     match dispatch(args) {
         Ok(Some(line)) => println!("{line}"),
         Ok(None) => {}

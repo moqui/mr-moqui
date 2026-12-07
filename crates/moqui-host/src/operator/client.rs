@@ -13,10 +13,11 @@
  */
 
 //! `moqui operator …` (plans/archive/Sealed-Secrets.md §3.3): the client of a server's operator socket, run at the console or
-//! through the host's own sshd. Passphrases and shares are read with the terminal's echo off (from standard input, a
-//! line each, when it is not a terminal), and the shares `init` issues are printed once. The socket is
-//! [`UNIT_SOCKET`] or `--socket`, never one a conf, `runtime/.env` or the environment names, so whoever can write those
-//! cannot point root's passphrase at a socket of their own. `moqui operator bind` makes the socket as root for a
+//! through the host's own sshd, and with no server answering, the same commands on the runtime's files in this process
+//! (`super::files`), so a seal is made or rekeyed with no server running. Passphrases and shares are read with the
+//! terminal's echo off (from standard input, a line each, when it is not a terminal), and the shares `init` issues are
+//! printed once. The socket is [`UNIT_SOCKET`] or `--socket`, never one a conf, `runtime/.env` or the environment names,
+//! so whoever can write those cannot point root's passphrase at a socket of their own. `moqui operator bind` makes the socket as root for a
 //! server that drops to its own user (a container's entrypoint). `moqui operator listeners` and `moqui operator listener
 //! <name> on|off` list and switch the server's listeners (plans/archive/Runtime-Config.md §3.6), and with `--service` the
 //! services carried on one (§3.8): the way back to a server with no listener open, since the socket needs none.
@@ -65,6 +66,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
         }
     }
     let mut socket: Option<PathBuf> = None;
+    let mut on_files = false;
     let mut rest = Vec::new();
     let mut words = args.iter();
     while let Some(arg) = words.next() {
@@ -77,25 +79,30 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             );
         } else if let Some(path) = arg.strip_prefix("--socket=") {
             socket = Some(path.into());
+        } else if arg == "--files" {
+            on_files = true;
         } else {
             rest.push(arg.as_str());
         }
     }
-    let socket = socket.unwrap_or_else(socket_path);
+    if rest.is_empty() {
+        return Err(crate::usage::command_usage("operator"));
+    }
+    let to = Transport::choose(socket, on_files)?;
     match rest.as_slice() {
         ["status"] => {
-            let answer = call(&socket, json!({"command": "status"}))?;
+            let answer = to.call(json!({"command": "status"}))?;
             print_status(&answer["status"]);
             Ok(())
         }
         ["seal"] => {
-            let answer = call(&socket, json!({"command": "seal"}))?;
+            let answer = to.call(json!({"command": "seal"}))?;
             println!("Sealed: the root key is dropped from memory and the listeners close.");
             print_status(&answer["status"]);
             Ok(())
         }
-        ["init", options @ ..] => init(&socket, options),
-        ["unseal", options @ ..] => unseal(&socket, options),
+        ["init", options @ ..] => init(&to, options),
+        ["unseal", options @ ..] => unseal(&to, options),
         ["rekey", "--method", method, options @ ..] => {
             let by_recovery = match options {
                 [] => false,
@@ -105,7 +112,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             let mut request = json!({"command": "rekey", "method": method});
             // authorized by the current seal: the dev seal has no secret; a passphrase seal's passphrase, unless
             // --recovery; else the recovery shares
-            let status = call(&socket, json!({"command": "status"}))?;
+            let status = to.call(json!({"command": "status"}))?;
             match status["status"]["method"].as_str().unwrap_or("") {
                 "dev" => request["auth"] = json!("dev"),
                 "passphrase" if !by_recovery => {
@@ -114,16 +121,19 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 }
                 _ => {
                     request["auth"] = json!("shares");
-                    with_recovery_shares(&socket, &mut request)?;
+                    with_recovery_shares(&to, &mut request)?;
                 }
             }
             if *method == "passphrase" {
                 request["passphrase"] = Value::String(new_passphrase()?.to_string());
             }
-            let mut answer = call(&socket, request)?;
+            let mut answer = to.call(request)?;
             print_shares(&answer);
             print_status(&answer["status"]);
             scrub(&mut answer);
+            if status["status"]["method"] == "dev" {
+                println!("{OFF_DEV}");
+            }
             println!("Export the recovery bundle again: moqui operator export-seal <file>");
             Ok(())
         }
@@ -133,12 +143,12 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 return Err(crate::usage::command_usage("operator"));
             }
             let mut request = json!({"command": "rotate-root", "force": force});
-            let status = call(&socket, json!({"command": "status"}))?;
+            let status = to.call(json!({"command": "status"}))?;
             if status["status"]["method"] == "passphrase" {
                 request["passphrase"] = Value::String(read_secret("Passphrase: ")?.to_string());
             }
-            with_recovery_shares(&socket, &mut request)?;
-            let mut answer = call(&socket, request)?;
+            with_recovery_shares(&to, &mut request)?;
+            let mut answer = to.call(request)?;
             print_shares(&answer);
             print_status(&answer["status"]);
             scrub(&mut answer);
@@ -146,6 +156,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["secret", "put", name, options @ ..] => {
+            to.needs_server("secret-put")?;
             let force = options.contains(&"--force");
             let options: Vec<&str> = options.iter().copied().filter(|option| *option != "--force").collect();
             let value = match options.as_slice() {
@@ -157,7 +168,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 _ => return Err(crate::usage::command_usage("operator")),
             };
             let request = json!({"command": "secret-put", "name": name, "value": value.as_str(), "force": force});
-            let answer = call(&socket, request)?;
+            let answer = to.call(request)?;
             println!(
                 "Kept the secret {} (its value is never shown).",
                 answer["name"].as_str().unwrap_or(name)
@@ -165,7 +176,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["secret", "list"] => {
-            let answer = call(&socket, json!({"command": "secret-list"}))?;
+            let answer = to.call(json!({"command": "secret-list"}))?;
             for listed in answer["secrets"].as_array().into_iter().flatten() {
                 println!(
                     "{}  {}  generation {}",
@@ -177,7 +188,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["secret", "rm", name] => {
-            let answer = call(&socket, json!({"command": "secret-rm", "name": name}))?;
+            let answer = to.call(json!({"command": "secret-rm", "name": name}))?;
             if answer["removed"] == Value::Bool(true) {
                 println!("Removed the secret {name}.");
             } else {
@@ -194,10 +205,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             {
                 return Err(crate::usage::command_usage("operator"));
             }
-            let answer = call(
-                &socket,
-                json!({"command": "rotate", "name": purpose, "emergency": emergency, "force": force}),
-            )?;
+            let answer =
+                to.call(json!({"command": "rotate", "name": purpose, "emergency": emergency, "force": force}))?;
             for rotated in answer["rotated"].as_array().into_iter().flatten() {
                 let previous: Vec<&str> = rotated["previous"]
                     .as_array()
@@ -268,7 +277,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
         }
         ["ssh-host-key", action] => {
-            let answer = call(&socket, json!({"command": "ssh-host-key", "name": action}))?;
+            let answer = to.call(json!({"command": "ssh-host-key", "name": action}))?;
             for (label, field) in [("Host key", "current"), ("Next host key", "next")] {
                 match answer[field].as_str() {
                     Some(fingerprint) => println!("{label}: {fingerprint}"),
@@ -288,10 +297,7 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             if options.iter().any(|option| *option != "--accept") {
                 return Err(crate::usage::command_usage("operator"));
             }
-            let answer = call(
-                &socket,
-                json!({"command": "keyring-reset", "name": purpose, "force": accept}),
-            )?;
+            let answer = to.call(json!({"command": "keyring-reset", "name": purpose, "force": accept}))?;
             println!(
                 "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable.",
                 answer["keyId"].as_str().unwrap_or_default()
@@ -299,28 +305,28 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["surface"] => {
-            let answer = call(&socket, json!({"command": "surface"}))?;
+            let answer = to.call(json!({"command": "surface"}))?;
             for line in surface_lines(&answer["surface"]) {
                 println!("{line}");
             }
             Ok(())
         }
         ["listeners"] => {
-            let answer = call(&socket, json!({"command": "listeners"}))?;
+            let answer = to.call(json!({"command": "listeners"}))?;
             for line in listener_lines(&answer["listeners"]) {
                 println!("{line}");
             }
             Ok(())
         }
         ["listener", name, state, options @ ..] => {
-            let answer = call(&socket, listener_request(name, state, options)?)?;
+            let answer = to.call(listener_request(name, state, options)?)?;
             for line in answer_lines(&answer["answer"]) {
                 println!("{line}");
             }
             Ok(())
         }
         ["export-seal", path] => {
-            let answer = call(&socket, json!({"command": "export-seal"}))?;
+            let answer = to.call(json!({"command": "export-seal"}))?;
             write_private(Path::new(path), answer["bundle"].as_str().unwrap_or_default())?;
             println!("Wrote the recovery bundle to {path}: keep it with the offline backups, apart from the shares.");
             if let Some(warning) = answer["warning"].as_str() {
@@ -559,6 +565,62 @@ fn answer_lines(answer: &Value) -> Vec<String> {
     lines
 }
 
+/// Where a command goes: a server's operator socket, or the runtime's files in this process (`super::files`).
+enum Transport {
+    Socket(PathBuf),
+    Files(super::files::Files),
+}
+
+impl Transport {
+    /// `--socket PATH` names the socket. Otherwise the default socket ([`socket_path`]) when a server answers there,
+    /// since that server holds the seal; else the files of the runtime in the working directory. `--files` asks for
+    /// the files, and is refused when a server answers.
+    fn choose(named: Option<PathBuf>, on_files: bool) -> Result<Self, Error> {
+        if let Some(socket) = named {
+            if on_files {
+                return Err(Error::new("--files and --socket name different places: give one"));
+            }
+            return Ok(Self::Socket(socket));
+        }
+        let socket = socket_path();
+        if super::files::answers(&socket) {
+            if on_files {
+                return Err(Error::new(format!(
+                    "a server answers on {}: it holds this runtime's seal, so its files are not changed under it; \
+                     drop --files to send the command there",
+                    socket.display()
+                )));
+            }
+            return Ok(Self::Socket(socket));
+        }
+        let files = super::files::Files::open()?;
+        if !on_files {
+            eprintln!(
+                "No server answers on {}: working on {} itself.",
+                socket.display(),
+                files.seal_path().display()
+            );
+        }
+        Ok(Self::Files(files))
+    }
+
+    /// Send `request` and read its answer: the answer when `ok`, else its error.
+    fn call(&self, request: Value) -> Result<Value, Error> {
+        match self {
+            Self::Socket(socket) => call(socket, request),
+            Self::Files(files) => files.call(request),
+        }
+    }
+
+    /// Refuse `command` before anything is asked, when only a running server runs it and none answers.
+    fn needs_server(&self, command: &str) -> Result<(), Error> {
+        match self {
+            Self::Socket(_) => Ok(()),
+            Self::Files(files) => files.call(json!({"command": command})).map(drop),
+        }
+    }
+}
+
 /// The socket a client reaches with no `--socket`: [`UNIT_SOCKET`], always for root; for another user, when it is
 /// not there, `db/operator.sock` in the runtime (a development server that binds its own; no conf is read).
 fn socket_path() -> PathBuf {
@@ -679,7 +741,7 @@ fn send(socket: &Path, request: &Value) -> Result<Value, Error> {
     }
 }
 
-fn init(socket: &Path, options: &[&str]) -> Result<(), Error> {
+fn init(to: &Transport, options: &[&str]) -> Result<(), Error> {
     let mut request = json!({"command": "init"});
     let mut words = options.iter();
     while let Some(option) = words.next() {
@@ -698,23 +760,46 @@ fn init(socket: &Path, options: &[&str]) -> Result<(), Error> {
             _ => return Err(crate::usage::command_usage("operator")),
         }
     }
+    let making = request["take_shares"] != Value::Bool(true) && request["bundle"].is_null();
+    let before = if making {
+        to.call(json!({"command": "status"}))?["status"]["method"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    } else {
+        String::new()
+    };
+    // over a seal other than the dev one, init makes nothing: said before a passphrase is asked for
+    if making && !before.is_empty() && before != "dev" {
+        return Err(Error::new(format!(
+            "this runtime has a seal already (method {before}): `moqui operator rekey --method M` changes its method"
+        )));
+    }
     if request["method"] == "passphrase" {
         request["passphrase"] = Value::String(new_passphrase()?.to_string());
     }
-    let mut answer = call(socket, request)?;
+    let mut answer = to.call(request)?;
     print_shares(&answer);
     print_status(&answer["status"]);
     scrub(&mut answer);
+    if before == "dev" {
+        println!("{OFF_DEV}");
+    }
     Ok(())
 }
 
-fn unseal(socket: &Path, options: &[&str]) -> Result<(), Error> {
+/// Said after the rekey off the dev seal, whose file held what wraps the data keys.
+const OFF_DEV: &str = "The production seal replaces the dev seal. The data keys predate it (the dev seal's file held \
+                       what wraps them): once the server serves, `moqui operator rotate field` makes new ones.";
+
+fn unseal(to: &Transport, options: &[&str]) -> Result<(), Error> {
+    to.needs_server("unseal")?;
     let recovery = match options {
         [] => false,
         ["--recovery"] => true,
         _ => return Err(crate::usage::command_usage("operator")),
     };
-    let status = call(socket, json!({"command": "status"}))?;
+    let status = to.call(json!({"command": "status"}))?;
     let method = status["status"]["method"].as_str().unwrap_or_default().to_string();
     let request = if recovery {
         json!({"command": "unseal", "recovery": true, "share": read_secret("Recovery share: ")?.as_str()})
@@ -725,14 +810,14 @@ fn unseal(socket: &Path, options: &[&str]) -> Result<(), Error> {
     } else {
         json!({"command": "unseal"})
     };
-    let answer = call(socket, request)?;
+    let answer = to.call(request)?;
     print_status(&answer["status"]);
     Ok(())
 }
 
 /// Read the threshold of recovery shares the server's seal asks for into `request["shares"]`.
-fn with_recovery_shares(socket: &Path, request: &mut Value) -> Result<(), Error> {
-    let status = call(socket, json!({"command": "status"}))?;
+fn with_recovery_shares(to: &Transport, request: &mut Value) -> Result<(), Error> {
+    let status = to.call(json!({"command": "status"}))?;
     let threshold = status["status"]["recovery"][0].as_u64().unwrap_or(0);
     if threshold == 0 {
         return Err(Error::new("this seal has no recovery shares (the dev seal)"));
@@ -763,7 +848,7 @@ fn write_private(path: &Path, text: &str) -> Result<(), Error> {
 }
 
 /// A new passphrase, entered twice.
-fn new_passphrase() -> Result<Zeroizing<String>, Error> {
+pub(crate) fn new_passphrase() -> Result<Zeroizing<String>, Error> {
     let first = read_secret("New passphrase: ")?;
     if first.chars().count() < 12 {
         return Err(Error::new("a passphrase of at least 12 characters"));
@@ -776,7 +861,7 @@ fn new_passphrase() -> Result<Zeroizing<String>, Error> {
 }
 
 /// One secret line: from the terminal with its echo off, else a line of standard input.
-fn read_secret(prompt: &str) -> Result<Zeroizing<String>, Error> {
+pub(crate) fn read_secret(prompt: &str) -> Result<Zeroizing<String>, Error> {
     let stdin = std::io::stdin();
     let terminal = rustix::termios::isatty(&stdin);
     let saved = if terminal {

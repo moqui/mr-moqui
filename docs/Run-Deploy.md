@@ -1593,6 +1593,26 @@ server, runs only `status`. Reach it at the console, or through the host's own s
 `moqui operator` reaches `/run/moqui-operator/moqui.sock` (always, when run as root), or `runtime/db/operator.sock` for
 another user when that one is not there, or `--socket PATH`; it reads no conf for it.
 
+**With no server running**, `moqui operator` works on the files of the runtime in the working directory itself: the
+commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
+own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
+...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
+the listeners) act on a running server and say that they need one. When a server answers, the command goes to it,
+which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
+client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
+refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
+
+**At a terminal**, a `moqui` whose standard input and error are a terminal asks there for what the seal needs instead
+of stopping: `moqui load` and the other commands that boot a runtime ask for the passphrase or the recovery shares,
+offer to make the production seal of a runtime with the `dev` seal (or, for a server, with none) and show its recovery
+shares once; a server waiting sealed asks on its terminal while its socket still takes an operator's `unseal`. A
+service, a detached `moqui serve` and a run with no terminal ask nothing.
+
+**Why it stopped.** A boot that stops at the seal, or a server that waits there, logs the reason with every file it
+read by its full path (`seal.json` and what it holds, never a key; the operator's seal marker; the lock; each conf file
+merged), the instance's purpose and the file or environment name that set it, how this boot opens a seal, and the
+commands that go on from there.
+
 ```sh
 moqui operator status                    # sealed, unsealing or unsealed; the method; the recovery shares
 moqui operator init --method tpm         # make the root key, seal.json and the recovery shares (printed once)
@@ -1600,6 +1620,7 @@ moqui operator unseal                    # a passphrase or one share, echo off; 
 moqui operator unseal --recovery         # one recovery share, which opens any method's seal
 moqui operator seal                      # drop every key from memory now and close the listeners
 moqui operator rekey --method shamir     # wrap the root key under another method, with the recovery shares
+moqui operator rekey --method passphrase # off the dev seal: a new root key and the recovery shares (no server needed)
 moqui operator rotate-root               # a new root key, every wrap rewritten in one rename, with the recovery shares
 moqui operator export-seal FILE          # the recovery bundle: seal.json and the database identity, mode 0600
 moqui operator init --from FILE          # restore a bundle on a clean runtime, then unseal --recovery
@@ -1692,8 +1713,9 @@ automatic method (`tpm`, `kms`, `transit`): then it makes its seal and starts, a
 until `moqui operator init --take-shares` reads them once (they are lost if the server stops or is sealed first).
 `moqui load` and other commands that boot a runtime open its seal with no operator: an automatic method, or on a
 production runtime with no seal yet a root key in memory only, never a seal of their own; a `passphrase` or `shamir`
-seal is opened only on the server's socket. A server on a host with no Unix socket (Windows) does not start in
-production without its `seal.json`.
+seal they open only at a terminal, which asks for its passphrase or recovery shares (with no terminal, they stop and
+say why). `moqui operator init` with no server running makes the seal on the files. A server on a host with no Unix
+socket (Windows) does not start in production without its `seal.json`.
 
 **Recovery shares** (3 of 5 by default, `seal@threshold` of `seal@shares`) are made at init for every method but
 `dev`, printed once and never stored on the server: give each to a different holder. They unseal when the TPM or the
@@ -1707,11 +1729,14 @@ with a copy of the bundle and the recovery shares, then rekeyed to its own metho
 
 **Off the `dev` seal.** A runtime first started as a dev or test instance has the `dev` seal, whose file holds its root
 key, and no recovery shares. Started as production, the server does not open it: it waits sealed, saying "a dev seal on
-a production instance", and `moqui operator rekey --method passphrase` (or another method) makes its production seal,
-with nothing to enter but the new method's input: a new root key, the bootstrap secrets, the `SecretValue` data key and
-the keyring's key moved onto it, and the recovery shares made and printed once. The data keys themselves predate it,
-as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
-load` and the other commands still refuse such a runtime until then. On a cluster, rekey one member off the dev seal,
+a production instance", and `moqui operator rekey --method passphrase` (or another method, or `init --method M`, which
+over the dev seal is the same rekey) makes its production seal, with nothing to enter but the new method's input: a new
+root key, the bootstrap secrets, the `SecretValue` data key and the keyring's key moved onto it, and the recovery shares
+made and printed once. It needs no server: with none running it works on the files. The data keys themselves predate
+it, as whoever read the dev seal's file could have unwrapped them: `moqui operator rotate field` makes new ones. `moqui
+load` and the other commands refuse such a runtime until then, unless run at a terminal, where they offer to make it.
+An archive of a development runtime (`./moq archive`) carries its `dev` seal, so on a production host its first
+`moqui load` or `moqui` at a terminal asks for the production seal's passphrase. On a cluster, rekey one member off the dev seal,
 then restore the others from its recovery bundle. The desktop app does this itself when its Developer tools go off, and
 gives a seal its recovery shares opened a new passphrase (its
 [README](../crates/moqui-desktop/README.md#node-modes-and-lifecycle)).

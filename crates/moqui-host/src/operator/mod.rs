@@ -13,14 +13,21 @@
  */
 
 //! The sealed start's host side (plans/archive/Sealed-Secrets.md §3.3): the gate a server boot runs, the operator socket it
-//! opens before anything else, the peer check of that socket, its commands, and the `moqui operator` client.
+//! opens before anything else, the peer check of that socket, its commands, and the `moqui operator` client, which works
+//! on the runtime's files itself when no server answers (`files`).
 //!
 //! The gate is the `moqui` binary's server's (`moqui`, `moqui serve`): [`require_gate`] turns it on, and a test of the
 //! sealed start turns it on too. The desktop app's node has the app open its seal instead ([`crate::parent_seal`]). A
 //! program that embeds the host with neither (the other tests) boots unattended, as `moqui load` does
-//! ([`moqui_core::seal::open_unattended`]).
+//! ([`moqui_core::seal::open_unattended`]), unless an operator is at its terminal (`terminal`), where it asks.
 
 pub mod client;
+
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod files;
+#[cfg(not(all(feature = "axum", any(feature = "postgres", feature = "mysql"))))]
+#[path = "files_off.rs"]
+mod files;
 
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod commands;
@@ -28,6 +35,11 @@ mod commands;
 pub(crate) mod peer;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod socket;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+pub(crate) mod terminal;
+#[cfg(not(all(feature = "axum", any(feature = "postgres", feature = "mysql"))))]
+#[path = "terminal_off.rs"]
+pub(crate) mod terminal;
 
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub use peer::{set_operator_gid_for_tests, set_service_uid_for_tests};
@@ -124,6 +136,13 @@ mod server {
                     "Sealed: {reason}. No listener opens until then; the operator socket is {}",
                     path.display()
                 );
+                // the files read and the ways on, as a boot that stops logs them
+                tracing::info!(
+                    "{}",
+                    moqui_core::seal::report::report(request, moqui_core::seal::report::Opener::Hook, &reason)
+                );
+                // at a terminal, asked there too; the socket still takes an operator's unseal
+                super::terminal::attend(&keeper);
                 // a server waiting for a passphrase or shares is ready: the unit's start timeout must not end it
                 let status = if reason.starts_with("auto-unseal failed") {
                     "sealed: auto-unseal failed"
@@ -132,6 +151,8 @@ mod server {
                 };
                 crate::systemd_notify::notify(&format!("READY=1\nSTATUS={status}"));
                 keeper.wait_unsealed()?;
+                // a seal made at the terminal: its recovery shares are written down before the boot's log goes on
+                super::terminal::wait_shown();
                 // a first start's bootstrap bundle into the seal before the boot reads the datasource password
                 crate::manage_link::dial::after_unseal(request.runtime_dir, request.conf);
                 crate::systemd_notify::notify("STATUS=unsealed");

@@ -347,35 +347,53 @@ impl ExecutionContextFactory {
         let artifacts_only = options.artifacts_only;
         // a port set to turn a listener on whose switch is still off, kept for its Off row (plans/archive/Runtime-Config.md
         // §8.2; remove after one release); a factory for the artifacts alone starts no listener
-        let upgrade_warnings = if artifacts_only {
-            Vec::new()
+        // the files merged, for the listeners' upgrade check and the seal's report of where a setting came from
+        let conf_files = if artifacts_only {
+            Ok(Vec::new())
         } else {
             let named: Vec<(String, PathBuf)> = components
                 .iter()
                 .map(|info| (info.name.clone(), info.location.clone()))
                 .collect();
-            match conf::conf_files_of(&framework_dir, &runtime_dir, &named, options.test_confs) {
-                Ok(files) => crate::listeners::upgrade_warnings(
-                    &conf_node,
-                    &overrides,
-                    &files,
-                    runtime_dir.parent().unwrap_or(&runtime_dir),
-                ),
-                Err(err) => {
-                    tracing::error!("The listeners' upgrade check did not run: {err}");
-                    Vec::new()
-                }
+            conf::conf_files_of(&framework_dir, &runtime_dir, &named, options.test_confs)
+        };
+        let upgrade_warnings = match &conf_files {
+            Ok(files) if !artifacts_only => crate::listeners::upgrade_warnings(
+                &conf_node,
+                &overrides,
+                files,
+                runtime_dir.parent().unwrap_or(&runtime_dir),
+            ),
+            Ok(_) => Vec::new(),
+            Err(err) => {
+                tracing::error!("The listeners' upgrade check did not run: {err}");
+                Vec::new()
             }
         };
+        let conf_files = conf_files.unwrap_or_default();
+        let gate = crate::seal::GateRequest {
+            runtime_dir: &runtime_dir,
+            conf: &conf_node,
+            overrides: &overrides,
+            conf_files: &conf_files,
+        };
+        // the boot's own hook, else at a terminal the gate that asks there, else unattended
+        let terminal = crate::seal::terminal::gate();
+        let opener = match (&options.unseal, &terminal) {
+            (Some(_), _) => crate::seal::report::Opener::Hook,
+            (None, Some(_)) => crate::seal::report::Opener::Terminal,
+            (None, None) => crate::seal::report::Opener::Unattended,
+        };
         if !artifacts_only {
-            let gate = crate::seal::GateRequest {
-                runtime_dir: &runtime_dir,
-                conf: &conf_node,
-                overrides: &overrides,
+            let opened = match (&options.unseal, &terminal) {
+                (Some(hook), _) => hook(&gate),
+                (None, Some(terminal)) => terminal(&gate),
+                (None, None) => crate::seal::open_unattended(&gate),
             };
-            match &options.unseal {
-                Some(hook) => hook(&gate)?,
-                None => crate::seal::open_unattended(&gate)?,
+            // a stop at the seal says why in the log, with every file it read (plans/archive/Sealed-Secrets.md §3.3)
+            if let Err(err) = opened {
+                tracing::error!("{}", crate::seal::report::report(&gate, opener, &err.to_string()));
+                return Err(err);
             }
         }
         let native = crate::native::NativeRegistry::discover(&components, &conf_node, artifacts_only)?;
@@ -384,7 +402,10 @@ impl ExecutionContextFactory {
             .flatten();
         if !artifacts_only {
             // the secrets go to seal.json and SecretValue, never runtime/.env (plans/archive/Sealed-Secrets.md S4)
-            crate::seal::secrets::prepare_boot(&conf_node, &overrides, keeper.as_deref())?;
+            if let Err(err) = crate::seal::secrets::prepare_boot(&conf_node, &overrides, keeper.as_deref()) {
+                tracing::error!("{}", crate::seal::report::report(&gate, opener, &err.to_string()));
+                return Err(err);
+            }
             let cookie_key = super::conf_env::conf_attribute(&conf_node, crate::user::session::COOKIE_KEY);
             // an .env value the seal's rule ignored (secrets::prepare_boot) is back at CHANGEME, for the store
             let dotenv_ignored = keeper

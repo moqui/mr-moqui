@@ -48,8 +48,10 @@ pub mod keyring;
 pub mod memory;
 pub mod methods;
 mod recovery;
+pub mod report;
 pub mod rotate;
 pub mod secrets;
+pub mod terminal;
 pub mod v2_only;
 
 pub use file::SealFile;
@@ -580,6 +582,23 @@ pub fn keeper_for(runtime_dir: &Path, conf: SealConf) -> Result<Arc<Keeper>, Err
     Ok(keeper)
 }
 
+/// The keeper of `runtime_dir` for a process that works on its seal with no server and no boot (`moqui operator` on the
+/// files): the conf merged as a boot merges it ([`crate::context::gate_conf`]), with the conf it was made from. Its
+/// writes take the seal file's lock as a server's do; it is never opened unattended here, so a production runtime with
+/// no seal makes none, and the dev seal is not opened.
+///
+/// # Errors
+///
+/// The conf does not merge, its seal settings do not parse, or an existing `seal.json` cannot be read.
+pub fn offline_keeper(
+    runtime_dir: &Path,
+    framework_dir: &Path,
+) -> Result<(Arc<Keeper>, crate::context::GateConf), Error> {
+    let gate = crate::context::gate_conf(framework_dir, runtime_dir)?;
+    let keeper = keeper_for(runtime_dir, SealConf::from_gate(&gate.conf, &gate.overrides)?)?;
+    Ok((keeper, gate))
+}
+
 /// The keeper of `runtime_dir`, when a gate has made one in this process.
 #[must_use]
 pub fn keeper_of(runtime_dir: &Path) -> Option<Arc<Keeper>> {
@@ -591,11 +610,13 @@ pub fn keeper_of(runtime_dir: &Path) -> Option<Arc<Keeper>> {
     })
 }
 
-/// What the factory's gate is given: the runtime directory, the merged conf, and the environment names applied over it.
+/// What the factory's gate is given: the runtime directory, the merged conf, the environment names applied over it, and
+/// the conf files merged (in merge order, for [`report`]).
 pub struct GateRequest<'a> {
     pub runtime_dir: &'a Path,
     pub conf: &'a MNode,
     pub overrides: &'a [Override],
+    pub conf_files: &'a [crate::context::ConfFile],
 }
 
 impl GateRequest<'_> {
@@ -657,14 +678,16 @@ impl Drop for SealWatch {
 fn dev_refused() -> Error {
     Error::new(
         "the dev seal is refused on a production instance (plans/archive/Sealed-Secrets.md §3.8): instance@purpose is \
-         production; start the server, which waits, and make its production seal with `moqui operator rekey --method \
-         <method>` (a new root key and recovery shares), or set the purpose",
+         production, and this runtime's seal.json is the dev seal, whose file holds its root key. Make its production \
+         seal (a new root key, and recovery shares printed once) with `moqui operator rekey --method passphrase` in the \
+         runtime directory, with or without a server running; at a terminal, `moqui load` and `moqui` offer to make it. \
+         Or set instance@purpose when this is not a production instance",
     )
 }
 
 /// Why a production server's start waits with the dev seal: [`dev_refused`], and the way off it.
-const DEV_ON_PRODUCTION: &str =
-    "a dev seal on a production instance: `moqui operator rekey --method <method>` makes its production seal";
+const DEV_ON_PRODUCTION: &str = "a dev seal on a production instance: `moqui operator rekey --method passphrase` (or \
+                                 another method) makes its production seal";
 
 impl Keeper {
     /// A keeper of the seal at `path`, loaded when the file is there.
@@ -1012,12 +1035,35 @@ impl Keeper {
         if inner.file.is_none() {
             inner.file = file::load(&self.path)?;
         }
-        if inner.file.is_some() {
-            return Err(Error::new(
-                "this runtime has a seal already: `moqui operator rekey` changes its method",
-            ));
+        match inner.file.as_ref().map(SealFile::method_kind) {
+            None => self.init_locked(&mut inner, &conf, request.method, request.passphrase),
+            // the dev seal holds no secret of its own: making a seal over it is the rekey off it, which keeps its
+            // bootstrap secrets and data keys and makes the recovery shares (plans/archive/Sealed-Secrets.md §3.8)
+            Some(kind) if kind == MethodKind::Dev.name() && request.method != MethodKind::Dev => {
+                drop(inner);
+                tracing::info!(
+                    "init over the dev seal of {}: rekeyed off it to the {} method",
+                    self.path.display(),
+                    request.method.name()
+                );
+                self.rekey(Rekey {
+                    auth: RekeyAuth::Dev,
+                    method: request.method,
+                    passphrase: request.passphrase,
+                })
+            }
+            Some(kind) => Err(Error::new(format!(
+                "this runtime has a seal already ({}, method {kind}): `moqui operator rekey --method M` changes its \
+                 method",
+                self.path.display()
+            ))),
         }
-        self.init_locked(&mut inner, &conf, request.method, request.passphrase)
+    }
+
+    /// Whether `moqui operator seal` closed this seal: a start waits for `unseal` whatever the method.
+    #[must_use]
+    pub fn operator_sealed(&self) -> bool {
+        self.inner().operator_sealed
     }
 
     fn init_locked(

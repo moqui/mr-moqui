@@ -132,6 +132,39 @@ pub fn merge_component_confs_with(
     merge_files_with(&files, None, Some(&runtime_dir.join(".env"))).map(Some)
 }
 
+/// The conf the seal's gate reads, merged as a boot merges it, with no boot: for a process that works on a runtime's
+/// seal with no server and no factory (`moqui operator` on the files, plans/archive/Sealed-Secrets.md §3.3).
+pub struct GateConf {
+    pub conf: MNode,
+    pub overrides: Vec<Override>,
+    /// The files merged, in merge order ([`conf_files_of`]).
+    pub files: Vec<ConfFile>,
+}
+
+/// [`GateConf`] of `runtime_dir`: `runtime/.env` loaded into this process's properties as a boot loads it, the default and
+/// runtime confs merged, the components found as boot finds them, and their confs merged in.
+///
+/// # Errors
+///
+/// When `runtime/.env` cannot be read, a conf file does not parse, or the runtime conf `MOQUI_CONF` names is missing.
+pub fn gate_conf(framework_dir: &Path, runtime_dir: &Path) -> Result<GateConf, Error> {
+    let env_path = runtime_dir.join(".env");
+    if env_path.is_file() {
+        moqui_lib::env::load_dotenv_file(&env_path)?;
+    }
+    let (conf, overrides) = load_merged_conf_with(framework_dir, runtime_dir)?;
+    let components = super::component::discover(runtime_dir, framework_dir, &conf)?;
+    let named: Vec<(String, PathBuf)> = components
+        .iter()
+        .map(|info| (info.name.clone(), info.location.clone()))
+        .collect();
+    let files = conf_files_of(framework_dir, runtime_dir, &named, false)?;
+    let dirs: Vec<PathBuf> = named.into_iter().map(|(_, dir)| dir).collect();
+    let (conf, overrides) =
+        merge_component_confs_with(framework_dir, runtime_dir, &dirs, false)?.unwrap_or((conf, overrides));
+    Ok(GateConf { conf, overrides, files })
+}
+
 /// What a conf file is to the merge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfRole {

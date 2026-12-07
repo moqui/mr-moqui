@@ -44,8 +44,9 @@ pub use component::{
     component_entity_dirs, component_entity_dirs_of, discover_again, discover_components, read_component, ComponentInfo,
 };
 pub use conf::{
-    conf_files_of, load_merged_conf, load_merged_conf_with, merge_component_confs, merge_component_confs_with,
-    merge_conf, merge_files, merge_files_with, runtime_conf_file, ConfFile, ConfRole,
+    conf_files_of, gate_conf, load_merged_conf, load_merged_conf_with, merge_component_confs,
+    merge_component_confs_with, merge_conf, merge_files, merge_files_with, runtime_conf_file, ConfFile, ConfRole,
+    GateConf,
 };
 pub use factory::{
     default_framework_dir, AgentOrigin, BeforeInit, BootOptions, ConfSnapshot, ContextGuard, ExecutionContext,

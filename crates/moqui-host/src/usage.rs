@@ -28,7 +28,7 @@ Server
   serve            [options]                                Start the server in the background, with no console log
   tui              [--path P] [--user U] [options]          The apps in this terminal, on this runtime
   term             list | capture | send | wait | events     Read and drive your terminal sessions on a running server
-  operator         status | unseal | listener ...           The operator socket: the sealed start and the listeners
+  operator         status | init | rekey | unseal | ...     The seal and the listeners: a running server's, or the files
   vault            --server URL --user U <command>          A vault client on this machine: your key, vaults and items
   browser-worker   --listen ADDR --token-file F [options]   Run the Assist presenter's browsers for the nodes that dial it
 
@@ -878,17 +878,22 @@ moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardwa
 ";
 
 const OPERATOR: &str = "\
-moqui operator <command> [--socket PATH]
-    The client of a server's operator socket (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md, Sealed
-    start). A server starts sealed: no listener opens until it is unsealed, and while sealed it answers only
-    here. The socket is /run/moqui-operator/moqui.sock (systemd/moqui-operator.socket, or moqui operator bind
-    in a container), else for a user other than root runtime/db/operator.sock, or --socket; no conf names it.
-    The server's own user runs only status; root and the socket's group run the rest. Passphrases and shares are read with echo off, or a line each from
-    standard input when it is not a terminal.
+moqui operator <command> [--socket PATH | --files]
+    The seal of a runtime and the listeners of its server (plans/archive/Sealed-Secrets.md §3.3,
+    docs/Run-Deploy.md, Sealed start). A server starts sealed: no listener opens until it is unsealed, and
+    while sealed it answers only on its operator socket. The socket is /run/moqui-operator/moqui.sock
+    (systemd/moqui-operator.socket, or moqui operator bind in a container), else for a user other than root
+    runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
+    the socket's group run the rest. With no server answering there, the command works on the files of the
+    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root and
+    export-seal; the others say they need the running server. --files asks for the files, and is refused
+    while a server answers. A write there is refused to a user other than the owner of runtime/db.
+    Passphrases and shares are read with echo off, or a line each from standard input when it is not a
+    terminal.
     status                   The state (sealed, unsealing, unsealed), the method and the recovery shares
     init [--method M]        Make the root key, seal.json and the recovery shares (printed once). M is tpm, kms,
                              transit, passphrase, shamir or dev (dev is refused on a production instance); default
-                             seal@method
+                             seal@method. Over the dev seal, the rekey off it (below)
     init --take-shares       Read, once, the recovery shares an automatic first start holds in memory
     unseal [--recovery]      Give the passphrase or one share; --recovery a recovery share, which opens any
                              method's seal; an automatic method unseals with nothing entered
@@ -897,7 +902,8 @@ moqui operator <command> [--socket PATH]
                              Wrap the root key under another method (or new input), authorized by the current
                              passphrase (a passphrase seal), else, or with --recovery, the recovery shares; the
                              root key and the recovery shares stay. From the dev seal (a production server waits
-                             with one): a new root key, and the recovery shares made and shown once
+                             with one, and moqui load refuses it): a new root key, and the recovery shares made and
+                             shown once
     rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
                              switched in one rename, with the recovery shares. Refused on a member of a cluster with
                              other live members (each member's seal.json holds the same root key); --force rotates
@@ -956,6 +962,7 @@ moqui operator <command> [--socket PATH]
 
   moqui operator status
   moqui operator init --method tpm
+  moqui operator rekey --method passphrase
   moqui operator unseal
   moqui operator listener HTTPS on
   moqui operator listener SSH off --reason \"incident 12\" --now
@@ -1335,7 +1342,7 @@ pub fn command_usage(command: &str) -> Error {
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
-             [--no-persist] [--socket PATH]"
+             [--no-persist] [--socket PATH | --files]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",
         "embedded" => {

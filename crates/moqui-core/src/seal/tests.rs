@@ -206,6 +206,40 @@ fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
     assert!(recovered.is_unsealed());
 }
 
+/// `init` over the dev seal is the rekey off it (a new root key, the recovery shares), not "a seal already": what an
+/// operator runs first on a runtime that came with a dev seal. A second init over the seal it made is refused.
+#[test]
+fn init_over_the_dev_seal_makes_the_production_seal() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let dev = keeper(&scratch, "dev");
+    dev.start(Mode::Operator).unwrap();
+    let dev_root = dev.status().root_id;
+    drop(dev);
+    // under the test purpose: a production passphrase seal wraps at the server's Argon2 cost, too slow for a test
+    let operator = keeper(&scratch, "test");
+    let issued = operator
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap();
+    assert_eq!(issued.recovery_shares.len(), 5);
+    let status = operator.status();
+    assert_eq!((status.method.as_str(), status.generation), ("passphrase", 2));
+    assert_ne!(status.root_id, dev_root);
+    let again = operator
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap_err();
+    assert!(
+        again.to_string().contains("has a seal already") && again.to_string().contains("passphrase"),
+        "{again}"
+    );
+}
+
 /// A rekey authorized by the current passphrase: a wrong one is refused and counted, the right one rewraps the same
 /// root key under the new passphrase, which opens it after; the old one no longer does.
 #[test]
