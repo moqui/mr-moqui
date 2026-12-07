@@ -68,12 +68,6 @@ fn models(id: &str) -> PathBuf {
     dir
 }
 
-fn audio_file(name: &str) -> PathBuf {
-    let path = crate_dir().join("../../target/ml-ref/audio").join(name);
-    assert!(path.is_file(), "needs target/ml-ref/audio/{name}");
-    path
-}
-
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("m0b-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -417,10 +411,27 @@ fn audio(path: &Path) -> Vec<f32> {
     moqui_audio::decode::decode_f32(&bytes, 16000, 600).expect("decodes")
 }
 
-/// About a minute of speech: fox16k.wav and tts_ryan.wav (resampled) by turns, half a second of silence between.
+/// The fox recording: target/ml-ref/audio/fox16k.wav, or where the reference's audio is not made, its Ogg Opus copy
+/// committed in testdata (the same speech at 16 kbit/s).
+fn fox() -> Vec<f32> {
+    let wav = crate_dir().join("../../target/ml-ref/audio/fox16k.wav");
+    if wav.is_file() {
+        audio(&wav)
+    } else {
+        audio(&crate_dir().join("testdata/fox16k.opus"))
+    }
+}
+
+/// About a minute of speech: fox16k.wav and tts_ryan.wav (resampled) by turns, half a second of silence between (the
+/// fox alone where tts_ryan.wav is not made).
 fn minute() -> Vec<f32> {
-    let fox = audio(&audio_file("fox16k.wav"));
-    let ryan = audio(&audio_file("tts_ryan.wav"));
+    let fox = fox();
+    let ryan_path = crate_dir().join("../../target/ml-ref/audio/tts_ryan.wav");
+    let ryan = if ryan_path.is_file() {
+        audio(&ryan_path)
+    } else {
+        fox.clone()
+    };
     let mut pcm = Vec::new();
     let mut turn = 0;
     while pcm.len() < 60 * 16000 {
@@ -748,7 +759,7 @@ fn asr() {
         ),
         json!({}),
     );
-    let fox = audio(&audio_file("fox16k.wav"));
+    let fox = fox();
     let fox_s = fox.len() as f64 / 16000.0;
     transcribe(&session, &fox[..16000]);
     let mut walls = Vec::new();
@@ -894,7 +905,7 @@ fn scope() {
     let fox = if std::env::var("MOQUI_M0B_MINUTE").is_ok_and(|v| v == "1") {
         minute()
     } else {
-        audio(&audio_file("fox16k.wav"))
+        fox()
     };
     let rss_loaded = rss_mb();
     let mut rss = Vec::new();
@@ -947,7 +958,7 @@ fn legs() {
         768,
     );
     let _ = dir;
-    let fox = audio(&audio_file("fox16k.wav"));
+    let fox = fox();
     let mut sessions = Vec::new();
     for _ in 0..legs {
         let a = engine.open(&asr, "m0b", json!({})).expect("asr");
@@ -1058,7 +1069,7 @@ fn sessions() {
         println!("  open {i}: {:?}", started.elapsed());
         rss.push(rss_mb());
     }
-    let fox = audio(&audio_file("fox16k.wav"));
+    let fox = fox();
     let calls: usize = std::env::var("MOQUI_M0B_CALLS")
         .ok()
         .and_then(|n| n.parse().ok())

@@ -923,4 +923,8 @@ naga, its SPIR-V compiler); with Burn CUDA 125.8 MB and with the CubeCL CPU 119.
   time, equal to candle's on Flex and within 5e-7 on Vulkan.
 - Not measured: quantized and GGUF models (Burn dequantizes before each operation, and reads no GGUF), Metal, ROCm,
   the speech models' scripts, and `ec.ml`'s own overhead on Burn.
+- Since (2026-12-07, [ML-Burn-Engine](ML-Burn-Engine.md) B2 to B5): `ec.ml` runs on Burn (`ml@engine burn`), GGUF
+  dequantized at load, and all four Qwen3 models meet their references on Flex and Metal. On the M1 Pro candle is the
+  faster engine but on long embedding batches (Burn's Metal 1.6× there, 2 to 3× slower on decode loops and short
+  inputs; Flex 2 to 2.5× slower than candle with Accelerate): ML-Burn-Engine §3, "B5 on the Mac". Linux to follow.
 

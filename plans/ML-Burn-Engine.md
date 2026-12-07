@@ -1,7 +1,8 @@
 # The built-in engine on Burn
 
 Status 2026-12-07: B1 done (c3ba1bf2b); B2 done, its last fix finished and checked on Metal (§3, "Where B2
-stopped"); B2m (Burn on Metal, the user's choice) done; B3 and B4 done on Flex and Metal; B5 next on the Mac (Flex and Metal), with the
+stopped"); B2m (Burn on Metal, the user's choice) done; B3 and B4 done on Flex and Metal; B5's Mac numbers in (§3, "B5 on the Mac"), the Linux numbers and the decision
+open on the Mac (Flex and Metal), with the
 Linux legs (CUDA, Vulkan) left to an agent there (§7). The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
 put `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text,
 text to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade).
@@ -69,7 +70,44 @@ the end.
 | B2m | **Done 2026-12-07**: Burn on Metal (the user's choice, for the Mac): `burn-metal` in moqui-ml, moqui-llm, moqui-host and moqui (Burn's `metal`: CubeCL's wgpu with its MSL compiler, f16 and bf16, no f64; fusion, autotune, persistence), `ml@device metal` on Burn, `auto` CUDA, Vulkan, Metal, then Flex; in no package (open point 1); check-packages lints it on macOS | The lib tests pass on Burn Metal as on Flex (174 on the M1 Pro) |
 | B3 | **Done 2026-12-07** (on the Mac: Flex and Metal): the lib tests' inputs and fixtures on the test device (`testdata::tensor`, `on_test_device`; references on candle's CPU; candle's own CPU paths checked on candle alone), a per-device tolerance (`testdata::device_tolerance`: Burn's CUDA at 2e-3 for TF32, to confirm on Linux); `Tensor::slice_assign` (a value: candle writes in place, Burn in the same buffer when the cache holds it alone) for the key/value cache and conv's blocks, the KV-cache skips gone (a failed append empties the cache rather than lose a buffer); a GGUF on Burn dequantized at load, every tensor at one dtype (f32 on Flex, bf16 or f16 on a GPU); on Burn `conv1d` is Burn's own and attention Burn's own where it gives ours (f32/f64, no mask, causal bottom right with no row masked whole, grouped heads repeated; the default scale lets CubeCL use its fused kernel); `linear` takes a vector on every path. Lib tests: candle 162, Flex 177, Metal 177. Open: a key/value view a script holds makes Burn copy the cache's buffer on the next append (B5 measures it); attention's grouped heads are copied on Burn (B5) | The fused blocks and the weights on Burn: attention, linear (and GGUF dequantized), decoder layer, RoPE, norms, softmax, KV cache, conv, LSTM, interpolate, pad, snake, einsum, sampling; safetensors and the cache | `src/ops/*_tests.rs` and `src/weights/` tests pass on Burn (Flex), within each test's tolerance |
 | B4 | **Done 2026-12-07** (on the Mac): the model tests share `tests/common` (the engine from `MOQUI_ML_TEST_ENGINE`, the tiny tests on `MOQUI_ML_TEST_DEVICE`, the real models on each device of that engine this build has; m0b too); Burn's kernel cache under `<ml@models-location>/.kernels` (`device::set_kernel_cache`, set when an engine on Burn has a resolved location; CubeCL's runtime config is loaded first, as it resets the root at its first load; `tests/kernel_cache.rs`); `ec.ml.devices()` entries say `compiles` (Burn's GPUs), and the embedder and reranker warm at load there (Metal f32's first 8 texts 10.9 s cold, 1.1 s warmed, the compile moved into the load). Tiny tests pass on candle, Flex and Metal (the ASR stream's partial rule checked as a rule: a slow device waits for as much audio as a partial took). The real models against the references: text (cosine 0.999999 at f32, 0.99978 bf16), reranker, ASR (the words spoken) and TTS (384/384 teacher forced, 23/23 greedy frames at f32) pass on Flex and Metal f32; at bf16 TTS agrees 363/384 on Burn's Metal and 368/384 on candle's (bound 94%). Not run here: the audio libraries' encoder (needs `target/ml-ref/audio/fox16k.wav`), Vulkan, CUDA | The model types end to end: `qwen3_text.rs` (embed, rerank), `qwen3_asr.rs`, `qwen3_tts.rs`, `qwen3_audio_libs.rs` on Burn; the kernel cache directory and warming | The tiny-weight regression tests pass on Burn Flex; the real models' opt-in tests pass on Flex, CUDA and Vulkan against candle's answers |
-| B5 | Measurements and the decision: M0b's numbers per engine and device (load, speed, memory, script overhead, cold start), binary sizes, the packages' features; candle's removal if Burn holds | The numbers in this plan and Machine-Learning; the user's decision |
+| B5 | **The Mac's part done 2026-12-07** ("B5 on the Mac" below): M0b on candle (CPU with Accelerate, Metal f32 and bf16) and Burn (Flex, Metal f32 and bf16), cold start with and without the kernel cache, the binary's size with `burn` and `burn-metal`; m0b runs on either engine and falls back to the committed Opus copy of the fox recording. Open: the Linux numbers (§7) and the user's decision; candle stays until then | Measurements and the decision: M0b's numbers per engine and device (load, speed, memory, script overhead, cold start), binary sizes, the packages' features; candle's removal if Burn holds | The numbers in this plan and Machine-Learning; the user's decision |
+
+**B5 on the Mac (2026-12-07).** The M1 Pro (32 GB, macOS 27.2), release builds, M0b as
+`tests/m0b.rs` runs it (one model per process; peak memory by `/usr/bin/time -l`). Burn's Metal with its kernels
+already in CubeCL's cache (each new shape compiles once, on first use); the fox recording is the committed Opus copy
+(`target/ml-ref/audio` is not made here), so ASR's numbers compare across engines, not with M0b's of 2026-12-06.
+
+| | candle CPU+Accelerate f32 | candle Metal f32 | candle Metal bf16 | Burn Flex f32 | Burn Metal f32 | Burn Metal bf16 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Embedding: load (s) | 0.64 | 0.61 | 0.47 | 0.65 | 1.96 (with its warm-up) | 8.4 |
+| short texts, 1 / 16 a call (texts/s) | 7.3 / 13.4 | 35.3 / 158.5 | 36.8 / 145.1 | 9.3 / 17.7 | 16.8 / 57.8 | 3.7 / 6.8 |
+| 253-token texts, 1 / 16 a call (texts/s) | 3.2 / 4.2 | 4.9 / 4.3 | 4.9 / 4.2 | 1.2 / 1.5 | 4.7 / **7.0** | 1.4 / 2.7 |
+| peak memory (MB) | 3,257 | 1,471 | 1,587 | 3,359 | 1,766 | 1,620 |
+| Reranker: a pair alone / a label batched (ms) | 180 / 124 | 74 / 62 | 79 / 64 | 351 / 329 | 251 / 67 | 478 / 208 |
+| ASR: real-time factor, 5.5 s / a minute | 0.19 / 0.14 | 0.11 / 0.08 | 0.08 / 0.07 | 0.40 / 0.34 | 0.15 / 0.14 | 0.20 / 0.19 |
+| a decode step; a stream's partial (ms) | 30; 550 | 17; 279 | 12; 231 | 70; 1,062 | 37; 886 | 36; 993 |
+| peak memory (MB) | 4,450 | 2,129 | 2,194 | 4,628 | 2,238 | 2,322 |
+| TTS: first audio (ms); real-time factor | 245; 1.34 | 122; 1.08 | 113; **0.90** | 373; 3.17 | 373; 1.99 | 683; 1.84 |
+| talker / code predictor / codec a frame (ms) | 24 / 65 / 16 | 14 / 47 / 25 | 10 / 37 / 25 | 53 / 161 / 37 | 29 / 104 / 23 | 25 / 105 / 13 |
+| peak memory (MB) | 4,800 | 2,362 | 2,672 | 5,402 | 2,722 | 2,721 |
+
+- **Cold start** (Burn's Metal, the embedder, f32): the kernel cache empty, the load (with its warm-up batch) 14.1 s
+  and the first short texts 5.0/s; kept, 1.7 s and 17.2/s. Every new shape still compiles once (a stream's growing
+  window is a new shape each partial, hence its partials).
+- **The binary** (the release package, Maximal with the dev tools, aarch64 macOS; stripped / gzipped): 175.5 / 82.3
+  MiB; with `burn` (Flex) 182.3 / 83.8 (+6.8 / +1.5); with `burn-metal` 247.4 / 103.2 (+71.9 / +20.9: wgpu, naga and
+  its MSL path).
+- **What it shows.** On the Mac candle holds. Burn's Metal is ahead only on long batches (253-token texts 16 at a
+  time, 1.6×); everything made of many small operations (a decode step, the TTS code predictor, a reranked pair, short
+  texts) is 2 to 3 times slower, the per-operation cost of open point 2. Burn's bf16 is slower than its f32 on the M1
+  (no native bfloat16 before M3), where candle's is its fastest. On the CPU Flex is 2 to 2.5 times slower than candle
+  with Accelerate (Apple's AMX; Burn's `apple-amx` gemm, experimental, not tried); the spike's Ryzen had Flex at
+  candle's speed. Memory is about even (Flex a little more).
+- **Proposed for the packages (open point 1, the user's).** The Mac's builds stay candle (Metal and Accelerate), without
+  `burn-metal` (72 MB more, slower). The decision on Linux waits for §7's numbers: where Burn's CUDA and Vulkan lead
+  (the spike's batch numbers), Burn's Vulkan is the GPU that candle has no form of (AMD, Intel, Android), and CUDA's
+  run-time compile spares a toolkit-matched build; candle is not removed while it is the faster engine on a target the
+  packages serve.
 
 **B2 finished (2026-12-07, on the Mac).** The WIP's guard holds: Burn's fusion bug reproduces on Metal below the
 facade (a scratch test on Burn's own tensors: after `m.slice([0..0, 0..4]) * 3`, a `(1,4)` `a * 2`, `a + a` and
@@ -117,7 +155,8 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    operator's own, as CUDA is today (D19).
 2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
    script's own chains, or more fused blocks.
-3. Metal on the Mac desktop: Burn's `metal` against candle's.
+3. Metal on the Mac desktop: Burn's `metal` against candle's: measured (§3, "B5 on the Mac"): candle's is faster but
+   on long batches; the Mac's builds stay candle unless the user decides otherwise.
 4. `burn-cuda` and `ring`: Burn's CUDA backend links LLVM through cubecl-llvm, whose build dependency
    tracel-llvm-bundler downloads the prebuilt LLVM with ureq on rustls and `ring`, which deny.toml bans (AWS-LC is the
    one crypto library). A build-only use, not linked; `cargo deny` on the default graph is unaffected. Before a package
@@ -125,6 +164,13 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    Forks), or the LLVM files fetched another way.
 5. TF32: Burn's CUDA f32 matmul runs in TF32 (about 1e-3 relative), so 26 of the 174 ec.ml-against-PyTorch cases miss
    their 1e-4 tolerance on CUDA; no CubeCL switch found to turn it off. Per-device tolerances, or f32 kept exact.
+
+6. **rmp-serde in Cargo.lock** (since B2's 1c73a5086): moqui-core's
+   `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` refuses a lock that names rmp-serde, and
+   burn-remote (burn-dispatch's `remote` feature, never on: `cargo tree -p moqui-ml --features burn-cuda -i
+   burn-remote` prints nothing) names it, so the test fails in `cargo test --workspace`. Nothing links it. The user's
+   choice: let the guard pass a deserializer named only by a crate no build compiles (a short list: burn-remote), or
+   keep it out of the lock (a fork of burn-dispatch without `remote`, docs/Build-Test.md, Forks).
 
 ## 6. Upstream: Burn's fusion and zero-element operations
 
@@ -157,8 +203,18 @@ The issue text for tracel-ai/burn, for the user to file:
 
 ## 7. The Linux legs
 
-B3 to B5 are built and tested on the Mac (Flex and Metal). An agent on the Linux machine (Ryzen 9 9900X, RTX 5070 Ti)
-runs what the Mac cannot: written here as each phase lands.
+B2 to B5 are built and tested on the Mac (Flex and Metal). An agent on the Linux machine (Ryzen 9 9900X, RTX 5070 Ti)
+runs what the Mac cannot. Pull first (`./moq git pull`). Unverified until it does:
+
+- The `burn-vulkan` and `burn-cuda` builds of B3 to B5's code: the Mac has no Vulkan SDK or nvcc, so only `burn` and
+  `burn-metal` were built here. Start with `scripts/check-packages.sh` (nvcc on `PATH`), which lints both.
+- Burn's own attention on CUDA and Vulkan: with the default scale CubeCL may take its fused (flash) kernel, which
+  computes in half precision fragments even for f32; if the attention fixtures miss 1e-5 there, widen
+  `testdata::device_tolerance` for that device rather than the tests.
+- The Vulkan fusion bug's fix where it was found (the B2 tests below), and the KV cache's in-place write on CubeCL's
+  CUDA and Vulkan (the fifty-step memory test, `js::memory_tests`).
+
+The legs, by phase:
 
 - B2: the fusion tests on Vulkan, where the bug was found, and on CUDA:
   `MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan --lib`, and with
@@ -173,5 +229,11 @@ runs what the Mac cannot: written here as each phase lands.
   `MOQUI_ML_TEST_DEVICE` keeps one GPU's); `tests/kernel_cache.rs` with `MOQUI_ML_TEST_DEVICE=vulkan`. CUDA f32 is not
   held to the strict bounds (TF32). The audio libraries' encoder needs `target/ml-ref/audio/fox16k.wav`
   (`testdata/gen/audio.py --real`).
+- B5: M0b on the Ryzen and the RTX 5070 Ti, as on the Mac (`tests/m0b.rs`, release, one model per process under
+  `/usr/bin/time -v`): candle CPU and CUDA f32/bf16 (candle CUDA needs a toolkit the driver accepts), Burn Flex, CUDA
+  f32/bf16, Vulkan f32/f16 (`MOQUI_ML_TEST_ENGINE`, `MOQUI_ML_TEST_DEVICE`, `MOQUI_M0B_DTYPE`; run each GPU twice and
+  keep the second, CubeCL's cache warm), the cold start with `target/environment` emptied, and the release package's
+  size with `burn-vulkan` and `burn-cuda`; then the table beside the Mac's and §5's open points 1, 2, 4 and 5 for the
+  user.
 - `scripts/check-packages.sh` with nvcc on `PATH` (it lints `burn-cuda` there).
 
