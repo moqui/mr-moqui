@@ -165,12 +165,15 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 5. TF32: Burn's CUDA f32 matmul runs in TF32 (about 1e-3 relative), so 26 of the 174 ec.ml-against-PyTorch cases miss
    their 1e-4 tolerance on CUDA; no CubeCL switch found to turn it off. Per-device tolerances, or f32 kept exact.
 
-6. **rmp-serde in Cargo.lock** (since B2's 1c73a5086): moqui-core's
-   `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` refuses a lock that names rmp-serde, and
-   burn-remote (burn-dispatch's `remote` feature, never on: `cargo tree -p moqui-ml --features burn-cuda -i
-   burn-remote` prints nothing) names it, so the test fails in `cargo test --workspace`. Nothing links it. The user's
-   choice: let the guard pass a deserializer named only by a crate no build compiles (a short list: burn-remote), or
-   keep it out of the lock (a fork of burn-dispatch without `remote`, docs/Build-Test.md, Forks).
+6. **Deserializers in Cargo.lock** (since B2's 1c73a5086). moqui-core's
+   `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` refuses a lock naming one. rmp-serde is
+   named only by burn-remote (burn-dispatch's `remote` feature, never on: `cargo tree -p moqui-ml --features burn-cuda
+   -i burn-remote` prints nothing), which the guard now passes (the user's, 2026-12-07). ciborium (CBOR), which the
+   guard reached only then, is linked in every Burn build: burn-pack (burn-core's, Flex too), burn-cubecl-fusion and
+   cubecl-environment (CubeCL's kernel cache files) on the GPUs; the default build has none of it. Burn reads with it
+   its own files (packed models, the kernel cache), not request data. Open, the user's: pass it for Burn's crates
+   (the cache under `<models>/.kernels` is then a file the server deserializes), or keep Burn out of the builds the
+   guard covers until a fork drops it.
 
 ## 6. Upstream: Burn's fusion and zero-element operations
 
