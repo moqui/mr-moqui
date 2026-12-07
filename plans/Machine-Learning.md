@@ -31,7 +31,8 @@ Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design)
 [2.7 speech worker](#27-the-built-in-speech-worker), [2.8 Assist in calls](#28-assist-in-calls),
 [2.9 transcripts](#29-transcripts-of-calls-in-knowledge-or-files), [2.10 desktop and mobile](#210-desktop-and-mobile),
 [2.11 chat models](#211-chat-models)) · [3 phases](#3-phases) · [4 tests](#4-tests) · [5 decisions](#5-decisions) ·
-[6 open points](#6-open-points) · [7 later and not in scope](#7-later-and-not-in-scope)
+[6 open points](#6-open-points) · [7 later and not in scope](#7-later-and-not-in-scope) ·
+[8 Burn spike](#8-burn-spike)
 
 ## 1. What is there
 
@@ -871,3 +872,55 @@ D28 are in [Media](Media.md#5-decisions).
 - Translated captions.
 - Image models for mr-home's photo search and tags (CLIP-like), and OCR: a plan of their own on this engine.
 - Training and fine-tuning: `ec.ml` has no autograd.
+
+## 8. Burn spike
+
+2026-12-07, the user's question: Burn beside candle (candle kept for the light default build), or in its place if it
+is as efficient. Burn 0.22.1 (Oct 2026; MSRV 1.95): tensors no longer carry a backend type (a `Device` picks it at run
+time), all GPU backends are CubeCL's (CUDA, ROCm, Metal, Vulkan, WebGPU), the CPU has Flex (pure Rust, on `gemm` as
+candle is) and a CubeCL backend compiled through LLVM; ndarray and LibTorch are deprecated, and Burn's own candle
+backend is gone. The spike is `crates/moqui-ml-burn-spike`, a workspace of its own (its README says how to run it).
+
+**What it measured.** Qwen3-Embedding-0.6B's transformer over one batch of 5 texts of 253 tokens, the bf16
+checkpoint: on candle as moqui-ml runs the embedder (the fused `DecoderLayer` of `qwen3_embed.js`), and on Burn from its
+tensor ops and fused `attention`; each pooled vector against candle's CPU f32 run. Ryzen 9 9900X (12 cores,
+AVX-512), RTX 5070 Ti; release builds; medians.
+
+| Backend | dtype | 5 × 253 tokens | 1 × 16 tokens | First call (cold) | Worst row cosine |
+| --- | --- | --- | --- | --- | --- |
+| candle CPU (production) | f32 | 2,030 ms | 128 ms | 2.0 s | reference |
+| Burn Flex (`rayon`, `simd`) | f32 | 2,273 ms | 83 ms | 2.2 s | 1.000000 |
+| Burn CubeCL CPU (LLVM) | f32 | 7,307 ms | | 22.7 s | 1.000000 |
+| candle CUDA | f32 / bf16 | 128 / 40 ms | 5 ms (bf16) | 0.1–0.2 s | 1.0 / 0.99980 |
+| Burn CUDA | f32 / bf16 / f16 | 54 / 34 / 34 ms | 12 ms (f16) | 12–27 s; 1.2 s cached | 0.9999991 / 0.99923 / 1.0 |
+| Burn Vulkan (RTX 5070 Ti) | f32 / f16 | 116 / 41 ms | 12 ms (f16) | 7–17 s; 0.5 s cached | 1.0 / 1.0 |
+| Burn Vulkan (the Ryzen's iGPU, RADV) | f32 / f16 | 20.2 / 13.9 s | | 47–62 s | 1.0 / 1.0 |
+
+Binary (the spike, stripped; each has candle's CPU path through moqui-ml): Flex only 7.4 MB; with Vulkan 74.5 MB (wgpu,
+naga, its SPIR-V compiler); with Burn CUDA 125.8 MB and with the CubeCL CPU 119.7 MB (both link LLVM, which
+`tracel-llvm-bundler` downloads prebuilt at build time); candle CUDA 67.6 MB. Peak memory at f32 on the CPU: candle
+2.6 GB, Flex 4.0 GB (the spike reads the file whole and copies each weight to transpose it; candle maps it).
+
+**Findings.**
+- Flex is as efficient as candle on the CPU: 11% slower on the batch, 35% faster on a short query. It needs Burn's
+  `rayon` and `simd` features (off without Burn's defaults: 10.5 s on one thread).
+- The CubeCL CPU backend is not a candidate: 3.6× slower, a 23 s first call, and LLVM in the binary.
+- Burn CUDA is faster warm on a batch (2.4× at f32, where it uses TF32; 1.2× at bf16) and slower on a short query
+  (per-operation overhead). It runs on this machine's CUDA 13.2 driver with no workaround (it compiles at run time with
+  NVRTC), where candle's toolkit-13.3 PTX is refused.
+- Vulkan works: the NVIDIA cards, and the Ryzen's integrated GPU through Mesa's RADV (correct, slow on 2 compute
+  units), which candle cannot use at all; Android and Intel GPUs go the same way.
+- Cold start: CubeCL compiles and autotunes each new shape on first use (7–27 s on these GPUs). Its `persistence`
+  feature keeps both on disk (0.5–1.2 s after): by default under the outermost Cargo workspace's `target/environment`,
+  else `~/.cache/cubecl`; a server would set the directory under its runtime, and could warm the common shapes (an
+  embedder's batch buckets) at load.
+- Reduced precision is the device's: `device.configure(FloatDType::F16)` before any tensor; a `cast` alone left the
+  weights at f32. NVIDIA's Vulkan has no bf16 (`supports_dtype` says so), and casting to it anyway crashed the 595
+  driver's shader compiler.
+- The `ec.ml` layer can sit on Burn without per-rank code: the typed `Tensor<D>` has a compile-time rank, but the
+  dispatch backend (`burn_dispatch::Dispatch`, its `DispatchTensor` and `FloatTensorOps`) takes run-time shapes. The
+  spike's `Dyn` runs matmul, softmax, exp, add, swap_dims, reshape, slice, cat and sum at ranks 2 to 6 chosen at run
+  time, equal to candle's on Flex and within 5e-7 on Vulkan.
+- Not measured: quantized and GGUF models (Burn dequantizes before each operation, and reads no GGUF), Metal, ROCm,
+  the speech models' scripts, and `ec.ml`'s own overhead on Burn.
+

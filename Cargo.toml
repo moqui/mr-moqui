@@ -63,6 +63,8 @@ exclude = [
     "runtime/components/test",
     "runtime/components/dev",
     "crates/moqui-desktop",
+    # The Burn spike (plans/Machine-Learning.md §8): a workspace and lockfile of its own, out of every lint and test.
+    "crates/moqui-ml-burn-spike",
 ]
 
 [workspace.package]
