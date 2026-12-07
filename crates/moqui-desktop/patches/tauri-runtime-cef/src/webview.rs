@@ -748,6 +748,9 @@ impl<T: UserEvent> WinitCefApp<T> {
     *live_browsers += 1;
     appwindow.children.push(child);
     layout_app_window(appwindow);
+    // MR Moqui patch: the browser view takes the keyboard from GTK's focus proxy (patches/README.md).
+    #[cfg(target_os = "linux")]
+    appwindow.focus_browser_from_proxy();
     Ok(())
   }
 

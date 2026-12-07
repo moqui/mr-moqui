@@ -5,6 +5,14 @@ crate's published source, less its tests, with the changes below marked `MR Moqu
 
 ## tauri-runtime-cef 3.0.0-alpha.7
 
+On Linux under X11 (seen with KDE's KWin), GTK can leave the keyboard focus on its one-pixel focus proxy when a window
+opens or is activated again, so what the person types reaches no page (the installed AppImage on KDE X11,
+plans/Mobile-Desktop-Exit-Checks.md). A window's one browser view, when it is mapped, takes the focus from that proxy or
+from the toplevel; any other focus (another window, a GTK control, one view of several) is left alone.
+
+- `src/platform/linux/window.rs`: `AppWindow::focus_browser_from_proxy`.
+- `src/runtime.rs` (a window's `Focused(true)`) and `src/webview.rs` (a browser added to a window): its calls.
+
 On macOS every webview is CEF's Alloy style, which has no screen picker and refuses desktop capture
 (docs/ui/Desktop-Client.md "Screen share"). The app shows its own list of displays and windows (`src/capture.rs`), and
 the page asks for the one picked by its desktop media id (`getUserMedia` with `chromeMediaSource: "desktop"`).

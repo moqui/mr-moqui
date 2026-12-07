@@ -186,6 +186,54 @@ impl AppWindow {
     window_xid(self.window.as_ref())
   }
 
+  /// MR Moqui patch (patches/README.md): on X11 GTK can leave the keyboard on
+  /// its one-pixel focus proxy after the window manager activates the window.
+  /// The window's one mapped browser takes it from that proxy, or from the
+  /// toplevel; another window, a GTK control or one view of several keep it.
+  pub(crate) fn focus_browser_from_proxy(&self) {
+    let [child] = self.children.as_slice() else { return };
+    if child.offscreen.is_some() {
+      return;
+    }
+    let top = self.xid();
+    use cef::ImplBrowserHost;
+    let browser = child.host.window_handle() as c_ulong;
+    // SAFETY: Xlib calls on CEF's open display; the child list XQueryTree gives
+    // is freed once, and an attribute struct is read only after
+    // XGetWindowAttributes filled it.
+    super::utils::with_cef_display((), |xlib, display| unsafe {
+      let (mut focus, mut revert) = (0, 0);
+      (xlib.XGetInputFocus)(display, &mut focus, &mut revert);
+      if focus <= 1 || focus == browser || browser == 0 {
+        return;
+      }
+      if focus != top {
+        let (mut root, mut parent, mut count) = (0, 0, 0);
+        let mut children = std::ptr::null_mut();
+        let ok = (xlib.XQueryTree)(display, focus, &mut root, &mut parent, &mut children, &mut count);
+        if !children.is_null() {
+          (xlib.XFree)(children.cast());
+        }
+        if ok == 0 || parent != top {
+          return;
+        }
+        let mut attr = std::mem::MaybeUninit::uninit();
+        if (xlib.XGetWindowAttributes)(display, focus, attr.as_mut_ptr()) == 0 {
+          return;
+        }
+        let attr = attr.assume_init();
+        if attr.width != 1 || attr.height != 1 {
+          return;
+        }
+      }
+      let mut attr = std::mem::MaybeUninit::uninit();
+      if (xlib.XGetWindowAttributes)(display, browser, attr.as_mut_ptr()) != 0
+        && attr.assume_init().map_state == x11_dl::xlib::IsViewable {
+        (xlib.XSetInputFocus)(display, browser, x11_dl::xlib::RevertToParent, x11_dl::xlib::CurrentTime);
+      }
+    });
+  }
+
   pub(crate) fn raise_native(&self) {
     super::utils::activate_window(self.xid());
   }

@@ -2420,6 +2420,11 @@ impl<T: UserEvent> ApplicationHandler for WinitCefApp<T> {
         );
       }
       WinitWindowEvent::Focused(focused) => {
+        // MR Moqui patch: the browser view takes the keyboard from GTK's focus proxy (patches/README.md).
+        #[cfg(target_os = "linux")]
+        if focused {
+          appwindow.focus_browser_from_proxy();
+        }
         self.emit_window_event(window_id, WindowEvent::Focused(focused));
       }
       WinitWindowEvent::ThemeChanged(theme) => {
