@@ -73,8 +73,8 @@ fn full(value: f64, dims: &[usize], dtype: DType, device: &Device, name: &str) -
         Tensor::zeros(dims, dtype, device)
     } else if value == 1.0 {
         Tensor::ones(dims, dtype, device)
-    } else if device.is_metal() || device.is_vulkan() {
-        // made at f64 on the engine's CPU and then moved: Metal and Vulkan have no f64
+    } else if device.is_metal() || !device.supports_dtype(DType::F64) {
+        // made at f64 on the engine's CPU and then moved: Metal and some Vulkan GPUs have no f64
         Tensor::full(value, dims, &device.host())
             .and_then(|t| t.to_dtype(dtype))
             .and_then(|t| t.to_device(device))

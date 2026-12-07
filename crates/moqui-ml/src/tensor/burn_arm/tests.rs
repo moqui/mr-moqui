@@ -276,6 +276,31 @@ fn edge_cases_give_candles_answers() {
             .unwrap()
     };
     assert!(empty(&burn()).is_nan() && empty(&Device::Cpu).is_nan());
+    // an empty sum is 0 (Burn's fusion would leave a full after a [0]-shaped op unset on Vulkan)
+    assert_eq!(
+        Tensor::zeros(0, DType::F32, &burn())
+            .unwrap()
+            .sum_all()
+            .unwrap()
+            .to_scalar::<f32>()
+            .unwrap(),
+        0.0
+    );
+    assert_eq!(
+        Tensor::zeros(0, DType::U32, &burn())
+            .unwrap()
+            .sum_all()
+            .unwrap()
+            .to_scalar::<u32>()
+            .unwrap(),
+        0
+    );
+    // powf of an exponent Burn's scalar power cannot take as an i64
+    let (cp, bp) = both(&[1.0, 2.0, 3.5, 0.5, -1.0, -2.0, 0.0], &[7]);
+    for e in [f64::INFINITY, f64::NEG_INFINITY, 1e19, -1e19] {
+        let (rc, rb) = (flat(&cp.powf(e).unwrap()), flat(&bp.powf(e).unwrap()));
+        assert_eq!(rc, rb, "powf({e})");
+    }
     let odd = Tensor::full(f32::NAN, 2, &burn()).unwrap().to_vec1::<f32>().unwrap();
     assert!(odd.iter().all(|v| v.is_nan()), "{odd:?}");
     let inf = Tensor::full(f32::NEG_INFINITY, 2, &burn())
@@ -285,6 +310,10 @@ fn edge_cases_give_candles_answers() {
     assert_eq!(inf, [f32::NEG_INFINITY; 2]);
     let refused = |t: &Tensor| t.where_cond(t, t).unwrap_err().to_string();
     assert_eq!(refused(&b), refused(&c));
+    // the shapes are checked before the condition's dtype, as candle's
+    let (c2, b2) = both(&[1.0, 2.0], &[2]);
+    let mismatch = |x: &Tensor, y: &Tensor| x.where_cond(y, y).unwrap_err().to_string();
+    assert_eq!(mismatch(&b, &b2), mismatch(&c, &c2));
 }
 
 /// A dtype the test device does not compute in (bf16 on NVIDIA's Vulkan), made on the host, is refused on its way

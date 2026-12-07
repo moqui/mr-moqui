@@ -355,6 +355,17 @@ impl BurnTensor {
     pub fn powf(&self, e: f64) -> Result<BurnTensor> {
         self.float_only("powf")?;
         let t = self.inner();
+        // Burn's scalar power takes a whole exponent as an i64 (to_i64 unwrapped): an infinite one, or one past
+        // i64 (an even number, as every f64 past 2^53 is), goes as a tensor of the exponent over |x|, with Rust's
+        // powf's 1 for |x| = 1 (a GPU's exp(e log x) gives NaN there)
+        if !e.is_finite() || e.abs() >= 9.223_372_036_854_776e18 {
+            let a = self.abs()?;
+            let exponent = BurnTensor::filled(&self.dims, self.dtype, e, &self.device())?.inner();
+            let base = a.inner();
+            let p = self.like(run("powf", || Dispatch::float_powf(base, exponent))?)?;
+            let one = BurnTensor::filled(&self.dims, self.dtype, 1.0, &self.device())?;
+            return a.eq(Rhs::Scalar(1.0))?.where_cond(&one, &p);
+        }
         self.like(run("powf", || Dispatch::float_powf_scalar(t, Scalar::Float(e)))?)
     }
 
@@ -511,11 +522,11 @@ impl BurnTensor {
 
     /// `on_true` where `self` is not zero, else `on_false`; all three of one shape, as candle's.
     pub fn where_cond(&self, on_true: &BurnTensor, on_false: &BurnTensor) -> Result<BurnTensor> {
+        self.same_shape(on_true, "where_cond")?;
+        on_true.same_shape(on_false, "where_cond")?;
         if self.is_float() {
             return Err(CandleError::UnsupportedDTypeForOp(self.dtype.to_candle(), "where-cond").into());
         }
-        self.same_shape(on_true, "where_cond")?;
-        on_true.same_shape(on_false, "where_cond")?;
         on_true.same_dtype(on_false, "where_cond")?;
         let bd = self.bool_dtype();
         let c = self.inner();
@@ -598,9 +609,18 @@ impl BurnTensor {
 
     pub fn sum_all(&self) -> Result<BurnTensor> {
         if self.dims.iter().product::<usize>() == 0 {
-            return BurnTensor::filled(&[], self.dtype, 0.0, &self.device());
+            return self.empty_result(0.0);
         }
         self.all("sum_all", Dispatch::float_sum, Dispatch::int_sum)
+    }
+
+    /// The rank 0 answer of a reduction over no elements (`value` at the tensor's dtype), uploaded as data rather than
+    /// made by `full`. Burn 0.22.1's fusion (CubeCL's Vulkan) fuses a `[1]` full with the pending `[0]`-shaped
+    /// operation it follows (1 broadcasts to 0), runs the kernel on no threads and leaves the output unset: zeros(0)
+    /// then full(5.0) reads 1.0 (an upstream bug).
+    fn empty_result(&self, value: f64) -> Result<BurnTensor> {
+        let host = candle_core::Tensor::new(value, &candle_core::Device::Cpu)?.to_dtype(self.dtype.to_candle())?;
+        BurnTensor::from_candle_cpu(&host, &self.device())
     }
 
     /// The sum over the element count, as candle's (an `affine` at the dtype: an integer tensor's is 0 past one
@@ -608,10 +628,8 @@ impl BurnTensor {
     pub fn mean_all(&self) -> Result<BurnTensor> {
         let count = self.dims.iter().product::<usize>();
         if count == 0 {
-            // candle's 0 * inf, uploaded as data: a GPU kernel may not keep a NaN (WGSL has no NaN constant)
-            let empty = if self.is_float() { f64::NAN } else { 0.0 };
-            let host = candle_core::Tensor::new(empty, &candle_core::Device::Cpu)?.to_dtype(self.dtype.to_candle())?;
-            return BurnTensor::from_candle_cpu(&host, &self.device());
+            // candle's 0 * inf: NaN for floats, 0 for integers (u32::MAX times 0)
+            return self.empty_result(if self.is_float() { f64::NAN } else { 0.0 });
         }
         self.sum_all()?.affine(1.0 / count as f64, 0.0)
     }

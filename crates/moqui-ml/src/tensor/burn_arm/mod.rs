@@ -281,12 +281,6 @@ impl BurnTensor {
     /// A tensor of `dims` and `dtype` filled with `value`.
     pub fn filled(dims: &[usize], dtype: DType, value: f64, device: &BurnDevice) -> Result<BurnTensor> {
         device.check_dtype(dtype, "full")?;
-        if !value.is_finite() {
-            // uploaded as data: a GPU kernel may not keep a NaN or an infinity as a constant (WGSL has neither)
-            let host =
-                candle_core::Tensor::full(value, dims, &candle_core::Device::Cpu)?.to_dtype(dtype.to_candle())?;
-            return BurnTensor::from_candle_cpu(&host, device);
-        }
         let shape = burn_shape(dims);
         let d = device.dispatch();
         let t = if dtype.is_float() {
