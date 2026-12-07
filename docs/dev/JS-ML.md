@@ -83,8 +83,8 @@ not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 A typed array keeps its kind: `Float32Array` float32, `Float64Array` float64, `Int32Array` int32, `Int16Array`
 int16, `Uint8Array` uint8, `Uint32Array` uint32, `BigInt64Array` int64. The dtype names are PyTorch's
 (`'float32'`, `'float16'`, `'bfloat16'`, `'float64'`, `'int64'`, `'int32'`, `'int16'`, `'uint8'`, `'uint32'`;
-`'bool'` is `'uint8'`), also as constants (`ec.ml.float16`). A device is `'cpu'`, `'metal'`, `'cuda:1'` or `'auto'`;
-the session's device is the default.
+`'bool'` is `'uint8'`), also as constants (`ec.ml.float16`). A device is `'cpu'`, `'metal'`, `'cuda:1'`, `'vulkan'` or
+`'auto'`, of the session's engine ([Devices](#devices)); the session's device is the default.
 
 ## A tensor
 
@@ -283,6 +283,11 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 `ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default}`; the session's is
 `default`. The hardware detection may add to each entry.
+
+The devices are of the session's tensor engine, `ml@engine` ([Built-in models](../ai/Built-In-Models.md#the-engine-and-its-settings)):
+on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda` and `vulkan` (`vulkan:1` for the second
+discrete GPU). A script reads the same on either: the dtypes, the results (a comparison gives `uint8`), the errors.
+Tensors of two engines do not meet in one session, and `x.to('metal')` on Burn (or `'vulkan'` on candle) is an error.
 
 ## Memory
 
