@@ -12,21 +12,22 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The crate's one tensor type (plans/ML-Burn-Engine.md §2, phase B1): [`Tensor`], [`DType`], [`Device`] and the shape
-//! vocabulary, with candle's names and semantics (explicit `broadcast_*`, `narrow`, `dims`, `to_dtype`, …), so the rest
-//! of the crate is written once for every engine.
+//! The crate's one tensor type (plans/ML-Burn-Engine.md §2, phases B1 and B2): [`Tensor`], [`DType`], [`Device`] and the
+//! shape vocabulary, with candle's names and semantics (explicit `broadcast_*`, `narrow`, `dims`, `to_dtype`, …), so the
+//! rest of the crate is written once for every engine.
 //!
-//! `Tensor` is an engine enum. Today its one arm is candle's; a second (Burn's, behind a `burn` feature) is phase B2's.
-//! Each operation is a `match` over the arms that passes straight through to the engine (inline, no copy); with two
-//! arms, an operation over tensors of two engines is an error naming both. The files split by seam: [`create`] (zeros,
-//! ranges, from host data, cat and stack), [`elementwise`] (unary, binary, broadcast, comparisons, `where_cond`),
-//! [`reduce`] (sums, means, extremes, `cumsum`), [`layout`] (reshape, narrow, transpose, indexing and gathering),
-//! [`convert`] (dtypes, devices, host vectors, safetensors) and [`nn`] (matmul, convolutions and the candle_nn
-//! functions).
+//! `Tensor` is an engine enum: candle's arm, and with the `burn` feature Burn's (`burn_arm`, over the dispatch
+//! backend's tensor). A [`Device`] carries its engine and makes tensors of it; which engine a process uses is
+//! `ml@engine` ([`Engine`]). Each operation is a `match` over the arms that passes straight through to the engine (inline,
+//! no copy); an operation over tensors of two engines is an error naming both ([`Error::mixed`]). The files split by
+//! seam: [`create`] (zeros, ranges, from host data, cat and stack), [`elementwise`] (unary, binary, broadcast,
+//! comparisons, `where_cond`), [`reduce`] (sums, means, extremes, `cumsum`), [`layout`] (reshape, narrow, transpose,
+//! indexing and gathering), [`convert`] (dtypes, devices, host vectors, safetensors) and [`nn`] (matmul, convolutions and
+//! the candle_nn functions).
 //!
 //! What still reaches past this API into candle itself (the CPU fast paths' storage reads, a `CustomOp1`, quantized
-//! weights, GGUF files) goes through [`Tensor::as_candle`], [`Tensor::from_candle`] and the `Tensor::Candle` arm, so a
-//! second engine finds every place that needs its own implementation by those names.
+//! weights, GGUF files) goes through [`Tensor::as_candle`], [`Tensor::from_candle`] and the `Tensor::Candle` arm; a Burn
+//! tensor takes the general path there, or is refused with "not on burn yet" where phase B3 gives it its own.
 
 use std::fmt;
 
@@ -39,6 +40,8 @@ macro_rules! unary {
             pub fn $name(&self) -> Result<Tensor> {
                 match self {
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name()?)),
+                    #[cfg(feature = "burn")]
+                    Tensor::Burn(t) => Ok(Tensor::Burn(t.$name()?)),
                 }
             }
         )*
@@ -54,6 +57,10 @@ macro_rules! binary {
             pub fn $name(&self, rhs: &Tensor) -> Result<Tensor> {
                 match (self, rhs) {
                     (Tensor::Candle(a), Tensor::Candle(b)) => Ok(Tensor::Candle(a.$name(b)?)),
+                    #[cfg(feature = "burn")]
+                    (Tensor::Burn(a), Tensor::Burn(b)) => Ok(Tensor::Burn(a.$name(b)?)),
+                    #[cfg(feature = "burn")]
+                    (a, b) => Err(Error::mixed(stringify!($name), &[a, b])),
                 }
             }
         )*
@@ -69,12 +76,16 @@ macro_rules! along_dim {
             pub fn $name<I: Dim>(&self, dim: I) -> Result<Tensor> {
                 match self {
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dim)?)),
+                    #[cfg(feature = "burn")]
+                    Tensor::Burn(t) => Ok(Tensor::Burn(t.$name(dim)?)),
                 }
             }
         )*
     };
 }
 
+#[cfg(feature = "burn")]
+pub mod burn_arm;
 pub mod convert;
 pub mod create;
 pub mod elementwise;
@@ -96,9 +107,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// adds the operation's name and its operands.
 #[derive(Debug)]
 pub enum Error {
-    /// candle's error.
+    /// candle's error; also the facade's own checks of shapes, dims and dtypes on the Burn arm, so both engines refuse
+    /// a bad operation with one text.
     Candle(candle_core::Error),
-    /// A check of the facade's own (shapes that do not broadcast, two engines in one operation).
+    /// A check of the facade's own (shapes that do not broadcast, two engines in one operation, an operation Burn does
+    /// not have yet), or what Burn said when it failed.
     Msg(String),
 }
 
@@ -106,6 +119,24 @@ impl Error {
     /// A message of the facade's own.
     pub fn msg(message: impl fmt::Display) -> Self {
         Error::Msg(message.to_string())
+    }
+
+    /// `op` given tensors of two engines, naming both.
+    pub fn mixed(op: &str, operands: &[&Tensor]) -> Self {
+        let first = operands.first().map_or(Engine::Candle, |t| t.engine());
+        let other = operands
+            .iter()
+            .map(|t| t.engine())
+            .find(|e| *e != first)
+            .unwrap_or(first);
+        Error::Msg(format!(
+            "{op}: a {first} tensor and a {other} tensor in one operation (tensors of two engines do not mix)"
+        ))
+    }
+
+    /// `op`, which the Burn arm does not have until a later phase (plans/ML-Burn-Engine.md §3, B3).
+    pub fn not_on_burn(op: &str) -> Self {
+        Error::Msg(format!("not on burn yet: {op}"))
     }
 }
 
@@ -127,17 +158,67 @@ impl From<candle_core::Error> for Error {
     }
 }
 
+/// A tensor engine: candle (the default) or Burn, as `ml@engine` names it (plans/ML-Burn-Engine.md §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Engine {
+    #[default]
+    Candle,
+    Burn,
+}
+
+impl Engine {
+    /// `candle` or `burn`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Engine::Candle => "candle",
+            Engine::Burn => "burn",
+        }
+    }
+
+    /// Whether this binary was built with the engine (candle always; Burn with the `burn` feature).
+    pub fn built(self) -> bool {
+        match self {
+            Engine::Candle => true,
+            Engine::Burn => cfg!(feature = "burn"),
+        }
+    }
+}
+
+impl fmt::Display for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Engine {
+    type Err = String;
+
+    /// `candle` or `burn`, any case.
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "candle" => Ok(Engine::Candle),
+            "burn" => Ok(Engine::Burn),
+            _ => Err(format!("unknown engine '{}': candle or burn", s.trim())),
+        }
+    }
+}
+
 /// A tensor: an n-dimensional array of one dtype on one device, cheap to clone (its storage is shared).
 #[derive(Clone)]
 pub enum Tensor {
     /// A candle tensor.
     Candle(candle_core::Tensor),
+    /// A Burn tensor.
+    #[cfg(feature = "burn")]
+    Burn(burn_arm::BurnTensor),
 }
 
 impl fmt::Debug for Tensor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Tensor::Candle(t) => fmt::Debug::fmt(t, f),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => fmt::Debug::fmt(t, f),
         }
     }
 }
@@ -146,23 +227,20 @@ impl fmt::Display for Tensor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Tensor::Candle(t) => fmt::Display::fmt(t, f),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => fmt::Display::fmt(t, f),
         }
-    }
-}
-
-impl From<candle_core::Tensor> for Tensor {
-    #[inline]
-    fn from(t: candle_core::Tensor) -> Self {
-        Tensor::Candle(t)
     }
 }
 
 /// The candle escape: a candle tensor in and out, for the code that reaches past the facade into candle itself.
 impl Tensor {
-    /// A candle tensor as a facade tensor.
+    /// A candle tensor as a facade tensor. Its dtype must be one [`DType`] names (candle's dtype enum may grow): every
+    /// tensor of the candle arm has one, which [`Tensor::dtype`] relies on.
     #[inline]
-    pub fn from_candle(t: candle_core::Tensor) -> Self {
-        Tensor::Candle(t)
+    pub fn from_candle(t: candle_core::Tensor) -> Result<Self> {
+        DType::from_candle(t.dtype())?;
+        Ok(Tensor::Candle(t))
     }
 
     /// The candle tensor, when this is one: the CPU fast paths and candle's own types (a `CustomOp1`, `QMatMul`) take
@@ -171,16 +249,30 @@ impl Tensor {
     pub fn as_candle(&self) -> Option<&candle_core::Tensor> {
         match self {
             Tensor::Candle(t) => Some(t),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(_) => None,
         }
     }
 }
 
 /// The properties of a tensor.
 impl Tensor {
+    /// The engine the tensor is of.
+    #[inline]
+    pub fn engine(&self) -> Engine {
+        match self {
+            Tensor::Candle(_) => Engine::Candle,
+            #[cfg(feature = "burn")]
+            Tensor::Burn(_) => Engine::Burn,
+        }
+    }
+
     #[inline]
     pub fn dims(&self) -> &[usize] {
         match self {
             Tensor::Candle(t) => t.dims(),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => t.dims(),
         }
     }
 
@@ -191,23 +283,52 @@ impl Tensor {
 
     #[inline]
     pub fn elem_count(&self) -> usize {
-        match self {
-            Tensor::Candle(t) => t.elem_count(),
-        }
+        self.dims().iter().product()
     }
 
     #[inline]
     pub fn dtype(&self) -> DType {
         match self {
-            Tensor::Candle(t) => DType::from_candle(t.dtype()),
+            // Tensor::from_candle admits only the dtypes DType names, and candle's own operations make no others
+            Tensor::Candle(t) => {
+                DType::from_candle(t.dtype()).expect("a candle tensor of the facade has a named dtype")
+            }
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => t.dtype(),
         }
     }
 
-    /// The device the tensor is on.
+    /// The device the tensor is on. A GPU device is a clone; [`Tensor::is_cpu`] and [`Tensor::on_device`] ask without
+    /// one.
     #[inline]
     pub fn device(&self) -> Device {
         match self {
             Tensor::Candle(t) => Device::from_candle(t.device()),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => Device::Burn(t.device()),
+        }
+    }
+
+    /// Whether the tensor is on the CPU (candle's, or Burn's Flex).
+    #[inline]
+    pub fn is_cpu(&self) -> bool {
+        match self {
+            Tensor::Candle(t) => t.device().is_cpu(),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => t.is_cpu(),
+        }
+    }
+
+    /// Whether the tensor is on `device`.
+    #[inline]
+    pub fn on_device(&self, device: &Device) -> bool {
+        match (self, device) {
+            (Tensor::Candle(t), Device::Cpu) => t.device().is_cpu(),
+            (Tensor::Candle(t), Device::Candle(gpu)) => t.device().same_device(&gpu.0),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), Device::Burn(d)) => t.on(d),
+            #[cfg(feature = "burn")]
+            _ => false,
         }
     }
 
@@ -215,57 +336,62 @@ impl Tensor {
     pub fn is_contiguous(&self) -> bool {
         match self {
             Tensor::Candle(t) => t.is_contiguous(),
+            // Burn keeps its own layouts and copies where an operation needs one
+            #[cfg(feature = "burn")]
+            Tensor::Burn(_) => true,
         }
     }
 
     /// The size of dim `dim`.
     #[inline]
     pub fn dim<I: Dim>(&self, dim: I) -> Result<usize> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dim(dim)?),
+        let at = dim.to_index(&Shape::from_dims(self.dims()), "dim")?;
+        Ok(self.dims()[at])
+    }
+
+    /// The dims, which must be `n`, or candle's error.
+    fn dims_n(&self, n: usize) -> Result<&[usize]> {
+        let dims = self.dims();
+        if dims.len() == n {
+            Ok(dims)
+        } else {
+            Err(candle_core::Error::UnexpectedNumberOfDims {
+                expected: n,
+                got: dims.len(),
+                shape: Shape::from_dims(dims),
+            }
+            .into())
         }
     }
 
     #[inline]
     pub fn dims0(&self) -> Result<()> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dims0()?),
-        }
+        self.dims_n(0).map(|_| ())
     }
 
     #[inline]
     pub fn dims1(&self) -> Result<usize> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dims1()?),
-        }
+        self.dims_n(1).map(|d| d[0])
     }
 
     #[inline]
     pub fn dims2(&self) -> Result<(usize, usize)> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dims2()?),
-        }
+        self.dims_n(2).map(|d| (d[0], d[1]))
     }
 
     #[inline]
     pub fn dims3(&self) -> Result<(usize, usize, usize)> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dims3()?),
-        }
+        self.dims_n(3).map(|d| (d[0], d[1], d[2]))
     }
 
     #[inline]
     pub fn dims4(&self) -> Result<(usize, usize, usize, usize)> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dims4()?),
-        }
+        self.dims_n(4).map(|d| (d[0], d[1], d[2], d[3]))
     }
 
     #[inline]
     pub fn dims5(&self) -> Result<(usize, usize, usize, usize, usize)> {
-        match self {
-            Tensor::Candle(t) => Ok(t.dims5()?),
-        }
+        self.dims_n(5).map(|d| (d[0], d[1], d[2], d[3], d[4]))
     }
 }
 
@@ -333,10 +459,10 @@ impl DType {
         }
     }
 
-    /// The dtype of candle's `dtype`.
+    /// The dtype of candle's `dtype`, or an error for one candle added after these (its enum is non-exhaustive).
     #[inline]
-    pub fn from_candle(dtype: candle_core::DType) -> Self {
-        match dtype {
+    pub fn from_candle(dtype: candle_core::DType) -> Result<Self> {
+        Ok(match dtype {
             candle_core::DType::U8 => DType::U8,
             candle_core::DType::U32 => DType::U32,
             candle_core::DType::I16 => DType::I16,
@@ -351,8 +477,8 @@ impl DType {
             candle_core::DType::F6E3M2 => DType::F6E3M2,
             candle_core::DType::F4 => DType::F4,
             candle_core::DType::F8E8M0 => DType::F8E8M0,
-            other => unreachable!("candle {other:?}: candle 0.11's dtypes are all mapped"),
-        }
+            other => return Err(Error::msg(format!("candle's dtype {other:?} has no dtype here"))),
+        })
     }
 }
 
@@ -367,9 +493,8 @@ impl std::str::FromStr for DType {
 
     /// A dtype by its name, as [`DType::as_str`] writes it.
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        s.parse::<candle_core::DType>()
-            .map(DType::from_candle)
-            .map_err(|e| e.to_string())
+        let dtype = s.parse::<candle_core::DType>().map_err(|e| e.to_string())?;
+        DType::from_candle(dtype).map_err(|e| e.to_string())
     }
 }
 
@@ -378,7 +503,8 @@ impl std::str::FromStr for DType {
 pub trait WithDType: candle_core::WithDType {
     /// The element type's dtype.
     fn dtype() -> DType {
-        DType::from_candle(<Self as candle_core::WithDType>::DTYPE)
+        // candle's host element types are all of dtypes DType names (its non-exhaustive enum grows by storage types)
+        DType::from_candle(<Self as candle_core::WithDType>::DTYPE).expect("a host element type of a named dtype")
     }
 }
 
@@ -394,66 +520,83 @@ pub trait FloatDType: candle_core::FloatDType {}
 
 impl<T: candle_core::FloatDType> FloatDType for T {}
 
-/// The right side of a comparison, `maximum`, `minimum` or `clamp`: a tensor, or a host scalar taken at the left
-/// side's dtype and shape.
-pub trait TensorOrScalar {
-    /// What candle takes for it.
-    type Candle<'a>: candle_core::scalar::TensorOrScalar
-    where
-        Self: 'a;
-
-    fn to_candle(&self) -> Self::Candle<'_>;
+/// The right side of a comparison, `maximum`, `minimum` or `clamp`: a tensor, or a host scalar taken at the left side's
+/// dtype and shape. Engine-neutral: each arm reads it its own way.
+#[derive(Debug, Clone, Copy)]
+pub enum TensorOrScalar<'a> {
+    Tensor(&'a Tensor),
+    Scalar(f64),
 }
 
-impl TensorOrScalar for &Tensor {
-    type Candle<'a>
-        = &'a candle_core::Tensor
-    where
-        Self: 'a;
-
+impl<'a> From<&'a Tensor> for TensorOrScalar<'a> {
     #[inline]
-    fn to_candle(&self) -> &candle_core::Tensor {
-        match self {
-            Tensor::Candle(t) => t,
-        }
+    fn from(t: &'a Tensor) -> Self {
+        TensorOrScalar::Tensor(t)
     }
 }
 
-impl<T: WithDType> TensorOrScalar for T {
-    type Candle<'a>
-        = T
-    where
-        Self: 'a;
-
+impl<T: WithDType> From<T> for TensorOrScalar<'_> {
     #[inline]
-    fn to_candle(&self) -> T {
-        *self
+    fn from(value: T) -> Self {
+        TensorOrScalar::Scalar(value.to_f64())
     }
 }
 
-/// A device tensors live on: the CPU, or a GPU as an engine opened it.
+/// A GPU device candle opened, CUDA or Metal: never candle's CPU, which is [`Device::Cpu`] alone (only
+/// [`Device::from_candle`] makes one, so the CPU has one spelling).
+#[derive(Debug, Clone)]
+pub struct CandleGpu(candle_core::Device);
+
+impl CandleGpu {
+    /// candle's device.
+    #[inline]
+    pub fn as_candle(&self) -> &candle_core::Device {
+        &self.0
+    }
+}
+
+/// A device tensors live on, of one engine: candle's CPU, a GPU candle opened, or a device of Burn's. The creation
+/// functions ([`create`]) make a tensor of the device's engine.
 #[derive(Debug, Clone)]
 pub enum Device {
-    /// The CPU (candle's).
+    /// The CPU, candle's.
     Cpu,
-    /// A device candle opened: a CUDA or Metal GPU, never the CPU (that is [`Device::Cpu`]).
-    Candle(candle_core::Device),
+    /// A GPU candle opened.
+    Candle(CandleGpu),
+    /// A device of Burn's: Flex (the CPU), CUDA or Vulkan.
+    #[cfg(feature = "burn")]
+    Burn(burn_arm::BurnDevice),
 }
 
-/// candle's CPU device, borrowed by [`Device::as_candle`].
-static CANDLE_CPU: candle_core::Device = candle_core::Device::Cpu;
-
 impl Device {
+    /// The engine the device's tensors are of.
+    #[inline]
+    pub fn engine(&self) -> Engine {
+        match self {
+            Device::Cpu | Device::Candle(_) => Engine::Candle,
+            #[cfg(feature = "burn")]
+            Device::Burn(_) => Engine::Burn,
+        }
+    }
+
+    /// Whether the device is the CPU (candle's, or Burn's Flex).
     #[inline]
     pub fn is_cpu(&self) -> bool {
-        matches!(self, Device::Cpu)
+        match self {
+            Device::Cpu => true,
+            Device::Candle(_) => false,
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.is_cpu(),
+        }
     }
 
     #[inline]
     pub fn is_cuda(&self) -> bool {
         match self {
             Device::Cpu => false,
-            Device::Candle(d) => d.is_cuda(),
+            Device::Candle(d) => d.0.is_cuda(),
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.is_cuda(),
         }
     }
 
@@ -461,7 +604,19 @@ impl Device {
     pub fn is_metal(&self) -> bool {
         match self {
             Device::Cpu => false,
-            Device::Candle(d) => d.is_metal(),
+            Device::Candle(d) => d.0.is_metal(),
+            #[cfg(feature = "burn")]
+            Device::Burn(_) => false,
+        }
+    }
+
+    /// Whether the device is a Vulkan GPU (Burn's).
+    #[inline]
+    pub fn is_vulkan(&self) -> bool {
+        match self {
+            Device::Cpu | Device::Candle(_) => false,
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.is_vulkan(),
         }
     }
 
@@ -470,7 +625,9 @@ impl Device {
     pub fn same_device(&self, other: &Device) -> bool {
         match (self, other) {
             (Device::Cpu, Device::Cpu) => true,
-            (Device::Candle(a), Device::Candle(b)) => a.same_device(b),
+            (Device::Candle(a), Device::Candle(b)) => a.0.same_device(&b.0),
+            #[cfg(feature = "burn")]
+            (Device::Burn(a), Device::Burn(b)) => a == b,
             _ => false,
         }
     }
@@ -478,41 +635,76 @@ impl Device {
     /// Whether the device computes in bf16.
     #[inline]
     pub fn supports_bf16(&self) -> bool {
-        self.as_candle().supports_bf16()
+        match self {
+            Device::Cpu => CANDLE_CPU.supports_bf16(),
+            Device::Candle(d) => d.0.supports_bf16(),
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.supports(DType::BF16),
+        }
+    }
+
+    /// Whether the device computes in `dtype`: candle's take every dtype they make (an operation names one its kernels
+    /// lack), Burn's GPUs only some (NVIDIA's Vulkan has no bf16, Vulkan and Metal no f64).
+    #[inline]
+    #[cfg_attr(not(feature = "burn"), allow(unused_variables))]
+    pub fn supports_dtype(&self, dtype: DType) -> bool {
+        match self {
+            Device::Cpu | Device::Candle(_) => true,
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.supports(dtype),
+        }
     }
 
     /// Waits for the device's queued work.
     #[inline]
     pub fn synchronize(&self) -> Result<()> {
-        Ok(self.as_candle().synchronize()?)
-    }
-
-    /// candle's device (the candle escape).
-    #[inline]
-    pub fn as_candle(&self) -> &candle_core::Device {
         match self {
-            Device::Cpu => &CANDLE_CPU,
-            Device::Candle(d) => d,
+            Device::Cpu => Ok(()),
+            Device::Candle(d) => Ok(d.0.synchronize()?),
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.synchronize(),
         }
     }
 
-    /// The device of candle's `device` (the candle escape).
+    /// The CPU of the device's engine, where host values are staged for it: a dtype the GPU lacks (f64 on Metal or
+    /// Vulkan) is made or read there.
+    #[inline]
+    pub fn host(&self) -> Device {
+        match self {
+            Device::Cpu | Device::Candle(_) => Device::Cpu,
+            #[cfg(feature = "burn")]
+            Device::Burn(_) => Device::Burn(burn_arm::BurnDevice::flex()),
+        }
+    }
+
+    /// candle's device, when this is one of candle's (the candle escape).
+    #[inline]
+    pub fn as_candle(&self) -> Option<&candle_core::Device> {
+        match self {
+            Device::Cpu => Some(&CANDLE_CPU),
+            Device::Candle(d) => Some(&d.0),
+            #[cfg(feature = "burn")]
+            Device::Burn(_) => None,
+        }
+    }
+
+    /// The device of candle's `device` (the candle escape): its CPU is [`Device::Cpu`].
     #[inline]
     pub fn from_candle(device: &candle_core::Device) -> Self {
         match device {
             candle_core::Device::Cpu => Device::Cpu,
-            gpu => Device::Candle(gpu.clone()),
+            gpu => Device::Candle(CandleGpu(gpu.clone())),
         }
     }
 }
 
-/// The candle tensors of a list of facade tensors, for an operation over many (`cat`, `stack`).
-fn candle_all<'a>(ts: impl IntoIterator<Item = &'a Tensor>) -> Vec<&'a candle_core::Tensor> {
-    ts.into_iter()
-        .map(|t| match t {
-            Tensor::Candle(c) => c,
-        })
-        .collect()
+/// candle's CPU device, borrowed by [`Device::as_candle`].
+static CANDLE_CPU: candle_core::Device = candle_core::Device::Cpu;
+
+/// The candle tensors of a list of facade tensors, for an operation over many (`cat`, `stack`); `None` when one is of
+/// another engine.
+fn candle_all<'a>(ts: impl IntoIterator<Item = &'a Tensor>) -> Option<Vec<&'a candle_core::Tensor>> {
+    ts.into_iter().map(Tensor::as_candle).collect()
 }
 
 #[cfg(test)]

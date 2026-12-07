@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use moqui_ml::device::{device, DeviceKind};
+use moqui_ml::device::{device, DeviceKind, Engine};
 use moqui_ml::js::{install, MlEnv};
 use moqui_ml::tensor::{Device, Tensor};
 use quickjs_oxide::engine::api::core::{
@@ -658,7 +658,11 @@ fn find_up(rel: &str) -> Option<PathBuf> {
 
 fn test_device() -> Device {
     let name = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".to_string());
-    device(DeviceKind::parse(&name).expect("a device name")).expect("the device")
+    let engine = match std::env::var("MOQUI_ML_TEST_ENGINE") {
+        Ok(e) if !e.trim().is_empty() => e.parse().expect("an engine name"),
+        _ => Engine::Candle,
+    };
+    device(engine, DeviceKind::parse(&name).expect("a device name")).expect("the device")
 }
 
 /// A 16-bit mono WAV's samples and rate.

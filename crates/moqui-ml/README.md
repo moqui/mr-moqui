@@ -6,11 +6,16 @@ dependency, so the server, the desktop app and the Android app link it. Function
 PyTorch's layouts and meaning; an `Error` names the operation, its operands' shapes and dtypes, and why.
 
 - `src/tensor`: the one tensor type the crate uses ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md) §2): `Tensor`,
-  `DType`, `Device` and the shape vocabulary with candle's names and semantics, an engine enum whose one arm today is
-  candle's. What reaches past it into candle (the CPU fast paths' storage reads, `snake`'s `CustomOp1`, quantized
-  weights, the GGUF reader) goes through `Tensor::as_candle`, `Tensor::from_candle` and the `Tensor::Candle` arm.
+  `DType`, `Device` and the shape vocabulary with candle's names and semantics, an engine enum of candle's arm and,
+  with the `burn` feature, Burn's (`src/tensor/burn_arm`: the dispatch backend's tensor with candle's checks, dtypes
+  and errors). A device carries its engine; two engines in one operation are an error. What reaches past the facade
+  into candle (the CPU fast paths' storage reads, `snake`'s `CustomOp1`, quantized weights, the GGUF reader) goes
+  through `Tensor::as_candle`, `Tensor::from_candle` and the `Tensor::Candle` arm; on Burn the key/value cache's
+  in-place write and GGUF files are phase B3's ("not on burn yet").
 
-- `src/device.rs`: the CPU, Metal and CUDA as built (features `metal`, `cuda`, `accelerate`; never `mkl`), and `auto`.
+- `src/device.rs`: the engine (`ml@engine`, candle or burn) and its devices as built: on candle the CPU, Metal and
+  CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA and Vulkan (features `burn`,
+  `burn-cuda`, `burn-vulkan`); and `auto`.
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
   asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A process-wide cache keyed by canonical path, size,
@@ -50,6 +55,8 @@ The crate builds at opt-level 3 in dev and test (`.cargo/config.toml`), as its a
 cargo test -p moqui-ml                                  # the regression tests, on fixtures in testdata/
 cargo test -p moqui-ml -- --ignored                     # opt-in: the real Qwen3 vocabularies, weights and audio
 cargo test -p moqui-ml --features metal -- --ignored    # and the fused blocks on Metal
+MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn --lib js:: tensor::   # ec.ml on Burn's Flex
+MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan --lib js:: tensor::
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
 cargo test -p moqui-ml --test qwen3_asr                 # the speech to text script (tests/qwen3_asr.rs)
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)
@@ -63,6 +70,11 @@ The catalog, store, session and engine design and settings, and the framework's 
 `tests/qwen3_audio_libs.rs` runs the framework's audio libraries (`runtime/components/base/framework/ml/lib`, see
 [JS-ML, Libraries](../../docs/dev/JS-ML.md#libraries)) on tiny random weights, and with `--ignored` on the real ones
 against `testdata/qwen3_audio`, printing timings (`MOQUI_ML_TEST_DEVICE=metal` with `--features metal` for the GPU).
+
+`MOQUI_ML_TEST_ENGINE` (`candle`, the default, or `burn`) and `MOQUI_ML_TEST_DEVICE` (`cpu`, the default, `cuda`,
+`vulkan`, `metal`) choose the device of the `ec.ml` tests (`src/js`) and of the Burn arm's own; a test that needs what
+Burn has not yet (the key/value cache) says so and passes. Burn's CUDA needs `PATH` to hold the CUDA toolkit's `bin`
+to build, and compiles its kernels at run time.
 
 The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b`,
 `runtime/models/qwen3-reranker-0.6b`, `runtime/models/qwen3-tts-0.6b-customvoice` and `target/ml-ref/audio/fox16k.wav`.

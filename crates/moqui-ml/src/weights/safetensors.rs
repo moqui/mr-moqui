@@ -231,14 +231,27 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<FileTensors> {
         file.seek(SeekFrom::Start(header.data_start + entry.start))
             .map_err(|e| Error::io(path, e))?;
         file.read_exact(&mut raw).map_err(|e| Error::io(path, e))?;
-        let tensor = Tensor::from_raw_buffer(&raw, entry.dtype, &entry.shape, &options.device)
-            .map_err(|e| Error::format(path, format!("tensor '{}': {e}", entry.name)))?;
+        let fail = |e: crate::tensor::Error| Error::format(path, format!("tensor '{}': {e}", entry.name));
+        // a dtype the device does not compute in (bf16 on NVIDIA's Vulkan) is read on the engine's CPU, converted there
+        // and moved
+        let staged = !options.device.supports_dtype(entry.dtype);
+        let host;
+        let made_on = if staged {
+            host = options.device.host();
+            &host
+        } else {
+            &options.device
+        };
+        let tensor = Tensor::from_raw_buffer(&raw, entry.dtype, &entry.shape, made_on).map_err(fail)?;
         // Each tensor's own target: with no dtype asked on a GPU, a mixed checkpoint keeps each tensor's dtype.
         let to = target_dtype(options.dtype, entry.dtype, &options.device);
         let tensor = if entry.dtype.is_float() && entry.dtype != to {
+            tensor.to_dtype(to).map_err(fail)?
+        } else {
             tensor
-                .to_dtype(to)
-                .map_err(|e| Error::format(path, format!("tensor '{}': {e}", entry.name)))?
+        };
+        let tensor = if staged {
+            tensor.to_device(&options.device).map_err(fail)?
         } else {
             tensor
         };

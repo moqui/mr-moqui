@@ -83,8 +83,10 @@ fn cpu_matmul_timings() {
             x.broadcast_matmul(&wt).unwrap()
         });
         time("QMatMul::Tensor (nn.Linear)", &|| {
-            Tensor::from_candle(q.forward(xc).unwrap())
+            Tensor::from_candle(q.forward(xc).unwrap()).unwrap()
         });
-        time("candle_nn::Linear", &|| Tensor::from_candle(lin.forward(xc).unwrap()));
+        time("candle_nn::Linear", &|| {
+            Tensor::from_candle(lin.forward(xc).unwrap()).unwrap()
+        });
     }
 }

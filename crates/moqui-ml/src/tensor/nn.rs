@@ -13,9 +13,23 @@
  */
 
 //! The network operations: `matmul` and the convolutions as methods, and as functions the ones candle keeps in
-//! candle_nn (softmax, log-softmax, the norms, sigmoid, leaky ReLU, rotary embeddings), with candle_nn's names.
+//! candle_nn (softmax, log-softmax, the norms, sigmoid, leaky ReLU, rotary embeddings), with candle_nn's names. On
+//! Burn they are Burn's own (matmul, the convolutions, softmax, sigmoid) or composed of the facade's operations.
 
+#[cfg(feature = "burn")]
+use super::Error;
 use super::{Dim, Result, Tensor};
+
+/// A function of one tensor, candle_nn's on candle and the Burn arm's of the same name on Burn.
+macro_rules! of_one {
+    ($xs:ident, $candle:path, $burn:ident ( $($arg:expr),* )) => {
+        match $xs {
+            Tensor::Candle(t) => Ok(Tensor::Candle($candle(t, $($arg),*)?)),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => Ok(Tensor::Burn(t.$burn($($arg),*)?)),
+        }
+    };
+}
 
 impl Tensor {
     binary!(
@@ -39,6 +53,10 @@ impl Tensor {
             (Tensor::Candle(x), Tensor::Candle(w)) => {
                 Ok(Tensor::Candle(x.conv1d(w, padding, stride, dilation, groups)?))
             }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(x), Tensor::Burn(w)) => Ok(Tensor::Burn(x.conv1d(w, padding, stride, dilation, groups)?)),
+            #[cfg(feature = "burn")]
+            (a, b) => Err(Error::mixed("conv1d", &[a, b])),
         }
     }
 
@@ -56,6 +74,10 @@ impl Tensor {
             (Tensor::Candle(x), Tensor::Candle(w)) => {
                 Ok(Tensor::Candle(x.conv2d(w, padding, stride, dilation, groups)?))
             }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(x), Tensor::Burn(w)) => Ok(Tensor::Burn(x.conv2d(w, padding, stride, dilation, groups)?)),
+            #[cfg(feature = "burn")]
+            (a, b) => Err(Error::mixed("conv2d", &[a, b])),
         }
     }
 
@@ -79,6 +101,17 @@ impl Tensor {
                 dilation,
                 groups,
             )?)),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(x), Tensor::Burn(w)) => Ok(Tensor::Burn(x.conv_transpose1d(
+                w,
+                padding,
+                output_padding,
+                stride,
+                dilation,
+                groups,
+            )?)),
+            #[cfg(feature = "burn")]
+            (a, b) => Err(Error::mixed("conv_transpose1d", &[a, b])),
         }
     }
 }
@@ -86,9 +119,7 @@ impl Tensor {
 /// Softmax along `dim`.
 #[inline]
 pub fn softmax<I: Dim>(xs: &Tensor, dim: I) -> Result<Tensor> {
-    match xs {
-        Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::softmax(t, dim)?)),
-    }
+    of_one!(xs, candle_nn::ops::softmax, softmax(dim))
 }
 
 /// Softmax along the last dim, fused (the input contiguous).
@@ -96,15 +127,15 @@ pub fn softmax<I: Dim>(xs: &Tensor, dim: I) -> Result<Tensor> {
 pub fn softmax_last_dim(xs: &Tensor) -> Result<Tensor> {
     match xs {
         Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::softmax_last_dim(t)?)),
+        #[cfg(feature = "burn")]
+        Tensor::Burn(t) => Ok(Tensor::Burn(t.softmax(super::D::Minus1)?)),
     }
 }
 
 /// Log-softmax along `dim`.
 #[inline]
 pub fn log_softmax<I: Dim>(xs: &Tensor, dim: I) -> Result<Tensor> {
-    match xs {
-        Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::log_softmax(t, dim)?)),
-    }
+    of_one!(xs, candle_nn::ops::log_softmax, log_softmax(dim))
 }
 
 /// RMS norm over the last dim, scaled by `alpha`.
@@ -112,6 +143,10 @@ pub fn log_softmax<I: Dim>(xs: &Tensor, dim: I) -> Result<Tensor> {
 pub fn rms_norm(xs: &Tensor, alpha: &Tensor, eps: f32) -> Result<Tensor> {
     match (xs, alpha) {
         (Tensor::Candle(x), Tensor::Candle(a)) => Ok(Tensor::Candle(candle_nn::ops::rms_norm(x, a, eps)?)),
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(a)) => Ok(Tensor::Burn(x.rms_norm(a, eps)?)),
+        #[cfg(feature = "burn")]
+        (a, b) => Err(Error::mixed("rms_norm", &[a, b])),
     }
 }
 
@@ -122,21 +157,21 @@ pub fn layer_norm(xs: &Tensor, alpha: &Tensor, beta: &Tensor, eps: f32) -> Resul
         (Tensor::Candle(x), Tensor::Candle(a), Tensor::Candle(b)) => {
             Ok(Tensor::Candle(candle_nn::ops::layer_norm(x, a, b, eps)?))
         }
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(a), Tensor::Burn(b)) => Ok(Tensor::Burn(x.layer_norm(a, b, eps)?)),
+        #[cfg(feature = "burn")]
+        _ => Err(Error::mixed("layer_norm", &[xs, alpha, beta])),
     }
 }
 
 #[inline]
 pub fn sigmoid(xs: &Tensor) -> Result<Tensor> {
-    match xs {
-        Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::sigmoid(t)?)),
-    }
+    of_one!(xs, candle_nn::ops::sigmoid, sigmoid())
 }
 
 #[inline]
 pub fn leaky_relu(xs: &Tensor, negative_slope: f64) -> Result<Tensor> {
-    match xs {
-        Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::leaky_relu(t, negative_slope)?)),
-    }
+    of_one!(xs, candle_nn::ops::leaky_relu, leaky_relu(negative_slope))
 }
 
 /// Rotary embedding, the halves rotated (`[batch, heads, seq, dim]`, `cos` and `sin` `[seq, dim / 2]`).
@@ -146,6 +181,10 @@ pub fn rope(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
         (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) => {
             Ok(Tensor::Candle(candle_nn::rotary_emb::rope(x, c, s)?))
         }
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(c), Tensor::Burn(s)) => Ok(Tensor::Burn(x.rope(c, s, false)?)),
+        #[cfg(feature = "burn")]
+        _ => Err(Error::mixed("rope", &[xs, cos, sin])),
     }
 }
 
@@ -156,5 +195,9 @@ pub fn rope_i(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
         (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) => {
             Ok(Tensor::Candle(candle_nn::rotary_emb::rope_i(x, c, s)?))
         }
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(c), Tensor::Burn(s)) => Ok(Tensor::Burn(x.rope(c, s, true)?)),
+        #[cfg(feature = "burn")]
+        _ => Err(Error::mixed("rope_i", &[xs, cos, sin])),
     }
 }

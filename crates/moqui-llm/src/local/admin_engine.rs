@@ -80,8 +80,8 @@ impl Here {
             return engine.fit_of(name);
         }
         // as the engine would: the row's device, dtype and working memory
-        let cpu = engine::cpu_on(Some(self.settings.device), true);
-        let need = engine::need_for(&self.store, &self.catalog, name, row, cpu)?;
+        let cpu = engine::cpu_on(self.settings.engine, Some(self.settings.device), true);
+        let need = engine::need_for(&self.store, &self.catalog, name, row, self.settings.engine, cpu)?;
         Some(fit_without_engine(&need, &self.settings))
     }
 }
@@ -107,7 +107,7 @@ fn fit_without_engine(need: &Need, settings: &MlSettings) -> Fit {
     }
 }
 
-/// `cpu`, `metal`, `metal:1`, `cuda`, `cuda:1` or `auto`.
+/// `cpu`, `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1` or `auto`.
 pub(crate) fn device_name(kind: DeviceKind) -> String {
     match kind {
         DeviceKind::Cpu => "cpu".to_string(),
@@ -115,6 +115,8 @@ pub(crate) fn device_name(kind: DeviceKind) -> String {
         DeviceKind::Metal(n) => format!("metal:{n}"),
         DeviceKind::Cuda(0) => "cuda".to_string(),
         DeviceKind::Cuda(n) => format!("cuda:{n}"),
+        DeviceKind::Vulkan(0) => "vulkan".to_string(),
+        DeviceKind::Vulkan(n) => format!("vulkan:{n}"),
         DeviceKind::Auto => "auto".to_string(),
     }
 }

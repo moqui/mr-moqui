@@ -628,13 +628,13 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     let made_ms = done_at.duration_since(said).as_millis();
     let first_ms = first_at.duration_since(said).as_millis();
     let mark = |met: bool| if met { "met" } else { "missed" };
-    let device = moqui_llm::local::models::moqui_ml::device::device(settings.device).map_or_else(
+    let device = moqui_llm::local::models::moqui_ml::device::device(settings.engine, settings.device).map_or_else(
         |error| format!("? ({error})"),
         |device| moqui_llm::local::models::moqui_ml::device::device_name(&device),
     );
     println!(
-        "M6 acceptance: the voice agent on local:, ml@device {:?} ({device}), ml@threads {}",
-        settings.device, settings.threads
+        "M6 acceptance: the voice agent on local:, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
+        settings.engine, settings.device, settings.threads
     );
     println!("  heard ({spoken_ms} ms of speech, {} turns): {text:?}", turns.len());
     println!(

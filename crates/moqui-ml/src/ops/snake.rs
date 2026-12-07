@@ -77,16 +77,16 @@ pub fn snake_beta(x: &Tensor, alpha: &Tensor, beta: &Tensor, opts: &SnakeOptions
         .and_then(|b| b.recip())
         .op(OP, &operands)?;
     // the candle escape: f32 on the CPU is a CustomOp1 over candle's storage
-    if let Some(xc) = x.as_candle().filter(|_| x.device().is_cpu() && x.dtype() == DType::F32) {
+    if let Some(xc) = x.as_candle().filter(|c| c.device().is_cpu() && x.dtype() == DType::F32) {
         let op = Snake {
             alpha: a.to_vec1().op(OP, &operands)?,
             inv_beta: inv_b.to_vec1().op(OP, &operands)?,
         };
-        return xc
+        let out = xc
             .contiguous()
             .and_then(|x| x.apply_op1_no_bwd(&op))
-            .map(Tensor::from_candle)
-            .op(OP, &operands);
+            .op(OP, &operands)?;
+        return Tensor::from_candle(out).op(OP, &operands);
     }
     let work = upcast(OP, x)?;
     let mut shape = vec![1usize; x.rank()];

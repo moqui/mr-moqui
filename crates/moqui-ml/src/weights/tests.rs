@@ -271,7 +271,7 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     )
     .unwrap();
     let mm = sd.matmul("blk.0.ffn_up.weight").unwrap();
-    assert!(matches!(mm, LinearWeight::Quantized(QMatMul::QTensor(_))));
+    assert!(matches!(&mm, LinearWeight::Quantized(q) if matches!(q.as_qmatmul(), QMatMul::QTensor(_))));
     let quantized = Linear::new(mm, None).forward(&x).unwrap();
     let reference = x.matmul(&sd.get("blk.0.ffn_up.weight").unwrap().t().unwrap()).unwrap();
     assert_eq!(quantized.dims(), [2, 4]);

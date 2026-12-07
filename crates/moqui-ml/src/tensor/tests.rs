@@ -39,7 +39,7 @@ fn dtypes_map_both_ways_by_name() {
         DType::F4,
         DType::F8E8M0,
     ] {
-        assert_eq!(DType::from_candle(dtype.to_candle()), dtype);
+        assert_eq!(DType::from_candle(dtype.to_candle()).unwrap(), dtype);
         assert_eq!(dtype.as_str().parse::<DType>().unwrap(), dtype);
         assert_eq!(dtype.size_in_bytes(), dtype.to_candle().size_in_bytes());
     }
@@ -53,7 +53,7 @@ fn the_cpu_is_one_device() {
     let x = t(&[1.0, 2.0], &[2]);
     assert!(x.device().is_cpu() && x.device().same_device(&Device::Cpu));
     assert!(matches!(Device::from_candle(&candle_core::Device::Cpu), Device::Cpu));
-    assert!(Device::Cpu.as_candle().is_cpu());
+    assert!(Device::Cpu.as_candle().is_some_and(candle_core::Device::is_cpu));
     assert!(!Device::Cpu.is_cuda() && !Device::Cpu.is_metal());
 }
 

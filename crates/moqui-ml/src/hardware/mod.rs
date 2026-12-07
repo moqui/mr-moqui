@@ -183,7 +183,9 @@ pub fn simd_features() -> Vec<String> {
 fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
     let mut gpus = Vec::new();
     apple_gpu(built, &mut gpus);
-    let nvidia = nvidia_smi(built.cuda);
+    // an NVIDIA GPU is used by candle's CUDA, or by Burn's CUDA or Vulkan; another GPU by Burn's Vulkan alone
+    let nvidia_used = built.cuda || built.burn_cuda || built.burn_vulkan;
+    let nvidia = nvidia_smi(nvidia_used);
     let have_nvidia = !nvidia.is_empty();
     gpus.extend(nvidia);
     #[cfg(target_os = "linux")]
@@ -193,7 +195,7 @@ fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
             continue;
         }
         let mut gpu = gpu;
-        gpu.used = gpu.vendor == GpuVendor::Nvidia && built.cuda;
+        gpu.used = (gpu.vendor == GpuVendor::Nvidia && nvidia_used) || built.burn_vulkan;
         gpus.push(gpu);
     }
     let _ = have_nvidia;
@@ -206,8 +208,11 @@ fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
 #[cfg_attr(not(target_vendor = "apple"), allow(clippy::ptr_arg))]
 fn apple_gpu(built: &device::BuiltWith, gpus: &mut Vec<Gpu>) {
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
-    if let Ok(crate::tensor::Device::Candle(candle_core::Device::Metal(metal))) =
-        device::device(device::DeviceKind::Metal(0))
+    if let Some(candle_core::Device::Metal(metal)) =
+        device::device(device::Engine::Candle, device::DeviceKind::Metal(0))
+            .ok()
+            .as_ref()
+            .and_then(crate::tensor::Device::as_candle)
     {
         use objc2_metal::MTLDevice;
         let raw = metal.metal_device();
@@ -279,7 +284,7 @@ pub(crate) fn hints(gpus: &[Gpu], built: &device::BuiltWith) -> Vec<String> {
     let mut hints = Vec::new();
     for gpu in gpus {
         match gpu.vendor {
-            GpuVendor::Nvidia if !built.cuda => hints.push(format!(
+            GpuVendor::Nvidia if !built.cuda && !built.burn_cuda && !built.burn_vulkan => hints.push(format!(
                 "{}: this build does not use NVIDIA GPUs; a CUDA build would use it",
                 gpu.name
             )),
@@ -287,8 +292,9 @@ pub(crate) fn hints(gpus: &[Gpu], built: &device::BuiltWith) -> Vec<String> {
                 "{}: this build computes on the CPU; a metal build would use the GPU",
                 gpu.name
             )),
-            GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other => hints.push(format!(
-                "{}: not used; the engine computes on NVIDIA (CUDA) and Apple (Metal) GPUs only",
+            GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if !built.burn_vulkan => hints.push(format!(
+                "{}: not used; the engine computes on NVIDIA (CUDA) and Apple (Metal) GPUs only, and on others through \
+                 Burn's Vulkan (a burn-vulkan build)",
                 gpu.name
             )),
             _ => {}

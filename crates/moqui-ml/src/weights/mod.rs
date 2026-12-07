@@ -233,11 +233,12 @@ pub(crate) fn has_ext(path: &Path, ext: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
-/// The dtype floating point tensors load at: the one asked for, else f32 on the CPU and the file's own elsewhere.
+/// The dtype floating point tensors load at: the one asked for, else f32 on the CPU and the file's own elsewhere, or
+/// f32 on a GPU that does not compute in the file's (bf16 on NVIDIA's Vulkan).
 pub(crate) fn target_dtype(asked: Option<DType>, file_dtype: DType, device: &Device) -> DType {
     match asked {
         Some(d) => d,
-        None if device.is_cpu() => DType::F32,
+        None if device.is_cpu() || !device.supports_dtype(file_dtype) => DType::F32,
         None => file_dtype,
     }
 }
@@ -261,9 +262,12 @@ impl StateDict {
         match self.weight_ref(name)? {
             Weight::Dense(t) => Ok(t.clone()),
             Weight::Quantized(q) => {
+                // a quantized weight is candle's, on a candle device (a GGUF loads on candle alone until phase B3)
+                let device = self.loaded.device.as_candle().unwrap_or(&candle_core::Device::Cpu);
                 let t = q
-                    .dequantize(self.loaded.device.as_candle())
-                    .map(Tensor::from_candle)
+                    .dequantize(device)
+                    .map_err(crate::tensor::Error::from)
+                    .and_then(Tensor::from_candle)
                     .map_err(|e| Error::op(&format!("dequantize {}", self.full(name)), &[], e))?;
                 t.to_dtype(self.loaded.dtype)
                     .op(&format!("to_dtype {}", self.full(name)), &[("weight", &t)])
@@ -282,7 +286,8 @@ impl StateDict {
         match self.weight_ref(name)? {
             Weight::Dense(t) => Ok(LinearWeight::Dense(t.clone())),
             Weight::Quantized(q) => QMatMul::from_arc(Arc::clone(q))
-                .map(LinearWeight::from_qmatmul)
+                .map_err(crate::tensor::Error::from)
+                .and_then(LinearWeight::from_qmatmul)
                 .map_err(|e| Error::op(&format!("matmul weight {}", self.full(name)), &[], e)),
         }
     }

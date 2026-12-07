@@ -111,10 +111,15 @@ pub(crate) fn bytes_of(t: &Tensor) -> usize {
 }
 
 /// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU storage's whole buffer, else
-/// the tensor's own elements).
+/// the tensor's own elements; a Burn tensor's storage is sized by the elements of the tensor that made it).
+#[cfg_attr(not(feature = "burn"), allow(clippy::infallible_destructuring_match))]
 pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
     // the candle escape: candle's storage, its address and its buffer's length
-    let Tensor::Candle(c) = t;
+    let c = match t {
+        Tensor::Candle(c) => c,
+        #[cfg(feature = "burn")]
+        Tensor::Burn(b) => return b.storage(),
+    };
     let (storage, _) = c.storage_and_layout();
     let address = &*storage as *const candle_core::Storage as usize;
     let bytes = match &*storage {
@@ -321,10 +326,11 @@ pub(crate) fn float_of(t: &Tensor, name: &str) -> Res<Tensor> {
     }
 }
 
-/// A 0-d tensor of `value` in `dtype` on `device`; on Metal, which has no f64, made on the CPU and moved.
+/// A 0-d tensor of `value` in `dtype` on `device`; on a GPU with no f64 (Metal, Vulkan), made on the engine's CPU and
+/// moved.
 pub(crate) fn scalar(value: f64, dtype: DType, device: &Device) -> tensor::Result<Tensor> {
-    if device.is_metal() {
-        Tensor::new(value, &Device::Cpu)?.to_dtype(dtype)?.to_device(device)
+    if device.is_metal() || device.is_vulkan() {
+        Tensor::new(value, &device.host())?.to_dtype(dtype)?.to_device(device)
     } else {
         Tensor::new(value, device)?.to_dtype(dtype)
     }
@@ -394,7 +400,7 @@ pub(crate) fn binary(a: &Tensor, b: &Operand, op: Bin) -> Res<Tensor> {
         // integers to integer powers stay integers, as in PyTorch; a negative power is refused as there
         let lowest = y
             .flatten_all()
-            .and_then(|f| f.to_device(&Device::Cpu))
+            .and_then(|f| f.to_device(&f.device().host()))
             .and_then(|f| f.to_dtype(DType::F64))
             .and_then(|f| f.min(0))
             .and_then(|m| m.to_scalar::<f64>())
@@ -446,20 +452,21 @@ pub(crate) fn binary(a: &Tensor, b: &Operand, op: Bin) -> Res<Tensor> {
 fn pow_tensor(x: &Tensor, y: &Tensor) -> tensor::Result<Tensor> {
     let shape = broadcast_shape(x.dims(), y.dims())
         .ok_or_else(|| tensor::Error::Msg(format!("shapes {:?} and {:?} do not broadcast", x.dims(), y.dims())))?;
+    let host = x.device().host();
     let xs: Vec<f64> = x
         .broadcast_as(shape.as_slice())?
         .flatten_all()?
-        .to_device(&Device::Cpu)?
+        .to_device(&host)?
         .to_dtype(DType::F64)?
         .to_vec1()?;
     let ys: Vec<f64> = y
         .broadcast_as(shape.as_slice())?
         .flatten_all()?
-        .to_device(&Device::Cpu)?
+        .to_device(&host)?
         .to_dtype(DType::F64)?
         .to_vec1()?;
     let out: Vec<f64> = xs.iter().zip(&ys).map(|(a, b)| a.powf(*b)).collect();
-    Tensor::from_vec(out, shape, &Device::Cpu)?
+    Tensor::from_vec(out, shape, &host)?
         .to_dtype(x.dtype())?
         .to_device(&x.device())
 }
@@ -818,7 +825,7 @@ fn item(t: &Tensor) -> Res<f64> {
     let e = op_err!("item", &[("input", t)]);
     let v = t
         .flatten_all()
-        .and_then(|f| f.to_device(&Device::Cpu))
+        .and_then(|f| f.to_device(&f.device().host()))
         .and_then(|f| f.to_dtype(DType::F64))
         .and_then(|f| f.to_vec1::<f64>())
         .map_err(e)?;

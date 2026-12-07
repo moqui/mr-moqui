@@ -293,7 +293,7 @@ fn moved(l: &DecoderLayer, device: &Device) -> DecoderLayer {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]
 fn the_layer_on_metal_gives_the_cpus_answers() {
-    let Ok(gpu) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
+    let Ok(gpu) = crate::device::device(crate::device::Engine::Candle, crate::device::DeviceKind::Metal(0)) else {
         return;
     };
     let l = layer(4, 2, 8, true, false, Activation::Silu);

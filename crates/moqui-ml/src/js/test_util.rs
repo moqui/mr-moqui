@@ -17,7 +17,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::tensor::{Device, Tensor};
+use crate::tensor::Tensor;
 use quickjs_oxide::engine::api::core::{
     Context, HeapLimits, JsString, PropertyKey, Runtime, RuntimeError, RuntimeOptions, SystemHost, Value,
 };
@@ -53,7 +53,7 @@ fn runtime_env(heap: usize, root: Option<std::path::PathBuf>, lib_roots: Vec<std
     let sink = Arc::clone(&logs);
     let env = MlEnv {
         root,
-        device: Device::Cpu,
+        device: crate::testdata::test_device(),
         logger: Arc::new(move |level, text| sink.lock().unwrap().push((level, text.to_string()))),
         lib_roots,
     };

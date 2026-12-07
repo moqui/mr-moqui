@@ -59,7 +59,7 @@ fn members_and_data_out() {
     assert_eq!(js.text("JSON.stringify(ec.ml.zeros(2, 3).shape)"), "[2,3]");
     assert_eq!(
         js.text("ec.ml.zeros(2).dtype + ' ' + ec.ml.arange(3).dtype + ' ' + ec.ml.zeros(1).device"),
-        "float32 int64 cpu"
+        format!("float32 int64 {}", test_device_name())
     );
     assert_eq!(
         js.number("ec.ml.zeros(2, 3, 4).size(-1) + ec.ml.zeros(2, 3).dim() * 10 + ec.ml.zeros(5).numel() * 100"),
@@ -67,7 +67,7 @@ fn members_and_data_out() {
     );
     assert_eq!(
         js.text("String(ec.ml.zeros(2, 2).to('float16'))"),
-        "Tensor(shape=[2, 2], dtype=float16, device=cpu)"
+        format!("Tensor(shape=[2, 2], dtype=float16, device={})", test_device_name())
     );
     assert_eq!(
         js.text(
@@ -96,7 +96,7 @@ fn members_and_data_out() {
     );
     assert!(js.error("ec.ml.ones(3).item()").contains("one element"));
     assert_eq!(
-        js.text("typeof ec.ml.devices()[0].name + ec.ml.devices()[0].default"),
+        js.text("typeof ec.ml.devices()[0].name + ec.ml.devices().some(d => d.default)"),
         "stringtrue"
     );
 }
@@ -160,6 +160,19 @@ fn weights_load_inside_the_model_directory_only() {
         .contains("no tensor named 'nope'"));
 }
 
+/// The test device's name, as a tensor's `device` gives it.
+fn test_device_name() -> String {
+    crate::device::device_name(&crate::testdata::test_device())
+}
+
+/// The load options a script's `ec.ml.load(files)` has on the test device.
+fn test_load() -> crate::weights::LoadOptions {
+    crate::weights::LoadOptions {
+        device: crate::testdata::test_device(),
+        ..Default::default()
+    }
+}
+
 /// A safetensors file of one linear layer, `lin`, in a fresh directory of its own (the weight cache is the process's,
 /// so a test of its sharing reads a file no other test reads).
 fn one_layer(name: &str) -> (crate::store::scratch::Scratch, PathBuf) {
@@ -173,11 +186,10 @@ fn one_layer(name: &str) -> (crate::store::scratch::Scratch, PathBuf) {
 
 #[test]
 fn a_runtime_holds_the_weights_it_loaded_after_the_script_drops_its_state_dict() {
-    use crate::weights::LoadOptions;
     use crate::weights::{is_cached, reads};
     let (scratch, path) = one_layer("hold");
     let files = [path.clone()];
-    let cached = || is_cached(&files, &LoadOptions::default());
+    let cached = || is_cached(&files, &test_load());
     let first = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
     // as a model script does: keep the modules, drop the state dict, and the collector runs
     first
@@ -202,7 +214,6 @@ fn a_runtime_holds_the_weights_it_loaded_after_the_script_drops_its_state_dict()
 #[test]
 fn a_runtime_holds_one_load_of_its_files_the_latest() {
     use crate::weights::is_cached;
-    use crate::weights::LoadOptions;
     let (scratch, path) = one_layer("latest");
     let files = [path.clone()];
     let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
@@ -210,7 +221,7 @@ fn a_runtime_holds_one_load_of_its_files_the_latest() {
         .unwrap();
     // the two state dict objects go; the runtime's hold stays
     js.runtime.run_gc().unwrap();
-    let old = crate::weights::load(&files, &LoadOptions::default()).unwrap();
+    let old = crate::weights::load(&files, &test_load()).unwrap();
     assert_eq!(
         old.holders(),
         2,
@@ -223,9 +234,9 @@ fn a_runtime_holds_one_load_of_its_files_the_latest() {
         "[1,3]"
     );
     js.runtime.run_gc().unwrap();
-    assert!(is_cached(&files, &LoadOptions::default()), "the new load is held");
+    assert!(is_cached(&files, &test_load()), "the new load is held");
     assert!(
-        crate::weights::load(&files, &LoadOptions::default()).is_ok_and(|now| !now.same_load(&old)),
+        crate::weights::load(&files, &test_load()).is_ok_and(|now| !now.same_load(&old)),
         "the files changed"
     );
     // the runtime let the old load go: only this test's handle has it
@@ -322,7 +333,10 @@ fn the_logger_joins_its_arguments() {
         vec![
             (
                 LogLevel::Info,
-                "loaded 3 Tensor(shape=[1], dtype=float32, device=cpu)".to_string()
+                format!(
+                    "loaded 3 Tensor(shape=[1], dtype=float32, device={})",
+                    test_device_name()
+                )
             ),
             (LogLevel::Warn, "slow".to_string())
         ]
@@ -333,6 +347,9 @@ fn the_logger_joins_its_arguments() {
 
 #[test]
 fn kv_cache_grows_and_truncates() {
+    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
+        return;
+    }
     let js = js();
     let r = js.text(
         "const c = new ec.ml.KVCache({dim: 2, max_len: 8});
@@ -369,7 +386,7 @@ fn a_huge_tensor_is_refused_before_it_is_allocated() {
 fn loaded_weights_declare_nothing_and_what_is_made_from_them_does() {
     let js = runtime_with(64 * 1024 * 1024, Some(testdata("weights")));
     let r = js.text(
-        "const sd = ec.ml.load('tiny.safetensors'); const b0 = ec.ml.memory().bytes;
+        "const sd = ec.ml.load('tiny.safetensors', {dtype: 'float32'}); const b0 = ec.ml.memory().bytes;
          const w = sd.get('model.layers.0.weight'); const view = w.t();
          const lin = new ec.ml.nn.Linear(sd, 'model.layers.0'); const lw = lin.weight;
          const b1 = ec.ml.memory().bytes;
@@ -381,6 +398,9 @@ fn loaded_weights_declare_nothing_and_what_is_made_from_them_does() {
 
 #[test]
 fn caches_dicts_and_layers_declare_what_they_hold() {
+    if crate::testdata::skip_on_burn("the key/value cache writes in place (slice_set): phase B3") {
+        return;
+    }
     let js = js();
     let size = |source: &str| -> usize {
         let value = js.eval(source).unwrap();
@@ -469,7 +489,12 @@ fn small_refusals() {
 #[test]
 fn an_unknown_device_is_a_catchable_error() {
     let js = runtime_with(64 * 1024 * 1024, None);
-    for name in ["vulkan", "metal:99", "cuda:7", "cpu:x"] {
+    // on either engine: a name of no device, a GPU past the ones there are, and the other engine's GPU
+    let other = match crate::testdata::test_engine() {
+        crate::device::Engine::Candle => "vulkan",
+        crate::device::Engine::Burn => "metal",
+    };
+    for name in ["opencl", "metal:99", "cuda:7", "vulkan:9", "cpu:x", other] {
         let message = js.text(&format!(
             "try {{ ec.ml.zeros([2], {{device: '{name}'}}); 'made' }} catch (e) {{ e.message }}"
         ));
@@ -482,7 +507,7 @@ fn an_unknown_device_is_a_catchable_error() {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]
 fn a_metal_tensors_device_name_round_trips() {
-    let Ok(gpu) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
+    let Ok(gpu) = crate::device::device(crate::device::Engine::Candle, crate::device::DeviceKind::Metal(0)) else {
         return;
     };
     let runtime = quickjs_oxide::engine::api::core::Runtime::with_host(

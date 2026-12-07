@@ -18,7 +18,35 @@
 
 use std::path::PathBuf;
 
+use crate::device::{DeviceKind, Engine};
 use crate::tensor::{DType, Device, Tensor};
+
+/// The engine the engine-neutral tests run on: `MOQUI_ML_TEST_ENGINE` (`candle`, the default, or `burn`), so one test
+/// checks both (plans/ML-Burn-Engine.md §3, B2).
+pub fn test_engine() -> Engine {
+    match std::env::var("MOQUI_ML_TEST_ENGINE") {
+        Ok(name) if !name.trim().is_empty() => name.parse().unwrap_or_else(|e| panic!("MOQUI_ML_TEST_ENGINE: {e}")),
+        _ => Engine::Candle,
+    }
+}
+
+/// The device those tests run on: `MOQUI_ML_TEST_DEVICE` (`cpu`, the default, or `cuda`, `vulkan`, `metal`, `auto`) of
+/// [`test_engine`].
+pub fn test_device() -> Device {
+    let name = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".to_string());
+    let kind = DeviceKind::parse(&name).unwrap_or_else(|e| panic!("MOQUI_ML_TEST_DEVICE: {e}"));
+    crate::device::device(test_engine(), kind).unwrap_or_else(|e| panic!("the test device: {e}"))
+}
+
+/// Whether a test that needs what the Burn arm does not have yet (`why`: a fused block, a weight format, phase B3)
+/// skips itself: true, said on stderr, on the Burn engine.
+pub fn skip_on_burn(why: &str) -> bool {
+    let skip = test_engine() == Engine::Burn;
+    if skip {
+        eprintln!("skipped on burn: {why}");
+    }
+    skip
+}
 
 pub fn dir(area: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(area)
