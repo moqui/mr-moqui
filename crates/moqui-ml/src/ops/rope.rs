@@ -24,7 +24,7 @@
 //! repeated for the half style, each angle twice in a row for the interleaved one). The rotary dims `rot` follow from
 //! that; when `rot` is less than `head_dim` (partial rotary, as Phi and StableLM have) the dims after it pass through.
 
-use candle_core::{DType, Device, Tensor, D};
+use crate::tensor::{self, DType, Device, Tensor, D};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -123,7 +123,7 @@ pub fn rope(x: &Tensor, cos: &Tensor, sin: &Tensor, style: RopeStyle, layout: Co
             "{rot} rotary dims ({layout:?} cos and sin of {width}) for a head of {dim}"
         )));
     }
-    let pairs = |t: &Tensor| -> candle_core::Result<Tensor> {
+    let pairs = |t: &Tensor| -> tensor::Result<Tensor> {
         match (layout, style) {
             (CosSinLayout::Pairs, _) => Ok(t.clone()),
             (CosSinLayout::Full, RopeStyle::Half) => t.narrow(D::Minus1, 0, rot / 2),
@@ -140,7 +140,7 @@ pub fn rope(x: &Tensor, cos: &Tensor, sin: &Tensor, style: RopeStyle, layout: Co
             }
         }
     };
-    let compute = || -> candle_core::Result<Tensor> {
+    let compute = || -> tensor::Result<Tensor> {
         let cos = pairs(cos)?.to_dtype(x.dtype())?.contiguous()?;
         let sin = pairs(sin)?.to_dtype(x.dtype())?.contiguous()?;
         let (head, rest) = if rot == dim {
@@ -152,8 +152,8 @@ pub fn rope(x: &Tensor, cos: &Tensor, sin: &Tensor, style: RopeStyle, layout: Co
             )
         };
         let rotated = match style {
-            RopeStyle::Half => candle_nn::rotary_emb::rope(&head, &cos, &sin)?,
-            RopeStyle::Interleaved => candle_nn::rotary_emb::rope_i(&head, &cos, &sin)?,
+            RopeStyle::Half => tensor::nn::rope(&head, &cos, &sin)?,
+            RopeStyle::Interleaved => tensor::nn::rope_i(&head, &cos, &sin)?,
         };
         match rest {
             Some(rest) => Tensor::cat(&[&rotated, &rest], D::Minus1),
@@ -167,7 +167,7 @@ pub fn rope(x: &Tensor, cos: &Tensor, sin: &Tensor, style: RopeStyle, layout: Co
 pub fn rope_at(x: &Tensor, offset: usize, theta: f64, style: RopeStyle) -> Result<Tensor> {
     let (_b, _h, seq, dim) = x.dims4().op(OP, &[("input", x)])?;
     let positions: Vec<u32> = (offset..offset + seq).map(|p| p as u32).collect();
-    let (cos, sin) = rope_cos_sin(&positions, dim, theta, DType::F32, x.device())?;
+    let (cos, sin) = rope_cos_sin(&positions, dim, theta, DType::F32, &x.device())?;
     rope(x, &cos, &sin, style, CosSinLayout::Pairs)
 }
 

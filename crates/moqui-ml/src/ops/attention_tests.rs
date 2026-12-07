@@ -15,7 +15,7 @@
 //! Attention against PyTorch's `F.scaled_dot_product_attention` (testdata/gen/ops.py); f32, within 1e-5 absolute and
 //! relative.
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 use crate::testdata::{assert_close, tensor};

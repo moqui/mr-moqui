@@ -1,7 +1,7 @@
 //! The CPU convolution against candle's own: dense, dilated, padded, batched and in column blocks; depthwise; and the
 //! cases it leaves to candle.
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 

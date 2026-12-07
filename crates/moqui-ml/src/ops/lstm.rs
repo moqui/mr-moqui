@@ -17,7 +17,7 @@
 //! layer and direction; the steps loop here, natively, never in the script. Gates are PyTorch's order (input, forget,
 //! cell, output). `proj_size` is not supported.
 
-use candle_core::{Tensor, D};
+use crate::tensor::{self, Tensor, D};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -135,7 +135,7 @@ fn run_direction(
     reverse: bool,
     h0: Option<Tensor>,
     c0: Option<Tensor>,
-) -> candle_core::Result<(Tensor, Tensor, Tensor)> {
+) -> tensor::Result<(Tensor, Tensor, Tensor)> {
     let (seq, batch, input) = x.dims3()?;
     let mut xw = x.reshape((seq * batch, input))?.matmul(&cell.weight_ih.t()?)?;
     if let Some(b) = &cell.bias {
@@ -145,11 +145,11 @@ fn run_direction(
     let w_hh = cell.weight_hh.t()?.contiguous()?;
     let mut h = match h0 {
         Some(h) => h,
-        None => Tensor::zeros((batch, hidden), x.dtype(), x.device())?,
+        None => Tensor::zeros((batch, hidden), x.dtype(), &x.device())?,
     };
     let mut c = match c0 {
         Some(c) => c,
-        None => Tensor::zeros((batch, hidden), x.dtype(), x.device())?,
+        None => Tensor::zeros((batch, hidden), x.dtype(), &x.device())?,
     };
     let mut outs: Vec<Tensor> = Vec::with_capacity(seq);
     let steps: Vec<usize> = if reverse {
@@ -160,10 +160,10 @@ fn run_direction(
     for t in steps {
         let gates = xw.get(t)?.add(&h.matmul(&w_hh)?)?;
         let chunks = gates.chunk(4, 1)?;
-        let i = candle_nn::ops::sigmoid(&chunks[0])?;
-        let f = candle_nn::ops::sigmoid(&chunks[1])?;
+        let i = tensor::nn::sigmoid(&chunks[0])?;
+        let f = tensor::nn::sigmoid(&chunks[1])?;
         let g = chunks[2].tanh()?;
-        let o = candle_nn::ops::sigmoid(&chunks[3])?;
+        let o = tensor::nn::sigmoid(&chunks[3])?;
         c = f.mul(&c)?.add(&i.mul(&g)?)?;
         h = o.mul(&c.tanh()?)?;
         outs.push(h.clone());

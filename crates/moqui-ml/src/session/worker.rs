@@ -188,7 +188,7 @@ pub(super) struct Start {
     pub file_sha256: Vec<(String, String)>,
     /// Where `ec.ml.require` finds shared libraries.
     pub lib_roots: Vec<PathBuf>,
-    pub device: candle_core::Device,
+    pub device: crate::tensor::Device,
     pub heap_bytes: usize,
     pub load_timeout: Duration,
     pub logger: ScriptLogger,

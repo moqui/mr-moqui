@@ -206,7 +206,9 @@ fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
 #[cfg_attr(not(target_vendor = "apple"), allow(clippy::ptr_arg))]
 fn apple_gpu(built: &device::BuiltWith, gpus: &mut Vec<Gpu>) {
     #[cfg(all(feature = "metal", target_vendor = "apple"))]
-    if let Ok(candle_core::Device::Metal(metal)) = device::device(device::DeviceKind::Metal(0)) {
+    if let Ok(crate::tensor::Device::Candle(candle_core::Device::Metal(metal))) =
+        device::device(device::DeviceKind::Metal(0))
+    {
         use objc2_metal::MTLDevice;
         let raw = metal.metal_device();
         let total = raw.recommended_max_working_set_size() as u64;

@@ -29,9 +29,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use moqui_ml::candle_core::{Device, Tensor};
 use moqui_ml::device::{device, DeviceKind};
 use moqui_ml::js::{install, MlEnv};
+use moqui_ml::tensor::{Device, Tensor};
 use quickjs_oxide::engine::api::core::{
     Context, HeapLimits, JsString, PropertyKey, Runtime, RuntimeError, RuntimeOptions, SystemHost, TypedArrayKind,
     Value,
@@ -208,7 +208,7 @@ impl Weights {
         }
     }
     fn save(&self, dir: &Path) {
-        moqui_ml::candle_core::safetensors::save(&self.tensors, dir.join("model.safetensors")).expect("save");
+        moqui_ml::tensor::save_safetensors(&self.tensors, dir.join("model.safetensors")).expect("save");
     }
 }
 

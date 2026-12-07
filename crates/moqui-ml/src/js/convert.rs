@@ -17,11 +17,12 @@
 //! buffer's bytes as the elements without an intermediate copy, and a CPU tensor's storage is given to the new
 //! `ArrayBuffer` as bytes).
 
-use candle_core::{CpuStorage, DType, Device, Storage, Tensor};
+use candle_core::{CpuStorage, Storage};
 use quickjs_oxide::engine::api::core::{InitValue, JsBigInt, ObjectRef, PropertyKey, Scope, TypedArrayKind, Value};
 
 use super::tensor::TensorBox;
 use super::{key, Fail, Ml, Res};
+use crate::tensor::{self, DType, Device, Tensor};
 
 /// A binary operation's other side: a tensor or a number (a boolean is 0 or 1).
 pub(crate) enum Operand {
@@ -487,7 +488,7 @@ fn dtype_kind(dtype: DType) -> (TypedArrayKind, DType) {
 /// into the new buffer.
 pub(crate) fn tensor_to_typed(s: &mut Scope<'_>, t: &Tensor) -> Res<Value> {
     let (kind, dtype) = dtype_kind(t.dtype());
-    let fail = |e: candle_core::Error| Fail::Ml(crate::Error::op("to_array", &[("input", t)], e));
+    let fail = |e: tensor::Error| Fail::Ml(crate::Error::op("to_array", &[("input", t)], e));
     let mut cpu = t.clone();
     if cpu.dtype() != dtype {
         cpu = cpu.to_dtype(dtype).map_err(fail)?;
@@ -500,6 +501,8 @@ pub(crate) fn tensor_to_typed(s: &mut Scope<'_>, t: &Tensor) -> Res<Value> {
     }
     let n = cpu.elem_count();
     let buffer = {
+        // the candle escape: one copy from candle's CPU storage into the new buffer
+        let Tensor::Candle(cpu) = &cpu;
         let (storage, layout) = cpu.storage_and_layout();
         let start = layout.start_offset();
         let Storage::Cpu(storage) = &*storage else {
@@ -597,7 +600,7 @@ fn check_leaf(shape: &[usize], depth: usize) -> Res<()> {
 
 /// A tensor as nested arrays of numbers (a 0-d tensor as a number), as `tolist()` gives it.
 pub(crate) fn tolist(s: &mut Scope<'_>, t: &Tensor) -> Res<Value> {
-    let fail = |e: candle_core::Error| Fail::Ml(crate::Error::op("tolist", &[("input", t)], e));
+    let fail = |e: tensor::Error| Fail::Ml(crate::Error::op("tolist", &[("input", t)], e));
     let flat: Vec<f64> = t
         .flatten_all()
         .and_then(|f| f.to_device(&Device::Cpu))

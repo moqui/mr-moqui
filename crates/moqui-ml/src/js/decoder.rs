@@ -23,7 +23,7 @@
 //! The names under the prefix are Hugging Face's Llama and Qwen ones (`input_layernorm`, `self_attn.q_proj` ...
 //! `mlp.down_proj`, and `self_attn.q_norm`/`k_norm` used when the checkpoint has them); `names` renames any of them.
 
-use candle_core::Tensor;
+use crate::tensor::Tensor;
 use quickjs_oxide::engine::api::core::{ObjectRef, Scope, Value};
 
 use super::convert::{arg_tensor, get, get_num, get_string, get_tensor, is_nullish, options_of};

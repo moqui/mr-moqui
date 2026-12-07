@@ -35,9 +35,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use candle_core::quantized::{QMatMul, QTensor};
-use candle_core::{DType, Device, Tensor};
 
 use crate::error::{Error, OpContext, Result};
+use crate::ops::linear::LinearWeight;
+use crate::tensor::{DType, Device, Tensor};
 
 pub use cache::{cached_count, Verify};
 #[cfg(test)]
@@ -47,7 +48,8 @@ pub(crate) use cache::{is_cached, reads};
 #[derive(Debug, Clone)]
 pub enum Weight {
     Dense(Tensor),
-    /// A GGUF k-quant or other block-quantized tensor, kept as it is for matrix multiplies.
+    /// A GGUF k-quant or other block-quantized tensor, kept as it is for matrix multiplies (a candle escape: candle's
+    /// `QTensor`; another engine dequantizes at load, plans/ML-Burn-Engine.md §2, Weights).
     Quantized(Arc<QTensor>),
 }
 
@@ -260,7 +262,8 @@ impl StateDict {
             Weight::Dense(t) => Ok(t.clone()),
             Weight::Quantized(q) => {
                 let t = q
-                    .dequantize(&self.loaded.device)
+                    .dequantize(self.loaded.device.as_candle())
+                    .map(Tensor::from_candle)
                     .map_err(|e| Error::op(&format!("dequantize {}", self.full(name)), &[], e))?;
                 t.to_dtype(self.loaded.dtype)
                     .op(&format!("to_dtype {}", self.full(name)), &[("weight", &t)])
@@ -275,10 +278,11 @@ impl StateDict {
 
     /// A linear layer's weight `(out, in)` for `x @ w.T`: quantized weights stay quantized, dense ones are used as they
     /// are. Its `forward` takes `(.., in)` and gives `(.., out)`.
-    pub fn matmul(&self, name: &str) -> Result<QMatMul> {
+    pub fn matmul(&self, name: &str) -> Result<LinearWeight> {
         match self.weight_ref(name)? {
-            Weight::Dense(t) => Ok(QMatMul::Tensor(t.clone())),
+            Weight::Dense(t) => Ok(LinearWeight::Dense(t.clone())),
             Weight::Quantized(q) => QMatMul::from_arc(Arc::clone(q))
+                .map(LinearWeight::from_qmatmul)
                 .map_err(|e| Error::op(&format!("matmul weight {}", self.full(name)), &[], e)),
         }
     }

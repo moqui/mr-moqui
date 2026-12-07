@@ -991,8 +991,8 @@ fn sessions_share_the_weights_after_the_collector_frees_the_state_dict_and_free_
     let scratch = Scratch::new("shared");
     let mut model = spec(&scratch, "shared", Mode::Embed, SHARED, 1);
     let file = model.dir.join("model.safetensors");
-    let weight = candle_core::Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &candle_core::Device::Cpu).unwrap();
-    candle_core::safetensors::save(&std::collections::HashMap::from([("lin.weight", weight)]), &file).unwrap();
+    let weight = crate::tensor::Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &crate::tensor::Device::Cpu).unwrap();
+    crate::tensor::save_safetensors(&std::collections::HashMap::from([("lin.weight", weight)]), &file).unwrap();
     model.files.push("model.safetensors".to_string());
     let files = [file.clone()];
     let cached = || is_cached(&files, &crate::weights::LoadOptions::default());

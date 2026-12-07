@@ -21,11 +21,12 @@
 //! - f32 on the CPU is one loop over each channel's row (rows in parallel when the tensor is large).
 //! - Other dtypes and devices compose candle's operations, in f32 for half precision.
 
-use candle_core::{CpuStorage, CustomOp1, DType, Device, Layout, Shape, Tensor};
+use candle_core::{CpuStorage, CustomOp1, Layout, Shape};
 use rayon::prelude::*;
 
 use super::upcast;
 use crate::error::{Error, OpContext, Result};
+use crate::tensor::{self, DType, Tensor};
 
 const OP: &str = "snake_beta";
 
@@ -62,7 +63,7 @@ pub fn snake_beta(x: &Tensor, alpha: &Tensor, beta: &Tensor, opts: &SnakeOptions
     if alpha.elem_count() != c || beta.elem_count() != c {
         return Err(fail(format!("alpha and beta must have {c} elements, one per channel")));
     }
-    let scale = |p: &Tensor| -> candle_core::Result<Tensor> {
+    let scale = |p: &Tensor| -> tensor::Result<Tensor> {
         let p = p.flatten_all()?.to_dtype(DType::F32)?;
         if opts.logscale {
             p.exp()
@@ -75,23 +76,28 @@ pub fn snake_beta(x: &Tensor, alpha: &Tensor, beta: &Tensor, opts: &SnakeOptions
         .and_then(|b| b.affine(1.0, opts.eps))
         .and_then(|b| b.recip())
         .op(OP, &operands)?;
-    if matches!(x.device(), Device::Cpu) && x.dtype() == DType::F32 {
+    // the candle escape: f32 on the CPU is a CustomOp1 over candle's storage
+    if let Some(xc) = x.as_candle().filter(|_| x.device().is_cpu() && x.dtype() == DType::F32) {
         let op = Snake {
             alpha: a.to_vec1().op(OP, &operands)?,
             inv_beta: inv_b.to_vec1().op(OP, &operands)?,
         };
-        return x.contiguous().and_then(|x| x.apply_op1_no_bwd(&op)).op(OP, &operands);
+        return xc
+            .contiguous()
+            .and_then(|x| x.apply_op1_no_bwd(&op))
+            .map(Tensor::from_candle)
+            .op(OP, &operands);
     }
     let work = upcast(OP, x)?;
     let mut shape = vec![1usize; x.rank()];
     shape[1] = c;
-    let compose = || -> candle_core::Result<Tensor> {
+    let compose = || -> tensor::Result<Tensor> {
         let a = a
-            .to_device(x.device())?
+            .to_device(&x.device())?
             .to_dtype(work.dtype())?
             .reshape(shape.as_slice())?;
         let inv_b = inv_b
-            .to_device(x.device())?
+            .to_device(&x.device())?
             .to_dtype(work.dtype())?
             .reshape(shape.as_slice())?;
         let s = work.broadcast_mul(&a)?.sin()?;

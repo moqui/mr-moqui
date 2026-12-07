@@ -26,7 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{self, DType, Device, Tensor};
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{
@@ -113,7 +113,9 @@ pub(crate) fn bytes_of(t: &Tensor) -> usize {
 /// A tensor's storage: its address (stable while the tensor lives) and its bytes (a CPU storage's whole buffer, else
 /// the tensor's own elements).
 pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
-    let (storage, _) = t.storage_and_layout();
+    // the candle escape: candle's storage, its address and its buffer's length
+    let Tensor::Candle(c) = t;
+    let (storage, _) = c.storage_and_layout();
     let address = &*storage as *const candle_core::Storage as usize;
     let bytes = match &*storage {
         candle_core::Storage::Cpu(cpu) => {
@@ -320,7 +322,7 @@ pub(crate) fn float_of(t: &Tensor, name: &str) -> Res<Tensor> {
 }
 
 /// A 0-d tensor of `value` in `dtype` on `device`; on Metal, which has no f64, made on the CPU and moved.
-pub(crate) fn scalar(value: f64, dtype: DType, device: &Device) -> candle_core::Result<Tensor> {
+pub(crate) fn scalar(value: f64, dtype: DType, device: &Device) -> tensor::Result<Tensor> {
     if device.is_metal() {
         Tensor::new(value, &Device::Cpu)?.to_dtype(dtype)?.to_device(device)
     } else {
@@ -378,7 +380,7 @@ pub(crate) fn binary(a: &Tensor, b: &Operand, op: Bin) -> Res<Tensor> {
             } else {
                 DType::F32
             };
-            scalar(*v, dtype, a.device()).map_err(op_err!(name, &[("input", a)]))?
+            scalar(*v, dtype, &a.device()).map_err(op_err!(name, &[("input", a)]))?
         }
     };
     let operands = [("input", a), ("other", &b_t)];
@@ -441,9 +443,9 @@ pub(crate) fn binary(a: &Tensor, b: &Operand, op: Bin) -> Res<Tensor> {
 }
 
 /// `pow` of two tensors elementwise, negative bases included (candle's `exp(log(x) * y)` gives NaN for them).
-fn pow_tensor(x: &Tensor, y: &Tensor) -> candle_core::Result<Tensor> {
+fn pow_tensor(x: &Tensor, y: &Tensor) -> tensor::Result<Tensor> {
     let shape = broadcast_shape(x.dims(), y.dims())
-        .ok_or_else(|| candle_core::Error::Msg(format!("shapes {:?} and {:?} do not broadcast", x.dims(), y.dims())))?;
+        .ok_or_else(|| tensor::Error::Msg(format!("shapes {:?} and {:?} do not broadcast", x.dims(), y.dims())))?;
     let xs: Vec<f64> = x
         .broadcast_as(shape.as_slice())?
         .flatten_all()?
@@ -459,7 +461,7 @@ fn pow_tensor(x: &Tensor, y: &Tensor) -> candle_core::Result<Tensor> {
     let out: Vec<f64> = xs.iter().zip(&ys).map(|(a, b)| a.powf(*b)).collect();
     Tensor::from_vec(out, shape, &Device::Cpu)?
         .to_dtype(x.dtype())?
-        .to_device(x.device())
+        .to_device(&x.device())
 }
 
 /// The broadcast shape of two shapes.
@@ -747,7 +749,7 @@ fn unary(
     context: &mut Context,
     ml: &Rc<Ml>,
     name: &'static str,
-    f: impl Fn(&Tensor) -> candle_core::Result<Tensor> + 'static,
+    f: impl Fn(&Tensor) -> tensor::Result<Tensor> + 'static,
     float: bool,
 ) -> JsResult<()> {
     method(context, ml, name, 0, move |s, ml, t| {
@@ -797,7 +799,7 @@ fn convert_to(s: &mut Scope<'_>, ml: &Ml, t: &Tensor) -> Res<Tensor> {
         }
     }
     if let Some(d) = device {
-        if !d.same_device(out.device()) {
+        if !d.same_device(&out.device()) {
             out = out.to_device(&d).map_err(&e)?;
         }
     }
@@ -843,7 +845,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>) -> JsResult<()> {
     })?;
     getter(context, ml, &proto, "device", |s, _| {
         let t = this_tensor(s, "device")?;
-        string(&crate::device::device_name(t.device()))
+        string(&crate::device::device_name(&t.device()))
     })?;
     getter(context, ml, &proto, "ndim", |s, _| {
         Ok(Value::number(this_tensor(s, "ndim")?.rank() as f64))
@@ -905,7 +907,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>) -> JsResult<()> {
             "Tensor(shape={:?}, dtype={}, device={})",
             t.dims(),
             dtype_name(t.dtype()),
-            crate::device::device_name(t.device())
+            crate::device::device_name(&t.device())
         ))
     })?;
     func(context, ml, &proto, "dispose", 0, |s, _| {
@@ -1153,7 +1155,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>) -> JsResult<()> {
             reserve_dims(s, "slice", &out, t.dtype())?;
             let idx: Vec<u32> = (a..b).step_by(step as usize).map(|i| i as u32).collect();
             let n = idx.len();
-            let idx = Tensor::from_vec(idx, n, t.device()).map_err(&e)?;
+            let idx = Tensor::from_vec(idx, n, &t.device()).map_err(&e)?;
             t.index_select(&idx, d).map_err(&e)?
         };
         wrap(s, ml, r)
@@ -1252,7 +1254,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>) -> JsResult<()> {
     unary(context, ml, "sin", Tensor::sin, true)?;
     unary(context, ml, "cos", Tensor::cos, true)?;
     unary(context, ml, "tanh", Tensor::tanh, true)?;
-    unary(context, ml, "sigmoid", candle_nn::ops::sigmoid, true)?;
+    unary(context, ml, "sigmoid", tensor::nn::sigmoid, true)?;
     unary(context, ml, "erf", Tensor::erf, true)?;
     unary(context, ml, "reciprocal", Tensor::recip, true)?;
     unary(context, ml, "abs", Tensor::abs, false)?;
@@ -1487,7 +1489,7 @@ pub(crate) fn gather(t: &Tensor, d: usize, idx: &Tensor) -> Res<Tensor> {
 fn scatter(t: &Tensor, d: usize, idx: &Tensor, src: &Operand, add: bool, name: &str) -> Res<Tensor> {
     let e = op_err!(name, &[("input", t), ("index", idx)]);
     let src = match src {
-        Operand::Scalar(v) => Tensor::full(*v, idx.dims(), t.device())
+        Operand::Scalar(v) => Tensor::full(*v, idx.dims(), &t.device())
             .and_then(|x| x.to_dtype(t.dtype()))
             .map_err(&e)?,
         Operand::Tensor(s) => {

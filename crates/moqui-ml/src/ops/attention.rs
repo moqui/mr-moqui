@@ -34,11 +34,12 @@
 //!   multiplies by a cache's view in place where the backend takes its strides, makes no causal mask when every query
 //!   sees every key (a step over a cache), and no floor when nothing is masked.
 
-use candle_core::{CpuStorage, DType, Device, Layout, Storage, Tensor};
+use candle_core::{CpuStorage, Layout, Storage};
 use rayon::prelude::*;
 
 use super::compute_dtype;
 use crate::error::{Error, OpContext, Result};
+use crate::tensor::{self, DType, Device, Tensor};
 
 const OP: &str = "scaled_dot_product_attention";
 
@@ -137,16 +138,23 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
         d,
         dv,
     };
-    if direct && sq <= FEW_QUERIES && few_queries_apply(&q4, &k4, &v4) {
-        let out = few_queries(&q4, &k4, &v4, opts.attn_mask, opts.causal, scale, shape).op(OP, &all)?;
-        return if rank == 3 {
-            out.squeeze(0).op(OP, &all)
-        } else {
-            Ok(out)
+    if direct && sq <= FEW_QUERIES {
+        // the direct path reads candle's CPU storage (the candle escape): f32 on the CPU, the mask candle's too
+        let mask = match opts.attn_mask {
+            None => Some(None),
+            Some(m) => m.as_candle().map(Some),
         };
+        if let (Some(qc), Some(kc), Some(vc), Some(mc)) = (cpu_f32(&q4), cpu_f32(&k4), cpu_f32(&v4), mask) {
+            let out = Tensor::from_candle(few_queries(qc, kc, vc, mc, opts.causal, scale, shape).op(OP, &all)?);
+            return if rank == 3 {
+                out.squeeze(0).op(OP, &all)
+            } else {
+                Ok(out)
+            };
+        }
     }
 
-    let compute = || -> candle_core::Result<Tensor> {
+    let compute = || -> tensor::Result<Tensor> {
         // Query heads of one key/value head side by side: (b, hkv, groups * sq, d), so one batched matmul serves the
         // group without repeating keys and values.
         let qg = q4.contiguous()?.reshape((b, hkv, groups * sq, d))?;
@@ -158,7 +166,7 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
             .diagonal(sq, skv)
             .filter(|&diagonal| diagonal < skv as isize - 1);
         if let Some(diagonal) = causal {
-            scores = scores.broadcast_add(&causal_mask(sq, skv, diagonal, work, q.device())?)?;
+            scores = scores.broadcast_add(&causal_mask(sq, skv, diagonal, work, &q.device())?)?;
         }
         if let Some(mask) = opts.attn_mask {
             scores = scores.broadcast_add(&additive_mask(mask, work)?)?;
@@ -172,7 +180,7 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
             };
             scores = scores.maximum(floor)?;
         }
-        let probs = candle_nn::ops::softmax_last_dim(&scores.contiguous()?)?;
+        let probs = tensor::nn::softmax_last_dim(&scores.contiguous()?)?;
         let probs = probs.to_dtype(dtype)?.reshape((b, hkv, groups * sq, skv))?;
         let out = matmul_strided(&probs, &v4)?.reshape((b, hq, sq, dv))?;
         if rank == 3 {
@@ -186,7 +194,7 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
 
 /// `a.matmul(b)` with `b` as it is (a key/value cache's view, or its transpose), which the backends' multiplies read
 /// through its strides; copied first only when the backend refuses its layout.
-fn matmul_strided(a: &Tensor, b: &Tensor) -> candle_core::Result<Tensor> {
+fn matmul_strided(a: &Tensor, b: &Tensor) -> tensor::Result<Tensor> {
     match a.matmul(b) {
         Ok(out) => Ok(out),
         Err(_) => a.matmul(&b.contiguous()?),
@@ -205,11 +213,10 @@ struct Dims {
     dv: usize,
 }
 
-/// Whether the direct path takes these: f32 on the CPU.
-fn few_queries_apply(q: &Tensor, k: &Tensor, v: &Tensor) -> bool {
-    [q, k, v]
-        .iter()
-        .all(|t| t.dtype() == DType::F32 && matches!(t.device(), Device::Cpu))
+/// The candle tensor the direct path takes: f32 on the CPU.
+fn cpu_f32(t: &Tensor) -> Option<&candle_core::Tensor> {
+    t.as_candle()
+        .filter(|c| c.dtype() == candle_core::DType::F32 && c.device().is_cpu())
 }
 
 /// A strided f32 tensor of four dims on the CPU: its elements and where element `(i, j, k, l)` is.
@@ -251,14 +258,15 @@ impl<'a> View<'a> {
 /// The attention of a few queries, computed in place: per query, the scores over the keys (scaled, the causal mask and
 /// `mask` applied, floored at f32's lowest), their softmax, and the values weighted by it; `(b, hq, sq, dv)`.
 fn few_queries(
-    q: &Tensor,
-    k: &Tensor,
-    v: &Tensor,
-    mask: Option<&Tensor>,
+    q: &candle_core::Tensor,
+    k: &candle_core::Tensor,
+    v: &candle_core::Tensor,
+    mask: Option<&candle_core::Tensor>,
     causal: Causal,
     scale: f64,
     n: Dims,
-) -> candle_core::Result<Tensor> {
+) -> candle_core::Result<candle_core::Tensor> {
+    use candle_core::{DType, Device, Tensor};
     let Dims {
         b,
         hq,
@@ -356,13 +364,7 @@ pub(crate) fn general_path(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOption
 }
 
 /// A `(sq, skv)` mask of 0 where key `j <= i + diagonal` and `-inf` elsewhere, made on `device`.
-pub fn causal_mask(
-    sq: usize,
-    skv: usize,
-    diagonal: isize,
-    dtype: DType,
-    device: &Device,
-) -> candle_core::Result<Tensor> {
+pub fn causal_mask(sq: usize, skv: usize, diagonal: isize, dtype: DType, device: &Device) -> tensor::Result<Tensor> {
     // f32 positions are exact far beyond any context length, and every backend compares them.
     let rows = Tensor::arange(0f32, sq as f32, device)?
         .affine(1.0, diagonal as f64)?
@@ -375,7 +377,7 @@ pub fn causal_mask(
 }
 
 /// A mask as scores to add: a float mask as it is, an integer one as 0 where non-zero and `-inf` where zero.
-fn additive_mask(mask: &Tensor, dtype: DType) -> candle_core::Result<Tensor> {
+fn additive_mask(mask: &Tensor, dtype: DType) -> tensor::Result<Tensor> {
     if mask.dtype().is_float() {
         return mask.to_dtype(dtype);
     }
@@ -384,8 +386,8 @@ fn additive_mask(mask: &Tensor, dtype: DType) -> candle_core::Result<Tensor> {
     } else {
         mask.to_dtype(DType::F32)?.ne(0f64)?
     };
-    let zeros = Tensor::zeros(mask.shape(), dtype, mask.device())?;
-    let neg = Tensor::full(f32::NEG_INFINITY, mask.shape(), mask.device())?.to_dtype(dtype)?;
+    let zeros = Tensor::zeros(mask.dims(), dtype, &mask.device())?;
+    let neg = Tensor::full(f32::NEG_INFINITY, mask.dims(), &mask.device())?.to_dtype(dtype)?;
     keep.where_cond(&zeros, &neg)
 }
 

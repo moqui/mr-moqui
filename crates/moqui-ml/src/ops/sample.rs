@@ -17,7 +17,7 @@
 //! seeded generator of our own (SplitMix64), so a seed gives the same tokens on every platform and release. A
 //! temperature of 0 is greedy (the first highest logit, as `argmax`).
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 

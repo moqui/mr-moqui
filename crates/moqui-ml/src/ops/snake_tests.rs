@@ -1,7 +1,7 @@
 //! SnakeBeta's loop against its definition composed from candle's operations, with log-scale and plain parameters,
 //! small and parallel sizes, a strided input and the composed path for other dtypes.
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 

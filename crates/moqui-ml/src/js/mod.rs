@@ -31,11 +31,11 @@
 //! (`require`), `convert` (arguments and typed arrays).
 //! docs/dev/JS-ML.md is the reference.
 
-/// A candle error as an operation's error naming `$name` and its operands, as a closure for `map_err`: the operands
+/// A tensor error as an operation's error naming `$name` and its operands, as a closure for `map_err`: the operands
 /// are read only when it fails.
 macro_rules! op_err {
     ($name:expr, $operands:expr) => {
-        |e: candle_core::Error| $crate::js::Fail::Ml($crate::Error::op($name, $operands, e))
+        |e: $crate::tensor::Error| $crate::js::Fail::Ml($crate::Error::op($name, $operands, e))
     };
 }
 
@@ -62,7 +62,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Instant;
 
-use candle_core::Device;
+use crate::tensor::Device;
 use quickjs_oxide::engine::api::core::{
     AccessorValue, CallableRef, Context, DescriptorField, FunctionOptions, Js, JsResult, JsString, NativeErrorKind,
     ObjectRef, OrdinaryPropertyDescriptor, PropertyKey, RuntimeError, Scope, Value,

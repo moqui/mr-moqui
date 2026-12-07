@@ -17,7 +17,7 @@
 //! `bilinear` and `trilinear` as one separable linear pass per spatial dim, with or without `align_corners`. Each pass is
 //! an `index_select` and weights worked out here, so any number of spatial dims works the same way.
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{self, DType, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -85,7 +85,7 @@ pub fn interpolate(
                 let idx: Vec<u32> = (0..out)
                     .map(|j| ((j as f64 * scale).floor() as usize).min(input - 1) as u32)
                     .collect();
-                let idx = Tensor::from_vec(idx, out, t.device()).op(OP, &operands)?;
+                let idx = Tensor::from_vec(idx, out, &t.device()).op(OP, &operands)?;
                 t.index_select(&idx, dim).op(OP, &operands)?
             }
             InterpolateMode::Linear => linear(&t, dim, input, out, scale, align_corners).op(OP, &operands)?,
@@ -94,14 +94,7 @@ pub fn interpolate(
     Ok(t)
 }
 
-fn linear(
-    t: &Tensor,
-    dim: usize,
-    input: usize,
-    out: usize,
-    scale: f64,
-    align_corners: bool,
-) -> candle_core::Result<Tensor> {
+fn linear(t: &Tensor, dim: usize, input: usize, out: usize, scale: f64, align_corners: bool) -> tensor::Result<Tensor> {
     let mut i0 = Vec::with_capacity(out);
     let mut i1 = Vec::with_capacity(out);
     let mut w0 = Vec::with_capacity(out);
@@ -132,9 +125,9 @@ fn linear(
         _ => DType::F32,
     };
     let x = t.to_dtype(compute)?;
-    let a = x.index_select(&Tensor::from_vec(i0, out, device)?, dim)?;
-    let b = x.index_select(&Tensor::from_vec(i1, out, device)?, dim)?;
-    let w0 = Tensor::from_vec(w0, wshape.clone(), device)?.to_dtype(compute)?;
-    let w1 = Tensor::from_vec(w1, wshape, device)?.to_dtype(compute)?;
+    let a = x.index_select(&Tensor::from_vec(i0, out, &device)?, dim)?;
+    let b = x.index_select(&Tensor::from_vec(i1, out, &device)?, dim)?;
+    let w0 = Tensor::from_vec(w0, wshape.clone(), &device)?.to_dtype(compute)?;
+    let w1 = Tensor::from_vec(w1, wshape, &device)?.to_dtype(compute)?;
     a.broadcast_mul(&w0)?.add(&b.broadcast_mul(&w1)?)?.to_dtype(t.dtype())
 }

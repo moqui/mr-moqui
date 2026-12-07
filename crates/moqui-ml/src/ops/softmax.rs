@@ -16,7 +16,7 @@
 //! for half precision inputs and given back in the input's dtype, as `torch.softmax` does. The last dim of a contiguous
 //! tensor goes through candle-nn's fused kernel.
 
-use candle_core::Tensor;
+use crate::tensor::{self, Tensor};
 
 use super::upcast;
 use crate::error::{Error, OpContext, Result};
@@ -27,9 +27,9 @@ pub fn softmax(x: &Tensor, dim: isize) -> Result<Tensor> {
     let d = dim_index("softmax", x, dim)?;
     let xf = upcast("softmax", x)?;
     let out = if d + 1 == x.rank() {
-        candle_nn::ops::softmax_last_dim(&xf.contiguous().op("softmax", &operands)?)
+        tensor::nn::softmax_last_dim(&xf.contiguous().op("softmax", &operands)?)
     } else {
-        candle_nn::ops::softmax(&xf, d)
+        tensor::nn::softmax(&xf, d)
     };
     out.and_then(|t| t.to_dtype(x.dtype())).op("softmax", &operands)
 }
@@ -38,7 +38,7 @@ pub fn softmax(x: &Tensor, dim: isize) -> Result<Tensor> {
 pub fn log_softmax(x: &Tensor, dim: isize) -> Result<Tensor> {
     let d = dim_index("log_softmax", x, dim)?;
     let xf = upcast("log_softmax", x)?;
-    candle_nn::ops::log_softmax(&xf, d)
+    tensor::nn::log_softmax(&xf, d)
         .and_then(|t| t.to_dtype(x.dtype()))
         .op("log_softmax", &[("input", x)])
 }

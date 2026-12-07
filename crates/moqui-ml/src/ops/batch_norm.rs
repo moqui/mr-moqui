@@ -16,7 +16,7 @@
 //! with the running statistics (FastConformer's convolution module), and `torch.nn.utils.weight_norm`'s
 //! `g * v / ||v||`, computed once when a module is made from `weight_g` and `weight_v` (audio codecs).
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use super::upcast;
 use crate::error::{Error, OpContext, Result};

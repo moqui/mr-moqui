@@ -12,9 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The machine learning engine's native core (plans/Machine-Learning.md §2.1, §2.1.1, phase M5): candle and the small
-//! set of native operations around it that model scripts, written against `ec.ml`, call.
+//! The machine learning engine's native core (plans/Machine-Learning.md §2.1, §2.1.1, phase M5): a tensor engine and
+//! the small set of native operations around it that model scripts, written against `ec.ml`, call.
 //!
+//! - [`tensor`]: the one tensor type every module uses, an engine enum over candle (plans/ML-Burn-Engine.md §2), with
+//!   candle's names and semantics.
 //! - [`device`]: the CPU, Metal and CUDA as this binary was built, and `auto`.
 //! - [`weights`]: safetensors (single or sharded) and GGUF into a [`weights::StateDict`], through a process-wide cache
 //!   so every session shares one copy; quantized GGUF weights stay quantized for matrix multiplies.
@@ -30,8 +32,8 @@
 //! - [`hardware`]: the CPU, its SIMD features, memory and GPUs, and what this binary was built with (§2.4).
 //! - [`js`]: the `ec.ml` bindings on quickjs-oxide (§2.1.2): PyTorch's names for model scripts, `js::install`.
 //!
-//! Every function takes and gives `candle_core::Tensor`s with PyTorch's layouts and meaning (§2.1.2), and fails with
-//! an [`Error`] that names the operation, its operands' shapes and dtypes, and why. No framework dependency: the
+//! Every function takes and gives [`tensor::Tensor`]s with PyTorch's layouts and meaning (§2.1.2), and fails with an
+//! [`Error`] that names the operation, its operands' shapes and dtypes, and why. No framework dependency: the
 //! server, the desktop app and the Android app link it; the `ec.ml` bindings ([`js`]) sit on top.
 
 pub mod audio;
@@ -50,5 +52,7 @@ pub mod weights;
 #[cfg(test)]
 mod testdata;
 
+/// candle itself, for the timings of candle's own paths (tests/candle_bench.rs, decoder_bench.rs) and the Burn spike;
+/// the crate's API is [`tensor`]'s.
 pub use candle_core;
 pub use error::{Error, Result};

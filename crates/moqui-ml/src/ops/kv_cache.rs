@@ -18,7 +18,7 @@
 //! writes only past every earlier view, the first append after [`KVCache::truncate`] copies the kept rows into new
 //! buffers, and a clone is a deep copy with buffers of its own.
 
-use candle_core::Tensor;
+use crate::tensor::{self, DType, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -95,7 +95,7 @@ impl KVCache {
     /// The bytes an append of `add` positions of keys and values shaped as `like` (one of them, any length along the
     /// dim) in `dtype` allocates: the new buffers when it passes the buffers' capacity (or follows a truncate), else
     /// none. The old buffers are freed once the new ones are filled.
-    pub fn append_bytes(&self, like: &[usize], add: usize, dtype: candle_core::DType) -> usize {
+    pub fn append_bytes(&self, like: &[usize], add: usize, dtype: DType) -> usize {
         let capacity = self.k.as_ref().and_then(|b| b.dim(self.dim).ok()).unwrap_or(0);
         let needed = self.len + add;
         let same = self.k.as_ref().is_some_and(|b| b.dtype() == dtype);
@@ -181,7 +181,7 @@ struct Slot {
 
 /// Writes `src` at `slot.at` in `buf`, first making a new buffer (twice as long, up to `max_len`, with the kept rows)
 /// when `buf` is too short, of another dtype, or `slot.fresh`; gives the view of the first `slot.needed`.
-fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> candle_core::Result<Tensor> {
+fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> tensor::Result<Tensor> {
     let Slot {
         dim,
         at,
@@ -196,7 +196,7 @@ fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> candle_c
             let new_capacity = needed.max(capacity * 2).max(FIRST.min(max_len)).min(max_len);
             let mut shape = src.dims().to_vec();
             shape[dim] = new_capacity;
-            let new = Tensor::zeros(shape, src.dtype(), src.device())?;
+            let new = Tensor::zeros(shape, src.dtype(), &src.device())?;
             if let Some(old) = old.filter(|_| at > 0) {
                 new.slice_set(&old.narrow(dim, 0, at)?.to_dtype(src.dtype())?.contiguous()?, dim, 0)?;
             }

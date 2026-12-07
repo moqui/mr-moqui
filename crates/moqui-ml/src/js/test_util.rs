@@ -17,7 +17,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 use quickjs_oxide::engine::api::core::{
     Context, HeapLimits, JsString, PropertyKey, Runtime, RuntimeError, RuntimeOptions, SystemHost, Value,
 };

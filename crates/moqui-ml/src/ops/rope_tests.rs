@@ -15,7 +15,7 @@
 //! RoPE against transformers' Qwen3 `apply_rotary_pos_emb` and GPT-J's interleaved pairs (testdata/gen/ops.py); within
 //! 1e-5.
 
-use candle_core::{DType, Device};
+use crate::tensor::{DType, Device};
 
 use super::*;
 use crate::testdata::{assert_close, tensor};
@@ -38,9 +38,9 @@ fn interleaved_and_partial_rotary_match() {
 }
 
 /// Hugging Face's full-width cos and sin, `cat(freqs, freqs)` over the rotary dims.
-fn full(positions: &[u32], rot: usize) -> (candle_core::Tensor, candle_core::Tensor) {
+fn full(positions: &[u32], rot: usize) -> (crate::tensor::Tensor, crate::tensor::Tensor) {
     let (cos, sin) = rope_cos_sin(positions, rot, 1_000_000.0, DType::F32, &Device::Cpu).unwrap();
-    let cat = |t: &candle_core::Tensor| candle_core::Tensor::cat(&[t, t], 1).unwrap();
+    let cat = |t: &crate::tensor::Tensor| crate::tensor::Tensor::cat(&[t, t], 1).unwrap();
     (cat(&cos), cat(&sin))
 }
 
@@ -55,7 +55,7 @@ fn takes_hugging_faces_full_cos_and_sin_with_partial_rotary() {
     }
     // Interleaved, Hugging Face's way: each angle twice in a row.
     let (cos, sin) = rope_cos_sin(&positions, 8, 1_000_000.0, DType::F32, &Device::Cpu).unwrap();
-    let twice = |t: &candle_core::Tensor| {
+    let twice = |t: &crate::tensor::Tensor| {
         t.unsqueeze(2)
             .unwrap()
             .repeat((1, 1, 2))

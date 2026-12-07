@@ -14,7 +14,8 @@
 
 //! The GGUF reader (plans/Machine-Learning.md §2.1.1, quantized matrix multiplies): candle's own GGUF loader, with the
 //! file's metadata kept. Block-quantized tensors (the k-quants among them) stay quantized for `QMatMul`; f32, f16 and
-//! bf16 tensors are dense, at the load's dtype.
+//! bf16 tensors are dense, at the load's dtype. The reader is candle's (a candle escape, plans/ML-Burn-Engine.md §2,
+//! Weights): its tensors are made on candle and kept as facade tensors.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -24,7 +25,8 @@ use std::sync::Arc;
 
 use candle_core::quantized::gguf_file::{Content, Value};
 use candle_core::quantized::GgmlDType;
-use candle_core::DType;
+
+use crate::tensor::{DType, Tensor};
 
 use super::{target_dtype, LoadOptions, Weight};
 use crate::error::{Error, Result};
@@ -42,7 +44,7 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metad
     for (name, info) in &content.tensor_infos {
         let fail = |e: candle_core::Error| Error::format(path, format!("tensor '{name}': {e}"));
         let q = info
-            .read(&mut file, content.tensor_data_offset, &options.device)
+            .read(&mut file, content.tensor_data_offset, options.device.as_candle())
             .map_err(fail)?;
         let file_dtype = match q.dtype() {
             GgmlDType::F32 => Some(DType::F32),
@@ -55,12 +57,12 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metad
                 // f32 out of the dequantize, then the tensor's own target: f32 on the CPU, its file's dtype on a GPU
                 // when none is asked.
                 let to = target_dtype(options.dtype, file_dtype, &options.device);
-                let t = q.dequantize(&options.device).map_err(fail)?;
-                Weight::Dense(if t.dtype() == to {
+                let t = q.dequantize(options.device.as_candle()).map_err(fail)?;
+                Weight::Dense(Tensor::from_candle(if t.dtype() == to.to_candle() {
                     t
                 } else {
-                    t.to_dtype(to).map_err(fail)?
-                })
+                    t.to_dtype(to.to_candle()).map_err(fail)?
+                }))
             }
             None => Weight::Quantized(Arc::new(q)),
         };

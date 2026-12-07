@@ -14,7 +14,7 @@
 
 //! Softmax and log-softmax against PyTorch on logits up to about 150 (testdata/gen/ops.py); within 1e-6 absolute.
 
-use candle_core::DType;
+use crate::tensor::DType;
 
 use super::*;
 use crate::testdata::{assert_close, tensor};

@@ -57,7 +57,7 @@ pub use select::{cumsum, dim_index, round_half_even, sort, topk, triangle};
 pub use snake::{snake_beta, SnakeOptions};
 pub use softmax::{log_softmax, softmax};
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use crate::error::{OpContext, Result};
 

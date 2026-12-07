@@ -19,7 +19,7 @@
 
 use std::rc::Rc;
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 use quickjs_oxide::engine::api::core::{Context, InitValue, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{arg_num, arg_tensor, get_bool, get_num, get_string, get_tensor, opts_at, typed_to_tensor};
@@ -137,7 +137,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
             )));
         }
         let out = moqui_audio::resample::resample(&to_pcm(&x)?, from, to);
-        let t = from_pcm(&out, x.device())?;
+        let t = from_pcm(&out, &x.device())?;
         wrap(s, ml, t)
     })?;
     func(context, ml, target, "mel_filterbank", 1, |s, ml| {

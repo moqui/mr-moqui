@@ -103,7 +103,7 @@ fn fused_blocks_give_the_cpus_answers_on(gpu: &Device) {
         1e-4,
         "sdpa",
     );
-    let mask = on("sdpa_bool_mask").to_dtype(candle_core::DType::U8).unwrap();
+    let mask = on("sdpa_bool_mask").to_dtype(crate::tensor::DType::U8).unwrap();
     let opts = SdpaOptions {
         attn_mask: Some(&mask),
         ..Default::default()
@@ -146,13 +146,13 @@ fn two_sessions_share_one_metal_device() {
     let file = crate::testdata::dir("weights").join("tiny.safetensors");
     let opts = |d: &Device| crate::weights::LoadOptions {
         device: d.clone(),
-        dtype: Some(candle_core::DType::F32),
+        dtype: Some(crate::tensor::DType::F32),
         ..Default::default()
     };
     let one = crate::weights::load(std::slice::from_ref(&file), &opts(&first)).unwrap();
     let two = crate::weights::load(std::slice::from_ref(&file), &opts(&second)).unwrap();
     assert!(one.same_load(&two));
-    let x = candle_core::Tensor::ones((1, 3), candle_core::DType::F32, &second).unwrap();
+    let x = crate::tensor::Tensor::ones((1, 3), crate::tensor::DType::F32, &second).unwrap();
     let w = two.get("model.layers.0.weight").unwrap();
     let y = x.matmul(&w.t().unwrap()).unwrap();
     assert_eq!(y.dims(), [1, 2]);

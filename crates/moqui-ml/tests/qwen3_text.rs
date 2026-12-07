@@ -29,11 +29,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use moqui_ml::candle_core::{Device, Tensor};
 use moqui_ml::catalog::Catalog;
 use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{EmbedKind, Engine, EngineConfig, EngineHooks, Mode, ModelSpec, Request, Response, Session};
 use moqui_ml::store::need::Need;
+use moqui_ml::tensor::{Device, Tensor};
 use moqui_ml::tokenizer::Tokenizer;
 use serde_json::{json, Value};
 
@@ -113,7 +113,7 @@ fn tiny_model(dir: &Path, config: &Value, tensors: &Value) {
         let t = Tensor::from_vec(values(name, count), shape, &Device::Cpu).expect("tensor");
         made.insert(name.clone(), t);
     }
-    moqui_ml::candle_core::safetensors::save(&made, dir.join("model.safetensors")).expect("model.safetensors");
+    moqui_ml::tensor::save_safetensors(&made, dir.join("model.safetensors")).expect("model.safetensors");
 }
 
 /// The lines the scripts logged.

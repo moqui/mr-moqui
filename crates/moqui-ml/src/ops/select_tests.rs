@@ -14,7 +14,7 @@
 
 //! topk, sort, the triangles and round on small hand-checked values; PyTorch's own are in the `ec.ml` fixture tests.
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 
 use super::*;
 
@@ -48,7 +48,7 @@ fn topk_and_sort_along_a_middle_dim_give_values_and_int64_indices() {
 #[ignore = "needs a Metal device: cargo test -p moqui-ml --features metal -- --ignored"]
 fn topk_and_sort_run_on_metal() {
     // As the other Metal tests: a build without the metal feature (or a machine without the GPU) has nothing to run.
-    let Ok(metal) = Device::new_metal(0) else {
+    let Ok(metal) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
         return;
     };
     let cpu = t(&[3.0, 1.0, 4.0, 1.5, 9.0, 2.0], &[1, 3, 2]);
@@ -85,7 +85,7 @@ fn nan_sorts_above_every_number() {
 
 #[test]
 fn triangles_and_ties_to_even() {
-    let x = Tensor::ones((3, 3), candle_core::DType::F32, &Device::Cpu).unwrap();
+    let x = Tensor::ones((3, 3), crate::tensor::DType::F32, &Device::Cpu).unwrap();
     let lower = triangle(&x, 0, false).unwrap().to_vec2::<f32>().unwrap();
     assert_eq!(
         lower,

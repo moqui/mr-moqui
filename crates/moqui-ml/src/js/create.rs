@@ -18,7 +18,7 @@
 
 use std::rc::Rc;
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{
@@ -108,7 +108,7 @@ fn make_tensor(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
                 if let Some(d) = dtype {
                     r = cast(&r, d, "tensor")?;
                 }
-                if !device.same_device(r.device()) {
+                if !device.same_device(&r.device()) {
                     r = r.to_device(&device).map_err(op_err!("tensor", &[("data", &t)]))?;
                 }
                 r

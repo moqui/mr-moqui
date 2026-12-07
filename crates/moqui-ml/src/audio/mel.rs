@@ -17,7 +17,7 @@
 //! Slaney's area norm (librosa's defaults are the Slaney scale and norm), and the log-mel features of Whisper's feature
 //! extractor, which Qwen3-ASR uses (its `preprocessor_config.json`: 128 mels, `n_fft` 400, hop 160 at 16 kHz).
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 
 use super::rows_of;
 use super::stft::{hann_window, stft_row, PadMode, StftOptions};
@@ -224,7 +224,7 @@ pub fn mel_spectrogram(x: &Tensor, opts: &MelSpectrogramOptions) -> Result<Tenso
     } else {
         vec![n_mels, frames]
     };
-    Tensor::from_vec(out, shape.as_slice(), x.device()).op("mel_spectrogram", &[("input", x)])
+    Tensor::from_vec(out, shape.as_slice(), &x.device()).op("mel_spectrogram", &[("input", x)])
 }
 
 /// One signal's mel spectrogram, `(n_mels, frames)` row-major, and its frame count.
@@ -340,7 +340,7 @@ pub fn whisper_log_mel(x: &Tensor, opts: &WhisperFeatureOptions) -> Result<Tenso
     } else {
         vec![opts.n_mels, kept]
     };
-    Tensor::from_vec(out, shape.as_slice(), x.device()).op("whisper_log_mel", &[("input", x)])
+    Tensor::from_vec(out, shape.as_slice(), &x.device()).op("whisper_log_mel", &[("input", x)])
 }
 
 #[cfg(test)]

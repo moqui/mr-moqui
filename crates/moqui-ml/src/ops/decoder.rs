@@ -28,7 +28,7 @@
 //! ([`linear_many`]), and nothing crosses into the script but the result. The weights are the checkpoint's own
 //! tensors, never concatenated or copied, so a layer costs no memory of its own.
 
-use candle_core::Tensor;
+use crate::tensor::{self, Tensor};
 
 use super::linear::{linear_many, Linear};
 use super::{rms_norm, rope, scaled_dot_product_attention, Causal, CosSinLayout, KVCache, RopeStyle, SdpaOptions};
@@ -60,7 +60,7 @@ impl Activation {
         }
     }
 
-    fn apply(self, x: &Tensor) -> candle_core::Result<Tensor> {
+    fn apply(self, x: &Tensor) -> tensor::Result<Tensor> {
         match self {
             Activation::Silu => x.silu(),
             Activation::Gelu => x.gelu_erf(),
@@ -131,7 +131,7 @@ impl DecoderLayer {
             // the appended keys and values made contiguous
             .saturating_add(2usize.saturating_mul(b).saturating_mul(kv_row).saturating_mul(t));
         let grow = cache.map_or(0, |c| {
-            c.append_bytes(&[b, self.kv_heads, t, self.head_dim], t, candle_core::DType::F32)
+            c.append_bytes(&[b, self.kv_heads, t, self.head_dim], t, crate::tensor::DType::F32)
         });
         elems.saturating_mul(4).saturating_add(grow)
     }
@@ -140,7 +140,7 @@ impl DecoderLayer {
     /// state. If it fails after the append, the cache is truncated back to what it held.
     pub fn forward(&self, h: &Tensor, mut cache: Option<&mut KVCache>, step: &Step) -> Result<Tensor> {
         let operands = [("input", h), ("cos", step.cos), ("sin", step.sin)];
-        let e = |err: candle_core::Error| Error::op(OP, &operands, err);
+        let e = |err: tensor::Error| Error::op(OP, &operands, err);
         let (b, t, _hidden) = h.dims3().op(OP, &operands)?;
         if self.kv_heads == 0 || !self.heads.is_multiple_of(self.kv_heads) {
             return Err(Error::op(

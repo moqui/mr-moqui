@@ -15,7 +15,7 @@
 //! Sampling: the distribution against transformers' processors in generate's order (testdata/gen/ops.py, within 1e-5),
 //! greedy, and a seed's repeatability.
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 
 use super::*;
 use crate::testdata::{array, manifest};

@@ -20,7 +20,7 @@
 
 use std::collections::BTreeMap;
 
-use candle_core::Tensor;
+use crate::tensor::{self, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -220,7 +220,7 @@ fn contract(
     sizes: &BTreeMap<char, usize>,
     fail: &dyn Fn(String) -> Error,
 ) -> Result<(Tensor, Vec<char>)> {
-    let e = |err: candle_core::Error| fail(err.to_string());
+    let e = |err: tensor::Error| fail(err.to_string());
     let (ta, la) = a;
     let (tb, lb) = b;
     let batch: Vec<char> = la

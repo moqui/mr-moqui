@@ -17,7 +17,7 @@
 //! weights within 1e-6 of librosa's (f64) and 2e-5 of torchaudio's (computed in f32); spectra within 1e-4 relative; log-mel features within 2e-4 absolute (they are scaled to about
 //! -1..1). The opt-in test runs Qwen3-ASR's own extractor's output on fox16k.wav, within 1e-3.
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 
 use super::*;
 use crate::testdata::{assert_close, dir, tensor};

@@ -172,7 +172,7 @@ fn key(files: &[PathBuf], options: &LoadOptions) -> Result<Key> {
     // The dtype the load resolves to: none asked is f32 on the CPU, the same load as f32 asked.
     let dtype = match options.dtype {
         Some(d) => d.as_str(),
-        None if options.device.is_cpu() => candle_core::DType::F32.as_str(),
+        None if options.device.is_cpu() => crate::tensor::DType::F32.as_str(),
         None => "file",
     };
     Ok(Key {

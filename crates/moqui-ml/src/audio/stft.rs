@@ -18,7 +18,7 @@
 //! side when `center`, and the spectrum as a real and an imaginary tensor `(.., n_fft/2 + 1, frames)`. Computed in f64,
 //! given in f32.
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{DType, Tensor};
 use realfft::num_complex::Complex;
 
 use super::fft::{irfft_slice, rfft_slice};
@@ -139,8 +139,8 @@ pub fn stft(x: &Tensor, opts: &StftOptions) -> Result<(Tensor, Tensor)> {
     } else {
         vec![bins, frames]
     };
-    let re = Tensor::from_vec(re_all, shape.as_slice(), x.device()).op("stft", &[("input", x)])?;
-    let im = Tensor::from_vec(im_all, shape.as_slice(), x.device()).op("stft", &[("input", x)])?;
+    let re = Tensor::from_vec(re_all, shape.as_slice(), &x.device()).op("stft", &[("input", x)])?;
+    let im = Tensor::from_vec(im_all, shape.as_slice(), &x.device()).op("stft", &[("input", x)])?;
     Ok((re, im))
 }
 
@@ -295,7 +295,7 @@ pub fn istft(re: &Tensor, im: &Tensor, opts: &StftOptions, length: Option<usize>
     }
     let len = end.saturating_sub(start);
     let shape: Vec<usize> = if batched { vec![batch, len] } else { vec![len] };
-    Tensor::from_vec(out, shape.as_slice(), re.device()).op("istft", &operands)
+    Tensor::from_vec(out, shape.as_slice(), &re.device()).op("istft", &operands)
 }
 
 #[cfg(test)]

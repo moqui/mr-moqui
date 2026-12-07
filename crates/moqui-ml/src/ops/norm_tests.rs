@@ -14,7 +14,7 @@
 
 //! The norms against PyTorch's `F.rms_norm`, `F.layer_norm` and `F.group_norm` (testdata/gen/ops.py); within 1e-5.
 
-use candle_core::DType;
+use crate::tensor::DType;
 
 use super::*;
 use crate::testdata::{assert_close, tensor};

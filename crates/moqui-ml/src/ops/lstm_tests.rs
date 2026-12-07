@@ -14,7 +14,7 @@
 
 //! An LSTM's shapes and its state carried across calls; PyTorch's numbers are in the `ec.ml` fixture tests.
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 

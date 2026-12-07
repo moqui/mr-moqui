@@ -21,7 +21,7 @@
 
 use std::rc::Rc;
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{self, DType, Tensor};
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{
@@ -399,7 +399,7 @@ fn act(
     ml: &Rc<Ml>,
     target: &ObjectRef,
     name: &'static str,
-    f: impl Fn(&Tensor) -> candle_core::Result<Tensor> + 'static,
+    f: impl Fn(&Tensor) -> tensor::Result<Tensor> + 'static,
 ) -> JsResult<()> {
     func(context, ml, target, name, 1, move |s, ml| {
         let x = float_of(&arg_tensor(s, 0, name)?, name)?;
@@ -573,7 +573,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
     })?;
     act(context, ml, target, "silu", Tensor::silu)?;
     act(context, ml, target, "relu", Tensor::relu)?;
-    act(context, ml, target, "sigmoid", candle_nn::ops::sigmoid)?;
+    act(context, ml, target, "sigmoid", tensor::nn::sigmoid)?;
     act(context, ml, target, "tanh", Tensor::tanh)?;
     func(context, ml, target, "elu", 2, |s, ml| {
         let x = float_of(&arg_tensor(s, 0, "elu")?, "elu")?;
@@ -586,7 +586,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let x = float_of(&arg_tensor(s, 0, "leaky_relu")?, "leaky_relu")?;
         let opts = trailing_opts(s)?;
         let slope = kw_num(s, opts.as_ref(), 1, "negative_slope", 0.01)?;
-        let r = candle_nn::ops::leaky_relu(&x, slope).map_err(op_err!("leaky_relu", &[("input", &x)]))?;
+        let r = tensor::nn::leaky_relu(&x, slope).map_err(op_err!("leaky_relu", &[("input", &x)]))?;
         wrap(s, ml, r)
     })?;
     func(context, ml, target, "glu", 2, |s, ml| {
@@ -605,7 +605,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let half = x.dims()[d] / 2;
         let a = x.narrow(d, 0, half).map_err(&e)?;
         let b = x.narrow(d, half, half).map_err(&e)?;
-        let r = candle_nn::ops::sigmoid(&b).and_then(|g| a.mul(&g)).map_err(&e)?;
+        let r = tensor::nn::sigmoid(&b).and_then(|g| a.mul(&g)).map_err(&e)?;
         wrap(s, ml, r)
     })?;
     for (name, log) in [("softmax", false), ("log_softmax", true)] {

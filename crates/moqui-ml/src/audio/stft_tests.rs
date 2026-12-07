@@ -18,7 +18,7 @@
 use super::*;
 use crate::testdata::{assert_close, tensor};
 
-fn short() -> candle_core::Tensor {
+fn short() -> crate::tensor::Tensor {
     tensor("audio", "signal").narrow(0, 0, 1000).unwrap()
 }
 
@@ -70,7 +70,7 @@ fn hann_windows_and_short_signals() {
     assert_eq!(w, vec![0.0, 0.5, 1.0, 0.5]);
     let w = hann_window(5, false);
     assert!((w[2] - 1.0).abs() < 1e-7 && w[4].abs() < 1e-7);
-    let tiny = candle_core::Tensor::zeros(10, candle_core::DType::F32, &candle_core::Device::Cpu).unwrap();
+    let tiny = crate::tensor::Tensor::zeros(10, crate::tensor::DType::F32, &crate::tensor::Device::Cpu).unwrap();
     let err = stft(&tiny, &hann48()).unwrap_err().to_string();
     assert!(
         err.contains("reflect padding of 32 needs more than 10 samples"),

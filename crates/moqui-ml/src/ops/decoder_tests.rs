@@ -16,7 +16,7 @@
 //! batched matmul), on tiny random weights: a left-padded prefill in chunks and decode steps over the cache, with and
 //! without per-head norms, grouped-query heads and biases.
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 use super::*;
 use crate::ops::attention::general_path;

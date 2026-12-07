@@ -19,11 +19,17 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use candle_core::quantized::gguf_file::{self, Value};
-use candle_core::quantized::{GgmlDType, QTensor};
-use candle_core::{DType, Device, Module, Tensor};
+use candle_core::quantized::{GgmlDType, QMatMul, QTensor};
 
 use super::*;
+use crate::ops::linear::{Linear, LinearWeight};
+use crate::tensor::{save_safetensors, DType, Device, Tensor};
 use crate::testdata::{assert_close, dir};
+
+/// candle's tensor of a facade one, for candle's GGUF writer.
+fn candle(t: &Tensor) -> &candle_core::Tensor {
+    t.as_candle().expect("the tests make candle tensors")
+}
 
 /// A fresh directory under the system's temporary one, removed when dropped.
 struct Scratch(PathBuf);
@@ -114,12 +120,12 @@ fn shards_are_read_through_their_index() {
     let d = &scratch.0;
     let a = Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &Device::Cpu).unwrap();
     let b = Tensor::new(&[5f32, 6.0, 7.0], &Device::Cpu).unwrap();
-    candle_core::safetensors::save(
+    save_safetensors(
         &HashMap::from([("a.weight", a.clone())]),
         d.join("model-00001-of-00002.safetensors"),
     )
     .unwrap();
-    candle_core::safetensors::save(
+    save_safetensors(
         &HashMap::from([("b.weight", b)]),
         d.join("model-00002-of-00002.safetensors"),
     )
@@ -164,7 +170,7 @@ fn the_cache_shares_frees_and_sees_a_changed_file() {
     let scratch = Scratch::new("cache");
     let path = scratch.0.join("model.safetensors");
     let first = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
-    candle_core::safetensors::save(&HashMap::from([("w", first)]), &path).unwrap();
+    save_safetensors(&HashMap::from([("w", first)]), &path).unwrap();
     let files = [path.clone()];
     let opts = LoadOptions::default();
     let one = load(&files, &opts).unwrap();
@@ -176,7 +182,7 @@ fn the_cache_shares_frees_and_sees_a_changed_file() {
 
     let held = load(&files, &opts).unwrap();
     let changed = Tensor::new(&[3f32, 4.0, 5.0], &Device::Cpu).unwrap();
-    candle_core::safetensors::save(&HashMap::from([("w", changed)]), &path).unwrap();
+    save_safetensors(&HashMap::from([("w", changed)]), &path).unwrap();
     let fresh = load(
         &files,
         &LoadOptions {
@@ -213,10 +219,14 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     let path = scratch.0.join("tiny.gguf");
     let dense: Vec<f32> = (0..4 * 256).map(|i| ((i * 37 % 101) as f32 - 50.0) / 25.0).collect();
     let w = Tensor::from_vec(dense, (4, 256), &Device::Cpu).unwrap();
-    let q4k = QTensor::quantize(&w, GgmlDType::Q4K).unwrap();
-    let q8 = QTensor::quantize(&w.narrow(1, 0, 64).unwrap().contiguous().unwrap(), GgmlDType::Q8_0).unwrap();
+    let q4k = QTensor::quantize(candle(&w), GgmlDType::Q4K).unwrap();
+    let q8 = QTensor::quantize(
+        candle(&w.narrow(1, 0, 64).unwrap().contiguous().unwrap()),
+        GgmlDType::Q8_0,
+    )
+    .unwrap();
     let norm = QTensor::quantize(
-        &Tensor::new(&[1f32, 2.0, 3.0, 4.0], &Device::Cpu).unwrap(),
+        candle(&Tensor::new(&[1f32, 2.0, 3.0, 4.0], &Device::Cpu).unwrap()),
         GgmlDType::F32,
     )
     .unwrap();
@@ -261,8 +271,8 @@ fn gguf_keeps_quantized_weights_quantized_with_its_metadata() {
     )
     .unwrap();
     let mm = sd.matmul("blk.0.ffn_up.weight").unwrap();
-    assert!(matches!(mm, candle_core::quantized::QMatMul::QTensor(_)));
-    let quantized = mm.forward(&x).unwrap();
+    assert!(matches!(mm, LinearWeight::Quantized(QMatMul::QTensor(_))));
+    let quantized = Linear::new(mm, None).forward(&x).unwrap();
     let reference = x.matmul(&sd.get("blk.0.ffn_up.weight").unwrap().t().unwrap()).unwrap();
     assert_eq!(quantized.dims(), [2, 4]);
     assert_close(&quantized, &reference, 0.5, 0.02, "q4k matmul");
@@ -297,7 +307,7 @@ fn every_file_must_resolve_inside_the_root() {
     std::fs::create_dir_all(&model).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
     let w = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
-    candle_core::safetensors::save(&HashMap::from([("w", w)]), outside.join("real.safetensors")).unwrap();
+    save_safetensors(&HashMap::from([("w", w)]), outside.join("real.safetensors")).unwrap();
     let rooted = LoadOptions {
         root: Some(model.clone()),
         ..Default::default()
@@ -325,7 +335,7 @@ fn no_dtype_on_the_cpu_is_the_f32_load_and_sha256_is_a_check() {
     let scratch = Scratch::new("keys");
     let path = scratch.0.join("model.safetensors");
     let w = Tensor::new(&[1f32, 2.0], &Device::Cpu).unwrap();
-    candle_core::safetensors::save(&HashMap::from([("w", w)]), &path).unwrap();
+    save_safetensors(&HashMap::from([("w", w)]), &path).unwrap();
     let files = [path];
     let plain = load(&files, &LoadOptions::default()).unwrap();
     let f32s = load(

@@ -21,8 +21,6 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use candle_core::quantized::QMatMul;
-use candle_core::Tensor;
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{arg_string, get, get_bool, get_num, opts_at, value_array};
@@ -33,6 +31,8 @@ use super::tensor::{storage_of, storages_bytes, wrap, wrap_as, Origin};
 use super::weights::{dict_arg, Dict};
 use super::{class, func, getter, Fail, Ml, Res};
 use crate::ops;
+use crate::ops::linear::LinearWeight;
+use crate::tensor::Tensor;
 use crate::weights::Weight;
 
 /// The classes of `ec.ml.nn`.
@@ -53,7 +53,7 @@ pub(crate) const CLASSES: &[&str] = &[
 /// A layer's datum.
 pub(crate) enum Module {
     Linear {
-        weight: QMatMul,
+        weight: LinearWeight,
         dense: Option<Tensor>,
         bias: Option<Tensor>,
     },
@@ -197,14 +197,14 @@ fn make(s: &mut Scope<'_>, class: &str, d: &Dict, prefix: &str, opts: Option<&Ob
             if d.has("weight") {
                 let weight = d.matmul("weight")?;
                 let dense = match &weight {
-                    QMatMul::Tensor(t) => Some(t.clone()),
-                    _ => None,
+                    LinearWeight::Dense(t) => Some(t.clone()),
+                    LinearWeight::Quantized(_) => None,
                 };
                 Module::Linear { weight, dense, bias }
             } else {
                 let w = required_weight(d, prefix, class)?;
                 Module::Linear {
-                    weight: QMatMul::Tensor(w.clone()),
+                    weight: LinearWeight::Dense(w.clone()),
                     dense: Some(w),
                     bias,
                 }

@@ -16,7 +16,7 @@
 //! JavaScript over the same inputs, each output compared with what PyTorch computed. Every case runs; the failures are
 //! reported together.
 
-use candle_core::DType;
+use crate::tensor::DType;
 
 use super::convert::dtype_name;
 use super::test_util::js;

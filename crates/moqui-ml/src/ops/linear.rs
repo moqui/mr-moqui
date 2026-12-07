@@ -26,12 +26,16 @@
 //! The row path takes a dense f32 weight in its own `(out, in)` layout (a checkpoint's, as loaded, is), an f32 input and
 //! any bias; anything else (half precision, a quantized weight, a GPU) goes to candle as before. The sums are in
 //! another order than gemm's, so the results agree to f32 rounding, not bit for bit.
+//!
+//! Two candle escapes (plans/ML-Burn-Engine.md §2): the row path reads candle's CPU storage, and a quantized weight is
+//! candle's `QMatMul` ([`LinearWeight::Quantized`]).
 
 use candle_core::quantized::QMatMul;
-use candle_core::{CpuStorage, DType, Device, Module as _, Storage, Tensor};
+use candle_core::{CpuStorage, Module as _, Storage};
 use rayon::prelude::*;
 
 use crate::error::{Error, Result};
+use crate::tensor::{self, DType, Device, Tensor};
 
 const OP: &str = "linear";
 
@@ -44,22 +48,41 @@ const ROWS_PER_TASK: usize = 16;
 /// Below this many multiply-adds in all the rows are computed on the calling thread.
 const PARALLEL_FROM: usize = 1 << 16;
 
-/// A weight and its optional bias, `(out, in)` and `(out,)`; a quantized weight is a [`QMatMul`] other than `Tensor`.
+/// A linear layer's weight, `(out, in)`: a dense tensor, or a quantized one.
+#[derive(Debug, Clone)]
+pub enum LinearWeight {
+    Dense(Tensor),
+    /// A GGUF's block-quantized weight as candle multiplies it (the candle escape: another engine dequantizes it at
+    /// load, plans/ML-Burn-Engine.md §2, Weights, and has only `Dense`).
+    Quantized(QMatMul),
+}
+
+impl LinearWeight {
+    /// candle's `QMatMul` as a linear weight: one candle made dense (a GGUF's f32 or f16 tensor) is [`Self::Dense`].
+    pub fn from_qmatmul(q: QMatMul) -> Self {
+        match q {
+            QMatMul::Tensor(t) => LinearWeight::Dense(Tensor::from_candle(t)),
+            q => LinearWeight::Quantized(q),
+        }
+    }
+}
+
+/// A weight and its optional bias, `(out, in)` and `(out,)`.
 #[derive(Debug, Clone)]
 pub struct Linear {
-    pub weight: QMatMul,
+    pub weight: LinearWeight,
     pub bias: Option<Tensor>,
 }
 
 impl Linear {
-    pub fn new(weight: QMatMul, bias: Option<Tensor>) -> Self {
+    pub fn new(weight: LinearWeight, bias: Option<Tensor>) -> Self {
         Linear { weight, bias }
     }
 
     /// A dense weight.
     pub fn dense(weight: Tensor, bias: Option<Tensor>) -> Self {
         Linear {
-            weight: QMatMul::Tensor(weight),
+            weight: LinearWeight::Dense(weight),
             bias,
         }
     }
@@ -67,16 +90,17 @@ impl Linear {
     /// The dense weight, when it is one.
     pub fn dense_weight(&self) -> Option<&Tensor> {
         match &self.weight {
-            QMatMul::Tensor(t) => Some(t),
-            _ => None,
+            LinearWeight::Dense(t) => Some(t),
+            LinearWeight::Quantized(_) => None,
         }
     }
 
     /// The weight's `(out, in)` features, quantized or not.
     pub fn features(&self) -> (usize, usize) {
         let dims: Vec<usize> = match &self.weight {
-            QMatMul::Tensor(t) | QMatMul::TensorF16(t) => t.dims().to_vec(),
-            QMatMul::QTensor(q) => q.shape().dims().to_vec(),
+            LinearWeight::Dense(t) => t.dims().to_vec(),
+            LinearWeight::Quantized(QMatMul::Tensor(t) | QMatMul::TensorF16(t)) => t.dims().to_vec(),
+            LinearWeight::Quantized(QMatMul::QTensor(q)) => q.shape().dims().to_vec(),
         };
         match dims.as_slice() {
             [out, inp] => (*out, *inp),
@@ -103,26 +127,39 @@ pub fn linear_many(x: &Tensor, layers: &[&Linear]) -> Result<Vec<Tensor>> {
     layers.iter().map(|l| with_candle(x, l)).collect()
 }
 
-/// The checks and candle's product, as `nn.Linear` has always computed it.
+/// The checks and the engine's product, as `nn.Linear` has always computed it.
 fn with_candle(x: &Tensor, l: &Linear) -> Result<Tensor> {
     let operands = [("input", x)];
-    let e = |err: candle_core::Error| Error::op(OP, &operands, err);
+    let e = |err: tensor::Error| Error::op(OP, &operands, err);
     let y = match &l.weight {
-        QMatMul::Tensor(w) => {
+        LinearWeight::Dense(w) => {
             check(x, w)?;
             let xin = if x.dtype() == w.dtype() {
                 x.clone()
             } else {
                 x.to_dtype(w.dtype()).map_err(e)?
             };
-            l.weight.forward(&xin).map_err(e)?
+            dense_product(&xin, w).map_err(e)?
         }
-        q => q.forward(x).map_err(e)?,
+        // the candle escape: candle's quantized multiply
+        LinearWeight::Quantized(q) => match x {
+            Tensor::Candle(xc) => Tensor::from_candle(q.forward(xc).map_err(|err| e(err.into()))?),
+        },
     };
     match &l.bias {
         Some(b) => y.broadcast_add(&b.to_dtype(y.dtype()).map_err(e)?).map_err(e),
         None => Ok(y),
     }
+}
+
+/// `x @ w.T` as candle's `QMatMul::Tensor` computes it: the weight broadcast over a batch of three or four dims.
+fn dense_product(x: &Tensor, w: &Tensor) -> tensor::Result<Tensor> {
+    let w = match *x.dims() {
+        [b1, b2, _, _] => w.broadcast_left((b1, b2))?.t()?,
+        [bsize, _, _] => w.broadcast_left(bsize)?.t()?,
+        _ => w.t()?,
+    };
+    x.matmul(&w)
 }
 
 /// A weight of two dims whose in features are the input's last dim.
@@ -138,8 +175,8 @@ fn check(x: &Tensor, w: &Tensor) -> Result<()> {
     Ok(())
 }
 
-/// A tensor's elements as an f32 slice, when it is a contiguous f32 tensor on the CPU.
-fn with_f32<R>(t: &Tensor, f: impl FnOnce(&[f32]) -> R) -> Option<R> {
+/// A tensor's elements as an f32 slice, when it is a contiguous f32 tensor on the CPU (candle's storage read).
+fn with_f32<R>(t: &candle_core::Tensor, f: impl FnOnce(&[f32]) -> R) -> Option<R> {
     let (storage, layout) = t.storage_and_layout();
     let Storage::Cpu(CpuStorage::F32(data)) = &*storage else {
         return None;
@@ -151,7 +188,7 @@ fn with_f32<R>(t: &Tensor, f: impl FnOnce(&[f32]) -> R) -> Option<R> {
 /// The row path, or `None` when it does not take these operands (then candle's product is the one to use, and the one
 /// to name a wrong operand).
 pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
-    if x.dtype() != DType::F32 || !matches!(x.device(), Device::Cpu) || x.rank() == 0 || layers.is_empty() {
+    if x.dtype() != DType::F32 || !x.device().is_cpu() || x.rank() == 0 || layers.is_empty() {
         return Ok(None);
     }
     let dims = x.dims();
@@ -163,9 +200,9 @@ pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
     let mut weights = Vec::with_capacity(layers.len());
     for l in layers {
         match l.dense_weight() {
-            Some(w)
-                if w.dtype() == DType::F32
-                    && matches!(w.device(), Device::Cpu)
+            Some(Tensor::Candle(w))
+                if w.dtype() == candle_core::DType::F32
+                    && w.device().is_cpu()
                     && w.is_contiguous()
                     && w.rank() == 2
                     && w.dims()[1] == inner =>
@@ -176,10 +213,13 @@ pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
         }
     }
     let operands = [("input", x)];
-    let e = |err: candle_core::Error| Error::op(OP, &operands, err);
+    let e = |err: tensor::Error| Error::op(OP, &operands, err);
     let x = x.contiguous().map_err(e)?;
     let outs: Vec<usize> = weights.iter().map(|w| w.dims()[0]).collect();
-    let Some(products) = with_f32(&x, |xs| products(xs, rows, inner, &weights, &outs)) else {
+    let Some(xc) = x.as_candle() else {
+        return Ok(None);
+    };
+    let Some(products) = with_f32(xc, |xs| products(xs, rows, inner, &weights, &outs)) else {
         return Ok(None);
     };
     let Some(mut products) = products else {
@@ -204,7 +244,13 @@ pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
 
 /// The products of `rows` rows of `x` with each weight, each as `(out, rows)`; `None` if a weight is not a contiguous
 /// f32 tensor on the CPU after all.
-fn products(x: &[f32], rows: usize, inner: usize, weights: &[&Tensor], outs: &[usize]) -> Option<Vec<Vec<f32>>> {
+fn products(
+    x: &[f32],
+    rows: usize,
+    inner: usize,
+    weights: &[&candle_core::Tensor],
+    outs: &[usize],
+) -> Option<Vec<Vec<f32>>> {
     let guards: Vec<_> = weights.iter().map(|w| w.storage_and_layout()).collect();
     let mut slices = Vec::with_capacity(guards.len());
     for (storage, layout) in &guards {

@@ -28,7 +28,7 @@
 //!
 //! The bias is the caller's, as for candle's.
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{self, DType, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -97,10 +97,10 @@ pub fn conv1d_blocked(
     let batch = xp.dim(0).op(OP, &operands)?;
     let cols = (block / (batch * c_in * k).max(1)).max(1);
     // (b, out, n) for the columns [t0, t0 + n)
-    let columns = |t0: usize, n: usize| -> candle_core::Result<Tensor> {
+    let columns = |t0: usize, n: usize| -> tensor::Result<Tensor> {
         let views = (0..k)
             .map(|j| xp.narrow(2, t0 + j * dilation, n))
-            .collect::<candle_core::Result<Vec<_>>>()?;
+            .collect::<tensor::Result<Vec<_>>>()?;
         // (b, in, k, n): row (i, j) is input channel i shifted by tap j, as the weight's (in, k) order
         let stacked = Tensor::stack(&views, 2)?.reshape((batch, c_in * k, n))?;
         w2.broadcast_matmul(&stacked)
@@ -109,7 +109,7 @@ pub fn conv1d_blocked(
         return columns(0, l_out).op(OP, &operands);
     }
     // each block written into the one output as it is made: the blocks are never all held at once
-    let out = Tensor::zeros((batch, c_out, l_out), x.dtype(), x.device()).op(OP, &operands)?;
+    let out = Tensor::zeros((batch, c_out, l_out), x.dtype(), &x.device()).op(OP, &operands)?;
     let mut t0 = 0;
     while t0 < l_out {
         let n = cols.min(l_out - t0);
@@ -122,7 +122,7 @@ pub fn conv1d_blocked(
 }
 
 /// `sum_j x[:, :, j * dilation ..][.. l_out] * w[:, 0, j]`.
-fn depthwise_taps(xp: &Tensor, w: &Tensor, dilation: usize, l_out: usize) -> candle_core::Result<Tensor> {
+fn depthwise_taps(xp: &Tensor, w: &Tensor, dilation: usize, l_out: usize) -> tensor::Result<Tensor> {
     let (c, _, k) = w.dims3()?;
     let mut y: Option<Tensor> = None;
     for j in 0..k {

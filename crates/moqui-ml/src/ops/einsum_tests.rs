@@ -14,7 +14,7 @@
 
 //! einsum against matmul, transpose and sums; PyTorch's own are in the `ec.ml` fixture tests.
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 
 use super::*;
 
@@ -62,7 +62,7 @@ fn contractions_match_matmul_and_reductions() {
 
 #[test]
 fn bad_equations_are_named() {
-    let a = Tensor::zeros((2, 2), candle_core::DType::F32, &Device::Cpu).unwrap();
+    let a = Tensor::zeros((2, 2), crate::tensor::DType::F32, &Device::Cpu).unwrap();
     let err = einsum("ii->i", std::slice::from_ref(&a)).unwrap_err().to_string();
     assert!(err.contains("diagonals"), "{err}");
     let err = einsum("ijk->i", &[a]).unwrap_err().to_string();

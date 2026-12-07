@@ -14,12 +14,12 @@
 
 //! The crate's error (plans/Machine-Learning.md §2.1.2, rule 6): an operation's error names the operation, the shapes
 //! and the dtypes of its operands, so the `ec.ml` bindings can raise it as a JavaScript exception that says what went
-//! wrong without a stack trace into candle.
+//! wrong without a stack trace into the engine.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use candle_core::Tensor;
+use crate::tensor::{self, Tensor};
 
 /// What any function of this crate returns.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -115,11 +115,18 @@ impl std::error::Error for Error {
     }
 }
 
-/// Maps a candle result to an [`Error::Op`] naming the operation and its operands.
+/// Maps a tensor operation's result to an [`Error::Op`] naming the operation and its operands.
 pub(crate) trait OpContext<T> {
     fn op(self, op: &str, operands: &[(&str, &Tensor)]) -> Result<T>;
 }
 
+impl<T> OpContext<T> for tensor::Result<T> {
+    fn op(self, op: &str, operands: &[(&str, &Tensor)]) -> Result<T> {
+        self.map_err(|e| Error::op(op, operands, e))
+    }
+}
+
+/// The same for candle's own result, in the code that reaches past the facade into candle (the CPU fast paths).
 impl<T> OpContext<T> for candle_core::Result<T> {
     fn op(self, op: &str, operands: &[(&str, &Tensor)]) -> Result<T> {
         self.map_err(|e| Error::op(op, operands, e))

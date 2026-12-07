@@ -19,7 +19,7 @@
 
 use std::time::Instant;
 
-use moqui_ml::candle_core::{Device, Tensor};
+use moqui_ml::tensor::{Device, Tensor};
 
 /// Deterministic values in [-0.2, 0.2).
 fn values(count: usize) -> Vec<f32> {
@@ -55,8 +55,10 @@ fn cpu_matmul_timings() {
         let w = Tensor::from_vec(values(out * inner), (out, inner), &dev).expect("w");
         let wt = w.t().and_then(|t| t.contiguous()).expect("wt");
         let x2 = x.reshape((rows, inner)).expect("x2");
-        let q = QMatMul::Tensor(w.clone());
-        let lin = candle_nn::Linear::new(w.clone(), None);
+        // candle's own: QMatMul and candle_nn's Linear on the candle tensors (the bench of candle itself)
+        let (xc, wc) = (x.as_candle().expect("candle"), w.as_candle().expect("candle"));
+        let q = QMatMul::Tensor(wc.clone());
+        let lin = candle_nn::Linear::new(wc.clone(), None);
         let flops = 2.0 * (rows * inner * out) as f64;
         let time = |name: &str, f: &dyn Fn() -> Tensor| {
             let _ = f();
@@ -80,7 +82,9 @@ fn cpu_matmul_timings() {
         time("x3.broadcast_matmul(w_t contiguous)", &|| {
             x.broadcast_matmul(&wt).unwrap()
         });
-        time("QMatMul::Tensor (nn.Linear)", &|| q.forward(&x).unwrap());
-        time("candle_nn::Linear", &|| lin.forward(&x).unwrap());
+        time("QMatMul::Tensor (nn.Linear)", &|| {
+            Tensor::from_candle(q.forward(xc).unwrap())
+        });
+        time("candle_nn::Linear", &|| Tensor::from_candle(lin.forward(xc).unwrap()));
     }
 }

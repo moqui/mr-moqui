@@ -27,7 +27,7 @@ pub use mel::{
 };
 pub use stft::{hann_window, istft, stft, PadMode, StftOptions};
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{DType, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 

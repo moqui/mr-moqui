@@ -14,7 +14,7 @@
 
 //! The pad modes on one short row; PyTorch's own are in the `ec.ml` fixture tests.
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{Device, Tensor};
 
 use super::*;
 

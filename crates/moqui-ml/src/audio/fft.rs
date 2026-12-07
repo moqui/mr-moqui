@@ -18,7 +18,7 @@
 
 use std::cell::RefCell;
 
-use candle_core::{DType, Tensor};
+use crate::tensor::{DType, Tensor};
 use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
 
@@ -95,8 +95,8 @@ pub fn rfft(x: &Tensor) -> Result<(Tensor, Tensor)> {
     if let Some(last) = out_dims.last_mut() {
         *last = bins;
     }
-    let re = Tensor::from_vec(re, out_dims.as_slice(), x.device()).op("rfft", &operands)?;
-    let im = Tensor::from_vec(im, out_dims.as_slice(), x.device()).op("rfft", &operands)?;
+    let re = Tensor::from_vec(re, out_dims.as_slice(), &x.device()).op("rfft", &operands)?;
+    let im = Tensor::from_vec(im, out_dims.as_slice(), &x.device()).op("rfft", &operands)?;
     Ok((re, im))
 }
 
@@ -135,7 +135,7 @@ pub fn irfft(re: &Tensor, im: &Tensor, n: Option<usize>) -> Result<Tensor> {
     if let Some(last) = out_dims.last_mut() {
         *last = n;
     }
-    Tensor::from_vec(out, out_dims.as_slice(), re.device()).op("irfft", &operands)
+    Tensor::from_vec(out, out_dims.as_slice(), &re.device()).op("irfft", &operands)
 }
 
 #[cfg(test)]

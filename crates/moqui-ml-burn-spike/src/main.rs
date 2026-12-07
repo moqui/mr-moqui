@@ -140,23 +140,23 @@ struct Outcome {
 
 mod candle {
     use super::{cos_sin, ids, model_dir, Args, Config, Outcome};
-    use moqui_ml::candle_core::{DType, Device, Tensor, D};
+    use moqui_ml::tensor::{DType, Device, Tensor, D};
     use moqui_ml::ops::{rms_norm, Activation, CosSinLayout, DecoderLayer, Linear, RopeStyle, Step};
     use std::time::Instant;
 
     pub fn run(a: &Args, c: Config) -> Outcome {
         let device = match a.device.as_str() {
             "cpu" => Device::Cpu,
-            "cuda" => Device::new_cuda(0).expect("cuda"),
+            "cuda" => moqui_ml::device::device(moqui_ml::device::DeviceKind::Cuda(0)).expect("cuda"),
             other => panic!("candle device {other}: cpu or cuda"),
         };
         let dtype = if a.dtype == "bf16" { DType::BF16 } else { DType::F32 };
         let started = Instant::now();
-        let raw =
-            moqui_ml::candle_core::safetensors::load(model_dir().join("model.safetensors"), &device).expect("load");
+        let raw = moqui_ml::candle_core::safetensors::load(model_dir().join("model.safetensors"), device.as_candle())
+            .expect("load");
         let w: std::collections::HashMap<String, Tensor> = raw
             .into_iter()
-            .map(|(k, t)| (k, t.to_dtype(dtype).expect("dtype")))
+            .map(|(k, t)| (k, Tensor::from_candle(t).to_dtype(dtype).expect("dtype")))
             .collect();
         let get = |k: &str| w.get(k).unwrap_or_else(|| panic!("{k}")).clone();
         let layers: Vec<DecoderLayer> = (0..c.layers)

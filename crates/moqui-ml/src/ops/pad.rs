@@ -16,7 +16,7 @@
 //! and circular, each over as many trailing dims as the pads name. candle pads with zeros or the edge only; the other
 //! modes are one `index_select` per dim with the source indices worked out here.
 
-use candle_core::{Device, Tensor};
+use crate::tensor::{self, Device, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -82,7 +82,7 @@ pub fn pad(x: &Tensor, pads: &[i64], kind: PadKind) -> Result<Tensor> {
                 }
                 let idx: Vec<u32> = (-left..size + right).map(|j| source(j, size, kind) as u32).collect();
                 let n = idx.len();
-                let idx = Tensor::from_vec(idx, n, t.device()).op(OP, &operands)?;
+                let idx = Tensor::from_vec(idx, n, &t.device()).op(OP, &operands)?;
                 t.index_select(&idx, dim).op(OP, &operands)?
             }
         };
@@ -111,7 +111,7 @@ fn source(j: i64, size: i64, kind: PadKind) -> i64 {
     }
 }
 
-fn constant(t: &Tensor, dim: usize, left: i64, right: i64, value: f64) -> candle_core::Result<Tensor> {
+fn constant(t: &Tensor, dim: usize, left: i64, right: i64, value: f64) -> tensor::Result<Tensor> {
     let mut t = t.clone();
     // crop first
     if left < 0 {
@@ -122,16 +122,16 @@ fn constant(t: &Tensor, dim: usize, left: i64, right: i64, value: f64) -> candle
         let size = t.dim(dim)?;
         t = t.narrow(dim, 0, size.saturating_sub((-right) as usize))?;
     }
-    let block = |n: i64| -> candle_core::Result<Tensor> {
+    let block = |n: i64| -> tensor::Result<Tensor> {
         let mut dims = t.dims().to_vec();
         dims[dim] = n as usize;
         if value == 0.0 {
-            return Tensor::zeros(dims, t.dtype(), t.device());
+            return Tensor::zeros(dims, t.dtype(), &t.device());
         }
         // made on the CPU: Metal neither fills nor converts f64
         Tensor::full(value, dims, &Device::Cpu)?
             .to_dtype(t.dtype())?
-            .to_device(t.device())
+            .to_device(&t.device())
     };
     let mut parts = Vec::with_capacity(3);
     if left > 0 {

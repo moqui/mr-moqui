@@ -163,11 +163,11 @@ fn weights_load_inside_the_model_directory_only() {
 /// A safetensors file of one linear layer, `lin`, in a fresh directory of its own (the weight cache is the process's,
 /// so a test of its sharing reads a file no other test reads).
 fn one_layer(name: &str) -> (crate::store::scratch::Scratch, PathBuf) {
-    use candle_core::{Device, Tensor};
+    use crate::tensor::{Device, Tensor};
     let scratch = crate::store::scratch::Scratch::new(name);
     let path = scratch.path().join("m.safetensors");
     let weight = Tensor::new(&[[1f32, 2.0], [3.0, 4.0]], &Device::Cpu).unwrap();
-    candle_core::safetensors::save(&std::collections::HashMap::from([("lin.weight", weight)]), &path).unwrap();
+    crate::tensor::save_safetensors(&std::collections::HashMap::from([("lin.weight", weight)]), &path).unwrap();
     (scratch, path)
 }
 
@@ -216,8 +216,8 @@ fn a_runtime_holds_one_load_of_its_files_the_latest() {
         2,
         "the runtime holds its two loads of the files once, beside this handle"
     );
-    let wider = candle_core::Tensor::new(&[[1f32, 2.0, 3.0]], &candle_core::Device::Cpu).unwrap();
-    candle_core::safetensors::save(&std::collections::HashMap::from([("lin.weight", wider)]), &path).unwrap();
+    let wider = crate::tensor::Tensor::new(&[[1f32, 2.0, 3.0]], &crate::tensor::Device::Cpu).unwrap();
+    crate::tensor::save_safetensors(&std::collections::HashMap::from([("lin.weight", wider)]), &path).unwrap();
     assert_eq!(
         js.text("JSON.stringify(ec.ml.load('m.safetensors').shape('lin.weight'))"),
         "[1,3]"
@@ -288,7 +288,7 @@ fn require_loads_libraries_once_from_the_lib_roots() {
     let runtime =
         quickjs_oxide::engine::api::core::Runtime::with_host(quickjs_oxide::engine::api::core::SystemHost, options);
     let mut context = runtime.context();
-    let mut env = super::MlEnv::new(candle_core::Device::Cpu);
+    let mut env = super::MlEnv::new(crate::tensor::Device::Cpu);
     env.lib_roots = vec![dir.join("missing"), dir.clone()];
     super::install(&mut context, env).unwrap();
     let eval = |s: &str| context.eval(s);

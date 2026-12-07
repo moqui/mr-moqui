@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{self, DType, Device, Tensor};
 
 use crate::error::{Error, Result};
 
@@ -130,7 +130,7 @@ pub fn device_name(device: &Device) -> String {
         .iter()
         .find(|(_, opened)| opened.as_ref().is_ok_and(|d| d.same_device(device)))
         .map(|(kind, _)| *kind);
-    match (device.location(), opened) {
+    match (device.as_candle().location(), opened) {
         (candle_core::DeviceLocation::Cpu, _) => "cpu".to_string(),
         (_, Some(DeviceKind::Metal(n))) => format!("metal:{n}"),
         (_, Some(DeviceKind::Cuda(n))) => format!("cuda:{n}"),
@@ -180,7 +180,9 @@ fn metal(ordinal: usize) -> Result<Device> {
         return Err(Error::Device("this binary was not built with metal".to_string()));
     }
     shared_gpu(DeviceKind::Metal(ordinal), || {
-        Device::new_metal(ordinal).map_err(|e| Error::Device(format!("metal:{ordinal} is not available: {e}")))
+        candle_core::Device::new_metal(ordinal)
+            .map(|d| Device::from_candle(&d))
+            .map_err(|e| Error::Device(format!("metal:{ordinal} is not available: {e}")))
     })
 }
 
@@ -189,8 +191,9 @@ fn cuda(ordinal: usize) -> Result<Device> {
         return Err(Error::Device("this binary was not built with cuda".to_string()));
     }
     shared_gpu(DeviceKind::Cuda(ordinal), || {
-        let device =
-            Device::new_cuda(ordinal).map_err(|e| Error::Device(format!("cuda:{ordinal} is not available: {e}")))?;
+        let device = candle_core::Device::new_cuda(ordinal)
+            .map(|d| Device::from_candle(&d))
+            .map_err(|e| Error::Device(format!("cuda:{ordinal} is not available: {e}")))?;
         // a device that opens may still refuse the kernels this binary carries: say so here, not at a model's load
         probe(&device).map_err(|e| Error::Device(cuda_refused(ordinal, &e.to_string())))?;
         Ok(device)
@@ -198,7 +201,7 @@ fn cuda(ordinal: usize) -> Result<Device> {
 }
 
 /// One small computation on `device`: its kernels load and run.
-fn probe(device: &Device) -> candle_core::Result<()> {
+fn probe(device: &Device) -> tensor::Result<()> {
     Tensor::ones(4, DType::F32, device)?
         .affine(2.0, 1.0)?
         .to_vec1::<f32>()

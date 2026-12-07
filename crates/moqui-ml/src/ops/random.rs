@@ -16,7 +16,7 @@
 //! from a [`Sampler`] (SplitMix64), so a seed gives the same numbers on every platform and run. candle's CPU generator
 //! cannot be seeded, and PyTorch's stream is not reproduced: the same seed does not give PyTorch's numbers.
 
-use candle_core::{DType, Device, Tensor};
+use crate::tensor::{DType, Device, Tensor};
 
 use super::sample::Sampler;
 use crate::error::{Error, OpContext, Result};
@@ -103,5 +103,5 @@ pub fn multinomial(probs: &Tensor, num_samples: usize, replacement: bool, rng: &
     } else {
         vec![rows.len(), num_samples]
     };
-    Tensor::from_vec(out, shape, probs.device()).op(OP, &operands)
+    Tensor::from_vec(out, shape, &probs.device()).op(OP, &operands)
 }

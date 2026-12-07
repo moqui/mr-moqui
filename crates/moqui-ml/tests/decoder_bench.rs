@@ -24,11 +24,12 @@
 use std::time::Instant;
 
 use moqui_ml::candle_core::quantized::QMatMul;
-use moqui_ml::candle_core::{DType, Device, Module, Tensor};
+use moqui_ml::candle_core::Module;
 use moqui_ml::ops::{
     linear_many, rope_cos_sin, scaled_dot_product_attention, Activation, Causal, CosSinLayout, DecoderLayer, KVCache,
     Linear, RopeStyle, SdpaOptions, Step,
 };
+use moqui_ml::tensor::{DType, Device, Tensor};
 
 /// Deterministic values in [-0.2, 0.2).
 fn values(count: usize, seed: u64) -> Vec<f32> {
@@ -70,13 +71,15 @@ fn linear_timings() {
         (1024, 512),
     ] {
         let w = tensor(&[out, inner], 7);
-        let q = QMatMul::Tensor(w.clone());
+        // candle's own matmul, as nn.Linear computed it before the row path (the bench of candle itself)
+        let q = QMatMul::Tensor(w.as_candle().expect("candle").clone());
         let layer = Linear::dense(w, None);
         let gb = (out * inner * 4) as f64 / 1e3;
         for rows in [1usize, 2, 4] {
             let x = tensor(&[1, rows, inner], 3);
+            let xc = x.as_candle().expect("candle");
             let candle = micros(50, &mut || {
-                q.forward(&x).expect("candle");
+                q.forward(xc).expect("candle");
             });
             let ours = micros(50, &mut || {
                 layer.forward(&x).expect("rows");

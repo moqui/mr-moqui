@@ -30,10 +30,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use moqui_ml::candle_core::{Device, Tensor};
 use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{Chunk, Engine, EngineConfig, EngineHooks, Event, Mode, ModelSpec, Request, Response, Session};
 use moqui_ml::store::need::Need;
+use moqui_ml::tensor::{Device, Tensor};
 use serde_json::{json, Value};
 
 // ---- helpers -------------------------------------------------------------------------------------------------------
@@ -109,7 +109,7 @@ impl Weights {
         }
     }
     fn save(&self, path: &Path) {
-        moqui_ml::candle_core::safetensors::save(&self.tensors, path).expect("save");
+        moqui_ml::tensor::save_safetensors(&self.tensors, path).expect("save");
     }
 }
 

@@ -16,7 +16,7 @@
 //! meaning over the last dim (RMS and layer norm) or over groups of channels (group norm), each computed in f32 for half
 //! precision inputs and given back in the input's dtype. RMS and layer norm run on candle-nn's fused kernels.
 
-use candle_core::{Tensor, D};
+use crate::tensor::{self, Tensor, D};
 
 use super::upcast;
 use crate::error::{Error, OpContext, Result};
@@ -29,13 +29,13 @@ pub fn rms_norm(x: &Tensor, weight: Option<&Tensor>, eps: f64) -> Result<Tensor>
     }
     let d = x.dim(D::Minus1).op("rms_norm", &operands)?;
     check_affine("rms_norm", weight, d, &operands)?;
-    let compute = || -> candle_core::Result<Tensor> {
+    let compute = || -> tensor::Result<Tensor> {
         let xf = x.to_dtype(super::compute_dtype(x.dtype()))?.contiguous()?;
         let w = match weight {
             Some(w) => w.to_dtype(xf.dtype())?,
-            None => Tensor::ones(d, xf.dtype(), x.device())?,
+            None => Tensor::ones(d, xf.dtype(), &x.device())?,
         };
-        candle_nn::ops::rms_norm(&xf, &w, eps as f32)?.to_dtype(x.dtype())
+        tensor::nn::rms_norm(&xf, &w, eps as f32)?.to_dtype(x.dtype())
     };
     compute().op("rms_norm", &operands)
 }
@@ -53,17 +53,17 @@ pub fn layer_norm(x: &Tensor, weight: Option<&Tensor>, bias: Option<&Tensor>, ep
     let d = x.dim(D::Minus1).op("layer_norm", &operands)?;
     check_affine("layer_norm", weight, d, &operands)?;
     check_affine("layer_norm", bias, d, &operands)?;
-    let compute = || -> candle_core::Result<Tensor> {
+    let compute = || -> tensor::Result<Tensor> {
         let xf = x.to_dtype(super::compute_dtype(x.dtype()))?.contiguous()?;
         let w = match weight {
             Some(w) => w.to_dtype(xf.dtype())?,
-            None => Tensor::ones(d, xf.dtype(), x.device())?,
+            None => Tensor::ones(d, xf.dtype(), &x.device())?,
         };
         let b = match bias {
             Some(b) => b.to_dtype(xf.dtype())?,
-            None => Tensor::zeros(d, xf.dtype(), x.device())?,
+            None => Tensor::zeros(d, xf.dtype(), &x.device())?,
         };
-        candle_nn::ops::layer_norm(&xf, &w, &b, eps as f32)?.to_dtype(x.dtype())
+        tensor::nn::layer_norm(&xf, &w, &b, eps as f32)?.to_dtype(x.dtype())
     };
     compute().op("layer_norm", &operands)
 }
@@ -98,7 +98,7 @@ pub fn group_norm(
     check_affine("group_norm", weight, c, &operands)?;
     check_affine("group_norm", bias, c, &operands)?;
     let xf = upcast("group_norm", x)?;
-    let compute = || -> candle_core::Result<Tensor> {
+    let compute = || -> tensor::Result<Tensor> {
         let g = xf.contiguous()?.reshape((n, groups, ()))?;
         let count = g.dim(2)? as f64;
         let mean = (g.sum_keepdim(2)? / count)?;
