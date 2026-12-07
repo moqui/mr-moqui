@@ -26,6 +26,8 @@ macro_rules! of_one {
         match $xs {
             Tensor::Candle(t) => Ok(Tensor::Candle($candle(t, $($arg),*)?)),
             #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[$xs], |h| $burn(&h[0], $($arg),*)),
+            #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(t.$burn($($arg),*)?)),
         }
     };
@@ -54,6 +56,12 @@ impl Tensor {
                 Ok(Tensor::Candle(x.conv1d(w, padding, stride, dilation, groups)?))
             }
             #[cfg(feature = "burn")]
+            (Tensor::Burn(x), Tensor::Burn(w)) if x.is_empty() || w.is_empty() => {
+                super::on_host(&[self, kernel], |h| {
+                    h[0].conv1d(&h[1], padding, stride, dilation, groups)
+                })
+            }
+            #[cfg(feature = "burn")]
             (Tensor::Burn(x), Tensor::Burn(w)) => Ok(Tensor::Burn(x.conv1d(w, padding, stride, dilation, groups)?)),
             #[cfg(feature = "burn")]
             (a, b) => Err(Error::mixed("conv1d", &[a, b])),
@@ -73,6 +81,12 @@ impl Tensor {
         match (self, kernel) {
             (Tensor::Candle(x), Tensor::Candle(w)) => {
                 Ok(Tensor::Candle(x.conv2d(w, padding, stride, dilation, groups)?))
+            }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(x), Tensor::Burn(w)) if x.is_empty() || w.is_empty() => {
+                super::on_host(&[self, kernel], |h| {
+                    h[0].conv2d(&h[1], padding, stride, dilation, groups)
+                })
             }
             #[cfg(feature = "burn")]
             (Tensor::Burn(x), Tensor::Burn(w)) => Ok(Tensor::Burn(x.conv2d(w, padding, stride, dilation, groups)?)),
@@ -102,6 +116,12 @@ impl Tensor {
                 groups,
             )?)),
             #[cfg(feature = "burn")]
+            (Tensor::Burn(x), Tensor::Burn(w)) if x.is_empty() || w.is_empty() => {
+                super::on_host(&[self, kernel], |h| {
+                    h[0].conv_transpose1d(&h[1], padding, output_padding, stride, dilation, groups)
+                })
+            }
+            #[cfg(feature = "burn")]
             (Tensor::Burn(x), Tensor::Burn(w)) => Ok(Tensor::Burn(x.conv_transpose1d(
                 w,
                 padding,
@@ -128,6 +148,8 @@ pub fn softmax_last_dim(xs: &Tensor) -> Result<Tensor> {
     match xs {
         Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::softmax_last_dim(t)?)),
         #[cfg(feature = "burn")]
+        Tensor::Burn(t) if t.is_empty() => super::on_host(&[xs], |h| softmax_last_dim(&h[0])),
+        #[cfg(feature = "burn")]
         Tensor::Burn(t) => Ok(Tensor::Burn(t.softmax(super::D::Minus1)?)),
     }
 }
@@ -144,6 +166,10 @@ pub fn rms_norm(xs: &Tensor, alpha: &Tensor, eps: f32) -> Result<Tensor> {
     match (xs, alpha) {
         (Tensor::Candle(x), Tensor::Candle(a)) => Ok(Tensor::Candle(candle_nn::ops::rms_norm(x, a, eps)?)),
         #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(a)) if x.is_empty() || a.is_empty() => {
+            super::on_host(&[xs, alpha], |h| rms_norm(&h[0], &h[1], eps))
+        }
+        #[cfg(feature = "burn")]
         (Tensor::Burn(x), Tensor::Burn(a)) => Ok(Tensor::Burn(x.rms_norm(a, eps)?)),
         #[cfg(feature = "burn")]
         (a, b) => Err(Error::mixed("rms_norm", &[a, b])),
@@ -156,6 +182,10 @@ pub fn layer_norm(xs: &Tensor, alpha: &Tensor, beta: &Tensor, eps: f32) -> Resul
     match (xs, alpha, beta) {
         (Tensor::Candle(x), Tensor::Candle(a), Tensor::Candle(b)) => {
             Ok(Tensor::Candle(candle_nn::ops::layer_norm(x, a, b, eps)?))
+        }
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(a), Tensor::Burn(b)) if x.is_empty() || a.is_empty() || b.is_empty() => {
+            super::on_host(&[xs, alpha, beta], |h| layer_norm(&h[0], &h[1], &h[2], eps))
         }
         #[cfg(feature = "burn")]
         (Tensor::Burn(x), Tensor::Burn(a), Tensor::Burn(b)) => Ok(Tensor::Burn(x.layer_norm(a, b, eps)?)),
@@ -182,6 +212,10 @@ pub fn rope(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
             Ok(Tensor::Candle(candle_nn::rotary_emb::rope(x, c, s)?))
         }
         #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(c), Tensor::Burn(s)) if x.is_empty() || c.is_empty() || s.is_empty() => {
+            super::on_host(&[xs, cos, sin], |h| rope(&h[0], &h[1], &h[2]))
+        }
+        #[cfg(feature = "burn")]
         (Tensor::Burn(x), Tensor::Burn(c), Tensor::Burn(s)) => Ok(Tensor::Burn(x.rope(c, s, false)?)),
         #[cfg(feature = "burn")]
         _ => Err(Error::mixed("rope", &[xs, cos, sin])),
@@ -194,6 +228,10 @@ pub fn rope_i(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
     match (xs, cos, sin) {
         (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) => {
             Ok(Tensor::Candle(candle_nn::rotary_emb::rope_i(x, c, s)?))
+        }
+        #[cfg(feature = "burn")]
+        (Tensor::Burn(x), Tensor::Burn(c), Tensor::Burn(s)) if x.is_empty() || c.is_empty() || s.is_empty() => {
+            super::on_host(&[xs, cos, sin], |h| rope_i(&h[0], &h[1], &h[2]))
         }
         #[cfg(feature = "burn")]
         (Tensor::Burn(x), Tensor::Burn(c), Tensor::Burn(s)) => Ok(Tensor::Burn(x.rope(c, s, true)?)),

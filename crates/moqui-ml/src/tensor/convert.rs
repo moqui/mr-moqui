@@ -38,6 +38,8 @@ impl Tensor {
         match self {
             Tensor::Candle(t) => Ok(Tensor::Candle(t.to_dtype(dtype.to_candle())?)),
             #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].to_dtype(dtype)),
+            #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(t.to_dtype(dtype)?)),
         }
     }

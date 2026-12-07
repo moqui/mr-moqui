@@ -41,6 +41,8 @@ macro_rules! unary {
                 match self {
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name()?)),
                     #[cfg(feature = "burn")]
+                    Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[self], |h| h[0].$name()),
+                    #[cfg(feature = "burn")]
                     Tensor::Burn(t) => Ok(Tensor::Burn(t.$name()?)),
                 }
             }
@@ -57,6 +59,10 @@ macro_rules! binary {
             pub fn $name(&self, rhs: &Tensor) -> Result<Tensor> {
                 match (self, rhs) {
                     (Tensor::Candle(a), Tensor::Candle(b)) => Ok(Tensor::Candle(a.$name(b)?)),
+                    #[cfg(feature = "burn")]
+                    (Tensor::Burn(a), Tensor::Burn(b)) if a.is_empty() || b.is_empty() => {
+                        $crate::tensor::on_host(&[self, rhs], |h| h[0].$name(&h[1]))
+                    }
                     #[cfg(feature = "burn")]
                     (Tensor::Burn(a), Tensor::Burn(b)) => Ok(Tensor::Burn(a.$name(b)?)),
                     #[cfg(feature = "burn")]
@@ -76,6 +82,8 @@ macro_rules! along_dim {
             pub fn $name<I: Dim>(&self, dim: I) -> Result<Tensor> {
                 match self {
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dim)?)),
+                    #[cfg(feature = "burn")]
+                    Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[self], |h| h[0].$name(dim)),
                     #[cfg(feature = "burn")]
                     Tensor::Burn(t) => Ok(Tensor::Burn(t.$name(dim)?)),
                 }
@@ -701,6 +709,51 @@ impl Device {
             candle_core::Device::Cpu => Device::Cpu,
             gpu => Device::Candle(CandleGpu(gpu.clone())),
         }
+    }
+}
+
+/// Burn's fusion and tensors of no elements (an upstream bug of Burn 0.22.1, described at
+/// [`burn_arm::BurnTensor::empty`]): an operation with a Burn operand of no elements runs on candle's CPU over host
+/// copies of its operands (an empty one costs nothing to copy) and its result is made on the Burn device from host
+/// data, so no operation over no elements reaches Burn. Every facade operation of a Burn tensor passes here first.
+#[cfg(feature = "burn")]
+pub(crate) fn on_host<R: FromHost>(ts: &[&Tensor], f: impl FnOnce(&[Tensor]) -> Result<R>) -> Result<R> {
+    let Some(device) = ts.iter().find_map(|t| match t {
+        Tensor::Burn(b) => Some(b.device()),
+        Tensor::Candle(_) => None,
+    }) else {
+        return f(&ts.iter().map(|t| (*t).clone()).collect::<Vec<_>>());
+    };
+    let host = ts
+        .iter()
+        .map(|t| match t {
+            Tensor::Burn(b) => Ok(Tensor::Candle(b.to_candle_cpu()?)),
+            other => Ok((*other).clone()),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    f(&host)?.onto(&device)
+}
+
+/// What [`on_host`] gives back: a host result made on the Burn device.
+#[cfg(feature = "burn")]
+pub(crate) trait FromHost: Sized {
+    fn onto(self, device: &burn_arm::BurnDevice) -> Result<Self>;
+}
+
+#[cfg(feature = "burn")]
+impl FromHost for Tensor {
+    fn onto(self, device: &burn_arm::BurnDevice) -> Result<Self> {
+        match self {
+            Tensor::Candle(c) => Ok(Tensor::Burn(burn_arm::BurnTensor::from_candle_cpu(&c, device)?)),
+            burn => Ok(burn),
+        }
+    }
+}
+
+#[cfg(feature = "burn")]
+impl FromHost for Vec<Tensor> {
+    fn onto(self, device: &burn_arm::BurnDevice) -> Result<Self> {
+        self.into_iter().map(|t| t.onto(device)).collect()
     }
 }
 

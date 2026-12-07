@@ -30,6 +30,14 @@ macro_rules! with_operand {
                     (Tensor::Candle(t), TensorOrScalar::Scalar(v)) => Ok(Tensor::Candle(t.$name(v)?)),
                     (Tensor::Candle(t), TensorOrScalar::Tensor(Tensor::Candle(b))) => Ok(Tensor::Candle(t.$name(b)?)),
                     #[cfg(feature = "burn")]
+                    (Tensor::Burn(t), TensorOrScalar::Scalar(v)) if t.is_empty() => {
+                        $crate::tensor::on_host(&[self], |h| h[0].$name(v))
+                    }
+                    #[cfg(feature = "burn")]
+                    (Tensor::Burn(t), TensorOrScalar::Tensor(o @ Tensor::Burn(b))) if t.is_empty() || b.is_empty() => {
+                        $crate::tensor::on_host(&[self, o], |h| h[0].$name(&h[1]))
+                    }
+                    #[cfg(feature = "burn")]
                     (Tensor::Burn(t), TensorOrScalar::Scalar(v)) => Ok(Tensor::Burn(t.$name(Rhs::Scalar(v))?)),
                     #[cfg(feature = "burn")]
                     (Tensor::Burn(t), TensorOrScalar::Tensor(Tensor::Burn(b))) => {
@@ -105,6 +113,8 @@ impl Tensor {
         match self {
             Tensor::Candle(t) => Ok(Tensor::Candle(t.affine(mul, add)?)),
             #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].affine(mul, add)),
+            #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(t.affine(mul, add)?)),
         }
     }
@@ -114,6 +124,8 @@ impl Tensor {
         match self {
             Tensor::Candle(t) => Ok(Tensor::Candle(t.powf(e)?)),
             #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].powf(e)),
+            #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(t.powf(e)?)),
         }
     }
@@ -122,6 +134,8 @@ impl Tensor {
     pub fn elu(&self, alpha: f64) -> Result<Tensor> {
         match self {
             Tensor::Candle(t) => Ok(Tensor::Candle(t.elu(alpha)?)),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].elu(alpha)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(t.elu(alpha)?)),
         }
@@ -143,6 +157,10 @@ impl Tensor {
     pub fn where_cond(&self, on_true: &Tensor, on_false: &Tensor) -> Result<Tensor> {
         match (self, on_true, on_false) {
             (Tensor::Candle(c), Tensor::Candle(a), Tensor::Candle(b)) => Ok(Tensor::Candle(c.where_cond(a, b)?)),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(c), Tensor::Burn(a), Tensor::Burn(b)) if c.is_empty() || a.is_empty() || b.is_empty() => {
+                super::on_host(&[self, on_true, on_false], |h| h[0].where_cond(&h[1], &h[2]))
+            }
             #[cfg(feature = "burn")]
             (Tensor::Burn(c), Tensor::Burn(a), Tensor::Burn(b)) => Ok(Tensor::Burn(c.where_cond(a, b)?)),
             #[cfg(feature = "burn")]
@@ -197,6 +215,10 @@ macro_rules! operator {
             fn $fn(self, rhs: f64) -> Result<Tensor> {
                 match self {
                     Tensor::Candle(a) => Ok(Tensor::Candle(std::ops::$trait::$fn(a, rhs)?)),
+                    #[cfg(feature = "burn")]
+                    Tensor::Burn(a) if a.is_empty() => {
+                        $crate::tensor::on_host(&[self], |h| std::ops::$trait::$fn(&h[0], rhs))
+                    }
                     #[cfg(feature = "burn")]
                     Tensor::Burn(a) => Ok(Tensor::Burn(a.$scalar(rhs)?)),
                 }

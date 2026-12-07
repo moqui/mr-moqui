@@ -455,3 +455,76 @@ fn fills_with_a_dim_of_one_after_an_empty_operation_read_back() {
     let sum = (&like + &Tensor::ones((1, 4), DType::F32, &device).unwrap()).unwrap();
     assert_eq!(sum.to_vec2::<f32>().unwrap(), [[1.0; 4]]);
 }
+
+/// Any operation with a dim of 1 after an operation of its rank over no elements reads right (Burn's fusion, on
+/// Vulkan, would join it to the empty block and never write it): read with to_vec2, as a flatten first would hide it.
+#[test]
+fn element_wise_operations_after_an_empty_operation_read_back() {
+    let device = burn();
+    let m = Tensor::from_slice(&[1f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], (2, 4), &device).unwrap();
+    let a = Tensor::from_slice(&[1f32, 2.0, 3.0, 4.0], (1, 4), &device).unwrap();
+    let trigger = || {
+        let _ = (m.narrow(0, 0, 0).unwrap() * 3.0).unwrap();
+    };
+    trigger();
+    assert_eq!((&a * 2.0).unwrap().to_vec2::<f32>().unwrap(), [[2.0, 4.0, 6.0, 8.0]]);
+    trigger();
+    assert_eq!((&a * 2.0).unwrap().to_vec2::<f32>().unwrap(), [[2.0, 4.0, 6.0, 8.0]]);
+    trigger();
+    assert_eq!((&a + &a).unwrap().to_vec2::<f32>().unwrap(), [[2.0, 4.0, 6.0, 8.0]]);
+    trigger();
+    let round_trip = a.exp().unwrap().log().unwrap().to_vec2::<f32>().unwrap();
+    assert!(
+        round_trip[0]
+            .iter()
+            .zip([1.0, 2.0, 3.0, 4.0])
+            .all(|(x, y)| (x - y).abs() < 1e-4),
+        "{round_trip:?}"
+    );
+    trigger();
+    let zero_row = (m.narrow(0, 0, 1).unwrap() * 0.0).unwrap();
+    let sum = (&Tensor::full(5f32, (1, 4), &device).unwrap() + &zero_row).unwrap();
+    assert_eq!(sum.to_vec2::<f32>().unwrap(), [[5.0; 4]]);
+}
+
+/// Operations with an operand of no elements give candle's answers, empty or not: a reduction over an empty dim, cat
+/// with an empty part, a product over an inner dim of 0, an empty index, a reduction candle refuses.
+#[test]
+fn operations_over_no_elements_give_candles_answers() {
+    let on = |d: &Device| -> Vec<Tensor> {
+        let e = Tensor::zeros((3, 0), DType::F32, d).unwrap();
+        let x = Tensor::from_slice(&[1f32, 2.0, 3.0], (3, 1), d).unwrap();
+        let k = Tensor::zeros((0, 2), DType::F32, d).unwrap();
+        let ids = Tensor::zeros(0, DType::U32, d).unwrap();
+        vec![
+            e.sum(1).unwrap(),
+            e.sum_keepdim(1).unwrap(),
+            e.mean(1).unwrap(),
+            Tensor::cat(&[&e, &x], 1).unwrap(),
+            e.matmul(&k).unwrap(),
+            x.index_select(&ids, 0).unwrap(),
+            (&e * 2.0).unwrap().exp().unwrap(),
+            x.narrow(1, 0, 0).unwrap().broadcast_add(&e).unwrap(),
+            e.reshape((0, 3)).unwrap().t().unwrap(),
+            x.repeat((0, 2)).unwrap(),
+            x.broadcast_as((3, 0)).unwrap(),
+            Tensor::stack(&[&e, &e], 0).unwrap(),
+        ]
+    };
+    let (c, b) = (on(&Device::Cpu), on(&burn()));
+    for (i, (c, b)) in c.iter().zip(&b).enumerate() {
+        assert_eq!(b.engine(), Engine::Burn, "{i}");
+        assert_eq!((c.dims(), c.dtype()), (b.dims(), b.dtype()), "{i}");
+        let (vc, vb) = (flat(c), flat(b));
+        let same = vc.iter().zip(&vb).all(|(x, y)| x == y || (x.is_nan() && y.is_nan()));
+        assert!(same && vc.len() == vb.len(), "{i}: candle {vc:?}, burn {vb:?}");
+    }
+    let refused = |d: &Device| {
+        Tensor::zeros((3, 0), DType::F32, d)
+            .unwrap()
+            .max(1)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(refused(&burn()), refused(&Device::Cpu));
+}

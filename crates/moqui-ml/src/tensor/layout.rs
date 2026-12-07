@@ -26,6 +26,8 @@ macro_rules! pass {
         match $self {
             Tensor::Candle(t) => Ok(Tensor::Candle(t.$name($($arg),*)?)),
             #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[$self], |h| h[0].$name($($arg),*)),
+            #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(Tensor::Burn(t.$name($($arg),*)?)),
         }
     };
@@ -36,6 +38,10 @@ macro_rules! indexed {
     ($self:ident, $ids:ident, $name:ident ( $($arg:expr),* )) => {
         match ($self, $ids) {
             (Tensor::Candle(t), Tensor::Candle(ids)) => Ok(Tensor::Candle(t.$name(ids, $($arg),*)?)),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), Tensor::Burn(_)) if t.is_empty() => {
+                $crate::tensor::on_host(&[$self, $ids], |h| h[0].$name(&h[1], $($arg),*))
+            }
             #[cfg(feature = "burn")]
             (Tensor::Burn(t), Tensor::Burn(ids)) => Ok(Tensor::Burn(t.$name(ids, $($arg),*)?)),
             #[cfg(feature = "burn")]
@@ -74,6 +80,8 @@ impl Tensor {
     pub fn chunk<I: Dim>(&self, chunks: usize, dim: I) -> Result<Vec<Tensor>> {
         match self {
             Tensor::Candle(t) => Ok(t.chunk(chunks, dim)?.into_iter().map(Tensor::Candle).collect()),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].chunk(chunks, dim)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(t.chunk(chunks, dim)?.into_iter().map(Tensor::Burn).collect()),
         }
@@ -169,6 +177,10 @@ impl Tensor {
                 Ok(Tensor::Candle(t.scatter(ids, src, dim)?))
             }
             #[cfg(feature = "burn")]
+            (Tensor::Burn(t), _, _) if t.is_empty() => {
+                super::on_host(&[self, indexes, source], |h| h[0].scatter(&h[1], &h[2], dim))
+            }
+            #[cfg(feature = "burn")]
             (Tensor::Burn(t), Tensor::Burn(ids), Tensor::Burn(src)) => Ok(Tensor::Burn(t.scatter(ids, src, dim)?)),
             #[cfg(feature = "burn")]
             _ => Err(Error::mixed("scatter", &[self, indexes, source])),
@@ -181,6 +193,10 @@ impl Tensor {
         match (self, indexes, source) {
             (Tensor::Candle(t), Tensor::Candle(ids), Tensor::Candle(src)) => {
                 Ok(Tensor::Candle(t.scatter_add(ids, src, dim)?))
+            }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), _, _) if t.is_empty() => {
+                super::on_host(&[self, indexes, source], |h| h[0].scatter_add(&h[1], &h[2], dim))
             }
             #[cfg(feature = "burn")]
             (Tensor::Burn(t), Tensor::Burn(ids), Tensor::Burn(src)) => Ok(Tensor::Burn(t.scatter_add(ids, src, dim)?)),

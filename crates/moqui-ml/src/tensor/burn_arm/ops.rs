@@ -143,6 +143,9 @@ impl BurnTensor {
 
     /// The same elements in `dims` (their count unchecked: the caller's).
     fn reshaped(&self, dims: Vec<usize>) -> Result<BurnTensor> {
+        if self.is_empty() {
+            return BurnTensor::empty(&dims, self.dtype, &self.device());
+        }
         if burn_shape(&dims) == burn_shape(&self.dims) {
             return Ok(self.view(self.inner(), dims));
         }
@@ -831,6 +834,9 @@ impl BurnTensor {
             .collect();
         let mut dims = self.dims.clone();
         dims[d] = len;
+        if len == 0 {
+            return BurnTensor::empty(&dims, self.dtype, &self.device());
+        }
         let t = by_kind!(
             self,
             "narrow",
@@ -933,6 +939,9 @@ impl BurnTensor {
                 return Err(incompatible());
             }
         }
+        if target.contains(&0) {
+            return BurnTensor::empty(target, self.dtype, &self.device());
+        }
         let mut padded = vec![1; pad];
         padded.extend_from_slice(&self.dims);
         let lifted = self.reshaped(padded)?;
@@ -960,6 +969,14 @@ impl BurnTensor {
     pub fn repeat<S: Into<Shape>>(&self, repeats: S) -> Result<BurnTensor> {
         let repeats: Shape = repeats.into();
         let repeats = repeats.dims();
+        if repeats.contains(&0) {
+            let mut dims = vec![1; repeats.len().saturating_sub(self.dims.len())];
+            dims.extend_from_slice(&self.dims);
+            for (d, &times) in repeats.iter().enumerate() {
+                dims[d] *= times;
+            }
+            return BurnTensor::empty(&dims, self.dtype, &self.device());
+        }
         let mut out = if self.dims.len() < repeats.len() {
             let mut dims = vec![1; repeats.len() - self.dims.len()];
             dims.extend_from_slice(&self.dims);
@@ -1057,10 +1074,16 @@ impl BurnTensor {
         let [n] = indexes.dims[..] else {
             return Err(shape_mismatch("index-select", &self.dims, &indexes.dims));
         };
-        let ids = self.index_tensor(indexes, "index-select")?;
-        BurnTensor::check_indexes(indexes, self.dims[d], "index-select")?;
         let mut dims = self.dims.clone();
         dims[d] = n;
+        if n == 0 {
+            if indexes.is_float() {
+                return Err(CandleError::UnsupportedDTypeForOp(indexes.dtype.to_candle(), "index-select").into());
+            }
+            return BurnTensor::empty(&dims, self.dtype, &self.device());
+        }
+        let ids = self.index_tensor(indexes, "index-select")?;
+        BurnTensor::check_indexes(indexes, self.dims[d], "index-select")?;
         let t = by_kind!(
             self,
             "index-select",
@@ -1082,6 +1105,9 @@ impl BurnTensor {
                 .all(|(i, (&a, &b))| i == d || a >= b);
         if !fits {
             return Err(shape_mismatch("gather", &self.dims, &indexes.dims));
+        }
+        if indexes.is_empty() {
+            return BurnTensor::empty(&indexes.dims, self.dtype, &self.device());
         }
         BurnTensor::check_indexes(indexes, self.dims[d], "gather")?;
         // Burn gathers over a source of the index's own extent in the other dims
@@ -1132,6 +1158,9 @@ impl BurnTensor {
             return Err(shape_mismatch("scatter (indexes, src)", &indexes.dims, &source.dims));
         }
         self.same_dtype(source, op)?;
+        if indexes.is_empty() {
+            return Ok(self.clone());
+        }
         BurnTensor::check_indexes(indexes, self.dims[d], op)?;
         let ids = self.index_tensor(indexes, op)?;
         let (t, v) = (self.inner(), source.inner());
@@ -1179,10 +1208,14 @@ impl BurnTensor {
             }
             dims[d] += part.dims[d];
         }
-        if parts.len() == 1 {
-            return Ok((*first).clone());
+        // the empty parts add nothing, and must not reach Burn (BurnTensor::empty)
+        let full: Vec<&&BurnTensor> = parts.iter().filter(|p| !p.is_empty()).collect();
+        match full.as_slice() {
+            [] => return BurnTensor::empty(&dims, first.dtype, &first.device()),
+            [one] if one.dims == dims => return Ok((**one).clone()),
+            _ => {}
         }
-        let ts: Vec<DispatchTensor> = parts.iter().map(|p| p.inner()).collect();
+        let ts: Vec<DispatchTensor> = full.iter().map(|p| p.inner()).collect();
         let t = if first.is_float() {
             run("cat", || Dispatch::float_cat(ts, d))?
         } else {

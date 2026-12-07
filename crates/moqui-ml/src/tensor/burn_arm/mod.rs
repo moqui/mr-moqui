@@ -242,6 +242,27 @@ impl BurnTensor {
         BurnTensor::wrap(t, dims)
     }
 
+    /// Whether the tensor has no elements.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.dims.contains(&0)
+    }
+
+    /// A tensor of no elements in `dims`, made from host data, never by an operation of Burn's.
+    ///
+    /// Burn 0.22.1's fusion (with CubeCL's Vulkan) gives a dim of 1 the relative shape id 0 (burn-fusion
+    /// stream/context.rs) and treats a new dim of 0 as a broadcast (burn-cubecl-fusion engine/fuser.rs,
+    /// `output_is_compatible`): an operation whose output has 1 where a pending operation of its rank over no elements
+    /// has 0 joins that zero-element block, which runs on no threads, and its output is never written (after
+    /// m.narrow(0, 0, 0) * 3, a (1, 4) a * 2 reads zeros or m's old values; zeros(0) then full(5.0, [1]) reads 1.0).
+    /// An upstream bug. So no operation over no elements reaches Burn: the facade runs one with an empty operand on
+    /// the host (`tensor::on_host`), and the arm makes an empty result of a non-empty operand (an empty narrow, a
+    /// broadcast to a dim of 0, an empty index) here. That also keeps a debug build clear of CubeCL's overflow on a
+    /// dim of 0 ((shape - 1) * stride, burn-cubecl's base.rs) on a device's server thread.
+    pub fn empty(dims: &[usize], dtype: DType, device: &BurnDevice) -> Result<BurnTensor> {
+        BurnTensor::from_bytes(&[], dtype, dims, device)
+    }
+
     #[inline]
     pub fn dims(&self) -> &[usize] {
         &self.dims
@@ -281,25 +302,12 @@ impl BurnTensor {
     /// A tensor of `dims` and `dtype` filled with `value`.
     pub fn filled(dims: &[usize], dtype: DType, value: f64, device: &BurnDevice) -> Result<BurnTensor> {
         device.check_dtype(dtype, "full")?;
-        // Burn 0.22.1's fusion (CubeCL's Vulkan) fuses a full with a pending operation of its rank over no elements
-        // when the full has 1 in a dim where that operation has 0 (1 broadcasts to 0): the kernel runs on no threads
-        // and the output is left unset or stale (zeros(0) then full(5.0, [1]) reads 1.0; x.narrow(0, 0, 0) * 3 then
-        // full(5.0, (1, 4)) reads x's old values), an upstream bug. So a fill of at most one element is uploaded as
-        // data (free for one element), and a larger one with a dim of 1 is filled flat and reshaped.
-        let count = dims.iter().product::<usize>();
-        if count <= 1 {
-            let host =
-                candle_core::Tensor::full(value, dims, &candle_core::Device::Cpu)?.to_dtype(dtype.to_candle())?;
-            return BurnTensor::from_candle_cpu(&host, device);
+        if dims.contains(&0) {
+            return BurnTensor::empty(dims, dtype, device);
         }
-        let flat = dims.len() > 1 && dims.contains(&1);
-        let shape = if flat {
-            burn_std::Shape::from(vec![count])
-        } else {
-            burn_shape(dims)
-        };
+        let shape = burn_shape(dims);
         let d = device.dispatch();
-        let mut t = if dtype.is_float() {
+        let t = if dtype.is_float() {
             let fd = float_dtype(dtype, "full")?;
             run("full", || Dispatch::float_full(shape, Scalar::Float(value), d, fd))?
         } else {
@@ -307,14 +315,6 @@ impl BurnTensor {
             let scalar = scalar_at(value, dtype);
             run("full", || Dispatch::int_full(shape, scalar, d, id))?
         };
-        if flat {
-            let to = burn_shape(dims);
-            t = if dtype.is_float() {
-                run("full", || Dispatch::float_reshape(t, to))?
-            } else {
-                run("full", || Dispatch::int_reshape(t, to))?
-            };
-        }
         BurnTensor::wrap(t, dims.to_vec())
     }
 
@@ -346,6 +346,13 @@ impl BurnTensor {
 
     /// The tensor read to a candle CPU tensor (host data out: `to_vec*`, `to_scalar`, display, safetensors).
     pub fn to_candle_cpu(&self) -> Result<candle_core::Tensor> {
+        if self.is_empty() {
+            return Ok(candle_core::Tensor::zeros(
+                self.dims.as_slice(),
+                self.dtype.to_candle(),
+                &candle_core::Device::Cpu,
+            )?);
+        }
         let t = self.inner();
         let float = self.is_float();
         let read = run("read", || {
@@ -378,6 +385,9 @@ impl BurnTensor {
         }
         // a dtype the device does not compute in (bf16 made on the host, moved to NVIDIA's Vulkan) would be misread
         device.check_dtype(self.dtype, "to_device")?;
+        if self.is_empty() {
+            return BurnTensor::empty(&self.dims, self.dtype, device);
+        }
         let d = device.dispatch();
         let t = self.inner();
         let moved = if self.is_float() {

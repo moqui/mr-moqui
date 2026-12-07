@@ -25,6 +25,8 @@ macro_rules! over_dims {
                 match self {
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dims)?)),
                     #[cfg(feature = "burn")]
+                    Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[self], |h| h[0].$name(dims)),
+                    #[cfg(feature = "burn")]
                     Tensor::Burn(t) => Ok(Tensor::Burn(t.$name(dims)?)),
                 }
             }
