@@ -16,7 +16,7 @@
 //! and circular, each over as many trailing dims as the pads name. candle pads with zeros or the edge only; the other
 //! modes are one `index_select` per dim with the source indices worked out here.
 
-use crate::tensor::{self, Device, Tensor};
+use crate::tensor::{self, Tensor};
 
 use crate::error::{Error, OpContext, Result};
 
@@ -128,8 +128,8 @@ fn constant(t: &Tensor, dim: usize, left: i64, right: i64, value: f64) -> tensor
         if value == 0.0 {
             return Tensor::zeros(dims, t.dtype(), &t.device());
         }
-        // made on the CPU: Metal neither fills nor converts f64
-        Tensor::full(value, dims, &Device::Cpu)?
+        // made on the engine's CPU: Metal and some Vulkan GPUs neither fill nor convert f64
+        Tensor::full(value, dims, &t.device().host())?
             .to_dtype(t.dtype())?
             .to_device(&t.device())
     };

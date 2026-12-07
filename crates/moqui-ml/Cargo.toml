@@ -19,10 +19,21 @@ default = []
 metal = ["candle-core/metal", "candle-nn/metal", "dep:objc2-metal"]
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
 accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
+# The Burn engine under the tensor facade (plans/ML-Burn-Engine.md), chosen at run time by `ml@engine`: `burn` is Flex,
+# Burn's CPU backend (its rayon and simd, without which it runs on one thread); `burn-cuda` and `burn-vulkan` add CubeCL's
+# CUDA (compiled at run time with NVRTC) and Vulkan, each with fusion, autotune and the kernel cache on disk. In no
+# package yet (plans/ML-Burn-Engine.md §4).
+burn = ["dep:burn", "dep:burn-backend", "dep:burn-dispatch", "dep:burn-std", "burn/flex", "burn/rayon", "burn/simd"]
+burn-cuda = ["burn", "burn/cuda", "burn/fusion", "burn/autotune", "burn/persistence"]
+burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/autotune", "burn/persistence"]
 
 [dependencies]
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
+burn = { workspace = true, optional = true }
+burn-backend = { workspace = true, optional = true }
+burn-dispatch = { workspace = true, optional = true }
+burn-std = { workspace = true, optional = true }
 tokenizers = { workspace = true }
 realfft = { workspace = true }
 serde_json = { workspace = true }

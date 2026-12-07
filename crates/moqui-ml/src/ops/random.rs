@@ -47,7 +47,7 @@ pub fn rand(shape: &[usize], rng: &mut Sampler, dtype: DType, device: &Device) -
 }
 
 fn make(op: &str, v: Vec<f32>, shape: &[usize], dtype: DType, device: &Device) -> Result<Tensor> {
-    Tensor::from_vec(v, shape, &Device::Cpu)
+    Tensor::from_vec(v, shape, &device.host())
         .and_then(|t| t.to_dtype(dtype))
         .and_then(|t| t.to_device(device))
         .op(op, &[])

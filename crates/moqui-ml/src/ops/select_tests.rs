@@ -48,7 +48,7 @@ fn topk_and_sort_along_a_middle_dim_give_values_and_int64_indices() {
 #[ignore = "needs a Metal device: cargo test -p moqui-ml --features metal -- --ignored"]
 fn topk_and_sort_run_on_metal() {
     // As the other Metal tests: a build without the metal feature (or a machine without the GPU) has nothing to run.
-    let Ok(metal) = crate::device::device(crate::device::DeviceKind::Metal(0)) else {
+    let Ok(metal) = crate::device::device(crate::device::Engine::Candle, crate::device::DeviceKind::Metal(0)) else {
         return;
     };
     let cpu = t(&[3.0, 1.0, 4.0, 1.5, 9.0, 2.0], &[1, 3, 2]);

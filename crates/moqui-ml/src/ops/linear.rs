@@ -54,15 +54,28 @@ pub enum LinearWeight {
     Dense(Tensor),
     /// A GGUF's block-quantized weight as candle multiplies it (the candle escape: another engine dequantizes it at
     /// load, plans/ML-Burn-Engine.md §2, Weights, and has only `Dense`).
-    Quantized(QMatMul),
+    Quantized(QuantizedWeight),
+}
+
+/// candle's `QMatMul` of a weight that is not a plain dense tensor (a block-quantized one, or candle's f16 form): only
+/// [`LinearWeight::from_qmatmul`] makes one, which takes a dense `QMatMul::Tensor` to [`LinearWeight::Dense`] and so
+/// through the dense checks.
+#[derive(Debug, Clone)]
+pub struct QuantizedWeight(QMatMul);
+
+impl QuantizedWeight {
+    /// candle's `QMatMul`.
+    pub fn as_qmatmul(&self) -> &QMatMul {
+        &self.0
+    }
 }
 
 impl LinearWeight {
     /// candle's `QMatMul` as a linear weight: one candle made dense (a GGUF's f32 or f16 tensor) is [`Self::Dense`].
-    pub fn from_qmatmul(q: QMatMul) -> Self {
+    pub fn from_qmatmul(q: QMatMul) -> tensor::Result<Self> {
         match q {
-            QMatMul::Tensor(t) => LinearWeight::Dense(Tensor::from_candle(t)),
-            q => LinearWeight::Quantized(q),
+            QMatMul::Tensor(t) => Ok(LinearWeight::Dense(Tensor::from_candle(t)?)),
+            q => Ok(LinearWeight::Quantized(QuantizedWeight(q))),
         }
     }
 }
@@ -99,8 +112,8 @@ impl Linear {
     pub fn features(&self) -> (usize, usize) {
         let dims: Vec<usize> = match &self.weight {
             LinearWeight::Dense(t) => t.dims().to_vec(),
-            LinearWeight::Quantized(QMatMul::Tensor(t) | QMatMul::TensorF16(t)) => t.dims().to_vec(),
-            LinearWeight::Quantized(QMatMul::QTensor(q)) => q.shape().dims().to_vec(),
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t) | QMatMul::TensorF16(t))) => t.dims().to_vec(),
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::QTensor(q))) => q.shape().dims().to_vec(),
         };
         match dims.as_slice() {
             [out, inp] => (*out, *inp),
@@ -141,10 +154,16 @@ fn with_candle(x: &Tensor, l: &Linear) -> Result<Tensor> {
             };
             dense_product(&xin, w).map_err(e)?
         }
-        // the candle escape: candle's quantized multiply
-        LinearWeight::Quantized(q) => match x {
-            Tensor::Candle(xc) => Tensor::from_candle(q.forward(xc).map_err(|err| e(err.into()))?),
-        },
+        // the candle escape: candle's quantized multiply (a Burn input meets none: Burn's loads are dense)
+        LinearWeight::Quantized(QuantizedWeight(q)) => {
+            let Some(xc) = x.as_candle() else {
+                return Err(e(tensor::Error::msg(format!(
+                    "a quantized weight is candle's, and a {} tensor does not meet it",
+                    x.engine()
+                ))));
+            };
+            Tensor::from_candle(q.forward(xc).map_err(|err| e(err.into()))?).map_err(e)?
+        }
     };
     match &l.bias {
         Some(b) => y.broadcast_add(&b.to_dtype(y.dtype()).map_err(e)?).map_err(e),
@@ -188,7 +207,11 @@ fn with_f32<R>(t: &candle_core::Tensor, f: impl FnOnce(&[f32]) -> R) -> Option<R
 /// The row path, or `None` when it does not take these operands (then candle's product is the one to use, and the one
 /// to name a wrong operand).
 pub fn few_rows(x: &Tensor, layers: &[&Linear]) -> Result<Option<Vec<Tensor>>> {
-    if x.dtype() != DType::F32 || !x.device().is_cpu() || x.rank() == 0 || layers.is_empty() {
+    if x.dtype() != DType::F32
+        || x.as_candle().is_none_or(|c| !c.device().is_cpu())
+        || x.rank() == 0
+        || layers.is_empty()
+    {
         return Ok(None);
     }
     let dims = x.dims();

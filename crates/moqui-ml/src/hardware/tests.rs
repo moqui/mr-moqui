@@ -67,6 +67,9 @@ fn nvidia_smi_rows_and_the_hints() {
         metal: false,
         cuda: false,
         accelerate: false,
+        burn: false,
+        burn_cuda: false,
+        burn_vulkan: false,
     };
     let mut all = gpus.clone();
     all.push(Gpu {
@@ -83,6 +86,21 @@ fn nvidia_smi_rows_and_the_hints() {
     assert!(lines[2].starts_with("AMD GPU (card1): not used"), "{lines:?}");
     let cuda = device::BuiltWith { cuda: true, ..cpu_only };
     assert_eq!(hints(&gpus, &cuda), Vec::<String>::new());
+    // a burn-vulkan build names what its engine could open, and marks nothing used: that is ml@engine's
+    let vulkan = device::BuiltWith {
+        burn: true,
+        burn_vulkan: true,
+        ..cpu_only
+    };
+    let lines = hints(&all, &vulkan);
+    assert!(
+        lines[0].contains("usable by the burn engine (ml@engine burn, ml@device vulkan"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[2].starts_with("AMD GPU (card1): usable by the burn engine's Vulkan when it is a discrete GPU"),
+        "{lines:?}"
+    );
 }
 
 #[test]

@@ -16,6 +16,24 @@
 
 use super::{Dim, Dims, Result, Tensor};
 
+/// Reductions over a set of dims, each passed to the engine's own of the same name.
+macro_rules! over_dims {
+    ($($name:ident),* $(,)?) => {
+        $(
+            #[inline]
+            pub fn $name<I: Dims>(&self, dims: I) -> Result<Tensor> {
+                match self {
+                    Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dims)?)),
+                    #[cfg(feature = "burn")]
+                    Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[self], |h| h[0].$name(dims)),
+                    #[cfg(feature = "burn")]
+                    Tensor::Burn(t) => Ok(Tensor::Burn(t.$name(dims)?)),
+                }
+            }
+        )*
+    };
+}
+
 impl Tensor {
     along_dim!(
         max,
@@ -32,31 +50,5 @@ impl Tensor {
 
     unary!(sum_all, mean_all, max_all, min_all);
 
-    #[inline]
-    pub fn sum<I: Dims>(&self, dims: I) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.sum(dims)?)),
-        }
-    }
-
-    #[inline]
-    pub fn sum_keepdim<I: Dims>(&self, dims: I) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.sum_keepdim(dims)?)),
-        }
-    }
-
-    #[inline]
-    pub fn mean<I: Dims>(&self, dims: I) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.mean(dims)?)),
-        }
-    }
-
-    #[inline]
-    pub fn mean_keepdim<I: Dims>(&self, dims: I) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.mean_keepdim(dims)?)),
-        }
-    }
+    over_dims!(sum, sum_keepdim, mean, mean_keepdim);
 }

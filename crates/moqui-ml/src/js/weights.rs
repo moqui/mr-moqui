@@ -30,7 +30,7 @@ use super::convert::{arg_string, array_items, dtype_device, dtype_name, get_bool
 use super::tensor::{storages_bytes, wrap_as, Origin};
 use super::{func, getter, string, Fail, Ml, Res};
 use crate::ops::linear::LinearWeight;
-use crate::tensor::{DType, Device, Tensor};
+use crate::tensor::{DType, Tensor};
 use crate::weights::{self, Format, LoadOptions, StateDict, Verify, Weight};
 
 /// A state dict as `ec.ml` holds it: a load's, or one made from tensors, each seen through a prefix.
@@ -71,8 +71,9 @@ impl Dict {
             Dict::Made { .. } => match self.weight(name)? {
                 Weight::Dense(t) => Ok(t),
                 Weight::Quantized(q) => q
-                    .dequantize(Device::Cpu.as_candle())
-                    .map(Tensor::from_candle)
+                    .dequantize(&candle_core::Device::Cpu)
+                    .map_err(crate::tensor::Error::from)
+                    .and_then(Tensor::from_candle)
                     .map_err(|e| crate::Error::op(&format!("dequantize {name}"), &[], e)),
             },
         }
@@ -85,7 +86,8 @@ impl Dict {
             Dict::Made { .. } => match self.weight(name)? {
                 Weight::Dense(t) => Ok(LinearWeight::Dense(t)),
                 Weight::Quantized(q) => QMatMul::from_arc(q)
-                    .map(LinearWeight::from_qmatmul)
+                    .map_err(crate::tensor::Error::from)
+                    .and_then(LinearWeight::from_qmatmul)
                     .map_err(|e| crate::Error::op(&format!("matmul weight {name}"), &[], e)),
             },
         }

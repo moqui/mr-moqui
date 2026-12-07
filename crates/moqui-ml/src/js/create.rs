@@ -73,9 +73,10 @@ fn full(value: f64, dims: &[usize], dtype: DType, device: &Device, name: &str) -
         Tensor::zeros(dims, dtype, device)
     } else if value == 1.0 {
         Tensor::ones(dims, dtype, device)
-    } else if device.is_metal() {
-        // made at f64 on the CPU and then moved: Metal has no f64
-        Tensor::full(value, dims, &Device::Cpu)
+    } else if device.is_metal() || !device.supports_dtype(DType::F64) || !value.is_finite() {
+        // made at f64 on the engine's CPU and then moved: Metal and some Vulkan GPUs have no f64, and a NaN or an
+        // infinity converts to an integer dtype as candle's CPU converts it (NaN is 0, inf the largest)
+        Tensor::full(value, dims, &device.host())
             .and_then(|t| t.to_dtype(dtype))
             .and_then(|t| t.to_device(device))
     } else {
@@ -138,7 +139,7 @@ fn make_tensor(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
             } else {
                 DType::F32
             });
-            Tensor::new(v, &Device::Cpu)
+            Tensor::new(v, &device.host())
                 .and_then(|t| t.to_dtype(d))
                 .and_then(|t| t.to_device(&device))
                 .map_err(|e| Fail::Ml(crate::Error::op("tensor", &[], e)))?
@@ -182,7 +183,7 @@ fn arange(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
     let n = n as usize;
     reserve_elems(s, "arange", &[n], 8)?;
     let values: Vec<f64> = (0..n).map(|i| start + i as f64 * step).collect();
-    let t = Tensor::from_vec(values, n, &Device::Cpu)
+    let t = Tensor::from_vec(values, n, &device.host())
         .and_then(|t| t.to_dtype(dtype))
         .and_then(|t| t.to_device(&device))
         .map_err(|e| Fail::Ml(crate::Error::op("arange", &[], e)))?;
@@ -205,7 +206,7 @@ fn linspace(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
             }
         })
         .collect();
-    let t = Tensor::from_vec(values, steps, &Device::Cpu)
+    let t = Tensor::from_vec(values, steps, &device.host())
         .and_then(|t| t.to_dtype(dtype.unwrap_or(DType::F32)))
         .and_then(|t| t.to_device(&device))
         .map_err(|e| Fail::Ml(crate::Error::op("linspace", &[], e)))?;
@@ -302,7 +303,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         for i in 0..n.min(m) {
             v[i * m + i] = 1.0;
         }
-        let t = Tensor::from_vec(v, (n, m), &Device::Cpu)
+        let t = Tensor::from_vec(v, (n, m), &device.host())
             .and_then(|t| t.to_dtype(dtype.unwrap_or(DType::F32)))
             .and_then(|t| t.to_device(&device))
             .map_err(|e| Fail::Ml(crate::Error::op("eye", &[], e)))?;
@@ -368,7 +369,7 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let (dtype, device) = dtype_device(s, ml, opts.as_ref())?;
         reserve_elems(s, "hann_window", &[n], 8)?;
         let w = crate::audio::hann_window(n, periodic);
-        let t = Tensor::from_vec(w, n, &Device::Cpu)
+        let t = Tensor::from_vec(w, n, &device.host())
             .and_then(|t| t.to_dtype(dtype.unwrap_or(DType::F32)))
             .and_then(|t| t.to_device(&device))
             .map_err(|e| Fail::Ml(crate::Error::op("hann_window", &[], e)))?;

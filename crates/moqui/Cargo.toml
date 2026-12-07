@@ -24,6 +24,11 @@ rtc = ["moqui-host/rtc"]
 ml = ["moqui-host/ml"]
 # The built-in engine on NVIDIA GPUs (needs the CUDA toolkit), in no package: `./moq build -- --features cuda`.
 cuda = ["moqui-host/cuda"]
+# The built-in engine on Burn (`ml@engine` `burn`): Flex, and CubeCL's CUDA and Vulkan, in no package yet:
+# `./moq build -- --features burn-vulkan`.
+burn = ["moqui-host/burn"]
+burn-cuda = ["moqui-host/burn-cuda"]
+burn-vulkan = ["moqui-host/burn-vulkan"]
 # The Assist presenter (plans/archive/Assist-Presenter.md), in Enterprise and Maximal.
 presenter = ["moqui-host/presenter"]
 # Phone calls (crates/moqui-sip), in Enterprise, Maximal and Debug.

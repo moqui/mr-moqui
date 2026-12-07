@@ -517,6 +517,14 @@ serialport = { version = "4.10", default-features = false }
 candle-core = { version = "0.11.1", default-features = false }
 # The fused norms, softmax and RoPE kernels candle has (moqui-ml src/ops). The same release as candle-core.
 candle-nn = { version = "0.11.1", default-features = false }
+# The second engine under moqui-ml's tensor facade (plans/ML-Burn-Engine.md), chosen at run time by ml@engine: Burn's
+# device and the dispatch backend's ops on run-time shapes (burn-backend's op traits on burn-dispatch's tensor, burn-std's
+# data and its block_on for reading it). MIT OR Apache-2.0. Defaults off: moqui-ml's burn, burn-cuda and burn-vulkan
+# features pick Flex (the CPU), CubeCL's CUDA and its Vulkan.
+burn = { version = "=0.22.1", default-features = false, features = ["std"] }
+burn-backend = { version = "=0.22.1", default-features = false, features = ["std"] }
+burn-dispatch = { version = "=0.22.1", default-features = false, features = ["std"] }
+burn-std = { version = "=0.22.1", default-features = false, features = ["std"] }
 # Hugging Face tokenizers, as candle-core itself takes it: fancy-regex only, so no Oniguruma (C), and esaxx-rs without its
 # C++ (esaxx_fast off).
 tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }

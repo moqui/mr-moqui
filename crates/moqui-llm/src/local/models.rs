@@ -45,7 +45,7 @@ use sha2::{Digest, Sha256};
 pub use moqui_ml;
 
 use moqui_ml::catalog::Catalog;
-use moqui_ml::device::DeviceKind;
+use moqui_ml::device::{DeviceKind, Engine};
 use moqui_ml::session::{DownloadPolicy, EngineConfig, Isolation};
 use moqui_ml::store::{Fetch, Sink, Store};
 
@@ -61,7 +61,7 @@ pub const DEFAULT_MODELS_LOCATION: &str = "models";
 pub const SCRIPTS_SCRATCH: &str = "tmp/ml-scripts";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes device isolation/>`.
+/// idle-unload-minutes engine device isolation/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -73,6 +73,8 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
+    /// `ml@engine`: candle (the default) or burn (plans/ML-Burn-Engine.md §2).
+    pub engine: Engine,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// A setting that keeps the engine from starting (an `isolation` that does not read): local models answer
@@ -115,6 +117,23 @@ impl MlSettings {
                 DownloadPolicy::Never
             }
         };
+        let engine_text = text("engine");
+        let engine = if engine_text.is_empty() {
+            Engine::Candle
+        } else {
+            engine_text.parse().unwrap_or_else(|error| {
+                tracing::error!("ml@engine: {error}; candle is used");
+                Engine::Candle
+            })
+        };
+        // kept as set, so every session says why it fails, and said once here for the operator
+        static SAID_NOT_BUILT: AtomicBool = AtomicBool::new(false);
+        if !engine.built() && !SAID_NOT_BUILT.swap(true, Ordering::Relaxed) {
+            tracing::error!(
+                "ml@engine is {engine}, which this binary was not built with (the {engine} feature): the built-in \
+                 engine's models fail to load until it is built in or ml@engine is candle"
+            );
+        }
         let device_text = text("device");
         let device = if device_text.is_empty() {
             DeviceKind::Auto
@@ -169,6 +188,7 @@ impl MlSettings {
                 .max(1),
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
+            engine,
             device,
             isolation,
             refusal,
@@ -191,6 +211,7 @@ impl MlSettings {
             max_concurrent: self.max_concurrent,
             max_memory_mb: self.max_memory_mb,
             idle_unload_minutes: self.idle_unload_minutes,
+            engine: self.engine,
             device: self.device,
             isolation: self.isolation,
             ..EngineConfig::default()

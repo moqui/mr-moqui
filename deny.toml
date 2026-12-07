@@ -47,6 +47,14 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "minidom" },
     { allow = ["MPL-2.0"], crate = "jid" },
     { allow = ["MPL-2.0"], crate = "serialport" },
+    # The Burn engine (moqui-ml's burn, burn-vulkan and burn-cuda features, plans/ML-Burn-Engine.md; in no package yet,
+    # so outside the default graph) links colored (burn-tensor's), buildid (CubeCL's runtime) and option-ext (dirs,
+    # under CubeCL's CUDA), MPL-2.0, unmodified; and rustc_apfloat (CubeCL's IR), Apache-2.0 with LLVM's exception, which
+    # only adds permissions. Each a named exception, for a License-Review row when a package takes Burn.
+    { allow = ["MPL-2.0"], crate = "colored" },
+    { allow = ["MPL-2.0"], crate = "buildid" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "rustc_apfloat" },
 ]
 
 [bans]

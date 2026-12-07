@@ -121,15 +121,24 @@ pub fn set_device_report(report: DeviceReport) {
     *DEVICE_REPORT.write().unwrap_or_else(PoisonError::into_inner) = Some(report);
 }
 
-/// The default device report: one entry per backend built in, the session's own marked `default`.
+/// The default device report: one entry per backend of the session's engine built in, the session's own marked
+/// `default`.
 fn device_report(device: &Device) -> serde_json::Value {
     if let Some(report) = DEVICE_REPORT.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         return report(device);
     }
     let current = crate::device::device_name(device);
     let built = crate::device::built_with();
+    let backends = match device.engine() {
+        crate::tensor::Engine::Candle => [("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
+        crate::tensor::Engine::Burn => [
+            ("cpu", built.burn),
+            ("cuda", built.burn_cuda),
+            ("vulkan", built.burn_vulkan),
+        ],
+    };
     let mut list = Vec::new();
-    for (name, on) in [("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)] {
+    for (name, on) in backends {
         if !on {
             continue;
         }
@@ -142,7 +151,7 @@ fn device_report(device: &Device) -> serde_json::Value {
             "name": full,
             "kind": name,
             "default": current == full,
-            "accelerate": name == "cpu" && built.accelerate,
+            "accelerate": name == "cpu" && built.accelerate && device.engine() == crate::tensor::Engine::Candle,
         }));
     }
     serde_json::Value::Array(list)

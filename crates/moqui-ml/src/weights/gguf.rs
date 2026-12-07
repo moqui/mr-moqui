@@ -41,11 +41,13 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metad
     // What quantized tensors dequantize to in StateDict::get.
     let dtype = options.dtype.unwrap_or(DType::F32);
     let mut tensors = BTreeMap::new();
+    // a GGUF is candle's to read: another engine's load of one is phase B3's (dequantized at load)
+    let Some(device) = options.device.as_candle() else {
+        return Err(Error::format(path, crate::tensor::Error::not_on_burn("a GGUF file")));
+    };
     for (name, info) in &content.tensor_infos {
         let fail = |e: candle_core::Error| Error::format(path, format!("tensor '{name}': {e}"));
-        let q = info
-            .read(&mut file, content.tensor_data_offset, options.device.as_candle())
-            .map_err(fail)?;
+        let q = info.read(&mut file, content.tensor_data_offset, device).map_err(fail)?;
         let file_dtype = match q.dtype() {
             GgmlDType::F32 => Some(DType::F32),
             GgmlDType::F16 => Some(DType::F16),
@@ -57,12 +59,13 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metad
                 // f32 out of the dequantize, then the tensor's own target: f32 on the CPU, its file's dtype on a GPU
                 // when none is asked.
                 let to = target_dtype(options.dtype, file_dtype, &options.device);
-                let t = q.dequantize(options.device.as_candle()).map_err(fail)?;
-                Weight::Dense(Tensor::from_candle(if t.dtype() == to.to_candle() {
+                let t = q.dequantize(device).map_err(fail)?;
+                let t = if t.dtype() == to.to_candle() {
                     t
                 } else {
                     t.to_dtype(to.to_candle()).map_err(fail)?
-                }))
+                };
+                Weight::Dense(Tensor::from_candle(t).map_err(|e| Error::format(path, format!("tensor '{name}': {e}")))?)
             }
             None => Weight::Quantized(Arc::new(q)),
         };

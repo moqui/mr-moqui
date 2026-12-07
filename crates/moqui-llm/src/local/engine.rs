@@ -61,7 +61,7 @@ use moqui_lib::sync::{lock, read, write};
 use serde_json::Value as Json;
 
 use moqui_ml::catalog::{Catalog, CatalogEntry, Mode};
-use moqui_ml::device::DeviceKind;
+use moqui_ml::device::{DeviceKind, Engine as TensorEngine};
 use moqui_ml::session::{
     self as ml, Chunk, DownloadPolicy, Engine, EngineHooks, ErrorKind, Event, ModelSpec, OpenBounds, Pcm, Request,
     Response, Session, SessionError,
@@ -370,7 +370,7 @@ impl BuiltIn {
         hooks: EngineHooks,
     ) -> BuiltIn {
         let config = settings.engine_config();
-        let cpu = moqui_ml::device::device(config.device).map_or(true, |device| device.is_cpu());
+        let cpu = moqui_ml::device::device(config.engine, config.device).map_or(true, |device| device.is_cpu());
         let stopping = Arc::new(AtomicBool::new(false));
         BuiltIn {
             catalog: sources.catalog(),
@@ -477,7 +477,14 @@ impl BuiltIn {
     /// What model `name` needs in memory here: a catalog model's files as they are in the store (their catalog sizes
     /// for those not fetched), a model added by hand's files, each at the dtype and on the device its row names.
     pub fn need_of(&self, name: &str) -> Option<Need> {
-        need_for(&self.store, &self.catalog, name, self.row(name).as_ref(), self.cpu)
+        need_for(
+            &self.store,
+            &self.catalog,
+            name,
+            self.row(name).as_ref(),
+            self.engine.config().engine,
+            self.cpu,
+        )
     }
 
     /// The fit mark of model `name` on this machine now (§2.1.4's admission check), when its need is known.
@@ -566,7 +573,7 @@ impl BuiltIn {
 
     /// Whether the weights run on the CPU on `device` (`None`: the engine's own).
     fn cpu_for(&self, device: Option<DeviceKind>) -> bool {
-        cpu_on(device, self.cpu)
+        cpu_on(self.engine.config().engine, device, self.cpu)
     }
 
     /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
@@ -1174,8 +1181,16 @@ fn merged_settings(base: &Json, row: &LocalModelRow) -> Json {
 
 /// What model `name` needs in memory with `store` and `catalog`: a catalog model's files as they are in the store
 /// (their catalog sizes for those not fetched), a model added by hand's files, each at the dtype and on the device its
-/// row names (`cpu`: whether the engine's own device is the CPU), with a model added by hand's working memory.
-pub fn need_for(store: &Store, catalog: &Catalog, name: &str, row: Option<&LocalModelRow>, cpu: bool) -> Option<Need> {
+/// row names on `engine` (`cpu`: whether the engine's own device is the CPU), with a model added by hand's working
+/// memory.
+pub fn need_for(
+    store: &Store,
+    catalog: &Catalog,
+    name: &str,
+    row: Option<&LocalModelRow>,
+    engine: TensorEngine,
+    cpu: bool,
+) -> Option<Need> {
     if let Some(entry) = catalog.get(name) {
         let mut need = store.need(entry, cpu);
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
@@ -1185,7 +1200,7 @@ pub fn need_for(store: &Store, catalog: &Catalog, name: &str, row: Option<&Local
                 .filter(|path| path.is_file())
                 .collect();
             let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
-            let cpu = cpu_on(device_of(row).ok().flatten(), cpu);
+            let cpu = cpu_on(engine, device_of(row).ok().flatten(), cpu);
             if need.exact && !present.is_empty() {
                 if let Ok(measured) = need_of_files(&present, dtype, cpu, need.working_bytes) {
                     need = measured;
@@ -1196,14 +1211,14 @@ pub fn need_for(store: &Store, catalog: &Catalog, name: &str, row: Option<&Local
     }
     let row = row.filter(|row| row.is_hand())?;
     let found = store.inspect_hand_model(Path::new(row.location.as_deref()?)).ok()?;
-    let cpu = cpu_on(device_of(row).ok().flatten(), cpu);
+    let cpu = cpu_on(engine, device_of(row).ok().flatten(), cpu);
     need_of_files(&found.weights, row.dtype.as_deref(), cpu, working_bytes(row)).ok()
 }
 
-/// Whether the weights run on the CPU on `device` (`None`: the engine's own, which `default_cpu` says).
-pub fn cpu_on(device: Option<DeviceKind>, default_cpu: bool) -> bool {
+/// Whether the weights run on the CPU on `device` of `engine` (`None`: the engine's own, which `default_cpu` says).
+pub fn cpu_on(engine: TensorEngine, device: Option<DeviceKind>, default_cpu: bool) -> bool {
     device.map_or(default_cpu, |kind| {
-        moqui_ml::device::device(kind).map_or(true, |device| device.is_cpu())
+        moqui_ml::device::device(engine, kind).map_or(true, |device| device.is_cpu())
     })
 }
 

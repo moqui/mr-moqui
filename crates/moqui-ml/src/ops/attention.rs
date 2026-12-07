@@ -145,7 +145,8 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
             Some(m) => m.as_candle().map(Some),
         };
         if let (Some(qc), Some(kc), Some(vc), Some(mc)) = (cpu_f32(&q4), cpu_f32(&k4), cpu_f32(&v4), mask) {
-            let out = Tensor::from_candle(few_queries(qc, kc, vc, mc, opts.causal, scale, shape).op(OP, &all)?);
+            let out = few_queries(qc, kc, vc, mc, opts.causal, scale, shape).op(OP, &all)?;
+            let out = Tensor::from_candle(out).op(OP, &all)?;
             return if rank == 3 {
                 out.squeeze(0).op(OP, &all)
             } else {

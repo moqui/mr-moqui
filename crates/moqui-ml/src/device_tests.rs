@@ -20,7 +20,8 @@ fn parses_device_names() {
     assert_eq!(DeviceKind::parse("CUDA:1").unwrap(), DeviceKind::Cuda(1));
     assert_eq!(DeviceKind::parse("metal").unwrap(), DeviceKind::Metal(0));
     assert_eq!(DeviceKind::parse("auto").unwrap(), DeviceKind::Auto);
-    assert!(DeviceKind::parse("vulkan").is_err());
+    assert_eq!(DeviceKind::parse("vulkan:1").unwrap(), DeviceKind::Vulkan(1));
+    assert!(DeviceKind::parse("opencl").is_err());
     assert!(DeviceKind::parse("cuda:x").is_err());
 }
 
@@ -28,8 +29,8 @@ fn parses_device_names() {
 fn cpu_is_always_there_and_auto_finds_a_device() {
     assert!(built_with().cpu);
     assert_eq!(built_with().names()[0], "cpu");
-    assert!(device(DeviceKind::Cpu).unwrap().is_cpu());
-    let auto = device(DeviceKind::Auto).unwrap();
+    assert!(device(Engine::Candle, DeviceKind::Cpu).unwrap().is_cpu());
+    let auto = device(Engine::Candle, DeviceKind::Auto).unwrap();
     if !built_with().metal && !built_with().cuda {
         assert!(auto.is_cpu());
     }
@@ -39,11 +40,11 @@ fn cpu_is_always_there_and_auto_finds_a_device() {
 #[test]
 fn a_gpu_not_built_in_is_refused() {
     if !built_with().cuda {
-        let err = device(DeviceKind::Cuda(0)).unwrap_err().to_string();
+        let err = device(Engine::Candle, DeviceKind::Cuda(0)).unwrap_err().to_string();
         assert!(err.contains("not built with cuda"), "{err}");
     }
     if !built_with().metal {
-        assert!(device(DeviceKind::Metal(0)).is_err());
+        assert!(device(Engine::Candle, DeviceKind::Metal(0)).is_err());
     }
 }
 
@@ -70,7 +71,7 @@ fn a_cuda_device_that_refuses_the_kernels_says_why() {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU; candle compiles its kernels first, about 10 s"]
 fn fused_blocks_run_on_metal_when_built() {
-    if let Ok(gpu) = device(DeviceKind::Metal(0)) {
+    if let Ok(gpu) = device(Engine::Candle, DeviceKind::Metal(0)) {
         fused_blocks_give_the_cpus_answers_on(&gpu);
     }
 }
@@ -83,7 +84,7 @@ fn fused_blocks_run_on_cuda_when_built() {
     if !built_with().cuda {
         return;
     }
-    let gpu = device(DeviceKind::Cuda(0)).unwrap_or_else(|e| panic!("{e}"));
+    let gpu = device(Engine::Candle, DeviceKind::Cuda(0)).unwrap_or_else(|e| panic!("{e}"));
     fused_blocks_give_the_cpus_answers_on(&gpu);
 }
 
@@ -138,10 +139,10 @@ fn fused_blocks_give_the_cpus_answers_on(gpu: &Device) {
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]
 fn two_sessions_share_one_metal_device() {
-    let Ok(first) = device(DeviceKind::Metal(0)) else {
+    let Ok(first) = device(Engine::Candle, DeviceKind::Metal(0)) else {
         return;
     };
-    let second = device(DeviceKind::Metal(0)).unwrap();
+    let second = device(Engine::Candle, DeviceKind::Metal(0)).unwrap();
     assert!(first.same_device(&second));
     let file = crate::testdata::dir("weights").join("tiny.safetensors");
     let opts = |d: &Device| crate::weights::LoadOptions {

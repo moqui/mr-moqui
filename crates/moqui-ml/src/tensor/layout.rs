@@ -16,7 +16,39 @@
 //! (`contiguous`, `copy`, `flip`, `roll`, `repeat`, `pad_with_zeros`), indexing and gathering (`get`,
 //! `index_select`, `gather`, `scatter`, `scatter_add`, `embedding`), and `slice_set`, the one write into a storage.
 
+#[cfg(feature = "burn")]
+use super::Error;
 use super::{Dim, Dims, Result, Shape, ShapeWithOneHole, Tensor};
+
+/// Operations of one tensor and its arguments, passed to the engine's own of the same name.
+macro_rules! pass {
+    ($self:ident, $name:ident ( $($arg:expr),* )) => {
+        match $self {
+            Tensor::Candle(t) => Ok(Tensor::Candle(t.$name($($arg),*)?)),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[$self], |h| h[0].$name($($arg),*)),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => Ok(Tensor::Burn(t.$name($($arg),*)?)),
+        }
+    };
+}
+
+/// Operations of a tensor and an index tensor and their arguments, passed to the engine's own of the same name.
+macro_rules! indexed {
+    ($self:ident, $ids:ident, $name:ident ( $($arg:expr),* )) => {
+        match ($self, $ids) {
+            (Tensor::Candle(t), Tensor::Candle(ids)) => Ok(Tensor::Candle(t.$name(ids, $($arg),*)?)),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), Tensor::Burn(_)) if t.is_empty() => {
+                $crate::tensor::on_host(&[$self, $ids], |h| h[0].$name(&h[1], $($arg),*))
+            }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), Tensor::Burn(ids)) => Ok(Tensor::Burn(t.$name(ids, $($arg),*)?)),
+            #[cfg(feature = "burn")]
+            (a, b) => Err(Error::mixed(stringify!($name), &[a, b])),
+        }
+    };
+}
 
 impl Tensor {
     unary!(
@@ -34,17 +66,13 @@ impl Tensor {
 
     #[inline]
     pub fn reshape<S: ShapeWithOneHole>(&self, shape: S) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.reshape(shape)?)),
-        }
+        pass!(self, reshape(shape))
     }
 
     /// `len` elements of `dim` from `start`, a view.
     #[inline]
     pub fn narrow<I: Dim>(&self, dim: I, start: usize, len: usize) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.narrow(dim, start, len)?)),
-        }
+        pass!(self, narrow(dim, start, len))
     }
 
     /// `chunks` views of about equal size along `dim`.
@@ -52,109 +80,93 @@ impl Tensor {
     pub fn chunk<I: Dim>(&self, chunks: usize, dim: I) -> Result<Vec<Tensor>> {
         match self {
             Tensor::Candle(t) => Ok(t.chunk(chunks, dim)?.into_iter().map(Tensor::Candle).collect()),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].chunk(chunks, dim)),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => Ok(t.chunk(chunks, dim)?.into_iter().map(Tensor::Burn).collect()),
         }
     }
 
     #[inline]
     pub fn transpose<D1: Dim, D2: Dim>(&self, dim1: D1, dim2: D2) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.transpose(dim1, dim2)?)),
-        }
+        pass!(self, transpose(dim1, dim2))
     }
 
     #[inline]
     pub fn permute<I: Dims>(&self, dims: I) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.permute(dims)?)),
-        }
+        pass!(self, permute(dims))
     }
 
     /// Dims `start_dim` to `end_dim` (both included) as one.
     #[inline]
     pub fn flatten<D1: Dim, D2: Dim>(&self, start_dim: D1, end_dim: D2) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.flatten(start_dim, end_dim)?)),
-        }
+        pass!(self, flatten(start_dim, end_dim))
     }
 
     /// A view in `shape`, the dims of size 1 (or missing on the left) repeated.
     #[inline]
     pub fn broadcast_as<S: Into<Shape>>(&self, shape: S) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.broadcast_as(shape)?)),
-        }
+        pass!(self, broadcast_as(shape))
     }
 
     /// A view with `left_shape`'s dims added on the left, the tensor repeated over them.
     #[inline]
     pub fn broadcast_left<S: Into<Shape>>(&self, left_shape: S) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.broadcast_left(left_shape)?)),
-        }
+        pass!(self, broadcast_left(left_shape))
     }
 
     /// The same as [`Tensor::broadcast_as`].
     #[inline]
     pub fn expand<S: Into<Shape>>(&self, shape: S) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.expand(shape)?)),
-        }
+        pass!(self, expand(shape))
     }
 
     /// The tensor repeated `shape[i]` times along each dim `i`.
     #[inline]
     pub fn repeat<S: Into<Shape>>(&self, shape: S) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.repeat(shape)?)),
-        }
+        pass!(self, repeat(shape))
     }
 
     /// The elements of each of `dims` in reverse.
     #[inline]
     pub fn flip(&self, dims: &[usize]) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.flip(dims)?)),
-        }
+        pass!(self, flip(dims))
     }
 
     /// The elements of `dim` shifted by `shift`, those past the end coming round to the start.
     #[inline]
     pub fn roll<I: Dim + Clone>(&self, shift: i32, dim: I) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.roll(shift, dim)?)),
-        }
+        pass!(self, roll(shift, dim))
     }
 
     /// `left` and `right` zeros added along `dim`.
     #[inline]
     pub fn pad_with_zeros<I: Dim>(&self, dim: I, left: usize, right: usize) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.pad_with_zeros(dim, left, right)?)),
-        }
+        pass!(self, pad_with_zeros(dim, left, right))
     }
 
     /// Element `i` of the first dim, a view.
     #[inline]
     pub fn get(&self, i: usize) -> Result<Tensor> {
-        match self {
-            Tensor::Candle(t) => Ok(Tensor::Candle(t.get(i)?)),
-        }
+        pass!(self, get(i))
     }
 
     /// The slices of `dim` at `indexes` (a rank 1 integer tensor).
     #[inline]
     pub fn index_select<I: Dim>(&self, indexes: &Tensor, dim: I) -> Result<Tensor> {
-        match (self, indexes) {
-            (Tensor::Candle(t), Tensor::Candle(ids)) => Ok(Tensor::Candle(t.index_select(ids, dim)?)),
-        }
+        indexed!(self, indexes, index_select(dim))
     }
 
     /// The elements along `dim` at `indexes`, which has the output's shape.
     #[inline]
     pub fn gather<I: Dim>(&self, indexes: &Tensor, dim: I) -> Result<Tensor> {
-        match (self, indexes) {
-            (Tensor::Candle(t), Tensor::Candle(ids)) => Ok(Tensor::Candle(t.gather(ids, dim)?)),
-        }
+        indexed!(self, indexes, gather(dim))
+    }
+
+    /// The rows of `self` (a rank 2 table) at `ids`.
+    #[inline]
+    pub fn embedding(&self, ids: &Tensor) -> Result<Tensor> {
+        indexed!(self, ids, embedding())
     }
 
     /// A copy with `source`'s elements put at `indexes` along `dim`.
@@ -164,6 +176,14 @@ impl Tensor {
             (Tensor::Candle(t), Tensor::Candle(ids), Tensor::Candle(src)) => {
                 Ok(Tensor::Candle(t.scatter(ids, src, dim)?))
             }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), _, _) if t.is_empty() => {
+                super::on_host(&[self, indexes, source], |h| h[0].scatter(&h[1], &h[2], dim))
+            }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), Tensor::Burn(ids), Tensor::Burn(src)) => Ok(Tensor::Burn(t.scatter(ids, src, dim)?)),
+            #[cfg(feature = "burn")]
+            _ => Err(Error::mixed("scatter", &[self, indexes, source])),
         }
     }
 
@@ -174,22 +194,28 @@ impl Tensor {
             (Tensor::Candle(t), Tensor::Candle(ids), Tensor::Candle(src)) => {
                 Ok(Tensor::Candle(t.scatter_add(ids, src, dim)?))
             }
-        }
-    }
-
-    /// The rows of `self` (a rank 2 table) at `ids`.
-    #[inline]
-    pub fn embedding(&self, ids: &Tensor) -> Result<Tensor> {
-        match (self, ids) {
-            (Tensor::Candle(t), Tensor::Candle(ids)) => Ok(Tensor::Candle(t.embedding(ids)?)),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), _, _) if t.is_empty() => {
+                super::on_host(&[self, indexes, source], |h| h[0].scatter_add(&h[1], &h[2], dim))
+            }
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(t), Tensor::Burn(ids), Tensor::Burn(src)) => Ok(Tensor::Burn(t.scatter_add(ids, src, dim)?)),
+            #[cfg(feature = "burn")]
+            _ => Err(Error::mixed("scatter_add", &[self, indexes, source])),
         }
     }
 
     /// Writes `src` into this tensor's storage along `dim` from `offset`: every tensor sharing the storage sees it.
+    /// candle's alone: a Burn tensor is a value, and the key/value cache and the convolutions that write in place have
+    /// their Burn arms in phase B3.
     #[inline]
     pub fn slice_set<I: Dim>(&self, src: &Tensor, dim: I, offset: usize) -> Result<()> {
         match (self, src) {
             (Tensor::Candle(t), Tensor::Candle(src)) => Ok(t.slice_set(src, dim, offset)?),
+            #[cfg(feature = "burn")]
+            (Tensor::Burn(_), Tensor::Burn(_)) => Err(Error::not_on_burn("slice_set")),
+            #[cfg(feature = "burn")]
+            (a, b) => Err(Error::mixed("slice_set", &[a, b])),
         }
     }
 }
