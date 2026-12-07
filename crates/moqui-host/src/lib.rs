@@ -2364,6 +2364,8 @@ fn boot_server_factory(
     // the data of a component a load left for this start (System › Components, plans/archive/Component-Deploy.md), as the
     // seed data is loaded before the cluster starts
     moqui_devkit::deploy::load::load_pending(&factory);
+    // a purpose component new to this database (the dev components after a switch to dev): its data on a dev instance
+    moqui_devkit::deploy::load::load_new_purpose_components(&factory);
     // the deploys and updates of components kept in the database that other cluster members make
     moqui_devkit::deploy::git::install(&factory);
     // this member's own edge key on its row from the row's first write, so its edge node never reads it live without one

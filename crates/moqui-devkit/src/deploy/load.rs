@@ -565,6 +565,68 @@ pub fn load_pending(factory: &Arc<ExecutionContextFactory>) {
     }
 }
 
+/// At a start, a component that loads only on some instance purposes (`component.xml` `purpose`: Dev AIDE, the example
+/// and demo components on `dev`) whose seed data is not in this database: one a purpose switched on for a database made
+/// without it (the desktop app's Developer tools on a node made in production). A boot loads data only into an empty
+/// database, so on a dev instance its seed, seed-initial and install data load now, each file on its own; elsewhere it
+/// is only named, for System › Components › Load Data, since data comes to a production database only by hand. Whether
+/// the seed is there is the first record of its first seed file ([`seed_present`]), so a database that has it,
+/// whatever loaded it, loads nothing again.
+pub fn load_new_purpose_components(factory: &Arc<ExecutionContextFactory>) {
+    let dev = moqui_core::context::conf_env::instance_purpose() == "dev";
+    let components = factory.components();
+    let restricted = components.iter().filter(|component| component.is_restricted());
+    for component in restricted {
+        if seed_present(factory, component) != Some(false) {
+            continue;
+        }
+        if !dev {
+            tracing::warn!(
+                "Component {} is loaded but its seed data is not in this database; load it with System › Components › \
+                 Load Data (or `moqui load components={}`)",
+                component.name,
+                component.name
+            );
+            continue;
+        }
+        let types: Vec<String> = DEFAULT_DATA_TYPES.iter().map(|kind| (*kind).to_string()).collect();
+        let (data, records) = load_data(factory, component, &types);
+        let failed = data.iter().filter(|file| file.error.is_some()).count();
+        tracing::warn!(
+            "Component {}: its seed data was not in this database, so its data of {} loaded at this start (a dev \
+             instance), {records} records, {failed} files failed",
+            component.name,
+            types.join(",")
+        );
+    }
+}
+
+/// Whether the first record of `component`'s first seed data file (`data/`, XML) is in the database, by its primary
+/// key. None when that cannot be told: no such file, a record without its whole key, or a find that fails (a key that
+/// is not text); a caller then takes the data as there.
+pub fn seed_present(factory: &Arc<ExecutionContextFactory>, component: &ComponentInfo) -> Option<bool> {
+    let facade = factory.entity()?;
+    let locations =
+        moqui_core::entity::load_feed::data_directory_locations(&component.name, &component.location.join("data"));
+    let first = locations
+        .into_iter()
+        .map(|location| file_of(component, &location))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "xml"))
+        .find(|path| data_types_of(path).iter().any(|kind| kind == "seed"))?;
+    let text = moqui_lib::vfs::read_to_string(&first).ok()?;
+    let root = MNode::parse_text(&first.to_string_lossy(), &text).ok()?;
+    let record = root.children().into_iter().next()?;
+    let entity = record.name();
+    in_context(factory, || {
+        let keys = moqui_core::entity::cache::pk_field_names(&facade, &entity).ok()?;
+        let mut find = facade.find(&entity).ok()?.disable_authz();
+        for key in keys.iter() {
+            find = find.condition(Condition::equals(key.as_str(), Value::string(record.attribute(key)?)));
+        }
+        find.count().ok().map(|count| count > 0)
+    })
+}
+
 /// Load the data files of `data_types` (seed, seed-initial and install when empty) of the loaded component `name`
 /// again, each file on its own; a rerun is safe. A component a deploy loaded gets a `data` history row.
 ///
