@@ -126,6 +126,14 @@ impl MlSettings {
                 Engine::Candle
             })
         };
+        // kept as set, so every session says why it fails, and said once here for the operator
+        static SAID_NOT_BUILT: AtomicBool = AtomicBool::new(false);
+        if !engine.built() && !SAID_NOT_BUILT.swap(true, Ordering::Relaxed) {
+            tracing::error!(
+                "ml@engine is {engine}, which this binary was not built with (the {engine} feature): the built-in \
+                 engine's models fail to load until it is built in or ml@engine is candle"
+            );
+        }
         let device_text = text("device");
         let device = if device_text.is_empty() {
             DeviceKind::Auto

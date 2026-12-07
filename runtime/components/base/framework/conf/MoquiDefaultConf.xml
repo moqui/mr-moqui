@@ -1326,9 +1326,10 @@
         session threads, max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
         idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
         engine, candle or burn (plans/ML-Burn-Engine.md; burn needs a build with the burn feature, and burn-cuda or
-        burn-vulkan for its GPUs). device is cpu, metal, cuda, vulkan or auto: cpu by default, so a server's memory,
-        numbers and speed are those its tests and the fit check assume whatever GPU the build could reach (a GPU build
-        sets auto or cuda); metal is candle's, vulkan Burn's, and on Burn cpu is its Flex backend. isolation is
+        burn-vulkan for its GPUs). device is cpu, metal, cuda, vulkan or auto: auto by default, the best the build has
+        (CUDA in a cuda build, else Metal, which every macOS build has, else the CPU, as in the Linux packages; on Burn
+        CUDA, then Vulkan's discrete GPU, then Flex); cpu keeps the models off a GPU. metal is candle's, vulkan Burn's,
+        and on Burn cpu is its Flex backend. isolation is
         in-process (worker, a child process, is later). -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
             max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"/>
