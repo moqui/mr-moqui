@@ -23,7 +23,7 @@ use burn_dispatch::{Dispatch, DispatchTensor};
 use burn_std::{ConvOptions, ConvTransposeOptions, IndexingUpdateOp, IntDType as BInt, Scalar, Slice};
 use candle_core::Error as CandleError;
 
-use super::{burn_shape, float_dtype, int_dtype, run, BurnTensor, Rhs};
+use super::{burn_shape, float_dtype, int_dtype, run, scalar_at, BurnTensor, Rhs};
 use crate::tensor::{DType, Dim, Dims, Error, Result, Shape, ShapeWithOneHole};
 
 /// A binary op of Burn's, float and int.
@@ -188,7 +188,7 @@ impl BurnTensor {
     /// A scalar at the tensor's dtype.
     #[inline]
     fn scalar(&self, value: f64) -> Scalar {
-        Scalar::new(value, &self.t.dtype())
+        scalar_at(value, self.dtype)
     }
 
     /// A binary op of two tensors of one shape and dtype.
@@ -296,12 +296,16 @@ impl BurnTensor {
         self.like(run("ceil", || Dispatch::float_ceil(t))?)
     }
 
-    /// To the nearest integer, ties away from zero, as candle's (Rust's `round`): `sign(x) * floor(|x| + 0.5)`.
+    /// To the nearest integer, ties away from zero, as candle's (Rust's `round`): `sign(x) (floor(|x|) + (frac >= 0.5))`,
+    /// the fraction taken exactly (`|x| + 0.5` would round 0.49999997 up in f32).
     pub fn round(&self) -> Result<BurnTensor> {
         if !self.is_float() {
             return Ok(self.clone());
         }
-        self.abs()?.affine(1.0, 0.5)?.floor()?.mul(&self.sign()?)
+        let a = self.abs()?;
+        let whole = a.floor()?;
+        let up = a.sub(&whole)?.ge(Rhs::Scalar(0.5))?.to_dtype(self.dtype)?;
+        whole.add(&up)?.mul(&self.sign()?)
     }
 
     pub fn relu(&self) -> Result<BurnTensor> {
@@ -378,10 +382,9 @@ impl BurnTensor {
         div => Dispatch::float_div, Dispatch::int_div;
     );
 
-    /// `self` to the power of `rhs`, elementwise (floats).
+    /// `self` to the power of `rhs`, elementwise, as candle's: `exp(rhs * log(self))` (NaN for a negative base).
     pub fn pow(&self, rhs: &BurnTensor) -> Result<BurnTensor> {
-        self.float_only("pow")?;
-        self.binary(rhs, "pow", Dispatch::float_powf, Dispatch::int_mul)
+        rhs.mul(&self.log()?)?.exp()
     }
 
     broadcast!(
@@ -508,18 +511,16 @@ impl BurnTensor {
 
     /// `on_true` where `self` is not zero, else `on_false`; all three of one shape, as candle's.
     pub fn where_cond(&self, on_true: &BurnTensor, on_false: &BurnTensor) -> Result<BurnTensor> {
+        if self.is_float() {
+            return Err(CandleError::UnsupportedDTypeForOp(self.dtype.to_candle(), "where-cond").into());
+        }
         self.same_shape(on_true, "where_cond")?;
         on_true.same_shape(on_false, "where_cond")?;
         on_true.same_dtype(on_false, "where_cond")?;
         let bd = self.bool_dtype();
         let c = self.inner();
-        let mask = if self.is_float() {
-            run("where_cond", || {
-                Dispatch::float_not_equal_elem(c, Scalar::Float(0.0), bd)
-            })?
-        } else {
-            run("where_cond", || Dispatch::int_not_equal_elem(c, Scalar::UInt(0), bd))?
-        };
+        let zero = self.scalar(0.0);
+        let mask = run("where_cond", || Dispatch::int_not_equal_elem(c, zero, bd))?;
         let (a, b) = (on_true.inner(), on_false.inner());
         let out = if on_true.is_float() {
             run("where_cond", || Dispatch::float_mask_where(b, mask, a))?
@@ -588,7 +589,7 @@ impl BurnTensor {
         float: fn(DispatchTensor) -> DispatchTensor,
         int: fn(DispatchTensor) -> DispatchTensor,
     ) -> Result<BurnTensor> {
-        if self.dims.iter().product::<usize>() == 0 && op != "sum_all" {
+        if self.dims.iter().product::<usize>() == 0 {
             return Err(CandleError::EmptyTensor { op }.into());
         }
         let t = by_kind!(self, op, |t| float(t), int(t));
@@ -596,11 +597,23 @@ impl BurnTensor {
     }
 
     pub fn sum_all(&self) -> Result<BurnTensor> {
+        if self.dims.iter().product::<usize>() == 0 {
+            return BurnTensor::filled(&[], self.dtype, 0.0, &self.device());
+        }
         self.all("sum_all", Dispatch::float_sum, Dispatch::int_sum)
     }
 
+    /// The sum over the element count, as candle's (an `affine` at the dtype: an integer tensor's is 0 past one
+    /// element, an empty float tensor's NaN).
     pub fn mean_all(&self) -> Result<BurnTensor> {
-        self.all("mean_all", Dispatch::float_mean, Dispatch::int_mean)
+        let count = self.dims.iter().product::<usize>();
+        if count == 0 {
+            // candle's 0 * inf, uploaded as data: a GPU kernel may not keep a NaN (WGSL has no NaN constant)
+            let empty = if self.is_float() { f64::NAN } else { 0.0 };
+            let host = candle_core::Tensor::new(empty, &candle_core::Device::Cpu)?.to_dtype(self.dtype.to_candle())?;
+            return BurnTensor::from_candle_cpu(&host, &self.device());
+        }
+        self.sum_all()?.affine(1.0 / count as f64, 0.0)
     }
 
     pub fn max_all(&self) -> Result<BurnTensor> {

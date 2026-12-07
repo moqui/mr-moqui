@@ -286,8 +286,11 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 The devices are of the session's tensor engine, `ml@engine` ([Built-in models](../ai/Built-In-Models.md#the-engine-and-its-settings)):
 on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda` and `vulkan` (`vulkan:1` for the second
-discrete GPU). A script reads the same on either: the dtypes, the results (a comparison gives `uint8`), the errors.
-Tensors of two engines do not meet in one session, and `x.to('metal')` on Burn (or `'vulkan'` on candle) is an error.
+discrete GPU). A script reads the same on either: the dtypes (a comparison gives `uint8`), the results within each
+operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 1e-3 relative), and for a bad operation
+(shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has no
+bfloat16, Vulkan no float64) refuses a tensor of it, where a load converts to float32. Tensors of two engines do not
+meet in one session, and `x.to('metal')` on Burn (or `'vulkan'` on candle) is an error.
 
 ## Memory
 

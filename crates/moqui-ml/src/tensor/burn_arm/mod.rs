@@ -152,6 +152,19 @@ pub(super) fn int_dtype(dtype: DType, op: &str) -> Result<BInt> {
     })
 }
 
+/// `value` as a scalar of `dtype`, cast as candle casts a host f64 to the dtype (Rust's `as`: saturating, truncating
+/// toward zero): burn_std's own conversion panics on a value the int dtype cannot hold (-1 as u32).
+pub(super) fn scalar_at(value: f64, dtype: DType) -> Scalar {
+    match dtype {
+        DType::U8 => Scalar::UInt(u64::from(value as u8)),
+        DType::U32 => Scalar::UInt(u64::from(value as u32)),
+        DType::I16 => Scalar::Int(i64::from(value as i16)),
+        DType::I32 => Scalar::Int(i64::from(value as i32)),
+        DType::I64 => Scalar::Int(value as i64),
+        _ => Scalar::Float(value),
+    }
+}
+
 /// Burn's shape of the facade's `dims` (a rank 0 tensor is `[1]`).
 pub(super) fn burn_shape(dims: &[usize]) -> burn_std::Shape {
     if dims.is_empty() {
@@ -268,6 +281,12 @@ impl BurnTensor {
     /// A tensor of `dims` and `dtype` filled with `value`.
     pub fn filled(dims: &[usize], dtype: DType, value: f64, device: &BurnDevice) -> Result<BurnTensor> {
         device.check_dtype(dtype, "full")?;
+        if !value.is_finite() {
+            // uploaded as data: a GPU kernel may not keep a NaN or an infinity as a constant (WGSL has neither)
+            let host =
+                candle_core::Tensor::full(value, dims, &candle_core::Device::Cpu)?.to_dtype(dtype.to_candle())?;
+            return BurnTensor::from_candle_cpu(&host, device);
+        }
         let shape = burn_shape(dims);
         let d = device.dispatch();
         let t = if dtype.is_float() {
@@ -275,7 +294,7 @@ impl BurnTensor {
             run("full", || Dispatch::float_full(shape, Scalar::Float(value), d, fd))?
         } else {
             let id = int_dtype(dtype, "full")?;
-            let scalar = Scalar::new(value, &burn_dtype(dtype, "full")?);
+            let scalar = scalar_at(value, dtype);
             run("full", || Dispatch::int_full(shape, scalar, d, id))?
         };
         BurnTensor::wrap(t, dims.to_vec())
@@ -339,6 +358,8 @@ impl BurnTensor {
         if self.on(device) {
             return Ok(self.clone());
         }
+        // a dtype the device does not compute in (bf16 made on the host, moved to NVIDIA's Vulkan) would be misread
+        device.check_dtype(self.dtype, "to_device")?;
         let d = device.dispatch();
         let t = self.inner();
         let moved = if self.is_float() {

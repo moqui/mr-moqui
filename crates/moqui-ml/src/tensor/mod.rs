@@ -345,8 +345,14 @@ impl Tensor {
     /// The size of dim `dim`.
     #[inline]
     pub fn dim<I: Dim>(&self, dim: I) -> Result<usize> {
-        let at = dim.to_index(&Shape::from_dims(self.dims()), "dim")?;
-        Ok(self.dims()[at])
+        match self {
+            Tensor::Candle(t) => Ok(t.dim(dim)?),
+            #[cfg(feature = "burn")]
+            Tensor::Burn(t) => {
+                let at = dim.to_index(&Shape::from_dims(t.dims()), "dim")?;
+                Ok(t.dims()[at])
+            }
+        }
     }
 
     /// The dims, which must be `n`, or candle's error.

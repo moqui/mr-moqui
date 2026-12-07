@@ -217,3 +217,91 @@ fn views_share_their_storage_and_new_tensors_have_their_own() {
     assert_ne!(made.storage().0, base.storage().0);
     assert_eq!(made.storage().1, 6 * 4);
 }
+
+/// An operation of one tensor, for a table of them.
+type Op = fn(&Tensor) -> crate::tensor::Result<Tensor>;
+
+/// A scalar an integer dtype cannot hold is cast as candle casts it (saturating), not a panic of Burn's.
+#[test]
+fn scalars_cast_to_integer_dtypes_as_candles() {
+    let values = [1u32, 2, 3];
+    let c = Tensor::from_slice(&values, 3, &Device::Cpu).unwrap();
+    let b = Tensor::from_slice(&values, 3, &burn()).unwrap();
+    let pairs: [(&str, Op); 4] = [
+        ("affine", |t| t.affine(1.0, -1.0)),
+        ("sub", |t| t - 5.0),
+        ("eq", |t| t.eq(-1.0)),
+        ("maximum", |t| t.maximum(-1.0)),
+    ];
+    for (what, f) in pairs {
+        let (rc, rb) = (f(&c).unwrap(), f(&b).unwrap());
+        assert_eq!(rc.dtype(), rb.dtype(), "{what}");
+        assert_eq!(flat(&rc), flat(&rb), "{what}");
+    }
+    assert_eq!(
+        Tensor::full(-1i64, 2, &burn()).unwrap().to_vec1::<i64>().unwrap(),
+        [-1, -1]
+    );
+}
+
+/// Where Burn's own would differ, candle's answer: round's ties and near-ties, pow of a negative base (NaN), an
+/// integer mean_all, an empty mean_all (NaN), and a float condition refused.
+#[test]
+fn edge_cases_give_candles_answers() {
+    let (c, b) = both(&[0.49999997, -0.5, 2.5, -1.5, 0.5], &[5]);
+    assert_eq!(flat(&b.round().unwrap()), flat(&c.round().unwrap()));
+    let (cb, bb) = both(&[-2.0, 2.0], &[2]);
+    let (ce, be) = both(&[2.0, 2.0], &[2]);
+    let (pc, pb) = (flat(&cb.pow(&ce).unwrap()), flat(&bb.pow(&be).unwrap()));
+    assert!(
+        pc[0].is_nan() && pb[0].is_nan() && (pb[1] - pc[1]).abs() < 1e-5,
+        "{pc:?} {pb:?}"
+    );
+    let ints = [1u32, 2, 3];
+    let mean = |d: &Device| {
+        Tensor::from_slice(&ints, 3, d)
+            .unwrap()
+            .mean_all()
+            .unwrap()
+            .to_scalar::<u32>()
+            .unwrap()
+    };
+    assert_eq!(mean(&burn()), mean(&Device::Cpu));
+    let empty = |d: &Device| {
+        Tensor::zeros(0, DType::F32, d)
+            .unwrap()
+            .mean_all()
+            .unwrap()
+            .to_scalar::<f32>()
+            .unwrap()
+    };
+    assert!(empty(&burn()).is_nan() && empty(&Device::Cpu).is_nan());
+    let odd = Tensor::full(f32::NAN, 2, &burn()).unwrap().to_vec1::<f32>().unwrap();
+    assert!(odd.iter().all(|v| v.is_nan()), "{odd:?}");
+    let inf = Tensor::full(f32::NEG_INFINITY, 2, &burn())
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap();
+    assert_eq!(inf, [f32::NEG_INFINITY; 2]);
+    let refused = |t: &Tensor| t.where_cond(t, t).unwrap_err().to_string();
+    assert_eq!(refused(&b), refused(&c));
+}
+
+/// A dtype the test device does not compute in (bf16 on NVIDIA's Vulkan), made on the host, is refused on its way
+/// there rather than misread; a device that has them all (Flex) has nothing to check.
+#[test]
+fn a_dtype_the_device_lacks_is_refused_on_the_way_to_it() {
+    let device = burn();
+    for dtype in [DType::BF16, DType::F16, DType::F64] {
+        let host = Tensor::from_slice(&[1.5f32, -2.25, 3.0], 3, &flex())
+            .unwrap()
+            .to_dtype(dtype)
+            .unwrap();
+        if device.supports_dtype(dtype) {
+            assert_eq!(flat(&host.to_device(&device).unwrap()), [1.5, -2.25, 3.0], "{dtype}");
+        } else {
+            let refused = host.to_device(&device).unwrap_err().to_string();
+            assert!(refused.contains("does not compute in"), "{dtype}: {refused}");
+        }
+    }
+}
