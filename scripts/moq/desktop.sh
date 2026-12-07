@@ -702,7 +702,8 @@ stage_desktop_notices() {
 }
 
 # The moqui binary a bundled desktop app runs as its sidecar node (crates/moqui-desktop/src/node/sidecar.rs), in $1 as
-# moqui-<host triple>, the name bundle.externalBin looks for; the bundle puts it beside the app's executable as moqui.
+# moqui-<host triple>, the name bundle.externalBin looks for; the bundle puts it beside the app's executable as moqui,
+# and the .deb installs it as /usr/bin/moqui.
 # It is the Maximal package's binary, the package the app links, built first so it is not stale.
 stage_desktop_sidecar() {
     local stage=$1 bin triple

@@ -247,19 +247,27 @@ fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<Joi
     std::thread::Builder::new().name(name.to_string()).spawn(run)
 }
 
-/// The `moqui` binary of this run ([`find_binary`]).
+/// The `moqui` binary of this run ([`find_binary`]). A Debian or RPM package installs `bundle.externalBin` as
+/// `/usr/bin/moqui`, not beside the app's executable (`/usr/share/<product>/`); the AppImage, the macOS app and Windows
+/// keep it beside the executable.
 pub(super) fn binary() -> Result<PathBuf, String> {
+    use tauri::utils::{config::BundleType, platform::bundle_type};
+    let exe = std::env::current_exe().ok();
+    let bin_dir = match bundle_type() {
+        Some(BundleType::Deb | BundleType::Rpm) => Some(Path::new("/usr/bin")),
+        _ => exe.as_deref().and_then(Path::parent),
+    };
     find_binary(
         std::env::var_os("MOQUI_DESKTOP_MOQUI").map(PathBuf::from),
         tauri::is_dev(),
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        std::env::current_exe().ok().as_deref().and_then(Path::parent),
+        bin_dir,
     )
 }
 
 /// The `moqui` binary: `MOQUI_DESKTOP_MOQUI` (`env`); in a development run, the release then the debug build under
-/// this repository's `target`; in a bundle, `moqui` beside the app's executable (`exe_dir`), where `bundle.externalBin`
-/// puts it.
+/// this repository's `target`; in a bundle, `moqui` in the directory the bundle puts `bundle.externalBin` in
+/// (`exe_dir`, [`binary`]).
 pub(super) fn find_binary(
     env: Option<PathBuf>,
     dev: bool,

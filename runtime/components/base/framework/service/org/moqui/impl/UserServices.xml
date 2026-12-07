@@ -584,7 +584,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Whether the system has no user accounts yet, so the first administrator is to be created: the Login
             screen's create form, its initialAdminNeeded transition and the terminal's login dialog ask this, and
             create#InitialAdminAccount refuses unless it holds. Seed data has accounts nobody logs in as, which do not
-            count: _NA_, the edge node's delegate _EDGE_ (EdgeSetupData.xml) and the chat users of agents
+            count: _NA_, the edge node's delegate _EDGE_ (EdgeSetupData.xml), the chat commands' _NODE_
+            (ChatCommandData.xml) and the chat users of agents
             (AgentTypeData.xml). It is needed only while user-facade/login@initial-admin-enabled is true (MoquiDefaultConf.xml, false by
             default): with no account and the property off, needed is false and disabled is true. The password rules are
             answered only while needed is true.</description>
@@ -598,7 +599,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="noAccounts" from="ec.entity.find('moqui.security.UserAccount').condition('userId', 'not-in',
-                ['_NA_', '_EDGE_'].concat(Array.from(ec.entity.find('moqui.agent.AgentDefinition').selectField('chatUserId').disableAuthz().list())
+                ['_NA_', '_EDGE_', '_NODE_'].concat(Array.from(ec.entity.find('moqui.agent.AgentDefinition').selectField('chatUserId').disableAuthz().list())
                     .map((agent) => agent.chatUserId).filter(Boolean))).disableAuthz().count() == 0"/>
             <set field="enabled" from="String(ec.factory.getConfValue('user-facade/login@initial-admin-enabled') || '').trim() == 'true'"/>
             <set field="needed" from="noAccounts &amp;&amp; enabled"/>
