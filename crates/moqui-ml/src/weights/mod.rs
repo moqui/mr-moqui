@@ -396,7 +396,7 @@ impl StateDict {
     pub fn same_files(&self, other: &StateDict) -> bool {
         self.loaded.files == other.loaded.files
             && self.loaded.dtype == other.loaded.dtype
-            && crate::device::device_name(&self.loaded.device) == crate::device::device_name(&other.loaded.device)
+            && crate::device::device_key(&self.loaded.device) == crate::device::device_key(&other.loaded.device)
     }
 }
 

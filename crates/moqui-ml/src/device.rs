@@ -250,9 +250,14 @@ pub fn device_name(device: &Device) -> String {
     }
 }
 
-/// What tells a device's loads apart in the weight cache: its engine and its name (`candle cpu`, `burn cuda:0`).
+/// What tells a device's loads apart in the weight cache: its name on candle (`cpu`, `cuda:0`, as before a second
+/// engine), its engine and name on Burn (`burn cpu`, `burn cuda:0`), so candle's CPU and Flex, or candle's CUDA and
+/// Burn's, never share a load.
 pub fn device_key(device: &Device) -> String {
-    format!("{} {}", device.engine(), device_name(device))
+    match device.engine() {
+        Engine::Candle => device_name(device),
+        engine => format!("{engine} {}", device_name(device)),
+    }
 }
 
 fn kind_name(kind: DeviceKind) -> String {

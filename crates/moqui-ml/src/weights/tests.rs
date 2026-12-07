@@ -372,3 +372,30 @@ fn no_dtype_on_the_cpu_is_the_f32_load_and_sha256_is_a_check() {
     .unwrap();
     assert!(again.same_load(&plain) && again.sha256().unwrap()[0] == hash);
 }
+
+/// candle's CPU and Burn's Flex are both `cpu`: the cache keys a load by its engine too, so a Flex load is its own,
+/// of Burn tensors, never candle's cached one.
+#[cfg(feature = "burn")]
+#[test]
+fn a_load_on_another_engine_is_its_own() {
+    let on_candle = load(&[tiny()], &LoadOptions::default()).unwrap();
+    let flex = LoadOptions {
+        device: Device::Burn(crate::tensor::burn_arm::BurnDevice::flex()),
+        ..Default::default()
+    };
+    let on_flex = load(&[tiny()], &flex).unwrap();
+    assert!(!on_flex.same_load(&on_candle) && !on_flex.same_files(&on_candle));
+    let w = on_flex.get("model.norm.weight").unwrap();
+    assert_eq!(w.engine(), crate::tensor::Engine::Burn);
+    assert_eq!(values(&w), values(&on_candle.get("model.norm.weight").unwrap()));
+    assert!(
+        load(&[tiny()], &flex).unwrap().same_load(&on_flex),
+        "a second Flex load is the first one's"
+    );
+    assert_eq!(
+        crate::device::device_key(&Device::Cpu),
+        "cpu",
+        "candle's keys are as they were"
+    );
+    assert_eq!(crate::device::device_key(&flex.device), "burn cpu");
+}
