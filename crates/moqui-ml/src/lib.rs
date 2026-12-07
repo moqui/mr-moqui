@@ -43,6 +43,7 @@ pub mod js;
 pub mod ops;
 pub mod session;
 pub mod store;
+pub mod tensor;
 pub mod tokenizer;
 pub mod weights;
 
