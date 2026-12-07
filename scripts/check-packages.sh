@@ -55,6 +55,23 @@ if grep -E '^(getrandom|wasm-bindgen) ' <<<"$vault_tree"; then
     echo "the vault's wasm module links the crates above; it must take its randomness from the page" >&2
     exit 1
 fi
+# The deserializers moqui-core's lock guard lets Burn's crates name (untrusted_data_is_deserialized_only_into_plain_
+# values_and_fixed_types; plans/ML-Burn-Engine.md §5, open point 6) stay as it allows them, in the graph of every
+# feature on every target (resolved only, so the CUDA and Vulkan features need no SDK here): rmp-serde never built
+# (Burn's remote backend off), ciborium built only under burn-pack, burn-cubecl-fusion and cubecl-environment.
+echo "== cargo tree --workspace --all-features --target all: no rmp-serde; ciborium by Burn's crates alone" >&2
+rmp_tree=$(cargo tree --workspace --all-features --target all -e normal -i rmp-serde 2>/dev/null || true)
+if grep -q '^rmp-serde v' <<<"$rmp_tree"; then
+    echo "$rmp_tree" >&2
+    echo "rmp-serde is built (above): Burn's remote backend, or another crate, brings it in" >&2
+    exit 1
+fi
+cbor_by=$(cargo tree --workspace --all-features --target all -e normal -i ciborium --depth 1 --prefix none --format '{p}' \
+    2>/dev/null | sed 1d | awk '{print $1}' | sort -u)
+if grep -vxE 'burn-pack|burn-cubecl-fusion|cubecl-environment' <<<"$cbor_by" | grep .; then
+    echo "ciborium is built by the crates above, not only by Burn's (burn-pack, burn-cubecl-fusion, cubecl-environment)" >&2
+    exit 1
+fi
 run -p moqui-core --no-default-features --all-targets "$@"
 run -p moqui-entity --all-targets "$@"
 run -p moqui-report --no-default-features --all-targets "$@"

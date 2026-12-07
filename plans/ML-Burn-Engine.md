@@ -170,6 +170,11 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    each only by the Burn crates named for it: rmp-serde by burn-remote (burn-dispatch's `remote` feature, never built),
    ciborium by burn-pack, burn-cubecl-fusion and cubecl-environment, linked in every Burn build to read Burn's own files
    (packed models, the kernel cache under `<models>/.kernels`), never request data. The default build has none of them.
+   `scripts/check-packages.sh` holds it there on the graph of every feature and target: rmp-serde never built,
+   ciborium built by those three alone. Kept so: `ec.ml` never reaches Burn's own model formats (burn-pack, burn-store,
+   its records), whose readers would then decode a script's files; weights stay safetensors and GGUF through
+   `src/weights`. The models location, `.kernels` with it, is the server account's alone to write
+   ([Built-In-Models, The store](../docs/ai/Built-In-Models.md#the-store)).
 
 ## 6. Upstream: Burn's fusion and zero-element operations
 

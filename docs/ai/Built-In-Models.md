@@ -196,6 +196,14 @@ kernels are built once per machine; deleting it costs only the next start's comp
 `ec.ml.devices()` entry `compiles`) the framework's embedder and reranker run a short batch at load, so a first call
 does not wait for the compile.
 
+The models location is the server's to write and no one else's: its weights decide what the models answer, and
+`.kernels` holds code the GPU runs in the server's process (CUDA's compiled PTX, the other GPUs' kernels and autotune
+choices), so a writer there could change answers or read other sessions' tensors on the GPU. Keep it, as
+`runtime/db`, writable by the server's account alone, on no volume another machine or user writes, and not shared by
+two servers (their kernel caches would be one database; an entry CubeCL cannot read it recomputes). A download or a
+model added by hand never reaches `.kernels`: an id cannot start with `.`, and every file resolves inside its own
+model's directory.
+
 ```
 models/
   qwen3-embedding-0.6b/
