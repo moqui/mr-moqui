@@ -2049,12 +2049,12 @@ along with this software (see the LICENSE.md file). If not, see
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="engine" type="xs:string" default="candle"><xs:annotation><xs:documentation>The tensor
                 engine model scripts run on (plans/ML-Burn-Engine.md): candle, or burn in a build with the burn feature
-                (its GPUs with burn-cuda and burn-vulkan).</xs:documentation></xs:annotation></xs:attribute>
+                (its GPUs with burn-cuda, burn-vulkan and burn-metal).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="device" type="xs:string" default="auto"><xs:annotation><xs:documentation>cpu, metal, cuda,
                 vulkan (metal:1, cuda:1, vulkan:1 for another) or auto (the best this build has: on candle CUDA in a
                 cuda build, else Metal, which every macOS build has, else the CPU, as in the Linux packages; on burn
-                CUDA, then Vulkan's discrete GPU, then Flex). metal is candle's, vulkan Burn's; on burn cpu is
-                Flex.</xs:documentation></xs:annotation></xs:attribute>
+                CUDA, then Vulkan's discrete GPU, then Metal, then Flex). vulkan is Burn's alone, metal both engines'
+                (Burn's in a burn-metal build); on burn cpu is Flex.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process;
                 worker (a child process of the same binary) is later.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>

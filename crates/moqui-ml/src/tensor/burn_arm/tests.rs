@@ -528,3 +528,42 @@ fn operations_over_no_elements_give_candles_answers() {
     };
     assert_eq!(refused(&burn()), refused(&Device::Cpu));
 }
+
+/// A convolution whose dilated kernel is longer than its padded input, or a transposed one whose padding leaves no
+/// output, is an error naming it (Burn would underflow its output size and panic).
+#[test]
+fn a_convolution_with_no_output_is_an_error() {
+    let device = burn();
+    let x = Tensor::ones((1, 2, 3), DType::F32, &device).unwrap();
+    let long = Tensor::ones((2, 2, 5), DType::F32, &device).unwrap();
+    let e = x.conv1d(&long, 0, 1, 1, 1).unwrap_err().to_string();
+    assert!(
+        e.contains("conv1d: the kernel (5, dilation 1) is longer than the input (3)"),
+        "{e}"
+    );
+    assert!(x.conv1d(&long, 1, 1, 1, 1).is_ok());
+    let image = Tensor::ones((1, 1, 2, 2), DType::F32, &device).unwrap();
+    let k3 = Tensor::ones((1, 1, 3, 3), DType::F32, &device).unwrap();
+    assert!(image
+        .conv2d(&k3, 0, 1, 1, 1)
+        .unwrap_err()
+        .to_string()
+        .contains("conv2d: the kernel"));
+    let one = Tensor::ones((1, 2, 1), DType::F32, &device).unwrap();
+    let k1 = Tensor::ones((2, 2, 1), DType::F32, &device).unwrap();
+    let e = one.conv_transpose1d(&k1, 1, 0, 1, 1, 1).unwrap_err().to_string();
+    assert!(e.contains("leaves no output"), "{e}");
+}
+
+/// An operation over no elements still refuses operands of two engines, as one over elements does.
+#[test]
+fn an_empty_operation_refuses_another_engines_operand() {
+    let device = burn();
+    let empty = Tensor::zeros((0, 2), DType::F32, &device).unwrap();
+    let ids = Tensor::zeros((0, 2), DType::U32, &Device::Cpu).unwrap();
+    let src = Tensor::zeros((0, 2), DType::F32, &device).unwrap();
+    let e = empty.scatter_add(&ids, &src, 0).unwrap_err().to_string();
+    assert!(e.contains("tensors of two engines do not mix"), "{e}");
+    let candle = Tensor::zeros((0, 2), DType::F32, &Device::Cpu).unwrap();
+    assert!((&empty + &candle).is_err());
+}

@@ -623,6 +623,8 @@ impl BurnTensor {
         BurnTensor::wrap(t, Vec::new())
     }
 
+    /// The facade never calls this (nor `mean_all`) with no elements: it runs an empty operand on the host
+    /// (`tensor::on_host`). The empty branches give candle's answers to a caller of the arm itself.
     pub fn sum_all(&self) -> Result<BurnTensor> {
         if self.dims.iter().product::<usize>() == 0 {
             return BurnTensor::filled(&[], self.dtype, 0.0, &self.device());
@@ -1436,6 +1438,21 @@ impl BurnTensor {
         self.float_only(op)
     }
 
+    /// A convolution's spatial dims: each padded input at least as long as the dilated kernel, so the output has at
+    /// least one element (Burn would underflow its output size and panic).
+    fn conv_lengths(&self, kernel: &BurnTensor, padding: usize, dilation: usize, op: &'static str) -> Result<()> {
+        for (&l, &k) in self.dims[2..].iter().zip(&kernel.dims[2..]) {
+            if k == 0 || l + 2 * padding < dilation * (k - 1) + 1 {
+                return Err(Error::msg(format!(
+                    "{op}: the kernel ({k}, dilation {dilation}) is longer than the input ({l}) with its padding \
+                     ({padding} each side), input {:?}, kernel {:?}",
+                    self.dims, kernel.dims
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// A 1D convolution: `self` `[batch, in, length]`, `kernel` `[out, in / groups, k]`.
     pub fn conv1d(
         &self,
@@ -1447,6 +1464,7 @@ impl BurnTensor {
     ) -> Result<BurnTensor> {
         let per_group = kernel.dims.get(1).copied().unwrap_or(0);
         self.conv_checks(kernel, 3, per_group * groups, "conv1d")?;
+        self.conv_lengths(kernel, padding, dilation, "conv1d")?;
         let (x, w) = (self.inner(), kernel.inner());
         let options = ConvOptions::new([stride], [padding], [dilation], groups);
         let t = run("conv1d", || {
@@ -1466,6 +1484,7 @@ impl BurnTensor {
     ) -> Result<BurnTensor> {
         let per_group = kernel.dims.get(1).copied().unwrap_or(0);
         self.conv_checks(kernel, 4, per_group * groups, "conv2d")?;
+        self.conv_lengths(kernel, padding, dilation, "conv2d")?;
         let (x, w) = (self.inner(), kernel.inner());
         let options = ConvOptions::new([stride; 2], [padding; 2], [dilation; 2], groups);
         let t = run("conv2d", || {
@@ -1486,6 +1505,14 @@ impl BurnTensor {
     ) -> Result<BurnTensor> {
         let channels = kernel.dims.first().copied().unwrap_or(0);
         self.conv_checks(kernel, 3, channels, "conv_transpose1d")?;
+        // the output, (l - 1) * stride + dilation * (k - 1) + output_padding + 1 - 2 * padding, has an element
+        let (l, k) = (self.dims[2], kernel.dims[2]);
+        if l == 0 || k == 0 || (l - 1) * stride + dilation * (k - 1) + output_padding < 2 * padding {
+            return Err(Error::msg(format!(
+                "conv_transpose1d: the padding ({padding} each side) leaves no output, input {:?}, kernel {:?}",
+                self.dims, kernel.dims
+            )));
+        }
         let (x, w) = (self.inner(), kernel.inner());
         let options = ConvTransposeOptions::new([stride], [padding], [output_padding], [dilation], groups);
         let t = run("conv_transpose1d", || {

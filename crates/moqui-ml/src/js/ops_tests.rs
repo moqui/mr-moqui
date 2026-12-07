@@ -100,7 +100,10 @@ fn every_operation_matches_pytorch() {
                 ));
                 continue;
             }
+            // read on the host: a GPU may have no f64 (Metal)
             let got: Vec<f64> = a
+                .to_device(&a.device().host())
+                .unwrap()
                 .to_dtype(DType::F64)
                 .unwrap()
                 .flatten_all()

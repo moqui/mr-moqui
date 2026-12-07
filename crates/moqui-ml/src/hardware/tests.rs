@@ -70,6 +70,7 @@ fn nvidia_smi_rows_and_the_hints() {
         burn: false,
         burn_cuda: false,
         burn_vulkan: false,
+        burn_metal: false,
     };
     let mut all = gpus.clone();
     all.push(Gpu {

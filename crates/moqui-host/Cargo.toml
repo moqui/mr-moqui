@@ -109,10 +109,11 @@ presenter = ["rtc", "llm", "pdf", "dep:url"]
 ml = ["llm", "moqui-llm/ml"]
 # The built-in engine on NVIDIA GPUs (moqui-llm's cuda), in no package: `./moq build -- --features cuda`.
 cuda = ["ml", "moqui-llm/cuda"]
-# The built-in engine on Burn (moqui-llm's burn, burn-cuda and burn-vulkan; `ml@engine` `burn`), in no package yet.
+# The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), in no package yet.
 burn = ["ml", "moqui-llm/burn"]
 burn-cuda = ["burn", "moqui-llm/burn-cuda"]
 burn-vulkan = ["burn", "moqui-llm/burn-vulkan"]
+burn-metal = ["burn", "moqui-llm/burn-metal"]
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.

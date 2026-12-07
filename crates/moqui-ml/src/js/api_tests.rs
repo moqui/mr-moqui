@@ -28,10 +28,10 @@ fn testdata(area: &str) -> PathBuf {
 fn a_shape_mismatch_names_the_op_shapes_and_dtypes_and_is_catchable() {
     let js = js();
     let message = js.text(
-        "try { ec.ml.ones(2, 3).matmul(ec.ml.ones([4, 5], {dtype: 'float64'})); 'no error' } catch (e) { e.message }",
+        "try { ec.ml.ones(2, 3).matmul(ec.ml.ones([4, 5], {dtype: 'float16'})); 'no error' } catch (e) { e.message }",
     );
     assert!(
-        message.starts_with("matmul (input [2, 3] f32, other [4, 5] f64)"),
+        message.starts_with("matmul (input [2, 3] f32, other [4, 5] f16)"),
         "{message}"
     );
     let add = js.error("ec.ml.ones(2, 3).add(ec.ml.ones(4))");
@@ -72,11 +72,18 @@ fn members_and_data_out() {
     assert_eq!(
         js.text(
             "[ec.ml.ones(2).to_array(), ec.ml.arange(2).to_array(), ec.ml.ones(1, {dtype: 'int32'}).to_array(),
-              ec.ml.ones(1).bool().to_array(), ec.ml.ones(1).half().to_array(), ec.ml.ones(1).double().to_array()]
+              ec.ml.ones(1).bool().to_array(), ec.ml.ones(1).half().to_array()]
               .map(a => a.constructor.name).join()"
         ),
-        "Float32Array,BigInt64Array,Int32Array,Uint8Array,Float32Array,Float64Array"
+        "Float32Array,BigInt64Array,Int32Array,Uint8Array,Float32Array"
     );
+    // a GPU without f64 (Metal) refuses it
+    if crate::testdata::test_device().supports_dtype(crate::tensor::DType::F64) {
+        assert_eq!(
+            js.text("ec.ml.ones(1).double().to_array().constructor.name"),
+            "Float64Array"
+        );
+    }
     assert_eq!(
         js.number("ec.ml.tensor(new Float32Array([1, 2, 3, 4]), {shape: [2, 2]}).sum().item()"),
         10.0
@@ -106,6 +113,17 @@ fn members_and_data_out() {
                                                                   ec.ml.full([1], NaN, {dtype: d}).tolist()]))"
         ),
         "[[[0,0],[0]],[[0,0],[0]],[[0,0],[0]]]"
+    );
+    // fills made on the device right after an operation over no elements read what they were filled with (Burn's
+    // fusion on a GPU would join them to the empty block and never write them)
+    assert_eq!(
+        js.text(
+            "const m = ec.ml.ones(2, 4), e = () => m.narrow(0, 0, 0).mul(3);
+             JSON.stringify([[e(), ec.ml.ones([1, 4]).tolist()], [e(), ec.ml.zeros([1]).tolist()],
+                             [e(), ec.ml.full([1, 4], 5).tolist()], [e(), ec.ml.ones([1, 4]).mul(2).tolist()]]
+                            .map(p => p[1]))"
+        ),
+        "[[[1,1,1,1]],[0],[[5,5,5,5]],[[2,2,2,2]]]"
     );
 }
 
@@ -497,12 +515,15 @@ fn small_refusals() {
 #[test]
 fn an_unknown_device_is_a_catchable_error() {
     let js = runtime_with(64 * 1024 * 1024, None);
-    // on either engine: a name of no device, a GPU past the ones there are, and the other engine's GPU
-    let other = match crate::testdata::test_engine() {
-        crate::device::Engine::Candle => "vulkan",
-        crate::device::Engine::Burn => "metal",
-    };
-    for name in ["opencl", "metal:99", "cuda:7", "vulkan:9", "cpu:x", other] {
+    // on either engine: a name of no device, a GPU past the ones there are, and the other engine's GPU (Burn has
+    // Metal too in a burn-metal build)
+    let mut names = vec!["opencl", "metal:99", "cuda:7", "vulkan:9", "cpu:x"];
+    match crate::testdata::test_engine() {
+        crate::device::Engine::Candle => names.push("vulkan"),
+        crate::device::Engine::Burn if !crate::device::built_with().burn_metal => names.push("metal"),
+        crate::device::Engine::Burn => {}
+    }
+    for name in names {
         let message = js.text(&format!(
             "try {{ ec.ml.zeros([2], {{device: '{name}'}}); 'made' }} catch (e) {{ e.message }}"
         ));

@@ -77,11 +77,12 @@ pub struct BuiltWith {
     pub burn: bool,
     pub burn_cuda: bool,
     pub burn_vulkan: bool,
+    pub burn_metal: bool,
 }
 
 impl BuiltWith {
     /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`).
+    /// `burn-vulkan`, `burn-metal`).
     pub fn names(&self) -> Vec<&'static str> {
         let all = [
             ("cpu", self.cpu),
@@ -91,6 +92,7 @@ impl BuiltWith {
             ("burn", self.burn),
             ("burn-cuda", self.burn_cuda),
             ("burn-vulkan", self.burn_vulkan),
+            ("burn-metal", self.burn_metal),
         ];
         all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
     }
@@ -106,6 +108,7 @@ pub fn built_with() -> BuiltWith {
         burn: cfg!(feature = "burn"),
         burn_cuda: cfg!(feature = "burn-cuda"),
         burn_vulkan: cfg!(feature = "burn-vulkan"),
+        burn_metal: cfg!(feature = "burn-metal"),
     }
 }
 
@@ -166,7 +169,7 @@ fn burn_device(kind: DeviceKind) -> Result<Device> {
         DeviceKind::Cpu => Ok(Device::Burn(tensor::burn_arm::BurnDevice::flex())),
         DeviceKind::Cuda(ordinal) => burn_gpu::cuda(ordinal),
         DeviceKind::Vulkan(ordinal) => burn_gpu::vulkan(ordinal),
-        DeviceKind::Metal(_) => Err(Error::Device("metal is not on burn yet".to_string())),
+        DeviceKind::Metal(ordinal) => burn_gpu::metal(ordinal),
         DeviceKind::Auto => {
             let built = built_with();
             if built.burn_cuda {
@@ -177,6 +180,12 @@ fn burn_device(kind: DeviceKind) -> Result<Device> {
             }
             if built.burn_vulkan {
                 match burn_gpu::vulkan(0) {
+                    Ok(d) => return Ok(d),
+                    Err(e) => said_once(&e),
+                }
+            }
+            if built.burn_metal {
+                match burn_gpu::metal(0) {
                     Ok(d) => return Ok(d),
                     Err(e) => said_once(&e),
                 }
@@ -223,6 +232,32 @@ mod burn_gpu {
     pub(super) fn vulkan(_ordinal: usize) -> Result<Device> {
         Err(Error::Device("this binary was not built with burn-vulkan".to_string()))
     }
+
+    /// Metal through wgpu with its MSL compiler: one GPU, `metal:0`, wgpu's default (high performance) adapter, the one
+    /// GPU of Apple silicon. Burn panics when the device has no native MSL (an Apple7 family or newer and an MSL 3.2
+    /// compiler); `shared_gpu` makes that an error. wgpu numbers a Mac's adapters by kind, not as candle's Metal does,
+    /// so `metal:1` is refused rather than naming another GPU than candle's `metal:1`.
+    #[cfg(feature = "burn-metal")]
+    pub(super) fn metal(ordinal: usize) -> Result<Device> {
+        if ordinal > 0 {
+            return Err(Error::Device(format!(
+                "metal:{ordinal}: Burn's Metal opens one GPU, metal:0 (the default one)"
+            )));
+        }
+        super::shared_gpu(super::Engine::Burn, super::DeviceKind::Metal(ordinal), || {
+            let kind = burn::tensor::DeviceKind::DefaultDevice;
+            let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::metal(
+                kind,
+            )));
+            super::probe(&device).map_err(|e| Error::Device(format!("metal:{ordinal} is not available: {e}")))?;
+            Ok(device)
+        })
+    }
+
+    #[cfg(not(feature = "burn-metal"))]
+    pub(super) fn metal(_ordinal: usize) -> Result<Device> {
+        Err(Error::Device("this binary was not built with burn-metal".to_string()))
+    }
 }
 
 /// The name of a device as [`DeviceKind::parse`] reads it (`cpu`, `metal:0`, `cuda:1`, `vulkan:0`), so that a name
@@ -246,6 +281,7 @@ pub fn device_name(device: &Device) -> String {
         Some(candle_core::DeviceLocation::Cpu) => "cpu".to_string(),
         None if device.is_cuda() => "cuda:0".to_string(),
         None if device.is_vulkan() => "vulkan:0".to_string(),
+        None if device.is_metal() => "metal:0".to_string(),
         None => format!("{engine}"),
     }
 }

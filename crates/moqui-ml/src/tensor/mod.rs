@@ -620,7 +620,7 @@ impl Device {
             Device::Cpu => false,
             Device::Candle(d) => d.0.is_metal(),
             #[cfg(feature = "burn")]
-            Device::Burn(_) => false,
+            Device::Burn(d) => d.is_metal(),
         }
     }
 
@@ -715,14 +715,33 @@ impl Device {
 /// Burn's fusion and tensors of no elements (an upstream bug of Burn 0.22.1, described at
 /// [`burn_arm::BurnTensor::empty`]): an operation with a Burn operand of no elements runs on candle's CPU over host
 /// copies of its operands (an empty one costs nothing to copy) and its result is made on the Burn device from host
-/// data, so no operation over no elements reaches Burn. Every facade operation of a Burn tensor passes here first.
+/// data, so no operation over no elements reaches Burn. Only an operation with an empty operand comes here (each
+/// facade operation checks its operands first); the rest of the guard is in the arm: an empty result of non-empty
+/// operands (an empty narrow, a broadcast to a dim of 0, an empty index, cat's empty parts) is made there by
+/// `BurnTensor::empty`, and creation, `to_device` and the reads make an empty tensor from data, never by Burn.
+///
+/// The operands must be Burn's, on one device, as the arm would ask; candle's code then runs under `catch_unwind`, as
+/// the arm's calls into Burn do, so a panic of candle's over no elements is an error here too.
 #[cfg(feature = "burn")]
 pub(crate) fn on_host<R: FromHost>(ts: &[&Tensor], f: impl FnOnce(&[Tensor]) -> Result<R>) -> Result<R> {
-    let Some(device) = ts.iter().find_map(|t| match t {
-        Tensor::Burn(b) => Some(b.device()),
-        Tensor::Candle(_) => None,
-    }) else {
-        return f(&ts.iter().map(|t| (*t).clone()).collect::<Vec<_>>());
+    let mut device: Option<burn_arm::BurnDevice> = None;
+    for t in ts {
+        let Tensor::Burn(b) = t else {
+            return Err(Error::mixed("an operation over no elements", ts));
+        };
+        let d = b.device();
+        match &device {
+            Some(first) if *first != d => {
+                return Err(Error::msg(format!(
+                    "an operation over no elements: tensors on two devices ({first:?} and {d:?})"
+                )))
+            }
+            Some(_) => {}
+            None => device = Some(d),
+        }
+    }
+    let Some(device) = device else {
+        return f(&[]);
     };
     let host = ts
         .iter()
@@ -731,7 +750,15 @@ pub(crate) fn on_host<R: FromHost>(ts: &[&Tensor], f: impl FnOnce(&[Tensor]) -> 
             other => Ok((*other).clone()),
         })
         .collect::<Result<Vec<_>>>()?;
-    f(&host)?.onto(&device)
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&host))).unwrap_or_else(|panic| {
+        let why = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("a panic");
+        Err(Error::msg(format!("an operation over no elements failed: {why}")))
+    });
+    made?.onto(&device)
 }
 
 /// What [`on_host`] gives back: a host result made on the Burn device.

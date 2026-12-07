@@ -129,16 +129,17 @@ fn device_report(device: &Device) -> serde_json::Value {
     }
     let current = crate::device::device_name(device);
     let built = crate::device::built_with();
-    let backends = match device.engine() {
-        crate::tensor::Engine::Candle => [("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
-        crate::tensor::Engine::Burn => [
+    let backends: &[(&str, bool)] = match device.engine() {
+        crate::tensor::Engine::Candle => &[("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
+        crate::tensor::Engine::Burn => &[
             ("cpu", built.burn),
             ("cuda", built.burn_cuda),
             ("vulkan", built.burn_vulkan),
+            ("metal", built.burn_metal),
         ],
     };
     let mut list = Vec::new();
-    for (name, on) in backends {
+    for &(name, on) in backends {
         if !on {
             continue;
         }

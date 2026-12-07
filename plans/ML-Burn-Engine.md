@@ -1,7 +1,8 @@
 # The built-in engine on Burn
 
-Status 2026-12-07: B1 done (c3ba1bf2b); B2 merged (2aa672ba1) with its last fix unfinished (the WIP commit
-06cd99b8c; see "Where B2 stopped" in §3). Paused at the user's word: finish that fix, then ask before B3. The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
+Status 2026-12-07: B1 done (c3ba1bf2b); B2 done, its last fix finished and checked on Metal (§3, "Where B2
+stopped"); B2m (Burn on Metal, the user's choice) done; B3 next, then B4 and B5 on the Mac (Flex and Metal), with the
+Linux legs (CUDA, Vulkan) left to an agent there (§7). The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)):
 put `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text,
 text to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade).
 Burn becomes the engine, and candle goes, if it runs them as well; candle stays as the light default otherwise.
@@ -65,11 +66,21 @@ the end.
 | --- | --- | --- |
 | B1 | **Done 2026-12-07** (6277a3260, c3ba1bf2b): `src/tensor/` (mod, create, elementwise, reduce, layout, convert, nn); candle reached only by the marked escapes (the CPU fast paths' storage reads, snake's custom op, quantized weights as `ops::linear::LinearWeight`, the GGUF reader, devices, the pool's thread count); the shape vocabulary is candle's, re-exported; benches unchanged. The facade over candle alone: `moqui_ml::tensor` with the operations in use, every module of the crate (and its tests) on it, no behaviour change | `cargo test -p moqui-ml` (lib and tests, the ignored real-model ones skipped), `moqui-llm`'s and the host's engine tests pass unchanged; `cargo lint`, `cargo lint-min` |
 | B2 | Burn under the facade: the `Burn` arm of every core operation, the `burn` features and dependencies (deny.toml, check-packages), `ml@engine`, devices (Flex, CUDA, Vulkan), dtypes, conversions in and out | The `ec.ml` API tests (`src/js/api_tests.rs` and the op tests) pass on both engines (an engine switch for the tests: `MOQUI_ML_TEST_ENGINE=burn`, `MOQUI_ML_TEST_DEVICE`) |
+| B2m | **Done 2026-12-07**: Burn on Metal (the user's choice, for the Mac): `burn-metal` in moqui-ml, moqui-llm, moqui-host and moqui (Burn's `metal`: CubeCL's wgpu with its MSL compiler, f16 and bf16, no f64; fusion, autotune, persistence), `ml@device metal` on Burn, `auto` CUDA, Vulkan, Metal, then Flex; in no package (open point 1); check-packages lints it on macOS | The lib tests pass on Burn Metal as on Flex (174 on the M1 Pro) |
 | B3 | The fused blocks and the weights on Burn: attention, linear (and GGUF dequantized), decoder layer, RoPE, norms, softmax, KV cache, conv, LSTM, interpolate, pad, snake, einsum, sampling; safetensors and the cache | `src/ops/*_tests.rs` and `src/weights/` tests pass on Burn (Flex), within each test's tolerance |
 | B4 | The model types end to end: `qwen3_text.rs` (embed, rerank), `qwen3_asr.rs`, `qwen3_tts.rs`, `qwen3_audio_libs.rs` on Burn; the kernel cache directory and warming | The tiny-weight regression tests pass on Burn Flex; the real models' opt-in tests pass on Flex, CUDA and Vulkan against candle's answers |
 | B5 | Measurements and the decision: M0b's numbers per engine and device (load, speed, memory, script overhead, cold start), binary sizes, the packages' features; candle's removal if Burn holds | The numbers in this plan and Machine-Learning; the user's decision |
 
-**Where B2 stopped (2026-12-07).** Merged into master as it stood (2aa672ba1; the user: "as long as it builds it's
+**B2 finished (2026-12-07, on the Mac).** The WIP's guard holds: Burn's fusion bug reproduces on Metal below the
+facade (a scratch test on Burn's own tensors: after `m.slice([0..0, 0..4]) * 3`, a `(1,4)` `a * 2`, `a + a` and
+`full([1,4], 5)` read zeros every time), and through the facade the element-wise and fill tests pass on Metal. The
+`filled` workarounds were already gone in the WIP (its message says otherwise); an empty tensor made from data does not
+trigger the bug (checked on Metal); a convolution with no output (a kernel longer than the padded input, a transposed
+one's padding past its output) is an error naming it, where Burn panicked; the guard's comment says where each part
+is; a JS case fills on the device after an empty operation; the issue text for tracel-ai/burn is §6. Not run here:
+Vulkan and CUDA (§7).
+
+**Where B2 stopped (2026-12-07, the Linux session).** Merged into master as it stood (2aa672ba1; the user: "as long as it builds it's
 good enough for now"; `cargo lint` passes, moqui-ml lib tests pass on candle 161 and Flex 174, Vulkan not run): 9
 reviewed commits (1c73a5086 … d6f8cee6e), each review round's fixes
 reviewed by a fresh agent and found correct. Five review rounds; the last found the real cause of the Vulkan garbage
@@ -114,3 +125,44 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    Forks), or the LLVM files fetched another way.
 5. TF32: Burn's CUDA f32 matmul runs in TF32 (about 1e-3 relative), so 26 of the 174 ec.ml-against-PyTorch cases miss
    their 1e-4 tolerance on CUDA; no CubeCL switch found to turn it off. Per-device tolerances, or f32 kept exact.
+
+## 6. Upstream: Burn's fusion and zero-element operations
+
+The issue text for tracel-ai/burn, for the user to file:
+
+> **Fusion: an operation joins a pending zero-element block when its dim of 1 meets the block's 0, and its output is
+> never written**
+>
+> Burn 0.22.1 with `fusion` on CubeCL's wgpu (seen on Vulkan, NVIDIA 595 driver and Mesa RADV, and on Metal, an M1
+> Pro on macOS 27). After an operation over no elements, an operation of the same rank with a 1 where the empty one
+> has 0 reads zeros or stale values:
+>
+> ```rust
+> let d = Device::metal(DeviceKind::DefaultDevice); // or Device::vulkan(DeviceKind::DiscreteGpu(0))
+> let m = Tensor::<2>::from_data(TensorData::new(vec![1f32, 2., 3., 4., 5., 6., 7., 8.], [2, 4]), &d);
+> let a = Tensor::<2>::from_data(TensorData::new(vec![1f32, 2., 3., 4.], [1, 4]), &d);
+> let _e = m.clone().slice([0..0, 0..4]) * 3.0;
+> let r = (a.clone() * 2.0).into_data(); // [0.0, 0.0, 0.0, 0.0], not [2.0, 4.0, 6.0, 8.0]
+> // the same for a + a, a.exp().log(), Tensor::full([1, 4], 5.0, &d), and zeros(0) then full([1], 5.0)
+> ```
+>
+> The cause, as read: burn-fusion's `stream/context.rs` (around line 71) gives a dim of size 1 the relative shape id
+> 0, and burn-cubecl-fusion's `engine/fuser.rs` `output_is_compatible` (around line 826) treats a new dim of 0 as a
+> broadcast. So the `[1, 4]` operation is fused into the `[0, 4]` block, which launches on no threads, and its output
+> is never written. A zero-element tensor made by `from_data` does not trigger it; an operation over one does. Expected:
+> an operation over no elements never joins a non-empty one (or a 0 is never a broadcast of 1).
+>
+> Workaround used: no operation over no elements reaches Burn (empty results made from data, operations with an empty
+> operand computed on the host).
+
+## 7. The Linux legs
+
+B3 to B5 are built and tested on the Mac (Flex and Metal). An agent on the Linux machine (Ryzen 9 9900X, RTX 5070 Ti)
+runs what the Mac cannot: written here as each phase lands.
+
+- B2: the fusion tests on Vulkan, where the bug was found, and on CUDA:
+  `MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan --lib`, and with
+  `cuda` and `--features burn-cuda` (`PATH` holding nvcc's directory). On CUDA the 26 TF32 cases of
+  `every_operation_matches_pytorch` are expected to miss 1e-4 (open point 5) until B3's per-device tolerance.
+- `scripts/check-packages.sh` with nvcc on `PATH` (it lints `burn-cuda` there).
+

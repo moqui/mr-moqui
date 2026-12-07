@@ -7,7 +7,7 @@
 # joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
-# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex and Vulkan, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); the drivers with no
+# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); the drivers with no
 # database client, with their tests; the mail crate without imap (the send half alone, as Lite links it); the
 # terminal client on its own feature sets (the model alone is what moqui-core's tests link); the lib crate with only its
 # container driver and its fake engine (docker-fake), with its tests and opt-in test; then the scripted TUI
@@ -65,9 +65,16 @@ run -p moqui-maps --all-targets "$@"
 run -p moqui-audio --all-targets "$@"
 # The machine learning engine's native core alone, CPU only as the packages build it (plans/Machine-Learning.md §2.1.1).
 run -p moqui-ml --all-targets "$@"
-# its Burn engine (plans/ML-Burn-Engine.md), in no package yet: Flex alone, and with CubeCL's Vulkan
+# its Burn engine (plans/ML-Burn-Engine.md), in no package yet: Flex alone, with CubeCL's Vulkan, and on macOS with its
+# Metal
 run -p moqui-ml --features burn --all-targets "$@"
-run -p moqui-ml --features burn-vulkan --all-targets "$@"
+# Vulkan on macOS needs the Vulkan SDK (MoltenVK) to build: there it is linted where VULKAN_SDK is set
+if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then
+    run -p moqui-ml --features burn-vulkan --all-targets "$@"
+fi
+if [ "$(uname -s)" = Darwin ]; then
+    run -p moqui-ml --features burn-metal --all-targets "$@"
+fi
 # its CUDA build (an operator's own, plans/Machine-Learning.md D19) where the CUDA toolkit is: candle's kernels and
 # cudarc's build need nvcc on the PATH
 nvcc_dir=""

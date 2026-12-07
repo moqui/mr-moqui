@@ -250,7 +250,7 @@ impl BurnTensor {
 
     /// A tensor of no elements in `dims`, made from host data, never by an operation of Burn's.
     ///
-    /// Burn 0.22.1's fusion (with CubeCL's Vulkan) gives a dim of 1 the relative shape id 0 (burn-fusion
+    /// Burn 0.22.1's fusion (with CubeCL's wgpu: Vulkan and Metal alike) gives a dim of 1 the relative shape id 0 (burn-fusion
     /// stream/context.rs) and treats a new dim of 0 as a broadcast (burn-cubecl-fusion engine/fuser.rs,
     /// `output_is_compatible`): an operation whose output has 1 where a pending operation of its rank over no elements
     /// has 0 joins that zero-element block, which runs on no threads, and its output is never written (after
@@ -258,7 +258,8 @@ impl BurnTensor {
     /// An upstream bug. So no operation over no elements reaches Burn: the facade runs one with an empty operand on
     /// the host (`tensor::on_host`), and the arm makes an empty result of a non-empty operand (an empty narrow, a
     /// broadcast to a dim of 0, an empty index) here. That also keeps a debug build clear of CubeCL's overflow on a
-    /// dim of 0 ((shape - 1) * stride, burn-cubecl's base.rs) on a device's server thread.
+    /// dim of 0 ((shape - 1) * stride, burn-cubecl's base.rs) on a device's server thread. An empty tensor made from
+    /// data, as here, does not trigger it (checked on Metal).
     pub fn empty(dims: &[usize], dtype: DType, device: &BurnDevice) -> Result<BurnTensor> {
         BurnTensor::from_bytes(&[], dtype, dims, device)
     }
@@ -448,16 +449,29 @@ impl BurnDevice {
     }
 
     pub fn is_vulkan(&self) -> bool {
-        self.runtime() == Some(Runtime::Wgpu)
+        self.runtime() == Some(Runtime::Vulkan)
     }
 
-    /// The CubeCL runtime of a GPU device.
+    pub fn is_metal(&self) -> bool {
+        self.runtime() == Some(Runtime::Metal)
+    }
+
+    /// The CubeCL runtime of a GPU device. Vulkan and Metal are both wgpu's, told apart by the graphics API the device
+    /// is pinned to (`Device::vulkan`, `Device::metal`).
     fn runtime(&self) -> Option<Runtime> {
         match self.dispatch() {
-            #[cfg(any(feature = "burn-cuda", feature = "burn-vulkan"))]
+            #[cfg(any(feature = "burn-cuda", feature = "burn-vulkan", feature = "burn-metal"))]
             DispatchDevice::Cube(device) => match device.runtime() {
                 burn_dispatch::devices::RuntimeId::Cuda => Some(Runtime::Cuda),
-                burn_dispatch::devices::RuntimeId::Wgpu => Some(Runtime::Wgpu),
+                #[cfg(any(feature = "burn-vulkan", feature = "burn-metal"))]
+                burn_dispatch::devices::RuntimeId::Wgpu => match device {
+                    burn_dispatch::devices::CubeDevice::Wgpu(w)
+                        if w.backend == burn_dispatch::devices::WgpuBackend::Metal =>
+                    {
+                        Some(Runtime::Metal)
+                    }
+                    _ => Some(Runtime::Vulkan),
+                },
                 _ => None,
             },
             #[allow(unreachable_patterns)]
@@ -493,7 +507,8 @@ impl BurnDevice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Runtime {
     Cuda,
-    Wgpu,
+    Vulkan,
+    Metal,
 }
 
 #[cfg(test)]
