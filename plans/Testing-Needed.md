@@ -68,7 +68,6 @@ runs under 15 s with the add-ons since 2026-11-26.
 | Windows | The first result of the dev-aide's `confine::`, `vcs::` and `git::` tests in `.github/workflows/windows.yml`, at the next push | [§19](archive/design-dev-aide.md#19-tests), P1a |
 | CI | A job's log and failed tests in the Workspace against a real CI run | [§21.5](archive/design-dev-aide.md#215-checks), P12 |
 | Terminal twins | The terminal twins walked by hand | [ui-review-dev-aide-authoring](ui-review-dev-aide-authoring.md) |
-| Desktop shell | The desktop shell's library list with Yjs before Tiptap (`libs.txt`), by `./moq test-clients desktop` | [§18](archive/design-dev-aide.md#18-phases), "Keymaps, legacy modes, co-editing" |
 | MySQL | `EntityFacade::create_values`' multi-row inserts against a live MySQL server | moqui-entity `entity/value/create_values.rs` |
 | Co-editing | One file co-edited in two browsers on one shared dev server: carets, a revoked writer, a room seeded again (the page test runs two tabs on a fake room) | `DevAideCoedit.page.js`, [§18](archive/design-dev-aide.md#18-phases) |
 | Smithy | Smithy's side of P11, checked by its REST contract only | mr-mantle `test/smithy/SmithyDevAide.spec.js` |
@@ -173,6 +172,9 @@ person, a Heltec V3 or V4 Wi-Fi companion. The screens' walk is the acceptance t
 
 ### Desktop and mobile apps, for v0.1.0
 
+The installed bundles on KDE ran on 2026-12-06, with what is still open on Linux listed above the
+[results](Mobile-Desktop-Exit-Checks.md#results).
+
 The exit checks of MD1 to MD6 (the archived [Mobile-Desktop](archive/Mobile-Desktop.md)), run by hand on installed apps
 and a phone. On 2026-12-03 a development run on a Mac (client mode, against a local server) ran the checks an agent can
 drive, with the fixes they found; each still needs the installed bundle on a clean machine, and the rows say what is
@@ -250,7 +252,7 @@ and Windows.
 | Sealed start | `SealedStart` (a TPM2 host and a reboot): on a spare machine or a VM with a TPM (swtpm under QEMU), MR Moqui installed under `systemd/moqui.service` and sealed with `--method tpm`. The user `moqui` runs as needs `systemd-creds` to reach the TPM: libtss2's libraries (`systemd-analyze has-tpm2` lists them; libtss2-rc was missing here) and `/dev/tpmrm0`, the tss group's | `test/acceptance/client/SealedStart.spec.js`, [Sealed-Secrets](archive/Sealed-Secrets.md) S3 |
 | Desktop, macOS | The vault on the installed, signed bundle: the idle lock, ⌃⌘Q and sleep (V5-2), the Keychain entry removed when device memory is forgotten (a dev run could not remove one an earlier build made, V5-7), rollback memory (V5-8). A dev run with the Keychain passed V5-1 to V5-4, V5-6 and V5-7 on 2026-12-03, after two fixes (a vault screen's own loads, a page that came back) | [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
 | Desktop, Windows | The vault locks on the session's lock (Win+L) and on sleep in the installed app: compiled for x86_64-pc-windows-msvc with cargo-xwin, never run | `moqui-desktop` `src/client/screen_lock.rs`; [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
-| Desktop, Linux | The vault locks on the screen lock and on suspend in the installed app, under GNOME and KDE, Wayland and X11 (logind's `Lock`, `LockedHint` and `PrepareForSleep`, the screen saver's `ActiveChanged`): its unit test ran, and logind's `auto` session resolved here, but no lock was watched live | same |
+| Desktop, Linux | The vault locks on the screen lock and on suspend in the installed app under GNOME, Wayland and X11 (logind's `Lock`, `LockedHint` and `PrepareForSleep`, the screen saver's `ActiveChanged`); KDE passed on both, 2026-12-06 ([V5 results](Mobile-Desktop-Exit-Checks.md#v5-results)) | same |
 | Android | The vault on a real phone: device memory behind a real fingerprint sensor and a maker's BiometricPrompt (the emulator's run of V5-2, V5-5, V5-6 and V5-7 is `scripts/android-vault.sh`, by its fake sensor) | [Mobile-Desktop-Exit-Checks, V5](Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps) |
 | A manager behind a firewall | A managed instance's link to a manager reached through the manager's edge node, by a passthrough host name, on deployed nodes; covered by a unit test of the passthrough here | `edge_link/down.rs`, [Run-Deploy, The manager link](../docs/Run-Deploy.md#the-manager-link) |
 | Hosts | Managed instances on a second machine's Docker or Podman over HTTPS with a client key, and over SSH; here only this machine's sockets were used | [Run-Deploy, Managed instances](../docs/Run-Deploy.md#managed-instances) |
