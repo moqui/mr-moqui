@@ -233,6 +233,22 @@ fn events() -> (impl Fn(Event) + Send + Sync + 'static, Receiver<Event>) {
     (move |event| drop(lock(&sender).send(event)), receiver)
 }
 
+/// Start the script `fake_moqui` wrote as the sidecar on `port`, and what it tells. Another test's thread forking while
+/// the script was written holds it open for writing until that child execs, and running it then fails with ETXTBSY
+/// ("Text file busy"): a moment later it runs.
+#[cfg(unix)]
+fn start_fake(binary: &Path, port: u16) -> (Node, Receiver<Event>) {
+    for _ in 0..100 {
+        let (events, heard) = events();
+        match Node::start_binary(binary, Path::new("/runtime"), port, &[], None, events) {
+            Ok(node) => return (node, heard),
+            Err(err) if err.to_string().contains("os error 26") => std::thread::sleep(Duration::from_millis(20)),
+            Err(err) => panic!("{err}"),
+        }
+    }
+    panic!("{} stayed busy", binary.display());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_sidecar_starts_at_its_listening_line_once_ready_and_stops_with_its_stdin() {
@@ -247,8 +263,7 @@ fn a_sidecar_starts_at_its_listening_line_once_ready_and_stops_with_its_stdin() 
             super::super::setup_secret()
         ),
     );
-    let (events, heard) = events();
-    let node = Node::start_binary(&binary, Path::new("/runtime"), address.port(), &[], None, events).unwrap();
+    let (node, heard) = start_fake(&binary, address.port());
     match heard.recv_timeout(Duration::from_secs(10)).unwrap() {
         Event::Started(started) => assert_eq!(started, address),
         Event::Failed(err) => panic!("failed: {err}"),
@@ -272,8 +287,7 @@ fn a_sidecar_starts_at_its_listening_line_once_ready_and_stops_with_its_stdin() 
 #[test]
 fn a_sidecar_that_ends_by_itself_fails_with_its_last_lines() {
     let (dir, binary) = fake_moqui("ends", "echo 'the runtime has no conf' >&2\nexit 3");
-    let (events, heard) = events();
-    let node = Node::start_binary(&binary, Path::new("/runtime"), 1, &[], None, events).unwrap();
+    let (node, heard) = start_fake(&binary, 1);
     match heard.recv_timeout(Duration::from_secs(10)).unwrap() {
         Event::Failed(err) => {
             assert!(err.contains("the runtime has no conf"), "{err}");
