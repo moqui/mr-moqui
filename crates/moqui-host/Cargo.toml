@@ -107,6 +107,8 @@ presenter = ["rtc", "llm", "pdf", "dep:url"]
 # llm-facade's local endpoint (embeddings, classification, speech) answered in this process. In Maximal, Enterprise and
 # Debug; not Lite. Until the engine is wired in, a local model that is not the fake answers notBuiltIn.
 ml = ["llm", "moqui-llm/ml"]
+# The built-in engine on NVIDIA GPUs (moqui-llm's cuda), in no package: `./moq build -- --features cuda`.
+cuda = ["ml", "moqui-llm/cuda"]
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.

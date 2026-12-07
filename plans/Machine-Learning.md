@@ -626,8 +626,13 @@ This takes over [Assist-Presenter](archive/Assist-Presenter.md) AP7 (its §2.13 
 a voice in a call, with or without the presenter's stage.
 
 - **Hearing** goes through the captions' path, which cuts each speaker's audio and names the leg, so a request is
-  attributed (Assist-Presenter's D14). A caption from a director that starts with the agent's name ("Assist, …") is a
-  request; others are ignored.
+  attributed (Assist-Presenter's D14). A caption from a director that starts with the name of that director's own
+  assistant is a request; others are ignored.
+  - The name is the director's own name for Assist (`ASSIST_NAME`, "Pip, …"), else "Assist"; once a director has a
+    name only it wakes their assistant, so each director's assistant answers to its own name in a call with several
+    ([Assist, The assistant's name](../docs/ai/Assist.md#the-assistants-name)).
+  - `moqui_llm::name::addressed(caption, name)` decides it and gives the request after the name, taking speech to
+    text's spellings of the name; `name::wake_name(user_id)` is the name. Built with its tests ahead of M7.
   - With the presenter, the directors are the presenter's.
   - Without it, they are the host and the people the host names.
   - Captions cut a chunk at five seconds even mid-sentence, so a request is the director's chunks joined until the
@@ -685,6 +690,14 @@ a voice in a call, with or without the presenter's stage.
   - `speech_speak`: reading Assist's answers and messages aloud, also for accessibility;
   - `speech_models`: list, download and remove. A download is asked for, and on the phone the user chooses whether
     only unmetered networks may be used, as for map packages.
+- **Local continuous listening** (planned, after M9): while the app runs on the user's own device, a switch the user
+  turns on listens continuously on the device and wakes Assist by the user's name for it.
+  - Voice activity on the device makes turns, as the worker's do (§2.7); each turn is transcribed on the device and
+    passed to `name::addressed` with the user's name (`name::wake_name`), and only a turn addressed to it, with its
+    request, leaves the device as a drawer turn. The name alone opens the drawer listening for the next turn.
+  - Nothing heard is kept or sent otherwise. While it is on, the shell shows that it is listening, and the switch is
+    in Assist's settings, off by default.
+  - Desktop and Android, with the device's speech model (the order below, the device's first).
 - **The shell's `moqui.speech`** has the same calls, and the drawer picks in order:
   1. the device's model;
   2. the server's speech (through the gateway);
@@ -734,7 +747,7 @@ regression tests (§4), and `./moq test-framework` runs once at the end of a bat
 | M5a | Built-in models in System, and the first one (§2.2 to §2.5): the `local` protocol, the catalog, the model store and `moqui models`, hardware detection, the Built-in page with the catalog, a model added from disk and its confirmed script, the embedding script, the `classify` mode and its script, Semantic Find's guide | Semantic Find ranks with a built-in embedder and no other service; the `classify` feature answers from a built-in classifier; a model added from disk runs only after its script is confirmed, and not after the file changes; the fake engine serves the regression tests |
 | M5b | Speech on the engine (§2.6): `ml/whisper.js`, `ml/pocket_tts.js`, the live model's script, `ml/lib/`, the `speak` and `transcribe-live` bindings, `speak#Text`, the gateway's audio routes, prompts from text; `calls/captions@provider` and the stub removed | Each script on tiny random weights in the regression suite; one opt-in test per real model; captions, voicemail, dictation and voice notes run on a local model through their bindings |
 | M6 | **Done 2026-12-06, the targets met on Metal, not all on a CPU**: the transport (`rtc/transport.rs`: the WebSocket and a channel pair), `calls/agent@url` `local:` with options (`local:?hear=barge`), the worker (`rtc/worker/`: a session, a hearing and a speaking thread per leg; turns by captions' level gate, now shared in `rtc/voice.rs`; streaming `transcribe-live`; sentence-by-sentence `speak`; visemes from energy; barge-in; `hear` `turns` or `barge`; each sentence and turn an `LlmCall` against the leg's principal, its quota checked; `calls/agent@local-legs`, 1 by default; a say paced to 10 s ahead of the play), its events in [Call-Agent](../docs/interfaces/Call-Agent.md#the-built-in-worker), regression tests on the fake engine, and the acceptance test `rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models` (ignored; real Qwen3 models, a 5.5 s turn, a 70-character answer). Measured on the M1 Pro: first audio after `say` 283 ms on the CPU with Accelerate, 136 ms on Metal (met); `turn.final` 1,013 ms after the speech ended on the CPU (600 ms of it the gate's pause), 722 ms on Metal; the speech's RTF 1.56 on the CPU (19 stalls, 3.2 s waiting in 5.8 s of audio) and 0.98 on Metal (one 0.25 s stall). Open: a lead buffer before a say plays on a slow device, more than one leg measured. The built-in speech worker (§2.7), with the transport abstracted and the `hear` option | An agent leg on `local:` answers `say` and `turn.final` in a call, meeting §2.7's targets in an acceptance spec |
-| M7 | Assist in calls (§2.8) | A director's spoken request runs and is answered aloud; a non-director's is ignored; Assist's own words are not sent to speech to text |
+| M7 | Assist in calls (§2.8); the wake-word matcher `name::addressed` is built (2026-12-07) | A director's spoken request to their assistant by its name runs and is answered aloud; a non-director's is ignored, and one to another name; Assist's own words are not sent to speech to text |
 | M8 | Transcripts (§2.9): live, from a recording and from a file, notice and consent, the document, saving to Knowledge or Files | A transcript of a two-person call lands in the host's Files and in a Knowledge space, private |
 | M9 | Desktop and Android (§2.10) | Dictation and read-aloud work offline on both, with models downloaded as the user allowed |
 | M11 | Chat models (§2.11), as far as M0b's numbers justify: the template and tokenizer from a GGUF, tool calls, the grammar, the cache between turns, the reported context | `title` and `summarize` run on a built-in model; a GGUF added from disk answers in Try it with its speed shown |
@@ -830,6 +843,23 @@ D28 are in [Media](Media.md#5-decisions).
 3. **One microphone, several people.** Diarization for a room of people around one device; each leg is one speaker
    today.
 4. **Hardware detection without a GPU build** (§2.4): which of the ways named there, by licence and by platform.
+5. **Linux.** M0b to M6 were measured on macOS (the M1 Pro: CPU, Accelerate and Metal). The first Linux run, 2026-12-07
+   on x86_64 (Ryzen 9 9900X, 12 cores, AVX-512; the CPU build, `ml@device` auto as cpu):
+   - `moqui models fetch` of Qwen3-ASR and Qwen3-TTS, the hardware report (it names the two NVIDIA cards as not used
+     by a CPU build) and the M6 acceptance test pass. M6's numbers: the turn's text 1,310 ms after the speech ended
+     (600 ms of it the gate's pause; target 1,000: missed, as on the Mac's CPU), first audio 310 ms after `say` (met),
+     text to speech at RTF 1.84 (22 stalls).
+   - The name's acceptance test (`acceptance_the_name_wakes_through_the_local_speech_models`) found captions' gate
+     cutting off a soft first sound ("Pip, open …" heard as "Hip. Open …"); chunks and the worker's turns now start
+     with the 200 ms before the gate opened (`voice::PRE_ROLL`), and it passes.
+   - A CUDA build (`--features cuda`, added the same day, [Build-Test](../docs/Build-Test.md#a-cuda-build)) on the RTX
+     5070 Ti: candle's kernels build with toolkit 13.3 but are PTX the 13.2 driver refuses
+     (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`). With the PTX's version lowered by an `NVCC` wrapper for the run (the
+     operator's fix is a toolkit no newer than the driver, or a newer driver), the fused blocks give the CPU's answers
+     and both speech tests pass; M6 meets every §2.7 target but one 29 ms stall (the turn's text 482 ms after the speech
+     ended, first audio 80 ms, RTF 0.25). The device now runs a kernel when it opens: `cuda` refuses with what to do,
+     and `auto` falls back to the CPU.
+   - candle 0.11.1, the latest, has no Vulkan or wgpu backend, so the machine's AMD GPU is not used (as §2.1.1 says).
 
 ## 7. Later and not in scope
 

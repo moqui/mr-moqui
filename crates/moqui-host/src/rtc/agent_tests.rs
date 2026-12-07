@@ -435,8 +435,9 @@ fn an_agent_leg_on_the_built_in_worker_hears_a_turn_and_answers_a_say() {
 /// the default server device (cpu) "keeping up" is expected to be missed. The models come from
 /// `moqui_conf__ml__models_location` when set, else this checkout's `runtime/models` (`moqui_conf__ml__device` and
 /// `moqui_conf__ml__threads` are read too); without them the test prints SKIPPED and passes, or fails when
-/// `MOQUI_ACCEPT_REQUIRE_MODELS=1`. The worker runs without a meter here (no database). Run alone, once:
-/// `cargo test -p moqui-host --lib -- --ignored --nocapture rtc::agent::tests::acceptance_`.
+/// `MOQUI_ACCEPT_REQUIRE_MODELS=1`. The worker runs without a meter here (no database). Run alone, once (the engine
+/// is registered once a process):
+/// `cargo test -p moqui-host --lib -- --ignored --nocapture --exact rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models`.
 #[cfg(feature = "ml")]
 #[test]
 #[ignore = "acceptance: needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice"]
@@ -667,4 +668,153 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     assert_eq!(done["type"], "say.done", "the say was spoken: {done}");
     assert_eq!(done["interrupted"], false);
     assert!(audio_ms > 1_000, "the answer's audio: {done}");
+}
+
+// ---------- acceptance: the assistant's name heard through local speech ----------
+
+/// Acceptance (docs/ai/Assist.md "The assistant's name", plans/Machine-Learning.md §2.8 and §2.10): the wake word as
+/// the real models hear it. Each phrase is spoken by Qwen3-TTS-0.6B-CustomVoice (`speak`, seeded so a run is the same
+/// each time), cut as a caption is (a leg's 48 kHz frames through captions' gate, `voice::Chunker`), transcribed by
+/// Qwen3-ASR-0.6B (`transcribe-live`), and the text is given to `moqui_llm::name::addressed` with the name "Pip": the
+/// phrases addressed to Pip wake, the one that only begins with its letters does not. The texts heard are printed. The models and the variables are the voice agent's test's (above); without them it prints SKIPPED.
+/// Run alone, once (the engine is registered once a process):
+/// `cargo test -p moqui-host --lib -- --ignored --nocapture --exact rtc::agent::tests::acceptance_the_name_wakes_through_the_local_speech_models`.
+#[cfg(feature = "ml")]
+#[test]
+#[ignore = "acceptance: needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice"]
+fn acceptance_the_name_wakes_through_the_local_speech_models() {
+    use std::path::PathBuf;
+
+    use moqui_llm::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
+    use moqui_llm::local::engine::BuiltIn;
+    use moqui_llm::local::models::moqui_ml::session::EngineHooks;
+    use moqui_llm::local::models::moqui_ml::store::Fetch;
+    use moqui_llm::local::models::{HttpFetch, MlSettings, Sources};
+    use moqui_llm::local::Call;
+    use moqui_llm::registry::Target;
+
+    use super::super::worker::speech::{Bound, Voices};
+
+    const ASR: &str = "qwen3-asr-0.6b";
+    const TTS: &str = "qwen3-tts-0.6b-customvoice";
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let models = std::env::var("moqui_conf__ml__models_location")
+        .ok()
+        .filter(|location| !location.trim().is_empty())
+        .map_or_else(|| repo.join("runtime/models"), PathBuf::from);
+    if let Some(missing) = [ASR, TTS].into_iter().find(|id| !models.join(id).is_dir()) {
+        let why = format!("{missing} is not in {}", models.display());
+        assert!(
+            std::env::var("MOQUI_ACCEPT_REQUIRE_MODELS").as_deref() != Ok("1"),
+            "the name's acceptance test needs its models: {why}"
+        );
+        println!("\n*** SKIPPED: the name through local speech was not tested: {why} ***\n");
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("moqui-name-accept-{}", std::process::id()));
+    let location = models.display().to_string();
+    let settings = MlSettings::read(&repo.join("runtime"), |name| match name {
+        "models-location" => location.clone(),
+        "download" => "never".to_string(),
+        other => std::env::var(format!("moqui_conf__ml__{}", other.replace('-', "_"))).unwrap_or_default(),
+    });
+    let engine = BuiltIn::new(
+        &settings,
+        Sources::new(
+            &repo.join("runtime/components/base/framework"),
+            &[],
+            scratch.join("ml-scripts"),
+        ),
+        |stop| Arc::new(HttpFetch::stopped_by(stop)) as Arc<dyn Fetch + Send + Sync>,
+        EngineHooks::default(),
+    );
+    let target = |name: &str| {
+        let mut endpoint = EndpointConf::new("local", ProtocolId::Local, "local:");
+        endpoint.local = true;
+        Target {
+            endpoint,
+            model: ModelConf::new(name, "local", name),
+            reasoning: ReasoningLevel::None,
+            feature: None,
+            fell_back_from: None,
+        }
+    };
+    let (asr, mut tts) = (target(ASR), target(TTS));
+    // text to speech samples (temperature 0.9): a seed makes each phrase spoken the same each run
+    tts.model.api_config = Some(json!({"seed": 7}));
+    for model in [&asr, &tts] {
+        engine
+            .warm(&model.model, &Call::within(Duration::from_secs(300)))
+            .unwrap_or_else(|error| panic!("{} did not load: {error}", model.model.name));
+    }
+    assert!(
+        moqui_llm::local::set_engine(Box::new(engine)).is_ok(),
+        "another engine is registered in this process: run this test alone"
+    );
+    let voices = Bound::new(Some(asr), tts);
+    // the phrase spoken, at 24 kHz
+    let spoken = |phrase: &str| -> Vec<i16> {
+        let mut pcm: Vec<i16> = Vec::new();
+        voices
+            .speak(
+                &moqui_llm::speak::Speech {
+                    text: phrase,
+                    language: Some("en"),
+                    ..Default::default()
+                },
+                &mut |frame| {
+                    pcm.extend(frame.iter().map(|sample| moqui_rtc::audio::to_i16(*sample)));
+                    true
+                },
+                &Call::within(Duration::from_secs(300)),
+            )
+            .unwrap_or_else(|error| panic!("{phrase:?} was not spoken: {error:?}"));
+        pcm
+    };
+    // 16 kHz speech transcribed as the worker's turns are, in pieces of 100 ms
+    let transcribed = |pcm16k: &[i16]| -> String {
+        let call = Call::within(Duration::from_secs(300));
+        let samples: Vec<f32> = pcm16k.iter().map(|sample| f32::from(*sample) / 32_768.0).collect();
+        let mut stream = voices.open_hearing(Some("en"), &call).expect("a stream");
+        for piece in samples.chunks(1_600) {
+            stream.push(piece, &call).expect("pushed");
+        }
+        stream.finish(&call).expect("finished").text()
+    };
+    // the speech as a caption hears it: a leg's 48 kHz frames, a second of silence around it, cut by captions' gate
+    let captioned = |pcm24k: &[i16]| -> String {
+        let mut leg = vec![0i16; 48_000];
+        leg.extend(moqui_audio::resample::resample(pcm24k, 24_000, 48_000));
+        leg.extend(vec![0i16; 48_000]);
+        let mut chunker = super::super::voice::Chunker::new();
+        let mut chunks = Vec::new();
+        for frame in leg.chunks(moqui_rtc::audio::FRAME) {
+            let mut frame = frame.to_vec();
+            frame.resize(moqui_rtc::audio::FRAME, 0);
+            chunks.extend(chunker.push(Some(&frame), Duration::from_secs(5)));
+        }
+        chunks.extend(chunker.finish());
+        chunks
+            .iter()
+            .map(|chunk| transcribed(chunk))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut wrong = Vec::new();
+    // text to speech says a name that opens the phrase badly on some seeds and devices ("Poo.", or nothing), which is
+    // its sampling and not the hearing under test: the names here have a word before them, as "hey" or "okay"
+    for (phrase, wakes) in [
+        ("Hey Pip, open today's orders.", true),
+        ("Okay Pip, what is due this week?", true),
+        ("Pipeline review is done.", false),
+    ] {
+        let text = captioned(&spoken(phrase));
+        let request = moqui_llm::name::addressed(&text, "Pip");
+        println!("  said {phrase:?}, heard {text:?}: {request:?}");
+        if request.is_some() != wakes {
+            wrong.push(format!("{phrase:?} heard as {text:?}"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(wrong.is_empty(), "the name was not told right: {wrong:?}");
 }

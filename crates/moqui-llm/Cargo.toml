@@ -15,6 +15,9 @@ publish.workspace = true
 # (src/local/engine.rs, models.rs); without it a local model that is not the fake answers notBuiltIn (src/local).
 [features]
 ml = ["dep:moqui-ml"]
+# The built-in engine on NVIDIA GPUs (candle's CUDA backend; `ml@device` `cuda` or `auto`). Needs the CUDA toolkit
+# (nvcc) to build; in no package (plans/Machine-Learning.md D19).
+cuda = ["ml", "moqui-ml/cuda"]
 
 [dependencies]
 moqui-core = { workspace = true, features = ["http"] }

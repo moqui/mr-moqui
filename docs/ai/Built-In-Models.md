@@ -298,7 +298,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. |
 | `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has), the default: CUDA in a `cuda` build, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19). Set `cpu` to keep a Mac's models off the GPU. |
+| `device` | `cpu`, `cuda`, `metal` or `auto` (the best this build has), the default: CUDA in a `cuda` build ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19). Set `cpu` to keep a Mac's models off the GPU. |
 | `isolation` | `in-process`; `worker` (a child process of the same binary) is later. |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
@@ -407,15 +407,17 @@ start and before each say and turn. A say waits between sentences while more tha
 The worker's turns use the level gate of captions (`rtc/voice.rs`), and its mouth shapes come from the audio's energy.
 The `speak` binding's `language` reaches a built-in model as its session's `language` option.
 
-Measured by its acceptance test (`cargo test -p moqui-host --lib -- --ignored --nocapture
-rtc::agent::tests::acceptance_`, a debug build with optimized dependencies, M1 Pro, 2026-12-06): a person's 5.5 s turn
-played into the call in real time, then a 70-character answer.
+Measured by its acceptance test (`cargo test -p moqui-host --lib -- --ignored --nocapture --exact
+rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models`, a debug build with optimized dependencies):
+a person's 5.5 s turn played into the call in real time, then a 70-character answer. The M1 Pro on 2026-12-06; the
+Ryzen 9 9900X on Linux, and its RTX 5070 Ti in a CUDA build ([A CUDA build](../Build-Test.md#a-cuda-build)), on
+2026-12-07.
 
-| §2.7 target | CPU + Accelerate (`ml@device` `cpu`) | Metal (`auto`) |
-| --- | --- | --- |
-| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met |
-| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met |
-| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly |
+| §2.7 target | M1 Pro CPU + Accelerate | M1 Pro Metal | Linux CPU | Linux CUDA |
+| --- | --- | --- | --- | --- |
+| First audio within 500 ms of `say` | 283 ms, met | 136 ms, met | 310 ms, met | 80 ms, met |
+| `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met |
+| The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly |
 
 ### `moqui models`
 

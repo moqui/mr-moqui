@@ -452,9 +452,13 @@ task_accept_all() {
     suite "moqui cli ignored tests" cargo test -p moqui --test cli -- --ignored
     suite "generation on both script engines" cargo test -p moqui-core --lib -- --ignored \
         screen::generate::tests::every_screens_widgets_generate_the_same_on_both_engines
-    # the voice agent on local: with the real speech models (plans/Machine-Learning.md M6); it skips without them
-    suite "the voice agent on local:" cargo test -p moqui-host --lib -- --ignored --nocapture \
-        rtc::agent::tests::acceptance_
+    # the voice agent on local: with the real speech models (plans/Machine-Learning.md M6), and the assistant's name
+    # heard through them (docs/ai/Assist.md); each skips without the models. A process each: the engine is registered
+    # once a process.
+    suite "the voice agent on local:" cargo test -p moqui-host --lib -- --ignored --nocapture --exact \
+        rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models
+    suite "the assistant's name through local speech" cargo test -p moqui-host --lib -- --ignored --nocapture --exact \
+        rtc::agent::tests::acceptance_the_name_wakes_through_the_local_speech_models
     if [ -n "${MOQUI_TEST_MYSQL:-}" ]; then
         suite "mysql driver network bounds" cargo test -p moqui-drivers --features mysql --lib -- --ignored mysql::
     fi

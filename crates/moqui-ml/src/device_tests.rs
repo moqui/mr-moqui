@@ -47,16 +47,50 @@ fn a_gpu_not_built_in_is_refused() {
     }
 }
 
+/// A driver that refuses the binary's PTX is named with what to do about it; another refusal is told as it is.
+#[test]
+fn a_cuda_device_that_refuses_the_kernels_says_why() {
+    let ptx = cuda_refused(
+        1,
+        "DriverError(CUDA_ERROR_UNSUPPORTED_PTX_VERSION, \"the provided PTX was compiled with an unsupported toolchain.\")",
+    );
+    assert!(
+        ptx.starts_with("cuda:1 cannot run this binary's kernels: DriverError"),
+        "{ptx}"
+    );
+    assert!(
+        ptx.contains("newer than the driver supports") && ptx.contains("update the driver"),
+        "{ptx}"
+    );
+    let other = cuda_refused(0, "out of memory");
+    assert_eq!(other, "cuda:0 cannot run this binary's kernels: out of memory");
+}
+
 /// With the metal feature on a Mac, the fused blocks give the CPU's answers on the GPU (within 1e-4).
 #[test]
 #[ignore = "needs --features metal and a Metal GPU; candle compiles its kernels first, about 10 s"]
 fn fused_blocks_run_on_metal_when_built() {
-    let Ok(gpu) = device(DeviceKind::Metal(0)) else {
+    if let Ok(gpu) = device(DeviceKind::Metal(0)) {
+        fused_blocks_give_the_cpus_answers_on(&gpu);
+    }
+}
+
+/// With the cuda feature and an NVIDIA GPU, the fused blocks give the CPU's answers on it (within 1e-4); a device that
+/// cannot run the binary's kernels fails with why.
+#[test]
+#[ignore = "needs --features cuda (and the CUDA toolkit to build) and an NVIDIA GPU"]
+fn fused_blocks_run_on_cuda_when_built() {
+    if !built_with().cuda {
         return;
-    };
+    }
+    let gpu = device(DeviceKind::Cuda(0)).unwrap_or_else(|e| panic!("{e}"));
+    fused_blocks_give_the_cpus_answers_on(&gpu);
+}
+
+fn fused_blocks_give_the_cpus_answers_on(gpu: &Device) {
     use crate::ops::{rms_norm, rope_at, scaled_dot_product_attention, RopeStyle, SdpaOptions};
     use crate::testdata::{assert_close, tensor};
-    let on = |name: &str| tensor("ops", name).to_device(&gpu).unwrap();
+    let on = |name: &str| tensor("ops", name).to_device(gpu).unwrap();
     let opts = SdpaOptions {
         causal: crate::ops::attention::Causal::TopLeft,
         ..Default::default()

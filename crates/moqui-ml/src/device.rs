@@ -17,9 +17,10 @@
 //! hardware the machine has beyond what this binary can use is hardware detection's, not this module's.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use candle_core::Device;
+use candle_core::{DType, Device, Tensor};
 
 use crate::error::{Error, Result};
 
@@ -90,8 +91,9 @@ pub fn built_with() -> BuiltWith {
     }
 }
 
-/// The device for `kind`, the same one for every caller in the process. An explicit GPU that was not built in or is not present is an error; `auto` falls back to the
-/// CPU without one.
+/// The device for `kind`, the same one for every caller in the process. An explicit GPU that was not built in, is not
+/// present or cannot run this binary's kernels is an error; `auto` falls back to the CPU without one (said once in the
+/// log when this binary has CUDA and its GPU cannot be used).
 pub fn device(kind: DeviceKind) -> Result<Device> {
     match kind {
         DeviceKind::Cpu => Ok(Device::Cpu),
@@ -100,8 +102,14 @@ pub fn device(kind: DeviceKind) -> Result<Device> {
         DeviceKind::Auto => {
             let built = built_with();
             if built.cuda {
-                if let Ok(d) = cuda(0) {
-                    return Ok(d);
+                match cuda(0) {
+                    Ok(d) => return Ok(d),
+                    Err(e) => {
+                        static SAID: AtomicBool = AtomicBool::new(false);
+                        if !SAID.swap(true, Ordering::Relaxed) {
+                            tracing::warn!("ml@device auto: {e}; the next device is used");
+                        }
+                    }
                 }
             }
             if built.metal {
@@ -120,7 +128,7 @@ pub fn device(kind: DeviceKind) -> Result<Device> {
 pub fn device_name(device: &Device) -> String {
     let opened = gpus()
         .iter()
-        .find(|(_, d)| d.same_device(device))
+        .find(|(_, opened)| opened.as_ref().is_ok_and(|d| d.same_device(device)))
         .map(|(kind, _)| *kind);
     match (device.location(), opened) {
         (candle_core::DeviceLocation::Cpu, _) => "cpu".to_string(),
@@ -140,9 +148,9 @@ fn kind_name(kind: DeviceKind) -> String {
     }
 }
 
-/// The GPU devices opened so far, by kind and ordinal.
-fn gpus() -> std::sync::MutexGuard<'static, HashMap<DeviceKind, Device>> {
-    static GPUS: OnceLock<Mutex<HashMap<DeviceKind, Device>>> = OnceLock::new();
+/// The GPU devices opened so far, by kind and ordinal, and why each one that could not be used could not.
+fn gpus() -> std::sync::MutexGuard<'static, HashMap<DeviceKind, std::result::Result<Device, String>>> {
+    static GPUS: OnceLock<Mutex<HashMap<DeviceKind, std::result::Result<Device, String>>>> = OnceLock::new();
     GPUS.get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -150,16 +158,21 @@ fn gpus() -> std::sync::MutexGuard<'static, HashMap<DeviceKind, Device>> {
 
 /// One device per GPU and ordinal for the whole process. candle gives each `Device::new_*` an id of its own, and tensors
 /// on two of them do not mix, so every session and the weight cache (keyed by the device's name) must get the same one.
-/// candle panics on an ordinal past the devices there are; that is an error here.
+/// candle panics on an ordinal past the devices there are; that is an error here. A device that could not be used is
+/// not tried again (opening one and probing it takes a while, and `auto` asks for each session).
 fn shared_gpu(kind: DeviceKind, make: impl FnOnce() -> Result<Device>) -> Result<Device> {
     let mut gpus = gpus();
-    if let Some(device) = gpus.get(&kind) {
-        return Ok(device.clone());
+    if let Some(opened) = gpus.get(&kind) {
+        return opened.clone().map_err(Error::Device);
     }
-    let device = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make))
-        .unwrap_or_else(|_| Err(Error::Device(format!("{} is not a device here", kind_name(kind)))))?;
-    gpus.insert(kind, device.clone());
-    Ok(device)
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make))
+        .unwrap_or_else(|_| Err(Error::Device(format!("{} is not a device here", kind_name(kind)))))
+        .map_err(|e| match e {
+            Error::Device(why) => why,
+            other => other.to_string(),
+        });
+    gpus.insert(kind, opened.clone());
+    opened.map_err(Error::Device)
 }
 
 fn metal(ordinal: usize) -> Result<Device> {
@@ -176,8 +189,32 @@ fn cuda(ordinal: usize) -> Result<Device> {
         return Err(Error::Device("this binary was not built with cuda".to_string()));
     }
     shared_gpu(DeviceKind::Cuda(ordinal), || {
-        Device::new_cuda(ordinal).map_err(|e| Error::Device(format!("cuda:{ordinal} is not available: {e}")))
+        let device =
+            Device::new_cuda(ordinal).map_err(|e| Error::Device(format!("cuda:{ordinal} is not available: {e}")))?;
+        // a device that opens may still refuse the kernels this binary carries: say so here, not at a model's load
+        probe(&device).map_err(|e| Error::Device(cuda_refused(ordinal, &e.to_string())))?;
+        Ok(device)
     })
+}
+
+/// One small computation on `device`: its kernels load and run.
+fn probe(device: &Device) -> candle_core::Result<()> {
+    Tensor::ones(4, DType::F32, device)?
+        .affine(2.0, 1.0)?
+        .to_vec1::<f32>()
+        .map(|_| ())
+}
+
+/// Why `cuda:<ordinal>` cannot be used when its probe failed with `error`. candle's kernels are PTX the driver compiles
+/// when they load; a driver older than the toolkit that wrote them refuses them (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`).
+fn cuda_refused(ordinal: usize, error: &str) -> String {
+    let hint = if error.contains("PTX") {
+        ". The CUDA toolkit this binary was built with is newer than the driver supports (nvidia-smi shows the \
+         driver's CUDA Version): build it with a toolkit no newer than that, or update the driver"
+    } else {
+        ""
+    };
+    format!("cuda:{ordinal} cannot run this binary's kernels: {error}{hint}")
 }
 
 #[cfg(test)]

@@ -321,8 +321,9 @@ build, with no features of its own.
 
 `mail` is `smtp` and `imap` together. The browser build has none of the core features, and no framework crate.
 
-Four more features are in no package; they are build options of any package (`./moq build --embed <level>`,
-`--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs)):
+Five more features are in no package; they are build options of any package (`./moq build --embed <level>`,
+`--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs); and
+`./moq build -- --features cuda`, [A CUDA build](#a-cuda-build)):
 
 | Feature | Crate | What it builds in |
 |---|---|---|
@@ -330,6 +331,23 @@ Four more features are in no package; they are build options of any package (`./
 | `embed-all` | host (`moqui-embedded/all`) | The production level with tests, plans and the dev and test sets |
 | `embed-opensearch` | host (`moqui-embedded/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
+| `cuda` | host (`moqui-llm`'s and `moqui-ml`'s `cuda`; includes `ml`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings), `ml@device`) |
+
+#### A CUDA build
+
+The packages are CPU builds (plans/Machine-Learning.md D19); a server with an NVIDIA GPU is its operator's own build,
+where the CUDA toolkit is: `./moq build -- --features cuda`. candle compiles its kernels with the toolkit's `nvcc` (found
+on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build machine has (`CUDA_COMPUTE_CAP`,
+such as `120`, for another), as PTX that the driver compiles when they load.
+
+- **The toolkit must not be newer than the driver.** A driver takes PTX up to its own CUDA version (`nvidia-smi`'s
+  "CUDA Version"); toolkit 13.3 PTX on a 13.2 driver is refused (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`). Build with a
+  toolkit no newer than the driver, or update the driver. The engine tries a kernel when it opens the device: with
+  `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged once and the CPU is used.
+- **Checks.** `cargo test -p moqui-ml --features cuda --lib -- --ignored device::tests::fused_blocks_run_on_cuda` (the
+  fused blocks against the CPU's answers), and the speech acceptance tests with `--features cuda` and
+  `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA build
+  of `moqui-ml` where the toolkit is.
 
 #### When a feature is left out
 
@@ -967,7 +985,8 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   radio to a real server's, on fake radios, and one message once IP returns, Chat-Mesh CM9) and `monitor_tui` (its sweep of every monitoring and report
   screen in the terminal); a new module of them is added there
   and here; moqui-core's sweep of screen generation on both script engines; and moqui-host's voice agent on `local:`
-  with the real speech models, `rtc::agent::tests::acceptance_`, which skips without them) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
+  and the assistant's name heard through the real speech models, `rtc::agent::tests::acceptance_*`, each run in a
+  process of its own since the engine is registered once a process, and skipped without the models) or opt-in `[[test]]`s (`gate3`, `gate3_browser`, `client_browser`, `tui_screens`). `./moq accept-all` runs them, and no
   regression command does.
 - **Who runs it.** `./moq accept-all` on a schedule (nightly, or weekly while it is long) and before a release, with
   `--junit` for a dated summary. An agent runs an acceptance test only when the user asks, or when it adds or changes
