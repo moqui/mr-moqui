@@ -777,11 +777,16 @@ fn untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types() {
     }
 
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
-    // Crates cargo lists in the lock only as optional dependencies no build turns on (the user's, 2026-12-07,
-    // plans/ML-Burn-Engine.md §5, open point 6): Burn's remote backend, burn-dispatch's `remote` feature, which
-    // moqui-ml's features never name (`cargo tree -p moqui-ml --features burn-cuda -i burn-remote` prints nothing),
-    // names rmp-serde. A deserializer any other crate names fails.
-    let never_built = ["burn-remote"];
+    // The dependents each deserializer may have, all of them Burn's (the user's, 2026-12-07, plans/ML-Burn-Engine.md
+    // §5, open point 6; the default build links no Burn crate): rmp-serde by Burn's remote backend, burn-dispatch's
+    // `remote` feature, which no build turns on (`cargo tree -p moqui-ml --features burn-cuda -i burn-remote` prints
+    // nothing); ciborium by Burn's own files, read by Burn alone, never request data (burn-pack's packed models, and on
+    // the GPUs burn-cubecl-fusion's and CubeCL's kernel cache under `<models>/.kernels`). A deserializer any other
+    // crate names fails.
+    let allowed: &[(&str, &[&str])] = &[
+        ("rmp-serde", &["burn-remote"]),
+        ("ciborium", &["burn-pack", "burn-cubecl-fusion", "cubecl-environment"]),
+    ];
     let dependents = |name: &str| -> Vec<&str> {
         lock.split("[[package]]")
             .filter(|block| block.contains(&format!("\n \"{name}\",")) || block.contains(&format!("\n \"{name} ")))
@@ -808,8 +813,9 @@ fn untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types() {
     ] {
         if lock.contains(&format!("\nname = \"{name}\"\n")) {
             let by = dependents(name);
+            let may = allowed.iter().find(|(n, _)| *n == name).map_or(&[][..], |(_, by)| *by);
             assert!(
-                !by.is_empty() && by.iter().all(|d| never_built.contains(d)),
+                !by.is_empty() && by.iter().all(|d| may.contains(d)),
                 "{name} is linked (by {by:?})"
             );
         }
