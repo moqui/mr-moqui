@@ -5464,6 +5464,7 @@ dependencies = [
  "tar",
  "tracing",
  "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]

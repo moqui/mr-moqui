@@ -609,42 +609,63 @@ mod cluster {
         );
         let mut options = StartOptions::new(CLI_MAX_CONNECTIONS);
         options.install_dir = Some(shared_install_dir(runtime_dir, &dir));
-        options.password = sealed_password(runtime_dir);
+        options.password = sealed_password(runtime_dir, &dir)?;
         Ok(options)
     }
 
     /// The cluster's superuser password from the runtime's `seal.json` (plans/archive/Sealed-Secrets.md S4), for `save-db`,
     /// `load-save` and a test snapshot: the seal this process opened already, else the runtime's own opened with no
-    /// operator (an automatic method). `None` with no seal, one that needs an operator, or no password in it: the
-    /// cluster's own `pgpass` then, as a cluster made before S4 has it.
-    fn sealed_password(runtime_dir: &Path) -> Option<SuperuserPassword> {
+    /// operator (an automatic method). `None` with no seal, an ephemeral one, or no password in it: the cluster's own
+    /// `pgpass` then, as a cluster made before S4 has it.
+    ///
+    /// A seal that does not open (one that needs an operator, a `seal.json` that is not read) falls back to that
+    /// `pgpass` only when the cluster in `dir` has one, with a warning. Otherwise it is an error: with no password the
+    /// start would write a new `pgpass` the cluster does not know, and fail to connect to a postmaster that is serving.
+    fn sealed_password(runtime_dir: &Path, dir: &Path) -> Result<Option<SuperuserPassword>, Error> {
         use moqui_core::seal::{file, keeper_for, keeper_of, secrets, Mode, SealConf};
+        let not_open = |reason: String| {
+            if dir.join("pgpass").is_file() {
+                tracing::warn!("{reason}: the cluster's password is read from its pgpass");
+                Ok(None)
+            } else {
+                Err(Error::new(format!(
+                    "{reason}, and the cluster has no pgpass: open the seal first (the server's operator, or the \
+                     desktop app for its node)"
+                )))
+            }
+        };
         let keeper = match keeper_of(runtime_dir) {
             Some(keeper) => keeper,
             None => {
                 if !file::path_in(runtime_dir).exists() {
-                    return None;
+                    return Ok(None);
                 }
                 let purpose = moqui_core::context::conf_env::instance_purpose();
-                let keeper = keeper_for(runtime_dir, SealConf::with_purpose(&purpose))
-                    .map_err(|err| tracing::error!("The seal of {}: {err}", runtime_dir.display()))
-                    .ok()?;
+                let keeper = match keeper_for(runtime_dir, SealConf::with_purpose(&purpose)) {
+                    Ok(keeper) => keeper,
+                    Err(err) => return not_open(format!("The seal of {}: {err}", runtime_dir.display())),
+                };
                 if let Err(err) = keeper.start(Mode::Unattended) {
-                    tracing::error!(
-                        "The seal of {} did not open with no operator ({err}): the cluster's password is not read \
-                         from it",
+                    return not_open(format!(
+                        "The seal of {} did not open with no operator ({err})",
                         runtime_dir.display()
-                    );
-                    return None;
+                    ));
                 }
                 keeper
             }
         };
-        if !keeper.is_unsealed() || keeper.is_ephemeral() {
-            return None;
+        if keeper.is_ephemeral() {
+            return Ok(None);
         }
-        let value = keeper.bootstrap_secret(secrets::DATASOURCE_PASSWORD).ok()??;
-        String::from_utf8(value.to_vec()).ok().map(SuperuserPassword)
+        if !keeper.is_unsealed() {
+            return not_open(format!("The seal of {} is closed", runtime_dir.display()));
+        }
+        let Some(value) = keeper.bootstrap_secret(secrets::DATASOURCE_PASSWORD)? else {
+            return Ok(None);
+        };
+        String::from_utf8(value.to_vec())
+            .map(|password| Some(SuperuserPassword(password)))
+            .map_err(|_| Error::new("the embedded cluster's password in the seal is not UTF-8"))
     }
 
     /// The one theseus install of a runtime ([`super::install_dir`]), shared by the entity, search and sim clusters.
@@ -921,7 +942,16 @@ mod cluster {
         #[cfg(not(unix))]
         let _ = &owned;
         install(&settings.installation_dir)?;
-        let mut server = PostgreSQL::new(settings);
+        // PostgreSQL's own drop stops a live postmaster, one another process owns too, so the cluster wraps it before
+        // anything here can return an error: an adopted postmaster then outlives a failed adoption (a wrong password,
+        // a failed reload), and one this start launched is stopped on the way out
+        let mut cluster = EmbeddedCluster {
+            data_dir: settings.data_dir.clone(),
+            server: std::mem::ManuallyDrop::new(PostgreSQL::new(settings)),
+            stopped: adopt_port.is_none(),
+            adopted: adopt_port.is_some(),
+        };
+        let server = &mut *cluster.server;
         provide_libxml2(server.settings())?;
         let set_up = server.setup();
         drop(initdb_guard);
@@ -946,28 +976,20 @@ mod cluster {
             server
                 .start()
                 .map_err(|err| embedded("start embedded postgres", data_dir, err))?;
+            cluster.stopped = false;
             write_owner(&server.settings().data_dir);
         }
-        let data_dir = server.settings().data_dir.clone();
         let exists = server
             .database_exists(DATABASE)
-            .map_err(|err| embedded("check embedded database", &data_dir, err))?;
+            .map_err(|err| embedded("check embedded database", &cluster.data_dir, err))?;
         if !exists {
             server
                 .create_database(DATABASE)
-                .map_err(|err| embedded("create embedded database", &data_dir, err))?;
+                .map_err(|err| embedded("create embedded database", &cluster.data_dir, err))?;
         }
         let password = server.settings().password.clone();
-        let driver = driver_for(&server, &password, DATABASE);
-        Ok((
-            EmbeddedCluster {
-                server: std::mem::ManuallyDrop::new(server),
-                data_dir,
-                stopped: false,
-                adopted: adopt_port.is_some(),
-            },
-            driver,
-        ))
+        let driver = driver_for(server, &password, DATABASE);
+        Ok((cluster, driver))
     }
 
     /// `postgres` needs `libxml2.so.2`. When the host lacks it, [`crate::xmlshim`] puts a shim in the install's

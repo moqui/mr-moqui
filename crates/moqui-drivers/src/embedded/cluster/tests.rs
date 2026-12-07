@@ -488,6 +488,10 @@ fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_ope
     let password = "the-sealed-superuser-password-7f3a";
     {
         let (mut cluster, driver) = EmbeddedCluster::start_with(&dir, &with(password)).unwrap();
+        // adopting it with another password fails, and leaves the postmaster serving
+        let owner = postmaster_pid(cluster.data_dir());
+        assert!(EmbeddedCluster::start_with(&dir, &with("not-the-password")).is_err());
+        assert!(process_live(owner), "a failed adoption stopped the postmaster");
         let mut conn = driver.connect_postgres().unwrap();
         conn.execute("CREATE TABLE kept (n int)", &[]).unwrap();
         conn.execute("INSERT INTO kept (n) VALUES (?)", &[Value::I32(7)])
@@ -529,6 +533,32 @@ fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_ope
     let mut conn = driver.connect_postgres().unwrap();
     let rows = conn.query("SELECT n FROM kept", &[]).unwrap();
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
+}
+
+/// `save-db` and `load-save` on a runtime whose seal is closed (a passphrase seal no operator opened): the cluster's
+/// `pgpass` when it has one, as a cluster made before S4 does, else an error, never a new `pgpass` the postmaster does
+/// not know.
+#[test]
+fn a_closed_seal_falls_back_to_pgpass_only_when_the_cluster_has_one() {
+    use moqui_core::seal::{keeper_for, Init, MethodKind, Mode, SealConf};
+    let runtime = temp_cluster_dir();
+    let _guard = DirGuard(runtime.clone());
+    let dir = runtime.join("db").join("embedded");
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = keeper_for(&runtime, SealConf::with_purpose("production")).unwrap();
+    keeper.start(Mode::Operator).unwrap();
+    keeper
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(zeroize::Zeroizing::new("a closed seal's passphrase".to_string())),
+        })
+        .unwrap();
+    keeper.seal();
+    let err = sealed_password(&runtime, &dir).unwrap_err();
+    assert!(err.to_string().contains("no pgpass"), "{err}");
+    assert!(!dir.join("pgpass").exists());
+    std::fs::write(dir.join("pgpass"), "a-cluster-made-before-s4").unwrap();
+    assert!(sealed_password(&runtime, &dir).unwrap().is_none());
 }
 
 static RELATIVE_CLUSTER_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
