@@ -48,6 +48,14 @@ process.
   person is asked first, since the seal file may have been swapped. The sidecar gets the answers over its stdin, a
   Unix socket (`moqui --parent-seal`), on Linux and macOS; a Windows sidecar, and one `MOQUI_DESKTOP_MOQUI` names,
   starts as a plain server, which needs a seal that opens with no operator.
+- **A Windows sidecar and the seal:** the app has no channel to a Windows sidecar's seal: Rust's standard library makes
+  no `socketpair` there, and the protocol (`moqui_host::parent_seal`, length-prefixed JSON frames) would need a named
+  pipe the app creates for the child, with an ACL of the user's own (not built). Such a sidecar runs as the `moqui`
+  binary's server does on a host with no Unix socket: a production node with a passphrase seal, or none yet, does not
+  start, and the splash page shows why ("is opened by an operator on the server's operator socket", or "a production
+  server starts only with its seal, and this host has no operator socket to make one"). Run the node in process there
+  (the default; the tray's node item switches back), which the app opens as on the other systems, or give the runtime a
+  seal of an automatic method that needs no operator (`seal@method` `kms` or `transit`, Run-Deploy, Sealed start).
 - **Stop:** the app holds the node's stdin open, and the node runs with `moqui_stop_on_stdin_close=true`
   (`crates/moqui-host/src/http.rs`), so closing it, or the app ending however it ends, stops the node gracefully.
   Then SIGTERM after 30 seconds, then a kill after 10 more.
