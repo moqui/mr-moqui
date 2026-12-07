@@ -297,7 +297,7 @@ impl Keeper {
         };
         let mut seal = seal.clone();
         seal.keyring = Some(keyring);
-        file::stage(&self.path, &seal)?.commit()?;
+        file::stage(&self.path, &mut seal, root)?.commit()?;
         inner.file = Some(seal);
         tracing::warn!(
             "Made the keyring of a seal from before it (plans/archive/Sealed-Secrets.md S1): export the recovery bundle again \
@@ -327,7 +327,7 @@ impl Keeper {
         if !edit(keyring)? {
             return Ok(());
         }
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         // a version cached from before the change (its floor, its generation) is read again
         changed();

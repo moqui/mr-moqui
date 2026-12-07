@@ -55,7 +55,7 @@ impl Keeper {
         }
         let mut seal = seal.clone();
         seal.v2_only.insert(entity.to_string());
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         Ok(())
     }
@@ -81,7 +81,7 @@ impl Keeper {
         }
         let mut seal = seal.clone();
         seal.v2_only.clear();
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         Ok(())
     }

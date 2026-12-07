@@ -162,7 +162,7 @@ impl Keeper {
             name.to_string(),
             seal_bootstrap(&bootstrap_key(root), name, generation, value),
         );
-        file::stage(&self.path, &seal)?.commit()?;
+        file::stage(&self.path, &mut seal, root)?.commit()?;
         inner.file = Some(seal);
         Ok(())
     }
@@ -199,7 +199,7 @@ impl Keeper {
         let mut seal = seal.clone();
         seal.bootstrap
             .insert(name.to_string(), seal_bootstrap(&key, name, 1, &value));
-        file::stage(&self.path, &seal)?.commit()?;
+        file::stage(&self.path, &mut seal, root)?.commit()?;
         inner.file = Some(seal);
         Ok(value)
     }
@@ -226,7 +226,7 @@ impl Keeper {
         }
         let mut seal = seal.clone();
         seal.bootstrap.remove(name);
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         Ok(true)
     }
@@ -278,7 +278,7 @@ impl Keeper {
         let key = Key32::random(&mut OsRng);
         let mut seal = seal.clone();
         seal.secret_value_key = Some(seal_secret_value_key(root, 1, &key));
-        file::stage(&self.path, &seal)?.commit()?;
+        file::stage(&self.path, &mut seal, root)?.commit()?;
         inner.file = Some(seal);
         Ok(key)
     }

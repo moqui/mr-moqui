@@ -878,6 +878,7 @@ impl Keeper {
         match self.unwrap_automatic(&inner, kind, &conf) {
             Ok(root) => {
                 self.opened(&mut inner, root);
+                self.add_mac(&mut inner);
                 tracing::info!("Unsealed by the {} method", kind.name());
                 Ok(Start::Unsealed)
             }
@@ -1027,7 +1028,7 @@ impl Keeper {
             Some(recovery)
         };
         let held = file::lock(&self.path)?;
-        let seal = SealFile {
+        let mut seal = SealFile {
             format: file::FORMAT.to_string(),
             version: file::VERSION,
             created: jiff::Timestamp::now().to_string(),
@@ -1048,8 +1049,10 @@ impl Keeper {
             v2_only: std::collections::BTreeSet::new(),
             // fixed here: an outer node never takes another zone's seal (S6)
             zone: Some(conf.zone.name().to_string()),
+            // set as it is written
+            mac: None,
         };
-        if !file::stage(&self.path, &seal)?.commit_new(&held)? {
+        if !file::stage(&self.path, &mut seal, &root)?.commit_new(&held)? {
             // another process made this runtime's seal first: use that one
             inner.file = file::load(&self.path)?;
             let other = inner
@@ -1122,7 +1125,7 @@ impl Keeper {
             .as_ref()
             .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
         let root = methods::automatic(kind)?.unwrap(&file.method, conf)?;
-        check_root(file, &root)?;
+        check_root(file, &root, OpenedBy::Method)?;
         Ok(root)
     }
 
@@ -1144,6 +1147,47 @@ impl Keeper {
         self.unsealed.store(true, Ordering::SeqCst);
         self.changed.notify_all();
         crate::security_events::note(crate::security_events::UNSEAL, "the root key is open");
+    }
+
+    /// Write `seal` over this runtime's file, with its MAC under the open root key (`file::stage`); the caller holds the
+    /// file's lock.
+    ///
+    /// # Errors
+    ///
+    /// Sealed, or the file cannot be written.
+    fn write(&self, inner: &Inner, seal: &mut SealFile) -> Result<(), Error> {
+        let root = inner
+            .root
+            .as_ref()
+            .ok_or_else(|| Error::new("sealed: seal.json is written only while unsealed"))?;
+        file::stage(&self.path, seal, root)?.commit()
+    }
+
+    /// Write the open seal's file with its MAC when it has none: a seal written before it, opened as [`check_root`]
+    /// lets one be (the dev seal, or by its recovery shares). A failure is logged; the next unseal tries again.
+    fn add_mac(&self, inner: &mut Inner) {
+        let (Some(root), Some(seal)) = (inner.root.as_ref(), inner.file.as_ref()) else {
+            return;
+        };
+        if seal.mac.is_some() {
+            return;
+        }
+        let mut seal = seal.clone();
+        let written = file::lock(&self.path).and_then(|_held| file::stage(&self.path, &mut seal, root)?.commit());
+        match written {
+            Ok(()) => {
+                if seal.method_kind() == MethodKind::Dev.name() {
+                    tracing::info!("Wrote the MAC of the dev seal's file, written before it");
+                } else {
+                    tracing::warn!(
+                        "Alert: this seal's file had no MAC (written before it) and was opened by its recovery shares: \
+                         it has one now"
+                    );
+                }
+                inner.file = Some(seal);
+            }
+            Err(err) => tracing::error!("Could not write the MAC of {}: {err}", self.path.display()),
+        }
     }
 
     /// One unseal step: an automatic method's unseal, a passphrase, or a share.
@@ -1193,7 +1237,7 @@ impl Keeper {
                     .as_ref()
                     .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
                 match methods::passphrase::unwrap(&file.method, &passphrase, &conf)? {
-                    Some(root) => check_root(file, &root).map(|()| Some(root)),
+                    Some(root) => check_root(file, &root, OpenedBy::Method).map(|()| Some(root)),
                     None => Err(self.wrong_entry(&mut inner, &conf, "passphrase")),
                 }
             }
@@ -1213,6 +1257,7 @@ impl Keeper {
         match opened {
             Ok(Some(root)) => {
                 self.opened(&mut inner, root);
+                self.add_mac(&mut inner);
                 tracing::info!("Unsealed by an operator ({})", kind.name());
             }
             Ok(None) => {}
@@ -1292,7 +1337,12 @@ impl Keeper {
         } else {
             methods::shamir::unwrap(&file.method, &shares)?
         };
-        check_root(&file, &root)?;
+        let by = if kind == "recovery" {
+            OpenedBy::Recovery
+        } else {
+            OpenedBy::Method
+        };
+        check_root(&file, &root, by)?;
         Ok(Some(root))
     }
 
@@ -1442,7 +1492,7 @@ impl Keeper {
         }
         seal.recovery = Some(prepared.recovery);
         seal.generation += 1;
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         tracing::warn!("Kept a new set of recovery shares: the old ones no longer open this seal");
         Ok(())
@@ -1503,13 +1553,37 @@ fn marker_of(path: &Path) -> PathBuf {
     path.with_file_name("sealed-by-operator")
 }
 
-/// Check that `root` is the root key `file` names.
-fn check_root(file: &SealFile, root: &RootKey) -> Result<(), Error> {
+/// How a root key was unwrapped, for [`check_root`]: by the seal's method, or by its recovery shares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenedBy {
+    Method,
+    Recovery,
+}
+
+/// Check that `root` is the root key `file` names, and that the file is as a keeper holding that key wrote it: its MAC
+/// ([`SealFile::mac_for`]) matches. A file with no MAC, written before it, passes only as the dev seal (whose file holds
+/// its root key anyway) or opened by its recovery shares; [`Keeper::add_mac`] then writes it.
+fn check_root(file: &SealFile, root: &RootKey, by: OpenedBy) -> Result<(), Error> {
     use subtle::ConstantTimeEq as _;
-    if bool::from(root.id().as_bytes().ct_eq(file.root_id.as_bytes())) {
-        Ok(())
-    } else {
-        Err(Error::new("the unwrapped key is not this seal's root key"))
+    if !bool::from(root.id().as_bytes().ct_eq(file.root_id.as_bytes())) {
+        return Err(Error::new("the unwrapped key is not this seal's root key"));
+    }
+    match &file.mac {
+        Some(mac) if file.mac_matches(mac, root)? => Ok(()),
+        Some(_) => {
+            tracing::error!(
+                "Alert: seal.json does not match its MAC: it was changed by something other than the keeper"
+            );
+            Err(Error::new(
+                "seal.json was changed outside the keeper (its MAC does not match): put back the file the server \
+                 wrote, or restore the recovery bundle",
+            ))
+        }
+        None if by == OpenedBy::Recovery || file.method_kind() == MethodKind::Dev.name() => Ok(()),
+        None => Err(Error::new(
+            "seal.json has no MAC, written before it: open it once with its recovery shares (`moqui operator unseal \
+             --recovery`), which writes it",
+        )),
     }
 }
 

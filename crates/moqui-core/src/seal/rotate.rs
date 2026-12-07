@@ -125,7 +125,7 @@ impl Keeper {
             return Err(self.wrong_entry(inner, &conf, "recovery share"));
         };
         let root = recovery::open_root(&key, &recovery)?;
-        check_root(seal, &root)?;
+        check_root(seal, &root, super::OpenedBy::Recovery)?;
         Ok((root, key))
     }
 
@@ -160,7 +160,7 @@ impl Keeper {
         let old = seal.method_kind().to_string();
         seal.method = method;
         seal.generation += 1;
-        file::stage(&self.path, &seal)?.commit()?;
+        file::stage(&self.path, &mut seal, &root)?.commit()?;
         inner.file = Some(seal);
         self.opened(&mut inner, root);
         tracing::warn!(
@@ -212,8 +212,8 @@ impl Keeper {
         self.refresh(&mut inner, &held)?;
         // the old root key's proof seed, which signs the new proof key for a manager (Vault-Instances §4.4)
         let previous = inner.root.as_ref().map(super::unsealed_proof_seed);
-        let (seal, root, issued) = self.rotated(&mut inner, &request)?;
-        file::stage(&self.path, &seal)?.commit()?;
+        let (mut seal, root, issued) = self.rotated(&mut inner, &request)?;
+        file::stage(&self.path, &mut seal, &root)?.commit()?;
         inner.file = Some(seal);
         self.opened(&mut inner, root);
         inner.previous_proof = previous;

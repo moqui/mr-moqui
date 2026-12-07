@@ -50,7 +50,14 @@ impl Keeper {
         // a member's own edge key stays with that member: a member restored from this bundle makes its own (S4)
         let keyring_id = seal.keyring.as_ref().map(|keyring| keyring.id.clone());
         let mut seal = seal.clone();
-        seal.bootstrap.remove(super::secrets::EDGE_MEMBER_KEY);
+        if seal.bootstrap.remove(super::secrets::EDGE_MEMBER_KEY).is_some() {
+            // the file changed, so its MAC is made again; exported sealed, the bundle has none, and the recovery shares
+            // open it (`check_root`)
+            seal.mac = match inner.root.as_ref() {
+                Some(root) => Some(seal.mac_for(root)?),
+                None => None,
+            };
+        }
         let seal: Value =
             serde_json::to_value(&seal).map_err(|err| Error::new(format!("seal.json does not serialize: {err}")))?;
         let bundle = json!({
@@ -80,8 +87,11 @@ impl Keeper {
             ));
         }
         let mut seal = SealFile::parse(&bundle["seal"].to_string())?;
-        // another member's edge key, from a bundle made before it was left out: this member makes its own
-        seal.bootstrap.remove(super::secrets::EDGE_MEMBER_KEY);
+        // another member's edge key, from a bundle made before it was left out: this member makes its own. The file no
+        // longer matches its MAC, so the recovery shares open it (`check_root`)
+        if seal.bootstrap.remove(super::secrets::EDGE_MEMBER_KEY).is_some() {
+            seal.mac = None;
+        }
         let kind = MethodKind::parse(seal.method_kind())?;
         if kind == MethodKind::Dev && self.conf().production() {
             return Err(super::dev_refused());
@@ -112,7 +122,8 @@ impl Keeper {
                 "this runtime has a seal already; a bundle is restored only on a clean runtime",
             ));
         }
-        if !file::stage(&self.path, &seal)?.commit_new(&held)? {
+        // the bundle's MAC is checked at its first unseal, which needs its root key
+        if !file::stage_as_is(&self.path, &seal)?.commit_new(&held)? {
             return Err(Error::new("another process made this runtime's seal at the same time"));
         }
         tracing::warn!(

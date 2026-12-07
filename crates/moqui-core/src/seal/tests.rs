@@ -215,7 +215,7 @@ fn a_write_stopped_before_its_rename_leaves_the_old_file() {
     let mut changed = SealFile::parse(&before).unwrap();
     changed.generation = 7;
     // a crash: the staged file is left on disk and never renamed
-    std::mem::forget(file::stage(&scratch.seal_path(), &changed).unwrap());
+    std::mem::forget(file::stage_as_is(&scratch.seal_path(), &changed).unwrap());
     assert_eq!(std::fs::read_to_string(scratch.seal_path()).unwrap(), before);
     // a temporary file this new may be another process's write in progress: it stays
     let temps = || {
@@ -514,7 +514,7 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
     // stopped before the rename: the new file was staged and never put in place
     {
         let mut inner = lock(&keeper.inner);
-        let (seal, _, _) = keeper
+        let (mut seal, root, _) = keeper
             .rotated(
                 &mut inner,
                 &rotate::RotateRoot {
@@ -524,7 +524,7 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
             )
             .unwrap();
         assert_ne!(seal.root_id, old_root);
-        std::mem::forget(file::stage(&scratch.seal_path(), &seal).unwrap());
+        std::mem::forget(file::stage(&scratch.seal_path(), &mut seal, &root).unwrap());
     }
     assert_eq!(std::fs::read_to_string(scratch.seal_path()).unwrap(), old_text);
     let after_crash = reopen(&scratch, "production");
@@ -582,7 +582,8 @@ fn a_bootstrap_secret_moved_to_another_name_does_not_open() {
     assert_eq!(seal.bootstrap["b"].generation, 2);
     let moved = seal.bootstrap["a"].clone();
     seal.bootstrap.insert("b".to_string(), moved);
-    file::stage(&scratch.seal_path(), &seal).unwrap().commit().unwrap();
+    // written as the keeper writes, its MAC set: the value's own binding to its name refuses it
+    keeper.write(&lock(&keeper.inner), &mut seal).unwrap();
     let reopened = reopen(&scratch, "test");
     reopened.start(Mode::Operator).unwrap();
     assert_eq!(reopened.bootstrap_secret("a").unwrap().unwrap().as_slice(), b"first");
@@ -1136,4 +1137,146 @@ fn rotate_root_is_refused_when_the_cluster_members_cannot_be_read() {
     let peers = || Some(Ok(vec!["m2".to_string()]));
     assert!(rotate::cluster_check(peers(), false).is_err());
     assert_eq!(rotate::cluster_check(peers(), true).unwrap(), vec!["m2".to_string()]);
+}
+
+const MAC_PASSPHRASE: &str = "correct horse battery";
+
+/// Each recovery share of `shares` in turn, the last answer.
+fn enter_recovery(keeper: &Keeper, shares: &[Zeroizing<String>]) -> Result<Status, Error> {
+    let mut last = Err(Error::new("no share entered"));
+    for share in shares {
+        last = keeper.unseal(UnsealInput::Recovery(Zeroizing::new(share.to_string())));
+    }
+    last
+}
+
+/// `seal.json` as the keeper wrote it, its MAC set: an edit of a field outside the wrapped values, made without the
+/// root key (its zone, `v2_only`, generation, keyring generations, the method's settings or kind), is refused at the
+/// next unseal by the recovery shares, and by the passphrase where the passphrase still unwraps the root key.
+#[test]
+fn a_seal_file_edited_outside_the_keeper_is_refused() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    let issued = init(&made, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    drop(made);
+    let written = std::fs::read_to_string(scratch.seal_path()).unwrap();
+    assert!(SealFile::parse(&written).unwrap().mac.is_some());
+    type Edit = Box<dyn Fn(&mut SealFile)>;
+    let edits: Vec<(&str, bool, Edit)> = vec![
+        ("zone", true, Box::new(|seal| seal.zone = Some("outer".to_string()))),
+        (
+            "v2_only",
+            true,
+            Box::new(|seal| {
+                seal.v2_only.insert("moqui.Some".to_string());
+            }),
+        ),
+        ("generation", true, Box::new(|seal| seal.generation += 5)),
+        (
+            "keyring",
+            true,
+            Box::new(|seal| {
+                let keyring = seal.keyring.as_mut().unwrap();
+                keyring.generations.insert("field".to_string(), 9);
+            }),
+        ),
+        // the passphrase's cost is in its key's derivation, so the passphrase no longer unwraps the root key
+        (
+            "method setting",
+            false,
+            Box::new(|seal| drop(seal.method.insert("t".to_string(), Value::from(9)))),
+        ),
+        ("mac", true, Box::new(|seal| seal.mac = Some(encode(&[7_u8; 32])))),
+    ];
+    for (what, passphrase_opens, edit) in edits {
+        let mut seal = SealFile::parse(&written).unwrap();
+        edit(&mut seal);
+        file::stage_as_is(&scratch.seal_path(), &seal)
+            .unwrap()
+            .commit()
+            .unwrap();
+        let keeper = reopen(&scratch, "test");
+        keeper.set_base_delay(Duration::from_millis(1));
+        let by_passphrase = keeper
+            .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            by_passphrase.contains("changed outside the keeper"),
+            passphrase_opens,
+            "{what}: {by_passphrase}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        let by_shares = enter_recovery(&keeper, &issued.recovery_shares[..3])
+            .unwrap_err()
+            .to_string();
+        assert!(by_shares.contains("changed outside the keeper"), "{what}: {by_shares}");
+        assert!(!keeper.is_unsealed(), "{what}");
+    }
+    std::fs::write(scratch.seal_path(), &written).unwrap();
+    let keeper = reopen(&scratch, "test");
+    keeper
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(keeper.is_unsealed());
+}
+
+/// A seal written before its MAC: the dev seal gets one at its next start; any other is refused by its method and
+/// opened by its recovery shares, which write it, and its method opens it after.
+#[test]
+fn a_seal_written_before_its_mac_gets_one_as_dev_or_by_its_recovery_shares() {
+    cheap_passphrases();
+    let strip = |scratch: &Scratch| {
+        let mut seal = file::load(&scratch.seal_path()).unwrap().unwrap();
+        seal.mac = None;
+        file::stage_as_is(&scratch.seal_path(), &seal)
+            .unwrap()
+            .commit()
+            .unwrap();
+    };
+    let dev = Scratch::new();
+    keeper(&dev, "dev").start(Mode::Operator).unwrap();
+    strip(&dev);
+    assert_eq!(reopen(&dev, "dev").start(Mode::Operator).unwrap(), Start::Unsealed);
+    assert!(file::load(&dev.seal_path()).unwrap().unwrap().mac.is_some());
+
+    let scratch = Scratch::new();
+    let issued = init(&keeper(&scratch, "test"), MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    strip(&scratch);
+    let keeper = reopen(&scratch, "test");
+    let refused = keeper
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("has no MAC") && refused.contains("--recovery"),
+        "{refused}"
+    );
+    enter_recovery(&keeper, &issued.recovery_shares[2..5]).unwrap();
+    assert!(keeper.is_unsealed());
+    assert!(file::load(&scratch.seal_path()).unwrap().unwrap().mac.is_some());
+    let next = reopen(&scratch, "test");
+    next.unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(next.is_unsealed());
+}
+
+/// A recovery bundle carries the seal's MAC, and the seal it restores opens by its method.
+#[test]
+fn a_bundle_carries_the_seal_files_mac() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    init(&made, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    let bundle: Value = serde_json::from_str(&made.export_bundle().unwrap()).unwrap();
+    let mac = bundle["seal"]["mac"].as_str().unwrap().to_string();
+    assert_eq!(Some(mac), made.seal_file().unwrap().mac);
+    let other = Scratch::new();
+    let restored = keeper(&other, "test");
+    restored.restore(&bundle.to_string()).unwrap();
+    restored
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(restored.is_unsealed());
 }

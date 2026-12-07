@@ -1666,6 +1666,18 @@ settings are read from the conf files only: an environment name or `runtime/.env
 error logged. The `tpm` program is never taken
 from `seal.json`, so a restored bundle cannot name a program to run.
 
+**The file's MAC.** Outside the wrapped values, `seal.json` is plain text: its method and the method's settings (a
+passphrase's Argon2 cost among them), its generation, zone, `v2_only` list and keyring generations. Each write the
+server makes sets `mac`, an HMAC-SHA256 of the rest of the file under a key derived from the root key, and each unseal
+checks it once the root key is unwrapped: a file edited by anything but the server is refused ("changed outside the
+keeper"), by the method and by the recovery shares alike; put back the file the server wrote, or restore the recovery
+bundle. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
+only when its recovery shares open it (`moqui operator unseal --recovery`), since its own method is refused while it
+has none. A recovery bundle carries the MAC. The MAC does not cover a whole `seal.json` put back from before (its own
+MAC is valid, so an older file undoes a `rekey` or lowers the keyring generations), nor a whole file replaced by one
+made under a root key its writer knows; keep `db/` writable by the server's user alone ([Remaining-Work, the
+seal](../plans/Remaining-Work.md#sessions-notifications-and-security)).
+
 **Zones** (`seal@zone`, plans/archive/Sealed-Secrets.md §1, S6): `inner` for BOSS (the system of record), `outer` for PASS or
 an edge node, `all-in-one` (the default) for both in one process. The zone is recorded in `seal.json` at init and fixed
 there, as the method is: a conf that names another later is ignored and logged, and a node moves to another zone only
