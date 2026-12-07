@@ -963,7 +963,8 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
     let id = &field.id;
     let width = field.value_width.max(4);
     let focus_key = session.focus_id();
-    let after = |paint: &mut Painter, used: usize, key: &str| {
+    // the marks after a part of the value that ends `used` columns from its start, on row `y`
+    let after_at = |paint: &mut Painter, used: usize, key: &str, y: usize| {
         let mut col = x + u16::try_from(used).unwrap_or(0);
         if session.is_dirty(key) {
             col += u16::try_from(paint.text(col, y, paint.theme.glyph(Glyph::Changed), Look::role(Role::Changed), 1))
@@ -982,6 +983,40 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
         // A value Assist filled is tagged, so color is not the only cue (plan 4.11).
         if session.assist_filled(key) {
             paint.text(col, y, " Assist", Look::role(Role::Info), 7);
+        }
+    };
+    let after = |paint: &mut Painter, used: usize, key: &str| after_at(paint, used, key, y);
+    // from – thru of a range of dates, `width` columns from column `at` of row `row`
+    let from_thru = |paint: &mut Painter, at: u16, row: usize, width: usize| {
+        let half = width.saturating_sub(3) / 2;
+        let from = format!("{id}#from");
+        let thru = format!("{id}#thru");
+        paint.spot(&from, at, row);
+        let used = input(paint, session, &from, at, row, half, false, false);
+        after_at(paint, used + usize::from(at - x), &from, row);
+        let thru_x = at + u16::try_from(half + 3).unwrap_or(0);
+        paint.text(
+            at + u16::try_from(half + 1).unwrap_or(0),
+            row,
+            "–",
+            Look::role(Role::Muted),
+            1,
+        );
+        paint.spot(&thru, thru_x, row);
+        let used = input(paint, session, &thru, thru_x, row, half, false, false);
+        after_at(paint, used + usize::from(thru_x - x), &thru, row);
+    };
+    // the choice of a date period or a time range takes the first row; its dates go beside it, or under it when the
+    // field has a second row for them (`layout::lay_field`)
+    let dates_at = |width: usize| {
+        if field.rows > 1 {
+            (x, y + 1, width)
+        } else {
+            (
+                x + u16::try_from(PERIOD_WIDTH + 2).unwrap_or(0),
+                y,
+                width.saturating_sub(PERIOD_WIDTH + 2),
+            )
         }
     };
     match widget {
@@ -1047,25 +1082,8 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
             );
             after(paint, used, &key);
             if chosen.is_empty() {
-                let rest_x = x + u16::try_from(PERIOD_WIDTH + 2).unwrap_or(0);
-                let rest = width.saturating_sub(PERIOD_WIDTH + 2);
-                let half = rest.saturating_sub(3) / 2;
-                let from = format!("{id}#from");
-                let thru = format!("{id}#thru");
-                paint.spot(&from, rest_x, y);
-                let used = input(paint, session, &from, rest_x, y, half, false, false);
-                after(paint, used + usize::from(rest_x - x), &from);
-                let thru_x = rest_x + u16::try_from(half + 3).unwrap_or(0);
-                paint.text(
-                    rest_x + u16::try_from(half + 1).unwrap_or(0),
-                    y,
-                    "–",
-                    Look::role(Role::Muted),
-                    1,
-                );
-                paint.spot(&thru, thru_x, y);
-                let used = input(paint, session, &thru, thru_x, y, half, false, false);
-                after(paint, used + usize::from(thru_x - x), &thru);
+                let (at, row, room) = dates_at(width);
+                from_thru(paint, at, row, room);
             }
         }
         Widget::TimeRange { choices, .. } => {
@@ -1093,22 +1111,8 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
                 PERIOD_WIDTH,
             );
             after(paint, used, &key);
-            let rest_x = x + u16::try_from(PERIOD_WIDTH + 2).unwrap_or(0);
-            let half = width.saturating_sub(PERIOD_WIDTH + 2).saturating_sub(3) / 2;
-            paint.spot(&from, rest_x, y);
-            let used = input(paint, session, &from, rest_x, y, half, false, false);
-            after(paint, used + usize::from(rest_x - x), &from);
-            let thru_x = rest_x + u16::try_from(half + 3).unwrap_or(0);
-            paint.text(
-                rest_x + u16::try_from(half + 1).unwrap_or(0),
-                y,
-                "–",
-                Look::role(Role::Muted),
-                1,
-            );
-            paint.spot(&thru, thru_x, y);
-            let used = input(paint, session, &thru, thru_x, y, half, false, false);
-            after(paint, used + usize::from(thru_x - x), &thru);
+            let (at, row, room) = dates_at(width);
+            from_thru(paint, at, row, room);
         }
         Widget::DateFind { .. } | Widget::RangeFind { .. } => {
             let half = width.saturating_sub(3) / 2;

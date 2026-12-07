@@ -441,7 +441,8 @@ pub struct LaidField {
     pub mode: LabelMode,
     /// Columns for the value, brackets included.
     pub value_width: usize,
-    /// Rows of the value: a text area's rows, else 1.
+    /// Rows of the value: a text area's rows, a date period's or time range's two when its dates go under its choice,
+    /// else 1.
     pub rows: usize,
     /// Wrapped guidance below the value; it is not an editable part of the field.
     pub hint: Vec<String>,
@@ -1739,6 +1740,8 @@ fn lay_field(id: &str, title: &str, widget: &Widget, mode: LabelMode, label_widt
         Widget::TextArea { .. } => text_area_rows(widget),
         Widget::Radio { options, .. } => radio_layout(options, natural.min(room)).height(),
         Widget::Display { text, .. } => wrap(text, room).len().max(1),
+        // the choice, then from – thru on a row of their own when the two dates do not fit beside it
+        Widget::DatePeriod { .. } | Widget::TimeRange { .. } if room < natural => 2,
         _ => 1,
     };
     LaidField {

@@ -7,7 +7,7 @@
      360                 │ ┃ Fallbacks for style-guide section 8: number cards are q-card with text-overline and text-h5 until number-card exists; the muted caption class is     │
      Task                │ ┃ text-grey-7/text-grey-5 by mode until m-muted exists; chart colors are read from the --q-* brand variables when the chart draws.                     │
      Board               │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-     Calendar            │ Bin period . . : [ __________] – [___________]
+     Calendar            │ Bin period . . : [Range          ▾]  [___________] – [___________]
      Split               │ Artifact type  : [                    ▾]
      Settings            │ Artifact name  : [____________________]
      Wizard              │ < Run >
@@ -47,4 +47,4 @@
                          │   <today-4> 09:00:00 AT_ENTITY           list        moqui.basic.Enumeration                 20    1,180   59.0    236    0
 ─────────────────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Bin period
- F1=Help  Alt+Enter=Save  F3=Back  F5=Refresh  F9=Menu  Esc=Cancel  #=Number links  Ctrl+Q=Quit  Ctrl+K=Go to  F6=Create  Alt+P=Mouse
+ F1=Help  F4=Prompt  F3=Back  F5=Refresh  F9=Menu  Esc=Cancel  #=Number links  Ctrl+Q=Quit  Ctrl+K=Go to  F6=Create  Alt+P=Mouse
