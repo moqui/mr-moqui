@@ -32,6 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod common;
+
 use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{
     Engine, EngineConfig, EngineHooks, Mode, ModelSpec, Pcm, Request, Response, Session, Transcript,
@@ -291,6 +293,7 @@ fn engine(log: &Log, device: DeviceKind) -> Engine {
             .ok()
             .and_then(|t| t.parse().ok())
             .unwrap_or(0),
+        engine: common::test_engine(),
         device,
         call_timeout: Duration::from_secs(600),
         heap_floor_mb: 64,
@@ -471,7 +474,7 @@ fn the_prompt_holds_a_pad_per_audio_token_with_the_encoders_rows_and_the_helpers
     let script = scratch.0.join("checks.js");
     std::fs::write(&script, CHECKS).expect("checks.js");
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let session = engine
         .open(
             &spec("tiny-asr", Mode::Chat, script, &model, json!({}), 256),
@@ -602,7 +605,7 @@ fn transcribe_decodes_to_the_end_token_forces_a_language_and_cuts_long_audio_int
     let model = scratch.0.join("tiny-asr");
     tiny_model(&model, false);
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let script = ml_dir().join("qwen3_asr.js");
     let base = spec("tiny-asr", Mode::Stt, script.clone(), &model, json!({}), 256);
     let session = engine.open(&base, "test", json!({})).expect("opens");
@@ -701,7 +704,7 @@ fn a_stream_gives_partials_at_most_once_a_second_commits_past_its_cap_and_holds_
     let model = scratch.0.join("tiny-asr");
     tiny_model(&model, false);
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let measured = measured(&scratch.0);
     let base = spec("tiny-asr", Mode::Stt, measured.clone(), &model, json!({}), 256);
     let session = engine.open(&base, "test", json!({})).expect("opens");
@@ -720,7 +723,13 @@ fn a_stream_gives_partials_at_most_once_a_second_commits_past_its_cap_and_holds_
             assert!(partial.segments.is_empty() && partial.language.is_none());
         }
     }
-    assert_eq!(ran, [9, 19]);
+    // the first at a second of audio, then each a second or more later: [9, 19] where a partial computes in under a
+    // second; a slower device (Burn's Metal, its per-operation dispatch) waits for as much audio as one took
+    assert_eq!(ran.first(), Some(&9), "{ran:?}");
+    assert!(ran.windows(2).all(|w| w[1] - w[0] >= 10), "{ran:?}");
+    if common::tiny_device() == DeviceKind::Cpu {
+        assert_eq!(ran, [9, 19]);
+    }
     let last = finish(&session);
     assert_eq!(
         last,
@@ -785,7 +794,7 @@ fn transcribe_holds_no_tensors_after_a_call() {
     let model = scratch.0.join("tiny-asr");
     tiny_model(&model, false);
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let measured = spec(
         "tiny-asr",
         Mode::Stt,
@@ -853,23 +862,6 @@ fn wer(got: &str, want: &str) -> f64 {
     row[a.len()] as f64 / b.len().max(1) as f64
 }
 
-/// Where the real model runs: the CPU at f32 (with Accelerate in an `accelerate` build), and in a metal build Metal at
-/// f32 and at the checkpoint's bf16, with whether the text must equal the reference's (bf16's rounding may change a
-/// word, so it is held to the word error rate only).
-fn devices() -> Vec<(&'static str, DeviceKind, Value, bool)> {
-    let cpu = if cfg!(feature = "accelerate") {
-        "cpu+accelerate f32"
-    } else {
-        "cpu f32"
-    };
-    let mut list = vec![(cpu, DeviceKind::Cpu, json!({}), true)];
-    if cfg!(feature = "metal") {
-        list.push(("metal f32", DeviceKind::Metal(0), json!({"dtype": "f32"}), true));
-        list.push(("metal bf16", DeviceKind::Metal(0), json!({}), false));
-    }
-    list
-}
-
 fn real_spec(mode: Mode, script: PathBuf, settings: Value) -> ModelSpec {
     let dir = find_up("runtime/models/qwen3-asr-0.6b").expect("needs runtime/models/qwen3-asr-0.6b");
     let mut s = spec("qwen3-asr-0.6b", mode, script, &dir, settings, 2048);
@@ -913,7 +905,13 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
     let scratch = Scratch::new("real");
     let ids_script = scratch.0.join("ids.js");
     std::fs::write(&ids_script, IDS).expect("ids.js");
-    for (name, device, settings, strict) in devices() {
+    for common::RealDevice {
+        name,
+        kind: device,
+        settings,
+        strict,
+    } in common::real_devices()
+    {
         let log = Log::default();
         let engine = engine(&log, device);
         let model = real_spec(Mode::Stt, ml_dir().join("qwen3_asr.js"), settings.clone());
@@ -1022,7 +1020,9 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
         if strict && cases[0].0 == "fox16k.wav" {
             assert_eq!(final_text, fox_text, "{name}: the stream's final text");
         } else {
-            assert!(wer(&final_text, &fox_text) <= 0.1, "{name}: {final_text:?}");
+            // as written or as spoken, as the one-shot check takes it (the Opus copy gives the words spoken)
+            let error = wer(&final_text, &fox_text).min(wer(&final_text, spoken));
+            assert!(error <= 0.1, "{name}: {final_text:?}");
         }
         drop(session);
         engine.shutdown();

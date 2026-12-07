@@ -66,6 +66,12 @@ function run(model, rows) {
     })
 }
 
+// Whether the session's device compiles its kernels at run time (Burn's GPUs): then the load warms them.
+function compiles() {
+    const device = ec.ml.devices().find(d => d.default)
+    return !!(device && device.compiles)
+}
+
 ;({
     load(weights, conf) {
         const c = conf || {}
@@ -74,7 +80,7 @@ function run(model, rows) {
         const tf = T.load(sd, T.config(json, c.transformer))
         const tok = ec.ml.tokenizer(file(weights, "tokenizer.json"))
         const pad_id = tok.token_to_id("<|endoftext|>")
-        return {
+        const model = {
             tf,
             tok,
             pad_id: pad_id === null ? 0 : pad_id,
@@ -83,6 +89,9 @@ function run(model, rows) {
             batch_tokens: c.batch_tokens || 4096,
             dims: c.dims || null
         }
+        // a padded batch of two, so the first call finds its kernels compiled
+        if (compiles()) run(model, [encode(model, "warm"), encode(model, "the kernels, compiled at load")])
+        return model
     },
 
     embed(model, texts, opts) {

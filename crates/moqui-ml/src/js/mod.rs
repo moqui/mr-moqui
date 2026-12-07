@@ -116,7 +116,8 @@ pub type DeviceReport = Arc<dyn Fn(&Device) -> serde_json::Value + Send + Sync>;
 
 static DEVICE_REPORT: RwLock<Option<DeviceReport>> = RwLock::new(None);
 
-/// Replaces `ec.ml.devices()`'s answer for every runtime installed from now on, process-wide.
+/// Replaces `ec.ml.devices()`'s answer for every runtime installed from now on, process-wide. Its entries keep the
+/// default's fields (`name`, `kind`, `default`, `compiles`: the framework's scripts warm a `compiles` device at load).
 pub fn set_device_report(report: DeviceReport) {
     *DEVICE_REPORT.write().unwrap_or_else(PoisonError::into_inner) = Some(report);
 }
@@ -153,6 +154,19 @@ fn device_report(device: &Device) -> serde_json::Value {
             "kind": name,
             "default": current == full,
             "accelerate": name == "cpu" && built.accelerate && device.engine() == crate::tensor::Engine::Candle,
+            // Burn's GPUs compile their kernels at run time (a model warms its common shapes at load)
+            "compiles": name != "cpu" && device.engine() == crate::tensor::Engine::Burn,
+        }));
+    }
+    // the session's own device when it is not the first of its kind (cuda:1): listed too, as the default
+    if !list.iter().any(|d| d["default"] == true) {
+        let kind = current.split(':').next().unwrap_or("cpu").to_string();
+        list.push(serde_json::json!({
+            "name": current,
+            "kind": kind,
+            "default": true,
+            "accelerate": false,
+            "compiles": !device.is_cpu() && device.engine() == crate::tensor::Engine::Burn,
         }));
     }
     serde_json::Value::Array(list)

@@ -62,6 +62,8 @@ MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=metal cargo test -p moqui-ml --fe
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
 cargo test -p moqui-ml --test qwen3_asr                 # the speech to text script (tests/qwen3_asr.rs)
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)
+MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn-metal --test qwen3_text -- --ignored --nocapture
+cargo test -p moqui-ml --features burn-metal --test kernel_cache   # Burn's kernels kept under the models location
 cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul
 cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture  # a decoder step's projections and layer
 ```
@@ -72,6 +74,11 @@ The catalog, store, session and engine design and settings, and the framework's 
 `tests/qwen3_audio_libs.rs` runs the framework's audio libraries (`runtime/components/base/framework/ml/lib`, see
 [JS-ML, Libraries](../../docs/dev/JS-ML.md#libraries)) on tiny random weights, and with `--ignored` on the real ones
 against `testdata/qwen3_audio`, printing timings (`MOQUI_ML_TEST_DEVICE=metal` with `--features metal` for the GPU).
+
+The model tests (`tests/qwen3_*.rs`, `tests/m0b.rs`) share `tests/common`: the engine from `MOQUI_ML_TEST_ENGINE`,
+the tiny-weight tests on `MOQUI_ML_TEST_DEVICE`, and the real models on every device of that engine this build has
+(on Burn Flex, and Metal, Vulkan and CUDA in their features' builds), or on `MOQUI_ML_TEST_DEVICE`'s alone when it
+names a GPU.
 
 `MOQUI_ML_TEST_ENGINE` (`candle`, the default, or `burn`) and `MOQUI_ML_TEST_DEVICE` (`cpu`, the default, `cuda`,
 `vulkan`, `metal`) choose the device of the lib tests (`ec.ml`'s, the fused blocks', the weights' and the Burn arm's own:

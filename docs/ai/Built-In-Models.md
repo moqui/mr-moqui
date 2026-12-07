@@ -190,7 +190,11 @@ these models are bound by it at batch 1; 4 compute threads did as well as 6):
 Models are kept under `ml@models-location` (the runtime's `models/` by default; the desktop and the phone use their app
 data directory), one directory per id with each file at its repository-relative path. That is exactly what
 `hf download <repository> --local-dir <models-location>/<id>` makes, so files copied in by hand on an air-gapped
-server are found as they are (`hf`'s own `.cache` directory is ignored).
+server are found as they are (`hf`'s own `.cache` directory is ignored). On the Burn engine's GPUs
+(`ml@engine` `burn`), CubeCL keeps the kernels it compiles and its autotune results in `.kernels` there, so a model's
+kernels are built once per machine; deleting it costs only the next start's compile. On such a GPU (its
+`ec.ml.devices()` entry `compiles`) the framework's embedder and reranker run a short batch at load, so a first call
+does not wait for the compile.
 
 ```
 models/

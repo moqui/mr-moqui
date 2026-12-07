@@ -141,6 +141,12 @@ function schema_labels(schema) {
     return []
 }
 
+// Whether the session's device compiles its kernels at run time (Burn's GPUs): then the load warms them.
+function compiles() {
+    const device = ec.ml.devices().find(d => d.default)
+    return !!(device && device.compiles)
+}
+
 ;({
     load(weights, conf) {
         const c = conf || {}
@@ -149,7 +155,7 @@ function schema_labels(schema) {
         const tf = T.load(sd, T.config(json, c.transformer))
         const tok = ec.ml.tokenizer(file(weights, "tokenizer.json"))
         const pad_id = tok.token_to_id("<|endoftext|>")
-        return {
+        const model = {
             tf,
             tok,
             pad_id: pad_id === null ? 0 : pad_id,
@@ -162,6 +168,10 @@ function schema_labels(schema) {
             max_tokens: c.max_tokens || 8192,
             batch_tokens: c.batch_tokens || 4096
         }
+        // a padded batch of two, so the first call finds its kernels compiled
+        if (compiles())
+            score(model, [prompt(model, YES_NO_TASK, "warm", "up"), prompt(model, LABEL_TASK, "the kernels", "compiled at load")])
+        return model
     },
 
     // No fixed labels: the caller gives them, or a schema does.

@@ -29,7 +29,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use moqui_ml::device::{device, DeviceKind, Engine};
+mod common;
+
 use moqui_ml::js::{install, MlEnv};
 use moqui_ml::tensor::{Device, Tensor};
 use quickjs_oxide::engine::api::core::{
@@ -296,7 +297,7 @@ fn encoder_js(config: &str) -> String {
 fn the_encoder_counts_tokens_as_the_reference_does() {
     let dir = TempDir::new("enc");
     let config = tiny_encoder(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     let reference = fixture("encoder.json");
     let lengths = usizes(&reference["lengths"]);
     let out = js.json(&format!(
@@ -317,7 +318,7 @@ fn the_encoder_counts_tokens_as_the_reference_does() {
 fn the_encoder_gives_a_row_per_token_and_its_windows_are_independent() {
     let dir = TempDir::new("enc");
     let config = tiny_encoder(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     let out = js.json(&format!(
         "{}
          const shapes = [37, 100, 101, 546, 1650].map((n) => ec.ml.scope(() => [enc.encode(feats(n, n)).shape, enc.tokens_for(n)]));
@@ -357,7 +358,7 @@ fn the_encoder_gives_a_row_per_token_and_its_windows_are_independent() {
 fn the_encoder_leaves_no_tensors_behind() {
     let dir = TempDir::new("enc");
     let config = tiny_encoder(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     let out = js.json(&format!(
         "{}
          const counts = [];
@@ -483,7 +484,7 @@ fn codec_js(config: &str) -> String {
 fn the_codec_gives_a_hop_of_samples_per_frame() {
     let dir = TempDir::new("codec");
     let config = tiny_codec(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     let out = js.json(&format!(
         "{}
          const lengths = [1, 7, 20].map((n) => codec.decode(codes(n, n)).length);
@@ -504,7 +505,7 @@ fn the_codec_gives_a_hop_of_samples_per_frame() {
 fn the_codec_stream_equals_the_whole_decode() {
     let dir = TempDir::new("codec");
     let config = tiny_codec(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     // 20 frames pushed 1, 1, 3, 1, 5, 2, 7 at a time, past the sliding window of 6
     let out = js.json(&format!(
         "{}
@@ -573,7 +574,7 @@ fn the_codec_stream_equals_the_whole_decode() {
 fn a_long_codec_stream_stays_one_pass() {
     let dir = TempDir::new("codec");
     let config = tiny_codec(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     // 240 frames, 40 windows of 6, pushed in uneven pieces; positions stay bounded in the stream, absolute in one pass
     let out = js.json(&format!(
         "{}
@@ -597,7 +598,7 @@ fn a_long_codec_stream_stays_one_pass() {
 fn the_codec_decodes_in_the_references_chunks() {
     let dir = TempDir::new("codec");
     let config = tiny_codec(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     // chunks of 8 frames with 3 of context: [0, 8), [8, 16) with 5..8 before it, [16, 20) with 13..16
     let out = js.json(&format!(
         "{}
@@ -625,7 +626,7 @@ fn the_codec_decodes_in_the_references_chunks() {
 fn the_codec_leaves_no_tensors_behind() {
     let dir = TempDir::new("codec");
     let config = tiny_codec(&dir.0);
-    let js = runtime(&dir.0, Device::Cpu);
+    let js = runtime(&dir.0, common::device(common::tiny_device()));
     let out = js.json(&format!(
         "{}
          const c = ec.ml.keep(ec.ml.scope(() => codes(30, 2)));
@@ -657,12 +658,7 @@ fn find_up(rel: &str) -> Option<PathBuf> {
 }
 
 fn test_device() -> Device {
-    let name = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".to_string());
-    let engine = match std::env::var("MOQUI_ML_TEST_ENGINE") {
-        Ok(e) if !e.trim().is_empty() => e.parse().expect("an engine name"),
-        _ => Engine::Candle,
-    };
-    device(engine, DeviceKind::parse(&name).expect("a device name")).expect("the device")
+    common::device(common::tiny_device())
 }
 
 /// A 16-bit mono WAV's samples and rate.

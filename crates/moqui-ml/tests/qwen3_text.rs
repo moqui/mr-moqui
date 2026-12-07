@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod common;
+
 use moqui_ml::catalog::Catalog;
 use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{EmbedKind, Engine, EngineConfig, EngineHooks, Mode, ModelSpec, Request, Response, Session};
@@ -139,6 +141,7 @@ fn engine(log: &Log, device: DeviceKind) -> Engine {
     let config = EngineConfig {
         max_concurrent: 2,
         threads: bench_threads().unwrap_or(0),
+        engine: common::test_engine(),
         device,
         call_timeout: Duration::from_secs(600),
         heap_floor_mb: 64,
@@ -257,7 +260,7 @@ fn the_embedder_on_tiny_weights_gives_transformers_vectors_batched_or_not() {
         .map(floats)
         .collect();
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let script = ml_dir().join("qwen3_embed.js");
     let base = spec("tiny-embed", Mode::Embed, script.clone(), &model, json!({}), 256);
     let session = engine.open(&base, "test", json!({})).expect("opens");
@@ -403,7 +406,7 @@ fn the_transformer_pads_either_side_decodes_over_its_cache_and_chunks_attention_
     let script = dir.join("checks.js");
     std::fs::write(&script, TRANSFORMER_CHECKS).expect("checks.js");
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let checks = spec("tiny-lm", Mode::Embed, script, &model, json!({}), 256);
     let session = engine.open(&checks, "test", json!({})).expect("opens");
     let texts: Vec<String> = ["The quick brown fox jumps over the lazy dog.", "Hello, world!", "a"]
@@ -439,7 +442,7 @@ fn the_reranker_on_tiny_weights_scores_labels_and_yes_or_no_as_transformers() {
         .max_by(|a, b| expected[*a].total_cmp(&expected[*b]))
         .expect("a best label");
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
     let script = ml_dir().join("qwen3_rerank.js");
     let base = spec("tiny-rerank", Mode::Classify, script, &model, json!({}), 256);
     let session = engine.open(&base, "test", json!({})).expect("opens");
@@ -534,7 +537,7 @@ fn truncation_keeps_the_embedders_end_token_and_cuts_only_the_rerankers_middle()
     let dir = scratch("truncation");
     let tok = Tokenizer::from_file(&testdata("tokenizer.json")).expect("tokenizer");
     let log = Log::default();
-    let engine = engine(&log, DeviceKind::Cpu);
+    let engine = engine(&log, common::tiny_device());
 
     // The embedder: a text over max_tokens keeps its first max_tokens - 1 ids and the end token, so its vector is that
     // of the text those ids spell (which ends with the end token in turn), not of the uncut text.
@@ -692,18 +695,6 @@ fn models(id: &str) -> PathBuf {
     crate_dir().join("../../runtime/models").join(id)
 }
 
-/// Where the real models run: the CPU (f32), and in a metal build Metal at f32 and at the checkpoint's own bf16, with
-/// whether the numbers are held to the reference's tolerance (bf16 is checked looser: its rounding moves P(yes) by a
-/// few hundredths).
-fn devices() -> Vec<(&'static str, DeviceKind, Value, bool)> {
-    let mut list = vec![("cpu f32", DeviceKind::Cpu, json!({}), true)];
-    if cfg!(feature = "metal") {
-        list.push(("metal f32", DeviceKind::Metal(0), json!({"dtype": "f32"}), true));
-        list.push(("metal bf16", DeviceKind::Metal(0), json!({}), false));
-    }
-    list
-}
-
 fn real_spec(id: &str, mode: Mode, script: &str, settings: Value) -> ModelSpec {
     let dir = models(id);
     assert!(dir.join("model.safetensors").is_file(), "needs runtime/models/{id}");
@@ -729,7 +720,13 @@ fn the_real_qwen3_embedding_matches_sentence_transformers() {
         .iter()
         .map(floats)
         .collect();
-    for (name, device, settings, strict) in devices() {
+    for common::RealDevice {
+        name,
+        kind: device,
+        settings,
+        strict,
+    } in common::real_devices()
+    {
         let model = real_spec("qwen3-embedding-0.6b", Mode::Embed, "qwen3_embed.js", settings);
         let log = Log::default();
         let engine = engine(&log, device);
@@ -797,7 +794,13 @@ fn the_real_qwen3_reranker_matches_transformers() {
     let best = (0..want_labels.len())
         .max_by(|a, b| want_labels[*a].total_cmp(&want_labels[*b]))
         .expect("best");
-    for (name, device, settings, strict) in devices() {
+    for common::RealDevice {
+        name,
+        kind: device,
+        settings,
+        strict,
+    } in common::real_devices()
+    {
         let model = real_spec("qwen3-reranker-0.6b", Mode::Classify, "qwen3_rerank.js", settings);
         let tolerance = if strict { 0.01 } else { 0.05 };
         let log = Log::default();

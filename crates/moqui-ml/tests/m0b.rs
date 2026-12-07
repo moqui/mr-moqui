@@ -20,7 +20,8 @@
 //! cargo test -p moqui-ml --release --test m0b [--features accelerate|metal] -- --ignored --nocapture --exact embed
 //! ```
 //!
-//! `MOQUI_ML_TEST_DEVICE` (`cpu`, `metal`), `MOQUI_M0B_DTYPE` (`f32`; `bf16` is the checkpoint's own on Metal) and
+//! `MOQUI_ML_TEST_ENGINE` (`candle`, `burn`), `MOQUI_ML_TEST_DEVICE` (`cpu`, `metal`, and on Burn `vulkan`, `cuda`),
+//! `MOQUI_M0B_DTYPE` (`f32`; on a GPU another is the checkpoint's own, `bf16` here, or `f16` asked for) and
 //! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs. Each test prints
 //! `M0B {...}`, one JSON line of its numbers.
 //!
@@ -39,6 +40,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+mod common;
 
 use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{
@@ -79,18 +82,29 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The device, the settings that give the dtype, and a label: `cpu f32`, `cpu+accelerate f32`, `metal f32`, `metal
-/// bf16`.
+/// bf16`; on Burn `burn flex f32`, `burn metal bf16`, ….
 fn target() -> (DeviceKind, Value, String) {
     let device = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
     let dtype = std::env::var("MOQUI_M0B_DTYPE").unwrap_or_else(|_| "f32".into());
-    match device.as_str() {
-        "metal" => {
-            let settings = if dtype == "f32" {
-                json!({"dtype": "f32"})
-            } else {
+    let burn = common::test_engine() == moqui_ml::device::Engine::Burn;
+    let engine = if burn { "burn " } else { "" };
+    match DeviceKind::parse(&device).expect("MOQUI_ML_TEST_DEVICE") {
+        gpu @ (DeviceKind::Metal(_) | DeviceKind::Vulkan(_) | DeviceKind::Cuda(_)) => {
+            // the checkpoint's own (bf16) unless another is asked for
+            let settings = if dtype == "bf16" {
                 json!({})
+            } else {
+                json!({ "dtype": dtype })
             };
-            (DeviceKind::Metal(0), settings, format!("metal {dtype}"))
+            (gpu, settings, format!("{engine}{device} {dtype}"))
+        }
+        _ if burn => {
+            let settings = if dtype == "f32" {
+                json!({})
+            } else {
+                json!({"dtype": dtype})
+            };
+            (DeviceKind::Cpu, settings, format!("burn flex {dtype}"))
         }
         _ => {
             let cpu = if cfg!(feature = "accelerate") {
@@ -151,6 +165,7 @@ fn engine(log: &Log, device: DeviceKind, max_concurrent: usize) -> Engine {
         max_concurrent,
         caller_session_share: max_concurrent,
         threads: threads(),
+        engine: common::test_engine(),
         device,
         call_timeout: Duration::from_secs(1800),
         load_timeout: Duration::from_secs(600),

@@ -454,6 +454,11 @@ impl Engine {
     /// An engine with `config`; sizes the compute pool (once per process) and starts the idle unloader.
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
         let compute_threads = super::pool::init_compute_pool(config.threads);
+        // Burn's GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the
+        // default a test leaves, keeps CubeCL's own)
+        if config.engine == crate::tensor::Engine::Burn && config.models_location.is_absolute() {
+            crate::device::set_kernel_cache(&config.models_location.join(".kernels"));
+        }
         let inner = Arc::new(Inner {
             config,
             hooks,

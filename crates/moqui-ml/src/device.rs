@@ -260,6 +260,33 @@ mod burn_gpu {
     }
 }
 
+/// Where Burn's GPU backends keep what CubeCL compiles and autotunes, so a model's kernels are built once per machine
+/// and not again at each start (plans/ML-Burn-Engine.md §2, Kernel cache): `dir`, the models location's `.kernels`,
+/// never a workspace's `target/` (CubeCL's default) nor the user's cache. Set it before a Burn GPU opens (opening one
+/// compiles its probe's kernels): the caller that opens the device does (moqui-llm's engine), and `session::Engine::new`
+/// again, which changes nothing when it is already there. The setting is the process's (CubeCL's environment is one);
+/// it takes the place of a `cubecl.toml`'s `[environment] path`. Each change makes CubeCL drop what it holds in
+/// memory (and on CUDA keep its loaded modules), so it is made only when the directory differs. A directory that
+/// cannot be made is logged and CubeCL keeps its default; in a build without a Burn GPU backend it does nothing.
+pub fn set_kernel_cache(dir: &std::path::Path) {
+    #[cfg(any(feature = "burn-cuda", feature = "burn-vulkan", feature = "burn-metal"))]
+    {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            tracing::warn!("the kernel cache {}: {e}; CubeCL's default is used", dir.display());
+            return;
+        }
+        // CubeCL's runtime configuration (a cubecl.toml, else its defaults) loads once, at the first device, and
+        // sets its own root then: loaded first here, so the root set after it is the one that stays
+        use burn::cubecl::config::{CubeClRuntimeConfig, RuntimeConfig};
+        let _ = CubeClRuntimeConfig::get();
+        if burn::cubecl::environment::root() != dir {
+            burn::cubecl::environment::set_root(dir);
+        }
+    }
+    #[cfg(not(any(feature = "burn-cuda", feature = "burn-vulkan", feature = "burn-metal")))]
+    let _ = dir;
+}
+
 /// The name of a device as [`DeviceKind::parse`] reads it (`cpu`, `metal:0`, `cuda:1`, `vulkan:0`), so that a name
 /// passed back gives the same device of the same engine. A GPU is named by the ordinal it was opened with: candle's own
 /// `gpu_id` for Metal is the device's registry id, not its ordinal.

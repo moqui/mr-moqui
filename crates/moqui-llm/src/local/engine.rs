@@ -370,6 +370,10 @@ impl BuiltIn {
         hooks: EngineHooks,
     ) -> BuiltIn {
         let config = settings.engine_config();
+        // Burn's kernel cache before its GPU opens (opening one compiles its probe's kernels)
+        if config.engine == moqui_ml::device::Engine::Burn && config.models_location.is_absolute() {
+            moqui_ml::device::set_kernel_cache(&config.models_location.join(".kernels"));
+        }
         let cpu = moqui_ml::device::device(config.engine, config.device).map_or(true, |device| device.is_cpu());
         let stopping = Arc::new(AtomicBool::new(false));
         BuiltIn {

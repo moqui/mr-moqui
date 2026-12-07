@@ -2485,8 +2485,11 @@ interface MoquiMl {
     einsum(equation: string, operands: MoquiTensor[]): MoquiTensor;
     hann_window(n: number, options?: MoquiMlPlace & { periodic?: boolean }): MoquiTensor;
     manual_seed(seed: number): void;
-    /** The devices this binary can compute on, the session's marked `default`. */
-    devices(): { name: string; kind: string; default: boolean; [key: string]: unknown }[];
+    /**
+     * The devices this binary can compute on, the session's marked `default`; `compiles` when the device compiles its
+     * kernels at run time (Burn's GPUs), so a model warms its common shapes at load.
+     */
+    devices(): { name: string; kind: string; default: boolean; compiles: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
     load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean }): MoquiMlStateDict;
