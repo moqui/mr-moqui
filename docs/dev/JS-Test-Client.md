@@ -279,6 +279,7 @@ Every call blocks until it is done; there is no `await`. Conditions are plain va
 | `load(opts)`, `parallel(n, fn, args, opts)` | Virtual users, and threads |
 | `step(name, fn)`, `pause(spec)`, `fail(message)`, `service.call(...)` | The load globals ([Load and parallel](#load-and-parallel)) |
 | `files.list(dir, regex)`, `files.read(path)` | Read-only, within the spec's own component directory. `list` gives every file under `dir` with its path relative to the component (`test/client/Http.spec.js`), filtered by the pattern when given. A path with `..`, an absolute path, or a link out of the component is refused |
+| `output.dir`, `output.write(name, value)` | `dir` is the output directory path (`--out`). `write` saves text as given and other values as indented JSON. It returns the file path. Use a plain file name without slashes, backslashes or `..`. |
 | `skip(reason)` | Skip the feature, or in `setupSpec` the spec |
 | `waitUntil(fn, { timeout, interval })` | Call `fn` until its value is true by the truth of a condition (an empty list or text is false) and return that value; else throw with the last value. `timeout` in seconds (`--timeout` by default), `interval` in milliseconds (100) |
 | `sleep(ms)` | Pause |
@@ -429,7 +430,7 @@ throws on each call.
 
 ### Browser
 
-`browser.newPage({ user, password, viewport: { width, height }, colorScheme, reducedMotion, javaScript, timeout, problems })`
+`browser.newPage({ user, password, viewport: { width, height }, device, cpuThrottle, network, colorScheme, reducedMotion, javaScript, timeout, problems })`
 opens a page in a browser context of its own, so each page has its own cookies. With `user` it signs in through the form
 at `/Login` (`password` is `moqui` by default) and fails when the page stays there. That is done once a spec for each
 user and password: later pages of the user are given the cookies of that sign-in, so they share its server session, and
@@ -443,6 +444,10 @@ off the harness still evaluates in the page: `evaluate`, `waitFor`, `text()` and
 are input events as before, so a link or a plain form submits as the browser does it; a page's handlers, its Vue client
 and `settle`'s wait for that client are not there. A page opened in a feature closes after it; one opened in
 `setupSpec` lives for the spec.
+
+- `device` takes `{ width, height, deviceScaleFactor, mobile, touch }` and overrides `viewport`. Width and height must be at least 1. The scale factor must be positive and defaults to 1. `mobile` and `touch` default to false.
+- `cpuThrottle` sets the CPU slowdown factor. Use a number of at least 1. Use 1 for full speed.
+- `network` takes `{ latencyMs, downloadKbps, uploadKbps }`. Use nonnegative values in milliseconds and kilobits per second. Use `null` or `false` to turn network throttling off.
 
 On the first page of a headless offline spec, `browser.newPage({ captureThisTab: true })` starts Chromium with consent
 for capture of its own tab. Its synthetic microphone and camera remain available. This lets a spec call the real
@@ -458,6 +463,7 @@ feature.
 | `goto(path)` | Navigate, wait for the load event (for the page's timeout, and at least 30 s), then settle. `{ status, url, headers }` of the document response: `headers` an object of its headers by name in lower case (`res.headers["referrer-policy"]`), a repeated header's values joined by a line break, empty when no response came. On an offline page a path is on `https://moqui.test` |
 | `setContent(html)` | Offline only. The document at `https://moqui.test/`, so `/js`, `/css` and `/libs` resolve on that origin |
 | `addScript(path \| { content })`, `addStyle(path \| { content })` | A path on the page's origin, waited on until it loads, or an inline script or stylesheet |
+| `addInitScript(source)` | Run the script in each new document before the page's scripts. Returns null. Call it before `goto` to set up a performance observer. |
 | `keyboard.type(text)`, `keyboard.press(key)` | `type` sends key events, one character at a time. `fill` inserts text and does not send keys |
 | `url()`, `title()`, `text()`, `html()` | The current URL, the title, `document.body.innerText`, the HTML |
 | `locator(css)`, `getByRole(role, { name, exact })`, `getByText(text, { exact })`, `getByLabel(text, { exact })` | Locators, resolved again on each use. A name or text is a substring ignoring case and spacing, the whole text with `exact`, or a regular expression |
@@ -470,7 +476,7 @@ feature.
 | `pdf(name, { landscape })` | Print to PDF into the output directory; `{ path, size, magic }` |
 | `problems()`, `takeProblems()`, `allowProblems(pattern)` | The page's problems so far; take them, so they do not fail the feature; ignore those matching, seen and to come |
 | `setViewport(width, height)`, `close()` | |
-| `setEmulation({ colorScheme, reducedMotion, javaScript })` | Change what `newPage` set; what is not named stays. `javaScript` takes effect for what runs next, so `goto` again for the document to load with or without its scripts |
+| `setEmulation({ device, cpuThrottle, network, colorScheme, reducedMotion, javaScript })` | Change the named options. Omitted options keep their values. After changing `javaScript`, call `goto` to load the document with the new setting. |
 
 | Locator | |
 |---|---|

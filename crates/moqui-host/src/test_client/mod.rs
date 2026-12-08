@@ -48,6 +48,7 @@ pub use load_cmd::{dispatch_test_load, parse_load_args, LoadArgs};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -968,8 +969,16 @@ fn in_server_host_call(path: &str) -> bool {
     path == "__moquiTestHost.call" || PURE.iter().any(|prefix| path.starts_with(prefix))
 }
 
-/// `response.save` would write into the server's files.
-const NOT_IN_SERVER: [&str; 6] = ["browser.", "page.", "locator.", "load.run", "parallel", "response.save"];
+/// File output would write into the server's files.
+const NOT_IN_SERVER: [&str; 7] = [
+    "browser.",
+    "page.",
+    "locator.",
+    "load.run",
+    "parallel",
+    "response.save",
+    "output.",
+];
 
 /// A request's `expect: [401, ...]`: the statuses a load does not count as errors.
 fn expected(opts: &Value) -> Option<Vec<u16>> {
@@ -1040,6 +1049,42 @@ fn labels(args: &Value) -> Vec<String> {
 
 fn field<'a>(args: &'a Value, name: &str) -> &'a Value {
     args.get(name).unwrap_or(&Value::Null)
+}
+
+fn write_output(dir: &Path, args: &Value) -> Result<Value, String> {
+    let name = field(args, "name");
+    let name = name
+        .as_str()
+        .ok_or_else(|| format!("output.write: {name} is not a plain file name"))?;
+    let path = browser::output_file(dir, name, None).map_err(|err| format!("output.write: {err}"))?;
+    let write_error = |err| format!("output.write: {}: {err}", path.display());
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(format!("output.write: {} is not a regular file", path.display()));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(write_error(err)),
+    }
+    let value = field(args, "value");
+    let text = match value {
+        Value::String(text) => std::borrow::Cow::Borrowed(text.as_str()),
+        value => {
+            std::borrow::Cow::Owned(serde_json::to_string_pretty(value).map_err(|err| format!("output.write: {err}"))?)
+        }
+    };
+    // A write replaces the output in one step. Parallel specs cannot leave a partial file.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let staged = dir.join(format!(".output-{}-{serial}.part", std::process::id()));
+    let mut file = std::fs::File::create_new(&staged).map_err(write_error)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    if let Err(err) = written.and_then(|()| std::fs::rename(&staged, &path)) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(write_error(err));
+    }
+    Ok(Value::String(path.display().to_string()))
 }
 
 fn text_field(args: &Value, name: &str) -> String {
@@ -1746,6 +1791,7 @@ impl ClientHost {
                     "params": self.params,
                     "profile": self.profile.name(),
                     "insecure": self.insecure,
+                    "outputDir": self.out_dir.display().to_string(),
                     "timeout": self.timeout.as_secs_f64(),
                     "inServer": self.in_server.is_some(),
                     "threadToken": token,
@@ -1876,6 +1922,7 @@ impl ClientHost {
             }
             name if name.starts_with("vault.") => self.vaults.call(name, args),
             "files.list" => self.list(args),
+            "output.write" => write_output(&self.out_dir, args),
             "files.read" => {
                 let path = self.confined(&text_field(args, "path"))?;
                 std::fs::read_to_string(&path)
@@ -1969,6 +2016,27 @@ impl SpecHost for ClientHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_writes_text_and_pretty_json_under_plain_names() {
+        let dir = std::env::temp_dir().join(format!("moqui-client-output-{}", std::process::id()));
+        for name in ["", "a/b", "a\\b", "..", "a..b"] {
+            let err = write_output(&dir, &json!({ "name": name, "value": "outside" })).unwrap_err();
+            assert!(
+                err.starts_with("output.write:") && err.contains("not a plain file name"),
+                "{err}"
+            );
+        }
+        let path = dir.join("x.json");
+        assert_eq!(
+            write_output(&dir, &json!({ "name": "x.json", "value": { "a": 1 } })).unwrap(),
+            path.display().to_string()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"a\": 1\n}");
+        write_output(&dir, &json!({ "name": "x.json", "value": "text" })).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "text");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn each_spec_has_its_own_loopback_requester_address() {
