@@ -25,6 +25,8 @@
 //! | `tools` | `AgentToolCall`: name and T3 status (`AgtcUnknownOutcome` is `interrupted`) |
 //! | `approvals` | `AgentApproval`: T3 status and decision |
 //!
+//! Each run's `AgentRunEvent` hash chain must verify.
+//!
 //! `thread_rollback` waits for checkpoints and `thread.rollback` (DECISIONS-FOR-REVIEW.md row 27).
 
 use std::collections::BTreeMap;
@@ -149,6 +151,18 @@ impl Case {
         supervisor();
         effect::run_due(&self.facade, "parity").unwrap();
         receipt.result
+    }
+
+    fn effects(&self) -> usize {
+        let rows = self
+            .facade
+            .find("moqui.agent.code.AgentCodeEffect")
+            .unwrap()
+            .eq("conversationId", Value::string(&self.thread))
+            .disable_authz()
+            .list()
+            .unwrap();
+        rows.len()
     }
 
     fn message(&mut self, mode: Option<&str>) -> Json {
@@ -293,6 +307,34 @@ impl Case {
         );
         let state = self.replay.state();
         assert!(state.diffs.is_empty(), "{}: {:#?}", self.name, state.diffs);
+        for run in self.runs() {
+            let run_id = text_of(&run, "runId").unwrap_or_default();
+            assert_eq!(
+                crate::run::chain::verify(&self.facade, &run_id).unwrap(),
+                None,
+                "{}: the event chain of {run_id}: {:#?}",
+                self.name,
+                self.facade
+                    .find(crate::run::RUN_EVENT)
+                    .unwrap()
+                    .eq("runId", Value::string(&run_id))
+                    .order_by("eventSeq", false)
+                    .disable_authz()
+                    .list()
+                    .unwrap()
+                    .iter()
+                    .map(|row| format!(
+                        "{} {} {} prev={} hash={} date={:?}",
+                        crate::support::int_of(row, "eventSeq").unwrap_or_default(),
+                        text_of(row, "eventType").unwrap_or_default(),
+                        text_of(row, "payloadJson").unwrap_or_default(),
+                        &text_of(row, "prevHash").unwrap_or_default()[..8],
+                        &text_of(row, "eventHash").unwrap_or_default()[..8],
+                        crate::support::millis_of(row, "eventDate")
+                    ))
+                    .collect::<Vec<_>>()
+            );
+        }
         let view = self.projection();
         assert_eq!(view["runs"], json!(runs), "{}: {view:#}", self.name);
         assert_eq!(view["userTexts"], json!(self.replay.prompts), "{}: {view:#}", self.name);
@@ -371,8 +413,16 @@ const PROTOCOLS: [Protocol; 2] = [Protocol::Codex, Protocol::Claude];
 fn simple() {
     for protocol in PROTOCOLS {
         let mut case = Case::new("simple", protocol);
-        case.message(None);
+        let first = case.message(None);
         case.until_runs(&["completed"]);
+        // the same command again: the same receipt, no second run and no new effect
+        let effects = case.effects();
+        let mut again = json!({"type": "message.dispatch", "text": case.replay.prompts[0]});
+        again["commandId"] = json!(format!("{}-2", case.name));
+        again["threadId"] = json!(case.thread);
+        let receipt = dispatch(&case.facade, USER, &again, false).unwrap();
+        assert_eq!(receipt.result, first, "{}", case.name);
+        assert_eq!(case.effects(), effects, "{}", case.name);
         case.finish(&["completed"], &[], &[]);
     }
 }

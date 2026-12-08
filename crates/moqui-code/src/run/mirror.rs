@@ -82,6 +82,7 @@ pub fn apply(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) ->
             ..Applied::default()
         });
     }
+    let _append = super::chain::append_lock(&target.run_id);
     in_tx(facade, RUN, || apply_in_tx(facade, target, event))
 }
 
@@ -244,11 +245,7 @@ fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) 
     run.set("lastEventSeq", Value::I64(seq));
     run.update(facade)?;
     let mut row = facade.make_value(RUN_EVENT)?;
-    row.set("runId", Value::string(&target.run_id));
-    row.set("eventSeq", Value::I64(seq));
-    row.set("eventType", Value::string(event_type));
-    row.set("payloadJson", Value::string(json_text(&payload)));
-    row.set("eventDate", stamp(now));
+    super::chain::fill(facade, &mut row, &target.run_id, seq, event_type, &payload, now)?;
     row.create(facade)?;
     applied.event_seq = Some(seq);
 

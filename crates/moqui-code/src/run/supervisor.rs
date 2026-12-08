@@ -50,7 +50,7 @@ use crate::driver::{
 use crate::host::ProcessHost;
 use crate::order_key;
 use crate::shell::CONVERSATION;
-use crate::support::{in_tx, int_of, json_text, now_millis, stamp, text_of};
+use crate::support::{in_tx, int_of, now_millis, stamp, text_of};
 
 /// How long the pump waits for one event before it checks the session again.
 pub const POLL: Duration = Duration::from_millis(200);
@@ -227,6 +227,7 @@ fn run_text(facade: &EntityFacade, run_id: &str) -> Result<String, Error> {
 
 /// End a run that never reached the harness.
 fn fail_run(facade: &EntityFacade, run_id: &str, code: &str, text: &str) -> Result<(), Error> {
+    let _append = super::chain::append_lock(run_id);
     in_tx(facade, RUN, || {
         let mut run = run_row(facade, run_id)?;
         if super::is_terminal(&text_of(&run, "statusId").unwrap_or_default()) {
@@ -241,14 +242,8 @@ fn fail_run(facade: &EntityFacade, run_id: &str, code: &str, text: &str) -> Resu
         run.set("lastEventSeq", Value::I64(seq));
         run.update(facade)?;
         let mut event = facade.make_value(super::RUN_EVENT)?;
-        event.set("runId", Value::string(run_id));
-        event.set("eventSeq", Value::I64(seq));
-        event.set("eventType", Value::string("run.done"));
-        event.set(
-            "payloadJson",
-            Value::string(json_text(&json!({"status": FAILED, "errorCode": code, "detail": text}))),
-        );
-        event.set("eventDate", stamp(now));
+        let payload = json!({"status": FAILED, "errorCode": code, "detail": text});
+        super::chain::fill(facade, &mut event, run_id, seq, "run.done", &payload, now)?;
         event.create(facade)
     })
 }

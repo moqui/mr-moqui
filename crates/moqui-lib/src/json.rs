@@ -89,6 +89,35 @@ pub fn canonical_sha256(value: &serde_json::Value) -> String {
     crate::codec::hex_encode(&sha2::Sha256::digest(canonical(value).as_bytes()))
 }
 
+/// The `prevHash` of a run's first event: 64 zero hex digits (plans 07-State-Audit section 6).
+pub const FIRST_EVENT_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// The `eventHash` of one `AgentRunEvent` (plans 07-State-Audit section 6): SHA-256, as lowercase hex, of the canonical
+/// JSON of `{schemaVersion, runId, eventSeq, eventType, payload, eventDate, prevHash}`, the date in UTC with
+/// milliseconds.
+#[must_use]
+pub fn run_event_hash(
+    run_id: &str,
+    event_seq: i64,
+    event_type: &str,
+    payload: &serde_json::Value,
+    event_date_millis: i64,
+    prev_hash: &str,
+) -> String {
+    let date = jiff::Timestamp::from_millisecond(event_date_millis)
+        .map(|stamp| stamp.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        .unwrap_or_default();
+    canonical_sha256(&serde_json::json!({
+        "schemaVersion": 1,
+        "runId": run_id,
+        "eventSeq": event_seq,
+        "eventType": event_type,
+        "payload": payload,
+        "eventDate": date,
+        "prevHash": prev_hash,
+    }))
+}
+
 fn write_canonical(value: &serde_json::Value, out: &mut String) {
     match value {
         serde_json::Value::Null => out.push_str("null"),
