@@ -43,9 +43,7 @@ pub fn decision(name: &str, feedback: Option<&str>) -> Option<Decision> {
     match name {
         "allow" | "accept" => Some(Decision::Allow),
         "allowForSession" | "acceptForSession" => Some(Decision::AllowForSession),
-        "deny" | "decline" => Some(Decision::Deny(
-            feedback.unwrap_or("the user denied this").to_string(),
-        )),
+        "deny" | "decline" => Some(Decision::Deny(feedback.unwrap_or("the user denied this").to_string())),
         _ => None,
     }
 }
@@ -70,7 +68,8 @@ fn respond(facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {
     let feedback = effect.payload.get("feedback").and_then(serde_json::Value::as_str);
     let decision = decision(field(effect, "decision")?, feedback)
         .ok_or_else(|| Error::new("the decision is not allow, allowForSession or deny"))?;
-    let answered = supervisor::global().respond(facade, field(effect, "runId")?, field(effect, "requestRef")?, &decision)?;
+    let answered =
+        supervisor::global().respond(facade, field(effect, "runId")?, field(effect, "requestRef")?, &decision)?;
     if !answered {
         // the live callback is gone (section 5): the approval says notResumable, a retry cannot help
         tracing::info!(effect = %effect.effect_id, "the approval's session is gone: not resumable");

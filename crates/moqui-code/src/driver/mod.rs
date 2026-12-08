@@ -21,6 +21,8 @@
 
 pub mod claude;
 pub mod codex;
+#[cfg(test)]
+pub(crate) mod replay;
 
 use std::path::PathBuf;
 use std::time::Duration;

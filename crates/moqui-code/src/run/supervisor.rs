@@ -44,7 +44,9 @@ use super::{
 };
 use crate::driver::claude::ClaudeDriver;
 use crate::driver::codex::CodexDriver;
-use crate::driver::{Decision, DriverError, HarnessDriver, HarnessEvent, OpenSession, RuntimeMode, SessionRuntime, TurnEnd};
+use crate::driver::{
+    Decision, DriverError, HarnessDriver, HarnessEvent, OpenSession, RuntimeMode, SessionRuntime, TurnEnd,
+};
 use crate::host::ProcessHost;
 use crate::order_key;
 use crate::shell::CONVERSATION;
@@ -285,7 +287,10 @@ fn take_next(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Stri
         let Some(first) = queued.iter().next() else {
             return Ok(None);
         };
-        if queued.iter().any(|row| text_of(row, "queueHeld").as_deref() == Some("Y")) {
+        if queued
+            .iter()
+            .any(|row| text_of(row, "queueHeld").as_deref() == Some("Y"))
+        {
             return Ok(None);
         }
         let mut run = first.clone();
@@ -430,7 +435,11 @@ impl Supervisor {
             attempt.set("attemptSeq", Value::I64(attempt_seq));
             attempt.set(
                 "reasonEnumId",
-                Value::string(if attempt_seq == 1 { ATTEMPT_FIRST } else { ATTEMPT_RECOVERY }),
+                Value::string(if attempt_seq == 1 {
+                    ATTEMPT_FIRST
+                } else {
+                    ATTEMPT_RECOVERY
+                }),
             );
             attempt.set("statusId", Value::string(SUBMITTED));
             attempt.set("harnessThreadId", Value::string(&live.harness_thread_id));
@@ -512,7 +521,12 @@ impl Supervisor {
         let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
         let live = self
             .live_of(&conversation_id)
-            .filter(|live| lock(&live.state).target.as_ref().is_some_and(|target| target.run_id == run_id))
+            .filter(|live| {
+                lock(&live.state)
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.run_id == run_id)
+            })
             .ok_or_else(|| Error::new(format!("run {run_id} has no live turn")))?;
         let text = text_of(&input, "messageText").unwrap_or_default();
         live.session()
@@ -544,9 +558,12 @@ impl Supervisor {
     pub fn interrupt(&self, facade: &EntityFacade, run_id: &str) -> Result<(), Error> {
         let run = run_row(facade, run_id)?;
         let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
-        let live = self
-            .live_of(&conversation_id)
-            .filter(|live| lock(&live.state).target.as_ref().is_some_and(|target| target.run_id == run_id));
+        let live = self.live_of(&conversation_id).filter(|live| {
+            lock(&live.state)
+                .target
+                .as_ref()
+                .is_some_and(|target| target.run_id == run_id)
+        });
         let Some(live) = live else {
             let status = text_of(&run, "statusId").unwrap_or_default();
             if super::is_active(&status) || status == QUEUED {
@@ -568,12 +585,21 @@ impl Supervisor {
     /// # Errors
     ///
     /// A storage failure, or a harness that refuses the answer.
-    pub fn respond(&self, facade: &EntityFacade, run_id: &str, request_ref: &str, decision: &Decision) -> Result<bool, Error> {
+    pub fn respond(
+        &self,
+        facade: &EntityFacade,
+        run_id: &str,
+        request_ref: &str,
+        decision: &Decision,
+    ) -> Result<bool, Error> {
         let run = run_row(facade, run_id)?;
         let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
-        let live = self
-            .live_of(&conversation_id)
-            .filter(|live| lock(&live.state).target.as_ref().is_some_and(|target| target.run_id == run_id));
+        let live = self.live_of(&conversation_id).filter(|live| {
+            lock(&live.state)
+                .target
+                .as_ref()
+                .is_some_and(|target| target.run_id == run_id)
+        });
         let Some(live) = live else {
             if let Some(mut row) = mirror::approval_row(facade, run_id, request_ref)? {
                 row.set("notResumable", Value::string("Y"));
@@ -627,11 +653,17 @@ impl Supervisor {
         }
     }
 
-    fn open(self: &Arc<Self>, facade: &EntityFacade, conversation: &EntityValue, run: &EntityValue) -> Result<Arc<Live>, Opened> {
+    fn open(
+        self: &Arc<Self>,
+        facade: &EntityFacade,
+        conversation: &EntityValue,
+        run: &EntityValue,
+    ) -> Result<Arc<Live>, Opened> {
         let conversation_id = text_of(conversation, "conversationId").unwrap_or_default();
         let user_id = text_of(conversation, "userId").unwrap_or_default();
         let field = |name: &str| text_of(run, name).or_else(|| text_of(conversation, name));
-        let instance_id = field("providerInstanceId").ok_or_else(|| Opened::Refused("the thread has no provider instance".into()))?;
+        let instance_id =
+            field("providerInstanceId").ok_or_else(|| Opened::Refused("the thread has no provider instance".into()))?;
         let instance = one(facade, PROVIDER, "providerInstanceId", &instance_id)
             .map_err(Opened::Failed)?
             .ok_or_else(|| Opened::Refused(format!("there is no provider instance {instance_id}")))?;
@@ -639,8 +671,11 @@ impl Supervisor {
             return Err(Opened::Refused(format!("provider instance {instance_id} is off")));
         }
         let driver_id = text_of(&instance, "driverEnumId").unwrap_or_default();
-        let driver = driver_of(&driver_id).ok_or_else(|| Opened::Refused(format!("there is no driver for {driver_id} yet")))?;
-        let cwd = work_dir(facade, conversation).map_err(Opened::Failed)?.ok_or_else(|| Opened::Refused("the thread has no work root".into()))?;
+        let driver =
+            driver_of(&driver_id).ok_or_else(|| Opened::Refused(format!("there is no driver for {driver_id} yet")))?;
+        let cwd = work_dir(facade, conversation)
+            .map_err(Opened::Failed)?
+            .ok_or_else(|| Opened::Refused("the thread has no work root".into()))?;
         let mut env = Vec::new();
         let account = facade
             .find(ACCOUNT)
@@ -660,7 +695,11 @@ impl Supervisor {
         }
         let rows = facade
             .find(PROVIDER_ENV)
-            .and_then(|find| find.eq("providerInstanceId", Value::string(&instance_id)).disable_authz().list())
+            .and_then(|find| {
+                find.eq("providerInstanceId", Value::string(&instance_id))
+                    .disable_authz()
+                    .list()
+            })
             .map_err(Opened::Failed)?;
         for row in rows.iter() {
             // a value from a secret source waits for the secret store (07-Secrets)
@@ -687,7 +726,10 @@ impl Supervisor {
                 row.create(facade)?;
                 let mut conversation = one(facade, CONVERSATION, "conversationId", &conversation_id)?
                     .ok_or_else(|| Error::new("the thread is missing"))?;
-                conversation.set("harnessThreadId", Value::string(text_of(&row, "harnessThreadId").unwrap_or_default()));
+                conversation.set(
+                    "harnessThreadId",
+                    Value::string(text_of(&row, "harnessThreadId").unwrap_or_default()),
+                );
                 conversation.update(facade)?;
                 thread = Some(row);
             }
@@ -716,7 +758,10 @@ impl Supervisor {
             program: text_of(&instance, "binaryPath").map(PathBuf::from),
             cwd,
             model: field("harnessModel"),
-            mode: runtime_mode(field("runtimeModeEnumId").as_deref(), field("interactionModeEnumId").as_deref()),
+            mode: runtime_mode(
+                field("runtimeModeEnumId").as_deref(),
+                field("interactionModeEnumId").as_deref(),
+            ),
             resume,
             env,
             launch_args: launch_args(text_of(&instance, "launchArgs").as_deref()),
@@ -769,7 +814,9 @@ impl Supervisor {
             .spawn(move || supervisor.pump(&facade, &pumped));
         if let Err(err) = spawned {
             self.stop_thread(&live.conversation_id);
-            return Err(Opened::Failed(Error::new(format!("the pump thread did not start: {err}"))));
+            return Err(Opened::Failed(Error::new(format!(
+                "the pump thread did not start: {err}"
+            ))));
         }
         Ok(live)
     }
@@ -810,11 +857,15 @@ impl Supervisor {
                         }
                         ended = applied.ended.is_some();
                     }
-                    Err(err) => tracing::warn!(run_id = %target.run_id, error = %err, "the mirror did not write an event"),
+                    Err(err) => {
+                        tracing::warn!(run_id = %target.run_id, error = %err, "the mirror did not write an event")
+                    }
                 },
                 None => {
                     if let HarnessEvent::Exited { code } = &event {
-                        let text = code.filter(|code| *code != 0).map(|code| format!("the harness exited with code {code}"));
+                        let text = code
+                            .filter(|code| *code != 0)
+                            .map(|code| format!("the harness exited with code {code}"));
                         let state = if code == &Some(0) { "AghsStopped" } else { "AghsError" };
                         let _ = mark_session(facade, &live.harness_session_id, state, text.as_deref());
                     }
@@ -891,7 +942,12 @@ impl Supervisor {
         if let Some(session) = live.session().take() {
             session.stop();
         }
-        let _ = mark_session(facade, &live.harness_session_id, "AghsStopped", Some("killed: unresponsive"));
+        let _ = mark_session(
+            facade,
+            &live.harness_session_id,
+            "AghsStopped",
+            Some("killed: unresponsive"),
+        );
         self.note_end();
         self.start_next(facade, &live.conversation_id);
     }

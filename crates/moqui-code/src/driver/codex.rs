@@ -91,6 +91,8 @@ pub struct Parser {
     pub turn_id: Option<String>,
     /// The JSON-RPC id of each approval that waits, by its request ref.
     pub waiting: BTreeMap<String, Value>,
+    /// The background terminal of each command that runs, by its item ref: `processId` from `item/started`.
+    pub terminals: BTreeMap<String, String>,
 }
 
 /// One message read: a response to a request of ours, or events.
@@ -162,7 +164,14 @@ impl Parser {
                 (Some(item_ref), Some(text)) => vec![HarnessEvent::MessageDelta { item_ref, text }],
                 _ => Vec::new(),
             },
-            "item/completed" => item(params.get("item").unwrap_or(&Value::Null)),
+            "item/started" => self.started(params.get("item").unwrap_or(&Value::Null)),
+            "item/completed" => {
+                let value = params.get("item").unwrap_or(&Value::Null);
+                if let Some(id) = text(value, "id") {
+                    self.terminals.remove(&id);
+                }
+                item(value)
+            }
             "thread/tokenUsage/updated" => {
                 let last = params
                     .get("tokenUsage")
@@ -194,6 +203,7 @@ impl Parser {
                 };
                 self.turn_id = None;
                 self.waiting.clear();
+                self.terminals.clear();
                 vec![HarnessEvent::TurnDone { reason, detail }]
             }
             "error" => vec![HarnessEvent::Protocol {
@@ -204,6 +214,26 @@ impl Parser {
             }],
             _ => Vec::new(),
         }
+    }
+}
+
+impl Parser {
+    /// A tool item that starts: its call row is written now, so an interrupt mid-tool has a row to end.
+    fn started(&mut self, value: &Value) -> Vec<HarnessEvent> {
+        let Some(kind @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch")) =
+            value.get("type").and_then(Value::as_str)
+        else {
+            return Vec::new();
+        };
+        let item_ref = text(value, "id").unwrap_or_default();
+        if let Some(process) = text(value, "processId") {
+            self.terminals.insert(item_ref.clone(), process);
+        }
+        vec![HarnessEvent::ToolCall {
+            item_ref,
+            name: kind.to_string(),
+            input: value.clone(),
+        }]
     }
 }
 
@@ -412,6 +442,14 @@ impl SessionRuntime for CodexSession {
             .filter(|_| self.turn_active)
             .ok_or(DriverError::NoTurn)?;
         self.request("turn/interrupt", json!({"threadId": self.thread_id, "turnId": turn}))?;
+        // An interrupt does not stop a command's background terminal; Codex keeps it until told.
+        let terminals: Vec<String> = self.parser.terminals.values().cloned().collect();
+        for process in terminals {
+            self.request(
+                "thread/backgroundTerminals/terminate",
+                json!({"threadId": self.thread_id, "processId": process}),
+            )?;
+        }
         Ok(())
     }
 

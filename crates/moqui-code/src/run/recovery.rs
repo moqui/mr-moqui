@@ -35,7 +35,9 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::json;
 
-use super::{effects, supervisor, ACTIVE, APPROVAL, ATTEMPT, HARNESS_THREAD, INTERRUPTED, MAX_ATTEMPTS, RUN, SESSION, SUBMITTED};
+use super::{
+    effects, supervisor, ACTIVE, APPROVAL, ATTEMPT, HARNESS_THREAD, INTERRUPTED, MAX_ATTEMPTS, RUN, SESSION, SUBMITTED,
+};
 use crate::change::{self, ChangeSpec};
 use crate::effect::{self, EffectSpec};
 use crate::support::{in_tx, now_millis, stamp, text_of};
@@ -76,7 +78,8 @@ pub fn action(turn_ref: bool, attempts: i64, continue_after: bool) -> &'static s
 }
 
 fn live(conversation_id: &str) -> bool {
-    supervisor::installed().is_some_and(|sup| sup.active_run(conversation_id).is_some() || sup.has_thread(conversation_id))
+    supervisor::installed()
+        .is_some_and(|sup| sup.active_run(conversation_id).is_some() || sup.has_thread(conversation_id))
 }
 
 /// One recovery pass for `node_id`.
@@ -107,7 +110,10 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
             .disable_authz()
             .list()?;
         let thread = thread.iter().next().cloned();
-        let conversation_id = thread.as_ref().and_then(|t| text_of(t, "conversationId")).unwrap_or_default();
+        let conversation_id = thread
+            .as_ref()
+            .and_then(|t| text_of(t, "conversationId"))
+            .unwrap_or_default();
         if !conversation_id.is_empty() && live(&conversation_id) {
             continue;
         }
@@ -130,7 +136,10 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
 
     let runs = facade
         .find(RUN)?
-        .condition(Condition::is_in("statusId", ACTIVE.iter().map(|s| Value::string(*s)).collect()))
+        .condition(Condition::is_in(
+            "statusId",
+            ACTIVE.iter().map(|s| Value::string(*s)).collect(),
+        ))
         .condition(Condition::is_not_null("harnessThreadId"))
         .disable_authz()
         .list()?;
@@ -152,7 +161,10 @@ fn start_waits(facade: &EntityFacade, run: &EntityValue) -> Result<bool, Error> 
     let run_id = text_of(run, "runId").unwrap_or_default();
     let open = facade
         .find("moqui.agent.code.AgentCodeEffect")?
-        .eq("conversationId", Value::string(text_of(run, "conversationId").unwrap_or_default()))
+        .eq(
+            "conversationId",
+            Value::string(text_of(run, "conversationId").unwrap_or_default()),
+        )
         .eq("effectType", Value::string(effects::START))
         .condition(Condition::is_in(
             "statusId",
@@ -163,7 +175,12 @@ fn start_waits(facade: &EntityFacade, run: &EntityValue) -> Result<bool, Error> 
     let waits = open.iter().any(|row| {
         text_of(row, "payloadJson")
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .and_then(|payload| payload.get("runId").and_then(serde_json::Value::as_str).map(str::to_string))
+            .and_then(|payload| {
+                payload
+                    .get("runId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
             .as_deref()
             == Some(run_id.as_str())
     });
@@ -186,7 +203,10 @@ fn other_member(facade: &EntityFacade, run: &EntityValue, node_id: &str) -> Resu
         .eq("harnessSessionId", Value::string(&session_id))
         .disable_authz()
         .one()?;
-    let host = session.as_ref().and_then(|s| text_of(s, "hostInstanceId")).unwrap_or_default();
+    let host = session
+        .as_ref()
+        .and_then(|s| text_of(s, "hostInstanceId"))
+        .unwrap_or_default();
     Ok(!host.is_empty() && host != node_id)
 }
 
@@ -206,7 +226,11 @@ fn recover_run(
         .disable_authz()
         .list()?;
     let count = i64::try_from(attempts.len()).unwrap_or(i64::MAX);
-    let turn_ref = attempts.iter().next().and_then(|a| text_of(a, "harnessTurnRef")).is_some();
+    let turn_ref = attempts
+        .iter()
+        .next()
+        .and_then(|a| text_of(a, "harnessTurnRef"))
+        .is_some();
     let next = action(turn_ref, count, continue_after);
     in_tx(facade, RUN, || {
         let open = facade

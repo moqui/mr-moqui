@@ -229,7 +229,9 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         return Err(CommandError::invalid("the message text is over 2 MiB"));
     }
     let mode = match call.text("dispatchMode") {
-        Some(name) => Mode::parse(&name).ok_or_else(|| CommandError::invalid(format!("{name} is not a dispatch mode")))?,
+        Some(name) => {
+            Mode::parse(&name).ok_or_else(|| CommandError::invalid(format!("{name} is not a dispatch mode")))?
+        }
         None => {
             let follow = crate::settings::client_settings().remove("followUpBehavior");
             if follow.as_ref().and_then(serde_json::Value::as_str) == Some("queue") {
@@ -242,7 +244,9 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let active = runs(call, ACTIVE)?;
     let active_id = active.first().and_then(|row| text_of(row, "runId"));
     let queued = runs(call, &[QUEUED])?;
-    let held = queued.iter().any(|row| text_of(row, "queueHeld").as_deref() == Some("Y"));
+    let held = queued
+        .iter()
+        .any(|row| text_of(row, "queueHeld").as_deref() == Some("Y"));
     let target = call.text("targetRunId");
     if let Some(target) = &target {
         let row = run_of_thread(call, target)?;
@@ -274,7 +278,11 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             result: json!({"threadId": thread_id, "messageId": message_id, "runId": run_id, "inputId": input_id,
                            "dispatchMode": Mode::Steer.name()}),
             changes: Vec::new(),
-            effects: vec![effect(call, effects::STEER, json!({"runId": run_id, "inputId": input_id}))],
+            effects: vec![effect(
+                call,
+                effects::STEER,
+                json!({"runId": run_id, "inputId": input_id}),
+            )],
         });
     }
 
@@ -297,7 +305,11 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let ordinal = call
         .facade
         .find(RUN)
-        .and_then(|find| find.eq("conversationId", Value::string(&thread_id)).disable_authz().count())
+        .and_then(|find| {
+            find.eq("conversationId", Value::string(&thread_id))
+                .disable_authz()
+                .count()
+        })
         .map_err(|err| failed(&err))?
         + 1;
     let mut run = facade.make_value(RUN).map_err(|err| failed(&err))?;
@@ -428,7 +440,12 @@ fn respond(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let mut approval = call
         .facade
         .find(APPROVAL)
-        .and_then(|find| find.eq("approvalId", Value::string(&request_id)).for_update(true).disable_authz().one())
+        .and_then(|find| {
+            find.eq("approvalId", Value::string(&request_id))
+                .for_update(true)
+                .disable_authz()
+                .one()
+        })
         .map_err(|err| failed(&err))?
         .ok_or_else(|| CommandError::not_found(format!("there is no request {request_id}")))?;
     let run_id = text_of(&approval, "runId").unwrap_or_default();
@@ -441,12 +458,17 @@ fn respond(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         });
     }
     if text_of(&approval, "statusId").as_deref() != Some("AgaPending") {
-        return Err(CommandError::conflict(format!("request {request_id} is answered or expired")));
+        return Err(CommandError::conflict(format!(
+            "request {request_id} is answered or expired"
+        )));
     }
     let request_ref = text_of(&approval, "harnessRequestRef")
         .ok_or_else(|| CommandError::invalid(format!("request {request_id} is not a harness request")))?;
     let allowed = decision_name != "deny" && decision_name != "decline";
-    approval.set("statusId", Value::string(if allowed { "AgaApproved" } else { "AgaRejected" }));
+    approval.set(
+        "statusId",
+        Value::string(if allowed { "AgaApproved" } else { "AgaRejected" }),
+    );
     approval.set("decisionUserId", Value::string(call.user_id));
     approval.set("decisionDate", crate::support::stamp(call.now));
     approval.set("decisionChannel", Value::string("agent-code"));

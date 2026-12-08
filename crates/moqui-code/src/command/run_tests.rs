@@ -33,17 +33,32 @@ fn a_free_thread_starts_the_run() {
 #[test]
 fn a_busy_thread_follows_the_mode() {
     let active = Some("r1");
-    assert_eq!(plan(Mode::Start, active, None, false, false), Plan::Enqueue { first: true });
-    assert_eq!(plan(Mode::Queue, active, None, true, false), Plan::Enqueue { first: false });
+    assert_eq!(
+        plan(Mode::Start, active, None, false, false),
+        Plan::Enqueue { first: true }
+    );
+    assert_eq!(
+        plan(Mode::Queue, active, None, true, false),
+        Plan::Enqueue { first: false }
+    );
     assert_eq!(plan(Mode::Steer, active, None, false, false), Plan::Steer("r1".into()));
-    assert_eq!(plan(Mode::Restart, active, None, false, false), Plan::Restart("r1".into()));
+    assert_eq!(
+        plan(Mode::Restart, active, None, false, false),
+        Plan::Restart("r1".into())
+    );
     assert_eq!(plan(Mode::Defer, active, None, false, false), Plan::Prepare);
 }
 
 #[test]
 fn queue_mode_waits_behind_queued_or_held_runs() {
-    assert_eq!(plan(Mode::Queue, None, None, true, false), Plan::Enqueue { first: false });
-    assert_eq!(plan(Mode::Queue, None, None, false, true), Plan::Enqueue { first: false });
+    assert_eq!(
+        plan(Mode::Queue, None, None, true, false),
+        Plan::Enqueue { first: false }
+    );
+    assert_eq!(
+        plan(Mode::Queue, None, None, false, true),
+        Plan::Enqueue { first: false }
+    );
 }
 
 #[test]
@@ -89,7 +104,14 @@ mod pipeline {
     }
 
     fn run(facade: &EntityFacade, run_id: &str) -> EntityValue {
-        facade.find(RUN).unwrap().eq("runId", Value::string(run_id)).disable_authz().one().unwrap().unwrap()
+        facade
+            .find(RUN)
+            .unwrap()
+            .eq("runId", Value::string(run_id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap()
     }
 
     fn status(facade: &EntityFacade, run_id: &str) -> String {
@@ -140,7 +162,10 @@ mod pipeline {
     fn a_busy_thread_steers_queues_or_restarts() {
         let facade = facade();
         thread(&facade);
-        let first = id(&send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(), "runId");
+        let first = id(
+            &send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(),
+            "runId",
+        );
         set_status(&facade, &first, WORKING);
 
         let steer = send(&facade, "c-2", json!({"type": "message.dispatch", "text": "more"})).unwrap();
@@ -155,11 +180,21 @@ mod pipeline {
             .unwrap();
         assert_eq!(text_of(&input, "inputKindEnumId").as_deref(), Some("AgikSteer"));
 
-        let queued = send(&facade, "c-3", json!({"type": "message.dispatch", "text": "later", "dispatchMode": "queue_after_active"})).unwrap();
+        let queued = send(
+            &facade,
+            "c-3",
+            json!({"type": "message.dispatch", "text": "later", "dispatchMode": "queue_after_active"}),
+        )
+        .unwrap();
         let second = id(&queued, "runId");
         assert_eq!(status(&facade, &second), QUEUED);
 
-        let restart = send(&facade, "c-4", json!({"type": "message.dispatch", "text": "now", "dispatchMode": "restart_active"})).unwrap();
+        let restart = send(
+            &facade,
+            "c-4",
+            json!({"type": "message.dispatch", "text": "now", "dispatchMode": "restart_active"}),
+        )
+        .unwrap();
         let third = id(&restart, "runId");
         assert_eq!(status(&facade, &third), QUEUED);
         assert_eq!(text_of(&run(&facade, &first), "cancelRequested").as_deref(), Some("Y"));
@@ -170,10 +205,18 @@ mod pipeline {
         let types = effect_types(&facade);
         assert_eq!(
             types,
-            [effects::START, effects::STEER, effects::INTERRUPT].iter().map(|s| (*s).to_string()).collect::<Vec<_>>()
+            [effects::START, effects::STEER, effects::INTERRUPT]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect::<Vec<_>>()
         );
 
-        let deferred = send(&facade, "c-5", json!({"type": "message.dispatch", "text": "x", "dispatchMode": "defer_start"})).unwrap();
+        let deferred = send(
+            &facade,
+            "c-5",
+            json!({"type": "message.dispatch", "text": "x", "dispatchMode": "defer_start"}),
+        )
+        .unwrap();
         assert_eq!(status(&facade, &id(&deferred, "runId")), PREPARED);
     }
 
@@ -181,17 +224,46 @@ mod pipeline {
     fn the_queue_commands_hold_cancel_and_reorder() {
         let facade = facade();
         thread(&facade);
-        let first = id(&send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(), "runId");
+        let first = id(
+            &send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(),
+            "runId",
+        );
         set_status(&facade, &first, WORKING);
         let mode = json!("queue_after_active");
-        let a = id(&send(&facade, "c-2", json!({"type": "message.dispatch", "text": "a", "dispatchMode": mode})).unwrap(), "runId");
-        let b = id(&send(&facade, "c-3", json!({"type": "message.dispatch", "text": "b", "dispatchMode": mode})).unwrap(), "runId");
+        let a = id(
+            &send(
+                &facade,
+                "c-2",
+                json!({"type": "message.dispatch", "text": "a", "dispatchMode": mode}),
+            )
+            .unwrap(),
+            "runId",
+        );
+        let b = id(
+            &send(
+                &facade,
+                "c-3",
+                json!({"type": "message.dispatch", "text": "b", "dispatchMode": mode}),
+            )
+            .unwrap(),
+            "runId",
+        );
 
-        send(&facade, "c-4", json!({"type": "queued-run.reorder", "runId": b, "beforeRunId": a})).unwrap();
+        send(
+            &facade,
+            "c-4",
+            json!({"type": "queued-run.reorder", "runId": b, "beforeRunId": a}),
+        )
+        .unwrap();
         let key = |run_id: &str| text_of(&run(&facade, run_id), "queueOrderKey").unwrap();
         assert!(key(&b) < key(&a));
 
-        send(&facade, "c-5", json!({"type": "run.interrupt", "runId": first, "holdQueue": true})).unwrap();
+        send(
+            &facade,
+            "c-5",
+            json!({"type": "run.interrupt", "runId": first, "holdQueue": true}),
+        )
+        .unwrap();
         assert_eq!(text_of(&run(&facade, &a), "queueHeld").as_deref(), Some("Y"));
         assert_eq!(text_of(&run(&facade, &first), "cancelRequested").as_deref(), Some("Y"));
 
@@ -211,7 +283,10 @@ mod pipeline {
     fn an_answer_is_written_once_and_sent_by_an_effect() {
         let facade = facade();
         thread(&facade);
-        let run_id = id(&send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(), "runId");
+        let run_id = id(
+            &send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(),
+            "runId",
+        );
         let mut approval = facade.make_value(APPROVAL).unwrap();
         approval.set("approvalId", Value::string("A1"));
         approval.set("runId", Value::string(&run_id));
@@ -219,14 +294,36 @@ mod pipeline {
         approval.set("harnessRequestRef", Value::string("q1"));
         approval.create(&facade).unwrap();
 
-        let bad = send(&facade, "c-2", json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "maybe"})).unwrap_err();
+        let bad = send(
+            &facade,
+            "c-2",
+            json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "maybe"}),
+        )
+        .unwrap_err();
         assert!(bad.starts_with("invalid"), "{bad}");
-        send(&facade, "c-3", json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "deny", "feedback": "no"})).unwrap();
-        let row = facade.find(APPROVAL).unwrap().eq("approvalId", Value::string("A1")).disable_authz().one().unwrap().unwrap();
+        send(
+            &facade,
+            "c-3",
+            json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "deny", "feedback": "no"}),
+        )
+        .unwrap();
+        let row = facade
+            .find(APPROVAL)
+            .unwrap()
+            .eq("approvalId", Value::string("A1"))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
         assert_eq!(text_of(&row, "statusId").as_deref(), Some("AgaRejected"));
         assert_eq!(text_of(&row, "feedback").as_deref(), Some("no"));
         assert_eq!(effect_types(&facade).last().map(String::as_str), Some(effects::RESPOND));
-        let twice = send(&facade, "c-4", json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "allow"})).unwrap_err();
+        let twice = send(
+            &facade,
+            "c-4",
+            json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "allow"}),
+        )
+        .unwrap_err();
         assert!(twice.starts_with("conflict"), "{twice}");
     }
 

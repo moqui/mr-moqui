@@ -102,6 +102,7 @@ fn input_lines_are_stream_json() {
 #[test]
 fn the_parser_maps_each_output_kind() {
     let mut parser = Parser::default();
+    parser.user_sent();
     assert_eq!(
         parser.parse(r#"{"type":"system","subtype":"init","session_id":"S","model":"m"}"#),
         vec![
@@ -160,7 +161,9 @@ fn the_parser_maps_each_output_kind() {
 fn result_subtypes_map_to_turn_ends() {
     let end = |line: &str, interrupted: bool| {
         let mut parser = Parser {
-            interrupted,
+            interrupt: interrupted.then(|| "I".to_string()),
+            open: true,
+            pending: 1,
             ..Parser::default()
         };
         match parser.parse(line).pop() {
@@ -296,9 +299,7 @@ fn an_interrupt_ends_the_turn_as_interrupted() {
     ));
     session.start_turn("hang").unwrap();
     session.steer_turn("more").unwrap();
-    // the steer line is a user line, so the fake answers it with a turn; drain to that turn's end first
-    let _ = events_until_done(session.as_mut());
-    session.start_turn("hang").unwrap();
+    // the fake answers the steer line with a result; the turn still owes the result of its first line
     session.interrupt_turn().unwrap();
     let events = events_until_done(session.as_mut());
     assert!(matches!(

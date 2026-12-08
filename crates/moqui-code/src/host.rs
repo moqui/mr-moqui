@@ -23,10 +23,11 @@
 //! | Stderr | Appended to `<log_dir>/<session>.log`, at most [`MAX_LOG`] bytes a session |
 //! | Limit | At most `max_sessions` processes at once (`agent-code@max-sessions`, 16); the next start is refused |
 //! | Stop | Close stdin, wait `stop_grace` (5 s), SIGTERM, wait `stop_grace`, SIGKILL |
+//! | Launcher | A host made [`ProcessHost::with_launcher`] starts no process: the launcher gives the pipes (the replay tests) |
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
@@ -77,19 +78,40 @@ impl std::fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
+/// The ends of a harness that is not a child process: what the driver writes, the lines it reads and the exit.
+pub struct Pipes {
+    pub stdin: Box<dyn Write + Send>,
+    pub lines: Receiver<Line>,
+    pub exited: Receiver<ExitStatus>,
+}
+
+/// Gives the pipes of a launch in place of a process (see [`ProcessHost::with_launcher`]).
+pub type Launcher = Arc<dyn Fn(&LaunchSpec) -> Result<Pipes, HostError> + Send + Sync>;
+
 /// Starts harness processes and counts them.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ProcessHost {
     log_dir: PathBuf,
     max_sessions: usize,
     stop_grace: Duration,
     open: Arc<AtomicUsize>,
+    launcher: Option<Launcher>,
+}
+
+impl std::fmt::Debug for ProcessHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessHost")
+            .field("log_dir", &self.log_dir)
+            .field("max_sessions", &self.max_sessions)
+            .field("launcher", &self.launcher.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// One running harness process.
 pub struct HarnessProcess {
     pid: u32,
-    stdin: Option<ChildStdin>,
+    stdin: Option<Box<dyn Write + Send>>,
     lines: Receiver<Line>,
     exited: Receiver<ExitStatus>,
     /// Closed when the stderr copy has written its last bytes.
@@ -132,7 +154,16 @@ impl ProcessHost {
             max_sessions,
             stop_grace: STOP_GRACE,
             open: Arc::new(AtomicUsize::new(0)),
+            launcher: None,
         }
+    }
+
+    /// The same host, but each spawn calls `launcher` for the pipes and starts no process (pid 0, no log). The
+    /// session limit still counts.
+    #[must_use]
+    pub fn with_launcher(mut self, launcher: Launcher) -> Self {
+        self.launcher = Some(launcher);
+        self
     }
 
     /// The same host with another wait for each stop step (tests).
@@ -161,6 +192,21 @@ impl ProcessHost {
             return Err(HostError::Full(self.max_sessions));
         }
         let slot = Slot(Arc::clone(&self.open));
+        if let Some(launcher) = &self.launcher {
+            let pipes = launcher(spec)?;
+            // a closed channel: there is no stderr copy to wait for
+            let (_, log_done) = mpsc::channel();
+            return Ok(HarnessProcess {
+                pid: 0,
+                stdin: Some(pipes.stdin),
+                lines: pipes.lines,
+                exited: pipes.exited,
+                log_done,
+                exit: None,
+                stop_grace: self.stop_grace,
+                _slot: slot,
+            });
+        }
         let mut command = Command::new(&spec.program);
         command.args(&spec.args).current_dir(&spec.cwd);
         moqui_lib::env::limit_child_env(&mut command, &spec.pass_env);
@@ -174,7 +220,7 @@ impl ProcessHost {
         let mut child = spawn_retrying(&mut command)
             .map_err(|err| HostError::Spawn(format!("{}: {err}", spec.program.display())))?;
         let pid = child.id();
-        let stdin = child.stdin.take();
+        let stdin = child.stdin.take().map(|stdin| Box::new(stdin) as Box<dyn Write + Send>);
         let lines = read_lines(child.stdout.take());
         let log_done = copy_log(child.stderr.take(), &log_path(&self.log_dir, session_id));
         let exited = wait_for(child);
@@ -344,6 +390,7 @@ impl HarnessProcess {
     }
 
     fn signal(&self, signal: rustix::process::Signal) {
+        // pid 0 is a launcher's harness: there is no process to signal (`Pid::from_raw(0)` is `None`)
         // the waiter thread has not reported an exit, so the pid is still this child's
         if let Some(pid) = i32::try_from(self.pid).ok().and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process(pid, signal);

@@ -128,7 +128,10 @@ fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) 
         }
         HarnessEvent::MessageDone { item_ref, text } => {
             let message_id = part_done(facade, target, item_ref, "AgpkText", text, now)?;
-            ("part.done", json!({"itemRef": item_ref, "messageId": message_id, "kind": "text", "text": text}))
+            (
+                "part.done",
+                json!({"itemRef": item_ref, "messageId": message_id, "kind": "text", "text": text}),
+            )
         }
         HarnessEvent::ReasoningDone { item_ref, text } => {
             let message_id = part_done(facade, target, item_ref, "AgpkReasoning", text, now)?;
@@ -139,7 +142,10 @@ fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) 
         }
         HarnessEvent::ToolCall { item_ref, name, input } => {
             let id = tool_call(facade, target, item_ref, name, input, now)?;
-            ("tool.call", json!({"itemRef": item_ref, "toolCallId": id, "name": name, "input": input}))
+            (
+                "tool.call",
+                json!({"itemRef": item_ref, "toolCallId": id, "name": name, "input": input}),
+            )
         }
         HarnessEvent::ToolResult {
             item_ref,
@@ -203,7 +209,10 @@ fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) 
                     }
                 }
                 finish(facade, target, end, detail.as_deref(), now)?;
-                ("run.done", json!({"status": end, "reason": format!("{reason:?}"), "detail": detail}))
+                (
+                    "run.done",
+                    json!({"status": end, "reason": format!("{reason:?}"), "detail": detail}),
+                )
             }
         }
         HarnessEvent::Protocol { message } => ("protocol", json!({"message": message})),
@@ -214,7 +223,10 @@ fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) 
                 session.set("statusId", Value::string(state));
                 session.set("endedDate", stamp(now));
                 if let Some(code) = code.filter(|code| *code != 0) {
-                    session.set("lastError", Value::string(format!("the harness exited with code {code}")));
+                    session.set(
+                        "lastError",
+                        Value::string(format!("the harness exited with code {code}")),
+                    );
                 }
                 session.update(facade)?;
             }
@@ -354,7 +366,11 @@ fn next_message_seq(facade: &EntityFacade, conversation_id: &str) -> Result<i64,
         .limit(1)
         .disable_authz()
         .list()?;
-    let top = last.iter().next().and_then(|row| int_of(row, "messageSeq")).unwrap_or(0);
+    let top = last
+        .iter()
+        .next()
+        .and_then(|row| int_of(row, "messageSeq"))
+        .unwrap_or(0);
     Ok(top + 1)
 }
 
@@ -427,7 +443,14 @@ fn part_done(
     if let Some(part) = part_of(facade, target, item_ref)? {
         return Ok(text_of(&part, "messageId").unwrap_or_default());
     }
-    let message_id = new_message(facade, &target.conversation_id, Some(&target.run_id), "assistant", None, now)?;
+    let message_id = new_message(
+        facade,
+        &target.conversation_id,
+        Some(&target.run_id),
+        "assistant",
+        None,
+        now,
+    )?;
     new_part(facade, &message_id, 1, kind, text, Some(item_ref))?;
     Ok(message_id)
 }
@@ -500,7 +523,10 @@ fn tool_result(
         other => json_text(other),
     };
     row.set("resultSummary", Value::string(cut(&text, RESULT_MAX)));
-    row.set("statusId", Value::string(if is_error { "AgtcFailed" } else { "AgtcDone" }));
+    row.set(
+        "statusId",
+        Value::string(if is_error { "AgtcFailed" } else { "AgtcDone" }),
+    );
     row.set("endedDate", stamp(now));
     row.update(facade)?;
     Ok(text_of(&row, "toolCallId"))

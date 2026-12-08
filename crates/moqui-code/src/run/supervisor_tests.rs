@@ -18,7 +18,10 @@ use super::*;
 fn plan_interaction_wins_over_the_runtime_mode() {
     assert_eq!(runtime_mode(Some("AgrmFull"), Some("AgimPlan")), RuntimeMode::Plan);
     assert_eq!(runtime_mode(Some("AgrmFull"), None), RuntimeMode::FullAccess);
-    assert_eq!(runtime_mode(Some("AgrmAuto"), Some("AgimDefault")), RuntimeMode::AutoAcceptEdits);
+    assert_eq!(
+        runtime_mode(Some("AgrmAuto"), Some("AgimDefault")),
+        RuntimeMode::AutoAcceptEdits
+    );
     assert_eq!(runtime_mode(Some("AgrmReadOnly"), None), RuntimeMode::Plan);
     assert_eq!(runtime_mode(None, None), RuntimeMode::Supervised);
 }
@@ -82,21 +85,29 @@ mod live {
     fn setup(facade: &EntityFacade, dir: &Path) {
         let binary = dir.join("codex").to_string_lossy().into_owned();
         let root = dir.to_string_lossy().into_owned();
-        create(facade, PROVIDER, &[
-            ("providerInstanceId", "P1"),
-            ("driverEnumId", "AghdCodex"),
-            ("binaryPath", &binary),
-            ("enabled", "Y"),
-        ]);
+        create(
+            facade,
+            PROVIDER,
+            &[
+                ("providerInstanceId", "P1"),
+                ("driverEnumId", "AghdCodex"),
+                ("binaryPath", &binary),
+                ("enabled", "Y"),
+            ],
+        );
         create(facade, PROJECT, &[("projectId", "PR1"), ("rootLocation", &root)]);
-        create(facade, crate::shell::CONVERSATION, &[
-            ("conversationId", "C1"),
-            ("userId", "U1"),
-            ("statusId", "AgcActive"),
-            ("engineEnumId", "AgengHarness"),
-            ("providerInstanceId", "P1"),
-            ("projectId", "PR1"),
-        ]);
+        create(
+            facade,
+            crate::shell::CONVERSATION,
+            &[
+                ("conversationId", "C1"),
+                ("userId", "U1"),
+                ("statusId", "AgcActive"),
+                ("engineEnumId", "AgengHarness"),
+                ("providerInstanceId", "P1"),
+                ("projectId", "PR1"),
+            ],
+        );
     }
 
     fn add_run(facade: &EntityFacade, run_id: &str, status: &str, text: &str) {
@@ -119,7 +130,14 @@ mod live {
     }
 
     fn run(facade: &EntityFacade, run_id: &str) -> EntityValue {
-        facade.find(RUN).unwrap().eq("runId", Value::string(run_id)).disable_authz().one().unwrap().unwrap()
+        facade
+            .find(RUN)
+            .unwrap()
+            .eq("runId", Value::string(run_id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap()
     }
 
     fn supervisor(dir: &Path) -> Arc<Supervisor> {
@@ -133,7 +151,10 @@ mod live {
         setup(&facade, &dir);
         add_run(&facade, "R1", SUBMITTED, "hello");
         let sup = supervisor(&dir);
-        assert!(matches!(sup.start_run(&facade, "R1").unwrap(), Started::Sent { attempt_seq: 1 }));
+        assert!(matches!(
+            sup.start_run(&facade, "R1").unwrap(),
+            Started::Sent { attempt_seq: 1 }
+        ));
         assert!(sup.wait_for_ends(1, WAIT), "the run did not end");
         let row = run(&facade, "R1");
         assert_eq!(text_of(&row, "statusId").as_deref(), Some(COMPLETED));
@@ -145,7 +166,14 @@ mod live {
             .disable_authz()
             .list()
             .unwrap();
-        assert_eq!(parts.iter().next().and_then(|part| text_of(part, "textValue")).as_deref(), Some("Hi"));
+        assert_eq!(
+            parts
+                .iter()
+                .next()
+                .and_then(|part| text_of(part, "textValue"))
+                .as_deref(),
+            Some("Hi")
+        );
         let attempt = facade
             .find(ATTEMPT)
             .unwrap()
@@ -227,13 +255,17 @@ mod live {
         add_run(&facade, "R1", SUBMITTED, "hang");
         let sup = supervisor(&dir);
         assert!(matches!(sup.start_run(&facade, "R1").unwrap(), Started::Sent { .. }));
-        create(&facade, INPUT, &[
-            ("inputId", "I1"),
-            ("runId", "R1"),
-            ("conversationId", "C1"),
-            ("inputKindEnumId", "AgikSteer"),
-            ("messageText", "more"),
-        ]);
+        create(
+            &facade,
+            INPUT,
+            &[
+                ("inputId", "I1"),
+                ("runId", "R1"),
+                ("conversationId", "C1"),
+                ("inputKindEnumId", "AgikSteer"),
+                ("messageText", "more"),
+            ],
+        );
         // the turn ref arrives with the turn's first event
         let started = || {
             facade
@@ -248,7 +280,14 @@ mod live {
         };
         assert!(sup.wait_until(WAIT, started), "the turn did not start");
         sup.steer(&facade, "R1", "I1").unwrap();
-        let input = facade.find(INPUT).unwrap().eq("inputId", Value::string("I1")).disable_authz().one().unwrap().unwrap();
+        let input = facade
+            .find(INPUT)
+            .unwrap()
+            .eq("inputId", Value::string("I1"))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
         assert!(text_of(&input, "consumedDate").is_some());
         sup.interrupt(&facade, "R1").unwrap();
         assert!(sup.wait_for_ends(1, WAIT), "the run did not end");

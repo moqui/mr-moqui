@@ -127,8 +127,13 @@ pub fn decision_line(request_id: &str, input: &Value, decision: &Decision) -> St
 #[derive(Debug, Default)]
 pub struct Parser {
     message_id: Option<String>,
-    /// An interrupt was asked for in this turn: its `result` ends it as interrupted.
-    pub interrupted: bool,
+    /// The request id of the interrupt asked for in this turn. Its success, or the turn's `result`, ends the turn
+    /// as interrupted.
+    pub interrupt: Option<String>,
+    /// A turn is open: it has not been reported done.
+    pub open: bool,
+    /// The `result` lines the CLI still owes: one for each user line of a turn, a steer included.
+    pub pending: usize,
     /// The input of each approval that waits, by request id (Claude wants it back on an allow).
     pub waiting: BTreeMap<String, Value>,
 }
@@ -164,7 +169,8 @@ impl Parser {
             "user" => tool_results(value.get("message").unwrap_or(&Value::Null)),
             "control_request" => self.control_request(&value),
             "result" => self.result(&value),
-            // control_response, keep_alive and types added later
+            "control_response" => self.control_response(&value),
+            // keep_alive and types added later
             _ => Vec::new(),
         }
     }
@@ -241,6 +247,36 @@ impl Parser {
         }]
     }
 
+    /// A user line was sent: a new turn, or a steer of the open one.
+    pub fn user_sent(&mut self) {
+        self.pending += 1;
+        self.open = true;
+    }
+
+    /// The CLI's answer to our interrupt: on success the turn ends now, and its late `result` is not a turn end.
+    fn control_response(&mut self, value: &Value) -> Vec<HarnessEvent> {
+        let response = value.get("response").unwrap_or(&Value::Null);
+        if self.interrupt.is_none() || text(response, "request_id") != self.interrupt {
+            return Vec::new();
+        }
+        if response.get("subtype").and_then(Value::as_str) != Some("success") {
+            self.interrupt = None;
+            return Vec::new();
+        }
+        if !self.open {
+            return Vec::new();
+        }
+        self.end(TurnEnd::Interrupted, None)
+    }
+
+    fn end(&mut self, reason: TurnEnd, detail: Option<String>) -> Vec<HarnessEvent> {
+        self.open = false;
+        self.interrupt = None;
+        self.message_id = None;
+        self.waiting.clear();
+        vec![HarnessEvent::TurnDone { reason, detail }]
+    }
+
     fn result(&mut self, value: &Value) -> Vec<HarnessEvent> {
         let mut events = Vec::new();
         if let Some(usage) = value.get("usage") {
@@ -256,7 +292,12 @@ impl Parser {
         let subtype = value.get("subtype").and_then(Value::as_str).unwrap_or("");
         let is_error = value.get("is_error").and_then(Value::as_bool).unwrap_or(false);
         let detail = text(value, "result");
-        let reason = if self.interrupted {
+        self.pending = self.pending.saturating_sub(1);
+        if !self.open || (self.pending > 0 && self.interrupt.is_none()) {
+            // the late result of an interrupted turn, or of a user line a steer came after
+            return events;
+        }
+        let reason = if self.interrupt.is_some() {
             TurnEnd::Interrupted
         } else if subtype == "error_max_turns" {
             TurnEnd::MaxTurns
@@ -267,10 +308,7 @@ impl Parser {
         } else {
             TurnEnd::Completed
         };
-        self.interrupted = false;
-        self.message_id = None;
-        self.waiting.clear();
-        events.push(HarnessEvent::TurnDone { reason, detail });
+        events.extend(self.end(reason, detail));
         events
     }
 }
@@ -368,6 +406,7 @@ impl SessionRuntime for ClaudeSession {
             return Err(DriverError::TurnActive);
         }
         self.send(&user_line(text))?;
+        self.parser.user_sent();
         self.turn_active = true;
         Ok(())
     }
@@ -377,7 +416,9 @@ impl SessionRuntime for ClaudeSession {
             return Err(DriverError::NoTurn);
         }
         // the CLI takes a user line during a turn after the running tool calls, as T3's steer
-        self.send(&user_line(text))
+        self.send(&user_line(text))?;
+        self.parser.user_sent();
+        Ok(())
     }
 
     fn interrupt_turn(&mut self) -> Result<(), DriverError> {
@@ -389,7 +430,7 @@ impl SessionRuntime for ClaudeSession {
         self.send(
             &json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}).to_string(),
         )?;
-        self.parser.interrupted = true;
+        self.parser.interrupt = Some(id);
         Ok(())
     }
 

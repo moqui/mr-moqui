@@ -38,41 +38,73 @@ fn create(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
 }
 
 fn one(facade: &EntityFacade, entity: &str, field: &str, id: &str) -> EntityValue {
-    facade.find(entity).unwrap().eq(field, Value::string(id)).disable_authz().one().unwrap().unwrap()
+    facade
+        .find(entity)
+        .unwrap()
+        .eq(field, Value::string(id))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap()
 }
 
 /// A thread whose session died with a working run: `host` is the session's member, `turn_ref` whether the turn
 /// reached the harness, `attempts` how many tries the run had.
 fn setup(facade: &EntityFacade, host: &str, turn_ref: bool, attempts: i64) {
-    create(facade, crate::shell::CONVERSATION, &[("conversationId", "C1"), ("statusId", "AgcActive")]);
+    create(
+        facade,
+        crate::shell::CONVERSATION,
+        &[("conversationId", "C1"), ("statusId", "AgcActive")],
+    );
     let mut session = vec![("harnessSessionId", "S1"), ("statusId", "AghsRunning")];
     if !host.is_empty() {
         session.push(("hostInstanceId", host));
     }
     create(facade, SESSION, &session);
-    create(facade, HARNESS_THREAD, &[
-        ("harnessThreadId", "T1"),
-        ("conversationId", "C1"),
-        ("harnessSessionId", "S1"),
-        ("statusId", "AghtActive"),
-        ("nativeRef", "native-1"),
-    ]);
-    create(facade, RUN, &[
-        ("runId", "R1"),
-        ("conversationId", "C1"),
-        ("harnessThreadId", "T1"),
-        ("statusId", WORKING),
-        ("userId", "U1"),
-    ]);
+    create(
+        facade,
+        HARNESS_THREAD,
+        &[
+            ("harnessThreadId", "T1"),
+            ("conversationId", "C1"),
+            ("harnessSessionId", "S1"),
+            ("statusId", "AghtActive"),
+            ("nativeRef", "native-1"),
+        ],
+    );
+    create(
+        facade,
+        RUN,
+        &[
+            ("runId", "R1"),
+            ("conversationId", "C1"),
+            ("harnessThreadId", "T1"),
+            ("statusId", WORKING),
+            ("userId", "U1"),
+        ],
+    );
     for seq in 1..=attempts {
         let seq_text = seq.to_string();
-        let mut attempt = vec![("runId", "R1"), ("attemptSeq", seq_text.as_str()), ("statusId", WORKING)];
+        let mut attempt = vec![
+            ("runId", "R1"),
+            ("attemptSeq", seq_text.as_str()),
+            ("statusId", WORKING),
+        ];
         if turn_ref {
             attempt.push(("harnessTurnRef", "turn-1"));
         }
         create(facade, ATTEMPT, &attempt);
     }
-    create(facade, APPROVAL, &[("approvalId", "A1"), ("runId", "R1"), ("statusId", "AgaPending"), ("harnessRequestRef", "q1")]);
+    create(
+        facade,
+        APPROVAL,
+        &[
+            ("approvalId", "A1"),
+            ("runId", "R1"),
+            ("statusId", "AgaPending"),
+            ("harnessRequestRef", "q1"),
+        ],
+    );
 }
 
 #[test]
@@ -89,14 +121,36 @@ fn a_dead_session_is_stopped_and_its_run_starts_again() {
     let facade = facade();
     setup(&facade, "", true, 1);
     let report = recover(&facade, "node-a", true).unwrap();
-    assert_eq!(report, Report { sessions: 1, restarted: 1, interrupted: 0, not_resumable: 1 });
-    assert_eq!(text_of(&one(&facade, SESSION, "harnessSessionId", "S1"), "statusId").as_deref(), Some("AghsStopped"));
+    assert_eq!(
+        report,
+        Report {
+            sessions: 1,
+            restarted: 1,
+            interrupted: 0,
+            not_resumable: 1
+        }
+    );
+    assert_eq!(
+        text_of(&one(&facade, SESSION, "harnessSessionId", "S1"), "statusId").as_deref(),
+        Some("AghsStopped")
+    );
     let thread = one(&facade, HARNESS_THREAD, "harnessThreadId", "T1");
     assert_eq!(text_of(&thread, "statusId").as_deref(), Some("AghtIdle"));
     assert_eq!(text_of(&thread, "nativeRef").as_deref(), Some("native-1"));
-    assert_eq!(text_of(&one(&facade, RUN, "runId", "R1"), "statusId").as_deref(), Some(SUBMITTED));
-    assert_eq!(text_of(&one(&facade, APPROVAL, "approvalId", "A1"), "notResumable").as_deref(), Some("Y"));
-    let effects = facade.find("moqui.agent.code.AgentCodeEffect").unwrap().disable_authz().list().unwrap();
+    assert_eq!(
+        text_of(&one(&facade, RUN, "runId", "R1"), "statusId").as_deref(),
+        Some(SUBMITTED)
+    );
+    assert_eq!(
+        text_of(&one(&facade, APPROVAL, "approvalId", "A1"), "notResumable").as_deref(),
+        Some("Y")
+    );
+    let effects = facade
+        .find("moqui.agent.code.AgentCodeEffect")
+        .unwrap()
+        .disable_authz()
+        .list()
+        .unwrap();
     assert_eq!(effects.len(), 1);
     // a second pass finds nothing to do
     assert_eq!(recover(&facade, "node-a", true).unwrap(), Report::default());
@@ -129,5 +183,8 @@ fn another_members_session_is_left_alone() {
     setup(&facade, "node-b", true, 1);
     let report = recover(&facade, "node-a", true).unwrap();
     assert_eq!(report.sessions, 0);
-    assert_eq!(text_of(&one(&facade, SESSION, "harnessSessionId", "S1"), "statusId").as_deref(), Some("AghsRunning"));
+    assert_eq!(
+        text_of(&one(&facade, SESSION, "harnessSessionId", "S1"), "statusId").as_deref(),
+        Some("AghsRunning")
+    );
 }

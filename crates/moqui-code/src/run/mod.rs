@@ -53,7 +53,15 @@ pub const LIMITED: &str = "AgrLimited";
 pub const ROLLED_BACK: &str = "AgrRolledBack";
 
 /// The states a run does not leave.
-pub const TERMINAL: &[&str] = &[COMPLETED, FAILED, CANCELED, INTERRUPTED, LIMITED, ROLLED_BACK, "AgrRejected"];
+pub const TERMINAL: &[&str] = &[
+    COMPLETED,
+    FAILED,
+    CANCELED,
+    INTERRUPTED,
+    LIMITED,
+    ROLLED_BACK,
+    "AgrRejected",
+];
 
 /// The states of a run that holds its thread: the next run waits in the queue.
 pub const ACTIVE: &[&str] = &[SUBMITTED, WORKING, INPUT_REQUIRED];
