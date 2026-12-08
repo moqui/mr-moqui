@@ -28,6 +28,12 @@ along with this software (see the LICENSE.md file). If not, see
             <step run="cargo lint-min"/>
             <step run="scripts/check-packages.sh"/>
         </job>
+        <!-- Licenses, bans and sources of the Rust graph (deny.toml), and the deploy pins (deploy/README.md) -->
+        <job name="deps" image="moqui-build" pool="linux" timeout-minutes="20">
+            <step run="cargo deny --log-level error check bans licenses sources"/>
+            <step run="scripts/check-versions.py --self-test"/>
+            <step run="scripts/check-versions.py"/>
+        </job>
         <job name="framework" image="moqui-build" pool="linux" timeout-minutes="180">
             <cache key="cargo-test-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
