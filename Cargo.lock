@@ -7759,6 +7759,7 @@ dependencies = [
  "hickory-resolver",
  "jiff",
  "moqui-core",
+ "moqui-helper",
  "moqui-lib",
  "moqui-mesh",
  "moqui-xmpp",
@@ -8033,6 +8034,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-helper"
+version = "0.1.0"
+dependencies = [
+ "moqui-helper",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "moqui-host"
 version = "0.1.0"
 dependencies = [
@@ -8260,11 +8272,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moqui-media"
+version = "0.1.0"
+dependencies = [
+ "moqui-helper",
+ "moqui-media",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "moqui-mesh"
 version = "0.1.0"
 dependencies = [
+ "moqui-helper",
  "moqui-mesh",
- "rustix 1.1.6",
  "serde",
  "serde_json",
  "serialport",

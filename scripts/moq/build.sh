@@ -636,6 +636,10 @@ apply_run_env() {
 GPL_HELPER_URL=${MOQ_GPL_HELPER_URL:-https://github.com/moqui/mr-gpl-helper}
 # The git source of moqui-mesh in the helper's Cargo.toml, which the build patches to this checkout's crate.
 GPL_HELPER_MESH_SOURCE=https://github.com/moqui/mr-moqui
+# The other crates of this repository the helper may name from that source (the media protocol, the helpers' shared
+# framing), each patched to this checkout's crate when the helper's Cargo.toml names it: cargo warns of a patch the
+# graph does not use, and writes it into the helper's lock. moqui-mesh is patched always.
+GPL_HELPER_PATCHED_CRATES="moqui-media moqui-helper"
 
 gpl_helper_dir() {
     printf '%s\n' "$ROOT/helpers/mr-gpl-helper"
@@ -752,6 +756,15 @@ build_gpl_helper() {
     local -a cargo_cmd
     cargo_cmd=(cargo build --profile "$profile" --target-dir "$(win_path "$target_dir")"
         --config "patch.\"$GPL_HELPER_MESH_SOURCE\".moqui-mesh.path=\"$mesh\"")
+    # the checkout's path has no " or \ (checked above), so its other crates' paths have none either
+    local crate
+    for crate in $GPL_HELPER_PATCHED_CRATES; do
+        # named anywhere: `moqui-media = ...`, `[dependencies.moqui-media]`, `moqui-media.git = ...`,
+        # `package = "moqui-media"` (a name with a letter, digit, - or _ beside it is another crate)
+        if grep -Eq "(^|[^A-Za-z0-9_-])$crate([^A-Za-z0-9_-]|$)" "$dir/Cargo.toml" 2>/dev/null; then
+            cargo_cmd+=(--config "patch.\"$GPL_HELPER_MESH_SOURCE\".$crate.path=\"$(toml_path "$ROOT/crates/$crate")\"")
+        fi
+    done
     # in the helper's directory, so its own rust-toolchain.toml picks the toolchain; in a subshell whose trap puts the
     # lock back when cargo ends, fails or is interrupted
     if dry_run; then

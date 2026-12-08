@@ -7,7 +7,7 @@
 # joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
-# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); the drivers with no
+# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); the drivers with no
 # database client, with their tests; the mail crate without imap (the send half alone, as Lite links it); the
 # terminal client on its own feature sets (the model alone is what moqui-core's tests link); the lib crate with only its
 # container driver and its fake engine (docker-fake), with its tests and opt-in test; then the scripted TUI
@@ -112,6 +112,14 @@ run -p moqui-channels --no-default-features --all-targets "$@"
 run -p moqui-channels --no-default-features --features imessage --all-targets "$@"
 # The mesh helper protocol alone, as the helper (mr-gpl-helper) links it.
 run -p moqui-mesh --no-default-features --features helper-proto --lib "$@"
+# The helpers' shared crate on each feature: the lookup alone, the framing (as the protocol crates link it for the
+# helper), and the supervisor.
+run -p moqui-helper --no-default-features --lib "$@"
+run -p moqui-helper --no-default-features --features proto --lib "$@"
+run -p moqui-helper --no-default-features --features process --all-targets "$@"
+# The media helper protocol alone, as the helper links it, and with its fake.
+run -p moqui-media --no-default-features --features helper-proto --lib "$@"
+run -p moqui-media --no-default-features --features fake --all-targets "$@"
 run -p moqui-drivers --all-targets "$@"
 run -p moqui-mail --no-default-features --all-targets "$@"
 run -p moqui-tui --no-default-features --features model --all-targets "$@"

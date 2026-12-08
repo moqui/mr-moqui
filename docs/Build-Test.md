@@ -85,8 +85,10 @@ ignores; `./moq git-pull` and `./moq git-status` include it, so it stays in lock
   mr-moqui's `.cargo/config.toml` (its profiles and `[env]`). Cargo runs the build scripts of the clone and its
   dependencies, as for any crate: the clone is moqui's own repository.
 - The build patches the helper's `moqui-mesh` git dependency to this checkout's `crates/moqui-mesh`, so both sides
-  speak the protocol of the same tree. For that reason it builds without `--locked`. The patch rewrites the helper's
-  tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
+  speak the protocol of the same tree; `moqui-media` (the media helper's protocol,
+  [Media-Helper](interfaces/Media-Helper.md)) and `moqui-helper` (the framing both share) are patched the same way
+  when the helper's `Cargo.toml` names them, and otherwise come with the patched crate by its path. For that reason
+  it builds without `--locked`. The patch rewrites the helper's tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
   changes of its own is never put back: the build warns and leaves it as cargo wrote it.
 - It links the binary beside moqui, as `target/<package>/mr-gpl-helper`. The server looks there first
   ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)).
@@ -320,6 +322,13 @@ build, with no features of its own.
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
 `mail` is `smtp` and `imap` together. The browser build has none of the core features, and no framework crate.
+
+The helper crates have features of their own, in no package: `moqui-helper`'s `proto` (the line framing and version
+agreement a helper protocol shares) and `process` (the supervisor of a helper process: the mesh's, and the media
+helper's to come, plans/Media.md §2.3), which `moqui-mesh`'s `helper-proto` and `helper` turn on; and `moqui-media`'s
+`helper-proto` (the media helper's protocol, CC0, which mr-gpl-helper links) and `fake` (a fake media helper for tests,
+[Media-Helper](interfaces/Media-Helper.md)). No host feature links `moqui-media` yet. `scripts/check-packages.sh` lints
+each.
 
 Five more features are in no package; they are build options of any package (`./moq build --embed <level>`,
 `--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs); and

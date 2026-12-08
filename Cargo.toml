@@ -33,6 +33,11 @@ members = [
     # Mesh radios for Chat: the MeshCore codec, serial and TCP links, the fake radio (plans/archive/Chat-Mesh.md §4.1,
     # CM2).
     "crates/moqui-mesh",
+    # Helper processes speaking JSON lines: the framing and the supervisor the mesh and media helpers share
+    # (plans/Media.md §2.3).
+    "crates/moqui-helper",
+    # The media helper's protocol (CC0, which mr-gpl-helper links) and its fake (plans/Media.md §2.2, M2).
+    "crates/moqui-media",
     # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
     # (plans/Machine-Learning.md §2.1, M5); no framework dependency.
     "crates/moqui-ml",
@@ -146,6 +151,13 @@ moqui-xmpp = { path = "crates/moqui-xmpp" }
 # radio (plans/archive/Chat-Mesh.md §4.1, CM2); no framework dependency, so the server, the desktop app and Android link
 # it. default-features off so Android (moqui-client) leaves out the serial port.
 moqui-mesh = { path = "crates/moqui-mesh", default-features = false }
+# Helper processes speaking JSON lines: the line framing and version agreement (proto, which a helper links through its
+# protocol's crate) and the process supervisor (process) the mesh and media helpers share (plans/Media.md §2.3); no
+# framework dependency.
+moqui-helper = { path = "crates/moqui-helper", default-features = false }
+# The media helper's protocol (helper-proto, CC0, which mr-gpl-helper links) and a fake media helper (fake)
+# (plans/Media.md §2.2, docs/interfaces/Media-Helper.md); no framework dependency.
+moqui-media = { path = "crates/moqui-media", default-features = false }
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build.
 moqui-dav = { path = "crates/moqui-dav" }
