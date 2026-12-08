@@ -20,6 +20,7 @@
 
 use std::path::Path;
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -100,7 +101,12 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
     let mut row = facade.make_value(SETTING)?;
     row.set("settingName", Value::string(ID_SETTING));
     row.set("settingValue", Value::string(&id));
-    if let Err(err) = row.create(facade) {
+    // the server's own row, made on the first hello or descriptor of a caller who may not write settings
+    let created = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row.create(facade)
+    };
+    if let Err(err) = created {
         // another node stored one first
         if let Some(stored) = read_row()? {
             write_file(runtime, &stored);

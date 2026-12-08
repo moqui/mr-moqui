@@ -16,4 +16,6 @@ What is here:
   They are on where the `/agentws` endpoint of the webroot webapp is (`enabled`: `true`, `false`, or `dev`, the
   default, for a dev instance only).
 
-Test: `./moq test agent-code` (the regression specs in `test/`), and `cargo test -p moqui-code`.
+Test: `./moq test agent-code` (the regression specs in `test/`), `moqui test-client agent-code --serve` (the client specs
+in `test/client/`: `AgentWsGate` is the P0 gate, the hello frame and an empty shell stream over a real `/agentws`), and
+`cargo test -p moqui-code`.
