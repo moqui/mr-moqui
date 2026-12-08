@@ -1,0 +1,92 @@
+# Pins for the Kubernetes deploy and the kind lab: what runs, its license, who owns it and its digest.
+# scripts/check-versions.py checks this file (deploy/README.md, Pins and licenses). CI runs it on every push.
+#
+# A pin:
+#   name     unique key
+#   version  upstream version
+#   license  SPDX expression of the exact artifact
+#   owner    team that qualifies and updates it
+#   use      where it may run: lab, build, production
+#   image    registry and repository, for an image
+#   digest   sha256:<64 hex> of the exact artifact; or omit it and set status: pending until it is locked
+#   exception  the id of an entry in exceptions, when the license is outside the allow list in deny.toml
+#
+# An exception names one license and the uses it allows. A lab exception never covers production.
+# Give no whole distribution or image an exception without a package list (exceptions[].manifest) before K1.
+schema: 1
+
+exceptions:
+  - id: talos
+    class: weak-copyleft
+    license: MPL-2.0
+    use: [production, lab]
+    owner: infrastructure
+    why: Immutable API-only nodes. Runs as the node OS. Not linked.
+  - id: opentofu
+    class: weak-copyleft
+    license: MPL-2.0
+    use: [build]
+    owner: infrastructure
+    why: Cell and machine modules. Runs on the management runner only.
+  - id: kind-node-image
+    class: run-only
+    license: LicenseRef-kindest-node-packages
+    use: [lab]
+    owner: platform
+    why: systemd and the OS packages that boot kindest/node. kind fixtures only. Package list due at K1.
+  - id: bind
+    class: weak-copyleft
+    license: MPL-2.0
+    use: [lab]
+    owner: platform
+    why: RFC 2136 updates for DNS-01 in the lab.
+  - id: pebble
+    class: weak-copyleft
+    license: MPL-2.0
+    use: [lab]
+    owner: platform
+    why: Lab ACME fallback if step-ca fails NET-07, NET-08 or NET-10.
+
+pins:
+  # Kubernetes and the lab
+  - {name: kubernetes, version: 1.35.11, license: Apache-2.0, owner: platform, use: [production, lab], status: pending}
+  - {name: kubectl, version: 1.35.11, license: Apache-2.0, owner: platform, use: [build, lab], status: pending}
+  - {name: kind, version: 0.33.0, license: Apache-2.0, owner: platform, use: [lab], status: pending}
+  # No published kindest/node image for 1.35.11, and kind build node-image fails on rootless Podman.
+  # The lab uses the newest published 1.35 image until a rootful build host makes the 1.35.11 one (deploy/lab/README.md).
+  - name: kindest-node
+    version: 1.35.8
+    image: docker.io/kindest/node
+    digest: sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+    license: LicenseRef-kindest-node-packages
+    exception: kind-node-image
+    owner: platform
+    use: [lab]
+  - name: pause
+    version: 3.10.1
+    image: registry.k8s.io/pause
+    digest: sha256:e5b941ef8f71de54dc3a13398226c269ba217d06650a21bd3afcf9d890cf1f41
+    license: Apache-2.0
+    owner: platform
+    use: [lab]
+
+  # Cluster components
+  - {name: cilium, version: 1.20.5, license: Apache-2.0 AND (GPL-2.0-only OR BSD-2-Clause), owner: platform, use: [production, lab], status: pending}
+  - {name: gateway-api-crds, version: 1.6.1, license: Apache-2.0, owner: platform, use: [production, lab], status: pending}
+  - {name: envoy-gateway, version: 1.10.0, license: Apache-2.0, owner: platform, use: [production, lab], status: pending}
+  - {name: cert-manager, version: 1.21.3, license: Apache-2.0, owner: platform, use: [production, lab], status: pending}
+  - {name: cloudnative-pg, version: 1.30.2, license: Apache-2.0, owner: platform, use: [production, lab], status: pending}
+  - {name: postgresql, version: "18.7", license: PostgreSQL, owner: platform, use: [production, lab], status: pending}
+  - {name: external-snapshotter, version: 8.7.1, license: Apache-2.0, owner: platform, use: [production], status: pending}
+  - {name: aws-ebs-csi-driver, version: 1.69.0, license: Apache-2.0, owner: platform, use: [production], status: pending}
+  - {name: metallb, version: 0.16.2, license: Apache-2.0, owner: platform, use: [production, lab], status: pending}
+  - {name: otel-collector, version: 0.166.0, license: Apache-2.0, owner: reliability, use: [production, lab], status: pending}
+
+  # Machines
+  - {name: talos, version: 1.14.7, license: MPL-2.0, exception: talos, owner: infrastructure, use: [production, lab], status: pending}
+  - {name: opentofu-provider-talos, version: 0.12.0, license: MPL-2.0, exception: opentofu, owner: infrastructure, use: [build], status: pending}
+
+  # Lab ACME and DNS
+  - {name: step-ca, version: 0.30.2, license: Apache-2.0, owner: platform, use: [lab], status: pending}
+  - {name: pebble, version: 2.10.3, license: MPL-2.0, exception: pebble, owner: platform, use: [lab], status: pending}
+  - {name: bind, version: 9.20.31, license: MPL-2.0, exception: bind, owner: platform, use: [lab], status: pending}
