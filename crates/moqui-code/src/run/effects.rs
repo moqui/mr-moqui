@@ -28,6 +28,7 @@ pub const INTERRUPT: &str = "harness.run.interrupt";
 pub const RESPOND: &str = "harness.request.respond";
 pub const QUEUE_NEXT: &str = "harness.queue.next";
 pub const DETACH: &str = "harness.session.detach";
+pub const ROLLBACK: &str = "harness.thread.rollback";
 
 fn field<'a>(effect: &'a Effect, name: &str) -> Result<&'a str, Error> {
     effect
@@ -87,7 +88,33 @@ fn detach(_facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {
     Ok(())
 }
 
+fn rollback(facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {
+    let number = |name: &str| {
+        effect
+            .payload
+            .get(name)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+    };
+    let run_ids: Vec<String> = effect
+        .payload
+        .get("runIds")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect();
+    supervisor::global().rollback(
+        facade,
+        field(effect, "threadId")?,
+        usize::try_from(number("nativeTurns")).unwrap_or(0),
+        number("checkpointOrdinal"),
+        &run_ids,
+    )
+}
+
 inventory::submit! { EffectHandler { effect_type: START, run: start } }
+inventory::submit! { EffectHandler { effect_type: ROLLBACK, run: rollback } }
 inventory::submit! { EffectHandler { effect_type: STEER, run: steer } }
 inventory::submit! { EffectHandler { effect_type: INTERRUPT, run: interrupt } }
 inventory::submit! { EffectHandler { effect_type: RESPOND, run: respond } }

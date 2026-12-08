@@ -40,7 +40,10 @@ use crate::change::ChangeSpec;
 use crate::effect::EffectSpec;
 use crate::order_key;
 use crate::run::mirror::{new_message, new_part};
-use crate::run::{effects, is_active, ACTIVE, APPROVAL, CANCELED, INPUT, PREPARED, QUEUED, RUN, SUBMITTED};
+use crate::run::{
+    effects, is_active, ACTIVE, APPROVAL, ATTEMPT, CANCELED, COMPLETED, INPUT, INTERRUPTED, PREPARED, QUEUED,
+    ROLLED_BACK, RUN, SUBMITTED,
+};
 use crate::support::text_of;
 
 /// The longest message text (2 MiB).
@@ -64,6 +67,7 @@ pub(super) const TYPES: &[CommandType] = &[
     client("queued-run.start", queued_start),
     client("queued-run.reorder", queued_reorder),
     client("provider-session.detach", detach),
+    client("checkpoint.rollback", rollback),
 ];
 
 fn failed(err: &moqui_lib::error::Error) -> CommandError {
@@ -582,6 +586,78 @@ fn detach(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         result: json!({"threadId": call.thread_id()}),
         changes: Vec::new(),
         effects: vec![effect(call, effects::DETACH, json!({"threadId": call.thread_id()}))],
+    })
+}
+
+/// `checkpoint.rollback` (plans 11-PoC section 4.2): the thread's last `turnCount` ended runs (default 1) become
+/// AgrRolledBack, and an effect reverts the harness thread and writes the work root back to the checkpoint before
+/// the oldest of them. Only completed and interrupted runs roll back; no run may be active.
+fn rollback(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
+    let count = match call.command.get("turnCount") {
+        None => 1,
+        Some(value) => value
+            .as_u64()
+            .filter(|count| *count > 0)
+            .ok_or_else(|| CommandError::invalid("turnCount must be a whole number above 0"))?,
+    };
+    if !runs(call, ACTIVE)?.is_empty() {
+        return Err(CommandError::conflict("a run is active; interrupt it first"));
+    }
+    let mut ended = runs(call, &[COMPLETED, INTERRUPTED])?;
+    ended.sort_by_key(|run| crate::support::int_of(run, "runOrdinal").unwrap_or_default());
+    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    if count > ended.len() {
+        return Err(CommandError::invalid(format!(
+            "the thread has {} turns to roll back, not {count}",
+            ended.len()
+        )));
+    }
+    let rolled = ended.split_off(ended.len() - count);
+    let mut changes = Vec::new();
+    let mut run_ids = Vec::new();
+    let mut native_turns = 0usize;
+    for mut run in rolled {
+        let run_id = text_of(&run, "runId").unwrap_or_default();
+        // a turn the harness had: one per attempt with a turn ref (a run interrupted in the queue had none)
+        let attempts = call
+            .facade
+            .find(ATTEMPT)
+            .and_then(|find| {
+                find.eq("runId", Value::string(&run_id))
+                    .condition(Condition::is_not_null("harnessTurnRef"))
+                    .disable_authz()
+                    .count()
+            })
+            .map_err(|err| failed(&err))?;
+        native_turns += usize::try_from(attempts).unwrap_or(0);
+        run.set("statusId", Value::string(ROLLED_BACK));
+        run.set("statusReason", Value::string("rolled back"));
+        run.update(call.facade).map_err(|err| failed(&err))?;
+        changes.push(run_changed(call, &run_id, ROLLED_BACK));
+        run_ids.push(json!(run_id));
+    }
+    let first = run_ids
+        .first()
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_default();
+    let oldest = call
+        .facade
+        .find(RUN)
+        .and_then(|find| find.eq("runId", Value::string(&first)).disable_authz().one())
+        .map_err(|err| failed(&err))?
+        .and_then(|run| crate::support::int_of(&run, "runOrdinal"))
+        .unwrap_or(1);
+    let payload = json!({
+        "threadId": call.thread_id(),
+        "runIds": run_ids,
+        "nativeTurns": native_turns,
+        "checkpointOrdinal": oldest - 1,
+    });
+    Ok(Outcome {
+        result: json!({"threadId": call.thread_id(), "runIds": payload["runIds"], "status": ROLLED_BACK}),
+        changes,
+        effects: vec![effect(call, effects::ROLLBACK, payload)],
     })
 }
 

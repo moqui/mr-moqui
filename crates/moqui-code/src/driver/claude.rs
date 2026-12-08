@@ -81,6 +81,9 @@ pub fn launch_args(open: &OpenSession) -> Vec<String> {
     }
     if let Some(resume) = &open.resume {
         args.extend(["--resume".to_string(), resume.clone()]);
+        if let Some(at) = &open.resume_at {
+            args.extend(["--resume-session-at".to_string(), at.clone()]);
+        }
     }
     args.extend(open.launch_args.iter().cloned());
     args
@@ -136,6 +139,11 @@ pub struct Parser {
     pub pending: usize,
     /// The input of each approval that waits, by request id (Claude wants it back on an allow).
     pub waiting: BTreeMap<String, Value>,
+    /// The `uuid` of the last assistant line of this turn: the cursor a rollback resumes at.
+    pub last_uuid: Option<String>,
+    /// The message id of the last assistant line and how many content blocks its lines had. The CLI sends each
+    /// block of one message as its own line, so a block's ref counts the blocks before it, as the stream index does.
+    blocks: Option<(String, usize)>,
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -165,7 +173,12 @@ impl Parser {
                 events
             }
             "stream_event" => self.stream_event(value.get("event").unwrap_or(&Value::Null)),
-            "assistant" => self.assistant(value.get("message").unwrap_or(&Value::Null)),
+            "assistant" => {
+                if let Some(uuid) = text(&value, "uuid") {
+                    self.last_uuid = Some(uuid);
+                }
+                self.assistant(value.get("message").unwrap_or(&Value::Null))
+            }
             "user" => tool_results(value.get("message").unwrap_or(&Value::Null)),
             "control_request" => self.control_request(&value),
             "result" => self.result(&value),
@@ -204,9 +217,14 @@ impl Parser {
         let Some(blocks) = message.get("content").and_then(Value::as_array) else {
             return Vec::new();
         };
+        let base = match &self.blocks {
+            Some((last, count)) if *last == id => *count,
+            _ => 0,
+        };
+        self.blocks = Some((id.clone(), base + blocks.len()));
         let mut events = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
-            let item_ref = format!("{id}:{index}");
+            let item_ref = format!("{id}:{}", base + index);
             match block.get("type").and_then(Value::as_str) {
                 Some("text") => {
                     if let Some(text) = text(block, "text") {
@@ -337,6 +355,10 @@ fn tool_results(message: &Value) -> Vec<HarnessEvent> {
 
 /// A Claude session on its process.
 pub struct ClaudeSession {
+    host: ProcessHost,
+    open: OpenSession,
+    /// The last assistant `uuid` of each turn this process ran, in order (`None` for a turn with no answer).
+    cursors: Vec<Option<String>>,
     process: Option<HarnessProcess>,
     parser: Parser,
     queue: VecDeque<HarnessEvent>,
@@ -358,7 +380,7 @@ impl HarnessDriver for ClaudeDriver {
             text_deltas: true,
             approvals: true,
             interrupt: true,
-            rollback: false,
+            rollback: true,
             fork: false,
             plan_mode: true,
         }
@@ -367,11 +389,14 @@ impl HarnessDriver for ClaudeDriver {
     fn open_session(&self, open: OpenSession, host: &ProcessHost) -> Result<Box<dyn SessionRuntime>, DriverError> {
         let process = host.spawn(&launch_spec(&open), &open.session_id)?;
         Ok(Box::new(ClaudeSession {
+            host: host.clone(),
+            cursors: Vec::new(),
             process: Some(process),
             parser: Parser::default(),
             queue: VecDeque::new(),
             // the CLI names the session in its init line, which comes with the first turn; a resume keeps the id
-            native_ref: open.resume,
+            native_ref: open.resume.clone(),
+            open,
             turn_active: false,
             next_request: 1,
             exited: false,
@@ -392,7 +417,10 @@ impl ClaudeSession {
         for event in events {
             match &event {
                 HarnessEvent::ThreadState { native_ref } => self.native_ref = Some(native_ref.clone()),
-                HarnessEvent::TurnDone { .. } => self.turn_active = false,
+                HarnessEvent::TurnDone { .. } => {
+                    self.turn_active = false;
+                    self.cursors.push(self.parser.last_uuid.take());
+                }
                 _ => {}
             }
             self.queue.push_back(event);
@@ -481,6 +509,42 @@ impl SessionRuntime for ClaudeSession {
                 }
             }
         }
+    }
+
+    /// The SDK's `resumeSessionAt`: stop the process and start it again on the same session, cut after the last
+    /// answer of the turn that stays. Only the turns of this process have cursors.
+    fn rollback(&mut self, turns: usize) -> Result<(), DriverError> {
+        if self.turn_active {
+            return Err(DriverError::TurnActive);
+        }
+        if turns == 0 {
+            return Ok(());
+        }
+        let keep = self
+            .cursors
+            .len()
+            .checked_sub(turns)
+            .ok_or(DriverError::Unsupported("a rollback past the turns of this process"))?;
+        let at = self.cursors[..keep].iter().rev().find_map(Clone::clone);
+        if keep > 0 && at.is_none() {
+            return Err(DriverError::Unsupported("a rollback with no answer to resume at"));
+        }
+        let session = self.native_ref.clone();
+        if let Some(process) = self.process.take() {
+            process.stop();
+        }
+        let mut open = self.open.clone();
+        // with nothing left to keep, the thread starts again empty
+        open.resume = at.as_ref().and(session);
+        open.resume_at = at;
+        self.process = Some(self.host.spawn(&launch_spec(&open), &open.session_id)?);
+        self.native_ref = open.resume.clone();
+        self.open = open;
+        self.parser = Parser::default();
+        self.queue.clear();
+        self.cursors.truncate(keep);
+        self.exited = false;
+        Ok(())
     }
 
     fn native_thread_ref(&self) -> Option<&str> {

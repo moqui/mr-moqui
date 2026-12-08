@@ -23,11 +23,11 @@
 //! | `runtime_exit` | The replay waits for stdin to close, then the process exits. The next launch plays the next part |
 //!
 //! Codex frames are checked by method (a request, a notification) or by id and decision (the answer to a server
-//! request). Claude transcripts record the Agent SDK boundary, so they go through the frame map of section 5.3:
+//! request); a `thread/revert` also by its `beforeTurnId`. Claude transcripts record the Agent SDK boundary, so they go through the frame map of section 5.3:
 //!
 //! | SDK frame | CLI frame |
 //! |---|---|
-//! | `query.open` | the launch arguments (`--resume` when the frame resumes) |
+//! | `query.open` | the launch arguments (`--resume` when the frame resumes, `--resume-session-at` with its `resumeSessionAt`) |
 //! | `prompt.offer` | a `user` line with the same text |
 //! | `query.interrupt` | `control_request` `interrupt`; the replay answers success |
 //! | `permission.request` (inbound) | `control_request` `can_use_tool` |
@@ -321,6 +321,19 @@ impl Replay {
         if resumes != has_resume {
             self.diff(format!("query.open: resume {resumes}, launch args {:?}", spec.args));
         }
+        let want_at = options.get("resumeSessionAt").and_then(Value::as_str);
+        let got_at = spec
+            .args
+            .iter()
+            .position(|arg| arg == "--resume-session-at")
+            .and_then(|at| spec.args.get(at + 1))
+            .map(String::as_str);
+        if want_at != got_at {
+            self.diff(format!(
+                "query.open: resumeSessionAt {want_at:?}, launch args {:?}",
+                spec.args
+            ));
+        }
     }
 
     fn play(&self, part: Vec<Entry>, input: &Receiver<String>, out: &Sender<Line>, exit: &Sender<ExitStatus>) {
@@ -397,6 +410,13 @@ impl Replay {
             match text(expected, "method") {
                 Some(method) => {
                     if text(&line, "method") == Some(method) {
+                        if method == "thread/revert" {
+                            let want = expected.pointer("/params/beforeTurnId");
+                            let got = line.pointer("/params/beforeTurnId");
+                            if want != got {
+                                self.diff(format!("{label}: beforeTurnId {got:?}, T3 sent {want:?}"));
+                            }
+                        }
                         if let (Some(want), Some(got)) = (expected.get("id").and_then(Value::as_i64), line.get("id")) {
                             ids.insert(want, got.clone());
                         }

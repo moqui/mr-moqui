@@ -42,6 +42,7 @@ use super::{
     ACCOUNT, ATTEMPT, ATTEMPT_FIRST, ATTEMPT_RECOVERY, FAILED, HARNESS_THREAD, INPUT, MAX_ATTEMPTS, MESSAGE, PART,
     PROVIDER, QUEUED, RUN, SESSION, SUBMITTED,
 };
+use crate::checkpoint;
 use crate::driver::claude::ClaudeDriver;
 use crate::driver::codex::CodexDriver;
 use crate::driver::{
@@ -60,6 +61,7 @@ pub const UNRESPONSIVE_AFTER: Duration = Duration::from_secs(15);
 pub const DEFAULT_MAX_SESSIONS: usize = 8;
 
 const WORK_ROOT: &str = "moqui.agent.code.AgentWorkRoot";
+const CHECKPOINT: &str = "moqui.agent.code.AgentCheckpoint";
 const PROJECT: &str = "moqui.agent.code.AgentProject";
 const PROVIDER_ENV: &str = "moqui.agent.code.AgentProviderInstanceEnv";
 
@@ -446,6 +448,7 @@ impl Supervisor {
             run.update(facade)
         })?;
         let text = run_text(facade, run_id)?;
+        checkpoint_before(facade, &conversation, &run);
         let target = RunTarget {
             run_id: run_id.to_string(),
             conversation_id: conversation_id.clone(),
@@ -629,6 +632,84 @@ impl Supervisor {
         })
     }
 
+    /// Roll the thread back (effect [`super::effects::ROLLBACK`]): write the work root back to the newest checkpoint
+    /// at or before `ordinal`, then drop `turns` turns from the native thread. The files go first: a retry after a
+    /// harness failure writes them again, which changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// A Git or storage failure, a turn that runs, or a harness that cannot roll back.
+    pub fn rollback(
+        self: &Arc<Self>,
+        facade: &EntityFacade,
+        conversation_id: &str,
+        turns: usize,
+        ordinal: i64,
+        run_ids: &[String],
+    ) -> Result<(), Error> {
+        let conversation = one(facade, CONVERSATION, "conversationId", conversation_id)?
+            .ok_or_else(|| Error::new(format!("there is no thread {conversation_id}")))?;
+        if let Some(root) = repo_root(facade, &conversation)? {
+            let found = (0..=ordinal.max(0))
+                .rev()
+                .map(|n| checkpoint::ref_name(conversation_id, n))
+                .find(|name| checkpoint::exists(&root, name));
+            if let Some(name) = found {
+                checkpoint::restore(&root, &name)?;
+            }
+            in_tx(facade, CHECKPOINT, || {
+                for run_id in run_ids {
+                    let rows = facade
+                        .find(CHECKPOINT)?
+                        .eq("runId", Value::string(run_id))
+                        .disable_authz()
+                        .list()?;
+                    for row in rows.iter() {
+                        let mut row = row.clone();
+                        row.set("statusId", Value::string("AgcpRolledBack"));
+                        row.update(facade)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if turns == 0 {
+            return Ok(());
+        }
+        let live = match self.live_of(conversation_id) {
+            Some(live) => live,
+            None => {
+                // reach the native thread through a session opened on the thread's newest run
+                let runs = facade
+                    .find(RUN)?
+                    .eq("conversationId", Value::string(conversation_id))
+                    .order_by("runOrdinal", true)
+                    .disable_authz()
+                    .list()?;
+                let run = runs
+                    .iter()
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| Error::new("the thread has no run"))?;
+                self.open(facade, &conversation, &run).map_err(|err| match err {
+                    Opened::Refused(text) => Error::new(text),
+                    Opened::Failed(err) => err,
+                })?
+            }
+        };
+        if lock(&live.state).target.is_some() {
+            return Err(Error::new("a turn runs on the thread"));
+        }
+        let mut session = live.session();
+        let result = session
+            .as_mut()
+            .ok_or_else(|| Error::new("the session is stopped"))?
+            .rollback(turns)
+            .map_err(|err| Error::new(err.to_string()));
+        drop(session);
+        result
+    }
+
     /// Stop the thread's session; its native refs stay for the next one.
     pub fn stop_thread(&self, conversation_id: &str) {
         let live = lock(&self.live).remove(conversation_id);
@@ -760,6 +841,7 @@ impl Supervisor {
             resume,
             env,
             launch_args: launch_args(text_of(&instance, "launchArgs").as_deref()),
+            resume_at: None,
         };
         let opened = driver.open_session(open, &self.host);
         let session = match opened {
@@ -840,6 +922,12 @@ impl Supervisor {
                 continue;
             };
             let exited = matches!(event, HarnessEvent::Exited { .. });
+            if let (HarnessEvent::TurnDone { .. }, Some(target)) = (&event, &target) {
+                // before the run ends: a client that sees it ended can roll back to it
+                if let Err(err) = checkpoint_after(facade, target) {
+                    tracing::warn!(run_id = %target.run_id, error = %err, "no checkpoint after the turn");
+                }
+            }
             let mut ended = false;
             match &target {
                 Some(target) => match mirror::apply(facade, target, &event) {
@@ -972,6 +1060,74 @@ fn mark_session(facade: &EntityFacade, session_id: &str, status: &str, error: Op
 }
 
 /// The work directory of a thread: its work root, else its project's root.
+/// The thread's work root when it is a Git work tree: only those have checkpoints.
+fn repo_root(facade: &EntityFacade, conversation: &EntityValue) -> Result<Option<PathBuf>, Error> {
+    Ok(work_dir(facade, conversation)?.filter(|root| checkpoint::is_repo(root)))
+}
+
+/// Checkpoint `runOrdinal - 1`, the root before the run's turn, unless a turn before captured it. A failure is
+/// logged: the turn does not wait on it.
+fn checkpoint_before(facade: &EntityFacade, conversation: &EntityValue, run: &EntityValue) {
+    let conversation_id = text_of(conversation, "conversationId").unwrap_or_default();
+    let ordinal = int_of(run, "runOrdinal").unwrap_or(1) - 1;
+    let root = match repo_root(facade, conversation) {
+        Ok(Some(root)) => root,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(conversation_id, error = %err, "no work root for the checkpoint");
+            return;
+        }
+    };
+    let name = checkpoint::ref_name(&conversation_id, ordinal);
+    if !checkpoint::exists(&root, &name) {
+        if let Err(err) = checkpoint::capture(&root, &name) {
+            tracing::warn!(conversation_id, error = %err, "no checkpoint before the turn");
+        }
+    }
+}
+
+/// Checkpoint the run's ordinal after its turn and store its `AgentCheckpoint` row.
+fn checkpoint_after(facade: &EntityFacade, target: &RunTarget) -> Result<(), Error> {
+    let conversation = one(facade, CONVERSATION, "conversationId", &target.conversation_id)?
+        .ok_or_else(|| Error::new("the thread is missing"))?;
+    let Some(root) = repo_root(facade, &conversation)? else {
+        return Ok(());
+    };
+    let run = run_row(facade, &target.run_id)?;
+    let ordinal = int_of(&run, "runOrdinal").unwrap_or(1);
+    let name = checkpoint::ref_name(&target.conversation_id, ordinal);
+    let base = checkpoint::ref_name(&target.conversation_id, ordinal - 1);
+    let captured = checkpoint::capture(&root, &name)?;
+    let stat = if checkpoint::exists(&root, &base) {
+        checkpoint::stat(&root, &base, &name)?
+    } else {
+        checkpoint::Stat::default()
+    };
+    let now = now_millis();
+    in_tx(facade, RUN, || {
+        let mut row = facade.make_value(CHECKPOINT)?;
+        row.set_sequenced_id_primary(facade)?;
+        let id = text_of(&row, "checkpointId").unwrap_or_default();
+        row.set("conversationId", Value::string(&target.conversation_id));
+        row.set("runId", Value::string(&target.run_id));
+        if let Some(work_root) = text_of(&conversation, "workRootId") {
+            row.set("workRootId", Value::string(work_root));
+        }
+        row.set("gitRef", Value::string(&name));
+        row.set("treeHash", Value::string(&captured.tree));
+        row.set("baselineRef", Value::string(&base));
+        row.set("statusId", Value::string("AgcpReady"));
+        row.set("filesTotal", Value::I64(stat.files));
+        row.set("additions", Value::I64(stat.additions));
+        row.set("deletions", Value::I64(stat.deletions));
+        row.set("capturedDate", stamp(now));
+        row.create(facade)?;
+        let mut run = run_row(facade, &target.run_id)?;
+        run.set("checkpointId", Value::string(id));
+        run.update(facade)
+    })
+}
+
 fn work_dir(facade: &EntityFacade, conversation: &EntityValue) -> Result<Option<PathBuf>, Error> {
     if let Some(id) = text_of(conversation, "workRootId") {
         if let Some(location) = one(facade, WORK_ROOT, "workRootId", &id)?.and_then(|row| text_of(&row, "location")) {

@@ -128,6 +128,8 @@ enum Step {
     Interrupt,
     /// Read to an approval and allow it.
     Allow,
+    /// Roll back this many turns.
+    Rollback(usize),
 }
 
 fn play(scenario: &str, protocol: Protocol, steps: &[Step]) {
@@ -153,6 +155,7 @@ fn play(scenario: &str, protocol: Protocol, steps: &[Step]) {
                 replay.state()
             ),
             Step::Interrupt => session.interrupt_turn().unwrap(),
+            Step::Rollback(turns) => session.rollback(turns).unwrap(),
             Step::Allow => {
                 let mut request = None;
                 while let Some(event) = session.next_event(WAIT) {
@@ -171,7 +174,7 @@ fn play(scenario: &str, protocol: Protocol, steps: &[Step]) {
 
 #[test]
 fn every_t3_scenario_plays_on_both_drivers() {
-    use Step::{Allow, Await, Done, Interrupt, Start, Steer};
+    use Step::{Allow, Await, Done, Interrupt, Rollback, Start, Steer};
     let ok = Done(TurnEnd::Completed);
     let stopped = Done(TurnEnd::Interrupted);
     for protocol in [Protocol::Codex, Protocol::Claude] {
@@ -190,5 +193,6 @@ fn every_t3_scenario_plays_on_both_drivers() {
             &[Await(interrupt), Interrupt, stopped],
         );
         play("tool_call_read_only_on_request", protocol, &[Allow, ok]);
+        play("thread_rollback", protocol, &[ok, Start, ok, Rollback(1), Start, ok]);
     }
 }

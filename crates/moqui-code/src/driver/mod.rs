@@ -104,6 +104,8 @@ pub struct OpenSession {
     pub env: Vec<(String, String)>,
     /// Extra launch arguments of the instance, one literal argument each.
     pub launch_args: Vec<String>,
+    /// Claude only: resume `resume` at this assistant message, dropping what came after it (a rollback).
+    pub resume_at: Option<String>,
 }
 
 impl OpenSession {
@@ -287,6 +289,16 @@ pub trait SessionRuntime: Send {
     /// as `AgentRunAttempt.harnessTurnRef`, the proof that the prompt arrived.
     fn turn_ref(&self) -> Option<&str> {
         None
+    }
+    /// Drop the last `turns` turns from the native thread (a rollback). No turn may run.
+    ///
+    /// # Errors
+    ///
+    /// [`DriverError::TurnActive`] while a turn runs; [`DriverError::Unsupported`] when the driver cannot; a
+    /// harness that refuses.
+    fn rollback(&mut self, turns: usize) -> Result<(), DriverError> {
+        let _ = turns;
+        Err(DriverError::Unsupported("rollback"))
     }
     /// Stop the process.
     fn stop(self: Box<Self>);

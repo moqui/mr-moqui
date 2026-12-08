@@ -17,7 +17,7 @@
 //!
 //! | Way | Message |
 //! |---|---|
-//! | request | `initialize`, then the `initialized` notification; `thread/start` or `thread/resume`; `turn/start`; `turn/steer`; `turn/interrupt` |
+//! | request | `initialize`, then the `initialized` notification; `thread/start` or `thread/resume`; `turn/start`; `turn/steer`; `turn/interrupt`; a rollback: `thread/read`, `thread/turns/list`, `thread/revert` |
 //! | notification | `turn/started`, `item/agentMessage/delta`, `item/completed`, `thread/tokenUsage/updated`, `turn/completed`, `error` |
 //! | server request | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`: answered `accept`, `acceptForSession` or `decline` |
 //!
@@ -500,6 +500,45 @@ impl SessionRuntime for CodexSession {
                 }
             }
         }
+    }
+
+    /// T3's revert: read the thread, list its last `turns` turns, and revert to before the oldest of them.
+    fn rollback(&mut self, turns: usize) -> Result<(), DriverError> {
+        if self.turn_active {
+            return Err(DriverError::TurnActive);
+        }
+        if turns == 0 {
+            return Ok(());
+        }
+        self.request(
+            "thread/read",
+            json!({"threadId": self.thread_id, "includeTurns": false}),
+        )?;
+        let listed = self.request(
+            "thread/turns/list",
+            json!({"threadId": self.thread_id, "cursor": null, "itemsView": "summary", "limit": turns, "sortDirection": "desc"}),
+        )?;
+        let data = listed
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if data.len() < turns {
+            return Err(DriverError::Protocol(format!(
+                "the thread has {} turns, not {turns}",
+                data.len()
+            )));
+        }
+        let oldest = data
+            .last()
+            .and_then(|turn| text(turn, "id"))
+            .ok_or_else(|| DriverError::Protocol("a listed turn has no id".to_string()))?;
+        self.request(
+            "thread/revert",
+            json!({"threadId": self.thread_id, "beforeTurnId": oldest}),
+        )?;
+        self.parser.turn_id = None;
+        Ok(())
     }
 
     fn native_thread_ref(&self) -> Option<&str> {

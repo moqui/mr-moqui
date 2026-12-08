@@ -25,9 +25,8 @@
 //! | `tools` | `AgentToolCall`: name and T3 status (`AgtcUnknownOutcome` is `interrupted`) |
 //! | `approvals` | `AgentApproval`: T3 status and decision |
 //!
-//! Each run's `AgentRunEvent` hash chain must verify.
-//!
-//! `thread_rollback` waits for checkpoints and `thread.rollback` (DECISIONS-FOR-REVIEW.md row 27).
+//! Each run's `AgentRunEvent` hash chain must verify. A rolled-back run's messages are not in the projection, as T3
+//! drops a reverted turn from the thread.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -240,9 +239,17 @@ impl Case {
     /// The thread as T3 shows it.
     fn projection(&self) -> Json {
         let runs = self.runs();
+        let rolled_back: Vec<String> = runs
+            .iter()
+            .filter(|run| text_of(run, "statusId").as_deref() == Some("AgrRolledBack"))
+            .filter_map(|run| text_of(run, "runId"))
+            .collect();
         let mut user = Vec::new();
         let mut assistant = Vec::new();
         for message in self.rows(MESSAGE, "conversationId", &self.thread, "messageSeq") {
+            if text_of(&message, "runId").is_some_and(|run| rolled_back.contains(&run)) {
+                continue;
+            }
             let role = text_of(&message, "role").unwrap_or_default();
             let id = text_of(&message, "messageId").unwrap_or_default();
             for part in self.rows(PART, "messageId", &id, "partSeq") {
@@ -297,6 +304,16 @@ impl Case {
 
     /// Stop the thread, wait for every replayed runtime to exit, and check the projection.
     fn finish(self, runs: &[&str], tools: &[&str], approvals: &[&str]) {
+        let texts = Texts {
+            user: self.replay.prompts.clone(),
+            replies: self.replay.replies.clone(),
+            absent: Vec::new(),
+        };
+        self.finish_with(runs, tools, approvals, &texts);
+    }
+
+    /// [`Self::finish`] with the texts the projection must show and must not show.
+    fn finish_with(self, runs: &[&str], tools: &[&str], approvals: &[&str], texts: &Texts) {
         supervisor().stop_thread(&self.thread);
         assert!(
             self.replay
@@ -337,8 +354,15 @@ impl Case {
         }
         let view = self.projection();
         assert_eq!(view["runs"], json!(runs), "{}: {view:#}", self.name);
-        assert_eq!(view["userTexts"], json!(self.replay.prompts), "{}: {view:#}", self.name);
-        for reply in &self.replay.replies {
+        assert_eq!(view["userTexts"], json!(texts.user), "{}: {view:#}", self.name);
+        for text in &texts.absent {
+            assert!(
+                !view["assistantTexts"].as_array().unwrap().contains(&json!(text)),
+                "{}: the rolled-back reply {text:?} shows: {view:#}",
+                self.name
+            );
+        }
+        for reply in &texts.replies {
             assert!(
                 view["assistantTexts"].as_array().unwrap().contains(&json!(reply)),
                 "{}: the reply {reply:?} is missing: {view:#}",
@@ -370,6 +394,13 @@ impl Case {
             self.name
         );
     }
+}
+
+/// The texts a projection must show (`user` in order, each of `replies`) and must not show (`absent`).
+struct Texts {
+    user: Vec<String>,
+    replies: Vec<String>,
+    absent: Vec<String>,
 }
 
 /// The T3 status of a run state.
@@ -519,5 +550,74 @@ fn tool_call_read_only_on_request() {
         case.send(json!({"type": "runtime-request.respond", "requestId": approval_id, "decision": "allow"}));
         case.until_runs(&["completed"]);
         case.finish(&["completed"], &["completed"], &["accept"]);
+    }
+}
+
+#[test]
+fn thread_rollback() {
+    for protocol in PROTOCOLS {
+        let mut case = Case::new("thread_rollback", protocol);
+        // a Git work root, so the rollback writes the files back too
+        let root = std::env::temp_dir().join(format!("moqui-code-parity-{}-{}", case.name, std::process::id()));
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("kept.txt"), "before\n").unwrap();
+        let texts = |case: &Case| -> Vec<String> {
+            let view = case.projection();
+            view["assistantTexts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|text| text.as_str().map(str::to_string))
+                .collect()
+        };
+        case.message(None);
+        case.until_runs(&["completed"]);
+        let after_one = texts(&case).len();
+        std::fs::write(root.join("turn2.txt"), "made in turn 2\n").unwrap();
+        case.message(None);
+        case.until_runs(&["completed", "completed"]);
+        let turn_two: Vec<String> = texts(&case).split_off(after_one);
+        assert!(!turn_two.is_empty(), "{}: turn 2 has no reply", case.name);
+
+        // the effect runs in send: the files are back and the native thread lost its last turn
+        let result = case.send(json!({"type": "checkpoint.rollback", "turnCount": 1}));
+        assert_eq!(
+            result["runIds"].as_array().map(Vec::len),
+            Some(1),
+            "{}: {result}",
+            case.name
+        );
+        assert!(
+            !root.join("turn2.txt").exists(),
+            "{}: the turn-2 file stayed",
+            case.name
+        );
+        assert_eq!(std::fs::read_to_string(root.join("kept.txt")).unwrap(), "before\n");
+        assert_eq!(case.statuses(), ["completed", "rolled_back"], "{}", case.name);
+
+        case.message(None);
+        case.until_runs(&["completed", "rolled_back", "completed"]);
+        let prompts = &case.replay.prompts;
+        let expected = Texts {
+            user: vec![prompts[0].clone(), prompts[2].clone()],
+            replies: case
+                .replay
+                .replies
+                .iter()
+                .filter(|reply| !turn_two.contains(reply))
+                .cloned()
+                .collect(),
+            absent: turn_two,
+        };
+        case.finish_with(&["completed", "rolled_back", "completed"], &[], &[], &expected);
     }
 }
