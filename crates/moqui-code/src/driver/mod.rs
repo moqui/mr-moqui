@@ -281,6 +281,11 @@ pub trait SessionRuntime: Send {
     fn native_thread_ref(&self) -> Option<&str>;
     /// Whether a turn runs.
     fn turn_active(&self) -> bool;
+    /// The harness's id of the running turn, when it names one (Codex does; Claude does not). The mirror stores it
+    /// as `AgentRunAttempt.harnessTurnRef`, the proof that the prompt arrived.
+    fn turn_ref(&self) -> Option<&str> {
+        None
+    }
     /// Stop the process.
     fn stop(self: Box<Self>);
 }

@@ -468,6 +468,10 @@ impl SessionRuntime for CodexSession {
         Some(&self.thread_id)
     }
 
+    fn turn_ref(&self) -> Option<&str> {
+        self.parser.turn_id.as_deref()
+    }
+
     fn turn_active(&self) -> bool {
         self.turn_active
     }

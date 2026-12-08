@@ -16,7 +16,7 @@
 //! crate holds the parts with no transport: the command pipeline with its receipts ([`command`]), the change feed the
 //! shell stream reads ([`change`]), the effect outbox ([`effect`]), the method scopes ([`scopes`]), the shell snapshot
 //! ([`shell`]), the settings ([`settings`]), the environment descriptor ([`environment`]) and the `/agentws` frame
-//! protocol ([`ws`]). The harness side: the process host ([`host`]) and the engine seam with its drivers ([`driver`]).
+//! protocol ([`ws`]). The harness side: the process host ([`host`]) and the engine seam with its drivers ([`driver`]), and the runs with their mirror and supervisor ([`run`]).
 //! The host's `/agentws` route (`crates/moqui-host/src/agentws.rs`) carries the frames.
 //!
 //! Ported from T3 Code (MIT, see `runtime/components/base/agent-code/NOTICE`). The crate is on moqui-core, which reaches
@@ -29,6 +29,7 @@ pub mod effect;
 pub mod environment;
 pub mod host;
 pub mod order_key;
+pub mod run;
 pub mod scopes;
 pub(crate) mod services;
 pub mod settings;

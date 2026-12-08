@@ -23,6 +23,7 @@
 //! Each command type is a handler in a file of its group ([`thread`]). The dispatcher checks the type, the
 //! internal-only flag and the thread's owner; the handler checks its fields and any further permission.
 
+pub mod run;
 pub mod thread;
 
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -166,13 +167,12 @@ pub struct CommandType {
 }
 
 /// Every command type this server runs.
-#[must_use]
-pub fn command_types() -> &'static [CommandType] {
-    thread::TYPES
+pub fn command_types() -> impl Iterator<Item = &'static CommandType> {
+    thread::TYPES.iter().chain(run::TYPES)
 }
 
 fn command_type(name: &str) -> Option<&'static CommandType> {
-    command_types().iter().find(|kind| kind.name == name)
+    command_types().find(|kind| kind.name == name)
 }
 
 /// A command's answer.
