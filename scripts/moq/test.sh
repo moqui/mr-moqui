@@ -29,6 +29,38 @@ task_test_client() {
     exec_moqui "$bin" test-client "${server[@]}" "${OPT_REST[@]}"
 }
 
+# The app gate (docs/tools/Gate.md): scripts/gate/gate.py with the moqui binary. Paths are the caller's.
+task_gate() {
+    parse_run_opts test "$@"
+    command -v python3 >/dev/null || die 'the gate needs python3'
+    local -a args
+    local arg bin
+    args=()
+    while [ ${#OPT_REST[@]} -gt 0 ]; do
+        arg=${OPT_REST[0]}
+        OPT_REST=("${OPT_REST[@]:1}")
+        case $arg in
+            --data | --out | --runtime | --chromium | --components)
+                args+=("$arg")
+                if [ ${#OPT_REST[@]} -gt 0 ]; then
+                    args+=("$(abs_path "${OPT_REST[0]}")")
+                    OPT_REST=("${OPT_REST[@]:1}")
+                fi
+                ;;
+            -*) args+=("$arg") ;;
+            *)
+                if [ -e "$MOQ_CWD/$arg" ] || is_abs_path "$arg"; then
+                    args+=("$(abs_path "$arg")")
+                else
+                    args+=("$arg")
+                fi
+                ;;
+        esac
+    done
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    exec_cmd python3 "$ROOT/scripts/gate/gate.py" --binary "$bin" "${args[@]}"
+}
+
 # As test-client: the client reads no conf, so -p N is the server at https://localhost:N.
 task_test_load() {
     parse_run_opts test "$@"
@@ -217,6 +249,9 @@ framework_suites() {
     need_cargo
     suite "cargo test --workspace" cargo test --workspace
     suite "scripts/moq-test.sh" bash scripts/moq-test.sh
+    if command -v python3 >/dev/null 2>&1; then
+        suite "scripts/gate unit tests" python3 -m unittest discover -s scripts/gate -p 'test_*.py'
+    fi
     if [ ${#server[@]} -gt 0 ]; then
         suite "moqui test (framework)" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" -- "${server[@]}" --workers "$TEST_WORKERS"
     fi
@@ -740,6 +775,24 @@ proofs.md, the results by requirement; against a server it did not start the pro
 Options: --lite, --debug, --release, --enterprise, --nobuild, and
   -p, --port N  The server at https://localhost:N (--server); the default is https://localhost:8443
   --            End of moq options; everything after it goes to moqui test-client
+EOF
+}
+
+help_gate() {
+    cat <<EOF
+Runs the app gate on a component at a commit: a gate runtime of its own with a copy of the gate data
+(a stopped embedded cluster, --data or MOQUI_GATE_DATA), each ServiceJob once, the services of
+test/perf/gate.json, a web vitals walk on mobile and desktop (median of 3), a load at 2.5x the peak,
+the server errors new against --base, the script heap and the asks ledgers. Writes gate-result.json
+and prints PASS or FAIL per row; exits 1 when a row fails. The rules are scripts/gate/standard.json;
+the app's values are its test/perf/. The guide is docs/tools/Gate.md.
+  ./moq gate mr-example --data ~/gate-data/cluster
+  ./moq gate mr-example --commit origin/master --base v1.4 --only data,jobs
+  ./moq gate mr-example --write-ratchet        after a run you accept: its values become the ratchet
+
+Options: --lite, --debug, --release, --enterprise, --nobuild, and the options of scripts/gate/gate.py:
+  --commit sha  --base sha  --data dir  --runs N  --profiles mobile,desktop  --only data,jobs,walk,load,asks
+  --load-seconds N  --allow-outbound  --write-ratchet  --out dir  --keep  --chromium path
 EOF
 }
 

@@ -1046,6 +1046,7 @@ check "deny-apps checks each app for its targets" 0 \
     dry "$M" deny-apps
 rm -rf "$R/crates/moqui-mobile" "$R/Cargo.lock"
 check "test-client port selects HTTPS" 0 'moqui test-client --server https://localhost:9443$' -- dry "$M" test-client -p 9443
+check "gate runs the gate script with the binary" 0 'gate.py --binary .*/target/release/moqui mr-x --only data$' -- dry "$M" gate mr-x --only data
 check "test-load port selects HTTPS" 0 'moqui test-load --server https://localhost:9443$' -- dry "$M" test-load -p 9443
 check "test-client rejects an off destination" 1 'numeric HTTPS port' -- dry "$M" test-client -p off
 check "test-client is still test-client" 0 'moqui test-client$' -- dry "$M" test-client

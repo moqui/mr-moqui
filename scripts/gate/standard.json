@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "about": "The limits of the app gate (docs/tools/Gate.md). One row per metric. ratchet: the row also fails above the app's ratchet.json value plus noise. An app's test/perf/gate.json may make a limit stricter, never looser.",
+  "profiles": {
+    "mobile": { "required": true, "device": { "width": 412, "height": 915, "deviceScaleFactor": 2.625, "mobile": true, "touch": true }, "cpuThrottle": 4, "network": { "latencyMs": 400, "downloadKbps": 1600, "uploadKbps": 400 } },
+    "desktop": { "required": false, "device": { "width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": false, "touch": false }, "cpuThrottle": 1, "network": null }
+  },
+  "walk": { "runs": 3, "settleMs": 5000, "statistic": "median" },
+  "noise": { "spreadFactor": 2, "minFraction": 0.05 },
+  "rows": [
+    { "id": "lcp", "metric": "largest-contentful-paint", "unit": "ms", "limit": 2500, "ratchet": true, "scope": "screen" },
+    { "id": "fcp", "metric": "first-contentful-paint", "unit": "ms", "limit": 1800, "ratchet": true, "scope": "screen" },
+    { "id": "ttfb", "metric": "navigation responseStart", "unit": "ms", "limit": 800, "ratchet": true, "scope": "screen" },
+    { "id": "cls", "metric": "cumulative layout shift, session windows", "unit": "score", "limit": 0.1, "ratchet": true, "scope": "screen" },
+    { "id": "tbt", "metric": "total blocking time from long tasks", "unit": "ms", "limit": 200, "ratchet": true, "scope": "screen" },
+    { "id": "inp", "metric": "longest input to next paint in the walk's actions", "unit": "ms", "limit": 200, "ratchet": true, "scope": "action" },
+    { "id": "span", "metric": "app span, from the action's input to its visible end", "unit": "ms", "limit": null, "ratchet": true, "scope": "action", "about": "The limit of each span is in the app's gate.json" },
+    { "id": "overflow", "metric": "elements wider than the viewport", "unit": "count", "limit": 0, "ratchet": false, "scope": "screen" },
+    { "id": "image.ratio", "metric": "decoded pixels / (displayed CSS pixels x DPR), worst image", "unit": "ratio", "limit": 2, "ratchet": false, "scope": "screen" },
+    { "id": "image.dimensions", "metric": "img elements with no width and height and no aspect-ratio", "unit": "count", "limit": 0, "ratchet": false, "scope": "screen" },
+    { "id": "image.firstScreenMP", "metric": "decoded megapixels of the images on the first screen", "unit": "MP", "limit": 25, "ratchet": false, "scope": "screen" },
+    { "id": "errors.js", "metric": "uncaught errors and unhandled rejections in the walk", "unit": "count", "limit": 0, "ratchet": false, "scope": "run" },
+    { "id": "errors.http5xx", "metric": "responses of 500 and up in the walk and the load", "unit": "count", "limit": 0, "ratchet": false, "scope": "run" },
+    { "id": "errors.newServer", "metric": "server error fingerprints in the candidate's log and not in the base's", "unit": "count", "limit": 0, "ratchet": false, "scope": "run" },
+    { "id": "service.p95", "metric": "p95 of 20 calls", "unit": "ms", "limit": 500, "ratchet": true, "scope": "service", "about": "500 ms is the production-level server p95; the ratchet is the main rule" },
+    { "id": "heap.peak", "metric": "script heap peak of one service or job run", "unit": "MiB", "limit": 32, "ratchet": true, "noise": { "minFraction": 0.10 }, "scope": "service, job", "about": "50% of the 64 MiB cap; ratchet + 10%" },
+    { "id": "oom.lines", "metric": "log lines with 'out of memory'", "unit": "count", "limit": 0, "ratchet": false, "scope": "run" },
+    { "id": "job.outcome", "metric": "the job ran once and succeeded", "unit": "bool", "limit": true, "ratchet": false, "scope": "job" },
+    { "id": "job.seconds", "metric": "seconds of one run", "unit": "s", "limit": "interval", "ratchet": false, "scope": "job" },
+    { "id": "data.count", "metric": "rows in the gate copy", "unit": "rows", "limit": "production", "ratchet": false, "scope": "entity" },
+    { "id": "load.http5xx", "metric": "responses of 500 and up at 2-3x peak", "unit": "count", "limit": 0, "ratchet": false, "scope": "run" },
+    { "id": "load.p95", "metric": "p95 of the load's requests", "unit": "ms", "limit": null, "ratchet": true, "scope": "run" },
+    { "id": "asks.ledger", "metric": "each screen of the walk has an asks ledger with sourced rows", "unit": "bool", "limit": true, "ratchet": false, "scope": "screen" },
+    { "id": "ratchet.coverage", "metric": "rows with a ratchet rule and no ratchet value", "unit": "count", "limit": 0, "ratchet": false, "scope": "run" }
+  ],
+  "load": { "multiplier": 2.5, "minMultiplier": 2, "maxMultiplier": 3, "durationSeconds": 300, "topRequests": 20 }
+}

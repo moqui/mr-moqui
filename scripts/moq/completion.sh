@@ -298,6 +298,17 @@ complete_task() {
                     ;;
             esac
             ;;
+        gate)
+            case $prev in
+                --commit | --base | --runs | --profiles | --only | --load-seconds) return ;;
+                --data | --out | --runtime | --chromium) echo @files; return ;;
+            esac
+            case $cur in
+                -*) filter_prefix "$cur" --commit --base --data --runtime --chromium --profiles --runs --only --load-seconds \
+                        --allow-outbound --write-ratchet --out --keep --nobuild --release --debug ;;
+                *) filter_prefix "$cur" $(test_components) ;;
+            esac
+            ;;
         test-load)
             case $prev in
                 --server | --ssh | --script | --param | --users | --ramp-up | --duration | --iterations | --scenario | --label | \
