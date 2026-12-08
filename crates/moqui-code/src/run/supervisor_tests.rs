@@ -50,7 +50,7 @@ mod live {
 
     use super::super::*;
     use crate::run::mirror::{new_message, new_part};
-    use crate::run::{COMPLETED, INTERRUPTED, QUEUED, RUN, SUBMITTED};
+    use crate::run::{APPROVAL, COMPLETED, INTERRUPTED, QUEUED, RUN, SUBMITTED};
 
     const WAIT: Duration = Duration::from_secs(20);
 
@@ -187,6 +187,71 @@ mod live {
         assert!(sup.wait_for_ends(2, WAIT), "the queued run did not end");
         assert_eq!(text_of(&run(&facade, "R1"), "statusId").as_deref(), Some(COMPLETED));
         assert_eq!(text_of(&run(&facade, "R2"), "statusId").as_deref(), Some(COMPLETED));
+        sup.stop_all();
+    }
+
+    #[test]
+    fn an_approval_waits_for_the_answer() {
+        let facade = facade();
+        let dir = work_dir("approval");
+        setup(&facade, &dir);
+        add_run(&facade, "R1", SUBMITTED, "ask");
+        let sup = supervisor(&dir);
+        assert!(matches!(sup.start_run(&facade, "R1").unwrap(), Started::Sent { .. }));
+        let pending = || {
+            facade
+                .find(APPROVAL)
+                .unwrap()
+                .eq("runId", Value::string("R1"))
+                .eq("statusId", Value::string("AgaPending"))
+                .disable_authz()
+                .list()
+                .unwrap()
+                .iter()
+                .find_map(|row| text_of(row, "harnessRequestRef"))
+        };
+        assert!(sup.wait_until(WAIT, || pending().is_some()), "no approval arrived");
+        let request = pending().unwrap();
+        let decision = Decision::Deny(String::new());
+        assert!(sup.respond(&facade, "R1", &request, &decision).unwrap());
+        assert!(sup.wait_for_ends(1, WAIT), "the run did not end");
+        assert_eq!(text_of(&run(&facade, "R1"), "statusId").as_deref(), Some(COMPLETED));
+        sup.stop_all();
+    }
+
+    #[test]
+    fn a_steer_reaches_the_live_turn() {
+        let facade = facade();
+        let dir = work_dir("steer");
+        setup(&facade, &dir);
+        add_run(&facade, "R1", SUBMITTED, "hang");
+        let sup = supervisor(&dir);
+        assert!(matches!(sup.start_run(&facade, "R1").unwrap(), Started::Sent { .. }));
+        create(&facade, INPUT, &[
+            ("inputId", "I1"),
+            ("runId", "R1"),
+            ("conversationId", "C1"),
+            ("inputKindEnumId", "AgikSteer"),
+            ("messageText", "more"),
+        ]);
+        // the turn ref arrives with the turn's first event
+        let started = || {
+            facade
+                .find(ATTEMPT)
+                .unwrap()
+                .eq("runId", Value::string("R1"))
+                .disable_authz()
+                .list()
+                .unwrap()
+                .iter()
+                .any(|row| text_of(row, "harnessTurnRef").is_some())
+        };
+        assert!(sup.wait_until(WAIT, started), "the turn did not start");
+        sup.steer(&facade, "R1", "I1").unwrap();
+        let input = facade.find(INPUT).unwrap().eq("inputId", Value::string("I1")).disable_authz().one().unwrap().unwrap();
+        assert!(text_of(&input, "consumedDate").is_some());
+        sup.interrupt(&facade, "R1").unwrap();
+        assert!(sup.wait_for_ends(1, WAIT), "the run did not end");
         sup.stop_all();
     }
 }

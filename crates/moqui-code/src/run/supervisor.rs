@@ -330,6 +330,31 @@ impl Supervisor {
         self.ended.notify_all();
     }
 
+    /// Block until `check` holds, or `timeout` passed; whether it held. `check` runs again after each harness event
+    /// this supervisor writes, not on a timer.
+    pub fn wait_until(&self, timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut guard = lock(&self.ends);
+        loop {
+            if check() {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            guard = self
+                .ended
+                .wait_timeout(guard, left)
+                .map_or_else(|err| err.into_inner().0, |(guard, _)| guard);
+        }
+    }
+
+    fn note_event(&self) {
+        let _guard = lock(&self.ends);
+        self.ended.notify_all();
+    }
+
     /// The live sessions.
     #[must_use]
     pub fn sessions(&self) -> usize {
@@ -810,6 +835,8 @@ impl Supervisor {
             if ended {
                 self.note_end();
                 self.start_next(facade, &live.conversation_id);
+            } else {
+                self.note_event();
             }
             if exited {
                 break;
