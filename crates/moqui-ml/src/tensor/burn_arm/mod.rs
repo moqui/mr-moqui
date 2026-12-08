@@ -480,15 +480,22 @@ impl BurnDevice {
         }
     }
 
-    /// Whether the device computes in `dtype`.
+    /// Whether the device computes in `dtype`. Vulkan does not compute in f64, though the device may say so: CubeCL
+    /// writes f64's log, sin, cos, tanh, pow and GELU as GLSL.std.450 instructions, which SPIR-V defines for 16- and
+    /// 32-bit floats only, and NVIDIA's shader compiler (driver 595) dies on them with SIGILL, taking the process with
+    /// it; exp gives f32's precision.
     pub fn supports(&self, dtype: DType) -> bool {
+        if dtype == DType::F64 && self.is_vulkan() {
+            return false;
+        }
         burn_dtype(dtype, "supports").is_ok_and(|d| self.0.supports_dtype(d))
     }
 
     /// An error naming `op` when the device does not compute in `dtype`: Burn would make the tensor anyway, its bytes
     /// read as another dtype's.
     pub(super) fn check_dtype(&self, dtype: DType, op: &str) -> Result<()> {
-        if self.0.supports_dtype(burn_dtype(dtype, op)?) {
+        burn_dtype(dtype, op)?;
+        if self.supports(dtype) {
             Ok(())
         } else {
             Err(Error::msg(format!(

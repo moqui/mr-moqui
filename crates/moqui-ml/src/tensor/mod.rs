@@ -658,7 +658,7 @@ impl Device {
     }
 
     /// Whether the device computes in `dtype`: candle's take every dtype they make (an operation names one its kernels
-    /// lack), Burn's GPUs only some (NVIDIA's Vulkan has no bf16, some Vulkan GPUs no f64).
+    /// lack), Burn's GPUs only some (NVIDIA's Vulkan has no bf16, Metal and Vulkan no f64).
     #[inline]
     #[cfg_attr(not(feature = "burn"), allow(unused_variables))]
     pub fn supports_dtype(&self, dtype: DType) -> bool {
@@ -680,8 +680,8 @@ impl Device {
         }
     }
 
-    /// The CPU of the device's engine, where host values are staged for it: a dtype the GPU lacks (f64 on Metal or on
-    /// some Vulkan GPUs) is made or read there.
+    /// The CPU of the device's engine, where host values are staged for it: a dtype the GPU lacks (f64 on Metal or
+    /// Vulkan) is made or read there.
     #[inline]
     pub fn host(&self) -> Device {
         match self {

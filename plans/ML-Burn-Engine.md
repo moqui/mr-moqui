@@ -43,9 +43,10 @@ Burn becomes the engine, and candle goes, if it runs them as well; candle stays 
   `burn`), with its XSD attribute and conf schema entry (AGENTS.md, Conf settings), so one binary runs the same script
   on both and the tests compare them. `ml@device` keeps its names; on Burn `cpu` is Flex, `cuda` is Burn's CUDA,
   `vulkan` is new, `auto` takes CUDA, then Vulkan's discrete GPU, then Flex.
-- **Features.** `moqui-ml`: `burn` (Flex: Burn with `flex`, `rayon`, `simd`), `burn-cuda` and `burn-vulkan`
-  (each with `fusion`, `autotune` and `persistence`); forwarded by `moqui-llm`, `moqui-host` and `moqui`. Which go in
-  which package is decided at the end (§4); the Burn crates are added to the workspace (one lockfile), `deny.toml`
+- **Features.** `moqui-ml`: `burn` (Flex: Burn with `flex`, `rayon`, `simd`), `burn-cuda`, `burn-vulkan` and
+  `burn-metal` (each with `fusion`, `persistence` and `cubecl`; `burn-metal` with `autotune` too, CUDA and Vulkan
+  without it: BE4); forwarded by `moqui-llm`, `moqui-host` and `moqui`. Which go in which package is decided at the end
+  (§4); the Burn crates are added to the workspace (one lockfile), `deny.toml`
   passes them (licences and the provenance check), and `scripts/check-packages.sh` lints the burn features.
 - **Fused blocks** keep candle's code, and its CPU fast paths, in the candle arm; the Burn arm is composed from the
   facade's operations or calls Burn's own (`attention`, conv, interpolate). `snake` and the storage reads have Burn
@@ -148,6 +149,8 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 | --- | --- | --- |
 | BE1 | `ec.ml` on Burn through one engine-enum tensor type, chosen at run time (`ml@engine`), candle the default until the decision | Proposed 2026-12-07 |
 | BE2 | GPUs before quantized CPU LLMs: a dequantized GGUF on Burn is accepted | The user's, 2026-12-07 |
+| BE3 | Burn's CUDA keeps TF32 for f32 matrix products (CubeCL's own choice; open point 5), and the tests widen for it rather than a fork of cubecl-cuda keeping f32 exact | The user's, 2026-12-08 |
+| BE4 | Burn's CUDA and Vulkan are built without autotune (Metal keeps it): its winners, kept for a bucket of shapes, failed on other shapes of it on CUDA (a matmul in the tiny codec's stream, flash attention on a decode step), and at the level that tunes each shape for itself a stream's partials waited seconds for it; without it nothing failed and CUDA's ASR ran best from the first run (§7) | The user's, 2026-12-08 |
 
 ## 5. Open points
 
@@ -162,8 +165,13 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    one crypto library). A build-only use, not linked; `cargo deny` on the default graph is unaffected. Before a package
    takes `burn-cuda`: a narrow build-dependency exception, or a fork of the bundler on aws-lc-rs (docs/Build-Test.md,
    Forks), or the LLVM files fetched another way.
-5. TF32: Burn's CUDA f32 matmul runs in TF32 (about 1e-3 relative), so 26 of the 174 ec.ml-against-PyTorch cases miss
-   their 1e-4 tolerance on CUDA; no CubeCL switch found to turn it off. Per-device tolerances, or f32 kept exact.
+5. TF32, **decided 2026-12-08 (BE3): kept.** CubeCL 0.11.4 registers tf32 for every CUDA GPU of sm_80 or newer
+   (cubecl-cuda `runtime.rs`) and cubek-matmul's accelerated kernels then run every f32 product in it; there is no
+   switch. Measured on the RTX 5070 Ti: the error about 7e-4 times the square root of the inner dim (unit-normal
+   operands), against 3e-6 with tf32 left out of a local copy of cubecl-cuda, which made f32 products 1.4 to 3 times
+   slower (a 2048 cube 0.57 ms against 0.91; bf16 0.24 ms either way) and passed every lib test. The tests' floor on
+   Burn's CUDA: 2e-3 for every check (`testdata::device_tolerance`), 3e-2 absolute and 1e-2 relative where wide f32
+   products are (`testdata::tf32_tolerance`), 1e-2 for the tiny models' (`tests/common` `tf32_tol`).
 
 6. **Deserializers in Cargo.lock** (since B2's 1c73a5086), **resolved 2026-12-07 at the user's word.** moqui-core's
    `untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types` refuses a lock naming one; it now passes

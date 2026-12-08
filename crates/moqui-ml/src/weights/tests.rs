@@ -74,8 +74,10 @@ fn values(t: &Tensor) -> Vec<f32> {
 fn reads_the_reference_writers_file_at_f32() {
     let sd = load(&[tiny()], &test_opts()).unwrap();
     assert_eq!(sd.format(), Format::Safetensors);
-    // f32 on a CPU; a GPU keeps the file's own (bf16, f16 and f32 here) where it computes in them
-    let cpu = crate::testdata::test_device().is_cpu();
+    // f32 on a CPU; a GPU keeps the file's own (bf16, f16 and f32 here) where it computes in them, f32 where it does
+    // not (bf16 on NVIDIA's Vulkan)
+    let device = crate::testdata::test_device();
+    let cpu = device.is_cpu();
     if cpu {
         assert_eq!(sd.dtype(), DType::F32);
     }
@@ -89,7 +91,11 @@ fn reads_the_reference_writers_file_at_f32() {
         ]
     );
     let w = sd.get("model.layers.0.weight").unwrap();
-    let file_dtype = if cpu { DType::F32 } else { DType::BF16 };
+    let file_dtype = if cpu || !device.supports_dtype(DType::BF16) {
+        DType::F32
+    } else {
+        DType::BF16
+    };
     assert_eq!((w.dims(), w.dtype()), ([2usize, 3].as_slice(), file_dtype));
     assert_eq!(values(&w), [0.5, -1.25, 3.0, 2.0, -0.125, 1024.0]);
     assert_eq!(values(&sd.get("model.layers.0.bias").unwrap()), [1.5, -2.5]);
@@ -114,15 +120,16 @@ fn a_prefix_view_reads_by_the_short_names() {
 #[test]
 fn loads_at_a_requested_dtype_as_a_separate_copy() {
     let f32s = load(&[tiny()], &test_opts()).unwrap();
+    let half = crate::testdata::half_dtype(&crate::testdata::test_device());
     let opts = LoadOptions {
-        dtype: Some(DType::BF16),
+        dtype: Some(half),
         ..test_opts()
     };
-    let bf16 = load(&[tiny()], &opts).unwrap();
-    assert_eq!(bf16.get("model.norm.weight").unwrap().dtype(), DType::BF16);
-    assert!(!bf16.same_load(&f32s));
+    let halves = load(&[tiny()], &opts).unwrap();
+    assert_eq!(halves.get("model.norm.weight").unwrap().dtype(), half);
+    assert!(!halves.same_load(&f32s));
     assert!(
-        load(&[tiny()], &opts).unwrap().same_load(&bf16),
+        load(&[tiny()], &opts).unwrap().same_load(&halves),
         "a second load of the same files is shared"
     );
 }

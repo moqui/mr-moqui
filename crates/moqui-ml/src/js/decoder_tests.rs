@@ -83,7 +83,8 @@ fn transformer_js_with_fused_layers_matches_its_separate_calls() {
         Math.max(...a.map((x, i) => x.sub(b[i]).abs().max().item()))
         "#,
     );
-    assert!(worst < 1e-4, "fused and separate differ by {worst}");
+    let tol = crate::testdata::tf32_atol(1e-4, &crate::testdata::test_device());
+    assert!(f64::from(tol) > worst, "fused and separate differ by {worst}");
 }
 
 #[test]

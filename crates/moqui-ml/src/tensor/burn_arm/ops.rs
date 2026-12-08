@@ -1512,12 +1512,32 @@ impl BurnTensor {
         self.same_dtype(v, "attention")?;
         self.float_only("attention")?;
         let dims = vec![self.dims[0], self.dims[1], self.dims[2], v.dims[3]];
+        // On a CubeCL GPU Burn takes its separate kernels (the whole score matrix; QK^T made in the input's dtype,
+        // then scaled) with an explicit scale, and on CUDA and Vulkan always when built without autotune, as they are
+        // alone (plans/ML-Burn-Engine.md BE4; a build with Metal's autotune too still takes them, by the scale given
+        // here). There the queries are scaled first and the scale given as 1: the same product, its scores smaller
+        // by the scale (sqrt(head_dim) by default), so a half precision QK^T is less likely to overflow. Elsewhere
+        // (Burn's Metal) the flash kernels, taken with the default scale, are kept only where its accelerated one can
+        // launch: with one length of queries or keys four times the other it needs an f16 instruction CubeCL 0.11.4
+        // lacks on CUDA (the values matmul's k of 32 after a score tile of 8 by 32, or 8 after 32 by 8: "No tile
+        // size is available"), where autotune still picked it (from a decode's fourth key) and Burn passed the launch
+        // error on rather than falling back; on Metal a precaution, not seen there.
+        let (sq, skv) = (self.dims[2], k.dims[2]);
+        let device = self.device();
+        let separate = !self.is_cpu()
+            && (scale.is_some() || device.is_cuda() || device.is_vulkan() || skv >= 4 * sq || sq >= 4 * skv);
+        let (q, scale) = if separate {
+            let s = scale.unwrap_or_else(|| 1.0 / (self.dims[3] as f64).sqrt());
+            (self.mul_scalar(s)?, Some(1.0))
+        } else {
+            (self.clone(), scale)
+        };
         let options = burn_std::AttentionModuleOptions {
             scale,
             softcap: None,
             is_causal: causal,
         };
-        let (q, k, v) = (self.inner(), k.inner(), v.inner());
+        let (q, k, v) = (q.inner(), k.inner(), v.inner());
         let t = run("attention", || {
             <Dispatch as ModuleOps<Dispatch>>::attention(q, k, v, None, None, options)
         })?;

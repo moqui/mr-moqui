@@ -326,7 +326,7 @@ pub(crate) fn float_of(t: &Tensor, name: &str) -> Res<Tensor> {
     }
 }
 
-/// A 0-d tensor of `value` in `dtype` on `device`; on a GPU with no f64 (Metal, some Vulkan GPUs), made on the
+/// A 0-d tensor of `value` in `dtype` on `device`; on a GPU with no f64 (Metal, Vulkan), made on the
 /// engine's CPU and moved.
 pub(crate) fn scalar(value: f64, dtype: DType, device: &Device) -> tensor::Result<Tensor> {
     if device.is_metal() || !device.supports_dtype(DType::F64) {

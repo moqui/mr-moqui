@@ -36,6 +36,17 @@ pub fn tiny_device() -> DeviceKind {
     DeviceKind::parse(&name).expect("MOQUI_ML_TEST_DEVICE: a device name")
 }
 
+/// A tiny-weight test's bound on a difference, widened to 1e-2 where the tiny tests run on Burn's CUDA (also as
+/// `auto`), which multiplies f32 matrices in TF32 (plans/ML-Burn-Engine.md §5, open point 5); elsewhere the bound.
+pub fn tf32_tol<T: From<f32> + PartialOrd + Copy>(bound: T) -> T {
+    let widened = T::from(1e-2);
+    if test_engine() == Engine::Burn && device(tiny_device()).is_cuda() && widened > bound {
+        widened
+    } else {
+        bound
+    }
+}
+
 /// The test engine's device for `kind`, opened.
 pub fn device(kind: DeviceKind) -> moqui_ml::tensor::Device {
     moqui_ml::device::device(test_engine(), kind).expect("the test device")
