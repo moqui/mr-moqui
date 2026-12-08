@@ -28,8 +28,12 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `db.query.text`. Statements outside any trace (scheduler polls, data loads) get no span.
 - **Job spans.** A root span per ServiceJobRun; the run keeps its trace id, so the job run screen links to the trace.
 - **Metrics.** `http.server.request.duration`, `moqui.artifact.duration` (by type, name and action),
-  `db.client.operation.duration`, `moqui.job.runs` (by outcome) and process gauges, written once a minute as one
-  document per active series, then rolled up to hours and days.
+  `db.client.operation.duration`, `moqui.job.runs` (by outcome), `moqui.script.heap_peak` (bytes, a histogram from 1
+  MiB to 1 GiB by `moqui.job.name`, a queued call as `ASYNC_QUEUE`: the script heap each ServiceJob run reached, against
+  the cap of [Engine limits](../dev/JS-Service-Scripts.md#engine-limits)) and process gauges, written once a minute as
+  one document per active series, then rolled up to hours and days. An alert rule on the `max` of
+  `moqui.script.heap_peak` near the cap (64 MiB unless `MOQUI_SCRIPT_HEAP_CAP_MIB` sets it) finds a job before it fails
+  with `out of memory`.
 - **Resource gauges.** Each minute, from the resource readings ([Run-Deploy](../Run-Deploy.md#resource-watch)):
   `system.cpu.load_average.1m` and `.5m`, `moqui.system.cpu.load.utilization` (the 5-minute load over the processors),
   `process.cpu.utilization`, `process.memory.usage`, `moqui.process.memory.utilization` (of the memory limit in
