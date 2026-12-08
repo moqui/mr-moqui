@@ -52,3 +52,194 @@ fn every_run_command_is_a_client_command() {
         assert!(!kind.internal && !kind.creates_thread, "{}", kind.name);
     }
 }
+
+mod pipeline {
+    use std::path::PathBuf;
+
+    use moqui_core::entity::{EntityFacade, EntityValue};
+    use moqui_lib::object::Value;
+    use serde_json::{json, Value as Json};
+
+    use crate::command::dispatch;
+    use crate::run::{effects, APPROVAL, CANCELED, INPUT, PREPARED, QUEUED, RUN, SUBMITTED, WORKING};
+    use crate::support::text_of;
+
+    const USER: &str = "U1";
+
+    fn facade() -> EntityFacade {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/agent-code/entity");
+        moqui_core::testing::open_groups_with_components("logging", &[dir])
+    }
+
+    fn send(facade: &EntityFacade, id: &str, mut command: Json) -> Result<Json, String> {
+        command["commandId"] = json!(id);
+        command["threadId"] = json!("C1");
+        dispatch(facade, USER, &command, false)
+            .map(|receipt| receipt.result)
+            .map_err(|err| format!("{}: {}", err.code, err.message))
+    }
+
+    fn thread(facade: &EntityFacade) {
+        send(
+            facade,
+            "c-create",
+            json!({"type": "thread.create", "title": "t", "modelSelection": {"instanceId": "codex", "model": "m"}}),
+        )
+        .unwrap();
+    }
+
+    fn run(facade: &EntityFacade, run_id: &str) -> EntityValue {
+        facade.find(RUN).unwrap().eq("runId", Value::string(run_id)).disable_authz().one().unwrap().unwrap()
+    }
+
+    fn status(facade: &EntityFacade, run_id: &str) -> String {
+        text_of(&run(facade, run_id), "statusId").unwrap_or_default()
+    }
+
+    fn set_status(facade: &EntityFacade, run_id: &str, status: &str) {
+        let mut row = run(facade, run_id);
+        row.set("statusId", Value::string(status));
+        row.update(facade).unwrap();
+    }
+
+    fn effect_types(facade: &EntityFacade) -> Vec<String> {
+        let rows = facade
+            .find("moqui.agent.code.AgentCodeEffect")
+            .unwrap()
+            .order_by("effectId", false)
+            .disable_authz()
+            .list()
+            .unwrap();
+        rows.iter().filter_map(|row| text_of(row, "effectType")).collect()
+    }
+
+    fn id(result: &Json, field: &str) -> String {
+        result[field].as_str().unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn a_message_on_a_free_thread_starts_a_run() {
+        let facade = facade();
+        thread(&facade);
+        let result = send(&facade, "c-1", json!({"type": "message.dispatch", "text": "hello"})).unwrap();
+        let run_id = id(&result, "runId");
+        assert_eq!(result["dispatchMode"], json!("steer_active"));
+        assert_eq!(status(&facade, &run_id), SUBMITTED);
+        let row = run(&facade, &run_id);
+        assert_eq!(text_of(&row, "providerInstanceId").as_deref(), Some("codex"));
+        assert_eq!(text_of(&row, "harnessModel").as_deref(), Some("m"));
+        assert_eq!(text_of(&row, "externalHarnessId").as_deref(), Some("codex"));
+        assert_eq!(effect_types(&facade), vec![effects::START.to_string()]);
+        // the same command id answers its receipt and writes no second run
+        let again = send(&facade, "c-1", json!({"type": "message.dispatch", "text": "hello"})).unwrap();
+        assert_eq!(id(&again, "runId"), run_id);
+        assert_eq!(facade.find(RUN).unwrap().disable_authz().list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_busy_thread_steers_queues_or_restarts() {
+        let facade = facade();
+        thread(&facade);
+        let first = id(&send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(), "runId");
+        set_status(&facade, &first, WORKING);
+
+        let steer = send(&facade, "c-2", json!({"type": "message.dispatch", "text": "more"})).unwrap();
+        assert_eq!(id(&steer, "runId"), first);
+        let input = facade
+            .find(INPUT)
+            .unwrap()
+            .eq("inputId", Value::string(id(&steer, "inputId")))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(text_of(&input, "inputKindEnumId").as_deref(), Some("AgikSteer"));
+
+        let queued = send(&facade, "c-3", json!({"type": "message.dispatch", "text": "later", "dispatchMode": "queue_after_active"})).unwrap();
+        let second = id(&queued, "runId");
+        assert_eq!(status(&facade, &second), QUEUED);
+
+        let restart = send(&facade, "c-4", json!({"type": "message.dispatch", "text": "now", "dispatchMode": "restart_active"})).unwrap();
+        let third = id(&restart, "runId");
+        assert_eq!(status(&facade, &third), QUEUED);
+        assert_eq!(text_of(&run(&facade, &first), "cancelRequested").as_deref(), Some("Y"));
+        // the restart's run is first in the queue
+        let key = |run_id: &str| text_of(&run(&facade, run_id), "queueOrderKey").unwrap();
+        assert!(key(&third) < key(&second));
+
+        let types = effect_types(&facade);
+        assert_eq!(
+            types,
+            [effects::START, effects::STEER, effects::INTERRUPT].iter().map(|s| (*s).to_string()).collect::<Vec<_>>()
+        );
+
+        let deferred = send(&facade, "c-5", json!({"type": "message.dispatch", "text": "x", "dispatchMode": "defer_start"})).unwrap();
+        assert_eq!(status(&facade, &id(&deferred, "runId")), PREPARED);
+    }
+
+    #[test]
+    fn the_queue_commands_hold_cancel_and_reorder() {
+        let facade = facade();
+        thread(&facade);
+        let first = id(&send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(), "runId");
+        set_status(&facade, &first, WORKING);
+        let mode = json!("queue_after_active");
+        let a = id(&send(&facade, "c-2", json!({"type": "message.dispatch", "text": "a", "dispatchMode": mode})).unwrap(), "runId");
+        let b = id(&send(&facade, "c-3", json!({"type": "message.dispatch", "text": "b", "dispatchMode": mode})).unwrap(), "runId");
+
+        send(&facade, "c-4", json!({"type": "queued-run.reorder", "runId": b, "beforeRunId": a})).unwrap();
+        let key = |run_id: &str| text_of(&run(&facade, run_id), "queueOrderKey").unwrap();
+        assert!(key(&b) < key(&a));
+
+        send(&facade, "c-5", json!({"type": "run.interrupt", "runId": first, "holdQueue": true})).unwrap();
+        assert_eq!(text_of(&run(&facade, &a), "queueHeld").as_deref(), Some("Y"));
+        assert_eq!(text_of(&run(&facade, &first), "cancelRequested").as_deref(), Some("Y"));
+
+        send(&facade, "c-6", json!({"type": "queue.resume"})).unwrap();
+        assert_eq!(text_of(&run(&facade, &a), "queueHeld").as_deref(), Some("N"));
+
+        send(&facade, "c-7", json!({"type": "queued-run.cancel", "runId": a})).unwrap();
+        assert_eq!(status(&facade, &a), CANCELED);
+        let err = send(&facade, "c-8", json!({"type": "queued-run.cancel", "runId": a})).unwrap_err();
+        assert!(err.starts_with("conflict"), "{err}");
+
+        let busy = send(&facade, "c-9", json!({"type": "provider-session.detach"})).unwrap_err();
+        assert!(busy.starts_with("conflict"), "{busy}");
+    }
+
+    #[test]
+    fn an_answer_is_written_once_and_sent_by_an_effect() {
+        let facade = facade();
+        thread(&facade);
+        let run_id = id(&send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(), "runId");
+        let mut approval = facade.make_value(APPROVAL).unwrap();
+        approval.set("approvalId", Value::string("A1"));
+        approval.set("runId", Value::string(&run_id));
+        approval.set("statusId", Value::string("AgaPending"));
+        approval.set("harnessRequestRef", Value::string("q1"));
+        approval.create(&facade).unwrap();
+
+        let bad = send(&facade, "c-2", json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "maybe"})).unwrap_err();
+        assert!(bad.starts_with("invalid"), "{bad}");
+        send(&facade, "c-3", json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "deny", "feedback": "no"})).unwrap();
+        let row = facade.find(APPROVAL).unwrap().eq("approvalId", Value::string("A1")).disable_authz().one().unwrap().unwrap();
+        assert_eq!(text_of(&row, "statusId").as_deref(), Some("AgaRejected"));
+        assert_eq!(text_of(&row, "feedback").as_deref(), Some("no"));
+        assert_eq!(effect_types(&facade).last().map(String::as_str), Some(effects::RESPOND));
+        let twice = send(&facade, "c-4", json!({"type": "runtime-request.respond", "requestId": "A1", "decision": "allow"})).unwrap_err();
+        assert!(twice.starts_with("conflict"), "{twice}");
+    }
+
+    #[test]
+    fn a_native_thread_takes_no_harness_dispatch() {
+        let facade = facade();
+        send(
+            &facade,
+            "c-create",
+            json!({"type": "thread.create", "title": "t", "modelSelection": {"instanceId": "native", "model": "gpt"}}),
+        )
+        .unwrap();
+        let err = send(&facade, "c-1", json!({"type": "message.dispatch", "text": "hello"})).unwrap_err();
+        assert!(err.starts_with("invalid"), "{err}");
+    }
+}
