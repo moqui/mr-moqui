@@ -72,6 +72,8 @@ moqui_core::extension::submit! {
     moqui_core::extension::Extension {
         features: &["code"],
         register_services,
+        after_cluster_start,
+        before_shutdown,
         ..moqui_core::extension::Extension::EMPTY
     }
 }
@@ -80,4 +82,29 @@ fn register_services(
     map: &mut std::collections::BTreeMap<&'static str, moqui_core::extension::RustServiceFn>,
 ) -> Result<(), String> {
     services::register(map)
+}
+
+/// Once the member has its cluster id: name the node for the harness sessions and recover the sessions it left open
+/// at a restart (`run::recovery`).
+fn after_cluster_start(factory: &moqui_core::context::ExecutionContextFactory) {
+    let node = moqui_core::cluster::instance_id(factory).unwrap_or_default();
+    run::recovery::set_node(&node);
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    let continue_after = settings::server_value(&facade, "continueThreadsAfterServerUpdate")
+        .as_bool()
+        .unwrap_or(true);
+    match run::recovery::recover(&facade, &node, continue_after) {
+        Ok(report) if report == run::recovery::Report::default() => {}
+        Ok(report) => tracing::info!("agent code: harness sessions recovered after the restart: {report:?}"),
+        Err(err) => tracing::error!("agent code: the harness sessions were not recovered: {err}"),
+    }
+}
+
+/// At shutdown: stop the live harness sessions, so no child process outlives the server.
+fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
+    if let Some(supervisor) = run::supervisor::installed() {
+        supervisor.stop_all();
+    }
 }

@@ -22,6 +22,7 @@
 
 pub mod effects;
 pub mod mirror;
+pub mod recovery;
 pub mod supervisor;
 
 use crate::driver::TurnEnd;

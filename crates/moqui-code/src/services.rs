@@ -40,7 +40,8 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, update_settings)?;
     rust_service!(map, get_descriptor)?;
     rust_service!(map, run_effects)?;
-    rust_service!(map, clean_feed)
+    rust_service!(map, clean_feed)?;
+    rust_service!(map, recover_harness_sessions)
 }
 
 /// The current user when Agent Code is on and they hold `permission`; else an error on the context and `None`.
@@ -214,5 +215,23 @@ fn clean_feed(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("effects", count(effects)),
         ("receipts", count(receipts)),
         ("changes", Value::I64(changes)),
+    ]))
+}
+
+/// `EffectServices.recover#HarnessSessions`: the recovery pass of `run::recovery` for this node. A job and the node
+/// start call it; it is not allowed remotely.
+fn recover_harness_sessions(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let node = crate::run::recovery::node();
+    let node = if node.is_empty() { node_name() } else { node.to_string() };
+    let continue_after = settings::server_value(facade, "continueThreadsAfterServerUpdate")
+        .as_bool()
+        .unwrap_or(true);
+    let report = crate::run::recovery::recover(facade, &node, continue_after)?;
+    let count = |n: usize| Value::I64(i64::try_from(n).unwrap_or_default());
+    Ok(out([
+        ("sessions", count(report.sessions)),
+        ("restarted", count(report.restarted)),
+        ("interrupted", count(report.interrupted)),
+        ("notResumable", count(report.not_resumable)),
     ]))
 }

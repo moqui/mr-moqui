@@ -38,4 +38,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="changes" type="Integer"/>
         </out-parameters>
     </service>
+
+    <service verb="recover" noun="HarnessSessions" type="rust" location="moqui_code::services::recover_harness_sessions"
+            transaction="ignore" allow-remote="false">
+        <description>Recover the harness sessions this node left open (plans/agent-code/02-Orchestration.md section 5):
+            stop each session with no live handle, set its harness thread idle and keep its native ref, mark open
+            approvals not resumable, and start again or interrupt each active run that lost its session. A run without
+            a turn ref starts again; a run with one starts again only while continueThreadsAfterServerUpdate is on and
+            it has fewer than 3 attempts. The node start runs it too. Not allowed remotely.</description>
+        <out-parameters>
+            <parameter name="sessions" type="Integer"/>
+            <parameter name="restarted" type="Integer"/>
+            <parameter name="interrupted" type="Integer"/>
+            <parameter name="notResumable" type="Integer"/>
+        </out-parameters>
+    </service>
 </services>

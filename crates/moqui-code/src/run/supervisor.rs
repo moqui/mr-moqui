@@ -107,6 +107,12 @@ pub fn install(supervisor: Arc<Supervisor>) -> Arc<Supervisor> {
     GLOBAL.get_or_init(|| supervisor).clone()
 }
 
+/// The node's supervisor when one was installed or used; never makes one.
+#[must_use]
+pub fn installed() -> Option<Arc<Supervisor>> {
+    GLOBAL.get().cloned()
+}
+
 /// The node's supervisor. Without [`install`], its logs go to `<temp>/moqui-agent-code/logs` and it runs
 /// [`DEFAULT_MAX_SESSIONS`] (DECISIONS-FOR-REVIEW.md row 15).
 pub fn global() -> Arc<Supervisor> {
@@ -295,6 +301,12 @@ impl Supervisor {
             .get(conversation_id)
             .filter(|live| !lock(&live.state).closed)
             .cloned()
+    }
+
+    /// Whether this node holds a live session for the thread.
+    #[must_use]
+    pub fn has_thread(&self, conversation_id: &str) -> bool {
+        self.live_of(conversation_id).is_some()
     }
 
     /// The run a thread's session works on now.
@@ -621,6 +633,10 @@ impl Supervisor {
             session.set("userId", Value::string(&user_id));
             session.set("cwd", Value::string(cwd.to_string_lossy()));
             session.set("statusId", Value::string("AghsStarting"));
+            let node = super::recovery::node();
+            if !node.is_empty() {
+                session.set("hostInstanceId", Value::string(node));
+            }
             session.set("startedDate", stamp(now));
             session.create(facade)?;
             Ok((
