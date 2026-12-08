@@ -33,7 +33,7 @@ fn dir(name: &str) -> PathBuf {
 }
 
 /// A fake `codex app-server`: a shell script that answers requests by method and the turn's text.
-const SERVER: &str = r#"#!/bin/sh
+pub(crate) const SERVER: &str = r#"#!/bin/sh
 [ "$1" = app-server ] || exit 64
 while read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')

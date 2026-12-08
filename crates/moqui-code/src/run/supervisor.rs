@@ -28,7 +28,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -87,6 +88,18 @@ struct Live {
     harness_thread_id: String,
     session: Mutex<Option<Box<dyn SessionRuntime>>>,
     state: Mutex<LiveState>,
+    /// Callers waiting for `session`; the pump lets them go first.
+    wanted: AtomicUsize,
+}
+
+impl Live {
+    /// The session, after the pump's current wait (at most [`POLL`]).
+    fn session(&self) -> MutexGuard<'_, Option<Box<dyn SessionRuntime>>> {
+        self.wanted.fetch_add(1, Ordering::AcqRel);
+        let guard = lock(&self.session);
+        self.wanted.fetch_sub(1, Ordering::AcqRel);
+        guard
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,6 +111,9 @@ pub struct Supervisor {
     host: ProcessHost,
     unresponsive_after: Duration,
     live: Mutex<BTreeMap<String, Arc<Live>>>,
+    /// Runs ended by this supervisor, and the signal each end gives.
+    ends: Mutex<u64>,
+    ended: Condvar,
 }
 
 static GLOBAL: OnceLock<Arc<Supervisor>> = OnceLock::new();
@@ -287,7 +303,31 @@ impl Supervisor {
             host,
             unresponsive_after,
             live: Mutex::new(BTreeMap::new()),
+            ends: Mutex::new(0),
+            ended: Condvar::new(),
         })
+    }
+
+    /// How many runs this supervisor saw end.
+    #[must_use]
+    pub fn ends(&self) -> u64 {
+        *lock(&self.ends)
+    }
+
+    /// Block until at least `count` runs ended, or `timeout` passed; whether they did. Woken by each end, not by a
+    /// timer.
+    pub fn wait_for_ends(&self, count: u64, timeout: Duration) -> bool {
+        let guard = lock(&self.ends);
+        let (guard, _) = self
+            .ended
+            .wait_timeout_while(guard, timeout, |ends| *ends < count)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard >= count
+    }
+
+    fn note_end(&self) {
+        *lock(&self.ends) += 1;
+        self.ended.notify_all();
     }
 
     /// The live sessions.
@@ -389,7 +429,7 @@ impl Supervisor {
         state.interrupt_at = None;
         drop(state);
         let sent = {
-            let mut session = lock(&live.session);
+            let mut session = live.session();
             match session.as_mut() {
                 Some(session) => session
                     .start_turn(&text)
@@ -450,7 +490,7 @@ impl Supervisor {
             .filter(|live| lock(&live.state).target.as_ref().is_some_and(|target| target.run_id == run_id))
             .ok_or_else(|| Error::new(format!("run {run_id} has no live turn")))?;
         let text = text_of(&input, "messageText").unwrap_or_default();
-        lock(&live.session)
+        live.session()
             .as_mut()
             .ok_or_else(|| Error::new("the session is stopped"))?
             .steer_turn(&text)
@@ -490,7 +530,7 @@ impl Supervisor {
             return Ok(());
         };
         lock(&live.state).interrupt_at.get_or_insert_with(Instant::now);
-        let asked = lock(&live.session).as_mut().map(|session| session.interrupt_turn());
+        let asked = live.session().as_mut().map(|session| session.interrupt_turn());
         if let Some(Err(err)) = asked {
             tracing::warn!(run_id, error = %err, "the harness did not take the interrupt");
         }
@@ -516,7 +556,7 @@ impl Supervisor {
             }
             return Ok(false);
         };
-        lock(&live.session)
+        live.session()
             .as_mut()
             .ok_or_else(|| Error::new("the session is stopped"))?
             .respond(request_ref, decision)
@@ -548,7 +588,7 @@ impl Supervisor {
         let live = lock(&self.live).remove(conversation_id);
         if let Some(live) = live {
             lock(&live.state).closed = true;
-            if let Some(session) = lock(&live.session).take() {
+            if let Some(session) = live.session().take() {
                 session.stop();
             }
         }
@@ -693,6 +733,7 @@ impl Supervisor {
             harness_thread_id,
             session: Mutex::new(Some(session)),
             state: Mutex::new(LiveState::default()),
+            wanted: AtomicUsize::new(0),
         });
         lock(&self.live).insert(conversation_id, live.clone());
         let supervisor = Arc::clone(self);
@@ -711,6 +752,14 @@ impl Supervisor {
     /// Read the session's events into the mirror until the process ends.
     fn pump(self: &Arc<Self>, facade: &EntityFacade, live: &Arc<Live>) {
         loop {
+            // step aside while a command waits for the session: std's mutex is not fair, and this loop takes it again
+            // at once
+            while live.wanted.load(Ordering::Acquire) > 0 {
+                std::thread::yield_now();
+            }
+            if lock(&live.state).closed {
+                break;
+            }
             let event = {
                 let mut session = lock(&live.session);
                 match session.as_mut() {
@@ -730,7 +779,7 @@ impl Supervisor {
                     Ok(applied) => {
                         if applied.interrupt {
                             lock(&live.state).interrupt_at.get_or_insert_with(Instant::now);
-                            if let Some(session) = lock(&live.session).as_mut() {
+                            if let Some(session) = live.session().as_mut() {
                                 let _ = session.interrupt_turn();
                             }
                         }
@@ -754,11 +803,12 @@ impl Supervisor {
             if exited {
                 lock(&live.state).closed = true;
                 lock(&self.live).remove(&live.conversation_id);
-                if let Some(session) = lock(&live.session).take() {
+                if let Some(session) = live.session().take() {
                     session.stop();
                 }
             }
             if ended {
+                self.note_end();
                 self.start_next(facade, &live.conversation_id);
             }
             if exited {
@@ -811,10 +861,11 @@ impl Supervisor {
             state.closed = true;
         }
         lock(&self.live).remove(&live.conversation_id);
-        if let Some(session) = lock(&live.session).take() {
+        if let Some(session) = live.session().take() {
             session.stop();
         }
         let _ = mark_session(facade, &live.harness_session_id, "AghsStopped", Some("killed: unresponsive"));
+        self.note_end();
         self.start_next(facade, &live.conversation_id);
     }
 }

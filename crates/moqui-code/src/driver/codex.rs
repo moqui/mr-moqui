@@ -485,4 +485,4 @@ impl SessionRuntime for CodexSession {
 
 #[cfg(test)]
 #[path = "codex_tests.rs"]
-mod tests;
+pub(crate) mod tests;
