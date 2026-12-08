@@ -208,7 +208,8 @@ impl Parser {
                     }
                 }
                 Some("thinking") => {
-                    if let Some(text) = text(block, "thinking") {
+                    // a redacted or empty thinking block has no text to keep
+                    if let Some(text) = text(block, "thinking").filter(|text| !text.is_empty()) {
                         events.push(HarnessEvent::ReasoningDone { item_ref, text });
                     }
                 }

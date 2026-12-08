@@ -40,6 +40,8 @@ pub const MAX_LOG: u64 = 4 * 1024 * 1024;
 pub const DEFAULT_MAX_SESSIONS: usize = 16;
 /// Each wait of the stop steps.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
+/// How many times a spawn tries again on `ETXTBSY`.
+const SPAWN_BUSY_TRIES: u32 = 5;
 /// How long a stop waits for the stderr copy after the exit.
 pub const LOG_FLUSH_WAIT: Duration = Duration::from_secs(1);
 
@@ -169,8 +171,7 @@ impl ProcessHost {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
+        let mut child = spawn_retrying(&mut command)
             .map_err(|err| HostError::Spawn(format!("{}: {err}", spec.program.display())))?;
         let pid = child.id();
         let stdin = child.stdin.take();
@@ -187,6 +188,22 @@ impl ProcessHost {
             stop_grace: self.stop_grace,
             _slot: slot,
         })
+    }
+}
+
+/// Spawn, and spawn again a few times while exec fails with `ETXTBSY`: the binary is open for writing, by a CLI
+/// self-update or by another thread's fork that still holds a just-written file before its own exec.
+fn spawn_retrying(command: &mut Command) -> std::io::Result<Child> {
+    let busy = Some(rustix::io::Errno::TXTBSY.raw_os_error());
+    let mut tries = 0;
+    loop {
+        match command.spawn() {
+            Err(err) if err.raw_os_error() == busy && tries < SPAWN_BUSY_TRIES => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20 * u64::from(tries)));
+            }
+            other => return other,
+        }
     }
 }
 
