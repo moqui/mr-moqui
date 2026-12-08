@@ -316,8 +316,10 @@ class MainActivity : TauriActivity() {
   @Deprecated("Android's back, past the webview's own history")
   override fun onBackPressed() {
     // in a call, or with a mesh radio kept in the background, the app goes to the background rather than end (its
-    // activity's end ends the process, and the call or the radio with it)
-    if (CallManager.inCall() || MeshRadio.kept) {
+    // activity's end ends the process, and the call or the radio with it). The same at the task's root: Back leaves
+    // the app as Home does, so a page's media goes on and the page is the same when the app comes back. Android 12+
+    // does this only for a task the launcher started; a task from a link or a notification ended here.
+    if (CallManager.inCall() || MeshRadio.kept || MediaPlayback.active || isTaskRoot) {
       moveTaskToBack(true)
       return
     }
