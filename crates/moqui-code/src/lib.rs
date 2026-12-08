@@ -108,3 +108,6 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
         supervisor.stop_all();
     }
 }
+
+#[cfg(test)]
+mod parity_tests;

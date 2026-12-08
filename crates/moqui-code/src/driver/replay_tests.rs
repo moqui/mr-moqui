@@ -18,25 +18,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{Protocol, Replay};
+use super::{fixture, Protocol, Replay};
 use crate::driver::claude::ClaudeDriver;
 use crate::driver::codex::CodexDriver;
 use crate::driver::{HarnessDriver, HarnessEvent, OpenSession, SessionRuntime, TurnEnd};
 use crate::host::ProcessHost;
 
 const WAIT: Duration = Duration::from_secs(10);
-
-/// The fixture directory of the T3 transcripts.
-pub(crate) fn fixture(scenario: &str, protocol: Protocol) -> PathBuf {
-    let file = match protocol {
-        Protocol::Codex => "codex_transcript.ndjson",
-        Protocol::Claude => "claude_transcript.ndjson",
-    };
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/t3")
-        .join(scenario)
-        .join(file)
-}
 
 fn session(replay: &Arc<Replay>, name: &str) -> Box<dyn SessionRuntime> {
     let dir = std::env::temp_dir().join(format!("agent-code-replay-{name}-{}", std::process::id()));

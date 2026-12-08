@@ -46,6 +46,19 @@ use serde_json::{json, Value};
 
 use crate::host::{HostError, LaunchSpec, Launcher, Line, Pipes};
 
+/// The T3 transcript of `scenario` for `protocol`.
+#[must_use]
+pub fn fixture(scenario: &str, protocol: Protocol) -> std::path::PathBuf {
+    let file = match protocol {
+        Protocol::Codex => "codex_transcript.ndjson",
+        Protocol::Claude => "claude_transcript.ndjson",
+    };
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/t3")
+        .join(scenario)
+        .join(file)
+}
+
 /// How long the replay waits for an expected outbound line before it records it as missing.
 pub const OUTBOUND_WAIT: Duration = Duration::from_secs(5);
 /// How long a finished part waits for its stdin to close.
@@ -89,6 +102,8 @@ pub struct Replay {
     pub part_count: usize,
     /// The user texts T3 sent, in order: each turn start and steer.
     pub prompts: Vec<String>,
+    /// The final assistant texts the harness sent (Codex `agentMessage` items, Claude `assistant` text blocks).
+    pub replies: Vec<String>,
     state: Mutex<State>,
     changed: Condvar,
     hold: Mutex<Option<String>>,
@@ -137,6 +152,7 @@ impl Replay {
         let mut parts = VecDeque::new();
         let mut part = Vec::new();
         let mut prompts = Vec::new();
+        let mut replies = Vec::new();
         for (index, line) in body.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
@@ -160,9 +176,12 @@ impl Replay {
                         frame: entry.get("frame").cloned().unwrap_or(Value::Null),
                     });
                 }
-                Some("emit_inbound") => part.push(Entry::Emit {
-                    frame: entry.get("frame").cloned().unwrap_or(Value::Null),
-                }),
+                Some("emit_inbound") => {
+                    replies.extend(reply(entry.get("frame").unwrap_or(&Value::Null)));
+                    part.push(Entry::Emit {
+                        frame: entry.get("frame").cloned().unwrap_or(Value::Null),
+                    });
+                }
                 Some("runtime_exit") => {
                     part.push(Entry::Exit {
                         ok: text(&entry, "status") == Some("success"),
@@ -181,6 +200,7 @@ impl Replay {
             scenario,
             part_count: parts.len(),
             prompts,
+            replies,
             parts: Mutex::new(parts),
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
@@ -451,6 +471,27 @@ fn prompt(frame: &Value) -> Option<String> {
         (_, Some("prompt.offer")) => Some(content_text(frame.pointer("/message/message/content"))),
         _ => None,
     }
+}
+
+/// The assistant texts of one inbound frame.
+fn reply(frame: &Value) -> Vec<String> {
+    if text(frame, "method") == Some("item/completed") {
+        let item = frame.pointer("/params/item").unwrap_or(&Value::Null);
+        if text(item, "type") == Some("agentMessage") {
+            return text(item, "text").map(str::to_string).into_iter().collect();
+        }
+        return Vec::new();
+    }
+    if text(frame, "type") != Some("assistant") {
+        return Vec::new();
+    }
+    let blocks = frame.pointer("/message/content").and_then(Value::as_array);
+    blocks
+        .into_iter()
+        .flatten()
+        .filter(|block| text(block, "type") == Some("text"))
+        .filter_map(|block| text(block, "text").map(str::to_string))
+        .collect()
 }
 
 fn short(line: &Value) -> String {
