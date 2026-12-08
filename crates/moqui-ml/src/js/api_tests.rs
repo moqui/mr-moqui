@@ -453,6 +453,8 @@ fn without_a_model_directory_no_file_opens() {
     assert!(js.error("ec.ml.tokenizer('/etc')").contains("no model directory"));
 }
 
+// A symlink needs a privilege on Windows, so the test runs on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_tokenizer_directory_cannot_reach_outside_by_a_symlink() {
     let root = std::env::temp_dir().join(format!("moqui-ml-tok-{}", std::process::id()));
