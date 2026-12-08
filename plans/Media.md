@@ -1,8 +1,10 @@
 # Media
 
-Status 2026-12-05: plan, not built. This is the media half of the first pass of 2026-12-05; the other half is
-[Machine-Learning](Machine-Learning.md). It was split and corrected the same day after a review against the code. The
-direction and the decisions of §5 are the user's of 2026-12-05:
+Status 2026-12-08: being built. M0a and M0c are done (§2.1, §2.2; M0c on macOS arm64 only, open point 3); M2a,
+the shared supervisor and the protocol, is in (`moqui-helper`, `moqui-media`,
+[Media-Helper](../docs/interfaces/Media-Helper.md)). This is the media half of the first pass of 2026-12-05; the
+other half is [Machine-Learning](Machine-Learning.md). It was split and corrected the same day after a review against
+the code. The direction and the decisions of §5 are the user's of 2026-12-05:
 
 - HEIC and HEIF read by a pure-Rust decoder in the main binary.
 - FFmpeg in `mr-gpl-helper`, used at once for call recordings and general business media, and later for streaming in
@@ -44,7 +46,33 @@ D1. A pure-Rust decoder, MIT or Apache-2.0, in the main binary's static graph. N
 - **Candidates** (crates.io, read 2026-12-05; all MIT OR Apache-2.0, all new): `heic-rs` 0.1.5 (its own HEVC decoder, no
   unsafe), `zune-heic` 0.5.1 (its own HEVC decoder; also Zlib), `heifer-hevc-dec` 1.0.0 (released 2026-12-05),
   `heif-oxide` 0.2.0 (HEVC through `rust_h265`, licence to check). M0a picks one.
-- **M0a measures them** against a corpus we keep outside the repository: iPhone photos from several iOS versions (grid
+- **M0a's pick** (2026-12-08): **heifer 1.2.0**, `default-features = false, features = ["heic"]` (heifer,
+  heifer-isobmff and heifer-hevc-dec; all `forbid(unsafe_code)`; MIT OR Apache-2.0), pinned `=1.2.0` since it releases
+  often; runner-up heic-decoder 0.1.1. Measured on 216 public files (conformance suites, other decoders' tests, camera
+  photos from iPhone 7 to a 2026 iOS, Samsung, Xiaomi, Sony 10-bit), against macOS ImageIO renders by PSNR, each
+  decoder's output taken to sRGB through moxcms with the profile it hands over:
+
+  | | heic-rs 0.1.5 | heic-decoder 0.1.1 | heifer 1.2.0 |
+  | --- | --- | --- | --- |
+  | Decoded, of 171 with a reference | 144 | 161 | 152 (+11 sequences) |
+  | Median PSNR: all / 35 camera photos | 48.2 / 49.3 dB | 49.9 / 50.6 dB | 51.0 / 51.8 dB |
+  | 12 MP iPhone: all cores, one thread, peak memory | 133 ms, 418 ms, 153 MB | 139 ms, 495 ms, 247 MB | 64 ms, 264 ms, 77 MB |
+  | 48 MP: time, peak memory | 263 ms, 387 MB | 349 ms, 855 MB | 180 ms, 246 MB |
+  | Added to the stripped binary | 422 KB | 388 KB | 923 KB |
+  | Mutation fuzzing (truncation, bit flips, box lengths) | 142k runs, nothing | 1.04M runs, nothing | 1.92M runs, nothing |
+
+  - heifer's `read_info` gives the size after crop, rotation and mirror, the bit depth and alpha in about 1 ms with no
+    pixels decoded, from the coded stream (a forged `ispe` is not trusted); it has `max_pixels`, `max_memory_bytes`,
+    `max_threads` and a cancel. It applies `irot`, `imir` and `clap` in file order, renders `iovl` and `iden`, decodes
+    10-bit, 4:2:2, 4:4:4, monochrome and alpha, hands over the ICC profile, and ignores the gain map.
+  - Use `decode_rgba8` and moxcms, not its `decode_srgb*` (25 to 29 dB on Samsung files with no colour box). It
+    refuses a file one byte short, grids with tiles of unequal size, and an alpha plane smaller than the image.
+  - EXIF orientation applies only when a file has no `irot` or `imir`, as ImageIO does (iOS 11 files); recent iPhone
+    files carry both, and are not turned twice.
+  - Dropped: `heic` 0.1.6 (AGPL or commercial); `gamut-heic` (a container parser only); `zune-heic` (no 10-bit, no
+    `iden`/`iovl`, 42 panics in 4 places and 3 hangs in 10 minutes of fuzzing, trusts a forged `ispe`: 6.3 GB
+    allocated); `heif-oxide` (4:2:0 only on most paths, wrong alpha, no ICC profile, unsafe in `rust_h265`).
+- **M0a measured them** against a corpus we keep outside the repository: iPhone photos from several iOS versions (grid
   tiles, 10-bit with an HDR gain map, `irot`/`imir`/`clap`, alpha and depth auxiliary images, a Live Photo still, a
   burst), Samsung and Pixel HEIC, and a few broken and hostile files. The checks are:
   - correctness against a libheif reference render (PSNR; run outside the repository);
@@ -98,14 +126,41 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
   and muxers the presets use, and the `file` and `pipe` protocols. What is not on the list is not in the helper, so
   the list is the attack surface.
 
-  `./moq build` builds FFmpeg once into `target/gpl-helper/ffmpeg-<version>` (it needs nasm and a C toolchain), and
+  **Measured** (M0c, 2026-12-08, macOS arm64, `scripts/build-ffmpeg.sh` in the helper repository): FFmpeg 8.0.4,
+  libvpx 1.17.0, SVT-AV1 4.3.0, dav1d 1.5.5, Opus 1.6.1, LAME 3.100, and x264 (stable b35605ac) with `--h264`, each by
+  sha256. The shipped build takes 163 s at `-j4` and 20.4 MB of static libraries (a release test binary 15.2 MB),
+  and reports "LGPL version 3 or later"; `--h264` 193 s, 22.4 MB, "GPL version 3 or later". Peak memory per job on
+  720p: a thumbnail 22 MB, PCM 16 MB, a composed frame 27 MB, HEVC to VP9 171 MB.
+  - The enable list: the `file` and `pipe` protocols; demuxers mov, matroska, avi, asf, ogg, wav, mp3, flac, aac,
+    amr, mpegts, mpegps, mpegvideo, aiff, caf, and the PNG pipe (not image2, whose patterns read files); decoders for
+    H.264, HEVC, VP8, VP9, AV1 (dav1d), MPEG-1, 2 and 4, H.263, MS-MPEG4, WMV, VC-1, MJPEG, PNG, AAC, MP3, MP2, AC-3,
+    E-AC-3, Opus, Vorbis, FLAC, ALAC, AMR, WMA, PCM and the telephony ADPCM and GSM; encoders libvpx VP8 and VP9,
+    SVT-AV1, Opus, LAME, PCM, mjpeg and png (no WebP encoder: posters are JPEG or PNG, and the server's image module
+    makes WebP); muxers webm, matroska, ogg, opus, mp3, wav, mp4, ipod, image2, mjpeg, raw PCM. No hls, concat or
+    ffconcat demuxer, no network protocol, no drawtext, movie or amovie. Hostile AVI files (an HLS playlist, an
+    ffconcat list, `concat:`/`subfile` URLs, a GAB2 chunk with a playlist) open nothing else.
+  - VideoToolbox decoding is in both builds and the H.264 VideoToolbox encoder in `--h264`; VAAPI and NVENC are not
+    built yet.
+  - `ffmpeg-next` 9.1.0 and `ffmpeg-sys-next` 9.1.1 link the prefix through pkg-config (`default-features = false`
+    plus codec, filter, format, software-resampling, software-scaling, static). Probe, decode, scale, encode, filter
+    graphs, `Dictionary` options and whitelists all work in safe code. Gaps: hardware decoding needs unsafe (left
+    out; hardware encoders that take ordinary frames work); the interrupt callback does not stop local reads, so
+    cancel is a flag checked between packets; FFmpeg's log goes to standard error with only its level set; inputs
+    are opened as `file:` plus an absolute path with `protocol_whitelist=file`; a NUL in a string panics, so the helper
+    refuses one first; the mov demuxer is opened with `enable_drefs=0`. `ffmpeg-sys-next` copies the static libraries
+    into its own build, so a rebuilt prefix needs `cargo clean -p ffmpeg-sys-next`.
+  - On macOS the server reads the helper's resident memory with `sysinfo` (18 µs a read).
+
+  `./moq build` builds FFmpeg once into `target/gpl-helper/ffmpeg-<version>` (it needs pkg-config, meson, cmake, a C
+  toolchain, and nasm on x86-64), and
   rebuilds it only when the pin moves. A packager may build the helper against the system's FFmpeg libraries instead
   (`system-ffmpeg` feature, for [Debian-Packaging](Debian-Packaging.md)); the helper then also sets its protocol,
   demuxer and decoder lists at run time, since that FFmpeg has everything.
 - **Text in a composed video.** `compose` puts names under the tiles (§2.4), which needs text drawing the build above
-  does not have. M0c picks one:
-  - `drawtext`, which adds libfreetype and harfbuzz to the build, with a font file the server passes; or
-  - labels and avatar cards the server makes as images and passes as inputs.
+  does not have. **M0c's choice: labels and avatar cards the server makes as PNG images**, passed as inputs and laid
+  on with `overlay` (one frame of a PNG holds for the whole video); a two-tile compose with labels, a gap card and
+  mixed sound ran in 0.23 s for 3 s of 1280x360. `drawtext` would have added libfreetype and harfbuzz to the attack
+  surface.
 - **The protocol** is mr-moqui's, CC0: a new crate `moqui-media` with a `helper-proto` feature, as `moqui-mesh` has.
   The helper links it; nothing flows back. The messages:
   - `hello`: versions, the codecs and hardware it has.
@@ -250,8 +305,8 @@ tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| M0a | Spike, measured and written here: the HEIC decoders on the corpus (§2.1). | A pick, with numbers, in §2.1 |
-| M0c | Spike, measured and written here: the static FFmpeg and x264 build in `mr-gpl-helper` from `--disable-everything` and the enable list, on Linux x86-64 and aarch64, macOS and Windows, as shipped and with the `h264` feature: time, size, codecs; the text choice for `compose` (§2.2); the memory limit on each system. | The build's numbers, the enable list and the text choice in §2.2 and §6 |
+| M0a | **Done 2026-12-08**: heifer 1.2.0, with the numbers in §2.1. Spike, measured and written here: the HEIC decoders on the corpus (§2.1). | A pick, with numbers, in §2.1 |
+| M0c | **Done 2026-12-08 on macOS arm64**: the script, the enable list and the numbers in §2.2, PNG labels for `compose`, `sysinfo` for the memory on macOS; Linux and Windows are open point 3. Spike, measured and written here: the static FFmpeg and x264 build in `mr-gpl-helper` from `--disable-everything` and the enable list, on Linux x86-64 and aarch64, macOS and Windows, as shipped and with the `h264` feature: time, size, codecs; the text choice for `compose` (§2.2); the memory limit on each system. | The build's numbers, the enable list and the text choice in §2.2 and §6 |
 | M1 | HEIC and HEIF in the image module (§2.1): read, orientation, P3 to sRGB, previews, chat renditions; `image` and `heic` in Lite; licence review rows | HEIC fixtures decode, previews show, hostile files are refused within limits |
 | M2 | The media helper (§2.2, §2.3): the shared supervisor, `moqui-media` `helper-proto`, the `media` subcommand on Linux and macOS, held by Landlock on Linux (`hello`, `probe`, `thumbnail`, `transcode` with the first presets, `pcm`, `waveform`), the build in `./moq build`, the helper in `./moq archive` and the desktop bundle with its source offer, the job runner, conf with an admin's presets, System › Monitor and the readiness check, the licence review paragraph and the `deny.toml` exception | The fake helper's protocol tests and the helper's own tests pass; the mesh helper's tests still pass on the shared supervisor; a real probe and thumbnail pass in an opt-in test with the built helper |
 | M3 | Business media (§2.5): video and audio previews, playback variants, phone audio from any file, chat posters, voice notes kept as Ogg Opus, MMS variants | Each use through the fake helper in the regression suite; one acceptance walk with the real helper |
@@ -298,7 +353,10 @@ The numbers are those of the first pass, with D21 to D23, D27 and D28 added; D3,
 1. **Codec patents.** With encoding royalty-free by default (D22), what is left is decoding: H.264, AAC and HEVC in
    the helper, and HEVC in the main binary for HEIC, in binaries we distribute. This needs a legal read, not a
    technical one, before the helper ships in a package.
-2. **Text in a composed video** (§2.2): `drawtext` or images from the server, for M0c to pick.
+2. **Mirrors for the source offer.** libvpx, SVT-AV1 and x264 come from archives their hosts generate on request,
+   whose bytes may change; the source offer keeps copies of every tarball the shipped helper is built from.
+3. **The build on Linux x86-64 and aarch64 and on Windows** (D28) is not measured: M0c ran on macOS only. The
+   memory limit by `setrlimit` and Landlock are compiled but first run on Linux.
 
 ## 7. Later and not in scope
 
