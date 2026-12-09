@@ -494,6 +494,70 @@ The levels checked stop at 6 and at the listing's deadline (a check cut short is
   the capital (above). Its palette rows start no walk, and it has no peek.
 - `m-form-list` has no grid roles.
 
+## Round 2 terminal fixes
+
+Batch `r2tui`, Dec 9, 2026: what two terminal validation passes of Marble found in the terminal client and its agent mode.
+
+- **Capital screen keys** (`keys.rs parse_chord`). A chord's letter kept the case of nothing (names were lowered whole),
+  so `key L` pressed `l`. A letter alone keeps its case, `Shift+L` is the capital (as a terminal sends it), and with Ctrl
+  or Alt case does not matter (`Ctrl+K`).
+- **Radios** (`ui/agent.rs choose_radio`). `set <radio> <value or label>` chooses the option as Right does; one it does
+  not have is refused with its options. `do` on a radio still points to `set`.
+- **Drop-downs with no value** (`forms::takes_first`). As the browser's `m-drop-down` (and qvt's render): a drop-down that
+  may not be empty, is not multiple and whose first choice has a value takes it; a `required-manual-select` (now sent,
+  `requiredManualSelect`) only with one choice and no submit on select. From its own options it is the value the screen
+  starts with (an original, not an edit, `Edits::set_start`); from loaded options (`apply_choices`) it is an edit when
+  the value was emptied by an edit. A dynamic drop-down that depends on another field loads its options as the screen comes
+  (`load_start_choices`, the browser's `options-load-init`), so its one choice is taken. A dependent list whose new options
+  lack the value now takes the first rather than staying empty (the old `keys.rs` test asserted the empty value).
+- **The row editor's labels** (`ScreenTui.js fieldTitleExpr`, `rowFieldOpts listTitle`). A list row's field with no title
+  of its own (a `conditional-field`) is titled as its column: the header-field's, else the default-field's title, not the
+  name ("Type", not "Item Type Enum ID"). The add row's fields use the same rule.
+- **`set` on a drop-down that opened no list, or a multiple one** (`choose`, `choose_many`). Whatever F4 opened instead is
+  closed again; a multiple drop-down takes values or labels separated by commas (Enter in its list toggles nothing, so the
+  one-choice path chose nothing or the wrong one, MIGRATION-REVIEW-NOTES' "Fiscal Bi-Week"). The plain one-choice `set`
+  in the row editor closed its list in every case tried.
+- **`field-row-big`** (`ScreenTui.js $titledRow`; `layout.rs flow_row`, `FormLine::Parts`). The title is written only when
+  a field of the row is not hidden (the row's nodes are captured first); an address's rows in a phone-only form draw
+  nothing. A field row of short parts (a title, label widgets, untitled inputs) lays out on one line where it fits, the
+  title in the form's label column, each titled field with a label as wide as its title, wrapping under the first part
+  with a label widget kept beside its input; rows of titled inputs keep the cells rule.
+- **Narrow boxes** (`LaidBox.toolbar` is lines). A box's toolbar wraps inside the box (`wrap_inline` at its inner width),
+  and is drawn after the box's right edge is set, so it is clipped there; it ran past the border before.
+- **Scrolling back up** (`draw.rs`). Going up to the first item of the focus order (a list at its first row) scrolls the
+  lines above it into view as far as it stays shown.
+- **Server-search labels** (`load_start_choices`). The render's label lookup (`getFieldTransitionValue`) needs the fields
+  a drop-down depends on, which only the form has, so a dependent search drop-down showed its id; as the browser's
+  `options-load-init`, it asks for its value as the term as the screen comes and takes the label from the answer.
+- **Screen keys in a placed focus field** (added by the coordinator). As the browser's `formFocus.placed`: the text field a
+  form-single's `focus-field` put the cursor in as a screen was gone to (not after its submit, not in a dialog, not a list's
+  `<list>_last` add row) takes the screen's own keys while empty, until any key (`Session.placed`, `placed_shortcut`).
+
+**Tests.** `moqui-tui`: `tests/agent.rs` `key_presses_a_capital_screen_key`, `set_chooses_a_radios_option_by_value_or_label`,
+`set_on_the_row_editors_drop_down_closes_its_list`; `tests/dynamic.rs`
+`a_drop_down_with_no_value_takes_its_first_choice_as_the_browser_does`, `a_search_drop_down_shows_its_values_label_before_a_search`;
+`tests/keys.rs` `a_screen_key_acts_in_the_untouched_field_a_focus_field_placed` and the country test renamed
+`..._a_missing_value_becomes_the_first_choice`; `tests/layout.rs` `a_box_toolbar_wraps_inside_a_narrow_box`,
+`a_field_row_of_labels_and_untitled_inputs_is_one_line`; `tests/mouse.rs` `back_up_to_the_first_focus_shows_the_lines_above_it`.
+`moqui-core`: `screen::tests::tui::a_rows_field_is_titled_as_its_column_and_a_manual_select_is_marked`, and
+`a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label` with a row of ignored and hidden fields (fixture
+`tui-rows.xml`).
+
+**Run.** `cargo lint` and `cargo lint-min` clean; `cargo test -p moqui-tui` 391 passed; `cargo test -p moqui-core --lib
+screen::tests` 473 passed after the tui script golden was rewritten (`UPDATE_GOLDEN=1`; the diff is the row field's title
+expression); framework specs ScreenTui, HomeWidgets, EdgeScreens, AiOptOut, MapsPackages on the debug build, 29 features
+passed. No macro shared with the browser changed, so `moqui test-client webroot` was not run. Checked in the agent on a
+loaded runtime: the Phone dialog's row on one line with no Address titles, the invoice row editor's Product, Type and
+Override GL Account labels, `key z` from Edit Product's New price opening its Audit log.
+
+**Left.**
+
+- An overlay menu over rows the agent's answer folds as empty losing its lower rows was not reproduced: the Actions menu,
+  a box's button menu and the drawer over folded rows, at 132x43, drew whole. The menu and drop-down boxes are placed by
+  the anchor's spot in screen rows and flip above it when they do not fit below; the agent folds only rows that are blank
+  after the overlays are drawn. A repro (screen, size, keys) is needed.
+- A row of links in a narrow box was read as the box's toolbar (now wrapped and clipped); a body's links already wrap.
+
 ## Always-actions errors
 
 Batch `fw5`, Dec 9, 2026 (security). A record-scope guard in a screen's `always-actions` (`<return error="true">`, an
