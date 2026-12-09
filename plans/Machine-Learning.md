@@ -736,10 +736,10 @@ measurements justify (D26).
 
 ## 3. Phases
 
-M0b first; M5 before M5a; M5a before M5b and M11; M5b before M6 to M9. The order of the engine's users is
-embeddings and classification, then speech, then chat (D24). The ids are those of the first pass, with M5a
-and M11 added; M0a, M0c, M1 to M4 and M10 are in [Media](Media.md#3-phases). Each phase's commit has its own
-regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
+M0b first; M5 before M5a; M5a before M5b and M11; M5b before M6 to M9. The order of the engine's users is embeddings and
+classification, then speech, then chat (D24). The ids are those of the first pass, with M5a and M11 added; M0a, M0c and
+M1 to M4 are in [Media](Media.md#3-phases), and M10 in [Future-Plans](Future-Plans.md#media). Each phase's commit has
+its own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
 | --- | --- | --- |

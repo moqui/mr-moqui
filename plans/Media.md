@@ -1,10 +1,11 @@
 # Media
 
-Status 2026-12-08: built through M4; M10 waits for mr-home's Media. M0a, M0c, M1, M2, M3 and M4 are done (§2.1 to
-§2.5; M0c measured on macOS arm64 only, open point 3): HEIC in the image module; the media helper with its job runner
-(`moqui-helper`, `moqui-media`, `crates/moqui-host/src/media/`, mr-gpl-helper's `media`,
-[Media-Helper](../docs/interfaces/Media-Helper.md)); media in Files, chat and phone audio; recording exports. The
-helper ships in packages only with `--with-gpl-helper` until open point 1 is settled.
+Status 2026-12-09: built through M4; M10 and the later items are in [Future-Plans](Future-Plans.md#media). M0a, M0c, M1,
+M2, M3 and M4 are done (§2.1 to §2.5; M0c measured on macOS arm64 only, open point 3): HEIC in the image module; the
+media helper with its job runner (`moqui-helper`, `moqui-media`, `crates/moqui-host/src/media/`, mr-gpl-helper's
+`media`, [Media-Helper](../docs/interfaces/Media-Helper.md)); media in Files, chat and phone audio; recording exports.
+The helper ships in packages only with `--with-gpl-helper` until open point 1 is settled. Left before this plan is
+archived: the checks on Linux and Windows (open point 3).
 
 This is the media half of the first pass of 2026-12-05; the other half is [Machine-Learning](Machine-Learning.md). It
 was split and corrected the same day after a review against the code. The direction and the decisions of §5 are the
@@ -89,7 +90,8 @@ D1. A pure-Rust decoder, MIT or Apache-2.0, in the main binary's static graph. N
   - Orientation from `irot` and `imir`.
   - Display P3 converted to sRGB through `moxcms`, already linked. The gain map is ignored: the SDR base image is shown.
 - **EXIF fields are not part of this.** Nothing reads a photo's date taken or position today, for any format. That is
-  mr-home's Photos to design. The JPEG rendition made for chat carries no EXIF, as rich-text uploads carry none.
+  mr-home's Photos to design ([Future-Plans](Future-Plans.md#media)). The JPEG rendition made for chat carries no EXIF,
+  as rich-text uploads carry none.
 - **Where it shows:**
   - `get#Preview` thumbnails.
   - Chat: a JPEG rendition for browsers that cannot show HEIC; the original is kept and downloads as it came.
@@ -174,7 +176,7 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
   - `compose`: a recording's tracks laid out into one video (§2.4).
   - `waveform`: peaks for an audio player.
   - `pcm`: any audio to 16 kHz mono PCM for speech to text.
-  - `hls`: segments of a stream (§2.6).
+  - `hls`: segments of a stream (§2.6, in Future-Plans).
   - Progress events, `cancel` and `shutdown`.
 - **Presets, not FFmpeg options** (D5). An app names a preset (`web-video`, `web-audio`, `voice-ogg`,
   `phone-wav`, `poster`); the presets are in mr-moqui's code. `web-video` is WebM with VP9 and Opus, and `web-audio`
@@ -319,24 +321,14 @@ The first use of the helper.
 
 ### 2.6 Groundwork for streaming in mr-home
 
-M10, when mr-home's Media starts; mr-home's own plan decides the library and the players.
-
-- **`hls`.** fMP4 HLS segments made on demand.
-  - Streams the client can play are copied, not transcoded.
-  - A stream it cannot play is transcoded to a profile (bitrate ladder rungs as presets), with hardware encoding where
-    `media@hwaccel` allows. The profiles are VP9 or AV1 by default (D22), and H.264 where the helper has it; which
-    players take which is mr-home's plan to settle.
-  - Subtitles go out as WebVTT, with the audio track of the viewer's choice.
-- **The segment cache** is keyed to the source revision and profile, bounded in bytes, and served through
-  ResourceFacade's range streaming with the source's access checks. Concurrent sessions are bounded
-  (`media@stream-sessions`).
-- **Music.** FLAC and ALAC to Opus or AAC for a phone on a metered network; tags and cover art from `probe`.
+Moved to [Future-Plans, Media](Future-Plans.md#media) on 2026-12-09 with M10, for when mr-home's Media starts: HLS
+segments made on demand, their cache, and music for a phone. The `media@stream-sessions` setting is there already.
 
 ## 3. Phases
 
-M0a before M1; M0c before M2; M2 before M3, M4 and M10. M1 stands alone. The ids are those of the first pass; M0b
-and M5 to M9 are in [Machine-Learning](Machine-Learning.md#3-phases). Each phase's commit has its own regression
-tests (§4), and `./moq test-framework` runs once at the end of a batch.
+M0a before M1; M0c before M2; M2 before M3 and M4 (and M10, now in Future-Plans). M1 stands alone. The ids are those of
+the first pass; M0b and M5 to M9 are in [Machine-Learning](Machine-Learning.md#3-phases). Each phase's commit has its
+own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
 | --- | --- | --- |
@@ -346,7 +338,7 @@ tests (§4), and `./moq test-framework` runs once at the end of a batch.
 | M2 | **Done 2026-12-08** (macOS; Landlock and `setrlimit` compiled, first run on Linux, open point 3): `moqui-helper` (the supervisor both helpers share, the hang policy the layer's) and `moqui-media` (the protocol, a fake helper); mr-gpl-helper's `media` (FFmpeg 8.0.4 static, inputs opened by the helper itself, admin presets held to lists, hostile files refused); `crates/moqui-host/src/media/` (a pool of helpers each held to its own root, a bounded queue, time, progress and memory limits, variants written then renamed and named by a keyed hash, a sweep that follows no link), `org.moqui.media.MediaServices`, the `<media>` conf with admin presets, System › Monitor › Media and the `media.helper` readiness check, `./moq build` with the FFmpeg step, packaging only with `--with-gpl-helper` (open point 1), the licence paragraph and the `deny.toml` exceptions; the opt-in real-helper test passed. The media helper (§2.2, §2.3): the shared supervisor, `moqui-media` `helper-proto`, the `media` subcommand on Linux and macOS, held by Landlock on Linux (`hello`, `probe`, `thumbnail`, `transcode` with the first presets, `pcm`, `waveform`), the build in `./moq build`, the helper in `./moq archive` and the desktop bundle with its source offer, the job runner, conf with an admin's presets, System › Monitor and the readiness check, the licence review paragraph and the `deny.toml` exception | The fake helper's protocol tests and the helper's own tests pass; the mesh helper's tests still pass on the shared supervisor; a real probe and thumbnail pass in an opt-in test with the built helper |
 | M3 | **Done 2026-12-08**: Files (`get#Preview` video and audio kinds, durations in `list#Folder` from a probe cache, variants at upload after commit, `get#PlaybackVariant` started on request and polled, never transcoded in a request; mr-boss Files plays the original first, the variant on failure), `get#MediaPeaks`, failure marks and single-flight probes; phone audio from any file through `voice-ogg` with loudness, converted in the upload's own transaction; chat posters, durations and waveforms (`chat_media`), voice notes kept as Ogg Opus (WebM remuxed in process by moqui-audio, others after commit), MMS AMR/3GP copies, derived files removed with the attachment and from the media cache (`media::forget`); the `MediaFiles` acceptance walk passed with the real helper. Business media (§2.5): video and audio previews, playback variants, phone audio from any file, chat posters, voice notes kept as Ogg Opus, MMS variants | Each use through the fake helper in the regression suite; one acceptance walk with the real helper |
 | M4 | **Done 2026-12-08**: the protocol's `compose` with a segment's `participant` (a tile per person, a screen share its own), a `mix` kind, `frame_rate` and `MAX_TILES` 16 (moqui-media, still version 1); mr-gpl-helper's `compose` (`src/media/compose.rs`: each segment placed at its offset plus its own pts, a grid or a screen share large with the cameras in a strip, the server's label PNGs at the foot of each picture and the person's card PNG in every gap, never made-up frames; the mix made continuous by `aresample`'s compensation; WebM VP9 and Opus, MP4 H.264 and AAC only from the `h264` build, or the sound alone with `web-audio`; cancel before every frame, an unreadable segment logged and shown as the card, every timestamp saturating); moqui-host's labels and cards drawn with ab_glyph and Atkinson Hyperlegible Next (`media/cards.rs`, the font's TTF and OFL licence in `media/fonts`), the request built from the manifest (`media/compose.rs`), `compose#Recording` (its job on a thread while it reports to the caller's progress service, which may cancel it: the pool's `run_cancellable`) and `remove#MediaVariants`; `CallRecordingServices` `export#Recording` (video or audio, the recording's read access, refused up front for no room in the requester's personal drive, no helper, no H.264), `run#RecordingExport` (async after the commit, saved to the requester's Files under Call recordings by `upload#Resource`, counted against the quota), `get#RecordingExports`, `get#ExportFile`, `get#RecordingVariant`, and `delete#Recording` removing the variants and exports (a saved file stays); the `CallRecordingExport` entity; Recordings' Export video and Export audio with progress and the saved file's download, playback through `web-audio` and `web-video` variants where the browser cannot play Ogg Opus or VP8, and a notice with the downloads where that fails; licence rows. Tests: the helper's (tiles, cards in a gap, the share large, the sound alone, cancel, a refused path, the flash within a frame of its tone), `media::compose`, `media::cards` and the cancel on the fake helper, `RecordingExport.spec.js` (access, quota, no helper, delete), and the acceptance walk `RecordingExportWalk` (basic-comms, the real helper and Chromium; drift in §2.4). After the review: the exports run from a drain of their own (`media/drain.rs`, at most `media@workers`, never a service worker, one per user), a failure or a stale export marked failed (`expire#Recordings`), tiles only for people with a camera or a screen share (`tooManyPeople` past 16; microphones not sent), the periods in a file of the job (`periods_file`, `MAX_SEGMENTS` 1,024), a time limit scaled to the recording (`tooLong` past 7 h 58 min), the export streamed into the drive, avatars at most 256 KB, names without control characters, cancel in the queue and between the files copied in. Recordings (§2.4): audio export, `compose` from the manifest and the video export, playback variants | A WebM export of a three-person recording with a screen share plays in Chromium, with the drift between sound and picture measured |
-| M10 | Streaming groundwork (§2.6), when mr-home's Media starts | A 4K HEVC file plays in Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present |
+| M10 | **Moved to [Future-Plans](Future-Plans.md#media) 2026-12-09.** Streaming groundwork (§2.6), when mr-home's Media starts | A 4K HEVC file plays in Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present |
 
 ## 4. Tests
 
@@ -395,8 +387,8 @@ The numbers are those of the first pass, with D21 to D23, D27 and D28 added; D3,
 
 ## 7. Later and not in scope
 
-- The Signal adapter ([Future-Plans](Future-Plans.md#comms), D4).
-- A photo's date taken and position from EXIF, for mr-home's Photos.
+- Moved to [Future-Plans](Future-Plans.md) on 2026-12-09: M10 and a photo's date taken and position from EXIF
+  ([Media](Future-Plans.md#media)); the Signal adapter was there already ([Comms](Future-Plans.md#comms), D4).
 - The test client's video on the helper.
 - A seccomp filter for the helper on Linux (D27), and the helper on Windows (D28).
 - Not pursued from the 2026-12-05 research: MuPDF for previews (Chromium and pdf.js stay), and libclamav in the

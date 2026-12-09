@@ -98,7 +98,7 @@ After them:
   read them"); Signal can change its protocol or unlink a device idle for a few weeks. Left out of Comms-Messaging2 on
   2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](archive/Comms-Messaging2.md#7-decisions)):
   MR Moqui does not bundle `signal-cli`, the operator installs and runs it as a service at an address the bridge names,
-  and a System screen shows its health.
+  and a System screen shows its health. It waits for community interest ([Media](Media.md) D4, 2026-12-05).
 - **History imports** ([its §15](archive/Comms-Messaging.md#15-moving-history-in)): GroupMe's whole history (phase 14
   catches a room up from its last message only), the old XMPP account's archive (MAM) or an export, and an export of a
   user's own history again. Each idempotent on an outside id. The SIM and iMessage backfills come with their pieces in
@@ -366,6 +366,28 @@ Offline packages and shared live location are built ([Maps-Offline](archive/Maps
 - **Live location, later**: Check In ("tell them when I arrive", built on a live share); live location in encrypted
   rooms, each report sealed to the room's device keys (today it is offered only in unencrypted rooms); XMPP positions
   to and from federated servers (local users only today) ([Location-Sharing §3.5, §3.6](archive/Location-Sharing.md#35-in-chat)).
+
+## Media
+
+From [Media](Media.md), built through M4 on 2026-12-08 (HEIC in the image module, the media helper and its jobs,
+media in Files, chat and phone audio, recording exports); its checks on Linux and Windows are its open point 3, and
+the codec-patent read before the helper ships in a package its open point 1. Moved here on 2026-12-09:
+- **Streaming groundwork for mr-home (M10**, [Media §2.6](Media.md#26-groundwork-for-streaming-in-mr-home)), when
+  mr-home's Media starts; mr-home's own plan decides the library and the players. Done when a 4K HEVC file plays in
+  Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present. It needs M2's helper and job
+  runner, built.
+  - **`hls`** in the helper's protocol (moqui-media, [Media-Helper](../docs/interfaces/Media-Helper.md)): fMP4 HLS
+    segments made on demand. Streams the client can play are copied, not transcoded; one it cannot play is transcoded
+    to a profile (bitrate ladder rungs as presets), with hardware encoding where `media@hwaccel` allows. The profiles
+    are VP9 or AV1 by default (Media D22), and H.264 where the helper has it; which players take which is mr-home's
+    plan to settle. Subtitles go out as WebVTT, with the audio track of the viewer's choice.
+  - **The segment cache**, keyed to the source revision and profile, bounded in bytes, and served through
+    ResourceFacade's range streaming with the source's access checks. Concurrent sessions are bounded by
+    `media@stream-sessions`, already in the conf.
+  - **Music**: FLAC and ALAC to Opus or AAC for a phone on a metered network; tags and cover art from `probe`.
+- **A photo's date taken and position from EXIF**, for mr-home's Photos. Nothing reads them today, for any format;
+  only the orientation is read ([Media §2.1](Media.md#21-heic-and-heif-in-the-image-module)). The JPEG rendition made
+  for chat, and rich-text uploads, carry no EXIF, and stay so.
 
 ## Dev AIDE
 

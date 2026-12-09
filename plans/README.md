@@ -82,11 +82,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
-- [Media.md](Media.md): files, photos and recordings the framework can show, play and convert (plan, 2026-12-05, not
-  built): HEIC and HEIF by a pure-Rust decoder in the image module; FFmpeg in `mr-gpl-helper`'s `media` subcommand
-  behind a typed protocol and presets; media jobs and variants on the server; call recordings exported as audio and as
-  a composited video; previews, playback variants and phone audio for business media; groundwork for streaming in
-  mr-home; phases M0a, M0c, M1 to M4 and M10.
+- [Media.md](Media.md): files, photos and recordings the framework can show, play and convert (plan, 2026-12-05,
+  built through M4 2026-12-08; its Linux and Windows checks left): HEIC and HEIF by a pure-Rust decoder in the image
+  module; FFmpeg in `mr-gpl-helper`'s `media` subcommand behind a typed protocol and presets; media jobs and variants on
+  the server; call recordings exported as audio and as a composited video; previews, playback variants and phone audio
+  for business media; phases M0a, M0c and M1 to M4. M10, streaming groundwork for mr-home, is in
+  [Future-Plans](Future-Plans.md#media).
 - [Machine-Learning.md](Machine-Learning.md): a built-in ML engine as an alternative to an external one (plan,
   2026-12-05, not built): candle in a crate `moqui-ml`, each model a JavaScript model script on `ec.ml` with PyTorch's
   names; built-in models as a `local` protocol of the LLM facade, set up in System › LLM and Agents › Models with a
