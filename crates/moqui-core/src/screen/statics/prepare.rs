@@ -40,6 +40,11 @@ pub(super) fn prepare_screen(state: &RenderState, def: &ScreenDef) -> Result<BTr
     if let Some(actions) = &def.root.actions {
         actions.run()?;
     }
+    // an error of the screen's actions: the render writes it in place of the widgets, whose sections do not run
+    let erred = crate::context::ExecutionContext::with_current(|ec| !ec.message().errors().is_empty()).unwrap_or(false);
+    if erred {
+        return Ok(allowed);
+    }
     allowed.extend(def.root.client_context.iter().cloned());
     if let Some(widgets) = &def.root.widgets {
         walk_widgets(state, def, &widgets.shared_node()?, 0, &mut allowed)?;

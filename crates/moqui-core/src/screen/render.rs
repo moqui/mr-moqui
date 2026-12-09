@@ -2364,6 +2364,13 @@ fn run_transition_steps(
             return Ok(Step::Sent);
         }
         super::Implicit::ScanResolve => {
+            // an error of the path's always-actions (a record-scope guard) refuses the read, as the render shows it
+            if screen_has_error() {
+                let errors =
+                    ExecutionContext::with_current(|ec| ec.message().errors_text().join("\n")).unwrap_or_default();
+                web::send_json_error(web::error_status(), &errors);
+                return Ok(Step::Sent);
+            }
             super::scan::resolve(&state.facade, &state.factory, &screen, job.parameters)?;
             return Ok(Step::Sent);
         }

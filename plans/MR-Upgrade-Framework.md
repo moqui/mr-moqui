@@ -359,3 +359,41 @@ template's worklist part), `moqui-host` `test_cmd::fixture::tests::the_scratch_r
   letter; a `g` chord there needs Caps Lock off.
 - The box memory is keyed by the page's path (the leaf screen), not the screen that holds the box: a record header's box
   is remembered per subscreen of the record.
+
+## Always-actions errors
+
+Batch `fw5`, Dec 9, 2026 (security). A record-scope guard in a screen's `always-actions` (`<return error="true">`, an
+error message) refused the render, but not the implicit `actions` transition: `GET <screen>/actions/<formList>` answered
+the rows of a screen whose path refused the request.
+
+- **The render** (checked in every mode: html, qvt, tui, csv, text; xlsx makes no workbook) runs the screen's actions and,
+  with any error in the message facade, writes the errors in place of the widgets (`render_section_of`). That is the rule
+  the implicit endpoints now follow.
+- **The `actions` transition** (`statics::run_actions_transition`) answers the errors (`{"errorCode","errors"}`, the
+  status of `web::error_status`: 400 for a refusal) and none of the screen's data: after the path's always-actions, after
+  its pre-actions, and after the screen's own actions for the package (`screen_package`) and a form-list's rows
+  (`form_package`; a tree's nodes are behind the first two checks). A form-list with a find of its own now runs the
+  screen's actions too before its rows, as the render does, so a guard there refuses its rows. `prepare_screen` walks no
+  section after an error of the screen's actions.
+- **`scanResolve`** answers the errors instead of resolving when the path's always-actions erred.
+- **Not changed:** an explicit transition's `<actions>` still run after an always-actions error (Java's rule, so a
+  transition can handle an error; its `service-call` does not run, and the error response answers). A read transition
+  that sends JSON from its actions (a dynamic-options lookup) under a guarded screen should check
+  `ec.message.hasError()` itself. `screenDoc` (documentation text) is answered as before.
+
+**Screens that relied on the broken behaviour** (their guard refused the render while their actions endpoints answered;
+none edited): always-actions guards on `mr-marble` `Task.xml`, `Project.xml`, `Request.xml` (every subscreen's form-lists:
+Task's EditRelated, EditTimeEntries, EditRequests, EditSource, EditWikiPages, EditUsers; Project's EditRepositories,
+EditMilestones, EditUsers, ProjectSummary, MilestoneSummary, ProjectTimeEntries, EditWikiPages, ProjectProgressReport;
+Request's EditRequest, EditWikiPages, EditRequestItems, EditTasks, EditUsers), `Party/EditParty.xml`,
+`Supplier/EditSupplier.xml`, `Customer/EditCustomer.xml`, and `tools` `System/Llm.xml`. Screen `<actions>` guards with
+form-lists (the same refusal now): mr-marble Accounting `EditTransaction`, `EditTimePeriod`, `ViewPeriodGlAccounts`,
+`EditPayment`, `EditFinancialAccount`, `EditGlAccount`, `Reports/SalesSummary`, `EditInvoice`, `EditBudget`; Party
+`EditParty`, `FinancialInfo`, `PaymentMethodChecks`, `PaymentMethodFiles`, `PaymentMethodTrans`; Catalog `EditCategory`,
+`EditProduct`, `EditFeature`; Return `AddOrderItems`, `EditReturnItems`; Shipping `PackPackages`, `PackItems`,
+`PackSummary`; Shipment `ReceivePurchase`; Customer `EditCustomer`; mr-boss `Sales/Reports/SalesSummary`. mr-mantle has none.
+
+**Tests.** `moqui-core` `screen::tests::always_errors` (fixture screens written by the test):
+`an_always_actions_error_refuses_the_actions_requests` (a plain screen's rows, a server-static screen's rows and package,
+a screen's own actions error, `scanResolve`; each allowed request still answers),
+`an_always_actions_error_stops_the_render_in_every_mode`, `a_screen_actions_guard_refuses_the_rows_of_a_list_with_its_own_find`.

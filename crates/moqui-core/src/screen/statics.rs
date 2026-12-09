@@ -654,6 +654,26 @@ fn json_error(status: u16, message: &str) {
     web::send_json_error(status, message);
 }
 
+/// Whether the request is refused by the errors its actions left: an error of the path's always-actions (a record-scope
+/// guard's `<return error="true">`), its pre-actions or the screen's own actions. The render writes the errors in place
+/// of the widgets then (`render_section_of`), so the actions request answers them, with their status, and none of the
+/// screen's data (plans/MR-Upgrade-Framework.md, Always-actions errors).
+fn refused_by_errors() -> bool {
+    let errors = crate::context::ExecutionContext::with_current(|ec| {
+        let messages = ec.message();
+        (!messages.errors().is_empty() || !messages.validation_errors().is_empty())
+            .then(|| messages.errors_text().join("\n"))
+    })
+    .flatten();
+    match errors {
+        Some(text) => {
+            json_error(web::error_status(), &text);
+            true
+        }
+        None => false,
+    }
+}
+
 fn send_json(body: &serde_json::Value, extra: Vec<(String, String)>) {
     let mut headers = vec![
         ("Content-Type".to_string(), "application/json".to_string()),
@@ -901,6 +921,9 @@ fn screen_package(
     path_context: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let mut allowed = prepare_screen(state, def)?;
+    if refused_by_errors() {
+        return Ok(());
+    }
     allowed.extend(path_context.iter().cloned());
     allowed.extend(CLIENT_READS.iter().map(|name| (*name).to_string()));
     allowed.extend(reads.iter().cloned());
@@ -1138,6 +1161,13 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
     // A form without a find of its own shows a list the screen's actions prepare.
     if instance.entity_find.is_none() {
         prepare_screen(state, def)?;
+    } else if let Some(actions) = &def.root.actions {
+        // a form with a find of its own reads no list of the actions, but they run as for the render, whose guard
+        // (a record-scope check that leaves an error) refuses the rows too
+        actions.run()?;
+    }
+    if refused_by_errors() {
+        return Ok(());
     }
     let node = instance.shared_node()?;
     let (handle, _) = sri::open_form_list(state, name, false)?;
@@ -1616,6 +1646,10 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
         .map(|parameter| parameter.name.clone())
         .collect();
     super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
+    // an error of the always-actions (which ran with the transition's path) refuses the request before anything is read
+    if refused_by_errors() {
+        return Ok(());
+    }
     for (index, def) in defs.iter().enumerate() {
         if index >= first_pre {
             state.screen_path_index.set(index);
@@ -1623,6 +1657,9 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
                 actions.run()?;
             }
         }
+    }
+    if refused_by_errors() {
+        return Ok(());
     }
     state.screen_path_index.set(last);
     let target = Arc::clone(&info.target_screen);
