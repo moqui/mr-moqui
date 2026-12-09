@@ -127,6 +127,14 @@ pub const INTAKE_SCAN: EntryPoint = EntryPoint {
     enforcer: "egress.Intake",
 };
 
+/// The lab-note index worker ([`crate::labnotes`]): files per root, bytes per note, reply bytes.
+pub const LABNOTES_INDEX: EntryPoint = EntryPoint {
+    id: "labnotes.index",
+    resource: "labnotes",
+    dimensions: &["index-files", "note-bytes", "reply-bytes"],
+    enforcer: "labnotes.Index",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -137,6 +145,7 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     EXEC_SPAWN,
     KUBE_CALL,
     INTAKE_SCAN,
+    LABNOTES_INDEX,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
@@ -145,6 +154,7 @@ pub const ENFORCERS: &[&str] = &[
     "exec.CodeExec",
     "kube.Kubectl",
     "egress.Intake",
+    "labnotes.Index",
     "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",
