@@ -194,7 +194,8 @@ fn q_embedding(ids: &Tensor, q: &candle_core::quantized::QTensor) -> Res<Tensor>
             "embedding: a quantized embedding takes ids on candle's device".to_string(),
         ));
     };
-    let rows = q.embedding(c).map_err(crate::tensor::Error::from).map_err(e)?;
+    let c = crate::tensor::layout::candle_ids(c).map_err(e)?;
+    let rows = q.embedding(&c).map_err(crate::tensor::Error::from).map_err(e)?;
     Tensor::from_candle(rows).map_err(e)
 }
 

@@ -37,7 +37,10 @@ macro_rules! pass {
 macro_rules! indexed {
     ($self:ident, $ids:ident, $name:ident ( $($arg:expr),* )) => {
         match ($self, $ids) {
-            (Tensor::Candle(t), Tensor::Candle(ids)) => Ok(Tensor::Candle(t.$name(ids, $($arg),*)?)),
+            (Tensor::Candle(t), Tensor::Candle(ids)) => {
+                let ids = $crate::tensor::layout::candle_ids(ids)?;
+                Ok(Tensor::Candle(t.$name(&ids, $($arg),*)?))
+            }
             #[cfg(feature = "burn")]
             (Tensor::Burn(t), Tensor::Burn(_)) if t.is_empty() => {
                 $crate::tensor::on_host(&[$self, $ids], |h| h[0].$name(&h[1], $($arg),*))
@@ -48,6 +51,20 @@ macro_rules! indexed {
             (a, b) => Err(Error::mixed(stringify!($name), &[a, b])),
         }
     };
+}
+
+/// Index ids as candle's kernels take them: its CUDA and Metal index kernels (and casts) know u8, u32 and i64 ids only (an
+/// i32 one is "named symbol not found"), so i32 and i16 ids are widened to i64 through the host there (ids are few); on
+/// the CPU they are used as they are.
+pub(crate) fn candle_ids(ids: &candle_core::Tensor) -> Result<std::borrow::Cow<'_, candle_core::Tensor>> {
+    match ids.dtype() {
+        candle_core::DType::I32 | candle_core::DType::I16 if !ids.device().is_cpu() => Ok(std::borrow::Cow::Owned(
+            ids.to_device(&candle_core::Device::Cpu)?
+                .to_dtype(candle_core::DType::I64)?
+                .to_device(ids.device())?,
+        )),
+        _ => Ok(std::borrow::Cow::Borrowed(ids)),
+    }
 }
 
 impl Tensor {
