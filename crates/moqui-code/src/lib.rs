@@ -36,6 +36,7 @@ pub mod host;
 pub mod limits;
 pub mod memory;
 pub mod order_key;
+pub mod pr;
 pub mod run;
 pub mod scopes;
 pub(crate) mod services;
