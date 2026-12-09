@@ -60,6 +60,7 @@ pub mod resource;
 pub mod s3;
 pub mod safe_html;
 pub mod shared_runtime;
+pub mod shortcut;
 pub mod signer;
 #[cfg(feature = "sigv4")]
 pub mod sigv4;

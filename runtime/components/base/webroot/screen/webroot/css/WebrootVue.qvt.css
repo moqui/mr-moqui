@@ -238,6 +238,8 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 /* the suite shell (IronStone style-guide 2.2, 2.4): the key hint, the palette and the tray panel */
 /* a keyboard key as text: the palette hint on the Search button, the ? overlay */
 .m-kbd { font-size:11px; line-height:16px; padding:0 5px; border:1px solid currentColor; border-radius:4px; opacity:.65; white-space:nowrap; }
+/* a screen action's key (shortcut) in its button or after its link text */
+.m-shortcut { margin-left:6px; font-size:10px; line-height:14px; padding:0 4px; font-weight:400; text-transform:none; }
 .m-palette { width:640px; max-width:100vw; max-height:80vh; }
 .m-palette-results { max-height:60vh; min-height:48px; }
 .m-palette .q-item { min-height:36px; }

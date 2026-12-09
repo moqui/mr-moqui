@@ -6426,8 +6426,8 @@
               }, 8, ["class"]))
             }
         } },
-        "m-container-dialog": { hash: "eb983cc2", make: function (Vue) {
-            const { renderSlot: _renderSlot, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createElementBlock: _createElementBlock } = Vue
+        "m-container-dialog": { hash: "594d5cd7", make: function (Vue) {
+            const { renderSlot: _renderSlot, toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_btn = _resolveComponent("q-btn")
@@ -6436,7 +6436,8 @@
 
               return (_openBlock(), _createElementBlock("span", null, [
                 _createElementVNode("span", {
-                  onClick: $event => (_ctx.show())
+                  onClick: $event => (_ctx.show()),
+                  "data-shortcut": _ctx.shortcut || undefined
                 }, [
                   _renderSlot(_ctx.$slots, "button", {}, () => [
                     _createVNode(_component_q_btn, {
@@ -6446,8 +6447,20 @@
                       icon: _ctx.buttonIcon,
                       label: _ctx.buttonText,
                       "aria-label": !_ctx.buttonText ? (_ctx.tooltip || _ctx.title) : undefined,
+                      "aria-keyshortcuts": _ctx.shortcut ? _ctx.moqui.keymap.shortcutAria(_ctx.shortcut) : undefined,
                       class: _normalizeClass(_ctx.moqui.tonalClass(_ctx.color, _ctx.buttonClass))
-                    }, null, 8, ["icon", "label", "aria-label", "class"])
+                    }, {
+                      default: _withCtx(() => [
+                        (_ctx.shortcut)
+                          ? (_openBlock(), _createElementBlock("span", {
+                              key: 0,
+                              class: "m-kbd m-shortcut",
+                              "aria-hidden": "true"
+                            }, _toDisplayString(_ctx.shortcut), 1))
+                          : _createCommentVNode("", true)
+                      ]),
+                      _: 1
+                    }, 8, ["icon", "label", "aria-label", "aria-keyshortcuts", "class"])
                   ]),
                   (_ctx.tooltip)
                     ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 0 }, {
@@ -6457,7 +6470,7 @@
                         _: 1
                       }))
                     : _createCommentVNode("", true)
-                ], 8, ["onClick"]),
+                ], 8, ["onClick", "data-shortcut"]),
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.isShown,
                   "onUpdate:modelValue": $event => ((_ctx.isShown) = $event),
@@ -7223,8 +7236,8 @@
               return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.curComponent), { ref: "screen" }, null, 512))
             }
         } },
-        "m-dynamic-dialog": { hash: "9c4723b0", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, createVNode: _createVNode, resolveDynamicComponent: _resolveDynamicComponent, openBlock: _openBlock, createBlock: _createBlock, withCtx: _withCtx, createElementBlock: _createElementBlock } = Vue
+        "m-dynamic-dialog": { hash: "abc6d20f", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, resolveDynamicComponent: _resolveDynamicComponent, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_btn = _resolveComponent("q-btn")
@@ -7238,8 +7251,21 @@
                   icon: _ctx.buttonIcon,
                   label: _ctx.buttonText,
                   class: _normalizeClass(_ctx.moqui.tonalClass(_ctx.color, _ctx.buttonClass)),
-                  onClick: $event => (_ctx.isShown = true)
-                }, null, 8, ["icon", "label", "class", "onClick"]),
+                  onClick: $event => (_ctx.isShown = true),
+                  "data-shortcut": _ctx.shortcut || undefined,
+                  "aria-keyshortcuts": _ctx.shortcut ? _ctx.moqui.keymap.shortcutAria(_ctx.shortcut) : undefined
+                }, {
+                  default: _withCtx(() => [
+                    (_ctx.shortcut)
+                      ? (_openBlock(), _createElementBlock("span", {
+                          key: 0,
+                          class: "m-kbd m-shortcut",
+                          "aria-hidden": "true"
+                        }, _toDisplayString(_ctx.shortcut), 1))
+                      : _createCommentVNode("", true)
+                  ]),
+                  _: 1
+                }, 8, ["icon", "label", "class", "onClick", "data-shortcut", "aria-keyshortcuts"]),
                 _createVNode(_component_m_dialog, {
                   ref: "dialog",
                   modelValue: _ctx.isShown,

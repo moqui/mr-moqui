@@ -807,7 +807,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="topic" type="xs:string" use="required"/>
     </xs:complexType></xs:element>
     <xs:element name="keymap"><xs:annotation><xs:documentation>
-        Key bindings of this app for the shell's keymap registry (moqui.keymap) and its ? overlay.
+        Key bindings of this app for the shell's keymap registry (moqui.keymap) and its ? overlay. The terminal client
+        reads the go-to chords among them, g and one key (g o), and lists them in its help; the other keys are the
+        browser's alone (docs/ui/TUI.md, Keys).
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:sequence><xs:element name="key" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
             <xs:attribute name="keys" type="xs:string" use="required"><xs:annotation><xs:documentation>The keys: ctrl+k, or a
@@ -1295,6 +1297,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="tooltip" type="xs:string"><xs:annotation><xs:documentation>
             Text shown when the pointer is over the button (a q-tooltip in qvt, the title in html), localized and expanded as the
             button-text is; an icon-only button should have one.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
+            The key that opens the dialog, as on link: one character, from anywhere on the screen (or in the dialog this one is
+            in), while focus is not in a text field. Left out in a form-list row.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <xs:element name="dynamic-dialog" substitutionGroup="StandaloneFields"><xs:annotation>
@@ -1316,6 +1322,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
             The icon of the button, in place of the default open_in_new: a Material Icons name (visibility, edit) or, with a space
             or an fa prefix (fa fa-eye), CSS classes.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
+            The key that opens the dialog, as on link: one character, from anywhere on the screen (or in the dialog this one is
+            in), while focus is not in a text field. Left out in a form-list row.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="dynamic-container" substitutionGroup="StandaloneFields"><xs:annotation>
         <xs:documentation>Container contents are immediately loaded from the server at the given

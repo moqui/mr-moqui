@@ -351,6 +351,9 @@ pub enum Node {
         /// A row-selection action of this list: its forms post the selected rows' ids too.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         list: String,
+        /// The key that opens it (`shortcut`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -439,6 +442,9 @@ pub enum Node {
         /// other link of the row.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         open: bool,
+        /// Its key (`shortcut`): one character that follows it from anywhere in its scope (docs/ui/TUI.md, Keys).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
     },
     Form {
         id: String,
@@ -578,6 +584,9 @@ pub enum Node {
         button: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         title: String,
+        /// The key that opens it (`shortcut`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -1244,6 +1253,9 @@ pub enum Widget {
         text: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         confirm: String,
+        /// The key that presses it (`shortcut`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
     },
     Reset {
         #[serde(default)]

@@ -370,6 +370,14 @@ $w("]");
     };
     const screenUrlExpr = `(() => { const $info = sri.getScreenUrlInfo(); const $names = $info && $info.fullPathNameList; if ($names && $names.length) return "/" + $names.join("/"); const $screen = sri.getActiveScreenDef(); return ($screen && $screen.location) || ""; })()`;
 
+    // A screen action's key (shortcut), as a property of its node: `,shortcut:"h"`, or nothing; none in a form-list, where
+    // every row (or the find) would have it.
+    const inFormList = (node) => {
+        for (let up = node.parent; up; up = up.parent) if (up.name === "form-list") return true;
+        return false;
+    };
+    const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
+    const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
     const linkIdExpr = (node, inList) => {
         if (attr(node, "id")) return jsString(attr(node, "id"));
         const field = fieldNodeOf(node);
@@ -397,7 +405,7 @@ $w("]");
             const $isTransition = !!$made && $made.isTransition();
             if ($isTransition && !$made.isReadOnly()) $link.writes = true;
             ${kind ? `$link.kind = ${jsString(kind)};` : ""}
-            ${attr(node, "btn-type") ? `$link.btnType = ${jsString(attr(node, "btn-type"))};` : ""}
+            ${attr(node, "btn-type") ? `$link.btnType = ${jsString(attr(node, "btn-type"))};` : ""}${keyOfNode(node) ? `$link.shortcut = ${jsString(keyOfNode(node))};` : ""}
             ${attr(node, "icon") ? `$link.icon = String(${S.expandExpr(attr(node, "icon"))} || "");` : ""}
             ${attr(node, "badge") ? `$link.badge = String(${S.expandNoL10nExpr(attr(node, "badge"))} || "");` : ""}
             ${attr(node, "tooltip") ? `$link.tooltip = String(${S.expandExpr(attr(node, "tooltip"))} || "");` : ""}
@@ -628,7 +636,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             // an icon button whose field says title="" has no text (not the field name), so it is labelled from its icon
             const emptyTitle = has(widget.parent, "title") && !attr(widget.parent, "title");
             const buttonText = attr(widget, "text") ? `String(${S.expandExpr(attr(widget, "text"))} || "")` : emptyTitle ? '""' : `String(${S.localizedTitle(widget.parent)} || "")`;
-            return `{kind:${jsString(widget.name)},text:${attr(widget, "icon") ? `(${buttonText}.trim() ? ${buttonText} : $iconLabel(${jsString(attr(widget, "icon"))}, ""))` : buttonText}${widget.name === "submit" && attr(widget, "confirmation") ? `,confirm:String(${titleOf(attr(widget, "confirmation"))} || "")` : ""}}`;
+            return `{kind:${jsString(widget.name)},text:${attr(widget, "icon") ? `(${buttonText}.trim() ? ${buttonText} : $iconLabel(${jsString(attr(widget, "icon"))}, ""))` : buttonText}${widget.name === "submit" && attr(widget, "confirmation") ? `,confirm:String(${titleOf(attr(widget, "confirmation"))} || "")` : ""}${widget.name === "submit" ? shortcutProp(widget) : ""}}`;
         }
         if (widget.name === "label") {
             // a label whose condition fails shows nothing
@@ -1735,12 +1743,12 @@ ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren(
         "container-dialog": stmt((node, children) => {
             const button = attr(node, "button-text") || "";
             const title = attr(node, "title") || button;
-            const dialog = `$openChildren({t:"dialog",id:$uid(${idLit(node)}),title:${titleOf(title)},button:${titleOf(button)}});\n${children}$closeChildren();\n`;
+            const dialog = `$openChildren({t:"dialog",id:$uid(${idLit(node)}),title:${titleOf(title)},button:${titleOf(button)}${shortcutProp(node)}});\n${children}$closeChildren();\n`;
             const disable = attr(node, "disable-condition");
             if (!disable) return guarded(node, dialog);
             // disable-condition: its button as a disabled link with the reason (disable-message), and no dialog
             return guarded(node, `if (${disable}) $emit({t:"link",id:$uid(${idLit(node)}),text:String(${titleOf(button || title)} || ""),url:"",kind:"anchor-button",` +
-                `disabled:true,reason:String(${titleOf(attr(node, "disable-message"))} || "")});\nelse {\n${dialog}}\n`);
+                `disabled:true,reason:String(${titleOf(attr(node, "disable-message"))} || "")${shortcutProp(node)}});\nelse {\n${dialog}}\n`);
         }),
         "container-split": stmt((node) => {
             const width = /^\d+$/.test(attr(node, "side-width")) ? `,sideWidth:${attr(node, "side-width")}` : "";
@@ -1833,7 +1841,7 @@ ${children}$closeChildren();
     const $made = sri.makeUrlByType(${jsString(attr(node, "transition") || "")}, "transition", ${S.nodeLit(node, true)}, "true");
     let $button = String(${S.expandExpr(attr(node, "button-text") || "")} || "");${attr(node, "icon") ? `
     if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, "");` : ""}
-    $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}});
+    $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}});
 }
 `)),
         "dynamic-container": stmt((node) => `{

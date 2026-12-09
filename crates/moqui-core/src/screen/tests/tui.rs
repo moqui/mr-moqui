@@ -3014,3 +3014,47 @@ fn submit_columns_are_untitled_align_is_read_and_an_empty_title_is_none() {
     assert_eq!(note["title"], json!(""), "{note:?}");
     client_model(&output.body_text());
 }
+
+/// F2: the `shortcut` of a link, a container-dialog, a dynamic-dialog and a submit reaches the terminal's model, and its
+/// index keeps each key with its scope: the screen's, the dialog's submit, the button menu's item; a key that is not one
+/// character is dropped, and a list row's is not a key of the screen.
+#[test]
+fn a_shortcut_reaches_the_terminal_with_its_scope() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("keys.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let model = client_model(&body);
+    assert!(
+        !body.contains("ctrl+s") && !body.contains(r#""shortcut":"x""#),
+        "{body}"
+    );
+    let index = moqui_tui::Index::of([&model]);
+    let keys: Vec<(char, String, moqui_tui::Scope, bool)> = index
+        .shortcuts
+        .iter()
+        .map(|key| (key.key, key.label.clone(), key.scope.clone(), key.menu.is_some()))
+        .collect();
+    let main = moqui_tui::Scope::Main;
+    let dialog = keys
+        .iter()
+        .find(|key| key.0 == 'w')
+        .map(|key| key.2.clone())
+        .unwrap_or_else(|| panic!("{keys:?}"));
+    assert!(matches!(dialog, moqui_tui::Scope::Dialog(_)), "{keys:?}");
+    assert_eq!(
+        keys,
+        [
+            ('h', "Hold".to_string(), main.clone(), false),
+            ('R', "Release".to_string(), main.clone(), false),
+            ('d', "Edit".to_string(), main.clone(), false),
+            ('w', "Save".to_string(), dialog, false),
+            ('l', "Look".to_string(), main.clone(), false),
+            ('y', "Clone".to_string(), main, true),
+        ]
+    );
+}

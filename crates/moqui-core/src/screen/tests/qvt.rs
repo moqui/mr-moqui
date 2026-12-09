@@ -2275,3 +2275,30 @@ fn a_qvue_only_screen_asked_for_in_html_under_apps_opens_in_material() {
     assert_eq!(elsewhere.status, 404, "{}", elsewhere.body_text());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// F2: a link, a dialog's button and a submit with a `shortcut` carry `data-shortcut` (which the shell's keymap clicks)
+/// and show the key in an m-kbd; a dialog takes it as its `shortcut` property; a key that is not one character and one in
+/// a list row are left out. html writes the key as the accesskey.
+#[test]
+fn a_shortcut_marks_its_element_and_shows_its_key() {
+    let out = render_mode("keys", "", "qvt", &[]);
+    for expected in [
+        r#"data-shortcut="h" aria-keyshortcuts="h""#,
+        r#"<span class="m-kbd m-shortcut" aria-hidden="true">h</span>"#,
+        r#"data-shortcut="R" aria-keyshortcuts="Shift+R""#,
+        r#"shortcut="d""#,
+        r#"shortcut="l""#,
+        r#"data-shortcut="w""#,
+        r#"data-shortcut="y""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    for absent in [r#"data-shortcut="x""#, "ctrl+s", r#"shortcut="x""#] {
+        assert!(!out.contains(absent), "{absent} in {out}");
+    }
+    let html = render_mode("keys", "", "html", &[]);
+    for expected in [r#"accesskey="h""#, r#"accesskey="R""#, r#"accesskey="w""#] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains(r#"accesskey="x""#), "{html}");
+}

@@ -540,38 +540,50 @@ fn key_line(paint: &mut Painter, session: &Session, row: u16, width: u16) {
         Some(FocusKind::Component) if session.view_of(session.focus_id()).is_some() => actions.push(Action::View),
         _ => {}
     }
-    actions.extend([
-        Action::Back,
-        Action::Refresh,
-        Action::Drawer,
-        Action::Cancel,
-        Action::NumberLinks,
-        Action::Quit,
-        Action::Palette,
-        Action::QuickCreate,
-        Action::Mouse,
-    ]);
+    // the screen's own keys (`h=Hold`) come after Back, before the keys every screen has
+    let mut hints: Vec<(String, Target)> = actions
+        .into_iter()
+        .chain([Action::Back])
+        .filter_map(|action| keys.hint(action).map(|hint| (hint, Target::KeyLine(action))))
+        .collect();
+    hints.extend(session.shortcuts().into_iter().map(|shortcut| {
+        (
+            format!("{}={}", shortcut.key, shortcut.label),
+            Target::Shortcut(shortcut.key),
+        )
+    }));
+    hints.extend(
+        [
+            Action::Refresh,
+            Action::Drawer,
+            Action::Cancel,
+            Action::NumberLinks,
+            Action::Quit,
+            Action::Palette,
+            Action::QuickCreate,
+            Action::Mouse,
+        ]
+        .into_iter()
+        .filter_map(|action| keys.hint(action).map(|hint| (hint, Target::KeyLine(action)))),
+    );
     let mut line = String::new();
     let mut entries = Vec::new();
-    for action in actions {
-        let Some(hint) = keys.hint(action) else {
-            continue;
-        };
+    for (hint, target) in hints {
         if display_width(&line) + display_width(&hint) + 2 > usize::from(width) {
             break;
         }
         line.push(' ');
-        entries.push((display_width(&line), display_width(&hint), action));
+        entries.push((display_width(&line), display_width(&hint), target));
         line.push_str(&hint);
         line.push(' ');
     }
     paint.fixed(0, row, &line, Look::role(Role::Muted), usize::from(width));
     // A click on an entry presses its key.
-    for (start, used, action) in entries {
+    for (start, used, target) in entries {
         let (Ok(start), Ok(used)) = (u16::try_from(start), u16::try_from(used)) else {
             continue;
         };
-        paint.area(Rect::new(start, row, used, 1), Target::KeyLine(action));
+        paint.area(Rect::new(start, row, used, 1), target);
     }
 }
 

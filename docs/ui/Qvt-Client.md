@@ -486,6 +486,20 @@ dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now
 scope everywhere, another while its app is the current one. The `KEYMAP` user preference (`config.preferences`) changes keys:
 `{"global": {"palette": "Mod+P", "g c": "g x"}}`, by scope, the binding's `action` or else its keys.
 
+**The screen's keys** (`shortcut` on a `link`, `container-dialog`, `dynamic-dialog` or `submit`; plans/MR-Upgrade-Framework.md
+F2): the screen macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) give the element that is pressed `data-shortcut` and
+`aria-keyshortcuts`, and show the key in the button as a small `m-kbd m-shortcut`; a dialog takes it as its `shortcut`
+property and puts both on its button. A key in a form-list row, or one that is not one character, is left out.
+`moqui.keymap.screenBindings()` reads them from `keymap.screenDoc` (the page's document, set by the shell) at each key: the
+elements in the open dialog or menu (the last `.q-dialog` or `.q-menu`), else those outside them, shown and enabled, the
+first of each key, in the scope `screen` (the `?` overlay's "This screen"). A capital letter is the letter with Shift.
+Precedence: a registered binding always wins (the shell's, an app's keymap, a screen's or a `.qvue` component's scope): the
+screen's keys are tried only when no binding used the key or started a chord with it, so `g` stays the go-to prefix and `c`
+the shell's create; the `?` overlay leaves out a screen key that a binding takes. Like the other single keys they never act
+while focus is in a text field; unlike them they act in an open dialog (on that dialog's keys). A press is a click on the
+element, so a confirmation, a disabled state and the dialog's opening are the element's own. Plain html writes the key as
+the element's `accesskey`, and does nothing else.
+
 **Back layers** (`moqui.back`): what Back closes, one layer at a time. A component pushes a function that closes a layer it
 opened (a sheet, a details pane, a thread, a room opened in a list): `push(close, el)` returns the function that takes it off,
 and `track(vm, isOpen, close)` (in `mounted`; the returned function in `beforeUnmount`) keeps one while `isOpen()` is true.
