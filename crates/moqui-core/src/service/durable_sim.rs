@@ -16,15 +16,14 @@
 //! interleavings"). One shared [`Faults`] plan counts every claim, step commit, settle and send, and stops the
 //! process at a chosen point, before or after the operation takes effect.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
 use super::durable::{
-    utc_day, Destinations, Fence, NewRun, Receipt, Refusal, Run, SendError, Settle, Status, StepRecord, StoreError,
-    Writes, DEFAULT_RETRY_BASE_MS,
+    DEFAULT_RETRY_BASE_MS, Destinations, Fence, NewRun, Receipt, Refusal, Run, SendError, Settle, Status, StepRecord,
+    Store, StoreError, Writes, utc_day,
 };
 
 /// Where the process stops: at operation number `at` (from 0), before or after it takes effect.
@@ -49,7 +48,12 @@ impl Faults {
     }
 }
 
-pub(super) type SharedFaults = Rc<RefCell<Faults>>;
+pub(super) type SharedFaults = Arc<Mutex<Faults>>;
+
+/// Counts one operation on the shared plan.
+pub(super) fn tick(faults: &SharedFaults) -> Option<bool> {
+    faults.lock().unwrap_or_else(PoisonError::into_inner).tick()
+}
 
 #[derive(Default)]
 pub(super) struct MemStore {
@@ -77,7 +81,7 @@ impl MemStore {
     }
 
     fn stop(&self) -> Option<bool> {
-        self.faults.borrow_mut().tick()
+        tick(&self.faults)
     }
 
     fn check(&self, fence: &Fence) -> Result<(), StoreError> {
@@ -86,15 +90,11 @@ impl MemStore {
             && run.generation == fence.generation
             && run.member.as_deref() == Some(fence.member.as_str())
             && run.lease_expires > self.clock;
-        if held {
-            Ok(())
-        } else {
-            Err(StoreError::Fenced)
-        }
+        if held { Ok(()) } else { Err(StoreError::Fenced) }
     }
 }
 
-impl super::durable::Store for MemStore {
+impl Store for MemStore {
     fn now(&self) -> i64 {
         self.clock
     }
@@ -326,7 +326,7 @@ impl Destinations for SimDest {
     }
 
     fn send(&mut self, dest: &str, op_key: &str, input: &Value) -> Result<Value, SendError> {
-        let stop = self.faults.borrow_mut().tick();
+        let stop = tick(&self.faults);
         if stop == Some(false) {
             return Err(SendError::Crashed);
         }
@@ -352,5 +352,100 @@ impl Destinations for SimDest {
             return Err(SendError::Crashed);
         }
         Ok(value)
+    }
+}
+
+/// A store the DE0 suite runs on: the fake store and the entity store.
+pub(super) trait SimStore: Store {
+    fn fresh(clock: i64, faults: SharedFaults) -> Self;
+    fn set_clock(&mut self, millis: i64);
+    fn advance(&mut self, millis: i64) {
+        let at = self.now() + millis;
+        self.set_clock(at);
+    }
+    /// The counter that database steps wrote under `key`.
+    fn table(&self, key: &str) -> i64;
+    fn run_count(&self) -> usize;
+}
+
+impl SimStore for MemStore {
+    fn fresh(clock: i64, faults: SharedFaults) -> Self {
+        Self::new(clock, faults)
+    }
+
+    fn set_clock(&mut self, millis: i64) {
+        self.clock = millis;
+    }
+
+    fn table(&self, key: &str) -> i64 {
+        self.table.get(key).copied().unwrap_or(0)
+    }
+
+    fn run_count(&self) -> usize {
+        self.runs.len()
+    }
+}
+
+const COUNTER: &str = "moqui.test.TestEntity";
+
+/// The entity store on a fresh in-memory database. Database steps add to `TestEntity.testNumberInteger` by `testId`.
+impl SimStore for super::durable_entity::EntityStore {
+    fn fresh(clock: i64, faults: SharedFaults) -> Self {
+        use moqui_lib::object::Value as EValue;
+        let facade = crate::testing::open_groups("logging");
+        let mut store = Self::new(facade, "cell-a")
+            .with_writes(Box::new(|facade, key, delta| {
+                let old = facade
+                    .find(COUNTER)?
+                    .eq("testId", EValue::string(key))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()?;
+                let mut row = match old {
+                    Some(row) => row,
+                    None => {
+                        let mut row = facade.make_value(COUNTER)?;
+                        row.set("testId", EValue::string(key));
+                        row
+                    }
+                };
+                let now = match row.get("testNumberInteger") {
+                    Some(EValue::I64(n)) => *n,
+                    Some(EValue::I32(n)) => i64::from(*n),
+                    _ => 0,
+                };
+                row.set("testNumberInteger", EValue::I64(now + delta));
+                row.create_or_update(facade)
+            }))
+            .with_stop(Box::new(move || tick(&faults)));
+        Self::set_clock(&mut store, clock);
+        store
+    }
+
+    fn set_clock(&mut self, millis: i64) {
+        Self::set_clock(self, millis);
+    }
+
+    fn table(&self, key: &str) -> i64 {
+        use moqui_lib::object::Value as EValue;
+        let row = self
+            .facade()
+            .find(COUNTER)
+            .and_then(|f| f.eq("testId", EValue::string(key)).disable_authz().one())
+            .expect("counter read");
+        match row.as_ref().and_then(|r| r.get("testNumberInteger")) {
+            Some(EValue::I64(n)) => *n,
+            Some(EValue::I32(n)) => i64::from(*n),
+            _ => 0,
+        }
+    }
+
+    fn run_count(&self) -> usize {
+        let count = self
+            .facade()
+            .find(super::durable_entity::RUN)
+            .and_then(|f| f.disable_authz().count())
+            .expect("run count");
+        usize::try_from(count).unwrap_or(usize::MAX)
     }
 }

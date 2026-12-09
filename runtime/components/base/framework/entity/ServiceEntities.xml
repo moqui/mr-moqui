@@ -124,9 +124,61 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="runThread" type="text-medium"/>
         <field name="startTime" type="date-time"/>
         <field name="endTime" type="date-time"/>
+        <!-- Durable runs (plans/agent-code 28 §2, IP-1.4). Empty on a legacy run. A durable run holds its own lock in
+            these fields: the claim locks the row and checks the generation, the member and the lease. -->
+        <field name="durableStatusId" type="id"><description>ServiceJobDurableRun: SjdrQueued, SjdrRunning,
+            SjdrWaiting, SjdrStuck, SjdrDone, SjdrFailed, SjdrCanceled. Empty on a legacy run.</description></field>
+        <field name="durableDigest" type="text-short"><description>The coordinator digest pinned at start</description></field>
+        <field name="durableScope" type="text-medium"/>
+        <field name="businessKey" type="text-medium"/>
+        <field name="requestKey" type="text-medium"/>
+        <field name="inputHash" type="text-short"/>
+        <field name="originId" type="text-short"><description>The immutable origin cell, part of every step key</description></field>
+        <field name="generation" type="number-integer"/>
+        <field name="attemptCount" type="number-integer"/>
+        <field name="claimCount" type="number-integer"/>
+        <field name="nextDueMs" type="number-integer"/>
+        <field name="leaseExpireMs" type="number-integer"/>
+        <field name="memberId" type="text-short"/>
+        <field name="deadlineMs" type="number-integer"/>
+        <field name="retryBaseMs" type="number-integer"/>
+        <field name="delaysJson" type="text-long"/>
+        <field name="durableReason" type="text-long"/>
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="SVC_JOBRUN_NAME" unique="false"><index-field name="jobName"/></index>
+        <index name="SVC_JOBRUN_DUE" unique="false"><index-field name="durableStatusId"/><index-field name="nextDueMs"/></index>
+        <index name="SVC_JOBRUN_BKEY" unique="false"><index-field name="durableScope"/><index-field name="businessKey"/></index>
+    </entity>
+    <entity entity-name="ServiceJobRunStep" package="moqui.service.job" use="transactional" cache="never">
+        <description>One journal row of a durable run (plans/agent-code 28 §4). Replay compares seq, stepId and
+            argsHash. A database step is stored only with its committed result.</description>
+        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="stepId" type="text-medium" is-pk="true"/>
+        <field name="seq" type="number-integer"/>
+        <field name="kind" type="text-short"><description>db, external, timer, value</description></field>
+        <field name="argsHash" type="text-short"/>
+        <field name="opKey" type="text-medium"><description>Stable across attempts and takeover</description></field>
+        <field name="stepStatus" type="text-short"><description>pending, prepared, dispatching, resolved</description></field>
+        <field name="deadlineMs" type="number-integer"/>
+        <field name="resultJson" type="text-very-long"/>
+        <relationship type="one" related="moqui.service.job.ServiceJobRun"/>
+        <index name="SVC_JOBRUN_STEP_SEQ" unique="true"><index-field name="jobRunId"/><index-field name="seq"/></index>
+    </entity>
+    <entity entity-name="ServiceJobRunReceipt" package="moqui.service.job" use="transactional" cache="never">
+        <description>A durable start receipt (plans/agent-code 28 §3.1): the same scoped request key and input give
+            the same run; another input is refused.</description>
+        <field name="durableScope" type="text-medium" is-pk="true"/>
+        <field name="requestKey" type="text-medium" is-pk="true"/>
+        <field name="jobRunId" type="id"/>
+        <field name="inputHash" type="text-short"/>
+        <field name="epoch" type="text-short"/>
+    </entity>
+    <entity entity-name="ServiceJobRunEpoch" package="moqui.service.job" use="transactional" cache="never">
+        <description>The open start epoch (a UTC day) of a scope. It never moves back. A start locks this row, so the
+            starts of one scope run one at a time.</description>
+        <field name="durableScope" type="text-medium" is-pk="true"/>
+        <field name="epochFloor" type="text-short"/>
     </entity>
     <entity entity-name="ServiceJobRunLock" package="moqui.service.job" use="transactional" cache="never">
         <description>Runtime data for a scheduled ServiceJob (with a cronExpression), managed automatically by the service job runner.</description>

@@ -26,8 +26,9 @@
 //! parks in `Stuck`. A park is a typed outcome: after it, every further step call returns the same outcome, and a
 //! coordinator that returns `Ok` after a park still parks.
 //!
-//! Not in DE0 (DE1 and later): signals, children, cancel, continue as new, payload blobs, envelope encryption, and the
-//! entity-backed store.
+//! The entity-backed store is [`super::durable_entity::EntityStore`].
+//!
+//! Not in DE0 (DE1 and later): signals, children, cancel, continue as new, payload blobs and envelope encryption.
 
 use std::collections::{HashMap, HashSet};
 
@@ -166,6 +167,8 @@ pub enum Refusal {
     /// The last run for this key ended and the reuse policy (`failedOnly`) refuses a new one.
     BusinessKeyClosed,
     TooLarge,
+    /// The store could not be read or written; the start did not happen.
+    Unavailable,
 }
 
 /// A worker's right to mutate a run: the generation it claimed and its member name.
@@ -183,6 +186,8 @@ pub enum StoreError {
     Fenced,
     /// The process stopped (fault injection only).
     Crashed,
+    /// The database refused or lost the call. The worker drops the run; its lease lapses and another member takes it.
+    Unavailable,
 }
 
 /// How a worker ends its hold on a run.

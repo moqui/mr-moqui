@@ -15,36 +15,39 @@
 //! DE0 conformance on the fake store (plan 20 §6): DE-CRASH-EVERY, DE-NONDET, DE-RETRY, DE-NONRETRY, DE-TIMEOUTS,
 //! DE-TIMER, and the start, fence and digest rules of plan 28 §3.1, §2 and §4 rule 8.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::durable::{
-    start, utc_day, work_once, Ctx, Fence, Flow, Refusal, Registry, SendError, Settle, StartRequest, Status, StepState,
-    Store, StoreError, DEFAULT_RETRY_BASE_MS, LEASE_MS,
+    Coordinator, Ctx, DEFAULT_RETRY_BASE_MS, Fence, Flow, LEASE_MS, Refusal, Registry, SendError, Settle, StartRequest,
+    Status, StepState, Store, StoreError, start, utc_day, work_once,
 };
-use super::durable_sim::{Faults, MemStore, SharedFaults, SimDest};
+use super::durable_entity::EntityStore;
+use super::durable_sim::{Faults, MemStore, SharedFaults, SimDest, SimStore};
 
+macro_rules! de0_suite {
+    () => {
 /// 2026-12-01T00:00:00Z.
 const T0: i64 = 1_796_083_200_000;
 const SERVICE: &str = "example.OrderServices.fulfill#Order";
 
-struct World {
-    faults: SharedFaults,
-    store: MemStore,
-    dest: SimDest,
-    reg: Registry,
+pub(super) struct World {
+    pub(super) faults: SharedFaults,
+    pub(super) store: S,
+    pub(super) dest: SimDest,
+    pub(super) reg: Registry,
 }
 
-fn world(coordinator: super::durable::Coordinator) -> World {
-    let faults: SharedFaults = Rc::new(RefCell::new(Faults::default()));
+fn world(coordinator: Coordinator) -> World {
+    let faults: SharedFaults = Arc::new(Mutex::new(Faults::default()));
     let mut reg = Registry::default();
     reg.register(SERVICE, "v1", coordinator);
     World {
-        store: MemStore::new(T0, Rc::clone(&faults)),
-        dest: SimDest::new(Rc::clone(&faults), &[("pay", true), ("mail", false), ("svc", true)]),
+        store: S::fresh(T0, Arc::clone(&faults)),
+        dest: SimDest::new(Arc::clone(&faults), &[("pay", true), ("mail", false), ("svc", true)]),
         faults,
         reg,
     }
@@ -80,15 +83,18 @@ fn drive(w: &mut World, id: &str) -> Status {
         let run = w.store.run(id).unwrap();
         match run.status {
             s if s.terminal() || s == Status::Stuck => return s,
-            Status::Running => w.store.clock += LEASE_MS + 1,
-            _ => w.store.clock = w.store.clock.max(run.next_due) + 1,
+            Status::Running => w.store.advance(LEASE_MS + 1),
+            _ => {
+                let at = w.store.now().max(run.next_due) + 1;
+                w.store.set_clock(at);
+            }
         }
     }
     panic!("run {id} did not settle");
 }
 
 fn table(w: &World, key: &str) -> i64 {
-    w.store.table.get(key).copied().unwrap_or(0)
+    w.store.table(key)
 }
 
 fn order(ctx: &mut Ctx<'_>, p: &Value) -> Result<Value, Flow> {
@@ -107,7 +113,7 @@ fn de_crash_every_keeps_one_run_and_one_result() {
     let mut base = world(order);
     let id = begin(&mut base);
     assert_eq!(drive(&mut base, &id), Status::Done);
-    let points = base.faults.borrow().count;
+    let points = base.faults.lock().unwrap().count;
     let mut want = base.store.run(&id).unwrap().result.unwrap();
     want.as_object_mut().unwrap().remove("at");
     assert!(points >= 10, "too few fault points: {points}");
@@ -116,12 +122,12 @@ fn de_crash_every_keeps_one_run_and_one_result() {
     for at in 0..points {
         for after in [false, true] {
             let mut w = world(order);
-            w.faults.borrow_mut().stop = Some((at, after));
+            w.faults.lock().unwrap().stop = Some((at, after));
             let id = begin(&mut w);
             let status = drive(&mut w, &id);
             let run = w.store.run(&id).unwrap();
             let case = format!("stop at {at}, after {after}: {status:?} {:?}", run.reason);
-            assert_eq!(w.store.runs.len(), 1, "{case}");
+            assert_eq!(w.store.run_count(), 1, "{case}");
             assert!(w.dest.applied("pay") <= 1 && w.dest.applied("mail") <= 1, "{case}");
             assert!(table(&w, "stock") <= 1, "{case}");
             match status {
@@ -194,7 +200,7 @@ fn returns_early(ctx: &mut Ctx<'_>, _: &Value) -> Result<Value, Flow> {
 
 #[test]
 fn de_nondet_marks_the_run_stuck_and_repair_resumes_it() {
-    let variants: [(&str, super::durable::Coordinator); 5] = [
+    let variants: [(&str, Coordinator); 5] = [
         ("insert", inserted),
         ("reorder", reordered),
         ("remove", removed),
@@ -211,7 +217,7 @@ fn de_nondet_marks_the_run_stuck_and_repair_resumes_it() {
         // A changed build under the same digest
         let mut changed = Registry::default();
         changed.register(SERVICE, "v1", variant);
-        w.store.clock += 61_000;
+        w.store.advance(61_000);
         let out = work_once(&mut w.store, &changed, &mut w.dest, "m1", LEASE_MS);
         assert_eq!(out, Some((id.clone(), Status::Stuck)), "{name}");
         assert_eq!(w.dest.applied("pay"), 0, "{name}: no effect after the mismatch");
@@ -367,14 +373,14 @@ fn de_timer_claims_once_when_due_after_all_members_restart() {
     // Restart all members: new workers with a new registry
     let mut reg = Registry::default();
     reg.register(SERVICE, "v1", naps);
-    w.store.clock = due - 1;
+    w.store.set_clock(due - 1);
     for m in 1..5 {
         assert_eq!(
             work_once(&mut w.store, &reg, &mut w.dest, &format!("n{m}"), LEASE_MS),
             None
         );
     }
-    w.store.clock = due;
+    w.store.set_clock(due);
     assert_eq!(
         work_once(&mut w.store, &reg, &mut w.dest, "n9", LEASE_MS),
         Some((id.clone(), Status::Done))
@@ -399,7 +405,7 @@ fn a_stale_generation_cannot_commit_after_takeover() {
         None,
         "a live lease is not taken over"
     );
-    w.store.clock += LEASE_MS;
+    w.store.advance(LEASE_MS);
     let (second, _) = w.store.claim("b", &digests, LEASE_MS).unwrap().unwrap();
     assert_eq!(
         (second.job_run_id.as_str(), second.generation),
@@ -417,7 +423,7 @@ fn a_stale_generation_cannot_commit_after_takeover() {
         generation: second.generation,
         member: "b".into(),
     };
-    w.store.clock += LEASE_MS;
+    w.store.advance(LEASE_MS);
     assert_eq!(
         w.store.settle(&live, Settle::Done(json!(1))),
         Err(StoreError::Fenced),
@@ -519,4 +525,73 @@ fn start_keys_follow_the_receipt_rules() {
         .job_run_id;
     assert_eq!(drive(&mut f, &id), Status::Failed);
     assert!(start(&mut f.store, &f.reg, request("order-1", "n2", json!({}))).is_ok());
+}
+
+    };
+}
+
+mod mem {
+    use super::*;
+    type S = MemStore;
+    de0_suite!();
+}
+
+mod entity {
+    use super::*;
+    type S = EntityStore;
+    de0_suite!();
+
+    pub(super) fn world_for_tests() -> World {
+        world(order)
+    }
+
+    pub(super) fn request_for_tests(params: Value) -> StartRequest {
+        request("order-1", "n1", params)
+    }
+}
+
+/// A failed write rolls back the journal row of its step: the two commit in one transaction.
+#[test]
+fn entity_step_writes_and_journal_commit_together() {
+    use super::durable::{StepKind, Writes};
+    let mut w = entity::world_for_tests();
+    let id = start(
+        &mut w.store,
+        &w.reg,
+        entity::request_for_tests(json!({"orderId": "order-1"})),
+    )
+    .unwrap()
+    .job_run_id;
+    let digests: HashSet<String> = ["v1".to_string()].into();
+    let (run, _) = w.store.claim("a", &digests, LEASE_MS).unwrap().unwrap();
+    let fence = Fence {
+        job_run_id: id.clone(),
+        generation: run.generation,
+        member: "a".into(),
+    };
+    let step = |seq: usize| super::durable::StepRecord {
+        seq,
+        step_id: format!("s{seq}"),
+        kind: StepKind::Db,
+        args_hash: "h".into(),
+        op_key: format!("k{seq}"),
+        state: StepState::Resolved(json!(seq)),
+    };
+    let mut fails = EntityStore::new(w.store.facade().clone(), "cell-a");
+    fails.set_clock(w.store.now());
+    assert_eq!(
+        fails.put_step(&fence, step(0), Writes(vec![("stock".into(), 1)])),
+        Err(StoreError::Unavailable),
+        "no write mapping"
+    );
+    assert!(w.store.steps(&id).is_empty(), "the journal row rolled back");
+    w.store
+        .put_step(&fence, step(0), Writes(vec![("stock".into(), 1)]))
+        .unwrap();
+    assert_eq!((w.store.steps(&id).len(), w.store.table("stock")), (1, 1));
+    assert_eq!(
+        w.store.put_step(&fence, step(2), Writes::default()),
+        Err(StoreError::Fenced),
+        "a gap in the journal"
+    );
 }
