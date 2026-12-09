@@ -33,6 +33,7 @@ pub mod chat_expiry;
 mod chat_keys;
 mod chat_link;
 pub mod chat_push;
+mod chat_rendition;
 pub mod chat_schedule;
 #[cfg(test)]
 mod chat_tests;

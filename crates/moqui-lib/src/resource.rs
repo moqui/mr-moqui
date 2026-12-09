@@ -260,6 +260,11 @@ pub fn content_type_for_name(filename: &str) -> Option<&'static str> {
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "tif" | "tiff" => "image/tiff",
+        "bmp" => "image/bmp",
+        // a phone's photos: read by the image module (plans/Media.md §2.1), shown by few browsers
+        "heic" => "image/heic",
+        "heif" => "image/heif",
         "svg" => "image/svg+xml",
         // sounds and videos (a chat's voice notes and clips): a player needs the type, as WebKit sniffs none
         "webm" => "video/webm",

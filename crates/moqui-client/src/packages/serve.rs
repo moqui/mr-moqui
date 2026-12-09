@@ -190,6 +190,8 @@ fn content_type(path: &str) -> &'static str {
         "png" => "image/png",
         "webp" => "image/webp",
         "jpg" | "jpeg" => "image/jpeg",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
         // never a document or script type: an SVG or HTML file would run as the shell's
         _ => "application/octet-stream",
     }

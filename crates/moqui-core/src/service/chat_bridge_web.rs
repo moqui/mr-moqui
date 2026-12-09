@@ -669,6 +669,9 @@ fn safe_name(given: Option<&str>, content_type: &str) -> String {
         "image/png" => ".png",
         "image/gif" => ".gif",
         "image/webp" => ".webp",
+        "image/bmp" => ".bmp",
+        "image/heic" => ".heic",
+        "image/heif" => ".heif",
         "application/pdf" => ".pdf",
         "text/vcard" | "text/x-vcard" => ".vcf",
         "text/plain" => ".txt",
@@ -830,6 +833,27 @@ fn store_bridge_media(
     attachment.set("fileSize", Value::I64(size));
     attachment.set("uploadedDate", stamp(now_millis()));
     attachment.create(facade)?;
+    // a HEIC photo gets a JPEG rendition for the room to show (plans/Media.md §2.1), once its row is kept; a bridged
+    // room is never an encrypted one, whose files only the browsers read. Its bytes count against the bridge's day
+    // (channels@inbound-media-bytes-per-day) when that is set, and against nothing else: a bridge's file is no user's
+    // upload. One that is not made leaves the file as it came.
+    if crate::service::chat_rendition::wants_rendition(&file_name, &content_type) {
+        let left = day_left.map(|left| left.saturating_sub(u64::try_from(size).unwrap_or(u64::MAX)));
+        if let Some(made) = crate::service::chat_rendition::make_rendition(&fetched.bytes, &room, &id, &file_name, left)
+        {
+            let made_size = i64::try_from(made.size).unwrap_or(i64::MAX);
+            attachment.set("renditionLocation", Value::string(&made.location));
+            attachment.set("renditionSize", Value::I64(made_size));
+            match attachment.update(facade) {
+                Ok(_) if day_left.is_some() => count_media_day(facade, &bridge_id, made_size),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::error!("chat bridge {bridge_id}: file {id}'s rendition was not recorded: {error}");
+                    crate::service::chat_rendition::remove_rendition(&made.location);
+                }
+            }
+        }
+    }
     Ok(BTreeMap::from([
         ("chatAttachmentId".to_string(), Value::string(id)),
         ("fileName".to_string(), Value::string(file_name)),

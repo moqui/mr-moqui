@@ -217,6 +217,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) { ec.web.sendJsonResponse({}); return }
             // a disappearing message's file is kept in no cache (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (out.expiring) ec.web.response.setHeader('Cache-Control', 'no-store')
+            // a HEIC photo shows as its JPEG rendition (plans/Media.md §2.1); the file itself downloads as it came
+            if (String(inline) === 'true' && out.renditionLocation) { ec.web.sendResourceResponse(out.renditionLocation, true); return }
             // inline: a picture the room shows, or a sound or video its player plays (a voice note); anything else is a download
             ec.web.sendResourceResponse(out.location, String(inline) === 'true'
                 && /^(image\/(png|jpe?g|gif|webp)|audio\/(webm|ogg|mpeg|mp4|aac|wav|x-m4a)|video\/(mp4|webm|ogg|quicktime))(\s*;.*)?$/i.test(out.contentType || ''))

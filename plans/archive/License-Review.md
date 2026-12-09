@@ -92,6 +92,7 @@ These are the feature flags the resolve used. The unsafe defaults are called out
 | `calamine` 0.36 | `default-features = false` | `chrono`/`dates`. Dates are read as Excel serial numbers and made `jiff` values. Its `zip` dependency asks for `deflate`. |
 | `zip` 8 (through the two above) | `deflate`, which both crates name: `deflate-zopfli` and `deflate-flate2-zlib-rs` | The other defaults (`aes-crypto`, `bzip2`, `zstd`, `lzma`, `xz`, `ppmd`, `deflate64`, `time`) stay off. `deflate` turns `flate2`'s `zlib-rs` backend on for the whole graph. `zlib-rs` is pure Rust under the Zlib license. `libz-sys` stays out. |
 | `image` 0.25 | `default-features = false`, `bmp`, `gif`, `jpeg`, `png`, `tiff`, `webp` | `rayon`, `avif` (and `dav1d`), `exr`, `dds`, `ff`, `hdr`, `ico`, `pnm`, `qoi`, `tga`, `serde`. JPEG decoding is `zune-jpeg`. |
+| `heifer` 1.2.0 (pinned `=1.2.0`), `heifer-isobmff` 1.2.0 | `default-features = false`, `heic` | `encoder` (its HEVC encoder, `heifer-hevc-enc`), `avif` and `avif-encoder` (`heifer-av1-dec`, `heifer-av1-enc`), `image`. HEIC and HEIF are read only (moqui-core's `heic` feature, plans/Media.md §2.1); `moxcms` is named directly at the version `image` links, for the ICC profile to sRGB. |
 | `ipp` 7 | `default-features = false` | `async-client-rustls` (the default), `async-client`, `client`, and every TLS feature. The message encoding is used without the crate's clients; the host posts it with the workspace `reqwest`. |
 | `axum` 0.8 | `macros`, `ws` | |
 | `tower-http` 0.6 | `default-features = false`, `compression-gzip`, `fs`, `set-header` | |
@@ -194,6 +195,8 @@ Versions are what `cargo` locked on 2026-10-11 for the feature set above. "Stati
 | `calamine` | 0.36.1 | MIT | `read#Spreadsheet` and `load#SpreadsheetEntity`: xlsx, xlsm, xlsb, xls, ods | Static. Pulls `quick-xml` 0.41 (MIT), `codepage` (Apache-2.0 OR MIT), `atoi_simd`, `fast-float2`, `debug_unsafe` (MIT OR Apache-2.0), and `encoding_rs`. | OK with `default-features = false`. |
 | `zip` | 8.6.0 | MIT | The xlsx container, read and written | Static. `deflate` pulls `zopfli` 0.8 (Apache-2.0), `flate2` with `zlib-rs` 0.6 (Zlib), and `typed-path` (MIT OR Apache-2.0). | OK |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | `ImageServices` (`moqui-image`) | Static. Pulls `png`, `gif`, `image-webp`, `fdeflate`, `weezl`, `half` (MIT OR Apache-2.0), `tiff`, `fax`, `color_quant` (MIT), `zune-core` and `zune-jpeg` (MIT OR Apache-2.0 OR Zlib), `moxcms` and `pxfm` (BSD-3-Clause OR Apache-2.0), `bytemuck` (Zlib OR Apache-2.0 OR MIT), `byteorder-lite` (Unlicense OR MIT). | OK. Take Apache-2.0 for `moxcms` and `pxfm`. |
+| `heifer`, `heifer-isobmff`, `heifer-hevc-dec` | 1.2.0 | MIT OR Apache-2.0 | HEIC and HEIF read by the image module (moqui-core `heic`, in every package; plans/Media.md §2.1, M0a) | Static. All three `forbid(unsafe_code)`; their one other dependency, `thiserror` 2, was already in the lock. HEVC decoding is a codec-patent question, not a licence one: open point 1 of plans/Media.md. | OK. Added 2026-12-08. Pinned `=1.2.0`: review each upgrade. |
+| `moxcms` | 0.8.1 | BSD-3-Clause OR Apache-2.0 | A HEIC's ICC profile (Display P3) to sRGB (moqui-core `heic`) | Static; was already linked through `image`, named directly since 2026-12-08 | OK. Take Apache-2.0. |
 | `ipp` | 7.0.0 | MIT OR Apache-2.0 | IPP messages for network printing (`moqui-cups`) | Static, moqui-host. Pulls `enum-as-inner` and `enum-primitive-derive` (proc-macros, not linked), `num-traits`, `thiserror`, `bytes`, `http`. | OK with `default-features = false`. |
 | `gix` and its `gix-*` crates | 0.89.0 (`gix-object` 0.66, `gix-odb` 0.86, `gix-transport` 0.61, `gix-merge` 0.22, ...; `gix-imara-diff` 0.3.1 is Apache-2.0) | MIT OR Apache-2.0 | `git://` resources (`moqui-core` feature `git`, `docs/data/Revision-Management.md`) | Static, not in the browser build. Pulls `bstr`, `heapless`, `hash32`, `defmt` (MIT OR Apache-2.0), `clru`, `faster-hex`, `nonempty`, `prodash` (MIT), `unicode-bom` (Apache-2.0). | OK. `cargo deny check` bans and licenses pass; `libgit2`/`git2` is not used (GPL-2.0 with a linking exception, and OpenSSL) |
 | `similar` | 3.2.0 | Apache-2.0 | Line diffs of resource versions | Static, also in the browser build | OK |
@@ -231,7 +234,7 @@ Versions are what `cargo` locked on 2026-10-11 for the feature set above. "Stati
 | ISC | `rustls-webpki`, `untrusted` |
 | Zlib | `zlib-rs` (phase 12, through `zip`) |
 | Zlib OR Apache-2.0 OR MIT, MIT OR Apache-2.0 OR Zlib | `bytemuck`, `zune-core`, `zune-jpeg` (phase 12, through `image`) |
-| BSD-3-Clause OR Apache-2.0 | `moxcms`, `pxfm` (phase 12, through `image`). Take Apache-2.0. |
+| BSD-3-Clause OR Apache-2.0 | `moxcms`, `pxfm` (phase 12, through `image`; `moxcms` direct under `heic` since 2026-12-08). Take Apache-2.0. |
 | Unlicense OR MIT | `byteorder-lite` (phase 12, through `image`) |
 | ISC AND (Apache-2.0 OR ISC) | `aws-lc-rs` |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | `aws-lc-sys` |

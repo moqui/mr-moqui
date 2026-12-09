@@ -215,7 +215,10 @@ The other DbForm services (`update#DbFormField`, `end#DbFormField`, `create#DbFo
 | `ImageServices.convert#Image` | `inputLocation` or `inputImageStream`, `outputImageFormat*`, `outputResourceReferenceLarge` (and `Original`, `Medium`, `Small`, `Thumbnail`), `pixelWidthLarge*` (and the others) → `contentLocationLarge`, ... |
 | `ImageServices.write#Image` | `image*` (bytes or a location), `outputResourceReference*`, `outputImageFormat*` → `contentLocation`, `succeeded` |
 
-The image services need the `image` feature.
+The image services need the `image` feature. They read and write jpg, png, gif, tiff, webp and bmp, and with the
+`heic` feature (in every package) read heic and heif, the first image of a HEIC sequence too: a HEIC is never written,
+so asked for one (or for its own format) they write a jpg, or a png when the image has alpha. An image is read upright,
+as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/Media.md) §2.1).
 
 ### ExpressionServices: decimal formulas
 
