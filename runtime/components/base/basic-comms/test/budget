@@ -10,4 +10,6 @@ server = 11
 # two devices (COM-UI-012).
 # Nov 17, 2026: client raised with the user's agreement to 12 s: 8.2–10.5 s measured after Comms-Messaging phases 1 to 9
 # (ShellSync's phone layout, labels, menu, Info, tabs, notification check and dialer checks; CryptoFlow).
-client = 12
+# Dec 9, 2026: client raised with the user's agreement to 20 s: 19.0–19.2 s measured alone since Dec 5 (ShellSync's
+# 11 s of it), first seen before the Media build (plans/Media.md) and unchanged by it.
+client = 20
