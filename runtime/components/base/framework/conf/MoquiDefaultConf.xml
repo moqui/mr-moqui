@@ -422,6 +422,11 @@
         <recording enabled="false" ack-required="false" policy-revision="1" retention-days="90" queue-frames="4096"
                 segment-mb="64" segment-minutes="30" max-mb="2048" prompt-audio="" prompt-text=""/>
         <transcript ack-required="false" prompt-audio="" prompt-text="" max-file-mb="256" workers="1" file-job-days="7"/>
+        <!-- Assist in calls (plans/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): what a phone leg hears
+            when Assist starts listening in its call, and when it joins a call where Assist listens, after the Assist
+            tones (three rising): calls/assist@prompt-audio, a WAV file (any resource location); calls/assist@prompt-text,
+            its text, spoken by the model bound to speak when prompt-audio is empty (empty too: the tones alone). -->
+        <assist prompt-audio="" prompt-text="Assist is listening: the hosts can ask it questions by name."/>
     </calls>
     <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false">
         <turn-server enabled="false" port="3478" tls-port="" tls443-host="" host="" public-host="" relay-ports="49152-65535"

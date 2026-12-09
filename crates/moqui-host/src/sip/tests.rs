@@ -172,6 +172,11 @@ fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     assert_eq!(Notice::from_code("transcriptAck"), Notice::TranscriptAck);
     assert_eq!(length(Notice::TranscriptAck, None), 1000 * 48);
     assert_eq!(Notice::TranscriptAck.text_property(), "calls/transcript@prompt-text");
+    // Assist listening (plans/Machine-Learning.md §2.8): a prompt of its own, three rising tones, then its audio or text
+    assert_eq!(Notice::from_code("assist"), Notice::Assist);
+    assert_eq!(length(Notice::Assist, None), 800 * 48);
+    assert_eq!(Notice::Assist.audio_property(), "calls/assist@prompt-audio");
+    assert_eq!(Notice::Assist.text_property(), "calls/assist@prompt-text");
 }
 
 #[test]

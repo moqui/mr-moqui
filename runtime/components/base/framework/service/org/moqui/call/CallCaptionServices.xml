@@ -74,8 +74,9 @@ along with this software (see the LICENSE.md file). If not, see
         not set), noAssist (the agent assist is missing, disabled or has no chat user), and join#AgentLeg's. -->
     <service verb="start" noun="CallAssist">
         <description>A host turns Assist on in the call: captions on (if they were not), the Assist agent's chat user an
-            agent member of the call's room, its voice an agent leg (CltAgent, hear barge), and every leg told by the
-            captions' notice that Assist is listening. Then the host's, and the switched-on members', spoken requests to
+            agent member of the call's room, its voice an agent leg (CltAgent, hear barge), and every leg told that Assist
+            is listening: a browser by the captions' notice, a phone by Assist's own prompt (calls/assist@prompt-audio or
+            prompt-text, after the captions' prompt when captions came on with it). Then the host's, and the switched-on members', spoken requests to
             their own assistant by name are answered aloud and in the chat. When it is on already, repeated.</description>
         <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
         <out-parameters>
@@ -229,12 +230,17 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="note" noun="CaptionsLeg" authenticate="false" allow-remote="false">
         <description>Internal (Calls.js, in its transaction): a leg joined a call (a browser's leg bound, a phone answered)
-            while its captions are on: its notice is logged (CallCaptionsNotice), and a phone hears it as a prompt (a browser
-            has the rtc frame from its media node). Nothing when captions are off.</description>
+            while its captions are on: its notice is logged (CallCaptionsNotice), and a phone hears it as prompts (the
+            captions', then Assist's own while Assist listens; a browser has the rtc frame from its media node). Nothing
+            when captions are off.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId" required="true"/>
         </in-parameters>
+        <out-parameters>
+            <parameter name="phonePrompts" type="List"><description>The prompts a phone leg was played, in order
+                (captions, assist); empty for a browser's leg or one told already</description></parameter>
+        </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('legJoined', context))</script></actions>
     </service>
 
@@ -281,7 +287,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (the media node's captions, while Assist listens): what a leg said, its captions joined up
             to a pause. A director's request to their own assistant by its name (the user's ASSIST_NAME, else Assist)
             starts their Assist's run in the call's room, whose answer is said on the call's Assist leg and posted in the
-            chat; anything else is ignored. heard: request (runId), name (the name alone, answered Yes?), or ignored
+            chat; anything else is ignored. The name alone is answered Yes? in its turn on the Assist leg (skipped while an
+            answer is being said) and opens a ten-second window, a CallAssistNamed row, in which the leg's next words are
+            the request on whichever node hears them. heard: request (runId), name (the name alone), or ignored
             (reasonCode notListening, notDirector, notAddressed, notAllowed). As the edge link's user, only for a call
             whose media is on its edge node.</description>
         <in-parameters>

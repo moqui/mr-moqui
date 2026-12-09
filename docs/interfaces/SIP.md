@@ -457,7 +457,8 @@ A menu's prompt, an option's, a queue's position prompt, a voicemail greeting
 ([Voicemail](Voicemail.md#prompts-from-text)) and a notice may each be text instead of a recording (plans/Machine-Learning.md
 §2.6): `IvrMenu.promptText`, `IvrOption.promptText` and `CallQueue.positionPromptText` (System, Voice, IVR menus and
 Queues: the Prompt and Audio dialogs, or `store#IvrPrompt` and `store#CallQueueAudio` with `promptText`),
-`calls/recording@prompt-text` and `calls/captions@prompt-text`. A recording wins over its text. The services pass the
+`calls/recording@prompt-text`, `calls/captions@prompt-text`, `calls/transcript@prompt-text` and
+`calls/assist@prompt-text`. A recording wins over its text. The services pass the
 text in their answers (`promptText`, `sayText`, `positionPromptText`, `greetingText`) and the engine
 (`src/sip/prompt.rs` `text_audio`) gets its audio from `SpeechServices`' prompt cache (`text_prompt`, also the service
 `get#TextPrompt`): spoken by the model bound to `speak` in the voice `calls@prompt-voice` (empty: the model's default)
@@ -567,14 +568,17 @@ What a browser in the call sees as an `rtc` frame, a phone leg hears as a prompt
 services send it with `VoiceServices.notify#PhoneLeg` (`send#SipControl`, action `prompt`) to the engine of the call's
 node, which plays a tone pattern for each notice (`src/sip/prompt.rs`) and then the deployment's audio, when a
 property names a WAV file (16-bit PCM, mono or stereo, 8 to 48 kHz, at most a minute; any resource location), else the
-notice's text spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`; [Prompts from
-text](#prompts-from-text)). A notice that comes while another plays waits for it.
+notice's text spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`, `calls/transcript@prompt-text`,
+`calls/assist@prompt-text`; [Prompts from text](#prompts-from-text)). A notice that comes while another plays waits for
+it.
 
 | Notice | When | Tones | Audio |
 | --- | --- | --- | --- |
 | `recording` | A recording starts, or the phone answers while one goes ([Call recording](Call-Recording.md#the-notice-and-consent)) | 1400 Hz, 400 ms | `calls/recording@prompt-audio` |
 | `recordingAck` | The same, under `calls/recording@ack-required` | 1400 Hz twice | `calls/recording@prompt-audio` |
 | `captions` | Captions turn on, or the phone answers while they are on ([WebRTC, Captions](WebRTC.md#captions)) | 900 then 1200 Hz | `calls/captions@prompt-audio` |
+| `transcript`, `transcriptAck` | A host keeps a transcript, or the phone answers while one is kept ([Call recording, Transcripts](Call-Recording.md#transcripts)); twice under `calls/transcript@ack-required` | 1100 Hz (twice) | `calls/transcript@prompt-audio` |
+| `assist` | Assist starts listening, or the phone answers while it listens, after `captions` when they came on with it ([Assist in calls](../ai/Assist.md#assist-in-calls)) | 900, 1200 then 1500 Hz | `calls/assist@prompt-audio` |
 
 - **Acknowledging** a recording is pressing 1. The phone's DTMF comes back through `note#PhoneLeg`, and
   `CallRecordingServices.ack#LegRecordingNotice` logs it with the method `dtmf`. Other keys, and a 1 when nothing asks

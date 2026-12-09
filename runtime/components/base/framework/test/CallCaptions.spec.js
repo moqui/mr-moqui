@@ -2,7 +2,7 @@
 // switch, someone not in the call, an end-to-end encrypted call, turning captions on and off (their provider is the
 // transcribe-live binding, else transcribe), and a fake model on the built-in engine's local endpoint answering
 // transcribe-live (plans/Machine-Learning.md §2.2, §2.6), and Assist in calls (§2.8): a host lets it listen and chooses
-// who may ask it. Every refusal uses the same parameters as the case that works. The media node's side (chunking, order, timeouts, backpressure) is
+// who may ask it, and a phone leg hears Assist's own prompt. Every refusal uses the same parameters as the case that works. The media node's side (chunking, order, timeouts, backpressure) is
 // crates/moqui-host rtc/captions_tests.rs; this spec's media node is a row, so no audio goes anywhere.
 // Run: ./moq test framework --spec CallCaptions
 const A = "CAPTIONS_SPEC_A"
@@ -467,5 +467,65 @@ feature("Assist goes off with its leg, starts again with a new one, and tells th
         afterRejoin.assistLegId != secondLeg
         captionsOff.captions.on == false
         memberAfter.leftDate != null
+    }
+})
+
+// A phone leg's own notice that Assist listens (§2.8): Assist coming on with the captions plays the captions' prompt
+// then Assist's; Assist coming on while captions are on plays Assist's alone; a phone that joins while Assist listens
+// hears both. Each notice logs the prompts the phone was played; a browser's leg has none.
+feature("a phone leg hears Assist's own prompt when Assist starts and when it joins while Assist listens", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const phoneLeg = (n) => sys(() => {
+            const participant = ec.entity.makeValue("moqui.call.CallParticipant")
+            participant.setFields({callParticipantId: "CAPTIONS_SPEC_PHONE" + n, callSessionId: id, roleEnumId: "CprMember",
+                admissionStatusId: "CasAdmitted", displayName: "+1 555 010" + n}, true, null, null)
+            participant.create()
+            const leg = ec.entity.makeValue(LEG)
+            leg.setFields({callLegId: "CAPTIONS_SPEC_PHONE_LEG" + n, callSessionId: id, callParticipantId: participant.callParticipantId,
+                legTypeEnumId: "CltPstn", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp}, true, null, null)
+            leg.create()
+            return leg.callLegId
+        })
+        const prompts = (callLegId) => sys(() => Array.from(ec.entity.find("moqui.call.CallCaptionsNotice")
+            .condition({callSessionId: id, callLegId}).orderBy("noticeDate").orderBy("callCaptionsNoticeId").list()).map((n) => n.phonePrompts))
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            const first = phoneLeg(1)
+            // Assist with the captions: the captions' prompt, then Assist's
+            const together = captions(A, "start#CallAssist", theCall)
+            const withCaptions = prompts(first)
+            captions(A, "stop#Captions", theCall)
+            // captions first, then Assist: Assist's alone
+            captions(A, "start#Captions", theCall)
+            const assisted = captions(A, "start#CallAssist", theCall)
+            const afterAssist = prompts(first)
+            // a phone that joins while Assist listens hears both
+            const second = phoneLeg(2)
+            const joined = sys(() => call("org.moqui.call.CallCaptionServices.note#CaptionsLeg", {callSessionId: id, callLegId: second}))
+            const browserLeg = sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, legTypeEnumId: "CltWeb", statusId: "ClsAnswered"}).list())[0])
+            const browserNotices = browserLeg ? prompts(browserLeg.callLegId) : []
+            captions(A, "stop#Captions", theCall)
+            sys(() => {
+                for (const callLegId of [first, second]) {
+                    const leg = ec.entity.find(LEG).condition("callLegId", callLegId).one()
+                    leg.set("statusId", "ClsLeft")
+                    leg.update()
+                }
+            })
+            return {together, withCaptions, assisted, afterAssist, joined, browserNotices}
+        }))
+    },
+    then({together, withCaptions, assisted, afterAssist, joined, browserNotices}) {
+        together.errors == ""
+        withCaptions.length == 1
+        withCaptions[0] == "captions,assist"
+        assisted.errors == ""
+        afterAssist.length == 3
+        afterAssist[1] == "captions"
+        afterAssist[2] == "assist"
+        Array.from(joined.phonePrompts).join(",") == "captions,assist"
+        browserNotices.every(p => p == null)
     }
 })

@@ -36,7 +36,7 @@ const LIMIT_LOCK = 'moqui.call.CallLimitLock'
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
 /** The notices a phone leg hears as a prompt (moqui-host src/sip/prompt.rs). */
-const PHONE_NOTICES = ['recording', 'recordingAck', 'captions', 'transcript', 'transcriptAck']
+const PHONE_NOTICES = ['recording', 'recordingAck', 'captions', 'transcript', 'transcriptAck', 'assist']
 /** The legs a SIP engine carries. */
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** A node with no heartbeat in this long is not up. */
@@ -674,7 +674,8 @@ function phoneKeys(p) {
 
 /**
  * A call's notice to a phone leg, as the SIP engine of its node plays it (docs/interfaces/SIP.md, "Notices"): recording
- * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY) or captions. One path for every notice a
+ * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY), captions, transcript, transcriptAck or
+ * assist (Assist listens, plans/Machine-Learning.md §2.8). One path for every notice a
  * browser sees as an rtc frame; a leg that is not an answered phone leg here is skipped (notified false).
  */
 function notifyPhoneLeg(p) {

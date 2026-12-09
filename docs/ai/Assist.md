@@ -1706,15 +1706,19 @@ A voice in a call that answers the people directing it (plans/Machine-Learning.m
 Assist-Presenter's voice, AP7). The code: `crates/moqui-llm/src/call_assist.rs` (`hear#CallAssist`, the directors, the
 run and its voice), `CallCaptions.js` (turning it on, the directors' switch), and on the media node
 `crates/moqui-host/src/rtc/captions.rs` (what each leg said) and `rtc/agent.rs` (the agent leg's captions). Tests:
-`call_assist_tests.rs`, `rtc/captions_tests.rs`, `rtc/agent_tests.rs`, `framework/test/CallCaptions.spec.js`, and the
+`call_assist_tests.rs` (the "Yes?" turn and its window across nodes too), `rtc/captions_tests.rs`, `rtc/agent_tests.rs`,
+`framework/test/CallCaptions.spec.js` (a phone's Assist prompt too), and the
 acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speech models).
 
 - **Turning it on.** A host presses the Assist button in the call (`start#CallAssist`): the captions come on (their
   provider hears what people say), Assist's chat user joins the call's room as an agent member and the call as a voice
-  agent leg ([Call-Agent, Assist in calls](../interfaces/Call-Agent.md#assist-in-calls)), and every leg is told, in the
-  captions' notice, that Assist is listening: a browser by the media node's notice, a phone by the captions' notice
-  again (its tones and the deployment's prompt), even when captions were on already; each is logged as a
-  `CallCaptionsNotice` with `assist` Y. Refused for a member (`notAllowed`), in an end-to-end encrypted call
+  agent leg ([Call-Agent, Assist in calls](../interfaces/Call-Agent.md#assist-in-calls)), and every leg is told that
+  Assist is listening, even when captions were on already: a browser in the captions' notice from the media node, a
+  phone by Assist's own prompt (three rising tones, then `calls/assist@prompt-audio`, else `calls/assist@prompt-text`
+  spoken by the prompts from text; by default "Assist is listening: the hosts can ask it questions by name."), after
+  the captions' prompt when the captions came on with it. A phone that answers while Assist listens hears both. Each
+  is logged as a `CallCaptionsNotice` with `assist` Y and the prompts a phone heard (`phonePrompts`;
+  [Call recording, The notice and consent](../interfaces/Call-Recording.md#the-notice-and-consent)). Refused for a member (`notAllowed`), in an end-to-end encrypted call
   (`encrypted`), with no chat room Assist can join (`noRoom`: none, or a direct room, whose members are fixed), no voice (`calls/agent@url`, `noVoice`) or no Assist agent (`noAssist`).
   A host turns it off (`stop#CallAssist`; a member is refused); turning the captions off turns it off too, and so does
   its leg leaving the call however it does (its worker gone, busy or over quota, a host removing it, the call's end:
@@ -1729,13 +1733,16 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   joined until one ends at a pause (a chunk cut at five seconds mid-sentence goes on), and `hear#CallAssist` takes what
   it said: a request when its person directs and it begins with the name of their own assistant ([The assistant's
   name](#the-assistants-name): their name, else "Assist"; with several directors each one's assistant answers to its own
-  name). The name alone is answered "Yes?", and that leg's next words within ten seconds are the request. Anything else
+  name). The name alone is answered "Yes?" (in its turn, see Speaking), and that leg's next words within ten seconds
+  are the request. Anything else
   is ignored, and so is a leg not in the call now (not answered) or an agent's leg. What a leg said ends at its pause
   even when the chunk before it was cut at five seconds and nothing followed (the captions carry that end with no text),
   and by time a little after the pause when an end is lost; a chunk the provider failed on lets what the leg said go.
   The media node hands what legs said to `hear#CallAssist` one at a time, in order, so the name alone is remembered
-  before the words after it are heard; it is remembered in the memory of the node that heard it, so a cluster or an
-  edge node's link that sent the next words to another node would not take them as the request.
+  before the words after it are heard. It is remembered as a `CallAssistNamed` row (the call, the leg, when its window
+  ends), not in a node's memory, so a cluster or an edge node's link that sends the next words to another node still
+  takes them as the request; the next words take the row, one past its time counts for nothing (and goes with the
+  call's next name alone), and Assist going off takes the call's rows.
 - **The run** is the director's own Assist, as a chat mention is: the agent `assist` as the director, on the chat
   surface, in their conversation in the call's room. So it has their permissions, their quota and the Constitution,
   needs `AgentUse` (else a line in the chat says so). Its context says it is answering aloud in a call, in a few plain
@@ -1750,11 +1757,14 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
 - **Speaking.** The run's text is said on the agent leg a sentence or two at a time as the model writes it, Markdown's
   marks taken off; the answer is also posted in the call's chat. One run speaks on the leg at a time: a second
   director's answer waits until the first is said, or until the first waits on its director (an approval, a question),
-  and then goes first. The agent leg's worker hears only for barge-in
+  and then goes first. "Yes?" to the name alone takes its turn the same way and never comes between an answer's
+  sentences: it is said next when no answer is in the middle of being said (before a run that has not begun, or while
+  a run waits on its director), and skipped while one is (the window opens all the same; the one who said the name
+  hears the answer go on, and their next words are their request, answered after it). The agent leg's worker hears
+  only for barge-in
   (`hear` `barge`), so the captions alone run speech to text, and Assist's own words are never transcribed: each say is
   its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
-- **Not yet.** A phone leg's notice that Assist listens is the captions' notice heard again, not a prompt of its own,
-  and the terminal's call screen has no Assist button.
+- **Not yet.** The terminal's call screen has no Assist button (it has the captions and the Transcript menu).
 
 ## Admin screens
 

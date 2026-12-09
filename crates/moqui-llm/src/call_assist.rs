@@ -21,8 +21,9 @@
 //!   assistant ([`crate::name::wake_name`], [`crate::name::addressed`]); anything else is ignored. The name alone is
 //!   answered "Yes?", and that leg's next words within [`NAME_WAIT`] are the request. Only an answered leg of a person
 //!   is heard (never an agent's leg), and as the edge link's user only a leg held on that edge node. The name alone is
-//!   remembered in this process ([`named_alone`]): the media node's captions call `hear#CallAssist` for a call one at
-//!   a time and in order, on the node they run on, or for an edge node's call on the local node its link reaches.
+//!   kept as a `CallAssistNamed` row (the leg and when its window ends, [`named_open`], [`named_take`]), so the next
+//!   words are the request on whichever node hears them: the media node's captions call `hear#CallAssist` for a call
+//!   one at a time and in order, but a cluster or an edge node's link may send them to another node.
 //! - **Directors** (D39). With a live presenter in the call, the presenter's: the call's hosts and the directors a
 //!   host named (`AgentPresenterDirector`). Without one: the call's hosts, and the members a host switched on in the
 //!   people list (`CallParticipant.assistDirector`); a guest never, nor anyone not signed in, nor an agent.
@@ -39,7 +40,9 @@
 //!   the call's Assist leg (`send#AgentLeg` `say`) a sentence or two at a time, plain (no Markdown), as it comes;
 //!   the agent leg's worker hears only for barge-in (`hear` `barge`), and the captions show what it says. One run speaks
 //!   on an agent leg at a time ([`Floor`]): a second director's answer waits until the first is said, or until the
-//!   first waits on its director (an approval, a question).
+//!   first waits on its director (an approval, a question). "Yes?" to the name alone goes through the same order
+//!   ([`Floor::reply`]): said next when no answer is in the middle of being said, else skipped, never between an
+//!   answer's sentences (the window opens all the same).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -125,11 +128,54 @@ pub(crate) struct Request {
     pub name: String,
 }
 
-/// The legs whose person said only the name, and when. In this process only: a call's hearing comes to one node in
-/// order (the module's notes), so a name alone and the words after it are decided on the same node.
-fn named_alone() -> &'static Mutex<HashMap<String, Instant>> {
-    static NAMED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
-    NAMED.get_or_init(|| Mutex::new(HashMap::new()))
+/// The entity of the "Yes?" windows: a leg that said the name alone, and when its window ends.
+const NAMED: &str = "moqui.call.CallAssistNamed";
+/// What "Yes?" says.
+const NAME_REPLY: &str = "Yes?";
+
+/// The name alone was heard on `leg` of `call` at `now` (milliseconds): its window opens, until [`NAME_WAIT`] later,
+/// kept as a row every node reads; the call's windows already past are deleted.
+fn named_open(facade: &EntityFacade, call: &str, leg: &str, now: i64) -> Result<(), Error> {
+    let rows = facade
+        .find(NAMED)?
+        .eq("callSessionId", Value::string(call))
+        .disable_authz()
+        .list()?;
+    for row in rows.values() {
+        let ended = row
+            .get("untilDate")
+            .and_then(crate::millis_of)
+            .is_none_or(|until| until <= now);
+        if ended || text(row, "callLegId") == leg {
+            row.delete(facade)?;
+        }
+    }
+    let until = now + i64::try_from(NAME_WAIT.as_millis()).unwrap_or(i64::MAX);
+    let mut row = facade.make_value(NAMED)?;
+    row.set("callSessionId", Value::string(call));
+    row.set("callLegId", Value::string(leg));
+    row.set("untilDate", run::stamp(until));
+    row.create(facade)?;
+    Ok(())
+}
+
+/// Takes `leg`'s window (its row is deleted): whether it was open at `now` (milliseconds).
+fn named_take(facade: &EntityFacade, call: &str, leg: &str, now: i64) -> Result<bool, Error> {
+    let Some(row) = facade
+        .find(NAMED)?
+        .eq("callSessionId", Value::string(call))
+        .eq("callLegId", Value::string(leg))
+        .disable_authz()
+        .one()?
+    else {
+        return Ok(false);
+    };
+    let open = row
+        .get("untilDate")
+        .and_then(crate::millis_of)
+        .is_some_and(|until| until > now);
+    row.delete(facade)?;
+    Ok(open)
 }
 
 /// `hear#CallAssist`: what a leg of a call said, its captions joined up to a pause (the media node's captions, while
@@ -143,7 +189,7 @@ fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let call = param(parameters, "callSessionId");
     let leg = param(parameters, "callLegId");
     let said = param(parameters, "text");
-    let heard = quietly(|| decide(facade, &call, &leg, &said, Instant::now()))?;
+    let heard = quietly(|| decide(facade, &call, &leg, &said, run::now_millis()))?;
     let out = |heard: &str, reason: Option<&str>, run: Option<&str>| {
         let mut out = BTreeMap::from([("heard".to_string(), Value::string(heard))]);
         if let Some(reason) = reason {
@@ -157,7 +203,7 @@ fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match heard {
         Heard::Ignored(reason) => Ok(out("ignored", Some(reason), None)),
         Heard::Name(request) => {
-            say(&request.agent_leg, &format!("{}-name", run::now_millis()), "Yes?");
+            reply(&factory, &request.agent_leg, &format!("{}-name", run::now_millis()));
             Ok(out("name", None, None))
         }
         Heard::Request(request) => match start(&factory, facade, &request)? {
@@ -167,12 +213,12 @@ fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
 }
 
-/// Whether what `leg` of `call` said is a request, and whose.
+/// Whether what `leg` of `call` said at `now` (milliseconds since the epoch) is a request, and whose.
 ///
 /// # Errors
 ///
 /// The rows cannot be read, or the edge link's user asks of a call whose media is not on its edge node.
-pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, now: Instant) -> Result<Heard, Error> {
+pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, now: i64) -> Result<Heard, Error> {
     let Some(leg_row) = one(facade, "moqui.call.CallLeg", "callLegId", leg)? else {
         return Ok(Heard::Ignored("notListening"));
     };
@@ -234,19 +280,17 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
         text: text.trim().to_string(),
         name: wake.clone(),
     };
-    let mut named = lock(named_alone());
-    named.retain(|_, at| now.saturating_duration_since(*at) < NAME_WAIT);
     match name::addressed(said, &wake) {
         Some("") => {
-            named.insert(leg.to_string(), now);
+            named_open(facade, call, leg, now)?;
             Ok(Heard::Name(request("")))
         }
         Some(asked) => {
-            named.remove(leg);
+            named_take(facade, call, leg, now)?;
             Ok(Heard::Request(request(asked)))
         }
-        // the name alone a moment ago: these words are what they asked
-        None if named.remove(leg).is_some() && !said.trim().is_empty() => Ok(Heard::Request(request(said))),
+        // the name alone a moment ago, heard here or on another node: these words are what they asked
+        None if named_take(facade, call, leg, now)? && !said.trim().is_empty() => Ok(Heard::Request(request(said))),
         None => Ok(Heard::Ignored("notAddressed")),
     }
 }
@@ -455,7 +499,8 @@ fn speak_run(factory: &Arc<ExecutionContextFactory>, run_id: &str, after: i64, a
 
 /// One agent leg's speaking order: the runs whose answers it says, first come first. Only the first run's lines are
 /// said; the others' wait. The first gives way when it is done, or, while it waits on its director (an approval, a
-/// question) with nothing left to say, to the runs behind it (it goes to the back).
+/// question) with nothing left to say, to the runs behind it (it goes to the back). A reply to the name alone
+/// ([`Floor::reply`]) goes first, unless an answer is in the middle of being said.
 #[derive(Debug, Default)]
 pub(crate) struct Floor {
     turns: VecDeque<Turn>,
@@ -467,6 +512,8 @@ struct Turn {
     lines: VecDeque<(String, String)>,
     done: bool,
     waiting: bool,
+    /// A line of it has been said.
+    begun: bool,
 }
 
 impl Floor {
@@ -482,8 +529,34 @@ impl Floor {
                 lines: VecDeque::new(),
                 done: false,
                 waiting: false,
+                begun: false,
             });
         }
+    }
+
+    /// Whether an answer is in the middle of being said: a run has said a line and has more to say (lines waiting, or
+    /// not done), and is not waiting on its director with nothing left to say.
+    pub(crate) fn speaking(&self) -> bool {
+        self.turns
+            .iter()
+            .any(|turn| turn.begun && (!turn.lines.is_empty() || !(turn.done || turn.waiting)))
+    }
+
+    /// The reply `(id, text)` to the name alone: said next, before any run that has not begun, when no answer is in the
+    /// middle of being said ([`Floor::speaking`]); else skipped (false), so it never comes between an answer's
+    /// sentences. The one who said the name hears the answer go on, and their next words are the request all the same.
+    pub(crate) fn reply(&mut self, id: String, text: String) -> bool {
+        if self.speaking() {
+            return false;
+        }
+        self.turns.push_front(Turn {
+            run_id: id.clone(),
+            lines: VecDeque::from([(id, text)]),
+            done: true,
+            waiting: false,
+            begun: false,
+        });
+        true
     }
 
     /// A line of run `run_id` to say, `(id, text)`; it no longer waits on its director.
@@ -513,6 +586,7 @@ impl Floor {
         for _ in 0..=self.turns.len() {
             let front = self.turns.front_mut()?;
             if let Some(line) = front.lines.pop_front() {
+                front.begun = true;
                 return Some(line);
             }
             if front.done {
@@ -548,16 +622,44 @@ fn on_floor(agent_leg: &str, change: impl FnOnce(&mut Floor)) {
 
 /// Run `run_id` takes its turn on `agent_leg`; the leg's sayer starts with the first turn.
 fn floor_enter(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, run_id: &str) {
-    let (table, _) = floors();
+    floor_change(factory, agent_leg, |floor| floor.enter(run_id));
+}
+
+/// "Yes?" on `agent_leg` in its turn ([`Floor::reply`]): whether it will be said (false: an answer is being said).
+fn reply(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, id: &str) -> bool {
+    let replied = floor_change(factory, agent_leg, |floor| {
+        floor.reply(id.to_string(), NAME_REPLY.to_string())
+    });
+    if !replied {
+        tracing::debug!("Assist in a call: the name alone on leg {agent_leg} is not answered, an answer is being said");
+    }
+    replied
+}
+
+/// A change to `agent_leg`'s floor, made with one when it has none; the leg's sayer starts with its first turn, and is
+/// woken.
+fn floor_change<T>(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, change: impl FnOnce(&mut Floor) -> T) -> T {
+    let (table, signal) = floors();
     let mut table = lock(table);
     if let Some(floor) = table.get_mut(agent_leg) {
-        floor.enter(run_id);
-        return;
+        let out = change(floor);
+        drop(table);
+        signal.notify_all();
+        return out;
     }
     let mut floor = Floor::default();
-    floor.enter(run_id);
+    let out = change(&mut floor);
+    if floor.is_empty() {
+        return out;
+    }
     table.insert(agent_leg.to_string(), floor);
     drop(table);
+    start_sayer(factory, agent_leg);
+    out
+}
+
+/// The sayer thread of `agent_leg`, whose floor was just made.
+fn start_sayer(factory: &Arc<ExecutionContextFactory>, agent_leg: &str) {
     let factory = Arc::clone(factory);
     let leg = agent_leg.to_string();
     let spawned = std::thread::Builder::new()

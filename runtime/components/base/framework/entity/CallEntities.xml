@@ -674,11 +674,27 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="providerLocal" type="text-indicator"/>
         <field name="assist" type="text-indicator"><description>Y: the notice said Assist listens (Assist in calls); a leg
             told of captions before Assist came on gets a second notice with it</description></field>
+        <field name="phonePrompts" type="text-short"><description>The prompts a phone leg was played with this notice, in
+            order, comma separated: captions (its tones and calls/captions@prompt-audio or prompt-text), assist (Assist's
+            own, calls/assist@prompt-audio or prompt-text); empty for a browser's leg</description></field>
         <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
         <relationship type="one" title="CallRecordingNoticeMethod" related="moqui.basic.Enumeration" short-alias="noticeMethod">
             <key-map field-name="noticeMethodEnumId"/></relationship>
         <index name="CALL_CAPT_NOTICE_SES"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
+    </entity>
+
+    <entity entity-name="CallAssistNamed" package="moqui.call" use="transactional" cache="never">
+        <description>Assist in calls (plans/Machine-Learning.md §2.8): a leg whose person said their assistant's name alone,
+            answered "Yes?", and until when that leg's next words are the request (hear#CallAssist, call_assist.rs). Kept
+            here, not in a node's memory, so the next words count on whichever node hears them (a cluster, an edge node's
+            link). hear#CallAssist reads and deletes the leg's row; one past its untilDate counts for nothing and goes when
+            the call's next name alone is heard, and Assist going off takes the call's rows.</description>
+        <field name="callSessionId" type="id" is-pk="true"/>
+        <field name="callLegId" type="id" is-pk="true"/>
+        <field name="untilDate" type="date-time"><description>When the window ends: the name alone and ten seconds</description></field>
+        <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
     </entity>
 
     <entity entity-name="CallTranscriptConsent" package="moqui.call" use="transactional" cache="never">
