@@ -304,14 +304,22 @@
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
-        // icon for a link text. New at each render's outermost unit, as displays is.
+        // icon for a link text. New at each render's outermost unit, as displays is. A text whose localization holds a ${
+        // (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row: cached, every row of a list
+        // showed the first row's.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
             if (text.indexOf("${") >= 0) return x(text);
             let found = renderTexts.get(text);
+            if (found === PER_ROW) return x(text);
             if (found === undefined) {
+                if (String(L(text) || "").indexOf("${") >= 0) {
+                    renderTexts.set(text, PER_ROW);
+                    return x(text);
+                }
                 found = x(text);
                 renderTexts.set(text, found);
             }
