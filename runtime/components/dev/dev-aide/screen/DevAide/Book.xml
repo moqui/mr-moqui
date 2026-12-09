@@ -15,12 +15,14 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Book (plans/Dev-HEMP.md §9): the HEMP book in the component's book/ directory, a chapter a page. The chapter is the
     screen's extra path (Book/Gathering-Requirements.md), README.md with none, so the chapters' relative links open the
     chapters they name here; figures/<name> is the transition that sends a figure, so an image's relative link shows it.
-    The contents beside the text, and Search over the chapters' lines (service/org/moqui/devaide/Book.js). A plain
-    markdown-view, so the terminal reads it too. -->
+    The contents on the left, the chapter in the middle, and that chapter's headings on the right (On this page).
+    Search over the chapters' lines (service/org/moqui/devaide/Book.js). A plain markdown-view, so the terminal reads it too. -->
 <!-- hemp: dev-aide:outline/Book -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Book" default-menu-index="14" allow-extra-path="true" menu-image="sym_o_menu_book" menu-image-type="icon">
     <parameter name="query"/>
+    <!-- en, zh or both (the default): the chapter in English, its Chinese text, or both a paragraph a time -->
+    <parameter name="lang"/>
 
     <!-- a figure of the book by its file name (an image's link in a chapter, figures/<name>), sent inline; the policy
         headers keep an SVG opened on its own from running script or loading anything, as the board image transition does -->
@@ -46,17 +48,37 @@ along with this software (see the LICENSE.md file). If not, see
             const extraPath = sri.getScreenUrlInfo().extraPathNameList || []
             const file = extraPath.length === 0 ? 'README.md' : extraPath.length === 1 ? String(extraPath[0]) : ''
             const shown = book.chapter(file)
+            const viewLang = String(lang || 'both')
             chapterFound = !!shown
             chapterFile = file || extraPath.join('/')
-            chapterText = shown ? shown.text : ''
-            contents = book.CHAPTERS.map(entry => ({title: entry.title, url: '/qapps/dev/Book/' + entry.file, current: entry.file === file}))
+            currentFile = shown ? shown.file : file
+            hasChinese = !!(shown && shown.zhText)
+            chapterText = !shown ? '' : viewLang === 'zh' && hasChinese ? shown.zhText :
+                viewLang === 'en' ? shown.text : book.aligned(shown)
+            // the headings below the chapter title, with the ids markdown-view gives the text on the page; a heading's
+            // link is only its anchor, so it stays on this page. Nothing below the title: the text keeps the wider column
+            outline = book.headings(chapterText).filter(heading => heading.level > 1).map(heading => ({
+                text: heading.text, url: '#' + heading.id,
+                indent: heading.level <= 2 ? '' : heading.level === 3 ? 'q-pl-md' : heading.level === 4 ? 'q-pl-lg' : 'q-pl-xl'
+            }))
+            mainCols = outline.length ? 'col-12 col-md-6' : 'col-12 col-md-9'
+            langView = viewLang
+            langUrls = shown ? ['en', 'zh', 'both'].map(view => ({
+                view, label: view === 'en' ? 'English' : view === 'zh' ? '中文' : '对照',
+                url: '/qapps/dev/Book/' + shown.file + '?lang=' + view
+            })) : []
+            contents = book.CHAPTERS.map(entry => ({
+                title: viewLang === 'zh' ? entry.zhTitle : entry.title, current: entry.file === currentFile,
+                url: '/qapps/dev/Book/' + entry.file + '?lang=' + viewLang
+            }))
             searchText = String(query || '').trim()
-            results = searchText ? book.search(searchText, 50).map(found => Object.assign({url: '/qapps/dev/Book/' + found.file}, found)) : []
+            results = searchText ? book.search(searchText, 50).map(found => Object.assign(
+                {url: '/qapps/dev/Book/' + found.file + '?lang=' + (found.lang === 'zh' ? 'zh' : viewLang === 'zh' ? 'zh' : viewLang)}, found)) : []
             bookVersion = ec.factory.moquiVersion
             ]]></script>
     </actions>
     <widgets>
-        <container style="row q-col-gutter-md" id="BookPage">
+        <container style="row q-col-gutter-md items-start" id="BookPage">
             <container style="col-12 col-md-3" id="BookSide">
                 <!-- hemp: dev-aide:outline/Book#ekhxx -->
                 <form-single name="BookSearch" transition="search" focus-field="query">
@@ -72,7 +94,19 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section-iterate>
                 <label type="p" text="Released with MR Moqui ${bookVersion}"/>
             </container>
-            <container style="col-12 col-md-9" id="BookMain">
+            <!-- order-last (Quasar has it; the md-only form is not in this build) keeps this column after the
+                chapter: the right column on a wide page, and below the text when the row wraps -->
+            <section name="BookOnThisPage" condition="outline.length"><widgets>
+                <container style="col-12 col-md-3 order-last" id="BookOutline">
+                    <label type="strong" text="On this page"/>
+                    <section-iterate name="BookOutlineList" list="outline" entry="heading"><widgets>
+                        <container>
+                            <link url="${heading.url}" url-type="plain" text="${heading.text}" link-type="anchor" style="${heading.indent}"/>
+                        </container>
+                    </widgets></section-iterate>
+                </container>
+            </widgets></section>
+            <container style="${mainCols}" id="BookMain">
                 <section name="BookResults" condition="searchText"><widgets>
                     <label type="h6" text="${results.length ? (results.length >= 50 ? 'The first 50 lines' : results.length + (results.length == 1 ? ' line' : ' lines')) + ' with ' + searchText : 'No line of the book has ' + searchText}"/>
                     <section-iterate name="BookResultList" list="results" entry="found"><widgets>
@@ -81,6 +115,16 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="${found.line}"/>
                         </container>
                     </widgets></section-iterate>
+                </widgets></section>
+                <!-- the chapter in English, its Chinese text or both; a chapter with no Chinese text offers English only -->
+                <section name="BookLang" condition="chapterFound"><widgets>
+                    <container style="row items-center q-gutter-sm" id="BookLangBar">
+                        <label type="strong" text="Read"/>
+                        <section-iterate name="BookLangLinks" list="langUrls" entry="choice"><widgets>
+                            <label type="strong" text="${choice.label}" condition="choice.view == langView"/>
+                            <link url="${choice.url}" url-type="plain" text="${choice.label}" link-type="anchor" condition="choice.view != langView &amp;&amp; (choice.view == 'en' || hasChinese)"/>
+                        </widgets></section-iterate>
+                    </container>
                 </widgets></section>
                 <section name="BookChapter" condition="chapterFound"><widgets>
                     <markdown-view id="BookText" text="${chapterText}" base-path="/qapps/dev/Book"/>
