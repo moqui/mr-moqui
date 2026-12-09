@@ -379,7 +379,17 @@ the rows of a screen whose path refused the request.
 - **Not changed:** an explicit transition's `<actions>` still run after an always-actions error (Java's rule, so a
   transition can handle an error; its `service-call` does not run, and the error response answers). A read transition
   that sends JSON from its actions (a dynamic-options lookup) under a guarded screen should check
-  `ec.message.hasError()` itself. `screenDoc` (documentation text) is answered as before.
+  `ec.message.hasError()` itself: tools' Agent Detail `getGroupList` now does (System › LLM's AgentAdmin guard). Marble's
+  `downloadContent` transitions are being scoped in Marble separately. `screenDoc` (documentation text) is answered as
+  before. `menuData` (`menu.rs`) logs an always-actions error and answers the menu's titles only: no change.
+
+**After review** (same batch): one helper, `render::send_refusal_if_errors`, for every refusal; the check runs before the
+static package's template is found and the saved find applied; a form's rows and a tree's nodes run the screen's actions
+first (`prepare::run_screen_actions`) and refuse before the form is made; the qvt client shows a refused package's errors
+in place (`qvt.packageFailure`) instead of a spinner. Docs: [Attack-Surface-Routes](../docs/security/Attack-Surface-Routes.md#transitions-every-screen-has),
+[Parity-Diffs](Parity-Diffs.md) (Screen actions transition). Tests added: an ancestor's guard, a pre-actions error, a tree's
+nodes; tools `AlwaysActionsRefusals` (AutoFind's restricted entity, getGroupList without AgentAdmin); the static page test of
+a refused package.
 
 **Screens that relied on the broken behaviour** (their guard refused the render while their actions endpoints answered;
 none edited): always-actions guards on `mr-marble` `Task.xml`, `Project.xml`, `Request.xml` (every subscreen's form-lists:
@@ -397,3 +407,21 @@ form-lists (the same refusal now): mr-marble Accounting `EditTransaction`, `Edit
 `an_always_actions_error_refuses_the_actions_requests` (a plain screen's rows, a server-static screen's rows and package,
 a screen's own actions error, `scanResolve`; each allowed request still answers),
 `an_always_actions_error_stops_the_render_in_every_mode`, `a_screen_actions_guard_refuses_the_rows_of_a_list_with_its_own_find`.
+
+## Find one by the whole primary key
+
+Batch `fw5`, added (security). A find one whose equalities hold the whole primary key left out the other equalities of
+a map, as Java's `oneInternal` leaves out its simple map: `ec.entity.find(...).condition({contentId, workEffortId:
+parent}).one()` served the row of another parent. Equalities set on their own (`condition(field, value)`, an
+`entity-find-one`'s `field-map`) were already kept, with or without the cache (checked).
+
+- A map the caller wrote (`condition({...})`, a map variable, an `auto-field-map` naming a map) is now its conditions:
+  ANDed, replaced by a later `condition(field, value)` for its field as before, and kept beside the whole key
+  (`EntityFind::condition_from_written_map`).
+- `condition(context)` (`ec.context` itself, detected as the whole context: an `entity-find-one` with no field-map, on
+  the generated fast path and with an expression option) keeps Java's rule: its entries on other fields are left out, as
+  the context holds whatever the request and the actions put there.
+- Docs: [JS-Core-API](../docs/dev/JS-Core-API.md#entityfind), [Parity-Diffs](Parity-Diffs.md) (Find one by the whole
+  primary key). Test `script::actions::tests::a_find_one_by_key_applies_the_conditions_written_beside_the_key` (field-map
+  fast and slow paths, `condition(field, value)`, a written map with and without the cache refuse; the context, both
+  paths, finds). Code that relied on the map being left out now finds nothing when the map's other fields do not match.

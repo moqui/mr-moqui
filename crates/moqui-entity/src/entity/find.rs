@@ -264,6 +264,15 @@ impl EntityFind {
         self
     }
 
+    /// One entry of a map the caller wrote (`condition({workEffortId, partyId})`, a map variable, an `entity-find-one`'s
+    /// `auto-field-map` naming a map): ANDed as [`Self::condition_from_map`] and replaced by a later field value for its
+    /// field as such an entry is, but kept beside the whole primary key, as an equality set on its own: a scope check
+    /// written as a map filters the row (plans/Parity-Diffs.md, Find one by the whole primary key).
+    pub fn condition_from_written_map(mut self, condition: Condition) -> Self {
+        self.push_simple(condition, false);
+        self
+    }
+
     /// Adds a field value or map entry: a plain equality is kept as a [`SimpleSlot`], anything else ANDed.
     fn push_simple(&mut self, condition: Condition, from_map: bool) {
         if plain_equality_field(&condition).is_some() {

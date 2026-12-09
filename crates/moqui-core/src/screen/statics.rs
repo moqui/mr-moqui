@@ -654,26 +654,6 @@ fn json_error(status: u16, message: &str) {
     web::send_json_error(status, message);
 }
 
-/// Whether the request is refused by the errors its actions left: an error of the path's always-actions (a record-scope
-/// guard's `<return error="true">`), its pre-actions or the screen's own actions. The render writes the errors in place
-/// of the widgets then (`render_section_of`), so the actions request answers them, with their status, and none of the
-/// screen's data (plans/MR-Upgrade-Framework.md, Always-actions errors).
-fn refused_by_errors() -> bool {
-    let errors = crate::context::ExecutionContext::with_current(|ec| {
-        let messages = ec.message();
-        (!messages.errors().is_empty() || !messages.validation_errors().is_empty())
-            .then(|| messages.errors_text().join("\n"))
-    })
-    .flatten();
-    match errors {
-        Some(text) => {
-            json_error(web::error_status(), &text);
-            true
-        }
-        None => false,
-    }
-}
-
 fn send_json(body: &serde_json::Value, extra: Vec<(String, String)>) {
     let mut headers = vec![
         ("Content-Type".to_string(), "application/json".to_string()),
@@ -921,7 +901,7 @@ fn screen_package(
     path_context: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let mut allowed = prepare_screen(state, def)?;
-    if refused_by_errors() {
+    if super::render::send_refusal_if_errors() {
         return Ok(());
     }
     allowed.extend(path_context.iter().cloned());
@@ -1140,6 +1120,11 @@ fn kept_row(row: serde_json::Value, keep: &BTreeSet<String>) -> serde_json::Valu
 fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeSet<String>) -> Result<(), Error> {
     let Some(definition) = def.forms.get(name) else {
         if let Some(tree) = def.trees.get(name) {
+            // the screen's actions run first, as for a form-list's rows, so their guard refuses the nodes too
+            prepare::run_screen_actions(def)?;
+            if super::render::send_refusal_if_errors() {
+                return Ok(());
+            }
             let nodes = super::tree::sub_node_json(state, tree, &def.location)?;
             web::send_json_response(nodes);
         } else {
@@ -1157,17 +1142,20 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         );
         return Ok(());
     }
+    // The screen's actions run first, as for the render, whose guard (a record-scope check that leaves an error)
+    // refuses the rows, before the form is made: a form with a find of its own reads no list of the actions, but its
+    // rows are refused all the same.
+    prepare::run_screen_actions(def)?;
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     let instance = form::assemble(&state.facade, &state.factory, def, name)?;
     // A form without a find of its own shows a list the screen's actions prepare.
     if instance.entity_find.is_none() {
-        prepare_screen(state, def)?;
-    } else if let Some(actions) = &def.root.actions {
-        // a form with a find of its own reads no list of the actions, but they run as for the render, whose guard
-        // (a record-scope check that leaves an error) refuses the rows too
-        actions.run()?;
-    }
-    if refused_by_errors() {
-        return Ok(());
+        prepare::prepare_widgets(state, def)?;
+        if super::render::send_refusal_if_errors() {
+            return Ok(());
+        }
     }
     let node = instance.shared_node()?;
     let (handle, _) = sri::open_form_list(state, name, false)?;
@@ -1629,6 +1617,10 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
     let info = &state.url_info;
     let defs = &info.path_defs;
     let last = defs.len().saturating_sub(1);
+    // an error of the always-actions (which ran with the transition's path) refuses the request before anything is read
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     let static_screen = sends_package(state);
     let template = if static_screen {
         package_template(state, path)?
@@ -1646,10 +1638,6 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
         .map(|parameter| parameter.name.clone())
         .collect();
     super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
-    // an error of the always-actions (which ran with the transition's path) refuses the request before anything is read
-    if refused_by_errors() {
-        return Ok(());
-    }
     for (index, def) in defs.iter().enumerate() {
         if index >= first_pre {
             state.screen_path_index.set(index);
@@ -1658,7 +1646,7 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
             }
         }
     }
-    if refused_by_errors() {
+    if super::render::send_refusal_if_errors() {
         return Ok(());
     }
     state.screen_path_index.set(last);

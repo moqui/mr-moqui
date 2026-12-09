@@ -36,13 +36,24 @@ const ENTRY_SCOPE_PREFIXES: [&str; 4] = ["mqDisable_", "mqOpt_", "mqPlain_", "mq
 /// Answers the `client-context` names of the actions that ran (the root's, an included screen's, a section's), which the
 /// package sends whether or not the template reads them (SEC-RTE-02). A section-iterate's are kept inside each entry.
 pub(super) fn prepare_screen(state: &RenderState, def: &ScreenDef) -> Result<BTreeSet<String>, Error> {
-    let mut allowed = BTreeSet::new();
+    run_screen_actions(def)?;
+    prepare_widgets(state, def)
+}
+
+/// The screen's own (root) actions, which every actions request runs first, as the render does, so that their guard
+/// (a record-scope check that leaves an error) refuses what the request would read.
+pub(super) fn run_screen_actions(def: &ScreenDef) -> Result<(), Error> {
     if let Some(actions) = &def.root.actions {
         actions.run()?;
     }
-    // an error of the screen's actions: the render writes it in place of the widgets, whose sections do not run
-    let erred = crate::context::ExecutionContext::with_current(|ec| !ec.message().errors().is_empty()).unwrap_or(false);
-    if erred {
+    Ok(())
+}
+
+/// [`prepare_screen`] after the screen's actions ran: the sections the render reaches. Nothing after an error of the
+/// actions, as the render writes the error in place of the widgets.
+pub(super) fn prepare_widgets(state: &RenderState, def: &ScreenDef) -> Result<BTreeSet<String>, Error> {
+    let mut allowed = BTreeSet::new();
+    if super::super::render::screen_has_error() {
         return Ok(allowed);
     }
     allowed.extend(def.root.client_context.iter().cloned());
