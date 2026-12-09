@@ -126,6 +126,14 @@ const $whole = (value) => {
     return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
 };
 const $uid = (id) => sri.uniqueId(String(id));
+// The key a box's open or closed state is remembered by (ScreenQvt.js screenKey): the screen rendering now, which holds the box,
+// not the leaf; a short hash of its location.
+const $screenKey = () => {
+    const $location = String((sri.getActiveScreenDef() || {}).location || "");
+    let $hash = 0x811c9dc5;
+    for (let $i = 0; $i < $location.length; $i++) $hash = Math.imul($hash ^ $location.charCodeAt($i), 0x01000193) >>> 0;
+    return $location ? "s" + $hash.toString(36) : "";
+};
 // What an icon-only link or button is called in a terminal, where an icon cannot be drawn: its tooltip, else a word for the
 // icon (fa-trash is Delete), else the icon's last name.
 const $iconLabel = (icon, tooltip) => {
@@ -1739,7 +1747,7 @@ $closeRender();
             const header = child(node, "box-header");
             const title = header ? attr(header, "title") : "";
             const body = node.children.filter((kid) => kid.name !== "box-toolbar").map((kid) => kid.source || "").join("");
-            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}});
+            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
 ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren();
 `;
             // a condition is the host's, as a section's (sri.checkCondition); one that failed is an error node in the box's place

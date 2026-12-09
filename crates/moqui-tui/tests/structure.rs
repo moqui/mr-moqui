@@ -800,3 +800,35 @@ fn a_rooms_frames_go_to_the_sheet_that_joined_its_topic_and_no_other() {
         (Some("leave"), Some("r-west"))
     );
 }
+
+/// Round 2 (plans/MR-Upgrade-Framework.md): a box is remembered by the screen that holds it (its `memory`), so a record
+/// header's box opened on one of the record's subscreens is open on the next; a box with no `memory` is the screen path's.
+#[test]
+fn a_box_is_remembered_by_the_screen_that_holds_it_across_its_subscreens() {
+    let screen = |path: &str, memory: &str| {
+        format!(
+            r#"{{ "v": 1, "screen": {{ "path": "{path}", "title": "Order" }},
+              "c": [ {{ "t": "box", "id": "Header", "title": "Header", "initial": "closed", "memory": "{memory}",
+                       "c": [ {{ "t": "text", "id": "h", "text": "the header" }} ] }},
+                     {{ "t": "box", "id": "Own", "title": "Own", "initial": "closed", "c": [] }} ] }}"#
+        )
+    };
+    let items = screen("/apps/app/Order/Items", "s1abc");
+    let notes = screen("/apps/app/Order/Notes", "s1abc");
+    let link = FakeLink::from_json(&[&items, &notes]).unwrap();
+    let mut session = Session::start("/apps/app/Order/Items");
+    session.run_now(&link);
+    assert!(session.is_collapsed("Header") && session.is_collapsed("Own"));
+    for id in ["Header", "Own"] {
+        focus(&mut session, &link, id);
+        press(&mut session, &link, Key::Enter);
+    }
+    assert!(!session.is_collapsed("Header") && !session.is_collapsed("Own"));
+    session.navigate("/apps/app/Order/Notes", true);
+    session.run_now(&link);
+    assert!(
+        !session.is_collapsed("Header"),
+        "the record screen's box, open on its other subscreen"
+    );
+    assert!(session.is_collapsed("Own"), "a box with no memory is its own screen's");
+}

@@ -2525,8 +2525,18 @@
             w("</m-nav-card>\n");
         };
 
+        // The key a box's open or closed state is remembered by in the browser (moqui.boxMemory): the screen that holds the box,
+        // the one rendering now and not the leaf, so a record header's box is remembered across the record's subscreens; a short
+        // hash of its location, which the page need not see.
+        const screenKey = () => {
+            const location = String((sri.getActiveScreenDef() || {}).location || "");
+            let hash = 0x811c9dc5;
+            for (let i = 0; i < location.length; i++) hash = Math.imul(hash ^ location.charCodeAt(i), 0x01000193) >>> 0;
+            return location ? "s" + hash.toString(36) : null;
+        };
+
         const h = {
-            reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st,
+            reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st, screenKey,
             textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display: displayWidget, displayEntity,
             image, label: labelWidget, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
@@ -2994,7 +3004,7 @@
             {
                 const $type = ${noL10n(attr(node, "type") || "default")} || "default";
                 sri.write("<m-container-box" + $v.A({id: ${nodeIdCode(node)}, type: $type, title: ${title ? `ec.resource.expand(${lit(title)}, "")` : "null"},
-                    ":initial-open": ${noL10n(attr(node, "initial") || "")} === "closed" ? "false" : null}) + ">");
+                    ":initial-open": ${noL10n(attr(node, "initial") || "")} === "closed" ? "false" : null, "memory-key": ${attr(node, "id") ? "$v.screenKey()" : "null"}}) + ">");
             }
             ${header ? `sri.write("<template v-slot:header>");\n${header.source}sri.write("</template>");` : ""}
             ${toolbar ? `sri.write("<template v-slot:toolbar>");\n${toolbar.source}sri.write("</template>");` : ""}

@@ -270,6 +270,8 @@ pub struct Index {
     pub components: BTreeMap<String, ComponentInfo>,
     /// A collapsible box's id to its `initial`.
     pub boxes: BTreeMap<String, String>,
+    /// The key of the screen that holds each box (its `memory`), by box id: how the user left it is remembered by it.
+    pub box_memory: BTreeMap<String, String>,
     /// The fields of each list row that has a form, by list id and row.
     pub rows: BTreeMap<(String, usize), RowInfo>,
     /// The dialogs of each list row, by list id and row.
@@ -560,8 +562,13 @@ impl Index {
                     );
                     self.push(id, FocusKind::Tree, at);
                 }
-                Node::Box { id, initial, c, .. } if !initial.is_empty() => {
+                Node::Box {
+                    id, initial, memory, c, ..
+                } if !initial.is_empty() => {
                     self.boxes.insert(id.clone(), initial.clone());
+                    if !memory.is_empty() {
+                        self.box_memory.insert(id.clone(), memory.clone());
+                    }
                     self.push(id, FocusKind::Toggle, at);
                     let mut inner = at.clone();
                     inner.boxes.push(id.clone());

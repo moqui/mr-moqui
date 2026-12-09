@@ -313,6 +313,9 @@ pub enum Node {
         kind: String,
         #[serde(default)]
         initial: String,
+        /// The key of the screen that holds it, by which how the user left it is remembered (the leaf's path without it).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        memory: String,
         #[serde(default)]
         c: Vec<Node>,
     },

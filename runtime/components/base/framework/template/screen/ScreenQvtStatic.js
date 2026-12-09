@@ -2294,8 +2294,15 @@
             plainAttr(out, "id", at(n, "id"), n);
             w("<" + (at(n, "type") || "div") + A(out) + ">");
         };
+        // The key a box's state is remembered by (ScreenQvt.js screenKey): the screen that holds it, as the template is built.
+        const screenKey = () => {
+            const location = String((sri.getActiveScreenDef() || {}).location || "");
+            let hash = 0x811c9dc5;
+            for (let i = 0; i < location.length; i++) hash = Math.imul(hash ^ location.charCodeAt(i), 0x01000193) >>> 0;
+            return location ? "s" + hash.toString(36) : null;
+        };
         const boxOpen = (n, header) => {
-            const out = { type: at(n, "type") || "default", ":initial-open": at(n, "initial") === "closed" ? "false" : null };
+            const out = { type: at(n, "type") || "default", ":initial-open": at(n, "initial") === "closed" ? "false" : null, "memory-key": at(n, "id") ? screenKey() : null };
             plainAttr(out, "id", at(n, "id"), n);
             if (header && at(header, "title")) out[":title"] = exp(at(header, "title"), header, "title", true);
             w("<m-container-box" + A(out) + ">");

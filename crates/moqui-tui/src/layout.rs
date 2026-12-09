@@ -1282,6 +1282,7 @@ fn place_boxes(nodes: &[Node], ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
                 kind,
                 initial,
                 c,
+                ..
             } = node
             else {
                 return None;

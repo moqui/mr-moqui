@@ -1139,7 +1139,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element name="box-body-nopad" minOccurs="0"><xs:complexType>
                 <xs:group ref="widget-elements" minOccurs="0" maxOccurs="unbounded"/></xs:complexType></xs:element>
         </xs:sequence>
-        <xs:attribute name="id" type="xs:string"/>
+        <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>With an id the box opens as the user left it,
+            by this id and the screen that holds the box (the screen file rendering it, not the leaf of the path: a record
+            header's box is remembered on each of the record's subscreens); the browser keeps it in localStorage, the
+            terminal for the session (a box with an initial, the ones it opens and closes). See docs/ui/Qvt-Client.md, A box
+            remembers.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="type" type="color-context" default="default"/>
         <xs:attribute name="initial" default="open"><xs:simpleType><xs:restriction base="xs:token">
             <xs:enumeration value="open"/><xs:enumeration value="closed"/>

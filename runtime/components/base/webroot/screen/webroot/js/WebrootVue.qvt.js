@@ -1816,8 +1816,9 @@
 
     /* ========== layout components ========== */
 
-    // How the user left a box with an id, open or closed, by the screen's path and the box's id (MR-Upgrade §5.4: each box
-    // opening in place and remembering how the user left it), in localStorage; a browser that keeps none forgets it.
+    // How the user left a box with an id, open or closed, by the screen that holds the box (its memory-key, which the macros write:
+    // a record header's box is the record screen's, on each of its subscreens) and the box's id (MR-Upgrade §5.4: each box opening
+    // in place and remembering how the user left it), else by the page's path, in localStorage; a browser that keeps none forgets it.
     const boxMemory = {
         KEY: "moqui.boxOpen",
         key(path, id) { return path && id ? String(path) + "#" + String(id) : ""; },
@@ -1850,7 +1851,7 @@
     component("m-container-box", {
         name: "mContainerBox",
         inject: { mScreen: { default: null } },
-        props: { type: { type: String, default: "default" }, title: String, initialOpen: { type: Boolean, default: true } },
+        props: { type: { type: String, default: "default" }, title: String, initialOpen: { type: Boolean, default: true }, memoryKey: String },
         data() {
             const kept = boxMemory.get(this.boxPath(), this.$attrs.id);
             return { isBodyOpen: kept === null ? this.initialOpen : kept };
@@ -1876,7 +1877,7 @@
                 '<q-slide-transition><div v-show="isBodyOpen" class="m-box-content"><q-separator></q-separator><q-card-section><slot></slot></q-card-section></div></q-slide-transition>' +
             '</q-card>',
         methods: {
-            boxPath() { return (this.mScreen && this.mScreen.path) || (this.$root && this.$root.currentPath) || ""; },
+            boxPath() { return this.memoryKey || (this.mScreen && this.mScreen.path) || (this.$root && this.$root.currentPath) || ""; },
             toggleBody() {
                 this.isBodyOpen = !this.isBodyOpen;
                 boxMemory.set(this.boxPath(), this.$attrs.id, this.isBodyOpen);
