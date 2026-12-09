@@ -93,11 +93,12 @@ element, last of all the keys, and only in the open dialog while one is open" (`
 **F1: read-only fields as label and value text under compact density.** Built Dec 9, 2026 (batch `fw2`).
 
 - **What is read-only.** A form-single field whose widgets only show a value: `display`, `display-entity`, an anchor
-  `link` (`showsOnly` in `ScreenSupport.js`, its twin in `ScreenQvtStatic.js`, which has no `S`). Its box gets the class
-  `m-field-ro`; the anchor's `m-field` is `read-only`; an id field's own value (`*Id`, no `text`, no currency) is `m-id`.
-  A `label` or a button link is not one: it keeps its row.
-- **Browser.** `moqui.densityState.compact` (reactive, set by `moqui.applyDensity`) makes `m-display` (label-wrapper) and
-  `m-field read-only` draw a `dl` of one `dt` (the label, muted, its `id` the value's plus `_label`) and one `dd` (the
+  `link` (`showsOnly` in `TemplateSupport.js`; `ScreenQvtStatic.js` keeps a copy, since it builds its template where
+  neither `T` nor `S` is bound). Its box gets the class `m-field-ro` and its widgets `compact-text` (`m-display`, the
+  anchor's `m-field`), never in a `field-row-big` box; an id field's own value (`*Id`, no `text`, no currency) is `m-id`.
+  A `label`, or a display beside a button, keeps its box and its row.
+- **Browser.** `moqui.densityState.compact` (reactive, set by `moqui.applyDensity`) makes `m-display` and `m-field` with
+  `compact-text` draw a `dl` of one `dt` (the label, muted, its `id` the value's plus `_label`) and one `dd` (the
   value, with the display's id) instead of the read-only `q-input`/`q-field`. CSS (`WebrootVue.qvt.css`, after the
   compact rules): a `fieldset` or `.form-single-field-group` with `m-field-ro` children is a grid of
   `repeat(auto-fill, minmax(22rem, 1fr))`, every other child spanning the row; `m-id` in the mono font; `Integer`,
@@ -116,13 +117,20 @@ element, last of all the keys, and only in the open dialog while one is open" (`
   order; a link back to the list's own screen (a filter) starts none. The record shown is in the walk when its path is
   the link's (or a subscreen under it) and it has the link's parameters; `[`/`]` open the neighbour on the same subscreen.
 - **The page only.** Past the first or last row of the page the list showed, a message says so ("the next page is on the
-  list"); the other pages are not fetched. "n of m" counts the whole list from the page's count and index.
+  list"); the other pages are not fetched. "n of m" counts the whole list from the page's count and index when every
+  data row's link is kept; when fewer are (a column whose rows link an order or an invoice) it counts the links kept;
+  fewer than two keep no walk (a page of path-segment links, `ViewWikiPage/<page>`, keeps none).
+- **Dropped.** The walk keeps the list's url (path and parameters). A screen that is neither in the walk nor that list
+  as it was (another screen, or the list filtered, sorted or paged) drops it: the shell's `currentLinkUrl` watcher
+  (`recordWalk.stale`) and the terminal after each new leaf (`check_walk`). A sign-out clears it in the browser
+  (`moqui.beforeLogoutHooks`); the terminal keeps it in memory only and drops it when a login is asked for.
 - **Browser.** `moqui.recordWalk` (pure: `fromLink`, `where`, `target`, `text`, `load`, `save`). The shell keeps the walk
   from a capture-phase click on a `.tbody` link (no modifier) in `sessionStorage` (`moqui.recordWalk`, per tab); the
   header shows `#m-record-walk` (previous, `5 of 212`, next) after the breadcrumbs; `[` and `]` are global bindings
   (`recordPrevious`, `recordNext`) whose `when` is "the screen is in the walk", so they never fire elsewhere, in a text
   field, or before another binding (F2's order). The list tables carry `data-count`, `data-page-index` and
-  `data-page-size` (`ScreenQvt.js`, `m-static-form-list`, `m-form-list`). Labels in `QvtConfig.js` and `qvt.shellLabels`.
+  `data-page-size` (`ScreenQvt.js`, only for a paginated list; `m-static-form-list`, `m-form-list`), and a total row
+  `m-total-row`, which the walk leaves out. Labels in `QvtConfig.js` and `qvt.shellLabels`.
 - **Terminal.** `session/walk.rs`: `follow_row_link` (Enter, Right, a click) keeps a `RecordWalk` of the page's
   `row_link_target`s; `Action::RecordPrev`/`RecordNext` (`record-prev`, `record-next`) on `[` and `]` in both schemes;
   the title line shows `5 of 212` before the counters and the key line `[ ]=Prev/Next` while the screen is in the walk.
@@ -146,8 +154,13 @@ screen still reads `peek` from the request. There was no `peekId` exclusion serv
 attributes. `moqui-tui` `tests/layout.rs` `gallery_list_outline` (beside at 72, above at 39), the 72x24 snapshots,
 `session::walk::tests`, `tests/keys.rs` `the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from`
 (both schemes). Webroot client: "compact density draws a field that only shows a value as label and value text, in
-columns" (`WebrootVue.qvt.fields.spec.js`, real Vue, Quasar and the style sheet at 1440 px) and "a record opened from a
-list row walks that list's page" (`WebrootVue.qvt.shell.page.js`). Checked once by hand in the real shell (System ›
+columns" (`WebrootVue.qvt.fields.spec.js`, real Vue, Quasar and the style sheet at 1440 px; a field-row-big display
+keeps its box) and "a record opened from a list row walks that list's page" (`WebrootVue.qvt.shell.page.js`: the
+shell's own bindings, `stepRecord`, the click handler and the watcher from `qvt.rootOptions`). `session::walk::tests`
+also covers rows that open different screens and stale walks; the keys test drops the walk when the list is found
+again. BOSS patterns checked against the gating: `Shared/PromotionDetail.xml` (displays in a `field-row-big` for a user
+who may not edit: they keep their boxes) and `Shared/WorkItemDetail.xml` `parentName` (an anchor link or a display in
+conditional fields, in a `field-row`: text form in its cell); the fixture `fields-text.xml` holds both shapes. Checked once by hand in the real shell (System ›
 User Accounts: `1 of 195`, `]` to `2 of 195`, `[` back), not kept as a spec.
 
 **Left.**

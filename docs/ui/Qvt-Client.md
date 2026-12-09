@@ -508,7 +508,10 @@ list components write). A link to the list's own screen (a filter) keeps nothing
 those links (its path, or a subscreen of it, with the link's parameters), the header shows where it is after the
 breadcrumbs (`#m-record-walk`: `5 of 212` between a previous and a next button), and `[` and `]` (the shell's
 `recordPrevious` and `recordNext`, on only then) open the one before and after it on the same subscreen. Past the
-first or last row of the page a message says so: the list's other pages are not asked for. A screen needs nothing
+first or last row of the page a message says so: the list's other pages are not asked for. When the links kept are
+fewer than the page's rows (a column whose rows link different screens), "n of m" counts the links kept, not the
+list; fewer than two keep nothing. A screen neither in the walk nor the list as it was (another screen, or the list
+filtered, sorted or paged) drops the walk, and so does a sign-out (`moqui.beforeLogoutHooks`). A screen needs nothing
 declared. Plain html has no such keys.
 
 **Back layers** (`moqui.back`): what Back closes, one layer at a time. A component pushes a function that closes a layer it
@@ -613,7 +616,8 @@ Appearance below. Another key is only kept.
 
 **Fields as text under compact** (plans/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
 `display`, a `display-entity`, an anchor `link`; the macros give its box `m-field-ro`) is its label and value as text
-while compact is on (`moqui.densityState.compact`): `m-display` and `m-field read-only` draw a `dl` of one `dt`, the
+while compact is on (`moqui.densityState.compact`): the macros give its widgets `compact-text`, and `m-display` and
+`m-field` with it draw a `dl` of one `dt`, the
 label, muted, and one `dd`, the value (an id field's own value, `m-id`, in the mono font; a number right aligned in
 tabular figures). A run of them in a form or a field group flows into columns of at least 22rem, three at 1440 px; a
 field with an input keeps its box and a row of its own. Comfortable draws the read-only box as before. Plain html draws

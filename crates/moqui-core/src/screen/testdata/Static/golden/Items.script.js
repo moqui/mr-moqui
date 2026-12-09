@@ -49,6 +49,7 @@ return function render(_ctx, _cache) {
                       class: "m-id",
                       id: "ItemForm_itemId_display",
                       label: _ctx.ec.l10n.localize('Item ID'),
+                      "compact-text": "",
                       modelValue: formProps.fields.itemId,
                       "onUpdate:modelValue": $event => ((formProps.fields.itemId) = $event),
                       display: formProps.fields.itemId_display,
@@ -83,6 +84,7 @@ return function render(_ctx, _cache) {
                       "label-wrapper": "",
                       id: "ItemForm_price_display",
                       label: _ctx.ec.l10n.localize('Price'),
+                      "compact-text": "",
                       modelValue: formProps.fields.price,
                       "onUpdate:modelValue": $event => ((formProps.fields.price) = $event),
                       display: formProps.fields.price_display,
@@ -139,6 +141,7 @@ return function render(_ctx, _cache) {
                           "label-wrapper": "",
                           id: "ItemForm_mode_display",
                           label: _ctx.ec.l10n.localize('Mode'),
+                          "compact-text": "",
                           modelValue: formProps.fields.mode,
                           "onUpdate:modelValue": $event => ((formProps.fields.mode) = $event),
                           display: formProps.fields.mode_display,
@@ -154,6 +157,7 @@ return function render(_ctx, _cache) {
                           "label-wrapper": "",
                           id: "ItemForm_mode_display",
                           label: _ctx.ec.l10n.localize('Mode'),
+                          "compact-text": "",
                           modelValue: formProps.fields.mode,
                           "onUpdate:modelValue": $event => ((formProps.fields.mode) = $event),
                           display: formProps.fields.mode_display,
@@ -459,7 +463,7 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
         }, [
           _createElementVNode("div", { class: "td" }, [
             _createElementVNode("div", { class: "form-group" }, [

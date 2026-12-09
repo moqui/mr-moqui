@@ -2304,27 +2304,26 @@ fn a_shortcut_marks_its_element_and_shows_its_key() {
 }
 
 /// F1 (plans/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
-/// `m-field-ro`, which compact density draws as label and value text in columns; an id field's display is `m-id` (the
-/// mono font) and the anchor's `m-field` is `read-only`. A field with an input keeps its box. html draws every display as
-/// its label and text already.
+/// `m-field-ro`, and its widgets `compact-text`, which compact density draws as label and value text in columns; an id
+/// field's display is `m-id` (the mono font). A display beside a button, one in a field-row-big and a field with an input
+/// keep their boxes. html draws every display as its label and text already.
 #[test]
 fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     let out = render_mode("fields-text", "", "qvt", &[]);
     assert_eq!(out.matches(r#"class="q-ma-sm m-field-ro""#).count(), 3, "{out}");
+    assert_eq!(out.matches("compact-text").count(), 3, "{out}");
     for expected in [
-        r#"<m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper class="String m-id""#,
-        r#"<m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper class="Double""#,
-        r#"<m-field label="Placed by" read-only>"#,
+        r#"<m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper compact-text class="String m-id""#,
+        r#"<m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper compact-text class="Double""#,
+        r#"<m-field label="Placed by" compact-text>"#,
+        r#"<m-display name="statusId" id="OrderHeader_statusId_display" label="Status" label-wrapper class="String m-id""#,
+        r#"<div class="big-row-item"><m-display name="customerNote" id="OrderHeader_customerNote_display" label="Customer note" label-wrapper class="String""#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
     let note = out.find(r#"name="note""#).unwrap_or_else(|| panic!("{out}"));
     let note_box = out[..note].rfind("<div class=").unwrap_or(0);
-    assert!(
-        out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#),
-        "{}",
-        &out[note_box..note]
-    );
+    assert!(out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#), "{}", &out[note_box..note]);
     let html = render_mode("fields-text", "", "html", &[]);
     assert!(html.contains(r#"<span class="display String">SO100</span>"#), "{html}");
 }

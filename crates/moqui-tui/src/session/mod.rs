@@ -2151,6 +2151,7 @@ impl Session {
             Vec::new()
         };
         let missing = self.nav.set_leaf(model, parameters.clone());
+        self.check_walk();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame
         let page = self.path().to_string();
         for path in missing {

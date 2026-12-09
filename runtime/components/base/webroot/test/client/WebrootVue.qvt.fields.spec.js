@@ -39,8 +39,8 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
     },
 })
 
-// F1 (plans/MR-Upgrade-Framework.md): under compact density a form-single field that only shows a value is its label and value as text
-// (a dt and a dd, no field box), an id in the mono font and a number right aligned, and a run of them flows into columns; a field with an
+// F1 (plans/MR-Upgrade-Framework.md): under compact density a form-single field that only shows a value (compact-text, which the macros
+// write in an m-field-ro box) is its label and value as text (a dt and a dd, no field box), an id in the mono font and a number right aligned, and a run of them flows into columns; a field with an
 // input keeps its box and its row. Comfortable draws the read-only box again, at once.
 feature("compact density draws a field that only shows a value as label and value text, in columns", {
     expect() {
@@ -48,9 +48,10 @@ feature("compact density draws a field that only shows a value as label and valu
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
             <body><div id="app" style="width:1100px">
             <m-form id="OrderHeader" action="/update" :fields-initial="{orderId:'SO100',orderId_display:'SO100',grandTotal:'56.5',placedBy:'Joe',note:''}" v-slot="formProps">
-                <div class="q-ma-sm m-field-ro"><m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper class="String m-id" v-model="formProps.fields.orderId" :display="formProps.fields.orderId_display" :fields="formProps.fields"></m-display></div>
-                <div class="q-ma-sm m-field-ro"><m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper class="BigDecimal" v-model="formProps.fields.grandTotal" :fields="formProps.fields"></m-display></div>
-                <div class="q-ma-sm m-field-ro"><m-field label="Placed by" read-only><a href="/party" id="placedBy">Joe</a></m-field></div>
+                <div class="q-ma-sm m-field-ro"><m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper compact-text class="String m-id" v-model="formProps.fields.orderId" :display="formProps.fields.orderId_display" :fields="formProps.fields"></m-display></div>
+                <div class="q-ma-sm m-field-ro"><m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper compact-text class="BigDecimal" v-model="formProps.fields.grandTotal" :fields="formProps.fields"></m-display></div>
+                <div class="q-ma-sm m-field-ro"><m-field label="Placed by" compact-text><a href="/party" id="placedBy">Joe</a></m-field></div>
+                <div class="big-row-item"><m-display name="status" id="OrderHeader_status_display" label="Status" label-wrapper :display="'Approved'"></m-display></div>
                 <div class="q-ma-sm"><m-text-line id="OrderHeader_note" name="note" label="Note" v-model="formProps.fields.note" :fields="formProps.fields"></m-text-line></div>
             </m-form>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
@@ -73,7 +74,8 @@ feature("compact density draws a field that only shows a value as label and valu
                 align: getComputedStyle(total).textAlign, linkLabel: document.getElementById('placedBy').closest('dd').previousElementSibling.textContent,
                 fieldset: getComputedStyle(document.querySelector('#app fieldset')).display,
                 tops: boxes.map((box) => Math.round(box.getBoundingClientRect().top)), heights: boxes.map((box) => Math.round(box.getBoundingClientRect().height)),
-                noteWidth: Math.round(note.getBoundingClientRect().width), noteBox: !!note.querySelector('.q-field')
+                noteWidth: Math.round(note.getBoundingClientRect().width), noteBox: !!note.querySelector('.q-field'),
+                bigBox: !!document.querySelector('.big-row-item .q-field') && !document.querySelector('.big-row-item dl')
             }
         })
         assert.equal(compact.tag, 'DD')
@@ -87,6 +89,8 @@ feature("compact density draws a field that only shows a value as label and valu
         assert.equal(new Set(compact.tops).size, 1, JSON.stringify(compact.tops))
         assert.ok(compact.heights.every((height) => height < 28), JSON.stringify(compact.heights))
         assert.ok(compact.noteBox && compact.noteWidth > 1000, JSON.stringify(compact))
+        // a display the macros did not mark compact-text (a field-row-big's, or one beside a button) keeps its box
+        assert.ok(compact.bigBox, 'a field-row-big display keeps its box')
         page.evaluate(() => { moqui.applyDensity('comfortable'); return true })
         page.waitFor(() => document.querySelectorAll('.m-field-ro .q-field').length === 3)
         assert.equal(page.evaluate(() => document.querySelectorAll('#app dl.m-field-text').length), 0)

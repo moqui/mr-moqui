@@ -1643,7 +1643,7 @@
             // In columns mode a row is a tr of a td for each column, each holding the rc_ slot of its fields, in a row form the component makes.
             const cellsOf = (scope) => columns.map((column) => h("div", { class: "td" }, column.map((field) => (slots["rc_" + field] ? slots["rc_" + field](scope) : null))));
             const columnsRow = (rowIndex, multiProps) => {
-                const rowClass = this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total" ? "tr text-weight-bold" : "tr";
+                const rowClass = this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total" ? "tr text-weight-bold m-total-row" : "tr";
                 if (multiProps || this.skipForm) return h("div", { class: rowClass, key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
                 const initial = Object.assign({}, this.rowInitial ? this.rowInitial(this.rowScope(rowIndex, formScope, null, null)) : {},
                     { moquiFormName: this.name, pageIndex: String((this.pkg && this.pkg.pageIndex) || 0) });
@@ -3026,9 +3026,10 @@
     component("m-field", {
         name: "mField",
         inheritAttrs: false,
-        // readOnly: it only shows a value (a link in a form-single), so under compact density it is label and value text, as m-display's
-        props: { label: String, bgColor: String, disable: Boolean, borderless: Boolean, readOnly: Boolean },
-        computed: { textForm() { return this.readOnly && moqui.densityState.compact; } },
+        // compactText: it only shows a value (an anchor link in a form-single field box the macros mark m-field-ro), so under compact
+        // density it is label and value text, as m-display's
+        props: { label: String, bgColor: String, disable: Boolean, borderless: Boolean, compactText: Boolean },
+        computed: { textForm() { return this.compactText && moqui.densityState.compact; } },
         template: '<dl v-if="textForm" class="m-field-text"><dt class="m-field-text-label" :title="label">{{label}}</dt><dd class="m-field-text-value"><slot></slot></dd></dl>' +
             '<q-field v-else dense :outlined="!borderless" :borderless="borderless" stack-label hide-bottom-space :label="label" :bg-color="bgColor" :disable="disable" v-bind="$attrs" :model-value="1"><template v-slot:control><slot></slot></template></q-field>'
     });
@@ -3385,10 +3386,11 @@
     component("m-display", {
         name: "mDisplay",
         props: { modelValue: [String, Number], display: String, valueUrl: String, valueParameters: Object, dependsOn: Object, dependsOptional: Boolean, valueLoadInit: Boolean,
-            fields: Object, tooltip: String, label: String, labelWrapper: Boolean, name: String, id: String },
+            fields: Object, tooltip: String, label: String, labelWrapper: Boolean, compactText: Boolean, name: String, id: String },
         emits: ["update:modelValue"],
         data() { return { curDisplay: this.display, loading: false }; },
-        // Under compact density (moqui.densityState) a label-wrapper display is label and value text, not a read-only field box: a
+        // Under compact density (moqui.densityState) a label-wrapper display with compact-text (the macros give it to a display in a
+        // form-single field box that only shows values, m-field-ro) is label and value text, not a read-only field box: a
         // description list of its one term and value (the label muted, an m-id value in the mono font, a number right aligned).
         template:
             '<dl v-if="labelWrapper && textForm" class="m-field-text"><dt class="m-field-text-label" :id="id ? id + \'_label\' : undefined" :title="label">{{label}}</dt>' +
@@ -3403,7 +3405,7 @@
             '</span>',
         computed: {
             displayValue() { return this.curDisplay && this.curDisplay.length ? this.curDisplay : this.modelValue; },
-            textForm() { return moqui.densityState.compact; }
+            textForm() { return this.compactText && moqui.densityState.compact; }
         },
         watch: { display(value) { this.curDisplay = value; } },
         methods: {
@@ -9998,18 +10000,20 @@
     // list's order, with the list's count and page (the table's data-count, data-page-index and data-page-size) for "3 of 212". While the
     // screen shown is one of those links (its path, or a subscreen of it, with the link's parameters), the shell shows where it is and [
     // and ] open the one before and after it, on the same subscreen. The walk is the page the list showed: past its first or last row the
-    // list's next page is not asked for.
+    // list's next page is not asked for. When it keeps fewer links than the page has rows (a column whose rows link different screens),
+    // "n of m" counts the links kept, not the list. Going to a screen that is neither in the walk nor the list as it was (another screen,
+    // or the list filtered, sorted or paged) drops it, and so does a sign-out.
     const recordWalk = {
         KEY: "moqui.recordWalk",
         rowsOf(table) {
             return Array.from(table.querySelectorAll(".tbody .tr")).filter((row) => row.closest(".table") === table &&
-                !(row.matches && row.matches(".first, .second, .last, .sub-rows, .sub-header, .form-list-sub-row, .text-weight-bold")));
+                !(row.matches && row.matches(".first, .second, .last, .sub-rows, .sub-header, .form-list-sub-row, .m-total-row")));
         },
         cellsOf(row) { return Array.from(row.querySelectorAll(".td")).filter((cell) => cell.closest(".tr") === row); },
         linksOf(cell) { return Array.from(cell.querySelectorAll("a[href]")).filter((link) => link.closest(".td") === cell); },
         pathOf(href) { return moqui.parseHref(String(href || "")).path.replace(/\/+$/, ""); },
-        // The walk of the list a link of a row is in, here the list screen's own path: null when the link is not in a list row, goes
-        // outside the app (another host) or to the list's own screen (a filter), or is the only row's.
+        // The walk of the list a link of a row is in, here the list screen's url (path and parameters): null when the link is not in a
+        // list row, goes outside the app (another host) or to the list's own screen (a filter), or is the only one kept.
         fromLink(link, here) {
             if (!link || !link.closest || !link.getAttribute) return null;
             const href = link.getAttribute("href") || "";
@@ -10032,14 +10036,19 @@
                 if (otherLink === link) at = links.length;
                 links.push(otherHref);
             });
-            if (at < 0) return null;
-            const number = (name) => { const value = Number(table.getAttribute(name)); return Number.isFinite(value) && value >= 0 ? value : null; };
+            if (at < 0 || links.length < 2) return null;
+            // every row of the page kept: its place in the whole list; else in the links kept
+            if (links.length < recordWalk.rowsOf(table).length) return { list: String(here || ""), links, at, offset: 0, total: links.length };
+            const number = (name) => {
+                const text = table.getAttribute(name);
+                const value = text === null || text === "" ? NaN : Number(text);
+                return Number.isFinite(value) && value >= 0 ? value : null;
+            };
             const count = number("data-count");
             const pageIndex = number("data-page-index");
             const pageSize = number("data-page-size");
             const offset = pageIndex !== null && pageSize ? pageIndex * pageSize : 0;
             const total = count !== null && count >= offset + links.length ? count : offset + links.length;
-            if (total < 2) return null;
             return { list: String(here || ""), links, at, offset, total };
         },
         // Where the screen at path with parameters is in the walk: the index of its link, the one the walk is at first; -1 for none.
@@ -10056,6 +10065,14 @@
             const at = Number(walk.at);
             if (at >= 0 && at < walk.links.length && matches(walk.links[at])) return at;
             return walk.links.findIndex(matches);
+        },
+        // Whether the walk no longer holds for the screen at path with parameters: neither in it nor its list as it was.
+        stale(walk, path, parameters) {
+            if (!walk) return false;
+            if (recordWalk.where(walk, path, parameters) >= 0) return false;
+            const list = moqui.parseHref(String(walk.list || ""));
+            const search = (obj) => moqui.objToSearch(Object.keys(obj || {}).sort().reduce((out, name) => { out[name] = obj[name]; return out; }, {}));
+            return !(recordWalk.pathOf(list.path) === recordWalk.pathOf(path) && search(list.query) === search(parameters));
         },
         // The url of the record delta from the one at index, on the same subscreen as path; null past the walk's ends.
         target(walk, index, delta, path) {
@@ -10086,6 +10103,11 @@
         }
     };
     moqui.recordWalk = recordWalk;
+    // a sign-out forgets the list the tab walked (sessionStorage outlives it); the next page load starts with none
+    moqui.beforeLogoutHooks.add(() => {
+        recordWalk.save(null);
+        if (rootVm() && "recordWalk" in rootVm()) rootVm().recordWalk = null;
+    });
 
     // The palette (design §1.5): a dialog at the top with one input and grouped results. The groups are palette.groups over
     // the root's shell data and the shellSearch answer, which is asked 250 ms after the text stops changing; the arrow keys
@@ -11323,7 +11345,7 @@
                 if (!event || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 const link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
                 if (!link || !link.closest(".tbody")) return;
-                const walk = recordWalk.fromLink(link, this.currentLinkPath);
+                const walk = recordWalk.fromLink(link, this.currentLinkUrl);
                 if (!walk) return;
                 this.recordWalk = walk;
                 recordWalk.save(walk);
@@ -11558,6 +11580,12 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
+            // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
+            currentLinkUrl() {
+                if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;
+                this.recordWalk = null;
+                recordWalk.save(null);
+            },
             // the bar at the top of the page while anything loads
             loading(count, before) {
                 if (!this.$q || !this.$q.loadingBar) return;

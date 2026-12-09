@@ -293,16 +293,19 @@ every app, another while its app is the current one (the first name of the path 
 global one of the same key. With chords for the current app, `g` waits for the next key and lists them on the message line
 (`Go to:  o=Orders  i=Invoices  /=Path`) for 3 seconds, or until a click or another screen: a chord's key goes to its
 screen (or runs its `palette` or `quickCreate` action); `/`, `g` again or Enter opens the path prompt; another character
-opens the prompt with it typed; Esc leaves it; a key with Ctrl or Alt, or a function key, does what it always does. With
-no chords `g` opens the prompt as before, and Modern's Ctrl+G always opens it. F1 lists the chords. Other keys of a
-keymap (`ctrl+k`, a single letter) are the browser's alone. Both schemes.
+opens the prompt with it typed; Esc leaves it;
+a key with Ctrl or Alt, or a function key, does what it always does. With no chords `g` opens the prompt as before, and
+Modern's Ctrl+G always opens it. F1 lists the chords. Other keys of a keymap (`ctrl+k`, a single letter) are the
+browser's alone. Both schemes.
 
 **Next and previous record** (F5). A row opened from a list (Enter, Right, a click) keeps the open links of the list's
 page: each row's link that Enter would follow, the ones to the same screen as the row opened, in the list's order, with
 the page's place in the whole list. While the screen shown is one of them (that screen, or a tab under it, with the
 link's parameters), the title line says where it is (`5 of 212`), the key line offers `[ ]=Prev/Next`, and `[` and `]`
 open the record before and after it, on the same tab. Past the first or last row of the page the list showed a message
-says so; the list's other pages are not asked for. On another screen `[` and `]` only say what they do. They are keys of
+says so; the list's other pages are not asked for. When fewer rows than the page has open the same screen (rows that
+open an order or an invoice), `n of m` counts those rows. Another screen, or the list found, sorted or paged again,
+drops the walk, as a login does; on a screen not in one `[` and `]` only say what they do. They are keys of
 the scheme (`record-prev`, `record-next` for a theme), so, like the other single keys, they are typed in a text field.
 Both schemes; the browser has the same keys ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client)).
 

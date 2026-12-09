@@ -59,6 +59,7 @@ return function render(_ctx, _cache) {
                   "label-wrapper": "",
                   id: "Edit_clock_display",
                   label: _ctx.ec.l10n.localize('Clock'),
+                  "compact-text": "",
                   modelValue: formProps.fields.clock,
                   "onUpdate:modelValue": $event => ((formProps.fields.clock) = $event),
                   display: formProps.fields.clock_display,
@@ -118,7 +119,7 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
         }, [
           _createVNode(_component_m_form, {
             name: 'Rows_'+_ctx.rowIndex,

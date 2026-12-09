@@ -898,6 +898,7 @@
                 class: cls(at(n, "currency-unit-field") ? "currency" : null, !at(n, "text") && !at(n, "currency-unit-field") && /I[dD]$/.test(name) ? "m-id" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (labelWrapper) labelAttr(n, out);
+            if (labelWrapper && st.textBox) out["compact-text"] = true;
             tipOf(n, out);
             if (dyn) {
                 const info = remote(n, at(n, "dynamic-transition"));
@@ -931,6 +932,7 @@
                 class: cls(align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (formKind === "form-single") labelAttr(n, out);
+            if (formKind === "form-single" && st.textBox) out["compact-text"] = true;
             tipOf(n, out);
             const text = "$mq.str(" + scopeRef(name + "_display") + ")";
             if (st.inForm) {
@@ -1085,7 +1087,7 @@
             }
             if (unavailable) out = unavailableWrap(n, unavailable, out, at(n, "text") ? exp(at(n, "text"), n, "text", true) : accessibleLabel);
             const wrapper = inField && linkType === "anchor" && n.parent && n.parent.parent && n.parent.parent.parent && n.parent.parent.parent.name === "form-single";
-            if (wrapper) out = "<m-field" + A({ ":label": titleExpr(n.parent), "read-only": true }) + ">" + out + "</m-field>";
+            if (wrapper) out = "<m-field" + A({ ":label": titleExpr(n.parent), "compact-text": st.textBox || null }) + ">" + out + "</m-field>";
             w(withCondition(n, out + (inField ? "" : "\n")));
         };
         const fieldName = (n) => (n.parent && n.parent.parent ? at(n.parent.parent, "name") : "");
@@ -1268,6 +1270,7 @@
             st.fieldForm = at(n, "name");
             st.owner = at(n, "owner-form");
             st.inForm = true;
+            st.textBox = false;
             st.inRow = false;
             st.inList = false;
             const skipStart = at(n, "skip-start") === "true" || !!st.owner;
@@ -1311,13 +1314,15 @@
             const shown = first(n.parent, "visible-when");
             return { ":required": "$mq.holds(" + whenArgs(requireWhen) + ")" + (shown ? "&&$mq.holds(" + whenArgs(shown) + ")" : "") };
         };
-        // A field sub whose widgets only show a value, as ScreenSupport's showsOnly (this module has no S): display, display-entity, an anchor link.
+        // A field sub whose widgets only show a value, as TemplateSupport's showsOnly: this code builds the template when it is first
+        // asked for, where neither T nor S is bound, so it keeps its own copy (display, display-entity, an anchor link).
         const showsOnly = (sub) => {
             const widgets = (sub.children || []).filter((kid) => kid.name && kid.name !== "set" && kid.name !== "visible-when" && kid.name !== "require-when");
             return widgets.length > 0 && widgets.every((kid) => kid.name === "display" || kid.name === "display-entity" || (kid.name === "link" && at(kid, "link-type") === "anchor"));
         };
         // shows: the field only shows a value (showsOnly): m-field-ro, as ScreenQvt.js writes it
         const fieldBox = (when, containerStyle, big, aiOff, shows) => {
+            st.textBox = !!shows && !big;
             let style = null;
             if (when) style = "$mq.shown(" + whenArgs(when) + ")";
             const box = big ? "big-row-item" : cls("q-ma-sm", shows ? "m-field-ro" : null, containerStyle || null);
@@ -2221,7 +2226,7 @@
             st.inRow = true;
             // the show-total row, which the component draws after the rows, is bold as the server-merged one is
             // in a list with a peek-url the row's index, by which the peek pane finds its key
-            w('<div class="tr" :class="{\'text-weight-bold\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") + ">");
+            w('<div class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") + ">");
             if (cfg.selection) w(selectionCell(cfg.selection));
             const formOpened = rowFormOpen(n, cfg, kids(n, "field"), opened);
             columnFieldLists.forEach((fields) => {

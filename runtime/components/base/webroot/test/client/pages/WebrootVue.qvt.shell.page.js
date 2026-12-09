@@ -270,65 +270,84 @@ test("a screen's key clicks its element, last of all the keys, and only in the o
 });
 
 // F5 (plans/MR-Upgrade-Framework.md): a link clicked in a list row keeps the links at its place in every row of the page, those to the
-// same screen, with the list's count and page; the record shown is found among them (or a subscreen of one), and [ and ] go to the
-// one before and after it on the same subscreen, never past the page.
+// same screen, with the list's count and page; the record shown is found among them (or a subscreen of one), and the shell's own [ and ]
+// go to the one before and after it on the same subscreen, never past the page. A column whose rows link different screens counts the
+// links kept; a screen neither in the walk nor its list as it was drops it.
 test("a record opened from a list row walks that list's page: where it is of the whole list, and the one before and after it", () => {
     const walk = moqui.recordWalk;
+    const options = qvt.rootOptions({});
     const host = document.createElement("div");
-    const row = (id, customer) => '<div class="tr"><div class="td"><form><fieldset><a href="/qapps/app/Order?orderId=' + id + '">' + id + "</a>" +
-        "</fieldset></form></div>" + '<div class="td">' + (customer ? '<a href="/qapps/app/Party?partyId=' + customer + '">' + customer + "</a>" : "none") + "</div></div>";
+    const row = (id, customer, extra) => '<div class="tr"><div class="td"><form><fieldset><a href="/qapps/app/Order?orderId=' + id + '">' + id + "</a>" +
+        "</fieldset></form></div>" + '<div class="td">' + (customer ? '<a href="/qapps/app/Party?partyId=' + customer + '">' + customer + "</a>" : "none") + "</div>" +
+        '<div class="td">' + (extra || "") + "</div></div>";
     host.innerHTML = '<div class="table q-table" data-count="212" data-page-index="1" data-page-size="3"><div class="thead"><div class="tr"><div class="th">Order</div></div></div>' +
-        '<div class="tbody"><div class="tr first"><div class="td"><a href="/qapps/app/Order?orderId=F">F</a></div></div>' + row("O4", "P1") + row("O5") +
-        '<div class="tr"><div class="td"><a href="/qapps/app/Orders?statusId=X">filter</a></div></div>' + row("O6", "P2") +
-        '<div class="tr text-weight-bold"><div class="td"><a href="/qapps/app/Order?orderId=T">total</a></div></div></div></div>';
+        '<div class="tbody"><div class="tr first"><div class="td"><a href="/qapps/app/Order?orderId=F">F</a></div></div>' +
+        row("O4", "P1", '<a href="/qapps/app/Orders?statusId=X">filter</a>') + row("O5") + row("O6", "P2") +
+        '<div class="tr text-weight-bold m-total-row"><div class="td"><a href="/qapps/app/Order?orderId=T">total</a></div></div></div></div>';
     document.body.appendChild(host);
-    const storage = { items: {}, getItem(key) { return this.items[key] === undefined ? null : this.items[key]; }, setItem(key, value) { this.items[key] = String(value); },
-        removeItem(key) { delete this.items[key]; } };
+    const links = Array.from(host.querySelectorAll(".tbody a"));
+    const at = (text) => links.find((link) => link.textContent === text);
+    // the shell, as far as [ and ] use it
+    const vm = { labels: Object.assign({}, qvt.shellLabels), recordWalk: null, currentLinkPath: "/qapps/app/Orders", currentParameters: { statusId: "Open" },
+        currentLinkUrl: "/qapps/app/Orders?statusId=Open", currentAppQuickCreate: [], notes: [], urls: [],
+        addNotify(message) { this.notes.push(message); }, setUrl(url) { this.urls.push(url); } };
+    Object.defineProperty(vm, "recordWalkAt", { get: () => options.computed.recordWalkAt.call(vm) });
+    Object.defineProperty(vm, "recordWalkText", { get: () => options.computed.recordWalkText.call(vm) });
+    vm.stepRecord = (delta) => options.methods.stepRecord.call(vm, delta);
+    const go = (path, parameters) => {
+        vm.currentLinkPath = path;
+        vm.currentParameters = parameters;
+        options.watch.currentLinkUrl.call(vm);
+    };
+    keymap.scopes.length = 0;
+    const off = keymap.registerScope("global", options.methods.shellKeyBindings.call(vm));
+    const input = document.createElement("input");
+    host.appendChild(input);
     try {
-        const opened = host.querySelectorAll(".tbody a")[3];
-        assert.equal(opened.textContent, "O5");
-        const order = walk.fromLink(opened, "/qapps/app/Orders");
-        assert.deepEqual(order, { list: "/qapps/app/Orders", links: ["/qapps/app/Order?orderId=O4", "/qapps/app/Order?orderId=O5", "/qapps/app/Order?orderId=O6"],
-            at: 1, offset: 3, total: 212 });
-        // the customer column walks its own links; a link back to the list's screen (a filter) and a link outside a row walk nothing
-        assert.deepEqual(walk.fromLink(host.querySelectorAll(".tbody a")[2], "/qapps/app/Orders").links, ["/qapps/app/Party?partyId=P1", "/qapps/app/Party?partyId=P2"]);
-        assert.equal(walk.fromLink(host.querySelector('a[href*="statusId"]'), "/qapps/app/Orders"), null);
-        assert.equal(walk.fromLink(host.querySelector(".tr.first a"), "/qapps/app/Orders"), null);
-        // where the screen shown is: the record or a subscreen of it with its parameters, not another record nor a lookalike path
-        assert.equal(walk.where(order, "/qapps/app/Order", { orderId: "O5" }), 1);
-        assert.equal(walk.where(order, "/qapps/app/Order/Items", { orderId: "O6", tab: "x" }), 2);
-        assert.equal(walk.where(order, "/qapps/app/Order", { orderId: "O9" }), -1);
-        assert.equal(walk.where(order, "/qapps/app/OrderItems", { orderId: "O5" }), -1);
-        assert.equal(walk.text(order, 1, "{n} of {total}"), "5 of 212");
-        assert.equal(walk.target(order, 1, 1, "/qapps/app/Order/Items"), "/qapps/app/Order/Items?orderId=O6");
-        assert.equal(walk.target(order, 1, -1, "/qapps/app/Order"), "/qapps/app/Order?orderId=O4");
-        assert.equal(walk.target(order, 2, 1, "/qapps/app/Order"), null);
-        assert.equal(walk.target(order, 0, -1, "/qapps/app/Order"), null);
-        // kept for the tab
-        walk.save(order, storage);
-        assert.deepEqual(walk.load(storage), order);
-        walk.save(null, storage);
-        assert.equal(walk.load(storage), null);
-        // [ and ] are the shell's, before any screen key: on only while the screen is in a walk, and never typed into a field
-        keymap.scopes.length = 0;
-        let at = 1;
-        const stepped = [];
-        const off = keymap.registerScope("global", [
-            { keys: "[", action: "recordPrevious", label: "Previous record", when: () => at >= 0, run: () => { stepped.push(-1); return true; } },
-            { keys: "]", action: "recordNext", label: "Next record", when: () => at >= 0, run: () => { stepped.push(1); return true; } }]);
-        const input = document.createElement("input");
-        host.appendChild(input);
-        try {
-            assert.equal(keymap.handle(key("]"), 1000), true);
-            assert.equal(keymap.handle(key("["), 1000), true);
-            assert.equal(keymap.handle(key("]", { target: input }), 1000), false);
-            at = -1;
-            assert.equal(keymap.handle(key("]"), 2000), false);
-            assert.deepEqual(stepped, [1, -1]);
-        } finally {
-            off();
-        }
+        // a click on the second row's order: the whole list's place
+        options.methods.onListLinkClick.call(vm, { button: 0, target: at("O5") });
+        assert.deepEqual(vm.recordWalk, { list: "/qapps/app/Orders?statusId=Open", links: ["/qapps/app/Order?orderId=O4", "/qapps/app/Order?orderId=O5",
+            "/qapps/app/Order?orderId=O6"], at: 1, offset: 3, total: 212 });
+        assert.deepEqual(walk.load(), vm.recordWalk, "kept for the tab");
+        go("/qapps/app/Order", { orderId: "O5" });
+        assert.equal(vm.recordWalkText, "5 of 212");
+        assert.equal(keymap.handle(key("]"), 1000), true);
+        assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6"]);
+        go("/qapps/app/Order/Items", { orderId: "O6", tab: "x" });
+        assert.equal(vm.recordWalkText, "6 of 212");
+        // past the page's last row: a message; typed into a field: nothing
+        assert.equal(keymap.handle(key("]"), 2000), true);
+        assert.deepEqual([vm.urls.length, vm.notes], [1, [vm.labels.recordLastOfPage]]);
+        assert.equal(keymap.handle(key("[", { target: input }), 3000), false);
+        assert.equal(keymap.handle(key("["), 4000), true);
+        assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6", "/qapps/app/Order/Items?orderId=O5"]);
+        // back on the list as it was: kept; the list found again: dropped, and a record of it then has no place and no keys
+        go("/qapps/app/Orders", { statusId: "Open" });
+        assert.ok(vm.recordWalk);
+        go("/qapps/app/Orders", { statusId: "Held" });
+        assert.equal(vm.recordWalk, null);
+        assert.equal(walk.load(), null);
+        go("/qapps/app/Order", { orderId: "O5" });
+        assert.equal(vm.recordWalkText, "");
+        assert.equal(keymap.handle(key("]"), 5000), false);
+        // the customer column links two of the three rows: counted among themselves; a filter link and a special row walk nothing
+        go("/qapps/app/Orders", { statusId: "Open" });
+        vm.currentLinkUrl = "/qapps/app/Orders?statusId=Open";
+        const customers = walk.fromLink(at("P2"), vm.currentLinkUrl);
+        assert.deepEqual([customers.links, customers.at, customers.offset, customers.total],
+            [["/qapps/app/Party?partyId=P1", "/qapps/app/Party?partyId=P2"], 1, 0, 2]);
+        assert.equal(walk.text(customers, 1, vm.labels.recordOf), "2 of 2");
+        assert.equal(walk.fromLink(at("filter"), vm.currentLinkUrl), null);
+        assert.equal(walk.fromLink(at("F"), vm.currentLinkUrl), null);
+        assert.equal(walk.fromLink(at("total"), vm.currentLinkUrl), null);
+        assert.equal(walk.target(customers, 1, 1, "/qapps/app/Party"), null);
+        // where: another record, or a path that only starts the same, is not in the walk
+        const orders = walk.fromLink(at("O4"), vm.currentLinkUrl);
+        assert.equal(walk.where(orders, "/qapps/app/Order", { orderId: "O9" }), -1);
+        assert.equal(walk.where(orders, "/qapps/app/OrderItems", { orderId: "O4" }), -1);
     } finally {
+        off();
+        walk.save(null);
         host.remove();
     }
 });

@@ -17,7 +17,10 @@
 //! row's [`row_link_target`] to the same screen as the row opened, in the list's order, with the page's place in the
 //! whole list. While the screen shown is one of them (its path, or a subscreen of it, with the link's parameters), the
 //! title line says where (`3 of 212`) and `[` and `]` open the one before and after it, on the same subscreen. The walk
-//! is the page the list showed: past its first or last row the list's next page is not asked for.
+//! is the page the list showed: past its first or last row the list's next page is not asked for. When it keeps fewer
+//! links than the page has rows (a column whose rows open different screens), `n of m` counts the links kept, not the
+//! list. A screen that is neither in the walk nor its list as it was (another screen, or the list found, sorted or
+//! paged again) drops it.
 
 use crate::link::row_link_target;
 use crate::model::{ListRow, Paging};
@@ -28,6 +31,8 @@ use super::Session;
 /// The open links of the list a record was opened from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordWalk {
+    /// The list screen the rows were opened from, with its parameters.
+    pub list: Location,
     /// Each row's open link, as the server wrote it, in the list's order.
     pub links: Vec<String>,
     /// The row opened, or stepped to since.
@@ -39,9 +44,10 @@ pub struct RecordWalk {
 }
 
 impl RecordWalk {
-    /// The walk of a list's page whose row `at` is opened, on the list screen `here`. None when that row has no link to
-    /// another screen, or the list has one row.
-    pub fn of_page(rows: &[ListRow], at: usize, here: &str, paging: &Paging) -> Option<Self> {
+    /// The walk of a list's page whose row `at` is opened, on the list screen at `list`. None when that row has no link
+    /// to another screen, or fewer than two rows' links are kept.
+    pub fn of_page(rows: &[ListRow], at: usize, list: &Location, paging: &Paging) -> Option<Self> {
+        let here = list.path.as_str();
         let (_, opened) = row_link_target(rows.get(at)?, here)?;
         let target = path_of(opened);
         if crate::link::same_screen(opened, here) {
@@ -62,16 +68,35 @@ impl RecordWalk {
             links.push(url.to_string());
         }
         let at = place?;
-        let offset = usize::try_from(paging.index)
-            .unwrap_or(0)
-            .saturating_mul(usize::try_from(paging.size).unwrap_or(0));
-        let total = usize::try_from(paging.count).unwrap_or(0).max(offset + links.len());
-        (total > 1).then_some(Self {
+        if links.len() < 2 {
+            return None;
+        }
+        // every row of the page kept: its place in the whole list; else in the links kept
+        let rows = rows.iter().filter(|row| !row.total).count();
+        let (offset, total) = if links.len() < rows {
+            (0, links.len())
+        } else {
+            let offset = usize::try_from(paging.index)
+                .unwrap_or(0)
+                .saturating_mul(usize::try_from(paging.size).unwrap_or(0));
+            (
+                offset,
+                usize::try_from(paging.count).unwrap_or(0).max(offset + links.len()),
+            )
+        };
+        Some(Self {
+            list: list.clone(),
             links,
             at,
             offset,
             total,
         })
+    }
+
+    /// Whether the walk no longer holds at `location`: neither in it nor its list as it was.
+    pub fn stale(&self, location: &Location) -> bool {
+        self.place(location).is_none()
+            && (trimmed(&location.path) != trimmed(&self.list.path) || location.parameters != self.list.parameters)
     }
 
     /// Where the screen at `location` is: the index of its link, the one the walk is at first.
@@ -142,12 +167,20 @@ fn trimmed(path: &str) -> &str {
 impl Session {
     /// Keep the walk of a list whose row `at` opens (before the row's link is followed).
     pub(super) fn keep_walk(&mut self, list: &str, at: usize) {
-        let here = self.nav.location().path;
+        let here = self.nav.location();
         let Some(form_list) = self.list(list) else {
             return;
         };
         if let Some(walk) = RecordWalk::of_page(&form_list.rows, at, &here, &form_list.paging) {
             self.walk = Some(walk);
+        }
+    }
+
+    /// A screen came: a walk it is neither in nor the list of is dropped.
+    pub(super) fn check_walk(&mut self) {
+        let here = self.nav.location();
+        if self.walk.as_ref().is_some_and(|walk| walk.stale(&here)) {
+            self.walk = None;
         }
     }
 
@@ -201,6 +234,7 @@ mod tests {
 
     fn walk() -> RecordWalk {
         RecordWalk {
+            list: Location::of_url("/apps/app/Orders?statusId=Open"),
             links: vec![
                 "/apps/app/Order?orderId=O1".to_string(),
                 "/apps/app/Order?orderId=O2".to_string(),
@@ -243,5 +277,58 @@ mod tests {
         };
         assert_eq!(walk.place(&lookalike), None);
         assert!(!walk.whole_list_ends(-1) && !walk.whole_list_ends(1));
+        // the list as it was, or a record of it, keeps the walk; another screen, or the list found again, drops it
+        assert!(!walk.stale(&Location::of_url("/apps/app/Orders?statusId=Open")));
+        assert!(!walk.stale(&on_items));
+        assert!(walk.stale(&Location::of_url("/apps/app/Orders?statusId=Held")));
+        assert!(walk.stale(&other));
+    }
+
+    fn rows(json: &str) -> Vec<ListRow> {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// Rows that open different screens keep only the opened one's, counted among themselves; one kept is no walk.
+    #[test]
+    fn a_page_whose_rows_open_other_screens_counts_the_links_kept() {
+        let link = |id: &str, url: &str| {
+            format!(r#"{{"cells": [{{"t": "link", "id": "{id}", "text": "{id}", "url": "{url}"}}]}}"#)
+        };
+        let page = rows(&format!(
+            "[{}, {}, {}, {}]",
+            link("a", "/apps/app/Order?orderId=O1"),
+            link("b", "/apps/app/Invoice?invoiceId=I1"),
+            link("c", "/apps/app/Order?orderId=O2"),
+            r#"{"cells": ["9.00"], "total": true}"#
+        ));
+        let list = Location::of_url("/apps/app/Docs");
+        let paging = Paging {
+            index: 3,
+            size: 3,
+            count: 212,
+            ..Paging::default()
+        };
+        let orders = RecordWalk::of_page(&page, 2, &list, &paging).unwrap();
+        assert_eq!((orders.at, orders.offset, orders.total), (1, 0, 2));
+        assert_eq!(orders.text(1), "2 of 2");
+        assert_eq!(RecordWalk::of_page(&page, 1, &list, &paging), None);
+        // every row kept: its place in the whole list
+        let all = rows(&format!(
+            "[{}, {}]",
+            link("a", "/apps/app/Order?orderId=O1"),
+            link("c", "/apps/app/Order?orderId=O2")
+        ));
+        let paging = Paging {
+            index: 3,
+            size: 2,
+            count: 212,
+            ..Paging::default()
+        };
+        assert_eq!(
+            RecordWalk::of_page(&all, 1, &list, &paging)
+                .map(|walk| walk.text(walk.at))
+                .as_deref(),
+            Some("8 of 212")
+        );
     }
 }
