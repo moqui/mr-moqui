@@ -159,11 +159,11 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 | Command | |
 | --- | --- |
 | `look` | the screen again |
-| `key <chord>...` | keys, as `F10`, `Enter`, `Esc`, `Tab`, `Shift+Tab`, `Down`, `Ctrl+K`, `Alt+M`, `F4` |
+| `key <chord>...` | keys, as `F10`, `Enter`, `Esc`, `Tab`, `Shift+Tab`, `Down`, `Ctrl+K`, `Alt+M`, `F4`; a letter keeps its case, so `key L` (or `key Shift+L`) presses a screen's capital key and `key l` its small one |
 | `type <text>` | characters as typed; `\r` is Enter, `\t` is Tab, `\s` a space; the text is trimmed, so a space at its start or end is `\s` (or `\ ` at the start) |
 | `go <path[?query]>` | go to a screen |
 | `focus <element>` | move the focus |
-| `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
+| `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow; a radio takes an option's value or label. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
 | `do <element>` | focus and press Enter: a button, link, dialog button, menu (a submit button by its text); a subscreen tab by its title (one past the ninth too, which has no number key); with a confirm open, `do Yes` answers it |
 | `do Find [list]` | open a list's find fields (as `f` on the list), and with the find open, find: the list again with the fields set, each with its own operator, and none of an empty field's flags |
 | `find <text>` | move to the text on the screen, a list or tree row's included (it becomes the current row), and a button menu by its items; then `key Right` follows the row's link (an agent's keys are Classic unless `--keys modern`). A subscreen tab is no stop: `find` names it and how it opens |
@@ -174,7 +174,8 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 
 An element is its id, its number from `elements` (`#3`), or its label: the same label first, then the one label that
 holds the text as whole words, ignoring case (`No` does not name `Notify`; words held by two labels name neither, and
-the answer lists them). `do` on a check or radio is refused: set it. `set` takes the longest run of leading words that names an element, so `set Thru Date 2026-10-21
+the answer lists them). `do` on a check or radio is refused: set it. A multiple drop-down takes its choices' values or labels separated by
+commas, and `set` closes the list it opened whatever it chose, in the row editor too. `set` takes the longest run of leading words that names an element, so `set Thru Date 2026-10-21
 00:53` needs no quotes. An answer is:
 
 ```

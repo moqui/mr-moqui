@@ -930,3 +930,87 @@ fn help_and_elements_give_the_screens_keys_and_brackets_walk_the_list() {
     let help = agent.run("help").text;
     assert!(help.contains("[ ]  (2 of 2)"), "{help}");
 }
+
+const CASED_KEYS_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Cased", "title": "Cased" },
+  "c": [ { "t": "link", "id": "lower", "text": "Lines", "url": "/apps/app/Lines", "shortcut": "l" },
+         { "t": "link", "id": "upper", "text": "Labels", "url": "/apps/app/Labels", "shortcut": "L" } ]
+}"#;
+
+/// Round 2 terminal fixes: `key L` and `key Shift+L` press a capital screen key as `type L` does, and `key l` the
+/// small one; a chord with Ctrl ignores the letter's case.
+#[test]
+fn key_presses_a_capital_screen_key() {
+    let went = |chord: &str| {
+        let link = FakeLink::from_json(&[CASED_KEYS_JSON]).unwrap();
+        let mut agent = Agent::open(link.clone(), "/apps/app/Cased", 100, 30);
+        let answer = agent.run(&format!("key {chord}"));
+        assert!(answer.ok, "{}", answer.text);
+        link.calls().into_iter().find_map(|call| match call {
+            LinkCall::Level { path, .. } if path != "/apps/app/Cased" => Some(path),
+            _ => None,
+        })
+    };
+    assert_eq!(went("L").as_deref(), Some("/apps/app/Labels"));
+    assert_eq!(went("Shift+L").as_deref(), Some("/apps/app/Labels"));
+    assert_eq!(went("shift+l").as_deref(), Some("/apps/app/Labels"));
+    assert_eq!(went("l").as_deref(), Some("/apps/app/Lines"));
+    let ctrl = moqui_tui::KeyPress::parse("Ctrl+K").unwrap();
+    assert_eq!(ctrl, moqui_tui::KeyPress::with_ctrl(moqui_tui::Key::Char('k')));
+}
+
+/// Round 2 terminal fixes: `set` on a radio chooses its option by value or label, as the arrow keys do; an option it
+/// does not have is refused with the ones it has.
+#[test]
+fn set_chooses_a_radios_option_by_value_or_label() {
+    let link = FakeLink::from_json(&[CANCEL_EVENT_JSON]).unwrap();
+    let mut agent = Agent::open(link, "/event", 100, 30);
+    let by_label = agent.run("set EventCancel.scope this and following");
+    assert!(by_label.ok, "{}", by_label.text);
+    assert_eq!(agent.session().buffer("EventCancel.scope"), "following");
+    let by_value = agent.run("set EventCancel.scope this");
+    assert!(by_value.ok, "{}", by_value.text);
+    assert_eq!(agent.session().buffer("EventCancel.scope"), "this");
+    let none = agent.run("set EventCancel.scope never");
+    assert!(!none.ok, "{}", none.text);
+    assert!(none.text.contains("This event, This and following"), "{}", none.text);
+    assert_eq!(agent.session().buffer("EventCancel.scope"), "this");
+}
+
+const ROW_DROP_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/items", "title": "Items" },
+  "c": [ { "t": "formList", "id": "Items", "name": "Items", "transitionUrl": "/items/update",
+    "columns": [{ "title": "Item" }, { "title": "Type" }, { "title": "" }],
+    "rows": [ { "id": "R1", "cells": [ "Item one",
+        { "t": "field", "id": "Items.type.R1", "name": "itemTypeEnumId", "title": "Type",
+          "w": { "kind": "dropDown", "value": "ItemFee", "options": [ { "value": "ItemFee", "label": "Fee" }, { "value": "ItemTax", "label": "Tax" } ] } },
+        { "t": "field", "id": "Items.tags.R1", "name": "tags", "title": "Tags",
+          "w": { "kind": "dropDown", "value": "", "multiple": true,
+                 "options": [ { "value": "FY", "label": "Fiscal Year" }, { "value": "FBW", "label": "Fiscal Bi-Week" }, { "value": "Q", "label": "Quarter" } ] } },
+        { "t": "field", "id": "Items.update.R1", "name": "update", "title": "Update", "w": { "kind": "submit", "text": "Update" } } ],
+      "hidden": [{ "name": "itemId", "value": "R1" }] } ] } ]
+}"#;
+
+/// Round 2 terminal fixes: `set` on a drop-down in the row editor chooses and closes its list, leaving the row editor; a
+/// multiple one takes its choices by label or value, separated by commas (it chose the wrong one and left its list open).
+#[test]
+fn set_on_the_row_editors_drop_down_closes_its_list() {
+    let link = FakeLink::from_json(&[ROW_DROP_JSON]).unwrap();
+    let mut agent = Agent::open(link, "/items", 100, 30);
+    assert!(agent.run("focus Items").ok);
+    let edit = agent.run("key e");
+    assert!(edit.text.contains("overlay row editor"), "{}", edit.text);
+    let set = agent.run("set Type Tax");
+    assert!(set.ok, "{}", set.text);
+    assert_eq!(agent.session().buffer("Items.type.R1"), "ItemTax");
+    assert!(set.text.contains("overlay row editor"), "{}", set.text);
+    let many = agent.run("set Tags Fiscal Year, Q");
+    assert!(many.ok, "{}", many.text);
+    assert_eq!(agent.session().buffer("Items.tags.R1"), "FY,Q");
+    assert!(many.text.contains("overlay row editor"), "{}", many.text);
+    let none = agent.run("set Tags Monthly");
+    assert!(!none.ok && none.text.contains("overlay row editor"), "{}", none.text);
+    assert_eq!(agent.session().buffer("Items.tags.R1"), "FY,Q");
+}
