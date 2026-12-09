@@ -1715,9 +1715,11 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   agent leg ([Call-Agent, Assist in calls](../interfaces/Call-Agent.md#assist-in-calls)), and every leg is told that
   Assist is listening, even when captions were on already: a browser in the captions' notice from the media node, a
   phone by Assist's own prompt (three rising tones, then `calls/assist@prompt-audio`, else `calls/assist@prompt-text`
-  spoken by the prompts from text; by default "Assist is listening: the hosts can ask it questions by name."), after
-  the captions' prompt when the captions came on with it. A phone that answers while Assist listens hears both. Each
-  is logged as a `CallCaptionsNotice` with `assist` Y and the prompts a phone heard (`phonePrompts`;
+  spoken by the prompts from text; by default "Assist is listening: the hosts, and the members they choose, can ask it by name"), after
+  the captions' prompt when the captions came on with it. A phone that answers while Assist listens hears both. The
+  default text is the browser notice's own words, localized in the server's default locale (a phone has no locale).
+  Each time Assist comes on the legs are told again, even within one run of the captions: each notice is logged as a
+  `CallCaptionsNotice` with `assist` Y, the start it told of (`assistStartedDate`) and the prompts a phone heard (`phonePrompts`;
   [Call recording, The notice and consent](../interfaces/Call-Recording.md#the-notice-and-consent)). Refused for a member (`notAllowed`), in an end-to-end encrypted call
   (`encrypted`), with no chat room Assist can join (`noRoom`: none, or a direct room, whose members are fixed), no voice (`calls/agent@url`, `noVoice`) or no Assist agent (`noAssist`).
   A host turns it off (`stop#CallAssist`; a member is refused); turning the captions off turns it off too, and so does
@@ -1739,10 +1741,23 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   even when the chunk before it was cut at five seconds and nothing followed (the captions carry that end with no text),
   and by time a little after the pause when an end is lost; a chunk the provider failed on lets what the leg said go.
   The media node hands what legs said to `hear#CallAssist` one at a time, in order, so the name alone is remembered
-  before the words after it are heard. It is remembered as a `CallAssistNamed` row (the call, the leg, when its window
-  ends), not in a node's memory, so a cluster or an edge node's link that sends the next words to another node still
-  takes them as the request; the next words take the row, one past its time counts for nothing (and goes with the
-  call's next name alone), and Assist going off takes the call's rows.
+  before the words after it are heard.
+- **One node hears a call.** The "Yes?" turns and the speaking order (below) are in the memory of the node that runs
+  `hear#CallAssist`, so a call's hearing stays on one node. On a media node that is a member of the cluster it runs
+  there. An edge node's link delegates it to a member of the local cluster, picked by the call; that member changes
+  only when the members do. The member that hears the call is kept on its captions (`CallCaptions.assistNodeId`): the
+  first hearing takes it, and another member given what a leg said sends it there (the cluster's `call-assist` topic)
+  and answers `forwarded`. The first member hears it next in the order it came. When that member is not live, the one
+  given the words takes the call over. Two that take it at once leave the last one written, and the other sends on
+  from its next hearing. Assist going off clears it. A send that fails is heard where it arrived (logged). This was
+  chosen over moving the order into the agent leg's worker: the worker would then have to know each run's turns, and
+  would need a timeout for a node that died mid-answer.
+- **The window** after the name alone is a `CallAssistNamed` row (the call, the leg, when its window ends), so a member
+  that takes the call over still has it. Its end is written and read by the database's clock (`cluster::db_now`), so a
+  node whose clock is off reads it as the node that wrote it. The next words take the row (only the hearing whose
+  delete removed it has the request). One past its time counts for nothing and goes with the call's next name alone.
+  Assist going off takes the call's rows, a leg leaving its own, and the hourly `expire#Recordings` any left an hour
+  past their end. A window that cannot be read or deleted is logged and counts as none.
 - **The run** is the director's own Assist, as a chat mention is: the agent `assist` as the director, on the chat
   surface, in their conversation in the call's room. So it has their permissions, their quota and the Constitution,
   needs `AgentUse` (else a line in the chat says so). Its context says it is answering aloud in a call, in a few plain

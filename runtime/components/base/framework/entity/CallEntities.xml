@@ -642,6 +642,13 @@ along with this software (see the LICENSE.md file). If not, see
             leaves the call, however, Assist is off (note#AssistLeft)</description></field>
         <field name="assistAddedMember" type="text-indicator"><description>Y: start#CallAssist added Assist's chat user to
             the call's room, so turning Assist off takes it out again; a member before keeps its membership</description></field>
+        <field name="assistStartedDate" type="date-time"><description>When Assist last came on in the call: each time it
+            does every leg is told (a CallCaptionsNotice of that assistStartedDate), even within one captions run; kept
+            when it goes off</description></field>
+        <field name="assistNodeId" type="id"><description>The cluster member that hears the call while Assist listens
+            (hear#CallAssist, call_assist.rs route): taken by the first hearing, and by another member when that one is
+            not live; what another member is given is sent there, so one node keeps the call's "Yes?" turns and
+            speaking order. Cleared when Assist goes off</description></field>
         <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
             (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/Machine-Learning.md §2.9):
             the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>
@@ -674,6 +681,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="providerLocal" type="text-indicator"/>
         <field name="assist" type="text-indicator"><description>Y: the notice said Assist listens (Assist in calls); a leg
             told of captions before Assist came on gets a second notice with it</description></field>
+        <field name="assistStartedDate" type="date-time"><description>With assist Y, the CallCaptions.assistStartedDate the
+            notice told of: a leg gets one notice each time Assist comes on</description></field>
         <field name="phonePrompts" type="text-short"><description>The prompts a phone leg was played with this notice, in
             order, comma separated: captions (its tones and calls/captions@prompt-audio or prompt-text), assist (Assist's
             own, calls/assist@prompt-audio or prompt-text); empty for a browser's leg</description></field>
@@ -686,10 +695,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CallAssistNamed" package="moqui.call" use="transactional" cache="never">
         <description>Assist in calls (plans/Machine-Learning.md §2.8): a leg whose person said their assistant's name alone,
-            answered "Yes?", and until when that leg's next words are the request (hear#CallAssist, call_assist.rs). Kept
-            here, not in a node's memory, so the next words count on whichever node hears them (a cluster, an edge node's
-            link). hear#CallAssist reads and deletes the leg's row; one past its untilDate counts for nothing and goes when
-            the call's next name alone is heard, and Assist going off takes the call's rows.</description>
+            answered "Yes?", and until when that leg's next words are the request (hear#CallAssist, call_assist.rs). One
+            member hears a call (CallCaptions.assistNodeId); kept here, not in its memory, so a member that takes the
+            call's hearing over still has the window. hear#CallAssist reads and deletes the leg's row; one past its untilDate (the database's clock) counts for
+            nothing and goes when the call's next name alone is heard; Assist going off takes the call's rows, the leg
+            leaving its own, and the hourly expire#Recordings any left an hour past its untilDate.</description>
         <field name="callSessionId" type="id" is-pk="true"/>
         <field name="callLegId" type="id" is-pk="true"/>
         <field name="untilDate" type="date-time"><description>When the window ends: the name alone and ten seconds</description></field>

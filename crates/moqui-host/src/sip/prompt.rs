@@ -23,8 +23,11 @@
 //! into the 48 kHz WAV the engine plays, through `moqui_core::service::speech::text_prompt`, which keeps it under
 //! `runtime/tmp/speech-prompts` by text, voice (`calls@prompt-voice`) and model version, so it is spoken once and again
 //! only when the model or voice changes. A text that cannot be spoken (nothing bound, a model not downloaded, a
-//! failure) is logged as a warning and the prompt plays as it would without it: never a broken call.
+//! failure) is logged and the prompt plays as it would without it: never a broken call. Nothing bound to `speak` is
+//! a deployment's choice, so it is a warning once and then debug ([`unspoken_is_warned`]); the others warn each time.
+//! A notice's text is localized first ([`notice_text`]): a phone leg has no locale, so the server's default.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::leg::Prompt;
@@ -168,14 +171,39 @@ pub(crate) fn text_audio(
         ..Default::default()
     };
     let spoken = moqui_core::service::speech::text_prompt(factory, &request)
-        .map_err(|error| error.to_string())
-        .and_then(|prompt| moqui_audio::wav::read_48k(&prompt.wav, max_seconds));
+        .map_err(|error| (error.code, error.to_string()))
+        .and_then(|prompt| moqui_audio::wav::read_48k(&prompt.wav, max_seconds).map_err(|error| ("failed", error)));
     match spoken {
         Ok(pcm) if !pcm.is_empty() => Some(pcm),
         Ok(_) => None,
-        Err(error) => {
+        Err((code, error)) if unspoken_is_warned(code, &UNBOUND_WARNED) => {
             tracing::warn!("SIP: a prompt's text ({purpose}) was not spoken, it plays without it: {error}");
             None
         }
+        Err((_, error)) => {
+            tracing::debug!("SIP: a prompt's text ({purpose}) was not spoken, it plays without it: {error}");
+            None
+        }
     }
+}
+
+/// Whether nothing bound to `speak` was warned of in this process.
+static UNBOUND_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a text not spoken for the reason `code` is a warning: every failure, but nothing bound to `speak`
+/// (`notConfigured`, or `notBuiltIn` in a binary without the agent runtime) once per process (`warned`), as that is a
+/// deployment that plays its notices' tones alone, on every call.
+pub(crate) fn unspoken_is_warned(code: &str, warned: &AtomicBool) -> bool {
+    if matches!(code, "notConfigured" | "notBuiltIn") {
+        return !warned.swap(true, Ordering::Relaxed);
+    }
+    true
+}
+
+/// A notice's text as a phone leg hears it: localized (a `LocalizedMessage`) in the server's default locale, as a phone
+/// leg has no locale of its own; the browser's notice is the same words in the user's.
+pub(crate) fn notice_text(factory: &Arc<ExecutionContextFactory>, text: &str) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::l10n::localize(text.trim()).unwrap_or_else(|_| text.trim().to_string())
 }

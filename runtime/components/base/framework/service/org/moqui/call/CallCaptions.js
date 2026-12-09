@@ -14,7 +14,7 @@
 // list (setAssistDirector), a guest never; what a director asks their own assistant by name is decided and run by
 // hear#CallAssist (moqui-llm call_assist.rs). Stopping the captions stops Assist too, and so does its leg leaving the
 // call however it does (assistLeft: its worker gone, a host's removal, the call's end). Turning it off takes back the
-// room membership turning it on added. Every leg is told when it comes on: the media node's notice to the browsers, a
+// room membership turning it on added. Every leg is told each time it comes on: the media node's notice to the browsers, a
 // phone Assist's own prompt (calls/assist@prompt-audio or prompt-text), each logged as a CallCaptionsNotice with assist Y.
 //
 // A kept transcript (plans/Machine-Learning.md §2.9, D7): a host turns on "Keep a transcript" (startTranscript), or the
@@ -44,8 +44,8 @@ const TRANSCRIPT_OFF = { transcriptOn: 'N', transcriptPauseReason: null }
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** The agent that answers in calls: the system Assist, by its chat user. */
 const ASSIST_AGENT = 'assist'
-/** Assist off: the fields of CallCaptions that say it is on. */
-const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: null, assistAddedMember: null }
+/** Assist off: the fields of CallCaptions that say it is on (assistStartedDate stays, so a start after it is later). */
+const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: null, assistAddedMember: null, assistNodeId: null }
 
 /** The media protection captions work with: hop-by-hop DTLS-SRTP through the SFU. Anything else is end to end. */
 const SERVER_READABLE = ['', 'dtls-srtp']
@@ -149,15 +149,19 @@ function pushState(session, captions) {
 
 /**
  * A leg gets the captions notice (row: the CallCaptions turned on), logged as a CallCaptionsNotice once per turning on,
- * and once more when Assist comes on while they are (assist Y). A phone hears prompts (VoiceServices.notify#PhoneLeg):
- * the captions' when it was not told of these captions yet, then Assist's own while Assist listens (§2.8); a browser
- * has the rtc frame from the media node. Out: the prompts a phone was played, in order (logged on the notice too).
+ * and once more each time Assist comes on while they are (assist Y, of that assistStartedDate: off and on again in one
+ * captions run tells the legs again). A phone hears prompts (VoiceServices.notify#PhoneLeg): the captions' when it was
+ * not told of these captions yet, then Assist's own while Assist listens (§2.8); a browser has the rtc frame from the
+ * media node. Out: the prompts a phone was played, in order (logged on the notice too).
  */
 function noticeLeg(row, leg) {
   const assist = row.assistOn === 'Y'
   const notices = Array.from(find(NOTICE).condition({ callSessionId: row.callSessionId, callLegId: leg.callLegId,
     captionsStartedDate: row.startedDate }).list())
-  if (notices.some((notice) => !assist || notice.assist === 'Y')) return []
+  const assistStarted = ms(row.assistStartedDate)
+  const told = assist ? notices.some((notice) => notice.assist === 'Y' && ms(notice.assistStartedDate) === assistStarted)
+    : notices.length > 0
+  if (told) return []
   const phone = PHONE_LEGS.includes(leg.legTypeEnumId)
   // a phone told of these captions before hears only that Assist now listens
   const prompts = !phone ? [] : notices.length ? ['assist'] : assist ? ['captions', 'assist'] : ['captions']
@@ -167,7 +171,7 @@ function noticeLeg(row, leg) {
     callSessionId: row.callSessionId, callParticipantId: leg.callParticipantId || null, callLegId: leg.callLegId,
     captionsStartedDate: row.startedDate, noticeDate: ec.user.nowTimestamp, noticeMethodEnumId: phone ? 'CnmVoice' : 'CnmWeb',
     providerLabel: row.providerLabel || null, providerLocal: row.providerLocal || null, assist: assist ? 'Y' : null,
-    phonePrompts: prompts.length ? prompts.join(',') : null,
+    assistStartedDate: assist ? row.assistStartedDate || null : null, phonePrompts: prompts.length ? prompts.join(',') : null,
   }, true, null, null)
   notice.create()
   for (const prompt of prompts) {
@@ -218,6 +222,8 @@ function turnOn(session, userId, assist) {
   if (assist) {
     row.setFields({ assistOn: 'Y', assistLegId: assist.legId, assistStartedByUserId: assist.userId,
       assistAddedMember: assist.addedMember ? 'Y' : null }, true, null, null)
+    // each start is its own notice: later than the last start, even within the same millisecond
+    if (!assistBefore) row.set('assistStartedDate', Math.max(Number(ec.user.nowTimestamp), (ms(row.assistStartedDate) || 0) + 1))
   } else if (assist === false) row.setFields(ASSIST_OFF, true, null, null)
   if (!isNew) row.update()
   else row.create()

@@ -470,8 +470,9 @@ waits long for one: the speaking is cut at `calls@prompt-speak-seconds` (15) and
 another call is speaking answers at once, and one that failed is not tried again by a call for three minutes, so a slow
 model is not asked once per caller (a queue's announcements included). A box owner's greeting text is spoken as them
 (their quota, the external-user refusal, their `LlmCall`); an admin's menu or queue text in a call as the framework's.
-Nothing bound to `speak`, a model not downloaded, a timeout or a failure is logged as a warning, and the prompt plays
-its recording or tones as it would with no text: never a broken call.
+Nothing bound to `speak` is logged as a warning once (then at debug, as a deployment with no speech model plays its
+notices' tones on every call), and a model not downloaded, a timeout or a failure as a warning each time; the prompt
+plays its recording or tones as it would with no text: never a broken call.
 
 ## Queues
 
@@ -569,8 +570,10 @@ services send it with `VoiceServices.notify#PhoneLeg` (`send#SipControl`, action
 node, which plays a tone pattern for each notice (`src/sip/prompt.rs`) and then the deployment's audio, when a
 property names a WAV file (16-bit PCM, mono or stereo, 8 to 48 kHz, at most a minute; any resource location), else the
 notice's text spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`, `calls/transcript@prompt-text`,
-`calls/assist@prompt-text`; [Prompts from text](#prompts-from-text)). A notice that comes while another plays waits for
-it.
+`calls/assist@prompt-text`; [Prompts from text](#prompts-from-text)). A notice's text is localized first, as the
+browser's notice is: a phone leg has no locale, so the `LocalizedMessage` of the server's default locale is spoken (the
+default `calls/assist@prompt-text` is the browser notice's own words, so one translation serves both). A notice that
+comes while another plays waits for it.
 
 | Notice | When | Tones | Audio |
 | --- | --- | --- | --- |

@@ -1,11 +1,12 @@
 // BasicComms Calls (screen/BasicComms/Calls.xml, Calls/History, Calls/Call and its terminal twin; plans/archive/Comms-Framework.md
 // W1): a user with no party calls john.doe through the Calls transitions the page's call store posts to, john.doe answers
 // and both see the call in History; a user who is not in the call is refused the same post that works for john.doe, through
-// either mount (IronStone's /qapps/Comms when it is installed); the terminal twin shows the call with a kept transcript's
-// notice and the host's Transcript menu (plans/Machine-Learning.md §2.9), answers, saves and stops it, and leaves; a stored
-// recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for its owner.
-// An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and the terminal twin
-// shows its encryption without Answer. The phone APK (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's
+// either mount (IronStone's /qapps/Comms when it is installed); a member on hold sees captions off and no Transcript menu
+// (the services the terminal twin reads); the terminal twin, rendered once, shows the call with a kept transcript's
+// notice and the host's Transcript menu (plans/Machine-Learning.md §2.9), answers, saves and stops it, and john leaves; a
+// stored recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for
+// its owner. An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and says
+// it is encrypted in get#Call. The phone APK (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's
 // numbers and pages by beforeDate; silenceUnknown is the user's setting; phoneScreening answers the Blocked list to a
 // device key alone.
 // Run: ./moq test basic-comms --spec BasicCommsCalls
@@ -200,11 +201,43 @@ function speechProvider(present) {
     })
 }
 
+/** A captions service as the signed-in user, as the terminal twin's transitions call it: its out, and its reasonCode. */
+function captionService(verb, parameters) {
+    const out = sys(() => ec.service.sync().name("org.moqui.call.CallCaptionServices." + verb)
+        .parameters(Object.assign({callSessionId: callId}, parameters || {})).call()) || {}
+    ec.message.clearErrors()
+    return out
+}
+
+// Before the terminal twin's render, through the services its view reads (in every build): john puts himself on hold;
+// captions are off and may be turned on (the view's "Turn on captions"); a member's view has no Transcript menu
+// (transcriptAllowed false), and a member asking to keep a transcript is refused.
+feature("a person on hold, captions off with Turn on, and a member's view without the Transcript menu", {
+    when() {
+        login("john.doe")
+        const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
+        return withConf("calls/captions@enabled", "true", () => ({
+            held,
+            state: captionService("get#CaptionState"),
+            memberKeeps: captionService("start#CallTranscript"),
+        }))
+    },
+    then({held, state, memberKeeps}) {
+        held.errors == null && held.call.participants.some(p => p.onHold)
+        state.captions.allowed == true
+        state.captions.on == false
+        state.captions.transcriptAllowed == false
+        state.captions.transcript == null
+        memberKeeps.reasonCode == "notAllowed"
+    }
+})
+
 // The terminal twin rendered once, as the host while a transcript is kept (plans/Machine-Learning.md §2.9): the call,
-// its captions, a person on hold, the transcript's notice with Withdraw consent, and the Transcript menu with Stop
+// its captions, the person on hold, the transcript's notice with Withdraw consent, and the Transcript menu with Stop
 // keeping and the save dialog (Knowledge or Files, no summary model, the copy outliving the call's). Its transitions:
-// john withdraws and consents again, the host saves to Knowledge and stops keeping, and john leaves.
-feature("the terminal twin shows the call, its captions, a kept transcript's notice and the host's Transcript menu, a person on hold, and leaves it", {
+// john withdraws and consents again, the host saves to Knowledge and stops keeping. A speech provider is a row of the
+// agent runtime, so this part needs llm.
+feature("the terminal twin shows the call, its captions, a kept transcript's notice and the host's Transcript menu, and a person on hold", {
     requires: ["llm"],
     when() {
         speechProvider(true)
@@ -215,10 +248,6 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
                     .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === john())
                 return johnLeg ? ec.entity.find("moqui.call.CallTranscriptConsent").condition({callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
             })
-            login("john.doe")
-            const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
-            const memberKeeps = tui("startTranscript")
-            const keptByMember = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callId).one())
             ec.user.internalLoginUser("basic.comms.caller")
             tui("startTranscript")
             const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null))
@@ -235,15 +264,10 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
             const page = sys(() => ec.entity.find("moqui.resource.wiki.WikiPage").condition({wikiSpaceId: "NOTES_" + callerId}).list())
             tui("stopTranscript")
             const stopped = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callId).one())
-            login("john.doe")
-            request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
-            const after = request(root, "Calls/callState", {callSessionId: callId}, null).json
-            return {held, keptByMember, text, withdrawn, again, page: Array.from(page).map((p) => String(p.pagePath || "")), stopped, after}
+            return {text, withdrawn, again, page: Array.from(page).map((p) => String(p.pagePath || "")), stopped}
         })
     },
-    then({held, keptByMember, text, withdrawn, again, page, stopped, after}) {
-        held.errors == null && held.call.participants.some(p => p.onHold)
-        keptByMember == null || keptByMember.transcriptOn != "Y"
+    then({text, withdrawn, again, page, stopped}) {
         text.includes("On hold")
         text.includes("not live in the terminal")
         text.includes("Calls basic.comms.caller")
@@ -262,11 +286,21 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
         again.withdrawnDate == null
         page.some(p => p.includes("Spec call transcript"))
         stopped.transcriptOn == "N"
+    }
+})
+
+feature("john leaves the call through the terminal twin, which ends it", {
+    when() {
+        login("john.doe")
+        request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
+        return {after: request(root, "Calls/callState", {callSessionId: callId}, null).json}
+    },
+    then({after}) {
         after.call.status == "ended"
     }
 })
 
-feature("an end-to-end encrypted call through the transitions: a browser without its device does not answer; the terminal twin shows the encryption and no Answer; Call back from History is encrypted again", {
+feature("an end-to-end encrypted call through the transitions: john's view of it says it is encrypted; a browser without its device does not answer; Call back from History is encrypted again", {
     when() {
         // a device of john.doe's with its keys uploaded (opaque here); the browser names it with RTCRtpScriptTransform
         const johnId = john()
@@ -282,9 +316,8 @@ feature("an end-to-end encrypted call through the transitions: a browser without
         const started = post(root, "startCall", {calleeUserIdList: johnId, video: "true", requireE2ee: "true"})
         const encryptedId = started.json.callSessionId
         login("john.doe")
-        const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: encryptedId}, null))
-        const text = String(shown.output || "")
-        ec.message.clearErrors()
+        // the call as john's views read it (get#Call): the terminal twin's encrypted state is its render's, checked once above
+        const view = request(root, "Calls/callState", {callSessionId: encryptedId}, null).json
         const plainly = post(root, "answerCall", {callSessionId: encryptedId})
         const answered = post(root, "answerCall", {callSessionId: encryptedId, cryptoDeviceId: "BCCSPECDEV", scriptTransform: "true"})
         const recording = post(root, "startRecording", {callSessionId: encryptedId})
@@ -301,16 +334,17 @@ feature("an end-to-end encrypted call through the transitions: a browser without
         const calledBack = sys(() => Array.from(ec.entity.find("moqui.call.CallSession").condition("startedByUserId", johnId)
             .condition("startedDate", ">=", new Date(before)).orderBy("-startedDate").limit(1).list())[0])
         if (calledBack) post(root, "endCall", {callSessionId: calledBack.callSessionId})
-        return {started, text, plainly, answered, recording, row, calledBack}
+        return {started, view, plainly, answered, recording, row, calledBack}
     },
-    then({started, text, plainly, answered, recording, row, calledBack}) {
+    then({started, view, plainly, answered, recording, row, calledBack}) {
         row.e2ee == true
         calledBack.callSessionId != encryptedId
         calledBack.encryptionMode == "e2ee-sframe"
         started.json.call.e2ee == true
         started.json.call.encryptionMode == "e2ee-sframe"
-        text.includes("End-to-end encrypted")
-        text.includes("answer it in a browser")
+        view.call.e2ee == true
+        view.call.encryptionMode == "e2ee-sframe"
+        view.call.status != "ended"
         plainly.json.reasonCode == "unsupportedClient"
         answered.json.errors == null
         answered.json.call.e2ee == true

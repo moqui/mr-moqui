@@ -24,7 +24,7 @@ and only the host and the one who recorded it can play or download the files. Th
 | --- | --- | --- |
 | `calls/transcript@ack-required` | `false` | Each leg must acknowledge that a transcript is kept; nothing is kept until every current leg has |
 | `calls/transcript@prompt-audio`, `calls/transcript@prompt-text` | empty | What a phone leg hears after the transcript tone |
-| `calls/assist@prompt-audio`, `calls/assist@prompt-text` | empty, "Assist is listening: the hosts can ask it questions by name." | What a phone leg hears after the Assist tones ([Assist listening](#the-notice-and-consent)) |
+| `calls/assist@prompt-audio`, `calls/assist@prompt-text` | empty, "Assist is listening: the hosts, and the members they choose, can ask it by name" | What a phone leg hears after the Assist tones ([Assist listening](#the-notice-and-consent)) |
 | `calls/transcript@max-file-mb` | `256` | The most of a file or a recording's segment speech to text reads into memory at once |
 | `calls/transcript@workers` | `1` | The recordings transcribed at once by the transcripts' drain, and as many files |
 | `calls/transcript@file-job-days` | `7` | How long a file's transcript, made and not saved, is kept for its requester |
@@ -179,11 +179,13 @@ Recordings screen offers the files to download.
   `calls/assist@prompt-audio` names or else `calls/assist@prompt-text` spoken (Prompts from text, [SIP,
   Notices](SIP.md#notices)). Every phone leg hears it when a host lets Assist listen, after the captions' prompt when
   the captions came on with it, and a phone that answers while Assist listens hears both; each is logged in the leg's
-  `CallCaptionsNotice` (`assist` Y, `phonePrompts`). Staying on the call is all it asks.
+  `CallCaptionsNotice` (`assist` Y, `assistStartedDate`, `phonePrompts`), and Assist turned off and on again is heard
+  again. Staying on the call is all it asks.
 - **One key, one notice.** When the recording's notice and a kept transcript's ([Transcripts](#transcripts)) both wait
-  for a phone's 1, a 1 answers only the one whose prompt it heard last (by the notices' `noticeDate`; the recording's
-  when both came at once), and the other's prompt plays again, so the caller always knows what the next 1 answers. A
-  caller who presses 1 once to the last tone heard never accepts a notice they did not hear just then.
+  for a phone's 1, a 1 answers only the one, of the notices that ask for a key, whose prompt it heard last (by the
+  notices' `noticeDate`; the recording's when both came at once), and the other's prompt plays again, so the caller
+  always knows what the next 1 answers. A caller who presses 1 once to the last tone heard never accepts a notice they
+  did not hear just then.
 - Staying on the call after the notice is consent. With `calls/recording@ack-required`, the recording pauses while any
   current leg has not acknowledged (`ack#RecordingNotice`, the Acknowledge button); the host's own leg counts as
   acknowledged when they start it. Any leg can withdraw (`withdraw#RecordingConsent`), which pauses the recording while

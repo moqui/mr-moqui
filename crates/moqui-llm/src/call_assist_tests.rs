@@ -833,9 +833,9 @@ fn yes_never_comes_between_an_answers_sentences() {
     assert_eq!(said, vec![("1-name".to_string(), "Yes?".to_string())]);
 }
 
-/// The "Yes?" window is a row every node reads: the name alone heard by one `hear#CallAssist` call, the words after it
-/// by another that holds nothing of the first (another node), are the request; each leg has its own window; past ten
-/// seconds the words are not taken.
+/// The "Yes?" window is a row: the name alone heard by one `hear#CallAssist` call, the words after it by another that
+/// holds nothing of the first (a member that took the call's hearing over), are the request; each leg has its own
+/// window; past ten seconds the words are not taken.
 #[test]
 fn the_name_alone_holds_on_any_node_for_ten_seconds() {
     let bed = bed("window");
@@ -865,11 +865,7 @@ fn the_name_alone_holds_on_any_node_for_ten_seconds() {
             .map(|row| text(row, "callLegId"))
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        windows(),
-        vec!["CA8-carl".to_string()],
-        "kept where every node reads it"
-    );
+    assert_eq!(windows(), vec!["CA8-carl".to_string()], "kept as a row");
     let waited = Instant::now();
     while !lock(&TEST_SAID).iter().any(|(leg, _, _)| leg == "CA8-AG") && waited.elapsed() < WAIT {
         std::thread::sleep(Duration::from_millis(10));
@@ -903,4 +899,141 @@ fn the_name_alone_holds_on_any_node_for_ten_seconds() {
         Heard::Ignored("notAddressed")
     );
     assert!(windows().is_empty());
+}
+
+/// One member hears a call while Assist listens: the first hearing takes it (`CallCaptions.assistNodeId`), another
+/// member given what a leg said sends it there while that one is live, and takes the call over when it is not; with
+/// Assist off no member takes it. What is sent on is heard by the member it reaches, not sent on again.
+#[test]
+fn one_member_hears_a_call_and_another_sends_on_to_it() {
+    let bed = bed("route");
+    let _entered = bed.ctx.enter();
+    install();
+    call_with_assist(&bed.facade, "CA9");
+    let facade = &bed.facade;
+    let node = || {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        text(
+            &facade
+                .find("moqui.call.CallCaptions")
+                .unwrap()
+                .eq("callSessionId", Value::string("CA9"))
+                .one()
+                .unwrap()
+                .unwrap(),
+            "assistNodeId",
+        )
+    };
+    let route_as = |own: &str, live: &[&str]| route(facade, "CA9", own, |node| live.contains(&node)).unwrap();
+    assert_eq!(route_as("A", &["A", "B"]), None, "the first hearing takes the call");
+    assert_eq!(node(), "A");
+    assert_eq!(route_as("A", &["A", "B"]), None);
+    assert_eq!(
+        route_as("B", &["A", "B"]),
+        Some("A".to_string()),
+        "sent to the member that hears it"
+    );
+    assert_eq!(node(), "A");
+    assert_eq!(route_as("B", &["B"]), None, "A is not live: B takes the call over");
+    assert_eq!(node(), "B");
+    assert_eq!(route_as("A", &["A", "B"]), Some("B".to_string()));
+    // Assist off: nothing to hear, no one takes it
+    set(
+        facade,
+        "moqui.call.CallCaptions",
+        ("callSessionId", "CA9"),
+        "assistNodeId",
+        "",
+    );
+    set(
+        facade,
+        "moqui.call.CallCaptions",
+        ("callSessionId", "CA9"),
+        "assistOn",
+        "N",
+    );
+    assert_eq!(route_as("A", &["A"]), None);
+    assert_eq!(node(), "");
+    assert_eq!(route(facade, "NO-CALL", "A", |_| true).unwrap(), None);
+    set(
+        facade,
+        "moqui.call.CallCaptions",
+        ("callSessionId", "CA9"),
+        "assistOn",
+        "Y",
+    );
+
+    // what another member sent on is heard here: carl's name alone opens his window, as a hearing here does
+    let body = forward_body("this-member", "CA9", "CA9-carl", "Pip.");
+    assert_eq!(body["target"], "this-member");
+    receive(&bed.factory, &body);
+    let window = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        facade
+            .find("moqui.call.CallAssistNamed")
+            .unwrap()
+            .eq("callSessionId", Value::string("CA9"))
+            .eq("callLegId", Value::string("CA9-carl"))
+            .count()
+            .unwrap()
+    };
+    assert_eq!(window, 1, "heard by the member it reached");
+    assert_eq!(
+        node(),
+        "",
+        "a forwarded hearing takes nothing (this test's member is in no cluster)"
+    );
+}
+
+/// A window is never an error for the words after it: one another hearing deleted first (a concurrent take) counts as
+/// none, as does one past its time; only the hearing whose delete removed the row has the request. The name alone
+/// again moves the leg's window on, rather than deleting and making it again.
+#[test]
+fn a_window_taken_elsewhere_or_not_deleted_counts_as_none() {
+    let bed = bed("take");
+    let _entered = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    let facade = &bed.facade;
+    let now = run::now_millis();
+    named_open(facade, "CT1", "CT1-carl", now).unwrap();
+    named_open(facade, "CT1", "CT1-carl", now + 1_000).unwrap();
+    let read = || {
+        facade
+            .find("moqui.call.CallAssistNamed")
+            .unwrap()
+            .eq("callSessionId", Value::string("CT1"))
+            .eq("callLegId", Value::string("CT1-carl"))
+            .one()
+            .unwrap()
+    };
+    let stale = read().expect("the window");
+    assert_eq!(
+        stale.get("untilDate").and_then(crate::millis_of),
+        Some(now + 11_000),
+        "moved on"
+    );
+    // another hearing takes it first: this one's delete removes nothing
+    assert!(named_take(facade, "CT1", "CT1-carl", now + 2_000));
+    assert!(!take_row(facade, &stale, now + 2_000), "taken elsewhere");
+    assert!(!named_take(facade, "CT1", "CT1-carl", now + 2_000), "gone");
+    // past its time: none, and deleted
+    named_open(facade, "CT1", "CT1-carl", now).unwrap();
+    assert!(!named_take(facade, "CT1", "CT1-carl", now + 10_000));
+    assert!(read().is_none());
+    // a past window of another leg goes when a name alone is heard; one still open stays
+    named_open(facade, "CT1", "CT1-ann", now).unwrap();
+    named_open(facade, "CT1", "CT1-bob", now + 5_000).unwrap();
+    named_open(facade, "CT1", "CT1-carl", now + 12_000).unwrap();
+    let legs: Vec<String> = facade
+        .find("moqui.call.CallAssistNamed")
+        .unwrap()
+        .eq("callSessionId", Value::string("CT1"))
+        .order_by("callLegId", false)
+        .list()
+        .unwrap()
+        .values()
+        .iter()
+        .map(|row| text(row, "callLegId"))
+        .collect();
+    assert_eq!(legs, vec!["CT1-bob".to_string(), "CT1-carl".to_string()]);
 }

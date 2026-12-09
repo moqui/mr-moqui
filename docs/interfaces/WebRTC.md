@@ -281,7 +281,8 @@ it as its chunk did, a chunk the provider failed on lets it go as a gap does, an
 second) after its last caption when the leg has nothing open or waiting. What the leg said goes to `hear#CallAssist`
 one at a time in order, on a thread of the call's own (16 may wait; past that one is dropped, logged as a warning),
 which decides whether it is a director's request; the name said alone opens a ten-second window for that leg's next
-words, kept as a `CallAssistNamed` row so any node that hears them takes them. `stop#CallAssist` (a host) stops it and leaves the captions on;
+words, kept as a `CallAssistNamed` row. One member of the cluster hears a call (`CallCaptions.assistNodeId`): what an
+edge node's link brings to another member is sent there ([Assist, One node hears a call](../ai/Assist.md#assist-in-calls)). `stop#CallAssist` (a host) stops it and leaves the captions on;
 `stop#Captions` stops both; Assist's leg leaving the call stops Assist. It is refused in an end-to-end encrypted call, as captions are, and needs a
 chat room (`noRoom`) and a voice (`calls/agent@url`, `noVoice`).
 

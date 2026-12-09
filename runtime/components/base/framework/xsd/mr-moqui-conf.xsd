@@ -2968,7 +2968,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="assist"><xs:annotation><xs:documentation>Assist in calls (plans/Machine-Learning.md §2.8): the phone's notice that Assist listens.</xs:documentation></xs:annotation><xs:complexType>
                     <xs:attribute name="prompt-audio" type="xs:string" default=""><xs:annotation><xs:documentation>A WAV file a phone leg hears after the Assist tones, when Assist starts listening in its call or it joins a call where Assist listens.</xs:documentation></xs:annotation></xs:attribute>
-                    <xs:attribute name="prompt-text" type="xs:string" default="Assist is listening: the hosts can ask it questions by name."><xs:annotation><xs:documentation>The Assist notice as text, spoken by the model bound to speak when prompt-audio is empty; empty plays the tones alone.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="prompt-text" type="xs:string" default="Assist is listening: the hosts, and the members they choose, can ask it by name"><xs:annotation><xs:documentation>The Assist notice as text, localized in the server's default locale (LocalizedMessage) and spoken by the model bound to speak when prompt-audio is empty; empty, or nothing bound to speak, plays the tones alone.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="ring-seconds" type="xs:string" default="45"/>

@@ -471,9 +471,11 @@ feature("Assist goes off with its leg, starts again with a new one, and tells th
 })
 
 // A phone leg's own notice that Assist listens (§2.8): Assist coming on with the captions plays the captions' prompt
-// then Assist's; Assist coming on while captions are on plays Assist's alone; a phone that joins while Assist listens
-// hears both. Each notice logs the prompts the phone was played; a browser's leg has none.
-feature("a phone leg hears Assist's own prompt when Assist starts and when it joins while Assist listens", {
+// then Assist's; Assist coming on while captions are on plays Assist's alone, and so does each time it comes on again
+// in the same captions (off, on, off, on: a notice for each start, by its assistStartedDate); a phone that joins while
+// Assist listens hears both. Each notice logs the prompts the phone was played; a browser's leg has none. The "Yes?"
+// windows (CallAssistNamed) go with Assist off, a leg's with its leaving, and any left with the hourly expiry.
+feature("a phone leg hears Assist's own prompt each time Assist starts and when it joins while Assist listens", {
     requires: ["llm"],
     when() {
         provider(true)
@@ -489,8 +491,18 @@ feature("a phone leg hears Assist's own prompt when Assist starts and when it jo
             leg.create()
             return leg.callLegId
         })
-        const prompts = (callLegId) => sys(() => Array.from(ec.entity.find("moqui.call.CallCaptionsNotice")
-            .condition({callSessionId: id, callLegId}).orderBy("noticeDate").orderBy("callCaptionsNoticeId").list()).map((n) => n.phonePrompts))
+        const notices = (callLegId) => sys(() => Array.from(ec.entity.find("moqui.call.CallCaptionsNotice")
+            .condition({callSessionId: id, callLegId}).orderBy("noticeDate").orderBy("callCaptionsNoticeId").list()))
+        const prompts = (callLegId) => notices(callLegId).map((n) => n.phonePrompts)
+        const NAMED = "moqui.call.CallAssistNamed"
+        const open = (callLegId, untilMs) => sys(() => {
+            const row = ec.entity.makeValue(NAMED)
+            row.setFields({callSessionId: id, callLegId, untilDate: untilMs}, true, null, null)
+            row.createOrUpdate()
+        })
+        const windows = () => sys(() => Array.from(ec.entity.find(NAMED).condition("callSessionId", id).list()).map((w) => w.callLegId).sort())
+        const legOf = (userId) => sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, statusId: "ClsAnswered"}).list())
+            .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === userId))
         return on(() => withConf("calls/agent@url", "local:", () => {
             const first = phoneLeg(1)
             // Assist with the captions: the captions' prompt, then Assist's
@@ -506,7 +518,28 @@ feature("a phone leg hears Assist's own prompt when Assist starts and when it jo
             const joined = sys(() => call("org.moqui.call.CallCaptionServices.note#CaptionsLeg", {callSessionId: id, callLegId: second}))
             const browserLeg = sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, legTypeEnumId: "CltWeb", statusId: "ClsAnswered"}).list())[0])
             const browserNotices = browserLeg ? prompts(browserLeg.callLegId) : []
+            // off and on again, twice, in the same captions: each start tells the phone again; off takes the windows
+            open(first, Date.now() + 10000)
+            open(second, Date.now() + 10000)
+            const offOn = []
+            for (let i = 0; i < 2; i++) {
+                const off = captions(A, "stop#CallAssist", theCall)
+                const windowsOff = windows()
+                const again = captions(A, "start#CallAssist", theCall)
+                offOn.push({off: off.errors, windowsOff, again: again.errors, assist: again.captions?.assist})
+            }
+            const afterOffOn = notices(first)
+            // a leg that leaves takes its window; one left behind goes an hour past its end
+            const legA = legOf(A).callLegId
+            open(legA, Date.now() + 10000)
             captions(A, "stop#Captions", theCall)
+            const left = as(A, "org.moqui.call.CallServices.leave#Call", theCall)
+            const afterLeave = windows()
+            open("CAPTIONS_SPEC_GONE_LEG", Date.now() - 2 * 3600000)
+            open("CAPTIONS_SPEC_NEW_LEG", Date.now() + 10000)
+            const expired = sys(() => call("org.moqui.call.CallRecordingServices.expire#RecordingItem", {itemKind: "assistNamed"}))
+            const afterExpiry = windows()
+            sys(() => ec.entity.find(NAMED).condition("callSessionId", id).deleteAll())
             sys(() => {
                 for (const callLegId of [first, second]) {
                     const leg = ec.entity.find(LEG).condition("callLegId", callLegId).one()
@@ -514,10 +547,12 @@ feature("a phone leg hears Assist's own prompt when Assist starts and when it jo
                     leg.update()
                 }
             })
-            return {together, withCaptions, assisted, afterAssist, joined, browserNotices}
+            return {together, withCaptions, assisted, afterAssist, joined, browserNotices, offOn, afterOffOn, left,
+                afterLeave, expired, afterExpiry, legA}
         }))
     },
-    then({together, withCaptions, assisted, afterAssist, joined, browserNotices}) {
+    then({together, withCaptions, assisted, afterAssist, joined, browserNotices, offOn, afterOffOn, left, afterLeave, expired,
+          afterExpiry, legA}) {
         together.errors == ""
         withCaptions.length == 1
         withCaptions[0] == "captions,assist"
@@ -527,5 +562,14 @@ feature("a phone leg hears Assist's own prompt when Assist starts and when it jo
         afterAssist[2] == "assist"
         Array.from(joined.phonePrompts).join(",") == "captions,assist"
         browserNotices.every(p => p == null)
+        offOn.every(o => o.off == "" && o.again == "" && o.assist == true && o.windowsOff.length == 0)
+        afterOffOn.length == 5
+        afterOffOn.slice(3).every(n => n.phonePrompts == "assist" && n.assist == "Y")
+        new Set(afterOffOn.slice(2).map(n => String(n.assistStartedDate))).size == 3
+        left.errors == ""
+        !afterLeave.includes(legA)
+        expired.done == true
+        afterExpiry.length == 1
+        afterExpiry[0] == "CAPTIONS_SPEC_NEW_LEG"
     }
 })

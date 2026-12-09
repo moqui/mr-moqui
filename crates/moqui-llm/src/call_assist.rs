@@ -21,9 +21,15 @@
 //!   assistant ([`crate::name::wake_name`], [`crate::name::addressed`]); anything else is ignored. The name alone is
 //!   answered "Yes?", and that leg's next words within [`NAME_WAIT`] are the request. Only an answered leg of a person
 //!   is heard (never an agent's leg), and as the edge link's user only a leg held on that edge node. The name alone is
-//!   kept as a `CallAssistNamed` row (the leg and when its window ends, [`named_open`], [`named_take`]), so the next
-//!   words are the request on whichever node hears them: the media node's captions call `hear#CallAssist` for a call
-//!   one at a time and in order, but a cluster or an edge node's link may send them to another node.
+//!   kept as a `CallAssistNamed` row (the leg and when its window ends by the database's clock, [`named_open`],
+//!   [`named_take`]), so a node that takes the call's hearing over still has it.
+//! - **One node hears a call** ([`route`]). The media node's captions call `hear#CallAssist` for a call one at a time
+//!   and in order: on the media node itself, or on an edge node through its link to a member of the local cluster,
+//!   which the edge node picks by the call (so one member, until the members change). The member that hears the call
+//!   is kept on its captions (`CallCaptions.assistNodeId`, taken by the first hearing, cleared with Assist): one that
+//!   another member of the cluster is given is sent there (the `call-assist` topic, [`receive`]), so the "Yes?" turns
+//!   and the speaking order ([`Floor`], in that node's memory) are one node's; when that member is not live the one
+//!   that heard it takes the call over.
 //! - **Directors** (D39). With a live presenter in the call, the presenter's: the call's hosts and the directors a
 //!   host named (`AgentPresenterDirector`). Without one: the call's hosts, and the members a host switched on in the
 //!   people list (`CallParticipant.assistDirector`); a guest never, nor anyone not signed in, nor an agent.
@@ -130,52 +136,242 @@ pub(crate) struct Request {
 
 /// The entity of the "Yes?" windows: a leg that said the name alone, and when its window ends.
 const NAMED: &str = "moqui.call.CallAssistNamed";
+/// The call's captions: whether Assist listens, and the node that hears the call.
+const CAPTIONS: &str = "moqui.call.CallCaptions";
 /// What "Yes?" says.
 const NAME_REPLY: &str = "Yes?";
 
-/// The name alone was heard on `leg` of `call` at `now` (milliseconds): its window opens, until [`NAME_WAIT`] later,
-/// kept as a row every node reads; the call's windows already past are deleted.
+/// The name alone was heard on `leg` of `call` at `now` (milliseconds, the database's clock): its window opens, until
+/// [`NAME_WAIT`] later, kept as a row; the call's other windows already past are deleted. A delete that fails is logged
+/// and the rest go on (a past window counts for nothing); only this leg's window not written is an error.
 fn named_open(facade: &EntityFacade, call: &str, leg: &str, now: i64) -> Result<(), Error> {
     let rows = facade
         .find(NAMED)?
         .eq("callSessionId", Value::string(call))
         .disable_authz()
         .list()?;
+    let until = now + i64::try_from(NAME_WAIT.as_millis()).unwrap_or(i64::MAX);
     for row in rows.values() {
+        if text(row, "callLegId") == leg {
+            // this leg's window again: moved on, not deleted and made again
+            let mut row = row.clone();
+            row.set("untilDate", run::stamp(until));
+            return row.update(facade);
+        }
         let ended = row
             .get("untilDate")
             .and_then(crate::millis_of)
             .is_none_or(|until| until <= now);
-        if ended || text(row, "callLegId") == leg {
-            row.delete(facade)?;
+        if ended {
+            if let Err(error) = facade.delete_value_counted(row) {
+                tracing::warn!(
+                    "Assist in call {call}: the past window of leg {} was not deleted: {error}",
+                    text(row, "callLegId")
+                );
+            }
         }
     }
-    let until = now + i64::try_from(NAME_WAIT.as_millis()).unwrap_or(i64::MAX);
     let mut row = facade.make_value(NAMED)?;
     row.set("callSessionId", Value::string(call));
     row.set("callLegId", Value::string(leg));
     row.set("untilDate", run::stamp(until));
-    row.create(facade)?;
-    Ok(())
+    row.create(facade)
 }
 
-/// Takes `leg`'s window (its row is deleted): whether it was open at `now` (milliseconds).
-fn named_take(facade: &EntityFacade, call: &str, leg: &str, now: i64) -> Result<bool, Error> {
-    let Some(row) = facade
-        .find(NAMED)?
-        .eq("callSessionId", Value::string(call))
-        .eq("callLegId", Value::string(leg))
-        .disable_authz()
-        .one()?
-    else {
-        return Ok(false);
-    };
+/// Takes `leg`'s window (its row is deleted): whether it was open at `now` (milliseconds, the database's clock). Never
+/// an error: a window that cannot be read or deleted is logged and counts as none, and so does one another hearing
+/// deleted first (only the one whose delete removed the row has it).
+fn named_take(facade: &EntityFacade, call: &str, leg: &str, now: i64) -> bool {
+    let found = facade.find(NAMED).and_then(|find| {
+        find.eq("callSessionId", Value::string(call))
+            .eq("callLegId", Value::string(leg))
+            .disable_authz()
+            .one()
+    });
+    match found {
+        Ok(Some(row)) => take_row(facade, &row, now),
+        Ok(None) => false,
+        Err(error) => {
+            tracing::warn!("Assist in call {call}: the window of leg {leg} was not read, so there is none: {error}");
+            false
+        }
+    }
+}
+
+/// Takes a window read before ([`named_take`]): open at `now` and deleted by this delete.
+fn take_row(facade: &EntityFacade, row: &EntityValue, now: i64) -> bool {
     let open = row
         .get("untilDate")
         .and_then(crate::millis_of)
         .is_some_and(|until| until > now);
-    row.delete(facade)?;
-    Ok(open)
+    match facade.delete_value_counted(row) {
+        Ok(deleted) => open && deleted > 0,
+        Err(error) => {
+            tracing::warn!(
+                "Assist in call {}: the window of leg {} was not deleted, so there is none: {error}",
+                text(row, "callSessionId"),
+                text(row, "callLegId")
+            );
+            false
+        }
+    }
+}
+
+/// Where what a leg of `call` said is heard ([`route`]): `None` here, else the member of this cluster that hears the
+/// call. Here when this node is in no cluster, or Assist does not listen in the call.
+///
+/// # Errors
+///
+/// The rows cannot be read, or the edge link's user asks of a call whose media is not on its edge node.
+fn hearing_node(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    call: &str,
+    leg: &str,
+) -> Result<Option<String>, Error> {
+    let Some(own) = moqui_core::cluster::instance_id(factory) else {
+        return Ok(None);
+    };
+    // the edge link's delegate may send nothing on of a call not on its edge node
+    if is_edge_user()? {
+        let leg_row = one(facade, "moqui.call.CallLeg", "callLegId", leg)?;
+        let session = one(facade, "moqui.call.CallSession", "callSessionId", call)?;
+        if let (Some(leg_row), Some(session)) = (leg_row, session) {
+            edge_check(facade, &leg_row, &session)?;
+        }
+    }
+    route(facade, call, &own, |node| {
+        moqui_core::cluster::is_live_member(factory, facade, node).unwrap_or_else(|error| {
+            tracing::warn!("Assist in call {call}: whether member {node} is live was not read: {error}");
+            false
+        })
+    })
+}
+
+/// The member that hears `call` while Assist listens, as `own` (this member) finds it: `None` when it is this one, or
+/// no one is yet (this one takes it), or the one named is not `live` (this one takes it over); else that member, to
+/// send what was said to. Two members that take a call at once: the last one written keeps it, and the other sends on
+/// from its next hearing.
+///
+/// # Errors
+///
+/// The call's captions cannot be read or written.
+pub(crate) fn route(
+    facade: &EntityFacade,
+    call: &str,
+    own: &str,
+    live: impl Fn(&str) -> bool,
+) -> Result<Option<String>, Error> {
+    let Some(mut row) = one(facade, CAPTIONS, "callSessionId", call)? else {
+        return Ok(None);
+    };
+    if text(&row, "assistOn") != "Y" {
+        return Ok(None);
+    }
+    let node = text(&row, "assistNodeId");
+    if node == own {
+        return Ok(None);
+    }
+    if !node.is_empty() && live(&node) {
+        return Ok(Some(node));
+    }
+    if !node.is_empty() {
+        tracing::info!("Assist in call {call}: member {node}, which heard it, is not live, so {own} hears it now");
+    }
+    row.set("assistNodeId", Value::string(own));
+    row.update(facade)?;
+    Ok(None)
+}
+
+/// The message that sends what `leg` of `call` said to member `node`, the one that hears the call.
+pub(crate) fn forward_body(node: &str, call: &str, leg: &str, said: &str) -> Json {
+    json!({"target": node, "callSessionId": call, "callLegId": leg, "text": said})
+}
+
+/// Sends what `leg` of `call` said to member `node` (the `call-assist` topic): whether it went.
+fn forward(facade: &EntityFacade, node: &str, call: &str, leg: &str, said: &str) -> bool {
+    let sent = moqui_core::cluster::prepare_message(forward_body(node, call, leg, said))
+        .and_then(|message| moqui_core::cluster::send_to(facade, node, moqui_core::notify::CALL_ASSIST, &message));
+    match sent {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!("Assist in call {call}: what leg {leg} said was not sent to member {node}, so it is heard here: {error}");
+            false
+        }
+    }
+}
+
+/// Listens on the `call-assist` topic for what legs said of the calls this member hears ([`receive`]), as long as the
+/// factory lives; the host's start of the agent runtime calls it.
+pub(crate) fn listen(factory: &Arc<ExecutionContextFactory>) {
+    struct Listening {
+        _subscription: Option<moqui_core::notify::Subscription>,
+    }
+    let weak = Arc::downgrade(factory);
+    let listener: moqui_core::notify::Listener = Arc::new(move |message| {
+        let Some(factory) = weak.upgrade() else { return };
+        if moqui_core::cluster::for_this_member(&factory, message) {
+            receive(&factory, &message.body);
+        }
+    });
+    match moqui_core::notify::subscribe(moqui_core::notify::CALL_ASSIST, listener) {
+        Ok(subscription) => {
+            factory.extension(move |_| Listening {
+                _subscription: Some(subscription),
+            });
+        }
+        Err(error) => tracing::warn!("Assist in calls: what other members send on to hear is not heard: {error}"),
+    }
+}
+
+/// What another member sent on ([`forward_body`]): heard here as `hear#CallAssist` hears it (a forwarded hearing, not
+/// sent on again), in the order it came, on the thread that took it. Failure tolerant: logged.
+pub(crate) fn receive(factory: &Arc<ExecutionContextFactory>, body: &Json) {
+    let field = |name: &str| body[name].as_str().unwrap_or_default().to_string();
+    let (call, leg) = (field("callSessionId"), field("callLegId"));
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let Some(facade) = factory.entity() else { return };
+    let parameters = BTreeMap::from([
+        ("callSessionId".to_string(), Value::string(&call)),
+        ("callLegId".to_string(), Value::string(&leg)),
+        ("text".to_string(), Value::string(field("text"))),
+        ("forwarded".to_string(), Value::Bool(true)),
+    ]);
+    let mark = context.message().error_mark();
+    let heard = hear_call_assist(&parameters, &facade);
+    let errors = context.message().take_errors_since(mark);
+    match heard {
+        Err(error) => {
+            tracing::warn!("Assist in call {call}: what leg {leg} said, sent on to be heard here, was not: {error}")
+        }
+        Ok(_) if !errors.is_empty() => tracing::warn!(
+            "Assist in call {call}: what leg {leg} said, sent on to be heard here, was not: {}",
+            errors.join("; ")
+        ),
+        Ok(_) => {}
+    }
+}
+
+/// Whether the current user is the edge link's delegate.
+fn is_edge_user() -> Result<bool, Error> {
+    Ok(moqui_core::user::current_username()?.as_deref() == Some(moqui_core::edge::delegate::EDGE_USERNAME))
+}
+
+/// The edge link's delegate hears only a leg held on its edge node: the leg's own media node, else the call's (as
+/// store#CallTranscript); what an edge node may still say of such a leg is in Attack-Surface-Cluster-Edge.md.
+fn edge_check(facade: &EntityFacade, leg_row: &EntityValue, session: &EntityValue) -> Result<(), Error> {
+    let node = Some(text(leg_row, "mediaNodeId"))
+        .filter(|node| !node.is_empty())
+        .unwrap_or_else(|| text(session, "mediaNodeId"));
+    let linked = one(facade, "moqui.call.CallMediaNode", "instanceId", &node)?
+        .is_some_and(|row| text(&row, "edgeLinked") == "Y");
+    if linked {
+        Ok(())
+    } else {
+        Err(Error::new("The edge node hears only calls whose media is on it"))
+    }
 }
 
 /// `hear#CallAssist`: what a leg of a call said, its captions joined up to a pause (the media node's captions, while
@@ -189,7 +385,18 @@ fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let call = param(parameters, "callSessionId");
     let leg = param(parameters, "callLegId");
     let said = param(parameters, "text");
-    let heard = quietly(|| decide(facade, &call, &leg, &said, run::now_millis()))?;
+    // one node hears the call (the module's notes): what another member hears is sent there, unless it was sent here
+    let forwarded = param(parameters, "forwarded") == "true";
+    if !forwarded {
+        if let Some(node) = quietly(|| hearing_node(&factory, facade, &call, &leg))? {
+            if forward(facade, &node, &call, &leg, &said) {
+                return Ok(BTreeMap::from([("heard".to_string(), Value::string("forwarded"))]));
+            }
+        }
+    }
+    // the window's time by the database's clock, so a node whose clock is off reads it as the one that wrote it
+    let now = moqui_core::cluster::db_now(facade);
+    let heard = quietly(|| decide(facade, &call, &leg, &said, now))?;
     let out = |heard: &str, reason: Option<&str>, run: Option<&str>| {
         let mut out = BTreeMap::from([("heard".to_string(), Value::string(heard))]);
         if let Some(reason) = reason {
@@ -235,19 +442,11 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
     if text(&leg_row, "legTypeEnumId") == "CltAgent" {
         return Ok(Heard::Ignored("notDirector"));
     }
-    // the edge link's delegate user only for a leg held on its edge node: the leg's own media node, else the call's
-    // (as store#CallTranscript); what an edge node may still say of such a leg is in Attack-Surface-Cluster-Edge.md
-    if moqui_core::user::current_username()?.as_deref() == Some(moqui_core::edge::delegate::EDGE_USERNAME) {
-        let node = Some(text(&leg_row, "mediaNodeId"))
-            .filter(|node| !node.is_empty())
-            .unwrap_or_else(|| text(&session, "mediaNodeId"));
-        let linked = one(facade, "moqui.call.CallMediaNode", "instanceId", &node)?
-            .is_some_and(|row| text(&row, "edgeLinked") == "Y");
-        if !linked {
-            return Err(Error::new("The edge node hears only calls whose media is on it"));
-        }
+    // the edge link's delegate user only for a leg held on its edge node ([`edge_check`])
+    if is_edge_user()? {
+        edge_check(facade, &leg_row, &session)?;
     }
-    let captions = one(facade, "moqui.call.CallCaptions", "callSessionId", call)?;
+    let captions = one(facade, CAPTIONS, "callSessionId", call)?;
     let agent_leg = captions
         .as_ref()
         .filter(|row| text(row, "captionsOn") == "Y" && text(row, "assistOn") == "Y")
@@ -286,11 +485,12 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
             Ok(Heard::Name(request("")))
         }
         Some(asked) => {
-            named_take(facade, call, leg, now)?;
+            named_take(facade, call, leg, now);
             Ok(Heard::Request(request(asked)))
         }
-        // the name alone a moment ago, heard here or on another node: these words are what they asked
-        None if named_take(facade, call, leg, now)? && !said.trim().is_empty() => Ok(Heard::Request(request(said))),
+        // the name alone a moment ago (heard here, or by the node that heard the call before): these words are what
+        // they asked
+        None if named_take(facade, call, leg, now) && !said.trim().is_empty() => Ok(Heard::Request(request(said))),
         None => Ok(Heard::Ignored("notAddressed")),
     }
 }

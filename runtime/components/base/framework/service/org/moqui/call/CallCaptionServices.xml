@@ -289,13 +289,17 @@ along with this software (see the LICENSE.md file). If not, see
             starts their Assist's run in the call's room, whose answer is said on the call's Assist leg and posted in the
             chat; anything else is ignored. The name alone is answered Yes? in its turn on the Assist leg (skipped while an
             answer is being said) and opens a ten-second window, a CallAssistNamed row, in which the leg's next words are
-            the request on whichever node hears them. heard: request (runId), name (the name alone), or ignored
-            (reasonCode notListening, notDirector, notAddressed, notAllowed). As the edge link's user, only for a call
-            whose media is on its edge node.</description>
+            the request. One member of a cluster hears a call (CallCaptions.assistNodeId, taken by the first hearing): on
+            another member, as an edge link's delegation may bring it, what was said is sent there (the call-assist
+            topic) and heard is forwarded; a member that is not live is taken over. heard: request (runId), name (the
+            name alone), forwarded, or ignored (reasonCode notListening, notDirector, notAddressed, notAllowed). As the
+            edge link's user, only for a call whose media is on its edge node.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId" required="true"/>
             <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="forwarded" type="Boolean"><description>Sent on by the member that took it (the call-assist
+                topic): heard here, not sent on again</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="heard"/>
