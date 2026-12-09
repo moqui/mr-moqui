@@ -38,7 +38,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 /// Attempts per run, the first one included (28 §4 rule 4).

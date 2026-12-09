@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 
 use super::durable::{
-    DEFAULT_RETRY_BASE_MS, Destinations, Fence, MAX_CHILDREN, MAX_SIGNALS, NewRun, Receipt, Refusal, Reuse, Run,
-    SendError, Settle, SignalAck, SignalRecord, SignalRefusal, Status, StepRecord, StepState, Store, StoreError,
-    Writes, canonical_hash, utc_day,
+    canonical_hash, utc_day, Destinations, Fence, NewRun, Receipt, Refusal, Reuse, Run, SendError, Settle, SignalAck,
+    SignalRecord, SignalRefusal, Status, StepRecord, StepState, Store, StoreError, Writes, DEFAULT_RETRY_BASE_MS,
+    MAX_CHILDREN, MAX_SIGNALS,
 };
 
 /// Where the process stops: at operation number `at` (from 0), before or after it takes effect.
@@ -93,7 +93,11 @@ impl MemStore {
             && run.generation == fence.generation
             && run.member.as_deref() == Some(fence.member.as_str())
             && run.lease_expires > self.clock;
-        if held { Ok(()) } else { Err(StoreError::Fenced) }
+        if held {
+            Ok(())
+        } else {
+            Err(StoreError::Fenced)
+        }
     }
 
     /// Creates the run and its receipt; the caller checked the rules.

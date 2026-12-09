@@ -19,12 +19,12 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::durable::{
-    Coordinator, Ctx, DEFAULT_RETRY_BASE_MS, Fence, Flow, LEASE_MS, MAX_SIGNALS, NEVER, Refusal, Registry, Reuse,
-    SendError, Settle, SignalAck, SignalRefusal, StartRequest, Status, StepState, Store, StoreError, cancel, signal,
-    start, utc_day, verify_replay, work_once,
+    cancel, signal, start, utc_day, verify_replay, work_once, Coordinator, Ctx, Fence, Flow, Refusal, Registry, Reuse,
+    SendError, Settle, SignalAck, SignalRefusal, StartRequest, Status, StepState, Store, StoreError,
+    DEFAULT_RETRY_BASE_MS, LEASE_MS, MAX_SIGNALS, NEVER,
 };
 use super::durable_entity::EntityStore;
 use super::durable_sim::{Faults, MemStore, SharedFaults, SimDest, SimStore};

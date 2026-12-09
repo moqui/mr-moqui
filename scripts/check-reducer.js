@@ -57,5 +57,19 @@ for (const name of files) {
     }
 }
 if (files.length < 10) { faults++; console.error('check-reducer: the vectors are missing'); }
-console.log(`reducer vectors: ${files.length} run, ${faults} faults`);
+// The view twins (plan 14 §1.2): the Rust half is crates/moqui-tui/src/code/tests.rs.
+const views = path.join(root, 'tests/fixtures/agent-code/views');
+const viewFiles = fs.readdirSync(views).filter(name => name.endsWith('.json')).sort();
+for (const name of viewFiles) {
+    const vector = JSON.parse(fs.readFileSync(path.join(views, name), 'utf8'));
+    try {
+        if (vector.name !== 'board-groups') throw new Error(`no view ${vector.name}`);
+        assert.deepStrictEqual(Sync.boardGroups(vector.state), vector.expect);
+    } catch (err) {
+        faults++;
+        console.error(`${name}: ${err.message}`);
+    }
+}
+if (!viewFiles.length) { faults++; console.error('check-reducer: the view vectors are missing'); }
+console.log(`reducer vectors: ${files.length} run, view vectors: ${viewFiles.length} run, ${faults} faults`);
 process.exit(faults ? 1 : 0);

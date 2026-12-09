@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <div class="column no-wrap q-pr-sm" style="width: 260px; border-right: 1px solid var(--m-border, rgba(127,127,127,.25))">
         <div class="row items-center q-mb-sm">
             <div class="text-subtitle2 col">{{t('Threads')}}</div>
+            <q-btn dense flat no-caps icon="sym_o_view_kanban" :label="t('Board')" id="CodeBoardOpen" @click="boardOpen = !boardOpen"></q-btn>
             <q-btn dense flat no-caps icon="sym_o_add" :label="t('New')" id="CodeNewThread" @click="newOpen = true"></q-btn>
         </div>
         <q-list dense class="col scroll" id="CodeThreadList">
@@ -41,7 +42,25 @@ along with this software (see the LICENSE.md file). If not, see
         <div class="text-caption m-muted" id="CodeSocketState">{{socketLabel}}</div>
     </div>
 
-    <div class="col column no-wrap q-pl-md" v-if="view">
+    <div class="col column no-wrap q-pl-md scroll" v-if="boardOpen" id="CodeBoard">
+        <div class="text-h6 q-mb-sm">{{t('Board')}}</div>
+        <div v-if="!board.length" class="m-muted">{{t('No work.')}}</div>
+        <div v-for="group in board" :key="group.project || ''" class="q-mb-md" :data-project="group.project || ''">
+            <div class="text-subtitle2 q-mb-xs">{{group.project || t('No project')}} ({{group.cards.length}})</div>
+            <div class="row q-col-gutter-sm">
+                <div v-for="card in group.cards" :key="card.id" class="col-12 col-sm-6 col-md-4">
+                    <q-card flat bordered class="cursor-pointer" @click="boardOpen = false; open(card.id)" :data-thread="card.id">
+                        <q-card-section class="q-pa-sm">
+                            <div class="ellipsis">{{card.title}}</div>
+                            <div class="text-caption m-muted">{{card.runStatus || card.status || t('idle')}}<span v-if="card.workRootId"> · {{card.workRootId}}</span></div>
+                        </q-card-section>
+                    </q-card>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col column no-wrap q-pl-md" v-else-if="view">
         <div class="row items-center q-mb-sm">
             <div class="text-h6 col ellipsis" id="CodeThreadTitle">{{view.thread ? view.thread.title : threadId}}</div>
             <q-btn v-if="activeRun" dense flat no-caps color="negative" icon="sym_o_stop" :label="t('Interrupt')" id="CodeInterrupt"
@@ -204,7 +223,25 @@ const AgentCodeSync = (function () {
             ? { threadId: state.threadId, generation: state.generation, afterSequence: state.sequence }
             : { threadId: state.threadId };
     }
-    return { WINDOW, newShell, applyShell, shellResume, newThread, applyThread, threadResume };
+    // The thread view order: the newest update (or creation) first, then by id. Twin: moqui-tui code::threads.
+    function threadOrder(state) {
+        const at = thread => thread.updatedAt || thread.createdAt || '';
+        const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+        return Object.values(state.threads).filter(Boolean).sort((a, b) => cmp(at(b), at(a)) || cmp(a.id, b.id));
+    }
+    // The board: projects by name, then the threads with no project (project null). Twin: moqui-tui code::groups.
+    function boardGroups(state) {
+        const named = {};
+        const none = [];
+        threadOrder(state).forEach(thread => {
+            if (thread.projectId) (named[thread.projectId] = named[thread.projectId] || []).push(thread.id);
+            else none.push(thread.id);
+        });
+        const groups = Object.keys(named).sort().map(project => ({ project, threads: named[project] }));
+        if (none.length) groups.push({ project: null, threads: none });
+        return groups;
+    }
+    return { WINDOW, newShell, applyShell, shellResume, newThread, applyThread, threadResume, threadOrder, boardGroups };
 })();
 // END agent-code-sync
 const PROTOCOL = 1;
@@ -222,7 +259,7 @@ module.exports = {
     data() {
         return {
             socket: null, socketState: 'closed', retries: 0, nextId: 10, pending: {},
-            threads: [], threadId: null, view: null, draft: '', error: '',
+            threads: [], board: [], boardOpen: false, threadId: null, view: null, draft: '', error: '',
             newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default', worktree: false },
             shellState: AgentCodeSync.newShell(), threadState: null, offlineSince: null, closing: false
         };
@@ -333,9 +370,9 @@ module.exports = {
                 this.subscribeShell();
                 if (this.threadId) this.subscribeThread(false);
             }
-            const order = thread => thread.updatedAt || thread.createdAt || '';
-            this.threads = Object.values(this.shellState.threads).filter(Boolean)
-                .sort((a, b) => order(b).localeCompare(order(a)));
+            this.threads = AgentCodeSync.threadOrder(this.shellState);
+            this.board = AgentCodeSync.boardGroups(this.shellState).map(group => ({
+                project: group.project, cards: group.threads.map(id => this.shellState.threads[id]) }));
             if (this.threadId && this.shellState.removed.includes(this.threadId)) { this.threadState = null; this.view = null; }
         },
         subscribeShell() {
