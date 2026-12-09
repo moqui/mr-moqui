@@ -193,7 +193,7 @@ compute, in the same order. `lib/transformer.js` builds one per layer unless its
 
 ## Weights
 
-`ec.ml.load(files, {dtype, device, verify})` reads one or more `.safetensors` files, a `model.safetensors.index.json`
+`ec.ml.load(files, {dtype, device, verify, quantize})` reads one or more `.safetensors` files, a `model.safetensors.index.json`
 or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`, `shape(name)`, `keys()`,
 `prefix(p)`, `meta(key?)`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
 absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
@@ -204,6 +204,15 @@ once its layers are made and the layers' weights stay the shared copy
 load in `load()`, not per request.
 A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes one from tensors (tests, derived
 weights).
+
+`quantize: 'q8_0'` multiplies linear weights at 8 bits on candle's CPU, where a decode step is bound by reading its
+weights: a dense matrix of a safetensors load that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks
+of 32, is quantized at its first use and kept with the load, shared by every session asking for it (a session not
+asking shares the same load, dense). `get` still gives the dense tensor and `is_quantized` still answers false: the
+load keeps both, so memory grows by about a quarter of those weights rather than shrinking. On a GPU, on Burn and for
+a GGUF the option changes nothing. Nothing is written: the publisher's files are read as they are. Qwen3-ASR's step is
+about twice as fast with the same transcripts; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully
+(plans/Machine-Learning.md D35); the catalog sets it for both.
 
 ## Generating
 

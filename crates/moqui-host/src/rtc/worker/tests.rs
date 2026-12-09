@@ -725,3 +725,163 @@ fn a_panicked_speaking_thread_ends_the_session() {
     let got = take_until(&mut bridge, Duration::from_secs(5), is("session.error"));
     assert_eq!(event(&got, "session.error")["error"], "failed");
 }
+
+/// Voices whose speech takes `per_frame` to make a 20 ms frame, in pushes of four after a first push of one (as
+/// Qwen3-TTS's `first_push_frames` 1 and `push_frames` 4), 70 ms of audio a character of text.
+struct Paced {
+    per_frame: Duration,
+}
+
+impl Voices for Paced {
+    fn open_hearing(
+        &self,
+        _language: Option<&str>,
+        _call: &Call<'_>,
+    ) -> Result<Box<dyn TranscribeStream>, SpeechError> {
+        Ok(Box::new(SlowStream(Arc::default())))
+    }
+
+    fn speak(
+        &self,
+        speech: &Speech<'_>,
+        on_frame: &mut dyn FnMut(&[f32]) -> bool,
+        _call: &Call<'_>,
+    ) -> Result<u64, SpeechError> {
+        let frames = (speech.text.chars().count() as f64 * 3.5).round() as usize;
+        let mut made = 0;
+        while made < frames {
+            let push = if made == 0 { 1 } else { 4.min(frames - made) };
+            std::thread::sleep(self.per_frame * push as u32);
+            let pcm = vec![0.3f32; push * OUT_FRAME];
+            made += push;
+            if !on_frame(&pcm) {
+                break;
+            }
+        }
+        Ok(made as u64)
+    }
+
+    fn labels(&self) -> (Option<String>, String) {
+        (Some("paced".to_string()), "paced".to_string())
+    }
+}
+
+/// The arrival of each audio frame and the events, until `say.done`.
+fn audio_times(bridge: &mut ChannelTransport, wait: Duration) -> (Vec<Instant>, Vec<Json>) {
+    let until = Instant::now() + wait;
+    let (mut frames, mut events) = (Vec::new(), Vec::new());
+    while Instant::now() < until {
+        match bridge.recv_timeout(Duration::from_millis(5)) {
+            Received::Msg(Msg::Binary(_)) => frames.push(Instant::now()),
+            Received::Msg(Msg::Text(text)) => {
+                let event: Json = serde_json::from_str(&text).expect("JSON");
+                let done = event["type"] == "say.done";
+                events.push(event);
+                if done {
+                    break;
+                }
+            }
+            Received::Empty => continue,
+            Received::Closed => break,
+        }
+    }
+    (frames, events)
+}
+
+/// The most a frame came after its time in a play that starts with the first frame and goes on at real time.
+fn worst_lateness(frames: &[Instant]) -> Duration {
+    let start = frames[0];
+    frames
+        .iter()
+        .enumerate()
+        .map(|(i, at)| at.saturating_duration_since(start + Duration::from_millis(i as u64 * 20)))
+        .max()
+        .unwrap_or_default()
+}
+
+const SENTENCE: &str = "The numbers are in, and they look good.";
+
+#[test]
+fn a_slow_model_s_sentence_is_held_until_it_plays_without_a_gap() {
+    // 30 ms to make 20 ms of audio (rtf 1.5): sent as made, a 2.7 s sentence would fall 1.4 s behind its play
+    let mut bridge = start_on(Arc::new(Paced {
+        per_frame: Duration::from_millis(30),
+    }));
+    take_until(&mut bridge, Duration::from_secs(5), is("session.ready"));
+    let said = Instant::now();
+    say(&mut bridge, "s1", SENTENCE);
+    let (frames, events) = audio_times(&mut bridge, Duration::from_secs(20));
+    let done = events.iter().find(|e| e["type"] == "say.done").expect("say.done");
+    assert_eq!(done["interrupted"], false);
+    assert_eq!(done["audio_ms"], json!(frames.len() * 20));
+    let late = worst_lateness(&frames);
+    assert!(late < Duration::from_millis(400), "a gap in the play: {late:?}");
+    // the lead (about a third of the sentence at rtf 1.5) came first
+    let first = frames[0].duration_since(said);
+    assert!(first > Duration::from_millis(700), "held: {first:?}");
+    let latency = events
+        .iter()
+        .find(|e| e["type"] == "say.first_audio")
+        .expect("first audio")["latency_ms"]
+        .as_u64()
+        .unwrap();
+    assert!(latency >= 700, "say.first_audio counts the lead: {latency}");
+}
+
+#[test]
+fn a_fast_model_s_sentence_is_not_held_once_measured() {
+    // 15 ms a frame (rtf 0.75): the session's first sentence waits for its measure (the first push and one of four
+    // after it, 75 ms), the next for nothing but its first push (15 ms)
+    let mut bridge = start_on(Arc::new(Paced {
+        per_frame: Duration::from_millis(15),
+    }));
+    take_until(&mut bridge, Duration::from_secs(5), is("session.ready"));
+    let said = Instant::now();
+    say(&mut bridge, "s1", SENTENCE);
+    let (frames, _) = audio_times(&mut bridge, Duration::from_secs(10));
+    let first = frames[0].duration_since(said);
+    assert!(first >= Duration::from_millis(60), "measured first: {first:?}");
+    let said = Instant::now();
+    say(&mut bridge, "s2", SENTENCE);
+    let (frames, _) = audio_times(&mut bridge, Duration::from_secs(10));
+    let first = frames[0].duration_since(said);
+    assert!(first < Duration::from_millis(50), "not held: {first:?}");
+}
+
+#[test]
+fn a_slow_model_s_later_sentences_follow_without_a_silence() {
+    // the first sentence's lead covers the say, within the bound ahead: the second needs no wait of its own
+    let mut bridge = start_on(Arc::new(Paced {
+        per_frame: Duration::from_millis(30),
+    }));
+    take_until(&mut bridge, Duration::from_secs(5), is("session.ready"));
+    say(&mut bridge, "s1", "The numbers are in. They look good.");
+    let (frames, events) = audio_times(&mut bridge, Duration::from_secs(20));
+    assert_eq!(
+        events.iter().find(|e| e["type"] == "say.done").expect("say.done")["interrupted"],
+        false
+    );
+    let late = worst_lateness(&frames);
+    assert!(
+        late < Duration::from_millis(400),
+        "a gap between the sentences: {late:?}"
+    );
+}
+
+#[test]
+fn a_clear_drops_the_frames_held_for_the_lead() {
+    let mut bridge = start_on(Arc::new(Paced {
+        per_frame: Duration::from_millis(40),
+    }));
+    take_until(&mut bridge, Duration::from_secs(5), is("session.ready"));
+    say(&mut bridge, "s1", SENTENCE);
+    std::thread::sleep(Duration::from_millis(400));
+    bridge
+        .send(Msg::Text(json!({"type": "clear"}).to_string()))
+        .expect("sent");
+    let (frames, events) = audio_times(&mut bridge, Duration::from_secs(10));
+    assert!(frames.is_empty(), "nothing held went out: {}", frames.len());
+    let done = events.iter().find(|e| e["type"] == "say.done").expect("say.done");
+    assert_eq!(done["interrupted"], true);
+    assert_eq!(done["audio_ms"], 0);
+}

@@ -162,7 +162,19 @@ fn with_candle(x: &Tensor, l: &Linear) -> Result<Tensor> {
                     x.engine()
                 ))));
             };
-            Tensor::from_candle(q.forward(xc).map_err(|err| e(err.into()))?).map_err(e)?
+            // candle's quantized kernels read their input contiguous (a transposed one is refused) and of rank 2 or
+            // more (a vector is a row of one)
+            let vector = xc.rank() == 1;
+            let xc = if vector { xc.unsqueeze(0) } else { Ok(xc.clone()) }
+                .and_then(|x| x.contiguous())
+                .map_err(|err| e(err.into()))?;
+            let y = q.forward(&xc).map_err(|err| e(err.into()))?;
+            let y = if vector {
+                y.squeeze(0).map_err(|err| e(err.into()))?
+            } else {
+                y
+            };
+            Tensor::from_candle(y).map_err(e)?
         }
     };
     match &l.bias {

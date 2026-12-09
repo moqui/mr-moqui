@@ -190,7 +190,7 @@ fn transcribe_bound_to_the_framework_speech_model_runs_on_the_built_in_engine() 
         .find(|dir| dir.join("qwen3-asr-0.6b/model.safetensors").is_file())
         .expect("runtime/models/qwen3-asr-0.6b");
     let models = models.canonicalize().unwrap();
-    let audio = std::fs::read(root.join("crates/moqui-ml/testdata/fox16k.opus")).unwrap();
+    let audio = std::fs::read(root.join("crates/moqui-ml/testdata/audio/fogg16k.opus")).unwrap();
     let gate = start_with_files(
         "ml-engine-asr",
         Some(ASR_DATA),
@@ -219,8 +219,5 @@ fn transcribe_bound_to_the_framework_speech_model_runs_on_the_built_in_engine() 
         "{out:?}"
     );
     let text = out.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-    assert!(
-        text.to_lowercase().contains("quick brown fox jumps over the lazy dog"),
-        "{text}"
-    );
+    assert!(text.to_lowercase().contains("phileas fogg lived"), "{text}");
 }

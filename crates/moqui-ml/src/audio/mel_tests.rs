@@ -15,7 +15,7 @@
 //! Mel filter banks against torchaudio and librosa, the spectrogram against torchaudio's `MelSpectrogram`, and Whisper's
 //! features against transformers' `WhisperFeatureExtractor` as Qwen3-ASR configures it (testdata/gen/audio.py). Filter
 //! weights within 1e-6 of librosa's (f64) and 2e-5 of torchaudio's (computed in f32); spectra within 1e-4 relative; log-mel features within 2e-4 absolute (they are scaled to about
-//! -1..1). The opt-in test runs Qwen3-ASR's own extractor's output on fox16k.wav, within 1e-3.
+//! -1..1). Qwen3-ASR's own extractor's output on the committed reading, testdata/audio/fogg16k.wav, within 1e-3.
 
 use crate::tensor::{Device, Tensor};
 
@@ -109,15 +109,13 @@ fn read_wav(path: &std::path::Path) -> (Vec<f32>, u32) {
 }
 
 #[test]
-#[ignore = "needs target/ml-ref/audio/fox16k.wav (the fixture's summary is committed)"]
-fn qwen3_asr_features_of_fox16k() {
-    let root = dir("audio").join("../../../..");
-    let (samples, rate) = read_wav(&root.join("target/ml-ref/audio/fox16k.wav"));
+fn qwen3_asr_features_of_fogg16k() {
+    let (samples, rate) = read_wav(&dir("audio").join("fogg16k.wav"));
     assert_eq!(rate, 16000);
     let n = samples.len();
     let x = Tensor::from_vec(samples, n, &Device::Cpu).unwrap();
     let feats = whisper_log_mel(&x, &WhisperFeatureOptions::default()).unwrap();
-    let text = std::fs::read_to_string(dir("audio").join("fox16k_whisper.json")).unwrap();
+    let text = std::fs::read_to_string(dir("audio").join("fogg16k_whisper.json")).unwrap();
     let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
     let shape: Vec<usize> = summary["shape"]
         .as_array()

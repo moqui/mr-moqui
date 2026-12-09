@@ -19,6 +19,10 @@
 //!   converted, as candle computes in f32 there) and each tensor's own dtype on a GPU. Integer tensors stay as they are.
 //! - A GGUF's quantized tensors stay quantized, for [`StateDict::matmul`] (candle's `QMatMul`); its f32, f16 and bf16
 //!   tensors load as the others do.
+//! - With [`LoadOptions::quantize`] on candle's CPU, a safetensors load's dense linear weight that
+//!   [`StateDict::matmul`] takes is quantized (q8_0) at its first use and kept with the load, so every session asking
+//!   for it multiplies it at 8 bits; what `get` gives stays dense, and a session not asking shares the same load
+//!   (plans/Machine-Learning.md D35).
 //! - Each load goes through a process-wide cache keyed by the files' canonical paths, their identity (size, modified
 //!   time and a hash of the header) and the dtype and device, so every session shares one copy for as long as one
 //!   holds it (a session's runtime holds its loads); the whole file's hash is a check when asked (cache.rs).
@@ -30,8 +34,9 @@ mod cache;
 mod gguf;
 mod safetensors;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::{Arc, OnceLock};
 
 use candle_core::quantized::{QMatMul, QTensor};
@@ -81,6 +86,38 @@ pub struct LoadOptions {
     /// The directory every file must resolve inside (symlinks followed): the files given, an index's shards. `None`
     /// allows any; the model store sets the model's own directory.
     pub root: Option<PathBuf>,
+    /// Linear weights multiplied quantized (candle's CPU only; elsewhere the weights stay as loaded).
+    pub quantize: Option<Quantize>,
+}
+
+/// A block quantization for linear weights, quantized in memory from the publisher's files (nothing is written).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Quantize {
+    /// 8-bit, blocks of 32 with an f16 scale (GGUF's `Q8_0`).
+    Q8_0,
+}
+
+impl Quantize {
+    /// The name scripts give it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Quantize::Q8_0 => "q8_0",
+        }
+    }
+
+    /// The quantization named `name`.
+    pub fn parse(name: &str) -> Option<Quantize> {
+        match name {
+            "q8_0" => Some(Quantize::Q8_0),
+            _ => None,
+        }
+    }
+
+    fn ggml(self) -> candle_core::quantized::GgmlDType {
+        match self {
+            Quantize::Q8_0 => candle_core::quantized::GgmlDType::Q8_0,
+        }
+    }
 }
 
 impl Default for LoadOptions {
@@ -90,6 +127,7 @@ impl Default for LoadOptions {
             device: Device::Cpu,
             verify: Verify::Header,
             root: None,
+            quantize: None,
         }
     }
 }
@@ -119,6 +157,8 @@ pub(crate) struct Loaded {
     files: Vec<PathBuf>,
     /// Each key file's SHA-256 (the files given, then an index's shards), once a load asked to verify them.
     sha256: OnceLock<Vec<String>>,
+    /// The linear weights quantized so far, by full name (shared as the load is, by every view asking to quantize).
+    quantized: Mutex<HashMap<String, Arc<QTensor>>>,
 }
 
 /// A checkpoint's tensors by name, as PyTorch's `state_dict`, seen through an optional prefix. Cheap to clone: the
@@ -127,6 +167,8 @@ pub(crate) struct Loaded {
 pub struct StateDict {
     loaded: Arc<Loaded>,
     prefix: String,
+    /// Linear weights multiplied quantized, as this view's load asked (the load itself is shared either way).
+    quantize: Option<Quantize>,
 }
 
 /// Loads `files`: one or more `.safetensors` files, a `model.safetensors.index.json` (its shards are read from beside
@@ -151,6 +193,7 @@ pub fn load(files: &[PathBuf], options: &LoadOptions) -> Result<StateDict> {
     Ok(StateDict {
         loaded,
         prefix: String::new(),
+        quantize: options.quantize,
     })
 }
 
@@ -197,6 +240,7 @@ fn read_files(files: &[PathBuf], options: &LoadOptions) -> Result<Loaded> {
             device: options.device.clone(),
             files: files.to_vec(),
             sha256: OnceLock::new(),
+            quantized: Mutex::new(HashMap::new()),
         });
     }
     let shards = safetensors::shard_files(files, options.root.as_deref())?;
@@ -224,6 +268,7 @@ fn read_files(files: &[PathBuf], options: &LoadOptions) -> Result<Loaded> {
         device: options.device.clone(),
         files: shards,
         sha256: OnceLock::new(),
+        quantized: Mutex::new(HashMap::new()),
     })
 }
 
@@ -284,12 +329,55 @@ impl StateDict {
     /// are. Its `forward` takes `(.., in)` and gives `(.., out)`.
     pub fn matmul(&self, name: &str) -> Result<LinearWeight> {
         match self.weight_ref(name)? {
-            Weight::Dense(t) => Ok(LinearWeight::Dense(t.clone())),
+            Weight::Dense(t) => match self.quantized(name, t)? {
+                Some(q) => QMatMul::from_arc(q)
+                    .map_err(crate::tensor::Error::from)
+                    .and_then(LinearWeight::from_qmatmul)
+                    .map_err(|e| Error::op(&format!("matmul weight {}", self.full(name)), &[], e)),
+                None => Ok(LinearWeight::Dense(t.clone())),
+            },
             Weight::Quantized(q) => QMatMul::from_arc(Arc::clone(q))
                 .map_err(crate::tensor::Error::from)
                 .and_then(LinearWeight::from_qmatmul)
                 .map_err(|e| Error::op(&format!("matmul weight {}", self.full(name)), &[], e)),
         }
+    }
+
+    /// The dense linear weight `t` quantized, when the load asks for it and it can be: a matrix on candle's CPU whose
+    /// rows are whole blocks. Quantized once per load, at its first use.
+    fn quantized(&self, name: &str, t: &Tensor) -> Result<Option<Arc<QTensor>>> {
+        let Some(quantize) = self.quantize else {
+            return Ok(None);
+        };
+        // a GGUF's weights are as its publisher quantized them (or not), and stay so
+        if self.loaded.format != Format::Safetensors {
+            return Ok(None);
+        }
+        let ggml = quantize.ggml();
+        let Some(c) = t.as_candle() else { return Ok(None) };
+        let dims = t.dims();
+        if !c.device().is_cpu()
+            || dims.len() != 2
+            || !t.dtype().is_float()
+            || !dims[1].is_multiple_of(ggml.block_size())
+        {
+            return Ok(None);
+        }
+        let full = self.full(name);
+        let mut done = self
+            .loaded
+            .quantized
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(q) = done.get(&full) {
+            return Ok(Some(Arc::clone(q)));
+        }
+        let q = QTensor::quantize(c, ggml)
+            .map_err(crate::tensor::Error::from)
+            .map_err(|e| Error::op(&format!("quantize {full}"), &[], e))?;
+        let q = Arc::new(q);
+        done.insert(full, Arc::clone(&q));
+        Ok(Some(q))
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -316,6 +404,7 @@ impl StateDict {
         StateDict {
             loaded: Arc::clone(&self.loaded),
             prefix: full,
+            quantize: self.quantize,
         }
     }
 

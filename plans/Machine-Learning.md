@@ -635,6 +635,28 @@ the pooling.
     TTS at Metal bf16's 0.9 (half the bytes read), the CPU would hold about one leg.
   - On a 4-core x86 server, whose memory bandwidth is usually lower than the M1 Pro's, expect the CPU columns or worse.
     The 0.6B models do not meet §2.7 on a CPU; they do for one leg on an Apple GPU.
+  - **Closing M6 (2026-12-09, D38).**
+    - **The lead.** The worker holds a sentence's start until `ahead + held ≥ length × (rtf − 1) / rtf`, capped at the
+      session's bound of audio ahead (10 s). Here `length` is the say's remaining text at the session's measured
+      seconds per character (0.07 at first), and `rtf` the speech's measured compute time per second of audio: the
+      session's so far, else the sentence's first pushes.
+    - **What it does.** Slower than real time, a say plays without a gap after a later first audio: its first sentence
+      waits, the later ones follow on. A say whose lead passes the cap may still pause between sentences. Faster than
+      real time, nothing is held but the session's first measure (one push). A barge or a clear drops what is held
+      (`rtc/worker/speaking.rs`, its tests in `rtc/worker/tests.rs`).
+    - **Legs on candle's CUDA**, bf16, RTX 5070 Ti, M0b `legs` (each leg a 9.7 s turn streamed and a voice speaking;
+      the model's numbers, not the worker's):
+
+      | Legs | TTS RTF | `turn.final` | The model's first audio |
+      | --- | --- | --- | --- |
+      | 1 | 0.23–0.26 | 56 ms | 24–26 ms |
+      | 2 | 0.56–0.63 | 86–110 ms | 77–100 ms |
+      | 4 | 1.40–1.49 | 235–374 ms | 108–239 ms |
+
+      Two legs keep up on that GPU. Four do not; through the worker they would play after a lead (inferred from the
+      worker's tests, not measured with four legs).
+    - **On a CPU** with Qwen3-ASR at q8_0 (D35), the turn's final meets §2.7 (643 ms), and Qwen3-TTS at q8_0 keeps up
+      (RTF 0.79), so only the first measure is held; at f32 (RTF 1.7) the lead makes a say play whole after about 40% of it.
 
 ### 2.8 Assist in calls
 
@@ -765,7 +787,7 @@ its own regression tests (§4), and `./moq test-framework` runs once at the end 
 | M5 | **Done 2026-12-06** (894216803, 27663a247, d1606fc72's sessions and engine, 3117bf3ba, a9891d799; on Burn too since ML-Burn-Engine B1 to B5). The engine (§2.1): `moqui-ml`, `ec.ml` with `docs/dev/JS-ML.md`, its typings and the typegen golden, typed arrays across the edge, the runtime for model scripts, sessions with their threads, memory account (with the fork's count of host data), admission and interrupts, the shared audio crate, the `ml` feature and the build profile | Each operation against values PyTorch computed (fixtures made once, outside the tests); a transformer script on tiny random weights, with no growth in memory per step; the size of the release binary recorded |
 | M5a | **Done 2026-12-06** (d1606fc72's catalog, store and hardware detection, 870357fd6, e0685418c, db6ebc776, ab22c344f; Windows gives only logical cores and SIMD features, §2.4). Built-in models in System, and the first one (§2.2 to §2.5): the `local` protocol, the catalog, the model store and `moqui models`, hardware detection, the Built-in page with the catalog, a model added from disk and its confirmed script, the embedding script, the `classify` mode and its script, Semantic Find's guide | Semantic Find ranks with a built-in embedder and no other service; the `classify` feature answers from a built-in classifier; a model added from disk runs only after its script is confirmed, and not after the file changes; the fake engine serves the regression tests |
 | M5b | **Done 2026-12-06** (15b83041d, 4937d57c2, 40838ba77, c004dc6cb, a2deb0520), with Qwen3-ASR for batch and live and Qwen3-TTS in place of Whisper, Pocket TTS and a separate live model (D32). Speech on the engine (§2.6), as first written: `ml/whisper.js`, `ml/pocket_tts.js`, the live model's script, `ml/lib/`, the `speak` and `transcribe-live` bindings, `speak#Text`, the gateway's audio routes, prompts from text; `calls/captions@provider` and the stub removed | Each script on tiny random weights in the regression suite; one opt-in test per real model; captions, voicemail, dictation and voice notes run on a local model through their bindings |
-| M6 | **Done 2026-12-06, the targets met on Metal, not all on a CPU**: the transport (`rtc/transport.rs`: the WebSocket and a channel pair), `calls/agent@url` `local:` with options (`local:?hear=barge`), the worker (`rtc/worker/`: a session, a hearing and a speaking thread per leg; turns by captions' level gate, now shared in `rtc/voice.rs`; streaming `transcribe-live`; sentence-by-sentence `speak`; visemes from energy; barge-in; `hear` `turns` or `barge`; each sentence and turn an `LlmCall` against the leg's principal, its quota checked; `calls/agent@local-legs`, 1 by default; a say paced to 10 s ahead of the play), its events in [Call-Agent](../docs/interfaces/Call-Agent.md#the-built-in-worker), regression tests on the fake engine, and the acceptance test `rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models` (ignored; real Qwen3 models, a 5.5 s turn, a 70-character answer). Measured on the M1 Pro: first audio after `say` 283 ms on the CPU with Accelerate, 136 ms on Metal (met); `turn.final` 1,013 ms after the speech ended on the CPU (600 ms of it the gate's pause), 722 ms on Metal; the speech's RTF 1.56 on the CPU (19 stalls, 3.2 s waiting in 5.8 s of audio) and 0.98 on Metal (one 0.25 s stall). Open, to close it (D38): an adaptive lead before a say plays on a slow device, and two and four legs measured on CUDA. The built-in speech worker (§2.7), with the transport abstracted and the `hear` option | An agent leg on `local:` answers `say` and `turn.final` in a call, meeting §2.7's targets in an acceptance spec |
+| M6 | **Done 2026-12-06, the targets met on Metal, not all on a CPU**: the transport (`rtc/transport.rs`: the WebSocket and a channel pair), `calls/agent@url` `local:` with options (`local:?hear=barge`), the worker (`rtc/worker/`: a session, a hearing and a speaking thread per leg; turns by captions' level gate, now shared in `rtc/voice.rs`; streaming `transcribe-live`; sentence-by-sentence `speak`; visemes from energy; barge-in; `hear` `turns` or `barge`; each sentence and turn an `LlmCall` against the leg's principal, its quota checked; `calls/agent@local-legs`, 1 by default; a say paced to 10 s ahead of the play), its events in [Call-Agent](../docs/interfaces/Call-Agent.md#the-built-in-worker), regression tests on the fake engine, and the acceptance test `rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models` (ignored; real Qwen3 models, a 5.5 s turn, a 70-character answer). Measured on the M1 Pro: first audio after `say` 283 ms on the CPU with Accelerate, 136 ms on Metal (met); `turn.final` 1,013 ms after the speech ended on the CPU (600 ms of it the gate's pause), 722 ms on Metal; the speech's RTF 1.56 on the CPU (19 stalls, 3.2 s waiting in 5.8 s of audio) and 0.98 on Metal (one 0.25 s stall). Closed 2026-12-09 (D38, §2.7): the worker's adaptive lead before a sentence plays on a slow device, and one, two and four legs measured on candle's CUDA (two keep up on an RTX 5070 Ti). The built-in speech worker (§2.7), with the transport abstracted and the `hear` option | An agent leg on `local:` answers `say` and `turn.final` in a call, meeting §2.7's targets in an acceptance spec |
 | M7 | Assist in calls (§2.8); the wake-word matcher `name::addressed` is built (2026-12-07). The directors without a presenter: the host, and the members the host switches on in the call's people list; guests never (D39). A request is a director's caption chunks joined until one ends on the captions' pause | A director's spoken request to their assistant by its name runs and is answered aloud; a non-director's is ignored, and one to another name; Assist's own words are not sent to speech to text |
 | M8 | Transcripts (§2.9): live, from a recording and from a file, notice and consent, the document, saving to Knowledge or Files. A file not WAV or Ogg Opus goes through the media helper (Media M2 to M4 are built); the summary is the host's choice in the save dialog, off by default; "keep a transcript" by default is the room's own setting | A transcript of a two-person call lands in the host's Files and in a Knowledge space, private |
 | M9 | Desktop and Android (§2.10): the desktop first, then Android, whose APK size is recorded and judged before it ships (D40) | Dictation and read-aloud work offline on both, with models downloaded as the user allowed |
@@ -826,7 +848,7 @@ D28 are in [Media](Media.md#5-decisions).
 | D32 | Text to speech defaults to Qwen3-TTS-12Hz-0.6B-CustomVoice (preset speakers, no cloning); Qwen3-ASR-0.6B serves both `transcribe` and `transcribe-live` | The user's, 2026-12-06 |
 | D33 | M0b is trimmed to the Qwen3 defaults on a Mac and the server binary; the Android APK goes to M9 and the llama.cpp comparison to M11 | The user's, 2026-12-06 |
 | D34 | macOS builds always have Accelerate and Metal, and `ml@device` defaults to `auto` (Metal on a Mac, the CPU in the Linux packages); reduced precision on the CPU is left for later, M0b's numbers being the record | The user's, 2026-12-06 |
-| D35 | Speech on a CPU (open point 2): text to speech is the bottleneck, so TTS and ASR are measured on candle's CPU with bf16 and f16 weights and with 8-bit weights quantized in memory at load (nothing converted or hosted, D15); what keeps the quality and gains speed is adopted, after the user's listening | The user's, 2026-12-09 |
+| D35 | Speech on a CPU (open point 2): text to speech is the bottleneck, so TTS and ASR are measured on candle's CPU with bf16 and f16 weights and with 8-bit weights quantized in memory at load (nothing converted or hosted, D15); what keeps the quality and gains speed is adopted, after the user's listening Measured 2026-12-09 (§6 point 2): half precision is slower on candle's CPU; q8_0 adopted for ASR (twice as fast, the same transcripts) and, after the user's listening, for TTS (real time on a CPU, less faithful) | The user's, 2026-12-09 |
 | D36 | Diarization (open point 3) is later (§7): M7 and M8 attribute speech by leg | The user's, 2026-12-09 |
 | D37 | After M6 the phases go M7, M8, M9, M11 (D24's order) | The user's, 2026-12-09 |
 | D38 | M6's stall on a slow device: the worker measures its speech's speed per leg and holds just enough lead for a sentence to play without a stall (none when it keeps up), dropped on barge and `clear`; two and four legs measured on CUDA | The user's, 2026-12-09 |
@@ -854,7 +876,21 @@ D28 are in [Media](Media.md#5-decisions).
    unless it also changes how the weights are read.
 2. **The model defaults** (§2.3): Qwen3 first (D30 to D33). After M0b's numbers and the user's listening, the next
    steps: larger Qwen3 variants, a GPU for the live path, or the other candidates. **Decided 2026-12-09 (D35):** half
-   precision and 8-bit weights on the CPU measured next, adopted where the quality holds.
+   precision and 8-bit weights on the CPU measured next, adopted where the quality holds. **Measured 2026-12-09**
+   (candle's CPU on the Ryzen 9 9900X, M0b, the new reading of ML-Burn-Engine BE9):
+   - Half precision is slower on candle's CPU, which has no fast kernels for it here: TTS at bf16 RTF 6.9 against
+     1.72 at f32 (the code predictor 387 ms a frame against 80), an ASR step 279 ms at bf16 and 76 at f16 against 41.
+   - 8 bits (`ec.ml.load`'s `quantize: 'q8_0'`: a linear weight quantized in memory at its first use, nothing
+     converted or written, D15) halves what a step reads. ASR: a step 21 ms against 40, RTF 0.14 against 0.24, the
+     turn's final 643 ms after its end against 1,402 (§2.7's 1 s met on a CPU), the transcripts unchanged; the first
+     load 2.8 s against 1.2 (the quantizing), and the resident size 0.6 GB more after load (the dense weights stay for
+     `get`; admission counts the copy). **Adopted:** the catalog's ASR entry sets `quantize` (no effect on a GPU).
+   - TTS at q8_0 keeps up in real time on the CPU (RTF 0.79 against 1.72, first audio 105 ms against 259, the talker
+     11 ms and the code predictor 26 a frame against 30 and 80) but is less faithful: teacher forced, 348 of 384
+     codes agree (bf16's bound is 92%), and its end of speech comes late with some seeds (9.2 s for a sentence f32
+     speaks in 6.6). The code predictor alone at q8_0 does not keep up (RTF 1.08) and drifts as much. **Decided by the
+     user after listening (2026-12-09): q8_0 by default** in the catalog's TTS entry too (`quantize` unset in a model's
+     settings gives f32).
 
    What M0b's numbers suggest (for the user's decision):
    - **Embeddings and classification** are fine on a CPU for background work (1.7 documents of 253 tokens a second, a

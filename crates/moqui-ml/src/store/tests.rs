@@ -158,6 +158,17 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
     assert_eq!(need.weights_bytes, 4 * 8 * 4);
     assert_eq!(need.working_bytes, 1024 * 1024);
     assert!(need.exact);
+    // with `quantize`, the q8_0 copy beside the f32 weights on a CPU (17/64 more), nothing on a GPU
+    let mut quantized = model.clone();
+    quantized.settings = serde_json::json!({"quantize": "q8_0"});
+    assert_eq!(
+        store.need(&quantized, true).weights_bytes,
+        4 * 8 * 4 + 4 * 8 * 4 / 64 * 17
+    );
+    assert_eq!(
+        store.need(&quantized, false).weights_bytes,
+        store.need(&model, false).weights_bytes
+    );
     let path = store.file_path("tiny", "model.safetensors").expect("path");
     assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
     assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);
