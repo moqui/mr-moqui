@@ -1,18 +1,24 @@
 # Built-in models: the catalog, the store and the engine
 
-The built-in machine learning engine runs models in the server's own process: each model is its publisher's weight
-files and a JavaScript model script on `ec.ml` (the [JS-ML](../dev/JS-ML.md) reference). This page is the catalog
-format that lists a component's models, the store that keeps their files, the sessions that run them and the engine's
-settings. The design is [plans/archive/Machine-Learning.md](../../plans/archive/Machine-Learning.md) (§2.1.3, §2.1.4,
-§2.3, §2.4).
+The built-in machine learning engine runs models in a helper process the server starts and supervises,
+`moqui-ml-helper` ([The helper process](#the-helper-process)); the desktop and Android apps run it in their own process.
+Each model is its publisher's weight files and a JavaScript model script on `ec.ml` (the [JS-ML](../dev/JS-ML.md)
+reference). This page is the catalog format that lists a component's models, the store that keeps their files, the
+sessions that run them, the helper and the engine's settings. The design is
+[plans/archive/Machine-Learning.md](../../plans/archive/Machine-Learning.md) (§2.1.3, §2.1.4, §2.3, §2.4) and, for the
+helper, [plans/ML-Helper.md](../../plans/ML-Helper.md) (§2.1).
 
 The code: `crates/moqui-ml-meta/src/catalog` (the catalog), `src/store` (the store, a model added by hand, the memory
 estimate) and `src/hardware` (detection), without candle and re-exported by `crates/moqui-ml` at `moqui_ml::catalog`,
-`store` and `hardware`; `crates/moqui-ml/src/session` (sessions, the engine, the compute pool); the facade's side is
-`crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`, and the Built-in page's `admin.rs`,
-`admin_engine.rs` and `rows.rs`) and `moqui models` is
-`crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml-meta`; `cargo test -p moqui-ml`; `cargo test -p moqui-llm --features ml --lib
-local::` (the engine through the facade's contract on tiny scripts); the host's `ml_engine` test (a booted server with
+`store` and `hardware`; `crates/moqui-ml/src/session` (sessions, the engine, the compute pool); the helper is
+`crates/moqui-ml-helper` and its protocol `crates/moqui-ml-proto` ([Ml-Helper](../interfaces/Ml-Helper.md)); the
+facade's side is `crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`, the helper's supervision in
+`remote/`, and the Built-in page's `admin.rs`, `admin_engine.rs` and `rows.rs`) and `moqui models` is
+`crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml-meta`; `cargo test -p moqui-ml`; `cargo test -p
+moqui-ml-helper` (the helper's loop on tiny weights); `cargo test -p moqui-llm --features ml --lib local::` (the engine
+through the facade's contract on tiny scripts, the helper's loop in the test's own process); `cargo test -p moqui-llm
+--features ml --test ml_helper` (the built helper binary, killed and started again; after `cargo build -p
+moqui-ml-helper`); the host's `ml_engine` test (a booted server with
 a binding to a catalog model); `./moq test tools --spec LlmBuiltInModels` (the Built-in page); the opt-in `cargo test -p moqui-ml-meta -- --ignored the_hf_layout` verifies a model
 downloaded with `hf` against a catalog entry.
 
@@ -352,7 +358,8 @@ environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"/>
+    max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"
+    helper="auto" helper-idle-exit-minutes="30"/>
 ```
 
 | Setting | |
@@ -364,9 +371,11 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. |
 | `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `engine` | The tensor engine: `candle`, the default, or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)), in a build with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options, in no package, `burn-vulkan` the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
-| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best this build has), the default. On candle: CUDA in a `cuda` build ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names there. `vulkan` is Burn's alone; `cuda:1` and `vulkan:1` name another GPU. |
-| `isolation` | `in-process`; `worker` (a child process of the same binary) is later. |
+| `engine` | The tensor engine: `candle`, the default, or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)), in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options of the helper, in no package, `burn-vulkan` (`moqui-ml-helper-vulkan`) the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). A helper not built with the engine named fails each session's open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
+| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. On candle: CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names there. `vulkan` is Burn's alone; `cuda:1` and `vulkan:1` name another GPU. |
+| `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
+| `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name on the `PATH` or its path. |
+| `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
   caller waits in its mode's queue, which has a bounded depth and a share per caller (the key the caller passes: a
@@ -390,13 +399,55 @@ environment name, `moqui_conf__ml__download=auto`):
   memory back), so a process that exits next does not leave one running on the GPU; a session a caller still holds
   ends when it is let go.
 
+## The helper process
+
+The server runs the engine in `moqui-ml-helper`, a program of its own (plans/ML-Helper.md H1): a crash, an
+out-of-memory or a GPU driver fault in the engine is the helper's, and the server links no candle or Burn. Its
+protocol, frames of a JSON header and raw samples over its standard input and output, is
+[Ml-Helper](../interfaces/Ml-Helper.md); the desktop and Android apps keep the engine in their own process.
+
+- **Which program** (`ml@helper`). `auto` takes `moqui-ml-helper-cuda` (candle's CUDA), then `moqui-ml-helper-vulkan`
+  (Burn's Vulkan), when one is installed and its hello reports a working GPU of its kind (started, its hello read, its
+  input closed: the GPU opened and its probe run), else `moqui-ml-helper` (the CPU; Metal and Accelerate on macOS).
+  Each is looked for beside the server's own executable, then on the `PATH`. Any other value is a program's name on
+  the `PATH` or its path, used as it is. The choice is made once, at the first start. A helper not found answers each
+  local model's call `notBuiltIn` naming the program and how to install it, at once.
+- **Started at need, stopped when idle.** The helper starts at the first open of a session (not at boot): its hello
+  (its versions, engine, build, devices with their memory, and the host's memory) is agreed, and a helper of another
+  protocol version is refused, said in the log, and not used until it is replaced. The server then configures it once:
+  the engine's settings, the components' script directories and the spill directory (the runtime's `tmp/ml-helper`,
+  which a sample payload past 64 MiB crosses through). After `ml@helper-idle-exit-minutes` with no session open and no
+  call it is told to shut down and stopped, and the next call starts it again. The helper runs its own idle unload
+  (`ml@idle-unload-minutes`).
+- **Supervised** as the media helper is: a scrubbed environment (`PATH`, `HOME`, `LANG`, `LC_*`, `RUST_LOG`), a
+  process group of its own, its input written through a bounded queue, its standard error kept as its log (the engine's
+  own lines, passed on to the server's log, the last five said with an error when it ends); a model script's
+  `ec.logger` lines come as messages and are logged with the model's id. The server asks its status every 10 s; three
+  in a row unanswered take it as hung, and it is killed.
+- **When it dies** (a crash, a kill, taken as hung), every call in flight answers `notBuiltIn` ("the built-in engine
+  stopped … during the call", with the helper's last log lines), every session it held is closed (a live
+  transcription's next push answers the same), and it is started again with backoff (half a second, doubling to 30 s,
+  back to half a second after a run of a minute). The next call opens its session in the new helper; a model loads
+  there again at its first use.
+- **Confined** (Linux): once configured, before its first session, the helper holds itself with Landlock to reading
+  the models (`ml@models-location`, `ml@model-roots`), the components' script libraries and model scripts and the
+  system's libraries, configuration and device files (`/usr`, `/lib*`, `/etc`, `/opt`, `/proc`, `/sys`, `/dev` with a
+  GPU's ioctls), and to writing only its kernel cache (the models location's `.kernels`) and its spill directory; no TCP.
+  A kernel without Landlock is logged and the helper goes on. It never writes a core dump (every Unix). Its standard
+  output is taken aside for the protocol and pointed at its log, so a library's print cannot break a frame.
+- **The Built-in page and `moqui models hardware`** show this machine's detection with what the helper said of itself:
+  what it was built with and the GPUs it opened. `moqui models hardware` starts the helper `ml@helper` chooses to read
+  its hello; without one found it shows the detection alone, as a CPU helper would have it. A model's fit mark is the
+  running helper's (it knows what is loaded), else the same check with nothing loaded.
+
 ## The engine in the facade
 
 The engine is one protocol of the LLM facade, `local` (plans §2.2, D12): the framework's conf has the endpoint
 `local` (no URL, `local="true"`), a built-in model is a `model` on it, and `<bind feature=…>` or a `LlmFeatureBinding`
 row binds it as any other model, with the quotas and the `LlmCall` log (no price). Builds with the `ml` feature
-(Enterprise, Maximal and Debug) start the engine with the server, from the `ml` element and the components'
-catalogs; one that does not start is logged, and local models answer `notBuiltIn`, as they do in a build without `ml`.
+(Enterprise, Maximal and Debug) set the engine up with the server, from the `ml` element and the components'
+catalogs, and start its helper at the first call; one that does not start is logged, and local models answer
+`notBuiltIn`, as they do in a build without `ml`.
 
 - **Binding.** A model's name (`LlmModel.providerModel`, conf `model@name`) is a catalog id:
   `<model id="embed" endpoint="local" name="qwen3-embedding-0.6b"/>`. The entry's `script`
@@ -522,7 +573,7 @@ server reads them):
 | `moqui models fetch <id>` | Shows the licence, attribution and any notice, then downloads with its progress; resumes a stopped download. Refused while `ml@download` is `never`. |
 | `moqui models verify [--remove] [<id>]` | Checks the files of one model, or of every model with files here, by size and SHA-256, and reports what does not match; nothing is changed. With `--remove` a file that does not match is removed. |
 | `moqui models remove <id>` | Removes the model's directory. |
-| `moqui models hardware [--json]` | The hardware report below. |
+| `moqui models hardware [--json]` | The hardware report below, with the hello of the helper `ml@helper` chooses (started to read it). |
 
 Downloads go through the server's outbound HTTP client, a stream per file. Hugging Face redirects a file to its CDN;
 the redirect is followed by hand, https only, at most five, with no credentials (none is needed). Internal addresses
@@ -664,9 +715,10 @@ have them.
 System's Built-in page shows what the server found: the CPU's model, physical and logical cores and SIMD features
 (AVX2, AVX-512, NEON, dot product, i8mm and the rest, by run-time detection); total and available memory (the
 `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` held to a cgroup v2 limit on Linux); each GPU with its memory
-and whether this build uses it (the Metal device in a metal build, Apple's GPU on Apple silicon otherwise, NVIDIA cards by
-`nvidia-smi`, the DRM cards of `/sys/class/drm` on Linux); what the binary was built with (`cpu`, `metal`, `cuda`,
-`accelerate`, and Burn's `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and the hints: an NVIDIA card on a build
+and whether the engine's helper uses it (the GPUs its hello names: the Metal device in a metal build, Apple's GPU on
+Apple silicon otherwise, NVIDIA cards by `nvidia-smi`, the DRM cards of `/sys/class/drm` on Linux); what the helper was
+built with (`cpu`, `metal`, `cuda`, `accelerate`, and Burn's `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`; `cpu`
+alone before a helper said hello, [The helper process](#the-helper-process)); and the hints: an NVIDIA card on a build
 without CUDA would be used by a CUDA build (or by the burn engine in a `burn-cuda` or `burn-vulkan` build), an Apple
 GPU by a metal build, and an AMD or Intel GPU only by Burn's Vulkan in a `burn-vulkan` build, a discrete one by `auto`
 and an integrated one by `ml@device vulkan` (candle has no backend for them).

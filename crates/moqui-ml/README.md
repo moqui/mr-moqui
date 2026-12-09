@@ -2,7 +2,8 @@
 
 The machine learning engine's native core ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.1, §2.1.1,
 phase M5): a tensor engine and the small set of native operations model scripts call through `ec.ml`. No framework
-dependency, so the server, the desktop app and the Android app link it. Functions take and give `tensor::Tensor`s with
+dependency, so the server's engine helper ([moqui-ml-helper](../moqui-ml-helper/README.md), plans/ML-Helper.md H1), the
+desktop app and the Android app link it; the server itself does not. Functions take and give `tensor::Tensor`s with
 PyTorch's layouts and meaning; an `Error` names the operation, its operands' shapes and dtypes, and why.
 
 - `src/tensor`: the one tensor type the crate uses ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md) §2): `Tensor`,
