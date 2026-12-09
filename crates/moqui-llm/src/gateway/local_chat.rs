@@ -29,8 +29,9 @@
 //!   the protocol's own open, so the engine's permits, the endpoint's slot and the call's bounds apply as to any call:
 //!   `max_tokens` (the request's limit, else the model's `max-output`, else [`DEFAULT_OUTPUT`], at most the model's
 //!   context), `enable_thinking`, the tools (only for `tool_choice` `auto` with no response schema), a `schema`, the
-//!   conversation's `cache` key (the caller's user and client and [`Ask::conversation`], so the conversation's next turn
-//!   reuses the key/value cache and no other conversation does) and `neutral_assistant`: the script
+//!   cache's namespace (`cache`: the caller's user and client and [`Ask::conversation`]) with `cache_whole`, so a kept
+//!   cache is reused only by a prompt that starts with all of its messages (a conversation's next turn, never another
+//!   conversation however alike its start), and `neutral_assistant`: the script
 //!   makes the added tokens in every message ordinary text, the assistant's too (the caller wrote it), as it does those
 //!   of tool results and tool definitions.
 //! - **A required tool call** (`tool_choice` `required` or a named function) is held by the script's grammar to a
@@ -121,28 +122,14 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// The conversation's part of the model's key/value cache key: a hash of the request's `prompt_cache_key` when it
-    /// gives one, else of the conversation's stable start (the messages up to and with the first user message), and of
-    /// its `user`. The gateway puts the caller's user and client before it, so a kept cache (and the `cached_tokens` and
-    /// time to first token it shows) is reused only by the same conversation, never by another one of the same client
-    /// (a proxy for many end users), which could otherwise probe what that one said and was told.
+    /// The caller's part of the model's key/value cache namespace: a hash of the request's `prompt_cache_key` and its
+    /// `user` (empty for neither). The gateway puts the caller's user and client before it, and the chat script keeps
+    /// several conversations in a namespace and gives one's cache only to a prompt that starts with all of its messages
+    /// (`cache_whole`), so a conversation's next turn reuses it and no other conversation can probe what it said or
+    /// was told through `cached_tokens` or the time to the first token, however alike their starts.
     pub fn conversation(&self) -> String {
         use sha2::{Digest, Sha256};
-        let start = match self.messages.iter().position(|message| message["role"] == "user") {
-            Some(first_user) => &self.messages[..=first_user],
-            None => {
-                let systems = self
-                    .messages
-                    .iter()
-                    .take_while(|message| message["role"] == "system")
-                    .count();
-                &self.messages[..systems]
-            }
-        };
-        let identity = match &self.cache_key {
-            Some(key) => json!({"key": key, "user": self.end_user}),
-            None => json!({"start": start, "user": self.end_user}),
-        };
+        let identity = json!({"key": self.cache_key, "user": self.end_user});
         let digest = Sha256::digest(identity.to_string().as_bytes());
         moqui_lib::codec::hex_encode(&digest[..16])
     }
@@ -273,6 +260,7 @@ pub fn body(ask: &Ask, target: &Target, caller: &str, conversation: &str) -> Jso
         options.insert("schema".to_string(), schema);
     }
     options.insert("cache".to_string(), json!(format!("{caller}\n{conversation}")));
+    options.insert("cache_whole".to_string(), json!(true));
     options.insert("neutral_assistant".to_string(), json!(true));
     let mut messages = ask.messages.clone();
     if let Some(note) = forced_note(ask) {

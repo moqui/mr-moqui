@@ -237,10 +237,11 @@ fn ask_of(choice: Choice, parallel: bool) -> Ask {
     }
 }
 
-/// The conversation's cache key: the same for a conversation's turns, another for a conversation of another start, of
-/// another `prompt_cache_key` or of another `user`; a `prompt_cache_key` out of bounds is refused.
+/// The cache's namespace: the caller's own (the same for every conversation of one client), another for another
+/// `prompt_cache_key` or `user`; the chat script tells conversations apart within it by their messages. A
+/// `prompt_cache_key` out of bounds is refused.
 #[test]
-fn the_cache_key_is_the_conversations() {
+fn the_cache_namespace_is_the_callers() {
     let turn = |messages: Json, extra: Json| {
         let mut body = json!({"model": "x", "messages": messages});
         if let (Json::Object(body), Json::Object(extra)) = (&mut body, extra) {
@@ -252,25 +253,15 @@ fn the_cache_key_is_the_conversations() {
             .conversation()
     };
     let first = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"}]);
-    let next = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"},
-        {"role": "assistant", "content": "hi"}, {"role": "user", "content": "more"}]);
     let other = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "goodbye"}]);
     let key = turn(first.clone(), json!({}));
     assert_eq!(key.len(), 32);
-    assert_eq!(key, turn(next.clone(), json!({})), "a conversation's next turn");
-    assert_ne!(key, turn(other.clone(), json!({})), "another conversation");
-    assert_ne!(
-        key,
-        turn(first.clone(), json!({"user": "end-user-2"})),
-        "another end user"
-    );
+    assert_eq!(key, turn(other.clone(), json!({})), "one namespace for the caller's conversations");
+    assert_ne!(key, turn(first.clone(), json!({"user": "end-user-2"})), "another end user");
     let keyed = turn(first, json!({"prompt_cache_key": "c-1"}));
-    assert_eq!(
-        keyed,
-        turn(other, json!({"prompt_cache_key": "c-1"})),
-        "the caller's key decides"
-    );
-    assert_ne!(keyed, turn(next, json!({"prompt_cache_key": "c-2"})));
+    assert_ne!(keyed, key);
+    assert_eq!(keyed, turn(other.clone(), json!({"prompt_cache_key": "c-1"})), "the caller's key decides");
+    assert_ne!(keyed, turn(other, json!({"prompt_cache_key": "c-2"})));
     for bad in [
         json!(""),
         json!("a\nb"),
@@ -705,7 +696,17 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     let mut next = first.as_array().unwrap().clone();
     next.push(json!({"role": "assistant", "content": "Fake local reply to: Where is order 1?"}));
     next.push(json!({"role": "user", "content": "And order 2?"}));
-    assert!(cached(Json::Array(next)) > 0, "the conversation's next turn");
+    let following = cached(Json::Array(next.clone()));
+    assert!(following > 0, "the conversation's next turn");
+    // another conversation that starts as this one did and guesses what came next (a reply, a question) learns
+    // nothing of it: none of this conversation's cache is reused unless all of its messages are sent
+    let mut guess = first.as_array().unwrap().clone();
+    guess.push(json!({"role": "assistant", "content": "Fake local reply to: Where"}));
+    guess.push(json!({"role": "user", "content": "And order 3?"}));
+    assert_eq!(cached(Json::Array(guess)), 0, "a guess at another conversation's reply");
+    next.push(json!({"role": "assistant", "content": "Fake local reply to: And order 2?"}));
+    next.push(json!({"role": "user", "content": "And order 3?"}));
+    assert!(cached(Json::Array(next)) > following, "the conversation's turn after, its own cache still kept");
 
     // a tool call, whole and streamed (its arguments in deltas of the call's index)
     let ask_tool = json!({"model": "chat", "tools": [search_tool()],

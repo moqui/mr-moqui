@@ -36,7 +36,8 @@
 //!   request's `enable_thinking`, a `<think>` block comes first. The request's `stop` strings end the reply where the
 //!   first begins, and its `max_tokens` cuts it (finish `length`). In pieces of 6 characters, stopping when the
 //!   callback refuses one. Its usage counts 4 characters a token, and a request with the `cache` of an earlier one
-//!   reports as cached the common prefix of their messages (the cache between turns); `context` is `api-config`
+//!   reports as cached the common prefix of their messages (the cache between turns), or with `cache_whole` the
+//!   messages of the namespace's earlier request whose messages all start its own; `context` is `api-config`
 //!   `context`, else 4096, and a prompt of that many tokens or more answers `context_overflow`. `api-config`
 //!   `fail_after` fails the call (`failed`) once that many characters of the reply went out.
 
@@ -421,7 +422,27 @@ impl LocalEngine for FakeEngine {
                 finish = "length";
             }
         }
+        let whole = options.get("cache_whole").and_then(Json::as_bool) == Some(true);
         let cached = match options.get("cache").and_then(Json::as_str) {
+            Some(namespace) if whole => {
+                // as the chat script's `cache_whole`: the namespace's kept conversation whose messages all start this
+                // request's, the longest, counted by its messages' characters; taken, and this request's kept in turn
+                let messages = request.messages.as_array().cloned().unwrap_or_default();
+                let mut kept = chat_namespaces().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let conversations = kept.entry(namespace.to_string()).or_default();
+                let found = conversations
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, earlier)| earlier.len() < messages.len() && messages.starts_with(earlier))
+                    .max_by_key(|(_, earlier)| earlier.len())
+                    .map(|(at, _)| at);
+                let cached = found.map_or(0, |at| {
+                    let earlier = conversations.remove(at);
+                    (Json::Array(earlier).to_string().len() as u64 / 4).min(input - 1)
+                });
+                conversations.push(messages);
+                cached
+            }
             Some(key) => {
                 let earlier = chat_prompts()
                     .lock()
@@ -487,6 +508,12 @@ impl LocalEngine for FakeEngine {
     fn known_context(&self, model: &ModelConf) -> Option<u64> {
         Some(config(model, "context").and_then(Json::as_u64).unwrap_or(4096))
     }
+}
+
+/// The fake chat's kept conversations (their messages) by `cache_whole` namespace.
+fn chat_namespaces() -> &'static Mutex<HashMap<String, Vec<Vec<Json>>>> {
+    static KEPT: std::sync::OnceLock<Mutex<HashMap<String, Vec<Vec<Json>>>>> = std::sync::OnceLock::new();
+    KEPT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// The fake chat's last prompt by cache key.
