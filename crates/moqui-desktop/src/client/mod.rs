@@ -217,9 +217,9 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     moqui_client::sync::flush::start(&core, &host);
     // each account's mesh radio, a path to its server when IP cannot reach it (plans/archive/Chat-Mesh.md §4.7)
     moqui_client::mesh::start(&core, &host);
-    // dictation and reading aloud on this computer (plans/Machine-Learning.md §2.10): the framework's model scripts the
-    // app carries, the models in the node's own store (shared with the node's mode); nothing loads or downloads until
-    // the shell asks
+    // dictation and reading aloud on this computer (plans/archive/Machine-Learning.md §2.10): the framework's model
+    // scripts the app carries, the models in the node's own store (shared with the node's mode); nothing loads or
+    // downloads until the shell asks
     moqui_client_tauri::speech::install(
         app,
         &speech_scripts(tauri::is_dev(), &resources),

@@ -38,7 +38,7 @@
 //!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
 //! - [`autofill`] and [`passkey`]: the vault's sign-ins and passkeys to other apps and browsers, by Android's autofill
 //!   service and, from Android 14, its Credential Manager (plans/archive/Autofill-Tools.md §3.12, §3.13).
-//! - [`speech`]: dictation and reading aloud on the phone (plans/Machine-Learning.md §2.10, M9; feature `speech`, off by
+//! - [`speech`]: dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9; feature `speech`, off by
 //!   default until the APK's size is judged, D40): the framework's model scripts staged from the app's files, the
 //!   engine on the CPU while the app is in front.
 

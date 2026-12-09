@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Chat models (plans/Machine-Learning.md §2.11, phase M11): a published GGUF run by `lib/transformer.js` unchanged,
-//! and the framework's `ml/chat.js` in the `chat` mode, through the session engine as the server runs them.
+//! Chat models (plans/archive/Machine-Learning.md §2.11, phase M11): a published GGUF run by `lib/transformer.js`
+//! unchanged, and the framework's `ml/chat.js` in the `chat` mode, through the session engine as the server runs them.
 //!
 //! - The regression tests write tiny GGUFs here as llama.cpp's converter writes them (its tensor names and metadata,
 //!   a Llama's Q and K permuted, Llama 3's scaling as `rope_freqs`), with the values of tests/qwen3_text.rs's hash,
@@ -1092,8 +1092,8 @@ fn real_qwen3_1_7b_ten_turns_keep_the_cache_bounded() {
     }
 }
 
-/// The timings the coordinator compares with llama.cpp (plans/Machine-Learning.md §2.11, "What M11 measures"): each
-/// real GGUF here (or those `MOQUI_ML_CHAT_MODELS` names, `dir/file` comma separated), on this build's CPU and
+/// The timings the coordinator compares with llama.cpp (plans/archive/Machine-Learning.md §2.11, "What M11 measures"):
+/// each real GGUF here (or those `MOQUI_ML_CHAT_MODELS` names, `dir/file` comma separated), on this build's CPU and
 /// `MOQUI_ML_TEST_DEVICE`'s device: the load, the time to the first token of a 500-token prompt, the prefill's
 /// tokens a second, the decode's over 128 greedy tokens, and the resident memory after. Run in a release build on a
 /// quiet machine: `cargo test -p moqui-ml --release --test chat -- --ignored --nocapture timings`.

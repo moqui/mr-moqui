@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An audio file as PCM (plans/Machine-Learning.md §2.1.1): a WAV or an Ogg Opus file, told apart by its first bytes,
-//! decoded to mono `i16` at the rate the caller asks for. Voicemail and the IVR play a greeting, a prompt or a message
-//! at 48 kHz (docs/interfaces/Voicemail.md); a speech model hears a recording at its own rate (16 kHz).
+//! An audio file as PCM (plans/archive/Machine-Learning.md §2.1.1): a WAV or an Ogg Opus file, told apart by its first
+//! bytes, decoded to mono `i16` at the rate the caller asks for. Voicemail and the IVR play a greeting, a prompt or a
+//! message at 48 kHz (docs/interfaces/Voicemail.md); a speech model hears a recording at its own rate (16 kHz).
 
 use crate::resample::resample;
 use crate::{ogg, wav, RATE};
@@ -46,7 +46,7 @@ pub fn decode_f32(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<f32
 
 /// `bytes` as mono at `rate` on the file's own timeline, at most `max_seconds`: a WAV as [`decode`] reads it, an Ogg
 /// Opus file with the gaps a recorder left as silence ([`ogg::decode_opus_timed`]), so a sample's place is its time in
-/// the file (a transcript's turns, plans/Machine-Learning.md §2.9).
+/// the file (a transcript's turns, plans/archive/Machine-Learning.md §2.9).
 pub fn decode_timed(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<i16>, String> {
     if !bytes.starts_with(b"OggS") {
         return decode(bytes, rate, max_seconds);

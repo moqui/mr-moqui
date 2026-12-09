@@ -12,14 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A GGUF as Hugging Face names it (plans/Machine-Learning.md §2.11, "Adding one"): for the decoder-only
+//! A GGUF as Hugging Face names it (plans/archive/Machine-Learning.md §2.11, "Adding one"): for the decoder-only
 //! architectures `ml/lib/transformer.js` runs (`llama`, `qwen2`, `qwen3`), the tensors by transformers' names
 //! (`blk.3.attn_q.weight` is `model.layers.3.self_attn.q_proj.weight`) and the `config.json` the metadata stands for,
 //! so the script runs a published GGUF unchanged.
 //!
 //! - **Names.** [`hf_name`] maps llama.cpp's tensor names to transformers'; a name it does not know (`rope_freqs.weight`)
 //!   keeps its own. The GGUF's own name still answers, as an alias of the same tensor.
-//! - **Q and K of `llama`.** llama.cpp's converter permutes the rows of a llama model's query and key projections so its
+//! - **Q and K of `llama`.** llama.cpp's converter permutes the rows of a llama model's query and key projections so
+//! its
 //!   interleaved rotary embedding computes what transformers' half-style one does (`permute` in
 //!   `convert_hf_to_gguf.py`: each head's rows `(2, d/2)` swapped to `(d/2, 2)`). [`unpermute`] puts them back, row for
 //!   row, on a quantized tensor too (a row is whole blocks), so the half style applies as it does to the safetensors.

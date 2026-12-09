@@ -2,9 +2,9 @@
 
 /*
  * Calls in the browser (plans/archive/Comms-Framework.md §6.3, §6.6, W1): the page's call store (moqui.call), the media of the call
- * this page is in, and the shell's parts of a call: the ring bar in every tab of the user and the LiveCall window that keeps
- * a call while the user goes to another screen (m-call-dock, which the shell puts in its canvas), and m-call, the lobby
- * and call view a Call screen shows (any app may embed one by callSessionId; the services check the user's part).
+ * this page is in, and the shell's parts of a call: the ring bar in every tab of the user and the LiveCall window that
+ * keeps a call while the user goes to another screen (m-call-dock, which the shell puts in its canvas), and m-call, the
+ * lobby and call view a Call screen shows (any app may embed one by callSessionId; the services check the user's part).
  *
  * The state of a call comes from the call services (the Calls screen's JSON transitions under the Comms app, config.calls)
  * and their pushes on chatUser:<me> ({kind: 'call', action, call}). The media goes through the server's SFU: one
@@ -103,7 +103,7 @@
         capabilities: null,
         // live captions of the current call (W6): whether the CC button shows (allowed), whether they are on, who
         // transcribes (the notice), why they are unavailable, and the last lines {key, leg, name, text, gap, at}; a kept
-        // transcript (plans/Machine-Learning.md §2.9): its notice {keptBy, ackRequired, state, pauseReason}, whether this
+        // transcript (plans/archive/Machine-Learning.md §2.9): its notice {keptBy, ackRequired, state, pauseReason}, whether this
         // user may keep one (a host), and this leg's answer {acknowledged, withdrawn}
         captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
             transcript: null, transcriptAllowed: false, myTranscript: null },
@@ -2587,8 +2587,8 @@
                 return json;
             });
         },
-        // ---- Assist in calls (plans/Machine-Learning.md §2.8): a host turns it on (captions with it) and chooses the
-        // members who may ask it; it answers aloud and in the call's chat ----
+        // ---- Assist in calls (plans/archive/Machine-Learning.md §2.8): a host turns it on (captions with it) and
+        // chooses the members who may ask it; it answers aloud and in the call's chat ----
         toggleAssist() {
             const id = state.current;
             if (!id) return Promise.resolve({});
@@ -2603,7 +2603,7 @@
         setAssistDirector(callSessionId, callParticipantId, director) {
             return call.request("setAssistDirector", { callSessionId, callParticipantId, director: !!director });
         },
-        // ---- a kept transcript (plans/Machine-Learning.md §2.9): a host keeps one (captions with it); every leg is told who
+        // ---- a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one (captions with it); every leg is told who
         // keeps it and acknowledges or withdraws, a guest with its credential ----
         toggleTranscript() {
             const id = state.current;
@@ -4291,7 +4291,7 @@
             '<template v-slot:action><q-btn flat no-caps color="positive" :label="t(\'Let in\')" @click="admit(p, true)"></q-btn>' +
             '<q-btn flat no-caps color="negative" :label="t(\'Turn away\')" @click="admit(p, false)"></q-btn></template></q-banner>' +
             '<div v-if="!known && !loading && !offline" class="m-muted">{{t(\'Call not found\')}}</div>' +
-            // an ended call's live transcript, saved by a host while its rows are kept (plans/Machine-Learning.md §2.9, D20)
+            // an ended call's live transcript, saved by a host while its rows are kept (plans/archive/Machine-Learning.md §2.9, D20)
             '<q-banner v-if="known && known.status === \'ended\' && known.transcriptSavable" dense rounded class="m-tonal m-call-transcript-ended"><template v-slot:avatar><q-icon name="sym_o_description" color="primary"></q-icon></template>' +
             '{{t(\'A transcript of this call was kept for its hosts. Save it to Knowledge or your Files before it expires.\')}}' +
             '<template v-slot:action><q-btn flat no-caps color="primary" icon="sym_o_save" class="m-call-transcript-save-ended" :label="t(\'Save the transcript\')" @click="transcriptSave = true"></q-btn></template></q-banner>' +
@@ -4343,7 +4343,8 @@
             '<q-btn round unelevated :color="call.hand ? \'warning\' : \'grey-8\'" icon="sym_o_back_hand" :aria-label="t(\'Raise your hand\')" @click="moquiCall().toggleHand()"><q-tooltip>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="call.captions.allowed || call.captions.on" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" round unelevated :color="call.captions.assist ? \'primary\' : \'grey-8\'" icon="sym_o_assistant" :aria-label="call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')" @click="moquiCall().toggleAssist()"><q-tooltip>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen: you, and the members you choose, ask it by name\')}}</q-tooltip></q-btn>' +
-            // a kept transcript (plans/Machine-Learning.md §2.9): a host keeps one, and saves it where they pick
+            // a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one, and saves it where they
+            // pick
             '<q-btn v-if="isHost && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
             '<q-toggle :model-value="!!call.captions.transcript" :label="t(\'Keep a transcript\')" class="m-call-transcript-keep" @update:model-value="moquiCall().toggleTranscript()"></q-toggle>' +
             '<div class="text-caption m-muted q-mb-xs">{{t(\'Everyone in the call is told the hosts keep it.\')}}</div>' +
@@ -4619,15 +4620,16 @@
         const who = c.provider || t("the configured provider");
         const on = c.local ? t("Captions are on: speech is transcribed on this organization's own server") + " (" + who + ")"
             : t("Captions are on: what people say is sent to") + " " + who + " " + t("to be transcribed");
-        // Assist listens through the captions (plans/Machine-Learning.md §2.8)
+        // Assist listens through the captions (plans/archive/Machine-Learning.md §2.8)
         const listening = c.assist ? ". " + t("Assist is listening: the hosts, and the members they choose, can ask it by name") : "";
         // the text kept, when the server keeps it (calls/captions@store, SEC-COM-85)
         if (!c.stored) return on + listening;
         return on + listening + ". " + (Number(c.retentionDays) > 0 ? t("The text is kept for {days} days").replace("{days}", String(c.retentionDays))
             : t("The text is kept"));
     }
-    // A kept transcript's notice (plans/Machine-Learning.md §2.9, D7: the recording's), as m-call and m-call-guest show
-    // it: who keeps it, whether it waits for everyone's acknowledgement, and this leg's Acknowledge or Withdraw
+    // A kept transcript's notice (plans/archive/Machine-Learning.md §2.9, D7: the recording's), as m-call and
+    // m-call-guest show it: who keeps it, whether it waits for everyone's acknowledgement, and this leg's Acknowledge
+    // or Withdraw
     function transcriptBanner(shown) {
         return '<q-banner v-if="' + shown + ' && call.captions.transcript" dense rounded class="m-tonal m-call-transcript-notice"><template v-slot:avatar><q-icon name="sym_o_description" color="primary"></q-icon></template>' +
             '{{moquiCall().transcriptText(call.captions)}}' +
@@ -4641,7 +4643,7 @@
             '<div v-if="call.captions.unavailable" class="text-caption text-warning"><q-icon name="sym_o_warning" class="q-mr-xs"></q-icon>{{t(\'Captions are unavailable\')}}: {{call.captions.unavailable}}</div>' +
             '<div v-for="line in ' + lines + '" :key="line.key" class="text-body2"><span class="text-weight-bold">{{line.name}}:</span> <span :style="line.gap ? \'opacity:.6\' : \'\'">{{line.text}}</span></div></div>';
     }
-    // The save dialog of a transcript (plans/Machine-Learning.md §2.9): a call's live transcript, a recording's or a file's,
+    // The save dialog of a transcript (plans/archive/Machine-Learning.md §2.9): a call's live transcript, a recording's or a file's,
     // saved where its owner picks: a page in Knowledge (their private notes space by default) or a Markdown file in their
     // Files (Calls/<date> <room>.md of their personal drive by default), private to them; optionally a summary, decisions
     // and action items by Assist, off by default, and when that model is not local the dialog says where the transcript

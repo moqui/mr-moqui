@@ -931,7 +931,7 @@ pub(crate) fn device_model() -> Result<String, String> {
 
 /// Whether the network now is metered, or there is none (`ConnectivityManager.isActiveNetworkMetered`, under the
 /// `ACCESS_NETWORK_STATE` permission the app's manifest declares): a speech model's download the person kept to
-/// unmetered networks waits while it is (plans/Machine-Learning.md §2.10, src/speech.rs).
+/// unmetered networks waits while it is (plans/archive/Machine-Learning.md §2.10, src/speech.rs).
 #[cfg_attr(not(feature = "speech"), allow(dead_code))]
 pub(crate) fn network_metered() -> Result<bool, String> {
     with_context(|env, app| {

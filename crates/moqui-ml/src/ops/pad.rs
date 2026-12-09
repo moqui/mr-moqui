@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `F.pad` (plans/Machine-Learning.md §2.1.2): constant (any value, and negative pads that crop), reflect, replicate
-//! and circular, each over as many trailing dims as the pads name. candle pads with zeros or the edge only; the other
-//! modes are one `index_select` per dim with the source indices worked out here.
+//! `F.pad` (plans/archive/Machine-Learning.md §2.1.2): constant (any value, and negative pads that crop), reflect,
+//! replicate and circular, each over as many trailing dims as the pads name. candle pads with zeros or the edge only;
+//! the other modes are one `index_select` per dim with the source indices worked out here.
 
 use crate::tensor::{self, Tensor};
 

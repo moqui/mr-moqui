@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agent bridge's link to its speech worker (plans/Machine-Learning.md §2.7, "The transport is abstracted first";
-//! docs/interfaces/Call-Agent.md): the worker's messages, text (JSON) and binary (a leg byte and PCM16 LE), behind
-//! [`Transport`], in two forms:
+//! The agent bridge's link to its speech worker (plans/archive/Machine-Learning.md §2.7, "The transport is abstracted
+//! first"; docs/interfaces/Call-Agent.md): the worker's messages, text (JSON) and binary (a leg byte and PCM16 LE),
+//! behind [`Transport`], in two forms:
 //!
 //! - [`WsTransport`], a WebSocket to an external worker (`calls/agent@url` `ws://...`), non-blocking once connected:
 //!   a write that meets a full socket waits in tungstenite's buffer for the next [`Transport::flush`];

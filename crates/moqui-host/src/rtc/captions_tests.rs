@@ -648,7 +648,8 @@ fn the_notice_says_when_the_text_is_kept() {
     );
     let not_kept = notice_of(&options, false, &property);
     assert!(not_kept.get("stored").is_none(), "{not_kept}");
-    // a host keeps a transcript (plans/Machine-Learning.md §2.9): the text is kept, and the notice says who keeps it
+    // a host keeps a transcript (plans/archive/Machine-Learning.md §2.9): the text is kept, and the notice says who
+    // keeps it
     let transcript = json!({"keptBy": "Ann Host", "ackRequired": true, "state": "paused", "pauseReason": "ack"});
     let keeping = StartOptions {
         keep: true,
@@ -664,8 +665,8 @@ fn the_notice_says_when_the_text_is_kept() {
     assert_eq!(held["transcript"]["keptBy"], "Ann Host");
 }
 
-/// A kept transcript (plans/Machine-Learning.md §2.9) stores each caption with `calls/captions@store` off; captions
-/// with neither are only shown.
+/// A kept transcript (plans/archive/Machine-Learning.md §2.9) stores each caption with `calls/captions@store` off;
+/// captions with neither are only shown.
 #[test]
 fn a_kept_transcript_stores_the_captions() {
     for keeping in [true, false] {
@@ -705,8 +706,8 @@ fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
-/// Assist in calls (plans/Machine-Learning.md §2.8): a voice agent's leg is never sent to speech to text, though it
-/// speaks over the others; what it said comes as its own caption, kept as the others are.
+/// Assist in calls (plans/archive/Machine-Learning.md §2.8): a voice agent's leg is never sent to speech to text,
+/// though it speaks over the others; what it said comes as its own caption, kept as the others are.
 #[test]
 fn an_agent_leg_is_not_transcribed_and_its_say_text_is_its_caption() {
     let (mut tap, receiver) = QueueTap::channel(64, TapKinds::Audio);

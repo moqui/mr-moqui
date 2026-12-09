@@ -14,7 +14,7 @@
 
 //! A voice agent in a call (docs/interfaces/Call-Agent.md): a leg whose audio comes from, and goes to, a speech worker
 //! (the agent bridge), over a WebSocket to an external worker or a pair of channels to the built-in one (`local:`,
-//! [`super::worker`], plans/Machine-Learning.md §2.7), both behind [`super::transport::Transport`]. `join#AgentLeg` (framework CallAgentServices) makes the agent's answered
+//! [`super::worker`], plans/archive/Machine-Learning.md §2.7), both behind [`super::transport::Transport`]. `join#AgentLeg` (framework CallAgentServices) makes the agent's answered
 //! `CltAgent` leg and sends `startAgent` through `send#MediaControl`; the node's `rtc-signal` handler calls [`start`],
 //! which runs one thread for the leg, on the call's media node:
 //!
@@ -32,7 +32,8 @@
 //! - the worker's `clear` drops what is held here and queued in the source (barge-in);
 //! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`);
 //! - a say's text is the leg's caption ([`super::captions::said`]) when its audio starts to play on the leg's played
-//!   clock (its `say.first_audio` there), so the call's captions never transcribe the agent (plans/Machine-Learning.md
+//!   clock (its `say.first_audio` there), so the call's captions never transcribe the agent
+//! (plans/archive/Machine-Learning.md
 //!   §2.8); a say cleared before it plays has none.
 //!
 //! The thread ends with `stopAgent` (`leave#AgentLeg`), when the room closes, or when the worker goes; then the event

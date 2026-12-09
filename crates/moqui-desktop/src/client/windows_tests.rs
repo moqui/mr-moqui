@@ -112,8 +112,8 @@ fn the_map_packages_commands_are_the_shells_only() {
     }
 }
 
-/// plans/Machine-Learning.md §2.10: speech on the device is the shell's, whose pages are the app's own code; an app
-/// window's server page has none of its commands (a model download is the person's choice in the shell).
+/// plans/archive/Machine-Learning.md §2.10: speech on the device is the shell's, whose pages are the app's own code; an
+/// app window's server page has none of its commands (a model download is the person's choice in the shell).
 #[test]
 fn the_speech_commands_are_the_shells_only() {
     for command in ["transcribe", "speak", "models"] {

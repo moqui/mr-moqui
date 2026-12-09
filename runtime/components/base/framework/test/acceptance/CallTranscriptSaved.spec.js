@@ -1,12 +1,12 @@
-// A transcript saved to Files and to Knowledge (plans/Machine-Learning.md §2.9, §4 Acceptance, M8): a two-person call's
-// recording, each person's track spoken by the real text to speech model (Qwen3-TTS, as Ogg Opus, the recorder's format),
-// is transcribed by the real speech to text model (Qwen3-ASR, the batch transcribe binding) leg by leg and merged by
-// time, then saved by its host to their Files and to a Knowledge space; both are private to the host, and the words come
-// back with the right speaker in the right order. Needs qwen3-asr-0.6b and qwen3-tts-0.6b-customvoice at
-// ml@models-location, which an acceptance run resolves against the checkout's runtime (runtime/models by default), not
-// the scratch runtime it boots in. Without them it is reported skipped, with why (MOQUI_ACCEPT_REQUIRE_MODELS=1 fails
-// instead). The transcript is a job of the transcripts' drain: the spec waits for it.
-// Run when asked: ./moq accept framework --spec CallTranscriptSaved
+// A transcript saved to Files and to Knowledge (plans/archive/Machine-Learning.md §2.9, §4 Acceptance, M8): a
+// two-person call's recording, each person's track spoken by the real text to speech model (Qwen3-TTS, as Ogg Opus, the
+// recorder's format), is transcribed by the real speech to text model (Qwen3-ASR, the batch transcribe binding) leg by
+// leg and merged by time, then saved by its host to their Files and to a Knowledge space; both are private to the host,
+// and the words come back with the right speaker in the right order. Needs qwen3-asr-0.6b and
+// qwen3-tts-0.6b-customvoice at ml@models-location, which an acceptance run resolves against the checkout's runtime
+// (runtime/models by default), not the scratch runtime it boots in. Without them it is reported skipped, with why
+// (MOQUI_ACCEPT_REQUIRE_MODELS=1 fails instead). The transcript is a job of the transcripts' drain: the spec waits for
+// it. Run when asked: ./moq accept framework --spec CallTranscriptSaved
 const P = "ACC_TRANSCRIPT_"
 const HOST = P + "HOST"
 const GUEST = P + "OTHER"

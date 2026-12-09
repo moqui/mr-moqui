@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `qwen3_tts.js` in the framework's `ml/` (plans/Machine-Learning.md §2.1.3, §2.6; D32), run through the session
-//! engine as the server runs it.
+//! `qwen3_tts.js` in the framework's `ml/` (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32), run through the
+//! session engine as the server runs it.
 //!
 //! - The regression tests build a tiny Qwen3-TTS (talker, code predictor and 12 Hz codec with the checkpoint's own
 //!   tensor names and small shapes, four codebooks of 16 codes) with seeded random weights, set so that the end of

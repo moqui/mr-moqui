@@ -54,7 +54,8 @@ fn a_feature_bound_to_a_local_model_that_cannot_answer_needs_attention() {
     );
 }
 
-/// Text to speech's binding is checked as any other (plans/Machine-Learning.md §2.6, "Not bound, or not downloaded").
+/// Text to speech's binding is checked as any other (plans/archive/Machine-Learning.md §2.6, "Not bound, or not
+/// downloaded").
 #[test]
 fn a_speak_binding_to_a_built_in_model_that_cannot_answer_needs_attention() {
     let checks = checks(&registry(r#"<bind feature="speak" model="real-tts"/>"#));

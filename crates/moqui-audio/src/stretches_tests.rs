@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The stretches of speech of a recording (plans/Machine-Learning.md §2.9): where they start and end, a pause between
-//! them, the longest length, and a click dropped.
+//! The stretches of speech of a recording (plans/archive/Machine-Learning.md §2.9): where they start and end, a pause
+//! between them, the longest length, and a click dropped.
 
 use std::time::Duration;
 

@@ -135,9 +135,9 @@ format is made WAV first (with the media helper, as an IVR prompt upload does, [
 
 ### Prompts from text
 
-A greeting may be text instead of a recording (plans/Machine-Learning.md §2.6): the box's own (`greetingText`, at most
-900 characters, about the greeting's minute when spoken; set under Settings, Phone, beside Record, when the box has no
-recorded greeting, and spoken ahead then, counted against the box's user) and the deployment's default
+A greeting may be text instead of a recording (plans/archive/Machine-Learning.md §2.6): the box's own (`greetingText`,
+at most 900 characters, about the greeting's minute when spoken; set under Settings, Phone, beside Record, when the box
+has no recorded greeting, and spoken ahead then, counted against the box's user) and the deployment's default
 (`voicemail@greeting-text`, when there is no `greeting.wav`). The greeting played is the first of: the box's recording,
 the box's text, `greeting.wav`, `voicemail@greeting-text`. A text is spoken by the model bound to the `speak` feature
 (an endpoint's `/v1/audio/speech` or a built-in model, [Built-In-Models](../ai/Built-In-Models.md)) in the voice

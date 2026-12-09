@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Tensor class of `ec.ml` (plans/Machine-Learning.md §2.1.2): PyTorch's `Tensor` members, shape, indexing and
-//! math methods with its names, broadcasting, negative dims and `keepdim`, on a candle tensor held by a host object.
+//! The Tensor class of `ec.ml` (plans/archive/Machine-Learning.md §2.1.2): PyTorch's `Tensor` members, shape, indexing
+//! and math methods with its names, broadcasting, negative dims and `keepdim`, on a candle tensor held by a host
+//! object.
 //!
 //! - A tensor's host object is sized by its storage (D25). Its datum, [`TensorBox`], holds the candle tensor in a slot:
 //!   `dispose()` (or the end of the `scope(fn)` that made it) empties the slot and sets the size to 0, so the storage

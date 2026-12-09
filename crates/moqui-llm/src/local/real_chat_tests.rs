@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Opt-in (plans/Machine-Learning.md §2.11, M11): Qwen3-1.7B Q8_0 on the built-in engine answers the `title` and
+//! Opt-in (plans/archive/Machine-Learning.md §2.11, M11): Qwen3-1.7B Q8_0 on the built-in engine answers the `title`
+//! and
 //! `summarize` features through their bindings, as the server runs them: the framework's catalog and `ml/chat.js`, the
 //! model's GGUF in the main checkout's `runtime/models/qwen3-1.7b-q8_0`, and the facade's `local` protocol.
 //! `cargo test -p moqui-llm --features ml --lib local::engine::real_chat -- --ignored --nocapture`.

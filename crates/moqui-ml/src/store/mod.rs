@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The model store (plans/Machine-Learning.md §2.3, "How catalog models arrive" and "A model added by hand"; D6, D13,
-//! D15): the models kept under `ml@models-location`, one directory per model id with its files at their
+//! The model store (plans/archive/Machine-Learning.md §2.3, "How catalog models arrive" and "A model added by hand";
+//! D6, D13, D15): the models kept under `ml@models-location`, one directory per model id with its files at their
 //! repository-relative paths, which is exactly the layout `hf download <repository> --local-dir <location>/<id>` makes
 //! (so files copied in by hand on an air-gapped server are found as they are). Reference: docs/ai/Built-In-Models.md.
 //!

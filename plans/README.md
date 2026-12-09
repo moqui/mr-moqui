@@ -88,12 +88,15 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   the server; call recordings exported as audio and as a composited video; previews, playback variants and phone audio
   for business media; phases M0a, M0c and M1 to M4. M10, streaming groundwork for mr-home, is in
   [Future-Plans](Future-Plans.md#media).
-- [Machine-Learning.md](Machine-Learning.md): a built-in ML engine as an alternative to an external one (plan,
-  2026-12-05, not built): candle in a crate `moqui-ml`, each model a JavaScript model script on `ec.ml` with PyTorch's
-  names; built-in models as a `local` protocol of the LLM facade, set up in System › LLM and Agents › Models with a
-  catalog, models added from disk and the hardware found; embeddings for Semantic Find and classification models
-  first, then speech to text and text to speech, the built-in speech worker, Assist in calls, transcripts of calls in
-  Knowledge or Files, the desktop and Android apps, and small chat models; phases M0b, M5, M5a, M5b, M6 to M9 and M11.
+- [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
+  BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
+  engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
+  open: `ring` under `burn-cuda`, admission's estimate on a GPU.
+- The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
+  2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
+  text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat
+  models through the gateway; what is after it is in [Future-Plans](Future-Plans.md#machine-learning). Guide
+  [Built-in models](../docs/ai/Built-In-Models.md).
 
 **Comms as a messaging app**
 - [JMP-Chat2.md](JMP-Chat2.md): a JMP (jmp.chat) number after [JMP-Chat](archive/JMP-Chat.md) (plan, Dec 2, 2026): the XMPP client adapter (J6) ready for a live account (self-service for a JID elsewhere, files out by the account's HTTP upload, texts from the person's own phone, catch-up across a restart, refused sends failing their deliveries, the bot's commands over the session), Jingle calls over that session (STUN, DTMF, the ring timeout), and the live run on a real number; phases JC0 to JC5.

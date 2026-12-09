@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Qwen3 text model scripts (plans/Machine-Learning.md §2.1.3, §2.3, §2.5; phase M5a): `lib/transformer.js`,
+//! The Qwen3 text model scripts (plans/archive/Machine-Learning.md §2.1.3, §2.3, §2.5; phase M5a):
+//! `lib/transformer.js`,
 //! `qwen3_embed.js` and `qwen3_rerank.js` in the framework's `ml/`, run through the session engine as the server runs
 //! them, and the framework's `ml/catalog.json`.
 //!

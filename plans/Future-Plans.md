@@ -25,11 +25,9 @@ is left, by stream; the designs are in the archived plan and the interface guide
 - **C2** (an appservice on an external homeserver) and **C5** (Slack, Teams, Discord), when needed.
 
 **Left out of the built steps:**
-- **Speech.** The stub `speech-local` is gone: speech to text is the `transcribe` binding (captions `transcribe-live`,
-  falling back to it), on an endpoint or on the built-in engine's `local` protocol, which answers `notBuiltIn` until
-  the engine is wired in (only its fake engine answers now). A call recording is transcribed by the batch model, and a call's captions kept as a transcript, saved to Knowledge or Files (Machine-Learning M8); voicemail's transcription is the model. No text to speech: phone prompts, the IVR
-  and queue places are tones or the admin's recordings. Planned in [Machine-Learning](Machine-Learning.md): built-in
-  speech to text and text to speech, transcripts of recordings, prompts from text.
+- **Speech.** Built since on the engine ([Machine-Learning](archive/Machine-Learning.md), archived): speech to text
+  and text to speech on the server, the desktop and Android, prompts from text, call transcripts from captions, a
+  recording or a file, and Assist in calls; what is left of it is in [Machine learning](#machine-learning).
 - **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export (planned in
   [Media §2.4](Media.md#24-call-recordings)); the quota can pass
   by what the drive gained since the last stored segment (an exact reservation would count the open recording in
@@ -236,7 +234,8 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   (Jetpack Core-Telecom); move with the native audio client (`CallManager.kt`). A small Kotlin adapter for Bluetooth and
   speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
-- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android track](archive/Mobile-Desktop.md#android-track-md6)).
+- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android
+track](archive/Mobile-Desktop.md#android-track-md6)).
   Reopen it only if the phone's checks find one.
 - **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):
   - The browser extension (AT9, [§3.14](archive/Autofill-Tools.md#314-the-browser-extension)): a content script and a
@@ -389,6 +388,44 @@ the codec-patent read before the helper ships in a package its open point 1. Mov
   only the orientation is read ([Media §2.1](Media.md#21-heic-and-heif-in-the-image-module)). The JPEG rendition made
   for chat, and rich-text uploads, carry no EXIF, and stay so.
 
+## Machine learning
+
+From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-12-09 and archived: the engine
+(`moqui-ml`, `ec.ml`, candle with Burn's backends as build options), the Qwen3 embedder, reranker, ASR and TTS, the
+speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
+chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
+branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
+- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models)). Assist's main model
+  stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
+  mixture-of-experts architecture in `weights/hf.rs` and `ml/lib/transformer.js` (Qwen3-30B-A3B is `qwen3moe`), and
+  either a GPU of 24 GB or more (this machine's RTX 5070 Ti has 16) or a model split across devices (below).
+- **A model split between the GPU and the CPU.** A script can move a tensor (`x.to('cuda')`), but a load's weights
+  are on the session's device; loading a range of layers on another device is the lever for a model larger than the
+  GPU.
+- **The CPU's repacked weights in admission.** candle 0.11 on a CPU with AVX-512 VNNI repacks a Q4_K or Q8_0 linear
+  weight into x86 tiles at its first multiply and keeps them beside the blocks (5.7 GB for 8B Q4_K_M's layers,
+  [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
+  by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
+  keeps only the tiles once made.
+- **ASR's cheaper stream**: keep the encoder's output for the audio already seen, rather than encoding the whole turn
+  at each partial and at `finish` (§6, point 2).
+- **The live path on a GPU by default** for servers that have one, and the larger speech variants (Qwen3 1.7B) there;
+  the 0.6B models are at a CPU's limit for live speech even at q8_0.
+- **The engine in a child process** (`ml@isolation`, D14): its session interface is already shaped as messages.
+- **Hardware detection on Windows** beyond logical cores and SIMD features (§2.4, M5a).
+- **The gateway's cache key for built-in chat**: two conversations of one client with the same system message and
+  first question share an entry unless the caller sends `prompt_cache_key` or `user`
+  ([Gateway](../docs/ai/Gateway.md#chat-on-the-built-in-engine)); a per-request salt the caller need not send would
+  close it.
+- **Diarization**: several people around one microphone (D36); each leg is one speaker today.
+- **Captions in an end-to-end encrypted call**, made on each device from its own microphone and shared in the
+  encrypted room.
+- **Translated captions.**
+- **The iOS app's speech**, when the iOS app is built.
+- **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
+- **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
+- **Training and fine-tuning**: `ec.ml` has no autograd.
+
 ## Dev AIDE
 
 From [design-dev-aide](archive/design-dev-aide.md), archived 2026-11-26. P1a to P13, the component template and the finishing work of Nov 25
@@ -439,7 +476,8 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
 - **Gateway**: protocol translation, Chat Completions to a Responses or Anthropic Messages model and back (large,
   `gateway.rs`); cluster-wide requests per minute, now counted per node in memory (needs a design and a shared store,
   `usage.rs`); the legacy `/completions`, files, batches, images and stored-response APIs (medium each,
-  `gateway.rs`); the audio routes are planned in [Machine-Learning §2.6](Machine-Learning.md#26-speech-on-the-server).
+  `gateway.rs`). The audio routes and chat for built-in models are built
+  ([Machine-Learning §2.6 and M11](archive/Machine-Learning.md#26-speech-on-the-server)).
 - **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
@@ -463,7 +501,7 @@ archived plan:
 - **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
   computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
-  over and widened by [Machine-Learning §2.8](Machine-Learning.md#28-assist-in-calls).
+  over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.
 - **AP9, the browser in the host's desktop app** (§2.15) and **AP10, control of a desktop or a phone** (§2.16,
   research: a spike, then a plan of its own).

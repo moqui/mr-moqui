@@ -95,8 +95,8 @@ fn the_device_is_named_for_its_os_not_its_host() {
     }
 }
 
-/// plans/Machine-Learning.md §2.10: speech on the device runs the framework's model scripts the app carries, the
-/// repository's in a development run and the bundle's staged copy (`shell-assets/ml/`) otherwise.
+/// plans/archive/Machine-Learning.md §2.10: speech on the device runs the framework's model scripts the app carries,
+/// the repository's in a development run and the bundle's staged copy (`shell-assets/ml/`) otherwise.
 #[test]
 fn speech_runs_the_frameworks_model_scripts_the_app_carries() {
     let dev = speech_scripts(true, Path::new("/nowhere"));

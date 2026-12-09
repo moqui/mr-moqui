@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Seeded random tensors and `multinomial` (plans/Machine-Learning.md §2.1.2): `randn`, `rand` and `multinomial` draw
-//! from a [`Sampler`] (SplitMix64), so a seed gives the same numbers on every platform and run. candle's CPU generator
-//! cannot be seeded, and PyTorch's stream is not reproduced: the same seed does not give PyTorch's numbers.
+//! Seeded random tensors and `multinomial` (plans/archive/Machine-Learning.md §2.1.2): `randn`, `rand` and
+//! `multinomial` draw from a [`Sampler`] (SplitMix64), so a seed gives the same numbers on every platform and run.
+//! candle's CPU generator cannot be seeded, and PyTorch's stream is not reproduced: the same seed does not give
+//! PyTorch's numbers.
 
 use crate::tensor::{DType, Device, Tensor};
 

@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A key/value cache (plans/Machine-Learning.md §2.1.1; §2.1.2, `KVCache`): keys and values appended along the sequence
-//! dim each step, up to a maximum, into buffers that grow by doubling, so a step copies only its own rows. What
-//! [`KVCache::append`] gives back are views of the buffers, and no row a view shows is ever written again: an append
-//! writes only past every earlier view, the first append after [`KVCache::truncate`] copies the kept rows into new
-//! buffers, and a clone is a deep copy with buffers of its own.
+//! A key/value cache (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `KVCache`): keys and values appended along the
+//! sequence dim each step, up to a maximum, into buffers that grow by doubling, so a step copies only its own rows.
+//! What [`KVCache::append`] gives back are views of the buffers, and no row a view shows is ever written again: an
+//! append writes only past every earlier view, the first append after [`KVCache::truncate`] copies the kept rows into
+//! new buffers, and a clone is a deep copy with buffers of its own.
 //!
 //! The new buffers after a truncate are no longer than the old ones, and no more than twice what is kept and appended
 //! when that is shorter ([`capacity_after`]): a chat whose every turn truncates (a template that renders an earlier

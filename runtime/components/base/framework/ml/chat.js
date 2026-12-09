@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// A chat model, mode `chat` (plans/Machine-Learning.md §2.11, D41): a decoder-only model on lib/transformer.js (Qwen3,
-// Qwen2, Llama and the Llama-like), from a published GGUF as it is, or from safetensors with `config.json`,
+// A chat model, mode `chat` (plans/archive/Machine-Learning.md §2.11, D41): a decoder-only model on lib/transformer.js
+// (Qwen3, Qwen2, Llama and the Llama-like), from a published GGUF as it is, or from safetensors with `config.json`,
 // `tokenizer.json` and a chat template.
 //
 // - **load(weights, conf)**: the weights are the model's `.gguf` (its settings from the metadata, `sd.config()`; its

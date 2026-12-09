@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// Transcripts of calls in Knowledge or Files (plans/Machine-Learning.md §2.9, D8, D20, D36): the policy of
+// Transcripts of calls in Knowledge or Files (plans/archive/Machine-Learning.md §2.9, D8, D20, D36): the policy of
 // org.moqui.call.CallTranscriptServices.
 //
 // - Three sources. A transcript kept live: the captions the call's hosts kept (CallCaptions.js startTranscript), rows

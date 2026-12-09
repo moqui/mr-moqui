@@ -13,12 +13,13 @@
  */
 
 //! Voicemail's audio files (plans/archive/Comms-Framework.md §5.3, V2; docs/interfaces/Voicemail.md): Ogg Opus and WAV
-//! are read and written by moqui-audio (plans/Machine-Learning.md §2.1.1: `moqui_audio::decode`, `moqui_audio::ogg`). A
-//! message is recorded as Ogg Opus (`voicemail.rs`); a greeting, an IVR prompt or a queue's audio is uploaded as WAV or
-//! Ogg Opus and kept as Ogg Opus, which the browser plays and the engine decodes for a caller. With the media helper
-//! (plans/Media.md §2.5 "Phone audio") any other audio file is converted by it to Ogg Opus (`voice-ogg`, its loudness
-//! made even); without it such a file is answered `notAvailable` and the upload refused, as before. `org.moqui.call.VoicemailServices.convert#GreetingAudio`
-//! is the conversion, a Rust service this module registers as a framework extension (the `sip` feature).
+//! are read and written by moqui-audio (plans/archive/Machine-Learning.md §2.1.1: `moqui_audio::decode`,
+//! `moqui_audio::ogg`). A message is recorded as Ogg Opus (`voicemail.rs`); a greeting, an IVR prompt or a queue's
+//! audio is uploaded as WAV or Ogg Opus and kept as Ogg Opus, which the browser plays and the engine decodes for a
+//! caller. With the media helper (plans/Media.md §2.5 "Phone audio") any other audio file is converted by it to Ogg
+//! Opus (`voice-ogg`, its loudness made even); without it such a file is answered `notAvailable` and the upload
+//! refused, as before. `org.moqui.call.VoicemailServices.convert#GreetingAudio` is the conversion, a Rust service this
+//! module registers as a framework extension (the `sip` feature).
 
 use std::collections::BTreeMap;
 

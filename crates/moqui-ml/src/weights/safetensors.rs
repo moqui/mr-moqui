@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The safetensors reader (plans/Machine-Learning.md §2.1.2, Weights): the header is read and checked, then each tensor's
+//! The safetensors reader (plans/archive/Machine-Learning.md §2.1.2, Weights): the header is read and checked, then each tensor's
 //! bytes are read from the file on their own, so a load needs no memory map and holds at most one tensor's raw bytes
 //! beside the converted ones. A quantizing load reads none up front: each tensor is a [`Lazy`], read at its first use
 //! from the file the header was read from, kept open (a [`Source`]), and kept dense, or for a linear weight quantized

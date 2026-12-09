@@ -19,8 +19,9 @@
 //! `calls/transcript@prompt-audio`, `calls/assist@prompt-audio`), else its text spoken (`calls/recording@prompt-text`,
 //! `calls/captions@prompt-text`, `calls/transcript@prompt-text`, `calls/assist@prompt-text`).
 //!
-//! **Prompts from text** (plans/Machine-Learning.md §2.6): [`text_audio`] speaks a text by the model bound to `speak`
-//! into the 48 kHz WAV the engine plays, through `moqui_core::service::speech::text_prompt`, which keeps it under
+//! **Prompts from text** (plans/archive/Machine-Learning.md §2.6): [`text_audio`] speaks a text by the model bound to
+//! `speak` into the 48 kHz WAV the engine plays, through `moqui_core::service::speech::text_prompt`, which keeps it
+//! under
 //! `runtime/tmp/speech-prompts` by text, voice (`calls@prompt-voice`) and model version, so it is spoken once and again
 //! only when the model or voice changes. A text that cannot be spoken (nothing bound, a model not downloaded, a
 //! failure) is logged and the prompt plays as it would without it: never a broken call. Nothing bound to `speak` is
@@ -50,11 +51,11 @@ pub(crate) enum Notice {
     RecordingAck,
     /// Captions are on: two rising tones.
     Captions,
-    /// A host keeps a transcript of the call (plans/Machine-Learning.md §2.9): one 1100 Hz tone.
+    /// A host keeps a transcript of the call (plans/archive/Machine-Learning.md §2.9): one 1100 Hz tone.
     Transcript,
     /// A transcript is kept and each leg must acknowledge: the 1100 Hz tone twice, asking for 1.
     TranscriptAck,
-    /// Assist listens in the call (plans/Machine-Learning.md §2.8): three rising tones.
+    /// Assist listens in the call (plans/archive/Machine-Learning.md §2.8): three rising tones.
     Assist,
 }
 
@@ -127,7 +128,7 @@ pub(crate) fn notice_prompt(notice: Notice, audio: Option<&[i16]>) -> Prompt {
 }
 
 /// A WAV file's audio as 48 kHz mono: 16-bit PCM, mono or stereo (mixed down), 8 to 48 kHz, at most a minute
-/// (moqui-audio's reader, plans/Machine-Learning.md §2.1.1).
+/// (moqui-audio's reader, plans/archive/Machine-Learning.md §2.1.1).
 pub(crate) fn wav_pcm48(bytes: &[u8]) -> Result<Vec<i16>, String> {
     moqui_audio::wav::read_48k(bytes, MAX_AUDIO_SECONDS)
 }

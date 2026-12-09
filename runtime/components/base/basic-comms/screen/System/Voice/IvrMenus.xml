@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <!-- the prompt as text, spoken by the model bound to speak when there is no upload (plans/Machine-Learning.md §2.6) -->
+    <!-- the prompt as text, spoken by the model bound to speak when there is no upload (plans/archive/Machine-Learning.md §2.6) -->
     <transition name="speakPrompt">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.IvrServices.store#IvrPrompt').parameters({ivrMenuId: ec.web.parameters.ivrMenuId,

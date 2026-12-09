@@ -12,16 +12,16 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `linear` (plans/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.2, `F.linear`, `nn.Linear`):
+//! `linear` (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"; §2.1.2, `F.linear`, `nn.Linear`):
 //! `x @ w.T + b` with PyTorch's `(out, in)` weight, and a path of its own for a few rows of f32 on the CPU.
 //!
 //! A decoder step multiplies one row (a token) by each weight. candle's matmul (gemm) runs such a `(1, k) x (k, n)`
-//! product at 23 to 43 GB/s of weights on an M1 Pro, where a dot product per weight row, the rows split over the compute
-//! pool, runs at 95 to 150 GB/s, which is near what the memory gives (tests/decoder_bench.rs): the step is bound by
-//! reading the weights, and gemm's packing and blocking only pay for many rows. So up to [`FEW_ROWS`] rows of input go
-//! by rows of the weight here, and more go to candle. [`linear_many`] runs several weights of one input (a layer's
-//! query, key and value; its gate and up projections) in one pass over the pool, without concatenating the weights,
-//! which are a shared checkpoint's.
+//! product at 23 to 43 GB/s of weights on an M1 Pro, where a dot product per weight row, the rows split over the
+//! compute pool, runs at 95 to 150 GB/s, which is near what the memory gives (tests/decoder_bench.rs): the step is
+//! bound by reading the weights, and gemm's packing and blocking only pay for many rows. So up to [`FEW_ROWS`] rows of
+//! input go by rows of the weight here, and more go to candle. [`linear_many`] runs several weights of one input (a
+//! layer's query, key and value; its gate and up projections) in one pass over the pool, without concatenating the
+//! weights, which are a shared checkpoint's.
 //!
 //! The row path takes a dense f32 weight in its own `(out, in)` layout (a checkpoint's, as loaded, is), an f32 input and
 //! any bias; anything else (half precision, a quantized weight, a GPU) goes to candle as before. The sums are in

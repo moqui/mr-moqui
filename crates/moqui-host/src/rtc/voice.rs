@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Voice activity by level (plans/Machine-Learning.md §2.3 "Voice activity", §2.7): the gate captions cut their chunks
-//! by and the built-in speech worker finds turns and barge-in by, native, with no model.
+//! Voice activity by level (plans/archive/Machine-Learning.md §2.3 "Voice activity", §2.7): the gate captions cut their
+//! chunks by and the built-in speech worker finds turns and barge-in by, native, with no model.
 //!
 //! - [`Gate`] takes one 20 ms frame at a time: a frame at [`SPEECH_DBOV`] or louder (RMS) is speech; the first one
 //!   opens the gate, and it counts the frames, the speech and the pause since the last speech until it is closed, by a
@@ -22,7 +22,8 @@
 //! - [`Chunker`] is captions' use of it ([`super::captions`]): one leg's 48 kHz audio cut into chunks of speech at
 //!   16 kHz, at a pause or at the longest chunk; a [`Chunk`] says which, since what a speaker said runs over chunks
 //!   cut at the longest length until one that ends at a pause (Assist in calls joins them into a request,
-//!   plans/Machine-Learning.md §2.8). After a chunk cut at the longest length, the speaker's end still comes: with the
+//!   plans/archive/Machine-Learning.md §2.8). After a chunk cut at the longest length, the speaker's end still comes:
+//! with the
 //!   next chunk that ends at a pause, or, when what follows is silence or too short to be a chunk, as an end with no
 //!   samples once the gate has been closed for [`PAUSE`] (or the leg leaves), so a request never waits for the
 //!   speaker's next words.

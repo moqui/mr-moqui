@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What a model needs in memory (plans/Machine-Learning.md §2.1.4, admission; §2.1.1, Precision): its weights at the
-//! dtype they run in, plus the working memory its catalog entry gives. On a CPU (candle's or Burn's) floating point
-//! weights are held at f32, so a bf16 checkpoint takes twice its file's size; a GGUF's quantized tensors stay as they
-//! are. With `quantize` on candle's CPU, the only place a load quantizes, the figure follows what the framework's
+//! What a model needs in memory (plans/archive/Machine-Learning.md §2.1.4, admission; §2.1.1, Precision): its weights
+//! at the dtype they run in, plus the working memory its catalog entry gives. On a CPU (candle's or Burn's) floating
+//! point weights are held at f32, so a bf16 checkpoint takes twice its file's size; a GGUF's quantized tensors stay as
+//! they are. With `quantize` on candle's CPU, the only place a load quantizes, the figure follows what the framework's
 //! scripts hold: a linear weight at q8_0 (1.0625 bytes a weight), a token or codec table (`embed_tokens`,
 //! `…_embedding`, `…_embedding.<n>`, which `nn.Embedding(…, {hold: 'file'})` holds) at the file's dtype, a table that is
 //! also the output head (an `embed_tokens` with no `lm_head` beside it) at both, and the rest at the load's. A catalog

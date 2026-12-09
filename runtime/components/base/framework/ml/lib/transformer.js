@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// A decoder-only transformer with settings (plans/Machine-Learning.md §2.1.3, "Shared libraries"): Qwen3 first, and
-// Llama-like models (Qwen2, Llama, Mistral) by the same settings. A model script requires it,
+// A decoder-only transformer with settings (plans/archive/Machine-Learning.md §2.1.3, "Shared libraries"): Qwen3 first,
+// and Llama-like models (Qwen2, Llama, Mistral) by the same settings. A model script requires it,
 // `const T = ec.ml.require('lib/transformer.js')`, and calls:
 //
 // - `config(json, overrides)`: the settings from a checkpoint's `config.json` (Hugging Face's names, transformers v4's
@@ -47,10 +47,10 @@
 // layer's intermediates at a time; a caller wraps each call in a scope of its own. A long prefill attends in chunks of
 // `attention_chunk` queries, so the attention scores stay `(batch, heads, chunk, keys)`.
 //
-// A layer is one `ec.ml.nn.DecoderLayer` call (plans/Machine-Learning.md §2.1.3, "When a script is too slow"): the same
-// operations in the same order as `layer_forward` below, without the thirty-odd calls and their tensors crossing into
-// the script. `fused: false` in the overrides (a model's `transformer` setting, which the framework's scripts pass on)
-// runs each layer as those separate calls instead, for comparison.
+// A layer is one `ec.ml.nn.DecoderLayer` call (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"):
+// the same operations in the same order as `layer_forward` below, without the thirty-odd calls and their tensors
+// crossing into the script. `fused: false` in the overrides (a model's `transformer` setting, which the framework's
+// scripts pass on) runs each layer as those separate calls instead, for comparison.
 //
 // The wiring follows the Hugging Face transformers Qwen3 model (Qwen3DecoderLayer): pre-norm residual blocks of
 // RMSNorm, attention (grouped-query heads, RMSNorm on each head's queries and keys when the checkpoint has

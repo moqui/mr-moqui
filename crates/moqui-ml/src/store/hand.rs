@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A model added by hand (plans/Machine-Learning.md §2.3, D13): a directory or a file under `ml@models-location` or
-//! one of `ml@model-roots`, and the script that runs it, either a component's model script or a `.js` file in the
-//! model's own directory. A script from the directory is shown with its SHA-256 and confirmed once by an admin; the
-//! model is pinned to that hash, and a changed file does not run until confirmed again. The confirmation and the row
-//! that keeps it are the facade's; this module gives what they need.
+//! A model added by hand (plans/archive/Machine-Learning.md §2.3, D13): a directory or a file under
+//! `ml@models-location` or one of `ml@model-roots`, and the script that runs it, either a component's model script or a
+//! `.js` file in the model's own directory. A script from the directory is shown with its SHA-256 and confirmed once by
+//! an admin; the model is pinned to that hash, and a changed file does not run until confirmed again. The confirmation
+//! and the row that keeps it are the facade's; this module gives what they need.
 
 use std::fs;
 use std::path::{Path, PathBuf};

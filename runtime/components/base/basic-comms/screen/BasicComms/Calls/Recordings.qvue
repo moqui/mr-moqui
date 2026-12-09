@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     made, and the saved file downloads (exportFile). Transcribe asks for the recording's transcript (transcribeRecording: a
     job that takes each person's track to text, merged by time), shows its progress (recordingTranscript, polled while it is
     made) and opens the save dialog when it is done (m-transcript-save, WebrootCall.js: a Knowledge page or a Markdown file,
-    private to the user, plans/Machine-Learning.md §2.9); Save the transcript opens it again later. Delete is for the one
+    private to the user, plans/archive/Machine-Learning.md §2.9); Save the transcript opens it again later. Delete is for the one
     who recorded it, after a confirmation that says exports and transcripts already saved stay their owners'. -->
 <template><div class="m-call-recordings q-pa-sm column q-gutter-md">
     <div class="row items-center">
@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn outline dense no-caps icon="sym_o_graphic_eq" :label="t('Export audio')" :disable="exporting" @click="exportAs('audio')"></q-btn>
                 <span class="text-caption m-muted">{{t('Saved to your Files, in Call recordings')}}</span>
             </div>
-            <!-- Transcribe (plans/Machine-Learning.md §2.9): each person's track to text, merged by time, then saved where the user picks -->
+            <!-- Transcribe (plans/archive/Machine-Learning.md §2.9): each person's track to text, merged by time, then saved where the user picks -->
             <div v-if="canExport" class="row items-center q-gutter-sm q-mb-sm">
                 <q-btn outline dense no-caps icon="sym_o_description" class="m-recording-transcribe" :label="transcriptDone ? t('Transcribe again') : t('Transcribe')"
                     :disable="transcribing" @click="transcribe"></q-btn>

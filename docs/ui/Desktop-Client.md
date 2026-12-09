@@ -279,10 +279,10 @@ Maps screen.
 
 ## Speech on this computer
 
-Dictation and reading aloud with no server ([Machine-Learning](../../plans/Machine-Learning.md) §2.10, M9): the built-in
-engine (`moqui_client::speech`, on moqui-ml with its script engine) runs the framework's speech models in the app's
-process, with no node started. The desktop app's default build has it (its `speech` feature, moqui-client-tauri's);
-the node modes run the same engine in the node ([Built-In-Models](../ai/Built-In-Models.md)).
+Dictation and reading aloud with no server ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.10, M9): the
+built-in engine (`moqui_client::speech`, on moqui-ml with its script engine) runs the framework's speech models in the
+app's process, with no node started. The desktop app's default build has it (its `speech` feature,
+moqui-client-tauri's); the node modes run the same engine in the node ([Built-In-Models](../ai/Built-In-Models.md)).
 
 - **Scripts** are the framework's model scripts and their catalog (`runtime/components/base/framework/ml`), staged with
   the shell's files as `shell-assets/ml/` (`./moq desktop build`), so they are the app's version; a development run reads

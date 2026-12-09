@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in speech worker without the `llm` feature (plans/Machine-Learning.md §2.7): `calls/agent@url` `local:`
-//! answers `notBuiltIn`, so the agent leg ends with that reason. The worker itself is `worker/mod.rs`.
+//! The built-in speech worker without the `llm` feature (plans/archive/Machine-Learning.md §2.7): `calls/agent@url`
+//! `local:` answers `notBuiltIn`, so the agent leg ends with that reason. The worker itself is `worker/mod.rs`.
 
 use std::sync::Arc;
 

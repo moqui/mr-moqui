@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `ec.ml` bindings (plans/Machine-Learning.md §2.1.2, §2.1.3, §2.1.4 memory, phase M5): PyTorch's names on candle
-//! for model scripts, bound straight to quickjs-oxide. [`install`] puts a global `ec` with only `ml` and `logger` on a
-//! model script's context; the runtime (heap cap, interrupt) is the session's (src/session).
+//! The `ec.ml` bindings (plans/archive/Machine-Learning.md §2.1.2, §2.1.3, §2.1.4 memory, phase M5): PyTorch's names on
+//! candle for model scripts, bound straight to quickjs-oxide. [`install`] puts a global `ec` with only `ml` and
+//! `logger` on a model script's context; the runtime (heap cap, interrupt) is the session's (src/session).
 //!
 //! - A tensor is a host object sized by its storage (`new_host_object_sized`), so tensors press the collector as heap
 //!   bytes do (D25); its datum holds the candle tensor in a slot that `dispose()` and `scope(fn)` empty. A shared,
@@ -237,7 +237,7 @@ impl Ml {
     }
 }
 
-/// Whether bindings are counted and timed: off but for measurements (plans/Machine-Learning.md §2.1.1, script
+/// Whether bindings are counted and timed: off but for measurements (plans/archive/Machine-Learning.md §2.1.1, script
 /// overhead).
 static COUNT_CALLS: AtomicBool = AtomicBool::new(false);
 

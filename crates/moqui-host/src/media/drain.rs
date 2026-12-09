@@ -14,7 +14,7 @@
 
 //! The drains of long jobs on call recordings, none of which runs on a service worker: the exports (plans/Media.md
 //! §2.4; docs/interfaces/Call-Recording.md, Export and playback), which can take as long as their recording and more,
-//! and the transcripts (plans/Machine-Learning.md §2.9), which take each leg's track of a recording
+//! and the transcripts (plans/archive/Machine-Learning.md §2.9), which take each leg's track of a recording
 //! (`transcribe#Recording`) or the sound of a file in Files (`transcribe#File`) through speech to text. Each drain is one
 //! thread of this process, started when a job is asked for (`drain#RecordingExports`, `drain#RecordingTranscripts`,
 //! `drain#FileTranscripts`) and ending when none is waiting; it claims the waiting jobs oldest first (its claim service

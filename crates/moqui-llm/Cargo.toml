@@ -11,12 +11,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The built-in engine (plans/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml
+# The built-in engine (plans/archive/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml
 # (src/local/engine.rs, models.rs); without it a local model that is not the fake answers notBuiltIn (src/local).
 [features]
 ml = ["dep:moqui-ml"]
 # The built-in engine on NVIDIA GPUs (candle's CUDA backend; `ml@device` `cuda` or `auto`). Needs the CUDA toolkit
-# (nvcc) to build; in no package (plans/Machine-Learning.md D19).
+# (nvcc) to build; in no package (plans/archive/Machine-Learning.md D19).
 cuda = ["ml", "moqui-ml/cuda"]
 # The built-in engine on Burn (`ml@engine` `burn`, plans/ML-Burn-Engine.md): Flex on the CPU, and CubeCL's CUDA,
 # Vulkan and Metal: build options in no package, burn-vulkan recommended for AMD and Intel GPUs (BE5).
@@ -53,8 +53,8 @@ url = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto
-# picks (plans/Machine-Learning.md §2.1.1, M0b: Accelerate doubles prefill, Metal bf16 is the only target that speaks
-# faster than real time). Both are the system's own frameworks: nothing to ship.
+# picks (plans/archive/Machine-Learning.md §2.1.1, M0b: Accelerate doubles prefill, Metal bf16 is the only target that
+# speaks faster than real time). Both are the system's own frameworks: nothing to ship.
 moqui-ml = { workspace = true, optional = true, features = ["accelerate", "metal"] }
 
 [dev-dependencies]

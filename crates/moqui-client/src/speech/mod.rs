@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Speech on the device (plans/Machine-Learning.md §2.10, M9; feature `speech`): speech to text for dictation and text
-//! to speech for reading aloud, run by the built-in engine (`moqui_ml::session::Engine`) in the app's own process, with
-//! no node and no server. The desktop app in client mode holds one [`DeviceSpeech`] for its life; moqui-client-tauri's
+//! Speech on the device (plans/archive/Machine-Learning.md §2.10, M9; feature `speech`): speech to text for dictation
+//! and text to speech for reading aloud, run by the built-in engine (`moqui_ml::session::Engine`) in the app's own
+//! process, with no node and no server. The desktop app in client mode holds one [`DeviceSpeech`] for its life;
+//! moqui-client-tauri's
 //! `speech` commands are its callers.
 //!
 //! - **Scripts** are the framework's model scripts the app carries (`ml/` with `catalog.json`, its scripts and `lib/`,
@@ -234,9 +235,9 @@ pub fn device_config(models: &Path) -> EngineConfig {
     }
 }
 
-/// The engine's settings on a phone (plans/Machine-Learning.md §2.10): [`device_config`] on the CPU alone, whatever a
-/// GPU the build might find; one session (a dictation's model unloads for a reading's, never both in memory); the
-/// models held to [`phone_memory_mb`] of the phone's memory; unloaded after [`PHONE_IDLE_UNLOAD_MINUTES`].
+/// The engine's settings on a phone (plans/archive/Machine-Learning.md §2.10): [`device_config`] on the CPU alone,
+/// whatever a GPU the build might find; one session (a dictation's model unloads for a reading's, never both in
+/// memory); the models held to [`phone_memory_mb`] of the phone's memory; unloaded after [`PHONE_IDLE_UNLOAD_MINUTES`].
 pub fn phone_config(models: &Path) -> EngineConfig {
     EngineConfig {
         device: DeviceKind::Cpu,
@@ -833,11 +834,12 @@ impl DeviceSpeech {
         }
     }
 
-    /// The app came to the front (`true`) or went to the background (the phone's lifecycle, plans/Machine-Learning.md
-    /// §2.10: its models run while it is in front). In the background the engine shuts down on a thread of its own (the
-    /// lifecycle runs on the app's main thread): a model loading, a dictation and a reading under way are interrupted,
-    /// every model unloads, and the allocator gives the freed memory back to the system ([`release_memory`]); later
-    /// calls are refused until the app is in front again, when the next call makes a new engine. Downloads go on.
+    /// The app came to the front (`true`) or went to the background (the phone's lifecycle,
+    /// plans/archive/Machine-Learning.md §2.10: its models run while it is in front). In the background the engine
+    /// shuts down on a thread of its own (the lifecycle runs on the app's main thread): a model loading, a dictation
+    /// and a reading under way are interrupted, every model unloads, and the allocator gives the freed memory back to
+    /// the system ([`release_memory`]); later calls are refused until the app is in front again, when the next call
+    /// makes a new engine. Downloads go on.
     pub fn set_foreground(&self, foreground: bool) {
         self.background.store(!foreground, Ordering::SeqCst);
         if foreground {

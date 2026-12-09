@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.call.SpeechServices` (plans/archive/Comms-Framework.md §6.4, §10.1; plans/Machine-Learning.md §2.6): speech
+//! `org.moqui.call.SpeechServices` (plans/archive/Comms-Framework.md §6.4, §10.1; plans/archive/Machine-Learning.md §2.6): speech
 //! to text for server code, through [`crate::llm_hooks::transcribe`] (the model bound to the `transcribe` feature, or
 //! `transcribe-live` for captions, on an OpenAI-compatible endpoint or the built-in engine), and text to speech through
 //! [`crate::llm_hooks::speak`] (the model bound to `speak`).
@@ -161,7 +161,7 @@ fn transcribe_audio(
         max_seconds,
         progress: (turns && progress_service.is_some()).then_some(crate::llm_hooks::SpeechProgress(&tell)),
     };
-    // a whole recording, stretch by stretch with the time of each (plans/Machine-Learning.md §2.9)
+    // a whole recording, stretch by stretch with the time of each (plans/archive/Machine-Learning.md §2.9)
     if turns {
         return Ok(match crate::llm_hooks::transcribe_turns(&factory, &request) {
             Ok(made) => {
@@ -755,12 +755,13 @@ fn sweep_prompts(dir: &std::path::Path, max_bytes: Option<u64>) {
     }
 }
 
-/// `request.text` spoken as a phone prompt (plans/Machine-Learning.md §2.6, "Prompts from text"): a 48 kHz WAV under
-/// [`PROMPT_DIR`], kept by its text, voice, language and the `speak` model's version (its endpoint, name, `api-config`
-/// and revision, [`crate::llm_hooks::SpeechProvider::version`]), so it is spoken again only when one of them changes.
-/// No `voice` is `calls@prompt-voice`, else the model's default. A live call (`wait` false) never waits: a prompt
-/// another caller is speaking answers `busy`, one that failed in the last [`PROMPT_FAILURE_KEPT`] answers that failure,
-/// and the speaking is bound by the request's timeout and `max_seconds`. The quota, the external-user refusal and the
+/// `request.text` spoken as a phone prompt (plans/archive/Machine-Learning.md §2.6, "Prompts from text"): a 48 kHz WAV
+/// under [`PROMPT_DIR`], kept by its text, voice, language and the `speak` model's version (its endpoint, name,
+/// `api-config` and revision, [`crate::llm_hooks::SpeechProvider::version`]), so it is spoken again only when one of
+/// them changes. No `voice` is `calls@prompt-voice`, else the model's default. A live call (`wait` false) never waits:
+/// a prompt another caller is speaking answers `busy`, one that failed in the last [`PROMPT_FAILURE_KEPT`] answers that
+/// failure, and the speaking is bound by the request's timeout and `max_seconds`. The quota, the external-user refusal
+/// and the
 /// `LlmCall` are `user_id`'s; with a transaction open it is suspended. The directory is held to `calls@prompt-cache-mb`
 /// (the oldest played go first), and a prompt no call played for 30 days is removed.
 ///

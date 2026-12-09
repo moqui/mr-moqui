@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! macOS readings (plans/Machine-Learning.md §2.4): the system's own `sysctl` and `vm_stat` commands, read without
+//! macOS readings (plans/archive/Machine-Learning.md §2.4): the system's own `sysctl` and `vm_stat` commands, read
+//! without
 //! `unsafe` (the sysctl and Mach calls have no safe binding in the tree). The CPU and the total memory do not change and
 //! are read once; the available memory is read on each call (a few milliseconds, at each admission check of a load).
 

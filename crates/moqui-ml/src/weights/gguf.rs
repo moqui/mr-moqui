@@ -12,14 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The GGUF reader (plans/Machine-Learning.md §2.1.1, quantized matrix multiplies): candle's own GGUF loader, with the
-//! file's metadata kept. Block-quantized tensors (the k-quants among them) stay quantized for `QMatMul`; f32, f16 and
-//! bf16 tensors are dense, at the load's dtype. The reader is candle's (a candle escape, plans/ML-Burn-Engine.md §2,
-//! Weights): its tensors are made on candle and kept as facade tensors. On Burn, which has no quantized multiply of
-//! GGUF's blocks, every tensor is read on candle's CPU and dequantized there at load (BE2: a dequantized GGUF is the
-//! accepted trade), then made dense on the Burn device, all at one dtype: the load's, else f32 on the CPU, else bf16
-//! or f16 where the GPU computes in it (half the bytes of f32; four times a file's 4-bit blocks). A llama, Qwen2 or
-//! Qwen3 file's tensors are then named as transformers names them (hf.rs).
+//! The GGUF reader (plans/archive/Machine-Learning.md §2.1.1, quantized matrix multiplies): candle's own GGUF loader,
+//! with the file's metadata kept. Block-quantized tensors (the k-quants among them) stay quantized for `QMatMul`; f32,
+//! f16 and bf16 tensors are dense, at the load's dtype. The reader is candle's (a candle escape,
+//! plans/ML-Burn-Engine.md §2, Weights): its tensors are made on candle and kept as facade tensors. On Burn, which has
+//! no quantized multiply of GGUF's blocks, every tensor is read on candle's CPU and dequantized there at load (BE2: a
+//! dequantized GGUF is the accepted trade), then made dense on the Burn device, all at one dtype: the load's, else f32
+//! on the CPU, else bf16 or f16 where the GPU computes in it (half the bytes of f32; four times a file's 4-bit blocks).
+//! A llama, Qwen2 or Qwen3 file's tensors are then named as transformers names them (hf.rs).
 
 use std::collections::BTreeMap;
 use std::fs::File;

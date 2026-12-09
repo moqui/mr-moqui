@@ -174,7 +174,7 @@ enumeration, so the UserAccount screens offer it). The demo user `john.doe` call
 - **Setting it.** Settings › General in the drawer (a text field) and in the terminal (the Name row, Enter), over
   `POST settings` with `kind` `name` ([below](#get-settings-post-settings)); empty goes back to "Assist".
 - **The wake word.** The name is what voice listens for: in a call ([Assist in calls](#assist-in-calls),
-  plans/Machine-Learning.md §2.8) and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
+  plans/archive/Machine-Learning.md §2.8) and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
   heard text begins with it (after up to two words like "hey"), and `Some("")` for the name alone. It takes speech to
   text's ways with a name: any case and punctuation, accents, the words joined by any space, hyphen or period, a
   doubled last letter ("Pipp"), and one letter off in a word of five or more letters. A word that only begins with the
@@ -1702,7 +1702,7 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
 
 ### Assist in calls
 
-A voice in a call that answers the people directing it (plans/Machine-Learning.md §2.8, D39; it takes over
+A voice in a call that answers the people directing it (plans/archive/Machine-Learning.md §2.8, D39; it takes over
 Assist-Presenter's voice, AP7). The code: `crates/moqui-llm/src/call_assist.rs` (`hear#CallAssist`, the directors, the
 run and its voice), `CallCaptions.js` (turning it on, the directors' switch), and on the media node
 `crates/moqui-host/src/rtc/captions.rs` (what each leg said) and `rtc/agent.rs` (the agent leg's captions). Tests:

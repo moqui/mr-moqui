@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! M0b's measurements of the Qwen3 defaults (plans/Machine-Learning.md §3 M0b, §2.1.1, §2.3, §2.7): timings, not
-//! checks, so every test is ignored. One model per process, so that `/usr/bin/time -l` on the test binary gives that
-//! model's peak memory:
+//! M0b's measurements of the Qwen3 defaults (plans/archive/Machine-Learning.md §3 M0b, §2.1.1, §2.3, §2.7): timings,
+//! not checks, so every test is ignored. One model per process, so that `/usr/bin/time -l` on the test binary gives
+//! that model's peak memory:
 //!
 //! ```text
 //! cargo test -p moqui-ml --release --test m0b [--features accelerate|metal] -- --ignored --nocapture --exact embed

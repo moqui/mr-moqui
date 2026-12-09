@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ec.ml.audio` (plans/Machine-Learning.md §2.1.2, Audio): `decode(bytes, {rate})` (WAV or Ogg Opus, through
+//! `ec.ml.audio` (plans/archive/Machine-Learning.md §2.1.2, Audio): `decode(bytes, {rate})` (WAV or Ogg Opus, through
 //! moqui-audio) to a float32 signal in `[-1, 1)`, `resample`, torchaudio's `mel_spectrogram` and `mel_filterbank`,
 //! PyTorch's `stft` (a `{real, imag}` pair: candle has no complex dtype, rule 7) and `istft`, and Whisper's log-mel
 //! features (`whisper_log_mel`, Qwen3-ASR's front end).

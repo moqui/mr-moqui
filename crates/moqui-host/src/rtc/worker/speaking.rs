@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The worker's speaking thread (plans/Machine-Learning.md §2.7): the says in the order they came, each spoken
+//! The worker's speaking thread (plans/archive/Machine-Learning.md §2.7): the says in the order they came, each spoken
 //! sentence by sentence ([`sentences`]) through the `speak` model, as 20 ms frames of 24 kHz audio on the worker's out
 //! clock.
 //!
@@ -30,11 +30,12 @@
 //! (`session.error` `failed`).
 //!
 //! On a device that speaks slower than real time a sentence is held back at its start until enough is made that the
-//! rest of the say plays without a gap ([`Pace`], plans/Machine-Learning.md D38): the lead is the say's remaining
-//! estimated length times `(rtf - 1) / rtf`, at most the session's bound of audio ahead, counting what is still
-//! playing, where `rtf` is the speech's measured time per second of audio (the session's so far, else the sentence's
-//! first pushes). So a say's first sentence waits longest and its later ones follow on. Faster than real time nothing
-//! is held. Held frames go with a barge or a clear, as a stale say's do; `say.first_audio` comes when they go out.
+//! rest of the say plays without a gap ([`Pace`], plans/archive/Machine-Learning.md D38): the lead is the say's
+//! remaining estimated length times `(rtf - 1) / rtf`, at most the session's bound of audio ahead, counting what is
+//! still playing, where `rtf` is the speech's measured time per second of audio (the session's so far, else the
+//! sentence's first pushes). So a say's first sentence waits longest and its later ones follow on. Faster than real
+//! time nothing is held. Held frames go with a barge or a clear, as a stale say's do; `say.first_audio` comes when they
+//! go out.
 
 use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, Sender};

@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The stretches of speech in a recording, by level (plans/Machine-Learning.md §2.9): a transcript of a recording or a
-//! file sends each stretch to speech to text on its own and puts its words at the stretch's time, so the turns of
-//! several tracks merge by when they were said. The rule is the live captions' gate (moqui-host `rtc/voice.rs`), on a
-//! whole recording at once:
+//! The stretches of speech in a recording, by level (plans/archive/Machine-Learning.md §2.9): a transcript of a
+//! recording or a file sends each stretch to speech to text on its own and puts its words at the stretch's time, so the
+//! turns of several tracks merge by when they were said. The rule is the live captions' gate (moqui-host
+//! `rtc/voice.rs`), on a whole recording at once:
 //!
 //! - a 20 ms frame at [`SPEECH_DBOV`] or louder (RMS) is speech; the first one opens a stretch, which starts
 //!   [`PRE_ROLL`] before it (a soft first sound is quieter than the gate);

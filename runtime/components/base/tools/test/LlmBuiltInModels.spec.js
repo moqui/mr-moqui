@@ -1,8 +1,8 @@
-// System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, D13; org.moqui.agent.LocalModelServices,
-// crates/moqui-llm/src/local/admin.rs): the page renders once in qvt with the hardware, the catalog's Qwen3 text models
-// with their licences and a fit mark; reading it is AgentAdmin's, and Remove and Add from disk also need ML_MODEL_ADMIN,
-// whose holder reaches the services' own checks (a model that is not here, a directory outside the models' roots).
-// Run: ./moq test tools --spec LlmBuiltInModels
+// System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, D13;
+// org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/admin.rs): the page renders once in qvt with the
+// hardware, the catalog's Qwen3 text models with their licences and a fit mark; reading it is AgentAdmin's, and Remove
+// and Add from disk also need ML_MODEL_ADMIN, whose holder reaches the services' own checks (a model that is not here,
+// a directory outside the models' roots). Run: ./moq test tools --spec LlmBuiltInModels
 const SERVICES = "org.moqui.agent.LocalModelServices."
 // an AgentAdmin holder with ML_MODEL_ADMIN and one without; the framework ships neither
 const ADMIN_ID = "SPEC_ML_ADMIN", ADMIN_NAME = "spec.ml.admin"

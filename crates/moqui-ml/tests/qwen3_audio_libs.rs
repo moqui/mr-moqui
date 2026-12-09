@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The audio libraries of the framework's model scripts (plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3,
-//! §4): `ml/lib/audio_encoder.js` (Qwen3-ASR's audio tower) and `ml/lib/codec/qwen3_tts_tokenizer.js` (the decoder of
-//! Qwen3-TTS's 12 Hz speech tokenizer), run through `ec.ml.require` on a runtime with `js::install`.
+//! The audio libraries of the framework's model scripts (plans/archive/Machine-Learning.md §2.1.3 Shared libraries,
+//! §2.3, §4): `ml/lib/audio_encoder.js` (Qwen3-ASR's audio tower) and `ml/lib/codec/qwen3_tts_tokenizer.js` (the
+//! decoder of Qwen3-TTS's 12 Hz speech tokenizer), run through `ec.ml.require` on a runtime with `js::install`.
 //!
 //! - The regression tests build tiny random weights with the checkpoints' names and small shapes, written as
 //!   safetensors to a temporary directory: shapes and token counts, the encoder's windows being independent, the

@@ -12,16 +12,18 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Text to speech for server code (plans/Machine-Learning.md §2.6): speak#Text, stream#Speech (a screen transition's
-    streamed response) and get#TextPrompt (a phone prompt from text, cached under runtime/tmp/speech-prompts) speak through
-    the model bound to the speak feature, on an OpenAI-compatible endpoint (/v1/audio/speech) or the built-in engine, with
-    the user's api quota checked and the call kept as an LlmCall; refused to an external user. -->
+<!-- Text to speech for server code (plans/archive/Machine-Learning.md §2.6): speak#Text, stream#Speech (a screen
+    transition's streamed response) and get#TextPrompt (a phone prompt from text, cached under
+    runtime/tmp/speech-prompts) speak through the model bound to the speak feature, on an OpenAI-compatible endpoint
+    (/v1/audio/speech) or the built-in engine, with the user's api quota checked and the call kept as an LlmCall;
+    refused to an external user. -->
 <!-- Speech to text for server code (plans/archive/Comms-Framework.md §6.4, §10.1): one audio file to text by the model bound to the
     transcribe feature (or transcribe-live for captions, which falls back to transcribe when unbound), on an
-    OpenAI-compatible endpoint or the built-in engine's local endpoint (moqui-llm; plans/Machine-Learning.md §2.2), with
-    the user's api quota checked and the call kept as an LlmCall. Call captions, voicemail (V2) and recording transcripts (W5) use it. In a binary without the
-    agent runtime (the llm feature) the answer is reasonCode notBuiltIn. Both services are internal: the caller checks who
-    may send that audio out (the consent policy) before calling. -->
+    OpenAI-compatible endpoint or the built-in engine's local endpoint (moqui-llm; plans/archive/Machine-Learning.md
+    §2.2), with the user's api quota checked and the call kept as an LlmCall. Call captions, voicemail (V2) and
+    recording transcripts (W5) use it. In a binary without the agent runtime (the llm feature) the answer is reasonCode
+    notBuiltIn. Both services are internal: the caller checks who may send that audio out (the consent policy) before
+    calling. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="transcribe" noun="Audio" type="rust" location="moqui_core::service::speech::transcribe_audio"
@@ -47,10 +49,10 @@ along with this software (see the LICENSE.md file). If not, see
                 built-in engine, which decodes it in this process (voicemail@max-seconds for voicemail); empty is 600. With
                 turns, the longest recording taken (two hours when empty, four at most)</description></parameter>
             <parameter name="turns" type="Boolean" default="false"><description>A whole recording (a call recording's
-                track, a file; plans/Machine-Learning.md §2.9), WAV or Ogg Opus only: decoded on its own timeline (a
-                recorder's gaps as silence), cut into stretches of speech by level, and each stretch transcribed on its own
-                with its time: turnList, failedCount (stretches the provider failed on, each logged) and durationMs; text is
-                the turns joined</description></parameter>
+                track, a file; plans/archive/Machine-Learning.md §2.9), WAV or Ogg Opus only: decoded on its own
+                timeline (a recorder's gaps as silence), cut into stretches of speech by level, and each stretch
+                transcribed on its own with its time: turnList, failedCount (stretches the provider failed on, each
+                logged) and durationMs; text is the turns joined</description></parameter>
             <parameter name="progressService"><description>With turns: an internal service told the fraction done now and
                 then, as {progressId, fraction}, with authorization disabled; it answers cancel true to stop the
                 transcription, which then ends canceled (a file's transcript job discarded meanwhile)</description></parameter>
@@ -69,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="prepare" noun="SpeechAudio" type="rust" location="moqui_host::speech_audio::prepare_speech_audio"
             authenticate="false" allow-remote="false" transaction="ignore">
-        <description>Internal (a file's transcript, plans/Machine-Learning.md §2.9): the audio at location (from a caller with
+        <description>Internal (a file's transcript, plans/archive/Machine-Learning.md §2.9): the audio at location (from a caller with
             authorization disabled, which checked who may read it) as transcribe#Audio reads a whole recording: a WAV or
             an Ogg Opus file in place (audioLocation is location); any other audio or video through the media helper
             (MediaServices transcode, phone-wav at 16 kHz, its loudness made even) to a WAV under runtime://tmp/speech-audio

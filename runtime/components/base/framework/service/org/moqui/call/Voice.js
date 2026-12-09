@@ -675,7 +675,7 @@ function phoneKeys(p) {
 /**
  * A call's notice to a phone leg, as the SIP engine of its node plays it (docs/interfaces/SIP.md, "Notices"): recording
  * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY), captions, transcript, transcriptAck or
- * assist (Assist listens, plans/Machine-Learning.md §2.8). One path for every notice a
+ * assist (Assist listens, plans/archive/Machine-Learning.md §2.8). One path for every notice a
  * browser sees as an rtc frame; a leg that is not an answered phone leg here is skipped (notified false).
  */
 function notifyPhoneLeg(p) {

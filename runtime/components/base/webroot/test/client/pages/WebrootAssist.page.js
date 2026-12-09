@@ -756,7 +756,7 @@ test("dictation: this device's model first, then the server's transcription, the
     assert.equal(assist.dictationMode({ transcribe: true }, { mediaRecorder: false, speech: true }), null, "with a model, never the browser's API");
     assert.equal(assist.dictationMode({ browserDictation: true }, { speech: false }), null);
     assert.equal(assist.dictationMode(null, both), null);
-    // plans/Machine-Learning.md §2.10: the device's own model first, then the server's, then the browser's where allowed
+    // plans/archive/Machine-Learning.md §2.10: the device's own model first, then the server's, then the browser's where allowed
     assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, Object.assign({ device: true }, both)), "device");
     assert.equal(assist.dictationMode({}, { device: true, mediaRecorder: true }), "device", "no model on the server");
     assert.equal(assist.dictationMode({ transcribe: true }, { device: true, mediaRecorder: false }), null, "no recorder, no device dictation");
@@ -766,7 +766,7 @@ test("dictation: this device's model first, then the server's transcription, the
     assert.equal(assist.insertDictation("Show", ""), "Show");
 });
 
-// plans/Machine-Learning.md §2.10: a model downloaded in the shell's Speech dialog serves the drawer's next dictation, and a
+// plans/archive/Machine-Learning.md §2.10: a model downloaded in the shell's Speech dialog serves the drawer's next dictation, and a
 // failure there does not turn the device off for good
 test("dictation: the drawer asks the device again for its model, at most every few seconds", async () => {
     const saved = { state: assist.state, at: assist.deviceCheckedAt, speech: moqui.speech };

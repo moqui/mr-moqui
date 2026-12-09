@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A session's thread and runtime (plans/Machine-Learning.md §2.1.3, §2.1.4): the runtime is made on the thread, as
-//! crates/moqui-core/src/script/standalone.rs makes one (a heap cap, a host whose `interrupt` answers the call's
-//! deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and its
+//! A session's thread and runtime (plans/archive/Machine-Learning.md §2.1.3, §2.1.4): the runtime is made on the
+//! thread, as crates/moqui-core/src/script/standalone.rs makes one (a heap cap, a host whose `interrupt` answers the
+//! call's deadline and an unheeded stop), `ec` is installed, the model script evaluated to its object of functions and
+//! its
 //! `load(weights, conf)` called once. Then each message is a contract call under `catch_unwind`.
 
 use std::cell::{Cell, RefCell};

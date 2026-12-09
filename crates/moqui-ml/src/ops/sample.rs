@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Sampling the next token (plans/Machine-Learning.md §2.1.1; §2.1.2, `sample`): the steps of transformers'
+//! Sampling the next token (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `sample`): the steps of transformers'
 //! `generate` in its order (repetition penalty, temperature, top-k, top-p) on one row of logits, then a draw from a
 //! seeded generator of our own (SplitMix64), so a seed gives the same tokens on every platform and release. A
 //! temperature of 0 is greedy (the first highest logit, as `argmax`).

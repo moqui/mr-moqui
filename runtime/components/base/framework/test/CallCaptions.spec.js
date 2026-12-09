@@ -1,10 +1,11 @@
 // Call captions (org.moqui.call.CallCaptionServices and CallCaptions.js; plans/archive/Comms-Framework.md §6.4, W6): the policy
 // switch, someone not in the call, an end-to-end encrypted call, turning captions on and off (their provider is the
 // transcribe-live binding, else transcribe), and a fake model on the built-in engine's local endpoint answering
-// transcribe-live (plans/Machine-Learning.md §2.2, §2.6), and Assist in calls (§2.8): a host lets it listen and chooses
-// who may ask it, and a phone leg hears Assist's own prompt. Every refusal uses the same parameters as the case that works. The media node's side (chunking, order, timeouts, backpressure) is
-// crates/moqui-host rtc/captions_tests.rs; this spec's media node is a row, so no audio goes anywhere.
-// Run: ./moq test framework --spec CallCaptions
+// transcribe-live (plans/archive/Machine-Learning.md §2.2, §2.6), and Assist in calls (§2.8): a host lets it listen and
+// chooses who may ask it, and a phone leg hears Assist's own prompt. Every refusal uses the same parameters as the case
+// that works. The media node's side (chunking, order, timeouts, backpressure) is crates/moqui-host
+// rtc/captions_tests.rs; this spec's media node is a row, so no audio goes anywhere. Run: ./moq test framework --spec
+// CallCaptions
 const A = "CAPTIONS_SPEC_A"
 const B = "CAPTIONS_SPEC_B"
 const C = "CAPTIONS_SPEC_C"
@@ -309,7 +310,7 @@ feature("a fake model on the built-in engine's local endpoint transcribes for ca
     }
 })
 
-// Assist in calls (plans/Machine-Learning.md §2.8, D39): only a host lets Assist listen, in a call with a chat room and a
+// Assist in calls (plans/archive/Machine-Learning.md §2.8, D39): only a host lets Assist listen, in a call with a chat room and a
 // voice (calls/agent@url); captions come on with it and their state says Assist listens; Assist's chat user joins the
 // room as an agent and its voice is an agent leg; a host switches a signed-in member on as a director, never a guest or
 // a host; turning Assist off leaves the captions on, and turning the captions off turns Assist off. What a director says

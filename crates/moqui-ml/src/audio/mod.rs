@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Audio analysis (plans/Machine-Learning.md §2.1.1): an FFT, the short-time Fourier transform and its inverse, and
-//! mel filter banks and spectrograms, with PyTorch's and torchaudio's meaning. candle has no complex dtype, so a
+//! Audio analysis (plans/archive/Machine-Learning.md §2.1.1): an FFT, the short-time Fourier transform and its inverse,
+//! and mel filter banks and spectrograms, with PyTorch's and torchaudio's meaning. candle has no complex dtype, so a
 //! spectrum is a real and an imaginary tensor (§2.1.2, rule 7). Decoding and resampling are the shared audio crate's.
 
 pub mod fft;

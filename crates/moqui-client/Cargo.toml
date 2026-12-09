@@ -13,7 +13,7 @@ publish.workspace = true
 # CM9, src/mesh): moqui-mesh's codec with its TCP link, and the command MAC's HMAC. Off by default; the desktop app and
 # the Android app turn it on. mesh-serial adds the serial link (serialport, MPL-2.0), the desktop's USB radios; the
 # Android app leaves it out, its USB and Bluetooth radios being the shell's own links (CM10, moqui-mesh's host link).
-# speech: speech to text and text to speech on the device (plans/Machine-Learning.md §2.10, M9, src/speech): the
+# speech: speech to text and text to speech on the device (plans/archive/Machine-Learning.md §2.10, M9, src/speech): the
 # built-in engine (moqui-ml, which brings the script engine) running the framework's model scripts the app carries, its
 # models in a directory the app gives (the desktop's node's store). Off by default; the desktop app turns it on, and the
 # Android app with its own `speech` feature, itself off until its APK's size is judged (D40).

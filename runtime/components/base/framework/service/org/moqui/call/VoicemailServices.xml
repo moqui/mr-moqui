@@ -175,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
             attachTranscript (each off unless set, and only with an address), rings (1 to 10, empty for calls@ring-seconds).
             Turning an attachment on answers a warning: mail cannot be recalled. greetingText, when given, is the greeting as
             text (at most 900 characters, about a spoken minute; empty clears it), spoken by the model bound to speak when the
-            box has no recorded greeting, and spoken ahead in the background so calls find it ready (plans/Machine-Learning.md §2.6). With ringGroupId, the ring group's box (voice admins only; it has no
+            box has no recorded greeting, and spoken ahead in the background so calls find it ready (plans/archive/Machine-Learning.md §2.6). With ringGroupId, the ring group's box (voice admins only; it has no
             rings of its own: the group rings by its seconds).</description>
         <in-parameters>
             <parameter name="ringGroupId"><description>A ring group's box in place of the user's own: for voice admins

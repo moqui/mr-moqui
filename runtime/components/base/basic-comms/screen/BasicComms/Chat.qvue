@@ -1651,7 +1651,7 @@ const composerTemplate = `
             </q-popup-proxy>
         </q-btn>
         <q-btn flat round dense size="sm" icon="sym_o_alternate_email" class="m-chat-mention-btn" :aria-label="room.t('Mention someone')" @click="insert('@')"><q-tooltip>{{room.t('Mention someone')}}</q-tooltip></q-btn>
-        <!-- dictation where the page has moqui.speech (the apps' shell, plans/Machine-Learning.md §2.10): the device's model,
+        <!-- dictation where the page has moqui.speech (the apps' shell, plans/archive/Machine-Learning.md §2.10): the device's model,
             the server's speech, or the browser's where the server allows it; the text goes in the composer, never sent by itself -->
         <q-btn v-if="dictateWay" flat round dense size="sm" :icon="dictation ? 'sym_o_stop_circle' : 'sym_o_keyboard_voice'" class="m-chat-dictate"
                 :color="dictation ? 'negative' : undefined" :loading="dictationBusy" :data-dictation="dictateWay" :aria-label="dictation ? room.t('Stop dictation') : room.t('Dictate')"
@@ -2849,7 +2849,7 @@ const roomTemplate = `
                 @update:model-value="(value) => { settings.callE2ee = value; }"></q-toggle>
         <div v-if="sealed" class="text-caption m-muted">{{t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')}}</div>
         <div v-else class="text-caption m-muted">{{t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')}}</div>
-        <!-- a transcript of each call from its start (plans/Machine-Learning.md §2.9): not where calls are end-to-end encrypted -->
+        <!-- a transcript of each call from its start (plans/archive/Machine-Learning.md §2.9): not where calls are end-to-end encrypted -->
         <q-toggle v-if="!sealed && !settings.callE2ee" v-model="settings.keepTranscript" :label="t('Keep a transcript of each call')" class="q-mt-sm m-chat-room-call-transcript"></q-toggle>
         <div v-if="!sealed && !settings.callE2ee" class="text-caption m-muted">{{t('The host keeps it from the start of the call; everyone in the call is told.')}}</div>
         <div class="row q-gutter-sm q-mt-md items-center">
@@ -6020,7 +6020,7 @@ const chatRoom = {
                     if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
                     if (moqui.crypto && moqui.crypto.settingsChanged) moqui.crypto.settingsChanged();
                 }) : () => null;
-            // whether its calls keep a transcript (plans/Machine-Learning.md §2.9), after the encryption, which refuses it
+            // whether its calls keep a transcript (plans/archive/Machine-Learning.md §2.9), after the encryption, which refuses it
             const transcript = () => !this.sealed && !this.settings.callE2ee && !!this.settings.keepTranscript !== !!this.room.keepCallTranscript
                 ? this.post('setCallTranscript', { chatRoomId: this.roomId, keep: this.settings.keepTranscript ? 'true' : 'false' }).then((json) => {
                     if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }

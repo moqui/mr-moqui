@@ -483,7 +483,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
         "cluster-member",
         // voicemail (docs/interfaces/Voicemail.md)
         "voicemail",
-        // the built-in engine of the llm-facade's local endpoint (plans/Machine-Learning.md §2.1.4)
+        // the built-in engine of the llm-facade's local endpoint (plans/archive/Machine-Learning.md §2.1.4)
         "ml",
         // backups of the embedded database
         "database-backup",

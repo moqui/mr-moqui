@@ -482,7 +482,7 @@
                 country: options && options.country ? String(options.country) : null, near: options && Array.isArray(options.near) ? options.near.map(Number) : null,
                 limit: options && options.limit ? Number(options.limit) : null })
         }),
-        // speech on this phone (plans/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the desktop's
+        // speech on this phone (plans/archive/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the desktop's
         // commands and shapes ({built, models}, never a path; built false in an app without the speech feature), a
         // download the person agreed to (wifiOnly: it waits for Wi-Fi or another unmetered network), its cancel and a
         // removal; a recording's text (16-bit 16 kHz mono samples in base64) and a text read aloud (a 24 kHz WAV in base64)

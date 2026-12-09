@@ -83,7 +83,7 @@ pub struct SpeechRequest<'a> {
     /// What asked, kept on the `LlmCall` row as its client (`captions:<callSessionId>`, `voicemail:<id>`).
     pub purpose: &'a str,
     /// The feature whose model transcribes: `transcribe` (empty is that), or `transcribe-live` for captions, which falls
-    /// back to `transcribe` when unbound (plans/Machine-Learning.md §2.2).
+    /// back to `transcribe` when unbound (plans/archive/Machine-Learning.md §2.2).
     pub feature: &'a str,
     /// The longest the provider may take; `None` is the provider's own limit.
     pub timeout: Option<std::time::Duration>,
@@ -142,7 +142,7 @@ pub struct SpeechProvider {
     pub local: bool,
     /// What the model's output depends on besides the request: the endpoint, the model's provider name, its default
     /// voice and, on the built-in engine, the model's revision. A cache of spoken audio is kept by it, so a changed
-    /// model or voice makes the audio again (plans/Machine-Learning.md §2.6, "Prompts from text").
+    /// model or voice makes the audio again (plans/archive/Machine-Learning.md §2.6, "Prompts from text").
     pub version: String,
 }
 
@@ -190,8 +190,8 @@ impl SpeechFormat {
     }
 }
 
-/// Text to speak, for [`speak`] (plans/Machine-Learning.md §2.6): `speak#Text`, the screens' streaming transition and
-/// the phone's prompts from text use this one seam.
+/// Text to speak, for [`speak`] (plans/archive/Machine-Learning.md §2.6): `speak#Text`, the screens' streaming
+/// transition and the phone's prompts from text use this one seam.
 #[derive(Debug, Clone, Default)]
 pub struct SpeakRequest<'a> {
     pub text: &'a str,
@@ -263,10 +263,10 @@ pub struct Turns {
     pub duration_ms: u64,
 }
 
-/// Speech to text of a whole recording (a call recording's track, an audio file; plans/Machine-Learning.md §2.9): the
-/// audio (WAV or Ogg Opus only) decoded on its own timeline, cut into stretches of speech by level, and each stretch
-/// sent to [`transcribe`] on its own, so its words keep the time they were said and the turns of several tracks merge
-/// by time. `request.max_seconds` bounds the whole audio here (two hours when `None`).
+/// Speech to text of a whole recording (a call recording's track, an audio file; plans/archive/Machine-Learning.md
+/// §2.9): the audio (WAV or Ogg Opus only) decoded on its own timeline, cut into stretches of speech by level, and each
+/// stretch sent to [`transcribe`] on its own, so its words keep the time they were said and the turns of several tracks
+/// merge by time. `request.max_seconds` bounds the whole audio here (two hours when `None`).
 ///
 /// # Errors
 ///

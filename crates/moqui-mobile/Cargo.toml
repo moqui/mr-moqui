@@ -85,10 +85,10 @@ sim-sms = ["dep:tauri-plugin-sim-sms"]
 sim-dialer = ["dep:tauri-plugin-sim-dialer"]
 # The phone APK, a direct download (./moq android build --phone): both.
 phone = ["sim-sms", "sim-dialer"]
-# Dictation and reading aloud on the phone (plans/Machine-Learning.md §2.10, M9; src/speech.rs): the built-in engine
-# (moqui-ml, with its script engine) through moqui-client-tauri's speech commands, on the CPU while the app is in front.
-# On by default (D40: about 20 MB more in the APK); ./moq android build --no-speech leaves it out, and the shell's
-# speech commands then answer that the build has none.
+# Dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9; src/speech.rs): the built-in
+# engine (moqui-ml, with its script engine) through moqui-client-tauri's speech commands, on the CPU while the app is in
+# front. On by default (D40: about 20 MB more in the APK); ./moq android build --no-speech leaves it out, and the
+# shell's speech commands then answer that the build has none.
 speech = ["moqui-client-tauri/speech", "moqui-client/speech"]
 
 [build-dependencies]

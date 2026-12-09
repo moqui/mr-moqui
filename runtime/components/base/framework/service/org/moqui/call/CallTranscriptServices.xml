@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Transcripts of calls in Knowledge or Files (plans/Machine-Learning.md §2.9, D8, D20, D36; docs/interfaces/Call-Recording.md,
+<!-- Transcripts of calls in Knowledge or Files (plans/archive/Machine-Learning.md §2.9, D8, D20, D36; docs/interfaces/Call-Recording.md,
     Transcripts): a call's live transcript (kept for the call's hosts through the captions, CallCaptionServices
     start#CallTranscript), one made from a recording (a job of the transcripts' drain: each leg's track transcribed by the
     batch binding and merged by time), or one made from an audio or video file in Files (a job of the files' transcripts'

@@ -13,8 +13,8 @@
  */
 
 //! Speech on the phone in a build without the `speech` feature (`speech.rs`, the default until the APK's size is
-//! judged, plans/Machine-Learning.md D40): nothing installed, and the shell's speech commands answer that the build has
-//! none (moqui-client-tauri's `speech_off.rs`).
+//! judged, plans/archive/Machine-Learning.md D40): nothing installed, and the shell's speech commands answer that the
+//! build has none (moqui-client-tauri's `speech_off.rs`).
 
 use std::path::Path;
 

@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Tokenizers (plans/Machine-Learning.md §2.1.1; §2.1.2, Tokens): Hugging Face's `tokenizers` with fancy-regex, from
+//! Tokenizers (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, Tokens): Hugging Face's `tokenizers` with fancy-regex,
+//! from
 //!
 //! - a `tokenizer.json`;
 //! - a `vocab.json`, `merges.txt` and `tokenizer_config.json`, as Qwen3-ASR and Qwen3-TTS ship with no

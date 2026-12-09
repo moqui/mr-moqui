@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Ogg Opus (plans/archive/Comms-Framework.md §6.4, plans/Machine-Learning.md §2.1.1): the writer's pages, checksums and
+//! Ogg Opus (plans/archive/Comms-Framework.md §6.4, plans/archive/Machine-Learning.md §2.1.1): the writer's pages, checksums and
 //! granule positions, a gap as a jump at a page boundary, the reader's packets, and a file encoded and decoded back.
 
 use std::io::Cursor;
@@ -186,7 +186,7 @@ fn an_opus_file_decodes_back_to_its_audio() {
     assert_eq!(encode_opus(&pcm, 9).unwrap(), bytes, "encode_opus is the same file");
 }
 
-/// A recorder's gap comes back as silence on the file's own timeline (a recording's transcript, plans/Machine-Learning.md
+/// A recorder's gap comes back as silence on the file's own timeline (a recording's transcript, plans/archive/Machine-Learning.md
 /// §2.9): half a second of tone, two seconds missing, half a second of tone, decoded at 16 kHz.
 #[test]
 fn a_timed_decode_keeps_a_gap_as_silence() {

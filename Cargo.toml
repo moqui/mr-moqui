@@ -24,7 +24,8 @@ members = [
     "crates/moqui-calc",
     # Optional Overture data for Maps (plans/archive/Maps-Overture.md); the host links it under its overture feature.
     "crates/moqui-maps",
-    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/Machine-Learning.md §2.1.1).
+    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/archive/Machine-Learning.md
+    # §2.1.1).
     "crates/moqui-audio",
     "crates/moqui-rtc",
     "crates/moqui-sip",
@@ -39,7 +40,7 @@ members = [
     # The media helper's protocol (CC0, which mr-gpl-helper links) and its fake (plans/Media.md §2.2, M2).
     "crates/moqui-media",
     # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
-    # (plans/Machine-Learning.md §2.1, M5); no framework dependency.
+    # (plans/archive/Machine-Learning.md §2.1, M5); no framework dependency.
     "crates/moqui-ml",
     "crates/moqui-dav",
     "crates/moqui-devkit",
@@ -128,10 +129,10 @@ moqui-vault-server = { path = "crates/moqui-vault-server" }
 # the host links it under its instances feature.
 moqui-instance = { path = "crates/moqui-instance" }
 # Audio shared by calls, phone calls and the machine learning engine: Opus, the resampler, Ogg and WAV read and
-# written (plans/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and moqui-ml
-# link it, and it builds for Android.
+# written (plans/archive/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and
+# moqui-ml link it, and it builds for Android.
 moqui-audio = { path = "crates/moqui-audio" }
-# The machine learning engine (plans/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
+# The machine learning engine (plans/archive/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
 moqui-ml = { path = "crates/moqui-ml" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
@@ -367,7 +368,7 @@ calamine = { version = "0.39", default-features = false }
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # The moqui-image port. Defaults (rayon, and every format including avif and exr) stay off; these are the formats the
 # Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG. rayon itself comes in with candle
-# for moqui-ml (plans/Machine-Learning.md §2.1), not through image.
+# for moqui-ml (plans/archive/Machine-Learning.md §2.1), not through image.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 # HEIC and HEIF read by the image module (plans/Media.md §2.1, M0a): heifer's container and its own HEVC decoder, all
 # forbid(unsafe_code), MIT OR Apache-2.0. Pinned, since it releases often: review an upgrade. No encoder, no AVIF.
@@ -532,7 +533,7 @@ sasl = { version = "0.5", default-features = false }
 # default-features off leaves out libudev (a C library); Linux lists ports from sysfs.
 serialport = { version = "4.10", default-features = false }
 
-# --- moqui-ml (plans/Machine-Learning.md §2.1, §2.1.1) ---
+# --- moqui-ml (plans/archive/Machine-Learning.md §2.1, §2.1.1) ---
 # The inference runtime, the default one (D9 as revised by plans/ML-Burn-Engine.md BE5; Burn's is a build option):
 # tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
 # candle-transformers is not linked: its models are references for model scripts, not code we call.

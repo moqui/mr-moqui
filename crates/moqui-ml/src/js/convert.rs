@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Arguments and data across the boundary (plans/Machine-Learning.md §2.1.2, rules 1 and 5): tensors, numbers, dims,
-//! option objects, dtype and device names, and typed arrays in and out with one copy each way (`bytemuck` reads a
+//! Arguments and data across the boundary (plans/archive/Machine-Learning.md §2.1.2, rules 1 and 5): tensors, numbers,
+//! dims, option objects, dtype and device names, and typed arrays in and out with one copy each way (`bytemuck` reads a
 //! buffer's bytes as the elements without an intermediate copy, and a CPU tensor's storage is given to the new
 //! `ArrayBuffer` as bytes).
 

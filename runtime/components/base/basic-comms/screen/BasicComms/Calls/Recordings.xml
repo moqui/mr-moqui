@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     recordingExports and the saved file downloaded through exportFile); Transcribe (transcribeRecording: a job of the
     transcripts' drain that takes each leg's track to text, merged by time, its progress polled from recordingTranscript) and
     the save dialog (transcriptOptions, saveTranscript: a Knowledge page or a Markdown file, private to the user,
-    plans/Machine-Learning.md §2.9); and Delete for the one who recorded it.
+    plans/archive/Machine-Learning.md §2.9); and Delete for the one who recorded it.
     The rows come from org.moqui.call.CallRecordingServices find#Recordings, the files from get#RecordingFile by segment id,
     which refuses anyone who may not read the recording ("not found"), so these transitions run with authorization off as
     the call transitions do. The component is Recordings.qvue next to this file; the terminal twin (RecordingsTui) lists them
@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Transcribe (plans/Machine-Learning.md §2.9): a job of the transcripts' drain, each leg's track to text by the batch
+    <!-- Transcribe (plans/archive/Machine-Learning.md §2.9): a job of the transcripts' drain, each leg's track to text by the batch
         binding, merged by time, its state and progress polled; then the save dialog's transitions, as the call screen's -->
     <transition name="transcribeRecording">
         <actions><script><![CDATA[
@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- a transcript saved where the host picks (plans/Machine-Learning.md §2.9; CallTranscriptServices, which check who
+    <!-- a transcript saved where the host picks (plans/archive/Machine-Learning.md §2.9; CallTranscriptServices, which check who
         may read the call or recording): the save dialog's defaults and the summary's provider, then the save -->
     <transition name="transcriptOptions" method="get" read-only="true">
         <actions><script><![CDATA[

@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in engine behind the `local` protocol (plans/Machine-Learning.md §2.2, §2.1.3, §2.6, D12): a model on an
-//! endpoint of protocol `local` is answered in this process, by the [`LocalEngine`] registered with [`set_engine`],
-//! through the facade's bindings like any other model (quotas and the `LlmCall` log apply, with no price).
+//! The built-in engine behind the `local` protocol (plans/archive/Machine-Learning.md §2.2, §2.1.3, §2.6, D12): a model
+//! on an endpoint of protocol `local` is answered in this process, by the [`LocalEngine`] registered with
+//! [`set_engine`], through the facade's bindings like any other model (quotas and the `LlmCall` log apply, with no
+//! price).
 //!
 //! [`LocalEngine`] is the mode contract of §2.1.3 as Rust calls: `embed`, `classify`, `transcribe` (whole, or a stream
 //! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, `chat` with its text as it
@@ -210,9 +211,9 @@ pub struct Voice {
     pub language: Option<String>,
 }
 
-/// A chat request to a model on the engine (plans/Machine-Learning.md §2.11): the messages as Hugging Face's chat
-/// messages (`role`, `content`, an assistant's `tool_calls`, a tool result's `tool_call_id`), and the options a chat
-/// script takes (`max_tokens`, `enable_thinking`, `tools`, `schema`, `cache`, the sampling settings).
+/// A chat request to a model on the engine (plans/archive/Machine-Learning.md §2.11): the messages as Hugging Face's
+/// chat messages (`role`, `content`, an assistant's `tool_calls`, a tool result's `tool_call_id`), and the options a
+/// chat script takes (`max_tokens`, `enable_thinking`, `tools`, `schema`, `cache`, the sampling settings).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatRequest {
     pub messages: Json,
@@ -309,7 +310,7 @@ impl std::fmt::Display for LocalError {
     }
 }
 
-/// The built-in engine: the mode contract of a model script (plans/Machine-Learning.md §2.1.3) as Rust calls. `model` is
+/// The built-in engine: the mode contract of a model script (plans/archive/Machine-Learning.md §2.1.3) as Rust calls. `model` is
 /// the model on the local endpoint: its `name` is the installed model's id, its `api_config` the model's settings (a text
 /// to speech model's voice, an embedder's dimensions). A model without a mode answers [`LocalError::Invalid`]. Every
 /// call but `status` has its [`Call`], whose bounds the engine checks between its steps.

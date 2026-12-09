@@ -72,7 +72,7 @@ when it stops.
 ## The built-in worker
 
 `calls/agent@url` `local:` runs the worker in the media node's process (`crates/moqui-host/src/rtc/worker/`,
-plans/Machine-Learning.md §2.7), over a pair of channels instead of a socket, with no token. It needs two models
+plans/archive/Machine-Learning.md §2.7), over a pair of channels instead of a socket, with no token. It needs two models
 bound in the LLM facade ([Built-in models](../ai/Built-In-Models.md#the-built-in-speech-worker)): `speak`, and with
 `hear` `turns` also `transcribe-live` (else `transcribe`), in the media node's own facade (an edge node's own
 bindings, not its local node's). A session whose models are not bound answers `session.error` (`notConfigured`), and
@@ -140,7 +140,7 @@ sentences follow on. `say.first_audio`'s `latency_ms` grows by that lead. A barg
 ## Assist in calls
 
 Assist's voice in a call is an agent leg of this kind ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls),
-plans/Machine-Learning.md §2.8). `start#CallAssist` joins Assist's chat user (`_AGENT_ASSIST_`) with
+plans/archive/Machine-Learning.md §2.8). `start#CallAssist` joins Assist's chat user (`_AGENT_ASSIST_`) with
 `sessionOptions` `{hear: "barge"}`, so the worker hears the call only for barge-in while the captions hear each leg,
 no `eventList`, and the host as `principalUserId`. A director's request is answered by their own Assist's run, whose
 text is sent to the leg as `say`s a sentence or two at a time as the model writes it, plain: Markdown's marks are taken

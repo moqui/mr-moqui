@@ -13,17 +13,18 @@
  */
 
 //! Speech to text (plans/archive/Comms-Framework.md §6.4, §10.1): one audio file to text by the model bound to the `transcribe`
-//! feature (or `transcribe-live` for captions, which falls back to `transcribe` when unbound; plans/Machine-Learning.md
-//! §2.2), on an OpenAI-compatible endpoint (`POST <endpoint>/v1/audio/transcriptions`, a multipart form) or on the
-//! built-in engine (an endpoint of protocol `local`: the audio, WAV or Ogg Opus, decoded to 16 kHz and given to
-//! [`crate::local::LocalEngine::transcribe`]). The drawer's dictation ([`crate::assist`]) and the server's jobs (call
-//! captions, voicemail, voice notes and recordings) share [`transcribe_with`]; the jobs come through
-//! [`moqui_core::llm_hooks::transcribe`] to [`transcribe`], which resolves the binding, checks the user's `api` quota
-//! (kept for [`QUOTA_TTL`], since a call's captions ask every few seconds) and keeps each call as an `LlmCall` whose use
-//! is estimated (the endpoint reports no tokens). Text to speech ([`crate::speak`]) shares the binding's resolution
-//! ([`provider`] takes `speak`) and the quota check. A whole recording ([`transcribe_turns`], a call transcript's,
-//! plans/Machine-Learning.md §2.9) is cut into stretches of speech and each goes through [`transcribe`] with its time.
-//! [`provider`] also answers for `summarize`, the transcript's summary, whose locality the save dialog tells.
+//! feature (or `transcribe-live` for captions, which falls back to `transcribe` when unbound;
+//! plans/archive/Machine-Learning.md §2.2), on an OpenAI-compatible endpoint (`POST
+//! <endpoint>/v1/audio/transcriptions`, a multipart form) or on the built-in engine (an endpoint of protocol `local`:
+//! the audio, WAV or Ogg Opus, decoded to 16 kHz and given to [`crate::local::LocalEngine::transcribe`]). The drawer's
+//! dictation ([`crate::assist`]) and the server's jobs (call captions, voicemail, voice notes and recordings) share
+//! [`transcribe_with`]; the jobs come through [`moqui_core::llm_hooks::transcribe`] to [`transcribe`], which resolves
+//! the binding, checks the user's `api` quota (kept for [`QUOTA_TTL`], since a call's captions ask every few seconds)
+//! and keeps each call as an `LlmCall` whose use is estimated (the endpoint reports no tokens). Text to speech
+//! ([`crate::speak`]) shares the binding's resolution ([`provider`] takes `speak`) and the quota check. A whole
+//! recording ([`transcribe_turns`], a call transcript's, plans/archive/Machine-Learning.md §2.9) is cut into stretches
+//! of speech and each goes through [`transcribe`] with its time. [`provider`] also answers for `summarize`, the
+//! transcript's summary, whose locality the save dialog tells.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -49,8 +50,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const QUOTA_TTL: Duration = Duration::from_secs(30);
 /// The longest answer read.
 const MAX_ANSWER: u64 = 1_000_000;
-/// The feature of a transcript's summary (plans/Machine-Learning.md §2.9): not a speech one, but [`provider`] answers
-/// for it, so the save dialog can say where the transcript goes before it is summarized.
+/// The feature of a transcript's summary (plans/archive/Machine-Learning.md §2.9): not a speech one, but [`provider`]
+/// answers for it, so the save dialog can say where the transcript goes before it is summarized.
 pub const SUMMARIZE_FEATURE: &str = "summarize";
 /// The rate a recording is transcribed at, stretch by stretch.
 const TURN_RATE: u32 = 16_000;
@@ -271,11 +272,12 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     })
 }
 
-/// A whole recording to text, stretch by stretch (moqui-core's `llm_hooks::transcribe_turns`, plans/Machine-Learning.md
-/// §2.9): the audio decoded at 16 kHz on its own timeline (a recorder's gaps as silence), cut into stretches of speech
-/// by level ([`moqui_audio::stretches`], at most [`LONGEST_TURN`] each), and each stretch sent to [`transcribe`] as a
-/// WAV of its own, so its words keep their time and each is an `LlmCall` as a caption is. A stretch the provider
-/// fails on is logged and left out (counted in `failed`); a refusal that holds for all (`notConfigured`,
+/// A whole recording to text, stretch by stretch (moqui-core's `llm_hooks::transcribe_turns`,
+/// plans/archive/Machine-Learning.md §2.9): the audio decoded at 16 kHz on its own timeline (a recorder's gaps as
+/// silence), cut into stretches of speech by level ([`moqui_audio::stretches`], at most [`LONGEST_TURN`] each), and
+/// each stretch sent to [`transcribe`] as a WAV of its own, so its words keep their time and each is an `LlmCall` as a
+/// caption is. A stretch the provider fails on is logged and left out (counted in `failed`); a refusal that holds for
+/// all (`notConfigured`,
 /// `notBuiltIn`, `quota`) ends it. The request's `progress` is told the fraction of the audio done before the first
 /// stretch and then at most every [`PROGRESS_EVERY`], and ends it when it answers false.
 ///
@@ -346,7 +348,7 @@ pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechReque
 }
 
 /// A [`crate::local::LocalError`] as a [`SpeechError`]: `notBuiltIn`, `invalid` and `failed` keep their code; a model
-/// whose files are not here is `notConfigured` (plans/Machine-Learning.md §2.6).
+/// whose files are not here is `notConfigured` (plans/archive/Machine-Learning.md §2.6).
 pub(crate) fn local_speech_error(error: &crate::local::LocalError) -> SpeechError {
     let code = match error {
         crate::local::LocalError::NotBuiltIn(_) => "notBuiltIn",

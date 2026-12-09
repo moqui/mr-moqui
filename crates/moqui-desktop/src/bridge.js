@@ -364,7 +364,7 @@
                 country: options && options.country ? String(options.country) : null, near: options && Array.isArray(options.near) ? options.near.map(Number) : null,
                 limit: options && options.limit ? Number(options.limit) : null })
         }),
-        // speech on this computer (plans/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the speech
+        // speech on this computer (plans/archive/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the speech
         // models ({built, models}: each one's id, mode stt or tts, size, state, licence and attribution; never a path), a
         // download the person agreed to, its cancel and a removal; a recording's text (16-bit 16 kHz mono samples in
         // base64) and a text read aloud (a 24 kHz WAV in base64)

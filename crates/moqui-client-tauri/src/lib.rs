@@ -26,7 +26,7 @@
 //!   [`sockets`]: the sockets of a page whose sockets are all the server's (the mobile app; the desktop app has its
 //!   own, with the node's in process).
 //! - [`packages`]: the offline map packages' commands (plans/archive/Maps-Offline.md §2.4); their files are the schemes'.
-//! - [`speech`]: dictation and reading aloud on the device (plans/Machine-Learning.md §2.10, M9): the shell's
+//! - [`speech`]: dictation and reading aloud on the device (plans/archive/Machine-Learning.md §2.10, M9): the shell's
 //!   `speech_transcribe`, `speech_speak` and `speech_models`, on `moqui_client::speech` with the `speech` feature, and
 //!   answering that the build has none without it.
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).

@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui models list|fetch <id>|verify [<id>]|remove <id>|hardware` (plans/Machine-Learning.md §2.3, "How catalog
-//! models arrive", §2.4 "Detection"): the built-in engine's catalog and store from the command line, as System's
-//! Built-in page does them, with no server running. The runtime's conf and components are read as `moqui conf env`
-//! reads them (the `ml` element, each component's `ml/catalog.json`); downloads go through the same outbound HTTP
+//! `moqui models list|fetch <id>|verify [<id>]|remove <id>|hardware` (plans/archive/Machine-Learning.md §2.3, "How
+//! catalog models arrive", §2.4 "Detection"): the built-in engine's catalog and store from the command line, as
+//! System's Built-in page does them, with no server running. The runtime's conf and components are read as `moqui conf
+//! env` reads them (the `ml` element, each component's `ml/catalog.json`); downloads go through the same outbound HTTP
 //! client and store as the server's (moqui-llm `local::models`). In builds with the `ml` feature.
 
 use moqui_lib::error::Error;

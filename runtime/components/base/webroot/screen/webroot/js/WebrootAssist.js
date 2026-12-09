@@ -1259,7 +1259,7 @@
             if (ids.length) params.attachments = ids;
             return params;
         },
-        // How the composer dictates, in the order of plans/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
+        // How the composer dictates, in the order of plans/archive/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
         // device's own model, moqui.speech, where the app has one downloaded), "transcribe" (recorded and sent to the server's
         // model), "browser" (the browser's speech API, only when the admin allows it and there is no transcription model), or
         // null (no button).
@@ -3524,7 +3524,7 @@
         data() { return { openSteps: {}, pinned: true, editing: null, editText: "", reading: null }; },
         computed: {
             labels() { return labelsOf(this); },
-            // reading an answer aloud where the page has moqui.speech (the apps' shell, plans/Machine-Learning.md §2.10)
+            // reading an answer aloud where the page has moqui.speech (the apps' shell, plans/archive/Machine-Learning.md §2.10)
             canRead() { return !!(moqui.speech && moqui.speech.speak); },
             convo() { return st().convo; },
             rows() { return assist.threadRows(this.convo); },

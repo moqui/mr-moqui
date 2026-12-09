@@ -263,8 +263,8 @@ impl Proxy {
             }
             if let Some(key) = key {
                 builder = builder.header("login_key", key);
-                // the server's speech for the shell's moqui.speech (plans/Machine-Learning.md §2.6, §2.10): the gateway
-                // takes the account's key as a bearer token, as OpenAI's clients send it, and nothing else
+                // the server's speech for the shell's moqui.speech (plans/archive/Machine-Learning.md §2.6, §2.10): the
+                // gateway takes the account's key as a bearer token, as OpenAI's clients send it, and nothing else
                 if origin == crate::SHELL_ORIGIN && gateway_speech(&request.path) {
                     builder = builder.header("Authorization", format!("Bearer {key}"));
                 }

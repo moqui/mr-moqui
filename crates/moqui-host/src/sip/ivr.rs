@@ -30,7 +30,8 @@
 //! `calls@hold-music-location`, else tone patterns that are plainly synthetic. Moqui ships no recorded speech or music.
 //! A menu's, an option's and a queue's prompt may instead be text (`promptText`, `sayText`, `positionPromptText` in the
 //! services' answers): spoken by the model bound to `speak` and cached ([`super::prompt::text_audio`],
-//! plans/Machine-Learning.md §2.6), with the tones in its place when it cannot be spoken. A recording wins over text.
+//! plans/archive/Machine-Learning.md §2.6), with the tones in its place when it cannot be spoken. A recording wins over
+//! text.
 
 use std::sync::Arc;
 use std::time::Duration;

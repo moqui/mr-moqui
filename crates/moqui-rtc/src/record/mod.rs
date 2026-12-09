@@ -31,7 +31,7 @@
 //! started) and a [`Spool`] that makes its files, and takes the closed segments to store (moqui-host
 //! `src/rtc/recorder.rs`).
 
-/// Opus in Ogg, moqui-audio's (plans/Machine-Learning.md §2.1.1).
+/// Opus in Ogg, moqui-audio's (plans/archive/Machine-Learning.md §2.1.1).
 pub use moqui_audio::ogg;
 pub mod webm;
 

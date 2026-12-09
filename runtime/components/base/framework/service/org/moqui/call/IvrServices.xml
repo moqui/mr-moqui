@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
             default 2), maxDigits (1 to 10; more than 1 is an extension ended by #), the invalid, timeout and closed targets
             (invalidTypeEnumId and invalidId ...; targets are CallTarget enums (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat, CtgEnd) with their id; a number under the deployment's fraud policy) and
             commsScheduleId (outside it the closed target runs); promptText, the prompt as text, spoken by the model bound
-            to speak when there is no uploaded prompt (plans/Machine-Learning.md §2.6).</description>
+            to speak when there is no uploaded prompt (plans/archive/Machine-Learning.md §2.6).</description>
         <in-parameters>
             <parameter name="ivrMenuId"/>
             <parameter name="name"/>

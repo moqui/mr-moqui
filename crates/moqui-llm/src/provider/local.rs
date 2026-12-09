@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `local` protocol: chat on the built-in engine (plans/Machine-Learning.md §2.2, §2.11, D12, D41). It opens in this
+//! The `local` protocol: chat on the built-in engine (plans/archive/Machine-Learning.md §2.2, §2.11, D12, D41). It opens in this
 //! process, as [`super::fake`] does: the request goes to the engine's `chat` mode ([`crate::local::chat`]: the messages,
 //! tools and options a chat script takes), and its text comes back as the fake protocol's events, tool calls read out
 //! of it per template family. An engine's refusal is an error of its own code (`notBuiltIn` without the engine or the

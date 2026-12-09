@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Linux readings (plans/Machine-Learning.md §2.4): `/proc/cpuinfo`, `/proc/meminfo` held to the cgroup v2 limit, and
-//! the DRM cards of `/sys/class/drm`.
+//! Linux readings (plans/archive/Machine-Learning.md §2.4): `/proc/cpuinfo`, `/proc/meminfo` held to the cgroup v2
+//! limit, and the DRM cards of `/sys/class/drm`.
 
 use std::collections::BTreeSet;
 use std::fs;

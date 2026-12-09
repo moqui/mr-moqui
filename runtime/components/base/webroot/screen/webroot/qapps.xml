@@ -80,8 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
         its audio routes) is on and takes this request's key (the user has LlmGatewayUse, and with the gateway's
         require-client an LlmApiClient with the gateway scope names the key, or the key is one made for the gateway, as
         the gateway's own authenticate checks), require-client itself, and llm-facade/assist@browser-dictation, which the
-        apps' moqui.speech reads after the device's own model (plans/Machine-Learning.md §2.10), so a key the gateway
-        would refuse is never tried. 401 without a user. -->
+        apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10), so a key the
+        gateway would refuse is never tried. 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -116,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
-                // the server's speech for the apps' moqui.speech (plans/Machine-Learning.md §2.10), after the device's own model:
+                // the server's speech for the apps' moqui.speech (plans/archive/Machine-Learning.md §2.10), after the device's own model:
                 // the gateway's audio routes (aliases transcribe and speak), and whether the browser's speech API may stand in
                 const confOn = (name) => String(ec.factory.getConfValue(name) || '').trim().toLowerCase() === 'true'
                 // require-client is on unless the conf says false (its default); a key no gateway client names is then

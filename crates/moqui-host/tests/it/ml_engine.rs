@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in engine in a booted server (plans/Machine-Learning.md §2.2, §2.5, §2.6; M5a): a component of the test's
-//! own lists a tiny embedder in its `ml/catalog.json` (a plain JavaScript script, and one small `config.json` as its
-//! only file, already in the gate's store), `LlmModel` and `LlmFeatureBinding` rows bind `embed` to it on the local
+//! The built-in engine in a booted server (plans/archive/Machine-Learning.md §2.2, §2.5, §2.6; M5a): a component of the
+//! test's own lists a tiny embedder in its `ml/catalog.json` (a plain JavaScript script, and one small `config.json` as
+//! its only file, already in the gate's store), `LlmModel` and `LlmFeatureBinding` rows bind `embed` to it on the local
 //! endpoint, and embeddings come back through the facade and through Semantic Find's embedder. A catalog model whose
 //! files are not in the store answers not downloaded, and the readiness check names its feature.
 //!

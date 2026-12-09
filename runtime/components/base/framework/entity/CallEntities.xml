@@ -139,7 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="revokedDate" type="date-time"/>
         <field name="assistDirector" type="text-indicator"><description>Y: a host switched this member on in the call's
             people list, so their spoken requests to their own assistant are heard (Assist in calls,
-            plans/Machine-Learning.md §2.8, D39; set#CallAssistDirector). A host always directs; a guest never.</description></field>
+            plans/archive/Machine-Learning.md §2.8, D39; set#CallAssistDirector). A host always directs; a guest never.</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="CallIdentityKind" related="moqui.basic.Enumeration" short-alias="identityKind">
@@ -401,7 +401,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <field name="retentionUntilDate" type="date-time"/>
         <field name="lastErrorText" type="text-long"/>
-        <!-- its transcript (transcribe#Recording, plans/Machine-Learning.md §2.9): a job of the transcripts' drain, one at a
+        <!-- its transcript (transcribe#Recording, plans/archive/Machine-Learning.md §2.9): a job of the transcripts' drain, one at a
             time for a recording, as an export is (CallRecordingExport) -->
         <field name="transcriptStatusId" type="id"><description>CrxPending (waiting for the transcripts' drain), CrxRunning
             (transcriptProgress 0 to 1), CrxDone (its CallTranscript rows made: transcriptTurnCount, perhaps none, and
@@ -650,7 +650,7 @@ along with this software (see the LICENSE.md file). If not, see
             not live; what another member is given is sent there, so one node keeps the call's "Yes?" turns and
             speaking order. Cleared when Assist goes off</description></field>
         <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
-            (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/Machine-Learning.md §2.9):
+            (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/archive/Machine-Learning.md §2.9):
             the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>
         <field name="transcriptUserId" type="id"><description>The host who keeps it: the notice names them, and the
             transcript is theirs to save</description></field>
@@ -694,7 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="CallAssistNamed" package="moqui.call" use="transactional" cache="never">
-        <description>Assist in calls (plans/Machine-Learning.md §2.8): a leg whose person said their assistant's name alone,
+        <description>Assist in calls (plans/archive/Machine-Learning.md §2.8): a leg whose person said their assistant's name alone,
             answered "Yes?", and until when that leg's next words are the request (hear#CallAssist, call_assist.rs). One
             member hears a call (CallCaptions.assistNodeId); kept here, not in its memory, so a member that takes the
             call's hearing over still has the window. hear#CallAssist reads and deletes the leg's row; one past its untilDate (the database's clock) counts for
@@ -708,7 +708,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="CallTranscriptConsent" package="moqui.call" use="transactional" cache="never">
-        <description>The notice one leg got that a host keeps a transcript of the call (plans/Machine-Learning.md §2.9, D7:
+        <description>The notice one leg got that a host keeps a transcript of the call (plans/archive/Machine-Learning.md §2.9, D7:
             the recording's notice and consent), and its answer: one per leg each time the transcript is turned on
             (transcriptStartedDate, as CallCaptions has it), for every leg then in the call and each that joins while it is
             on. keptByUserId: whom the notice named; noticeMethodEnumId CnmWeb or CnmVoice; ackRequired
@@ -755,10 +755,11 @@ along with this software (see the LICENSE.md file). If not, see
             with transcriptStartedDate), a turn of a recording (callRecordingId, offsetMs), a voicemail (voicemailId, V2) or a
             chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a
             live caption, the speaker's chunk number); speaker is the name shown. Who reaches them: a kept transcript's rows
-            the call's hosts (its admitted hosts and the owner of its call link; plans/Machine-Learning.md §2.9, D8), a
-            recording's its owner and the call's hosts, a voicemail's or a voice note's whoever may read the voicemail or the
-            message; captions kept by calls/captions@store alone no one (only their expiry). statusId: CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText
-            says why; the audio is kept).</description>
+            the call's hosts (its admitted hosts and the owner of its call link; plans/archive/Machine-Learning.md §2.9,
+            D8), a recording's its owner and the call's hosts, a voicemail's or a voice note's whoever may read the
+            voicemail or the message; captions kept by calls/captions@store alone no one (only their expiry). statusId:
+            CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText says why; the audio is
+            kept).</description>
         <field name="callTranscriptId" type="id" is-pk="true"/>
         <field name="callSessionId" type="id"/>
         <field name="callLegId" type="id"/>
@@ -805,7 +806,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CallFileTranscript" package="moqui.call" use="transactional" cache="never">
         <description>A transcript of an audio or video file in Files being made, or made and not yet saved
-            (CallTranscriptServices transcribe#File, plans/Machine-Learning.md §2.9): a job of the files' transcripts' drain,
+            (CallTranscriptServices transcribe#File, plans/archive/Machine-Learning.md §2.9): a job of the files' transcripts' drain,
             run as its requester (userId), at most one waiting or running for a user. statusId uses the recording's
             transcript states: CrxPending (waiting for the drain), CrxRunning (progress 0 to 1, the part of its sound
             transcribed), CrxDone (document, the Markdown, with title, baseName, turnCount, failedCount and durationMs) or
@@ -855,7 +856,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="callE2eeRequired" type="text-indicator"><description>Y: every call of the room is end-to-end encrypted
             (W8); set by an owner or moderator (CallServices set#RoomCallEncryption)</description></field>
         <field name="keepCallTranscript" type="text-indicator"><description>Y: a call of the room keeps a transcript from its
-            start, kept by its host, with the notice and consent a host's "Keep a transcript" has (plans/Machine-Learning.md
+            start, kept by its host, with the notice and consent a host's "Keep a transcript" has (plans/archive/Machine-Learning.md
             §2.9); set by an owner or moderator (CallCaptionServices set#RoomCallTranscript)</description></field>
     </extend-entity>
     <!-- ========== end W8 ========== -->

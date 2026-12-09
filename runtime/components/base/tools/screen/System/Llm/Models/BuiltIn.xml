@@ -12,12 +12,13 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Built-in models (plans/Machine-Learning.md §2.4, §2.3 "A model added by hand", D13, D16; docs/ai/Built-In-Models.md
-    "The Built-in page"), beside the endpoint list: the hardware the server found; the installed models with Load,
-    Unload, Remove, their settings, Try it and Bind; the catalog with each model's licence, attribution and notice before
-    Download, and its progress; a fit mark on every model; Add from disk, whose script of the model's own directory runs
-    only once confirmed with its SHA-256. The services (org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/
-    admin.rs) check AgentAdmin, and ML_MODEL_ADMIN for Download, Remove, Add from disk and Confirm. -->
+<!-- Built-in models (plans/archive/Machine-Learning.md §2.4, §2.3 "A model added by hand", D13, D16;
+    docs/ai/Built-In-Models.md "The Built-in page"), beside the endpoint list: the hardware the server found; the
+    installed models with Load, Unload, Remove, their settings, Try it and Bind; the catalog with each model's licence,
+    attribution and notice before Download, and its progress; a fit mark on every model; Add from disk, whose script of
+    the model's own directory runs only once confirmed with its SHA-256. The services
+    (org.moqui.agent.LocalModelServices, crates/moqui-llm/src/local/ admin.rs) check AgentAdmin, and ML_MODEL_ADMIN for
+    Download, Remove, Add from disk and Confirm. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Built-in" default-menu-index="2">
 
@@ -87,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- text spoken by the model bound to the speak feature, streamed as Ogg Opus as it is made (SpeechServices
-        stream#Speech, plans/Machine-Learning.md §2.6): the page's Hear the speak binding posts to it (the text in the body,
+        stream#Speech, plans/archive/Machine-Learning.md §2.6): the page's Hear the speak binding posts to it (the text in the body,
         not the URL) and opens it in a new tab -->
     <transition name="speakStream" method="post" begin-transaction="false">
         <actions><script><![CDATA[

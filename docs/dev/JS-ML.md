@@ -2,7 +2,8 @@
 
 What a model script has: `ec.ml`, PyTorch's names on candle, and `ec.logger`. It is for someone writing or porting a
 model script (an embedding model, speech to text, text to speech, a small chat model) from a Python reference. The
-design is [Machine-Learning §2.1](../../plans/Machine-Learning.md#21-the-engine-moqui-ml-and-ecml); the bindings are
+design is [Machine-Learning §2.1](../../plans/archive/Machine-Learning.md#21-the-engine-moqui-ml-and-ecml); the bindings
+are
 `crates/moqui-ml/src/js` and the declarations (`MoquiMlEc`, `MoquiMl`, `MoquiTensor`) are in `moqui-host.d.ts`
 ([JS-Types-Tooling](JS-Types-Tooling.md)).
 
@@ -230,8 +231,8 @@ output head keeps both, the table and the q8_0 head); a tensor nothing takes is 
 layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
 does not share it. On a GPU, on Burn and for a GGUF the option changes nothing. Nothing is written: the publisher's
 files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
-f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/Machine-Learning.md D35, D40);
-the catalog sets it for both.
+f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/archive/Machine-Learning.md
+D35, D40); the catalog sets it for both.
 
 ## Generating
 

@@ -91,7 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- a kept transcript (plans/Machine-Learning.md §2.9): the guest acknowledges its notice or withdraws, by the credential -->
+    <!-- a kept transcript (plans/archive/Machine-Learning.md §2.9): the guest acknowledges its notice or withdraws, by the credential -->
     <transition name="ackTranscript" require-session-token="false">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}

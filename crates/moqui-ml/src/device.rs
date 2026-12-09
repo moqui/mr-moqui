@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Devices (plans/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`; plans/ML-Burn-Engine.md §2, `ml@engine`):
-//! of the engine `ml@engine` names, the CPU always, and each GPU when this binary was built with its feature and the
-//! device is present: on candle Metal and CUDA, on Burn CUDA and Vulkan (the CPU there is Flex); and `auto`, which takes
-//! the best one there is. What hardware the machine has beyond what this binary can use is hardware detection's, not
-//! this module's.
+//! Devices (plans/archive/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`; plans/ML-Burn-Engine.md §2,
+//! `ml@engine`): of the engine `ml@engine` names, the CPU always, and each GPU when this binary was built with its
+//! feature and the device is present: on candle Metal and CUDA, on Burn CUDA and Vulkan (the CPU there is Flex); and
+//! `auto`, which takes the best one there is. What hardware the machine has beyond what this binary can use is hardware
+//! detection's, not this module's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

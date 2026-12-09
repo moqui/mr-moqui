@@ -1,6 +1,6 @@
-# Shared by the fixture generators of crates/moqui-ml (plans/Machine-Learning.md §4: fixtures made once, outside the
-# test run, with the reference environment target/ml-ref/venv). The arrays of an area are written one after another as
-# little-endian f32 to <area>/data.bin, and each one's shape and offset (in f32s) to <area>/manifest.json, with the
+# Shared by the fixture generators of crates/moqui-ml (plans/archive/Machine-Learning.md §4: fixtures made once, outside
+# the test run, with the reference environment target/ml-ref/venv). The arrays of an area are written one after another
+# as little-endian f32 to <area>/data.bin, and each one's shape and offset (in f32s) to <area>/manifest.json, with the
 # area's other values; the Rust tests read them (src/testdata.rs).
 # CC0 1.0 Universal (see LICENSE.md).
 import json

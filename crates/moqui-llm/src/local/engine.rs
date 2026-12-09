@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in engine behind the `local` protocol (plans/Machine-Learning.md §2.2, §2.3, §2.6; phase M5a):
+//! The built-in engine behind the `local` protocol (plans/archive/Machine-Learning.md §2.2, §2.3, §2.6; phase M5a):
 //! [`BuiltIn`] is the [`LocalEngine`] on moqui-ml's [`Engine`], and [`install`] registers it when the server starts.
 //! Reference: docs/ai/Built-In-Models.md, "The engine in the facade".
 //!
@@ -1281,7 +1281,8 @@ impl BuiltIn {
         Some(info)
     }
 
-    /// The chat mode (plans/Machine-Learning.md §2.11): one `generate` on a session of the model, its text streamed.
+    /// The chat mode (plans/archive/Machine-Learning.md §2.11): one `generate` on a session of the model, its text
+    /// streamed.
     fn chat_on(
         &self,
         model: &ModelConf,
@@ -1505,7 +1506,7 @@ pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, Strin
 
 /// The working memory of a model added by hand: its settings' `working_memory_mb`; else for a chat model's GGUF its
 /// key/value cache at its `contextLength` (or the chat script's default context) as the file's metadata sizes it
-/// (plans/Machine-Learning.md §2.11, "Adding one"); else [`HAND_WORKING_BYTES`].
+/// (plans/archive/Machine-Learning.md §2.11, "Adding one"); else [`HAND_WORKING_BYTES`].
 pub(crate) fn working_bytes(row: &LocalModelRow, weights: &[PathBuf]) -> u64 {
     if let Some(mb) = row
         .settings

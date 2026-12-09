@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Timings of a decoder step on the CPU (plans/Machine-Learning.md §2.1.3, "When a script is too slow"): ignored, not
-//! checks. `cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture`.
+//! Timings of a decoder step on the CPU (plans/archive/Machine-Learning.md §2.1.3, "When a script is too slow"):
+//! ignored, not checks. `cargo test -p moqui-ml --release --test decoder_bench -- --ignored --nocapture`.
 //!
 //! - `linear_timings`: a projection of a few rows by candle's matmul (as `nn.Linear` computed it) and by `ops::linear`'s
 //!   row path, at Qwen3-0.6B's shapes, with the weight bytes read per second.

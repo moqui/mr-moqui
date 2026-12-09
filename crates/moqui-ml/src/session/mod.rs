@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Sessions and the engine around them (plans/Machine-Learning.md §2.1.3, §2.1.4; D14): a model in use by one caller,
-//! on a thread and a script runtime of its own, behind an interface shaped as messages. Reference:
+//! Sessions and the engine around them (plans/archive/Machine-Learning.md §2.1.3, §2.1.4; D14): a model in use by one
+//! caller, on a thread and a script runtime of its own, behind an interface shaped as messages. Reference:
 //! docs/ai/Built-In-Models.md.
 //!
 //! - **A session** ([`Session`]) is opened by the [`Engine`] for a [`ModelSpec`] and a caller. Its thread makes a

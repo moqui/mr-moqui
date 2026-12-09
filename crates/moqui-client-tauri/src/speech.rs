@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The shell's commands of speech on the device (plans/Machine-Learning.md §2.10, M9; feature `speech`,
+//! The shell's commands of speech on the device (plans/archive/Machine-Learning.md §2.10, M9; feature `speech`,
 //! `moqui_client::speech`): `speech_transcribe` (dictation), `speech_speak` (reading aloud) and `speech_models` (the
 //! speech models: list, download, cancel, remove), each refusing a page that is not the shell
 //! ([`crate::ShellHost::is_shell_page`]). The shell's `moqui.speech` calls them through `moquiDesktop.speech`, and uses

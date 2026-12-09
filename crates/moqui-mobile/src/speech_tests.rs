@@ -100,8 +100,8 @@ impl Network for Unmetered {
     }
 }
 
-/// plans/Machine-Learning.md §2.10: the app carries the framework's model scripts with the shell's files and the
-/// engine reads them from the app's data directory, written once and again only when the app's change.
+/// plans/archive/Machine-Learning.md §2.10: the app carries the framework's model scripts with the shell's files and
+/// the engine reads them from the app's data directory, written once and again only when the app's change.
 #[test]
 fn the_apps_model_scripts_are_staged_once_and_again_when_they_change() {
     let scratch = Scratch::new("staged");
@@ -177,8 +177,8 @@ fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// plans/Machine-Learning.md §2.10: the phone runs a downloaded model on its CPU while the app is in front; in the
-/// background the model unloads and dictation is refused, and it runs again when the app comes back.
+/// plans/archive/Machine-Learning.md §2.10: the phone runs a downloaded model on its CPU while the app is in front; in
+/// the background the model unloads and dictation is refused, and it runs again when the app comes back.
 #[test]
 fn dictation_runs_from_the_staged_scripts_only_while_the_app_is_in_front() {
     let scratch = Scratch::new("front");

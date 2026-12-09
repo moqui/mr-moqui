@@ -40,7 +40,7 @@ pub mod opus;
 pub mod room;
 
 pub use codec::{Codec, CodecError};
-/// The resampler, moqui-audio's (plans/Machine-Learning.md §2.1.1).
+/// The resampler, moqui-audio's (plans/archive/Machine-Learning.md §2.1.1).
 pub use moqui_audio::resample;
 /// The rate, frame, level and sample helpers, moqui-audio's.
 pub use moqui_audio::{level_dbov, saturate, to_i16, FRAME, FRAME_MS, RATE, SILENT_DBOV};

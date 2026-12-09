@@ -31,8 +31,8 @@
 //! - the results go out in the order the chunks were cut (so in each speaker's order), as `rtc` frames to every leg of
 //!   the call through the driver ([`super::Command::ToRoom`]): `{rtc: 'caption', leg, participant, name, seq, text}`.
 //!
-//! **Assist in calls** (plans/Machine-Learning.md §2.8). A voice agent's leg (`CltAgent`, [`super::agent`]) is never
-//! cut into chunks: its words are known, so each `say` it plays comes here as a caption of that leg's text
+//! **Assist in calls** (plans/archive/Machine-Learning.md §2.8). A voice agent's leg (`CltAgent`, [`super::agent`]) is
+//! never cut into chunks: its words are known, so each `say` it plays comes here as a caption of that leg's text
 //! ([`said`]), stored as the others are, when its audio starts on the leg's played clock. While Assist listens
 //! (`startCaptions` with `assist`, and the notice says so), each leg's captions are joined until a chunk that ends at
 //! a pause ([`super::voice::Chunk::ends`]; one cut at the longest length goes on), and what the leg said is handed to
@@ -51,14 +51,14 @@
 //! ([`stop`]: `state: 'off'`) or when the call's room closes.
 //!
 //! The transcriber is a trait ([`Transcriber`]): the model bound to `transcribe-live`, else to `transcribe`
-//! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine, plans/Machine-Learning.md
-//! §2.2). With
+//! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine,
+//! plans/archive/Machine-Learning.md §2.2). With
 //! `moqui_conf__calls__captions__store=true` each caption is kept as a `CallTranscript` row (`store#CallTranscript`); by default
 //! nothing is stored; so they are while the call's hosts keep a transcript of it (`startCaptions` with `keep`,
-//! plans/Machine-Learning.md §2.9, whose notice says who turned it on, [`notice_of`]). The service decides again for
-//! each caption whether it is the transcript's (the leg allows it now) and keeps it otherwise only when this node keeps
-//! every caption (`captionsStore`), so neither a missed `keep: false` nor `calls/captions@store` puts the words of a leg
-//! that withdrew or has not acknowledged in a transcript. Speakers are named by
+//! plans/archive/Machine-Learning.md §2.9, whose notice says who turned it on, [`notice_of`]). The service decides
+//! again for each caption whether it is the transcript's (the leg allows it now) and keeps it otherwise only when this
+//! node keeps every caption (`captionsStore`), so neither a missed `keep: false` nor `calls/captions@store` puts the
+//! words of a leg that withdrew or has not acknowledged in a transcript. Speakers are named by
 //! `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
 //! run on its local node (delegated), and so does transcription (`transcribe#CaptionAudio`, [`DelegatedTranscriber`]),
 //! where the call's rows and the agent runtime's quota are.
@@ -605,8 +605,8 @@ pub(crate) trait Outside {
     fn listening(&self) -> bool {
         false
     }
-    /// Whether a host keeps a transcript of the call now (plans/Machine-Learning.md §2.9): each caption is stored as
-    /// with `calls/captions@store`; off while a leg has not acknowledged its notice or withdrew.
+    /// Whether a host keeps a transcript of the call now (plans/archive/Machine-Learning.md §2.9): each caption is
+    /// stored as with `calls/captions@store`; off while a leg has not acknowledged its notice or withdrew.
     fn keeping(&self) -> bool {
         false
     }
@@ -856,7 +856,7 @@ fn to_room(room: &str, frame: Json) {
 /// The notice of a call's captions: who transcribes, and with `store` (or a transcript kept, `keep`) that the text is
 /// kept, for how many days (`calls/captions@retention-days`, 0 for as long as the call's records are kept), so the
 /// people of the call know (SEC-COM-85); a transcript's own notice (who keeps it, the acknowledgement) goes with it as
-/// `transcript` (plans/Machine-Learning.md §2.9).
+/// `transcript` (plans/archive/Machine-Learning.md §2.9).
 pub(crate) fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&str) -> String) -> Json {
     let mut notice =
         json!({"rtc": "captions", "state": "on", "provider": options.provider_label, "local": options.local});

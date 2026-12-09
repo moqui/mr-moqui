@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The speech to text script (plans/Machine-Learning.md §2.1.3, §2.6; D32; phase M5b): the framework's
+//! The speech to text script (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32; phase M5b): the framework's
 //! `ml/qwen3_asr.js` on `lib/audio_encoder.js` and `lib/transformer.js`, run through the session engine as the server
 //! runs it, for `transcribe` and a stream's `push` and `finish`.
 //!
@@ -914,7 +914,8 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
     let scratch = Scratch::new("real");
     let ids_script = scratch.0.join("ids.js");
     std::fs::write(&ids_script, IDS).expect("ids.js");
-    // and on candle's CPU with the catalog's quantize (q8_0, plans/Machine-Learning.md D35): the words, not the tokens
+    // and on candle's CPU with the catalog's quantize (q8_0, plans/archive/Machine-Learning.md D35): the words, not the
+    // tokens
     let mut devices = common::real_devices();
     if common::test_engine() == moqui_ml::device::Engine::Candle && common::tiny_device() == DeviceKind::Cpu {
         devices.push(common::RealDevice {

@@ -21,7 +21,8 @@
 //!   the alias's model. An alias (`gateway/alias` in the conf, an `LlmModelAlias` row over it) names a model or a
 //!   feature whose binding it follows; the request's `model` must be one, else 404 `model_not_found`.
 //! - Chat Completions goes to a `chat-completions` endpoint and Responses to a `responses` one; embeddings to either
-//!   (their `/v1/embeddings`). A model on the built-in engine (the `local` protocol, plans/Machine-Learning.md §2.2)
+//!   (their `/v1/embeddings`). A model on the built-in engine (the `local` protocol, plans/archive/Machine-Learning.md
+//! §2.2)
 //!   answers in this process: embeddings with the OpenAI-shaped list ([`local_embeddings`]), and a chat model both
 //!   Chat Completions and Responses, the request read into the local protocol's chat and its events back into the
 //!   API's answer ([`local_chat`]). The upstream body is the request's allowlisted fields ([`Kind::fields`]; any other
@@ -32,7 +33,7 @@
 //!   passed on only when the caller asked for it. Responses is sent with `store: false`.
 //! - No tool runs here: function tool definitions pass through to the model and its tool calls back to the caller; any
 //!   other tool type (hosted search, code interpreter, MCP) is 400.
-//! - Audio (plans/Machine-Learning.md §2.6, "The gateway"): `POST /audio/transcriptions` takes OpenAI's
+//! - Audio (plans/archive/Machine-Learning.md §2.6, "The gateway"): `POST /audio/transcriptions` takes OpenAI's
 //!   `multipart/form-data` form ([`prepare_transcription`]: a `file`, at most the assist `max-audio-bytes`, and a few
 //!   short text fields) and `POST /audio/speech` OpenAI's JSON, for a model on a `chat-completions` or `responses`
 //!   endpoint (its `/v1/audio/...`, a form or JSON the gateway builds, never the caller's) or on the built-in engine

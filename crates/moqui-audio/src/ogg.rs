@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Opus in Ogg (RFC 3533, RFC 7845), written and read in house (plans/Machine-Learning.md §2.1.1).
+//! Opus in Ogg (RFC 3533, RFC 7845), written and read in house (plans/archive/Machine-Learning.md §2.1.1).
 //!
 //! - [`OggOpusWriter`]: the call recorder's audio files (plans/archive/Comms-Framework.md §6.4, §10.1). The first page
 //!   holds `OpusHead`, the second `OpusTags`, then the packets as they came, never re-encoded. Each page's granule
@@ -22,7 +22,7 @@
 //! - [`OpusFile`] and [`encode_opus`]: 48 kHz PCM encoded to an Ogg Opus file, a frame at a time (voicemail's messages
 //!   and greetings, plans/archive/Comms-Framework.md §5.3); [`decode_opus`]: an Ogg Opus file back to 48 kHz PCM;
 //!   [`decode_opus_timed`]: one back on its own timeline, a recorder's gaps as silence (a recording's transcript,
-//!   plans/Machine-Learning.md §2.9).
+//!   plans/archive/Machine-Learning.md §2.9).
 
 use std::io::{self, Write};
 
@@ -388,8 +388,8 @@ fn granule_pages(bytes: &[u8]) -> Result<Vec<GranulePage>, String> {
 /// An Ogg Opus file as mono at `rate` (8, 12, 16, 24 or 48 kHz) on its own timeline, at most `max_seconds`: a gap the
 /// recorder left (a jump in the granule positions between pages, [`OggOpusWriter::write`]: packets that never came, a
 /// muted track) comes out as that much silence, so a sample's place is its time in the file. A speech job uses it to
-/// put a recording's words at the time they were said (plans/Machine-Learning.md §2.9). The pre-skip is dropped, as
-/// [`decode_opus`] drops it.
+/// put a recording's words at the time they were said (plans/archive/Machine-Learning.md §2.9). The pre-skip is
+/// dropped, as [`decode_opus`] drops it.
 ///
 /// # Errors
 ///

@@ -361,7 +361,7 @@
         total, where it stops. calls/recording@prompt-audio: a WAV file (any resource location) a phone leg hears after the
         recording tone; under the ack policy it should ask the caller to press 1 (docs/interfaces/SIP.md, Notices).
         calls/recording@prompt-text: its text, spoken by the model bound to speak when prompt-audio is empty. -->
-    <!-- Transcripts of calls (plans/Machine-Learning.md §2.9; docs/interfaces/Call-Recording.md, Transcripts): a host turns
+    <!-- Transcripts of calls (plans/archive/Machine-Learning.md §2.9; docs/interfaces/Call-Recording.md, Transcripts): a host turns
         on "Keep a transcript" in a call (or a room's own setting does when its call starts), which runs the captions
         and keeps them as CallTranscript rows; every leg gets the notice of who keeps it, logged per leg, as the
         recording's (D7). calls/transcript@ack-required: each leg must acknowledge it, and nothing is kept while a
@@ -393,7 +393,7 @@
         for calls on hold and in queues without their own (WAV or Ogg Opus, any resource location; empty: a tone pattern;
         use only audio the deployment may use); calls/queue@prompt-location, a folder with 0.wav to 9.wav that speaks a
         queue caller's place (empty: pips). calls@prompt-voice: the voice every prompt given as text is spoken in (a menu's,
-        an option's, a queue's, a greeting's, a notice's; plans/Machine-Learning.md §2.6), one of the speak model's voices;
+        an option's, a queue's, a greeting's, a notice's; plans/archive/Machine-Learning.md §2.6), one of the speak model's voices;
         empty is the model's default. Spoken prompts are kept under runtime/tmp/speech-prompts by text, voice and model, at
         most calls@prompt-cache-mb (the oldest played go first; 0: no limit). calls@prompt-speak-seconds: how long a call
         waits for a text to be spoken before it plays the recording or tones instead (a text is spoken ahead when it is
@@ -422,7 +422,7 @@
         <recording enabled="false" ack-required="false" policy-revision="1" retention-days="90" queue-frames="4096"
                 segment-mb="64" segment-minutes="30" max-mb="2048" prompt-audio="" prompt-text=""/>
         <transcript ack-required="false" prompt-audio="" prompt-text="" max-file-mb="256" workers="1" file-job-days="7"/>
-        <!-- Assist in calls (plans/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): what a phone leg hears
+        <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): what a phone leg hears
             when Assist starts listening in its call, and when it joins a call where Assist listens, after the Assist
             tones (three rising): calls/assist@prompt-audio, a WAV file (any resource location); calls/assist@prompt-text,
             its text, localized (a LocalizedMessage in the server's default locale, as the browser's notice is in the
@@ -1182,7 +1182,7 @@
         configured. default-model is the model of a bind that names none (moqui_conf__llm_facade__default_model to move
         every such feature to another model). content-log enabled keeps the content of calls in LlmCall, redacted.
         A2A, the MCP server and the gateway are off by default.
-        The local endpoint is the built-in engine (protocol local, no url; plans/Machine-Learning.md §2.2): a model on it
+        The local endpoint is the built-in engine (protocol local, no url; plans/archive/Machine-Learning.md §2.2): a model on it
         is answered in this process, and no model is on it or bound to a feature by default. Its name is the installed
         model's id; a name of fake or fake:(anything) is the fake engine of the tests. A build without the ml feature
         answers notBuiltIn for any other. -->
@@ -1335,17 +1335,17 @@
         -->
     </llm-facade>
 
-    <!-- The built-in engine (plans/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md), the models of the
-        local endpoint: each a catalog model of a component's ml/catalog.json, run in this process. Read once at boot.
-        enabled false answers notBuiltIn for every local model. models-location is the store (relative to the runtime),
-        model-roots a comma list of other directories a model may be added from by hand, which should hold model files
-        and nothing else (an admin of the Built-in page sees the files there, and a model's script reads its directory). download is ask (an
-        administrator fetches a model: moqui models fetch), auto (fetched at first use, in the background) or never
-        (air-gapped: copy the files in). threads is the compute threads (0: candle's own count, RAYON_NUM_THREADS else
-        the physical or performance cores, when that leaves at least two logical cores free, else half the logical
-        cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run
-        on threads of its own, sized by CANDLE_NUM_THREADS else RAYON_NUM_THREADS else the physical cores, so to leave
-        cores free set both in the server's environment), max-concurrent the
+    <!-- The built-in engine (plans/archive/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md), the models of
+        the local endpoint: each a catalog model of a component's ml/catalog.json, run in this process. Read once at
+        boot. enabled false answers notBuiltIn for every local model. models-location is the store (relative to the
+        runtime), model-roots a comma list of other directories a model may be added from by hand, which should hold
+        model files and nothing else (an admin of the Built-in page sees the files there, and a model's script reads its
+        directory). download is ask (an administrator fetches a model: moqui models fetch), auto (fetched at first use,
+        in the background) or never (air-gapped: copy the files in). threads is the compute threads (0: candle's own
+        count, RAYON_NUM_THREADS else the physical or performance cores, when that leaves at least two logical cores
+        free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's
+        element-wise operations run on threads of its own, sized by CANDLE_NUM_THREADS else RAYON_NUM_THREADS else the
+        physical cores, so to leave cores free set both in the server's environment), max-concurrent the
         session threads, max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
         idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
         engine, candle or burn (plans/ML-Burn-Engine.md; burn needs a build with the burn feature, and burn-cuda or

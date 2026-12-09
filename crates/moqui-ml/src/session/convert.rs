@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The values that cross between a session and its model script (plans/Machine-Learning.md §2.1.2, rule 5; §2.1.3):
-//! samples and vectors as typed arrays with one copy each way, never element by element, and the rest (options,
-//! settings, messages, transcripts) as JSON-shaped values.
+//! The values that cross between a session and its model script (plans/archive/Machine-Learning.md §2.1.2, rule 5;
+//! §2.1.3): samples and vectors as typed arrays with one copy each way, never element by element, and the rest
+//! (options, settings, messages, transcripts) as JSON-shaped values.
 
 use quickjs_oxide::engine::api::core::{
     Js, JsString, NativeErrorKind, ObjectRef, PropertyKey, RuntimeError, TypedArrayKind, Value,

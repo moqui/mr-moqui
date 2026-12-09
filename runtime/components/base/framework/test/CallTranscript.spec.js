@@ -1,19 +1,20 @@
-// Transcripts of calls in Knowledge or Files (plans/Machine-Learning.md §2.9, D7, D8, D20, D36; CallCaptions.js for the
-// live transcript, CallTranscripts.js for the document and the saves): a host keeps a transcript with the recording's
-// notice and consent (each leg's notice, the ack policy, a withdrawal and consent again, a phone's key 1); a caption is
-// the transcript's only while its leg allows it (store#CallTranscript holds the policy, calls/captions@store never
-// makes one), a withdrawal holds across its party's legs (the recording's too), and one key 1 answers only the notice
-// heard last; a room's own setting, an end-to-end encrypted call refused; the document of the transcript's captions
-// only and its access (the hosts); a recording's legs transcribed by a job on the fake engine and merged by time, one
-// job at a time, a recording with no speech saved all the same, their rows going with the recording while a saved copy
-// stays; the saves to Knowledge and to Files, private to the host, the options a read, a drive the host may not write
-// refused, the summary off by default and refused until the host is told when its model is not local; an ended call's
-// transcript saved from its history; a file's transcript as a job of its requester's, WAV and Ogg Opus in process, any
-// other failed without a media helper, one over calls/transcript@max-file-mb failed, one at a time for a user, its
-// document saved from the job and the job then gone, another user's job not found, its progress told by speech to text
-// (and a discarded one stopped), stale and expired jobs; a voice note's transcript kept past the captions' retention. The media node's keeping of rows is crates/moqui-host rtc/captions_tests.rs; the helper's route and caps
-// speech_audio_tests.rs; the stretches and the timed decode crates/moqui-audio. No model is downloaded.
-// Run: ./moq test framework --spec CallTranscript
+// Transcripts of calls in Knowledge or Files (plans/archive/Machine-Learning.md §2.9, D7, D8, D20, D36; CallCaptions.js
+// for the live transcript, CallTranscripts.js for the document and the saves): a host keeps a transcript with the
+// recording's notice and consent (each leg's notice, the ack policy, a withdrawal and consent again, a phone's key 1);
+// a caption is the transcript's only while its leg allows it (store#CallTranscript holds the policy,
+// calls/captions@store never makes one), a withdrawal holds across its party's legs (the recording's too), and one key
+// 1 answers only the notice heard last; a room's own setting, an end-to-end encrypted call refused; the document of the
+// transcript's captions only and its access (the hosts); a recording's legs transcribed by a job on the fake engine and
+// merged by time, one job at a time, a recording with no speech saved all the same, their rows going with the recording
+// while a saved copy stays; the saves to Knowledge and to Files, private to the host, the options a read, a drive the
+// host may not write refused, the summary off by default and refused until the host is told when its model is not
+// local; an ended call's transcript saved from its history; a file's transcript as a job of its requester's, WAV and
+// Ogg Opus in process, any other failed without a media helper, one over calls/transcript@max-file-mb failed, one at a
+// time for a user, its document saved from the job and the job then gone, another user's job not found, its progress
+// told by speech to text (and a discarded one stopped), stale and expired jobs; a voice note's transcript kept past the
+// captions' retention. The media node's keeping of rows is crates/moqui-host rtc/captions_tests.rs; the helper's route
+// and caps speech_audio_tests.rs; the stretches and the timed decode crates/moqui-audio. No model is downloaded. Run:
+// ./moq test framework --spec CallTranscript
 const P = "TRANSCRIPT_SPEC_"
 const A = P + "A"
 const B = P + "B"
@@ -68,7 +69,7 @@ const make = (entityName, fields) => sys(() => {
 const rows = (entityName, fields) => sys(() => Array.from(ec.entity.find(entityName).condition(fields).list()))
 const on = (run) => withConf("calls/captions@enabled", "true", run)
 
-/** A speech model: the fake on the built-in engine's local endpoint, bound to feature (plans/Machine-Learning.md §2.6). */
+/** A speech model: the fake on the built-in engine's local endpoint, bound to feature (plans/archive/Machine-Learning.md §2.6). */
 function bind(featureId, modelId, providerModel, endpointId) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", featureId).deleteAll()

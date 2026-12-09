@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Chat on the built-in engine through the gateway (plans/Machine-Learning.md §2.2, §2.11, following §2.6's audio
-//! routes; docs/ai/Gateway.md, "Chat on the built-in engine"): `POST /chat/completions` and `POST /responses` for a chat
-//! model on the `local` endpoint, so a desktop in client mode, an agent, another node or another server uses this
-//! server's small models with its own key, client and quotas.
+//! Chat on the built-in engine through the gateway (plans/archive/Machine-Learning.md §2.2, §2.11, following §2.6's
+//! audio routes; docs/ai/Gateway.md, "Chat on the built-in engine"): `POST /chat/completions` and `POST /responses` for
+//! a chat model on the `local` endpoint, so a desktop in client mode, an agent, another node or another server uses
+//! this server's small models with its own key, client and quotas.
 //!
 //! - **The request** ([`read_chat`], [`read_responses`]) is read into an [`Ask`]: the messages as a chat script takes
 //!   them (Hugging Face's, text only: a content part that is not text is refused), the function tools, the tool

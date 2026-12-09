@@ -1013,9 +1013,9 @@ fn run_with_database(
         return Err(Error::new("none of the components with specs is loaded"));
     }
     order_by_load(components, &fixture.factory);
-    // an acceptance spec may use the built-in engine's real models (plans/Machine-Learning.md §4), as a server has them
-    // from ml@models-location, resolved against the real runtime, not the scratch one the run boots in; the regression
-    // suite keeps to the fake engine, which needs none
+    // an acceptance spec may use the built-in engine's real models (plans/archive/Machine-Learning.md §4), as a server
+    // has them from ml@models-location, resolved against the real runtime, not the scratch one the run boots in; the
+    // regression suite keeps to the fake engine, which needs none
     #[cfg(feature = "ml")]
     if args.acceptance {
         let configured = fixture.factory.conf_setting("ml", "models-location");

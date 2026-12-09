@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * moqui.speech: dictation and reading aloud for the apps' shell (plans/Machine-Learning.md §2.10, M9;
+ * moqui.speech: dictation and reading aloud for the apps' shell (plans/archive/Machine-Learning.md §2.10, M9;
  * docs/ui/Desktop-Client.md "Speech"). Each call picks, in order:
  *   1. the device's model: the desktop app's speech on this computer, or the Android app's on the phone in a build
  *      with it (window.moquiDesktop.speech, the host's speech_transcribe, speech_speak and speech_models), when a model

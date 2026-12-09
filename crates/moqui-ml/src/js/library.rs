@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Shared libraries of model scripts (plans/Machine-Learning.md §2.1.3, Shared libraries): `ec.ml.require(name)` loads
+//! Shared libraries of model scripts (plans/archive/Machine-Learning.md §2.1.3, Shared libraries):
+//! `ec.ml.require(name)` loads
 //! `<root>/<name>` from the first of `MlEnv::lib_roots` that has it (a component's `ml/`, so
 //! `require('lib/transformer.js')`), runs it as a script module whose value is an object (`({ ... })`, the shape of a
 //! model script), and caches that value per runtime by resolved path. The name is a plain relative path; the file must

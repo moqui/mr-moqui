@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The engine around sessions (plans/Machine-Learning.md §2.1.4): how many session threads run, who waits and who is
-//! served next, whether a model fits before it loads, and how long a loaded model stays.
+//! The engine around sessions (plans/archive/Machine-Learning.md §2.1.4): how many session threads run, who waits and
+//! who is served next, whether a model fits before it loads, and how long a loaded model stays.
 //!
 //! - **Threads.** At most `max_concurrent` session threads, busy or idle. A session counts as busy while a caller
 //!   holds it, while it loads, and after its caller let it go until its thread has finished what it was running and
@@ -260,8 +260,8 @@ pub struct OpenBounds<'a> {
     /// Asked while the caller waits; true stops the wait, refused as busy (a canceled call).
     pub give_up: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// An idle session that last served this affinity is taken before another (a conversation's next turn goes where
-    /// its key/value cache is kept, plans/Machine-Learning.md §2.11). A session remembers the affinities of the opens
-    /// it served (each only in the session that served it last), since one session keeps several conversations.
+    /// its key/value cache is kept, plans/archive/Machine-Learning.md §2.11). A session remembers the affinities of the
+    /// opens it served (each only in the session that served it last), since one session keeps several conversations.
     pub affinity: Option<&'a str>,
 }
 

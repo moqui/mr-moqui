@@ -353,7 +353,7 @@ build, with no features of its own.
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
-| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech) answered in the server's own process. Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. On macOS it always has `accelerate` and `metal` (the system's own frameworks; `ml@device` `auto` picks Metal); `cuda` is an operator's own build (D19). In Debug too | | yes | yes |
+| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech) answered in the server's own process. Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. On macOS it always has `accelerate` and `metal` (the system's own frameworks; `ml@device` `auto` picks Metal); `cuda` is an operator's own build (D19). In Debug too | | yes | yes |
 | `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/Media.md §2.3): a pool of media helpers (`mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
@@ -382,10 +382,10 @@ More features are in no package; they are build options of any package (`./moq b
 
 #### A CUDA build
 
-The packages are CPU builds (plans/Machine-Learning.md D19); a server with an NVIDIA GPU is its operator's own build,
-where the CUDA toolkit is: `./moq build -- --features cuda`. candle compiles its kernels with the toolkit's `nvcc` (found
-on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build machine has (`CUDA_COMPUTE_CAP`,
-such as `120`, for another), as PTX that the driver compiles when they load.
+The packages are CPU builds (plans/archive/Machine-Learning.md D19); a server with an NVIDIA GPU is its operator's own
+build, where the CUDA toolkit is: `./moq build -- --features cuda`. candle compiles its kernels with the toolkit's
+`nvcc` (found on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build machine has
+(`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the driver compiles when they load.
 
 - **The toolkit must not be newer than the driver.** A driver takes PTX up to its own CUDA version (`nvidia-smi`'s
   "CUDA Version"); toolkit 13.3 PTX on a 13.2 driver is refused (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`). Build with a

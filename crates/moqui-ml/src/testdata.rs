@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The tests' fixtures (plans/Machine-Learning.md §4): arrays PyTorch, torchaudio, librosa and transformers computed
-//! once by the scripts in `testdata/gen`, read from `testdata/<area>/data.bin` (little-endian f32) at the offset and
-//! with the shape `testdata/<area>/manifest.json` gives each.
+//! The tests' fixtures (plans/archive/Machine-Learning.md §4): arrays PyTorch, torchaudio, librosa and transformers
+//! computed once by the scripts in `testdata/gen`, read from `testdata/<area>/data.bin` (little-endian f32) at the
+//! offset and with the shape `testdata/<area>/manifest.json` gives each.
 
 use std::path::PathBuf;
 

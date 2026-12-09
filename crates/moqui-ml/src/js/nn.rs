@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ec.ml.nn` (plans/Machine-Learning.md §2.1.2): `torch.nn`'s layers, each made from a state dict and a weight prefix
-//! as `load_state_dict` would fill it (`new ec.ml.nn.Linear(sd, 'model.layers.0.mlp.up_proj')`), with `forward(x)`.
-//! Hyperparameters the weights do not tell (stride, padding, eps, groups) come in an options object. A GGUF's quantized
-//! weight gives a quantized `Linear` without the script asking; weight norm (`weight_g`/`weight_v`, or
+//! `ec.ml.nn` (plans/archive/Machine-Learning.md §2.1.2): `torch.nn`'s layers, each made from a state dict and a weight
+//! prefix as `load_state_dict` would fill it (`new ec.ml.nn.Linear(sd, 'model.layers.0.mlp.up_proj')`), with
+//! `forward(x)`. Hyperparameters the weights do not tell (stride, padding, eps, groups) come in an options object. A
+//! GGUF's quantized weight gives a quantized `Linear` without the script asking; weight norm (`weight_g`/`weight_v`, or
 //! `parametrizations.weight.original0`/`original1`) is folded into the weight when the module is made.
 
 use std::collections::HashSet;

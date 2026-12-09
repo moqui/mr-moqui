@@ -103,7 +103,7 @@ The client's core, what the desktop app's client mode and the mobile app run
   answered from the files, one range as a 206 slice. `forget` goes with the store's.
 - `speech` (feature `speech`, off by default; the desktop app turns it on, the Android app with its own `speech`
   feature): dictation and reading aloud on the device
-  ([Machine-Learning](../../plans/Machine-Learning.md) §2.10, M9): moqui-ml's engine with no node running the framework's
+  ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.10, M9): moqui-ml's engine with no node running the framework's
   speech models (`DeviceSpeech`: the catalog's `stt` and `tts` entries whose script is the framework's, from the `ml/`
   the app carries), the models in a directory the host gives (the desktop's: its node's own store, `runtime/models`), downloaded only when asked
   (`HttpFetch` over this crate's client, https only, resumed and hash-checked by the store), the engine made at the

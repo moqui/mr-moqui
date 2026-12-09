@@ -243,7 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="Call">
         <description>A call as the current user sees it: its state, participants and their legs, and the user's own leg
             (myLegId, myLegStatus); transcriptSavable for an ended call that kept a live transcript the user, a host, may
-            still save (plans/Machine-Learning.md §2.9). Not found for a user who may not see it.</description>
+            still save (plans/archive/Machine-Learning.md §2.9). Not found for a user who may not see it.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
         </in-parameters>
@@ -294,7 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
             APK meets a provider call with the same number's SIM calls; beforeDate (ms, or a date) keeps only the rows
             logged before it, so the phone pages its merged Recents by time (plans/archive/Comms-Messaging2.md §3).
             transcriptSavable: an ended call that kept a live transcript whose rows are kept still, which the user, a host,
-            may save from the call's page (CallTranscriptServices save#Transcript; plans/Machine-Learning.md §2.9).</description>
+            may save from the call's page (CallTranscriptServices save#Transcript; plans/archive/Machine-Learning.md §2.9).</description>
         <in-parameters>
             <parameter name="outcome"/>
             <parameter name="beforeDate"/>

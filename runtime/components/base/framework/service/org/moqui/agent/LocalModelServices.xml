@@ -12,8 +12,8 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The services of System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, §2.3 "A model added by
-    hand", D13, D16; docs/ai/Built-In-Models.md "The Built-in page"). The bodies are Rust:
+<!-- The services of System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, §2.3 "A model
+    added by hand", D13, D16; docs/ai/Built-In-Models.md "The Built-in page"). The bodies are Rust:
     crates/moqui-llm/src/local/admin.rs and admin_engine.rs; a build without the ml feature says it has no built-in
     engine (Bind and Try it on the fake engine still work). Every service needs AgentAdmin; Download, Remove, Add from
     disk and Confirm also need ML_MODEL_ADMIN. A refusal is an error message naming the permission. -->

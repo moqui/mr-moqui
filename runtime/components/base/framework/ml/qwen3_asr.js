@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-ASR, mode `stt` (plans/Machine-Learning.md §2.1.3, §2.6; D32: it serves both `transcribe` and
+// Qwen3-ASR, mode `stt` (plans/archive/Machine-Learning.md §2.1.3, §2.6; D32: it serves both `transcribe` and
 // `transcribe-live`), ported from the reference's inference (qwen_asr: Qwen3ASRModel.transcribe and its utils).
 //
 // - The prompt is the checkpoint's chat template with a system turn of the `context` setting (empty by default) and
@@ -69,8 +69,8 @@
 // Settings (the catalog's `settings`): `max_new_tokens` (512, the reference's), `max_chunk_seconds` (30), `context`
 // (""), `partial_ms` (1000), `stream_max_seconds` (15), `dtype` (the weights' dtype for ec.ml.load; none: f32 on a
 // CPU), `quantize` (ec.ml.load's: `q8_0` multiplies the linear weights at 8 bits on candle's CPU, twice as fast with
-// the same transcripts, plans/Machine-Learning.md D35; the catalog sets it), `transformer` (overrides of the text
-// model's config).
+// the same transcripts, plans/archive/Machine-Learning.md D35; the catalog sets it), `transformer` (overrides of the
+// text model's config).
 (() => {
     const ml = ec.ml
     const T = ml.require("lib/transformer.js")

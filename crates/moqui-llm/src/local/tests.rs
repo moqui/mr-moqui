@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `local` protocol and the fake engine (plans/Machine-Learning.md §2.2, §2.6): the protocol in the conf and the
-//! registry, the selection rule, each mode of the fake, `notBuiltIn` with no engine, speech on a local target, the
-//! classify shape of the AI tasks, the embeddings batches and the gateway's list.
+//! The `local` protocol and the fake engine (plans/archive/Machine-Learning.md §2.2, §2.6): the protocol in the conf
+//! and the registry, the selection rule, each mode of the fake, `notBuiltIn` with no engine, speech on a local target,
+//! the classify shape of the AI tasks, the embeddings batches and the gateway's list.
 
 use serde_json::json;
 

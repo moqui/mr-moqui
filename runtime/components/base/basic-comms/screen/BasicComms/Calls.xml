@@ -439,7 +439,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Assist in calls (plans/Machine-Learning.md §2.8): a host turns it on or off and switches members on as directors -->
+    <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8): a host turns it on or off and switches members on as directors -->
     <transition name="startCallAssist">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -468,7 +468,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- a kept transcript (plans/Machine-Learning.md §2.9): a host keeps one or stops; anyone acknowledges its notice or
+    <!-- a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one or stops; anyone acknowledges its notice or
         withdraws (CallCaptionServices) -->
     <transition name="startCallTranscript">
         <actions><script><![CDATA[
@@ -506,7 +506,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- a transcript saved where the host picks (plans/Machine-Learning.md §2.9; CallTranscriptServices, which check who
+    <!-- a transcript saved where the host picks (plans/archive/Machine-Learning.md §2.9; CallTranscriptServices, which check who
         may read the call or recording): the save dialog's defaults and the summary's provider, then the save -->
     <transition name="transcriptOptions" method="get" read-only="true">
         <actions><script><![CDATA[

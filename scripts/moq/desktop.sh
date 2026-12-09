@@ -399,8 +399,8 @@ task_android() {
         [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
     fi
     if [ -n "$nospeech" ] && [ "$command" != init ]; then
-        # Dictation and reading aloud on the phone (plans/Machine-Learning.md §2.10, M9) are the app's default feature
-        # (D40); this leaves the built-in engine out (the app has no other default feature)
+        # Dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9) are the app's default
+        # feature (D40); this leaves the built-in engine out (the app has no other default feature)
         tauri_args+=(--no-default-features)
         info "Without speech on the device (the shell uses the server's)"
     fi
@@ -751,9 +751,9 @@ stage_desktop_gpl_helper() {
 # The client's shell, in $1, in the layout moqui_client::assets reads (crates/moqui-client/src/assets.rs): the shell's
 # page and scripts as shell/, and the webroot's client and the libraries the shell loads as webroot/js, webroot/css and
 # webroot/libs/<id>; and the framework's model scripts with their catalog as ml/, which speech on the device runs
-# (moqui_client::speech, plans/Machine-Learning.md §2.10): versioned with the app, only the weights are downloaded. Both
-# apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app embedded as its Tauri assets
-# (target/mobile-shell, its frontendDist).
+# (moqui_client::speech, plans/archive/Machine-Learning.md §2.10): versioned with the app, only the weights are
+# downloaded. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app embedded as
+# its Tauri assets (target/mobile-shell, its frontendDist).
 stage_client_shell() {
     ensure_js
     js_report_fonts || return 1
@@ -1011,7 +1011,7 @@ so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, d
 org.moqui.mobile) it looks for. A release makes both: build --release, then build --release
 --phone. Native push needs the phone APK's id in google-services.json too.
 
-Speech on the device is in every build (cargo feature speech, the app's default; plans/Machine-Learning.md
+Speech on the device is in every build (cargo feature speech, the app's default; plans/archive/Machine-Learning.md
 §2.10, D40): dictation and reading aloud by the built-in engine on the CPU while the app is in front,
 its models downloaded as the person allows. --no-speech leaves it out (about 20 MB less in the APK);
 the shell then uses the server's speech.

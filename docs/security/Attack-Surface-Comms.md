@@ -149,16 +149,17 @@ text is kept. A reader of the entity (the database, entity
 REST for `ADMIN`) reaches them. `stop#Captions` is refused with `captionsOff` once `calls/captions@enabled` is turned
 off, so captions already on then stop only with the call.
 
-**Transcripts** ([Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts), plans/Machine-Learning.md
-§2.9). `start#CallTranscript` and `stop#CallTranscript` (the Calls screen's `startCallTranscript`, `stopCallTranscript`) are
-an admitted host's only, past every captions refusal (an encrypted call is `encrypted`); `set#RoomCallTranscript` a room's
-owner's or moderator's, refused for a room whose calls are encrypted. While one is kept the media node stores each
-caption, with the notice to every leg that the call's hosts keep it. `store#CallTranscript` holds the policy on the
-server for each caption: it is the transcript's (`transcriptStartedDate`) only while the transcript is kept and not
-paused and that leg was noticed, has not withdrawn (a withdrawal on another leg of its participant or phone number
-counts) and, under `calls/transcript@ack-required`, acknowledged, so neither a media node that missed a `keep: false`
-nor `calls/captions@store` puts a leg's words in a transcript against its answer. `ack#TranscriptNotice` and `withdraw#TranscriptConsent` are `anonymous-all`: a
-signed-in user's own answered leg, or a guest's by its page's credential (`get#GuestState`, admitted only; CallGuest's
+**Transcripts** ([Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts),
+plans/archive/Machine-Learning.md §2.9). `start#CallTranscript` and `stop#CallTranscript` (the Calls screen's
+`startCallTranscript`, `stopCallTranscript`) are an admitted host's only, past every captions refusal (an encrypted call
+is `encrypted`); `set#RoomCallTranscript` a room's owner's or moderator's, refused for a room whose calls are encrypted.
+While one is kept the media node stores each caption, with the notice to every leg that the call's hosts keep it.
+`store#CallTranscript` holds the policy on the server for each caption: it is the transcript's (`transcriptStartedDate`)
+only while the transcript is kept and not paused and that leg was noticed, has not withdrawn (a withdrawal on another
+leg of its participant or phone number counts) and, under `calls/transcript@ack-required`, acknowledged, so neither a
+media node that missed a `keep: false` nor `calls/captions@store` puts a leg's words in a transcript against its answer.
+`ack#TranscriptNotice` and `withdraw#TranscriptConsent` are `anonymous-all`: a signed-in user's own answered leg, or a
+guest's by its page's credential (`get#GuestState`, admitted only; CallGuest's
 `ackTranscript`, `withdrawTranscript` check the link token first); anyone else gets `notFound`. `ack#LegTranscriptNotice`
 is internal (a phone's DTMF), and one 1 answers only the notice the phone heard last. The tagged rows are read only by
 `get#TranscriptDocument`, `get#TranscriptOptions` and `save#Transcript` (`CallTranscriptServices`, the Calls and

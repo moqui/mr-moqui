@@ -167,12 +167,12 @@ fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     assert_eq!(Notice::from_code(""), Notice::Recording);
     assert_eq!(Notice::Captions.audio_property(), "calls/captions@prompt-audio");
     assert_eq!(Notice::RecordingAck.audio_property(), "calls/recording@prompt-audio");
-    // a kept transcript (plans/Machine-Learning.md §2.9): its own tone, twice when each leg must press 1
+    // a kept transcript (plans/archive/Machine-Learning.md §2.9): its own tone, twice when each leg must press 1
     assert_eq!(Notice::from_code("transcript"), Notice::Transcript);
     assert_eq!(Notice::from_code("transcriptAck"), Notice::TranscriptAck);
     assert_eq!(length(Notice::TranscriptAck, None), 1000 * 48);
     assert_eq!(Notice::TranscriptAck.text_property(), "calls/transcript@prompt-text");
-    // Assist listening (plans/Machine-Learning.md §2.8): a prompt of its own, three rising tones, then its audio or text
+    // Assist listening (plans/archive/Machine-Learning.md §2.8): a prompt of its own, three rising tones, then its audio or text
     assert_eq!(Notice::from_code("assist"), Notice::Assist);
     assert_eq!(length(Notice::Assist, None), 800 * 48);
     assert_eq!(Notice::Assist.audio_property(), "calls/assist@prompt-audio");

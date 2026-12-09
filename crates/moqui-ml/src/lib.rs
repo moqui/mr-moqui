@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The machine learning engine's native core (plans/Machine-Learning.md §2.1, §2.1.1, phase M5): a tensor engine and
-//! the small set of native operations around it that model scripts, written against `ec.ml`, call.
+//! The machine learning engine's native core (plans/archive/Machine-Learning.md §2.1, §2.1.1, phase M5): a tensor
+//! engine and the small set of native operations around it that model scripts, written against `ec.ml`, call.
 //!
 //! - [`tensor`]: the one tensor type every module uses, an engine enum over candle and Burn (plans/ML-Burn-Engine.md
 //!   §2), with candle's names and semantics.

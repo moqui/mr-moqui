@@ -24,9 +24,9 @@
 //! Any other server, an error or an answer of another shape is no report: nothing here is a failure of the probe. The
 //! requests carry the endpoint's own auth header and go only to the endpoint's own host, as its model calls do.
 //!
-//! A model on the built-in engine (the `local` protocol, plans/Machine-Learning.md §2.11) reports as such a server
-//! does, through the engine ([`read_local`]): its settings' `contextLength` held to its file's context length, else the
-//! file's.
+//! A model on the built-in engine (the `local` protocol, plans/archive/Machine-Learning.md §2.11) reports as such a
+//! server does, through the engine ([`read_local`]): its settings' `contextLength` held to its file's context length,
+//! else the file's.
 
 use std::io::Read;
 use std::time::Duration;

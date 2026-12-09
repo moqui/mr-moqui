@@ -174,8 +174,8 @@ Recordings screen offers the files to download.
   up."). The key comes back as the phone's DTMF (`note#PhoneLeg`), and `ack#LegRecordingNotice` logs it in the leg's
   `CallRecordingConsent` with the method `CamDtmf`. A 1 at any other time is the call's own key. A phone withdraws by
   hanging up: its leg leaves, and no longer holds the recording.
-- **Assist listening** (plans/Machine-Learning.md §2.8, [Assist in calls](../ai/Assist.md#assist-in-calls)) is a phone
-  prompt of its own, though it asks for no key: three rising tones (900, 1200, 1500 Hz), then the audio
+- **Assist listening** (plans/archive/Machine-Learning.md §2.8, [Assist in calls](../ai/Assist.md#assist-in-calls)) is a
+  phone prompt of its own, though it asks for no key: three rising tones (900, 1200, 1500 Hz), then the audio
   `calls/assist@prompt-audio` names or else `calls/assist@prompt-text` spoken (Prompts from text, [SIP,
   Notices](SIP.md#notices)). Every phone leg hears it when a host lets Assist listen, after the captions' prompt when
   the captions came on with it, and a phone that answers while Assist listens hears both; each is logged in the leg's
@@ -228,7 +228,7 @@ logged.
 ## Transcripts
 
 A call's transcript goes to Knowledge or Files, private to the one who saves it
-([Machine-Learning](../../plans/Machine-Learning.md) §2.9, D7, D8, D20, D36). The policy is
+([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.9, D7, D8, D20, D36). The policy is
 `org.moqui.call.CallCaptionServices` (the live transcript, `CallCaptions.js`) and `org.moqui.call.CallTranscriptServices`
 (the document, the recording's and the file's jobs and the saves, `CallTranscripts.js`).
 

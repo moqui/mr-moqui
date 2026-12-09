@@ -454,7 +454,7 @@ admin's recordings, their texts spoken, or tones.
 ### Prompts from text
 
 A menu's prompt, an option's, a queue's position prompt, a voicemail greeting
-([Voicemail](Voicemail.md#prompts-from-text)) and a notice may each be text instead of a recording (plans/Machine-Learning.md
+([Voicemail](Voicemail.md#prompts-from-text)) and a notice may each be text instead of a recording (plans/archive/Machine-Learning.md
 §2.6): `IvrMenu.promptText`, `IvrOption.promptText` and `CallQueue.positionPromptText` (System, Voice, IVR menus and
 Queues: the Prompt and Audio dialogs, or `store#IvrPrompt` and `store#CallQueueAudio` with `promptText`),
 `calls/recording@prompt-text`, `calls/captions@prompt-text`, `calls/transcript@prompt-text` and

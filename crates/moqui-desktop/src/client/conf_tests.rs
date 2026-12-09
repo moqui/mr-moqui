@@ -102,7 +102,7 @@ fn the_repositorys_default_conf_asks() {
     assert!(text.contains(r#"<client-conf device-mode="choose""#));
 }
 
-/// plans/Machine-Learning.md §2.10: the client's speech keeps its models in the node's own store, so a model
+/// plans/archive/Machine-Learning.md §2.10: the client's speech keeps its models in the node's own store, so a model
 /// downloaded in either mode serves the other: the bundled runtime's in the app data directory (never the resources),
 /// `MOQUI_RUNTIME`'s, the repository's in a development run.
 #[test]

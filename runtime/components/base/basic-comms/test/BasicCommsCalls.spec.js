@@ -3,7 +3,7 @@
 // and both see the call in History; a user who is not in the call is refused the same post that works for john.doe, through
 // either mount (IronStone's /qapps/Comms when it is installed); a member on hold sees captions off and no Transcript menu
 // (the services the terminal twin reads); the terminal twin, rendered once, shows the call with a kept transcript's
-// notice and the host's Transcript menu (plans/Machine-Learning.md §2.9), answers, saves and stops it, and john leaves; a
+// notice and the host's Transcript menu (plans/archive/Machine-Learning.md §2.9), answers, saves and stops it, and john leaves; a
 // stored recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for
 // its owner. An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and says
 // it is encrypted in get#Call. The phone APK (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's
@@ -232,11 +232,11 @@ feature("a person on hold, captions off with Turn on, and a member's view withou
     }
 })
 
-// The terminal twin rendered once, as the host while a transcript is kept (plans/Machine-Learning.md §2.9): the call,
-// its captions, the person on hold, the transcript's notice with Withdraw consent, and the Transcript menu with Stop
-// keeping and the save dialog (Knowledge or Files, no summary model, the copy outliving the call's). Its transitions:
-// john withdraws and consents again, the host saves to Knowledge and stops keeping. A speech provider is a row of the
-// agent runtime, so this part needs llm.
+// The terminal twin rendered once, as the host while a transcript is kept (plans/archive/Machine-Learning.md §2.9): the
+// call, its captions, the person on hold, the transcript's notice with Withdraw consent, and the Transcript menu with
+// Stop keeping and the save dialog (Knowledge or Files, no summary model, the copy outliving the call's). Its
+// transitions: john withdraws and consents again, the host saves to Knowledge and stops keeping. A speech provider is a
+// row of the agent runtime, so this part needs llm.
 feature("the terminal twin shows the call, its captions, a kept transcript's notice and the host's Transcript menu, and a person on hold", {
     requires: ["llm"],
     when() {

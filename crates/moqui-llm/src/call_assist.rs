@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Assist in calls (plans/Machine-Learning.md §2.8, docs/ai/Assist.md "Assist in calls"): a director's spoken request
-//! to their own assistant, run and answered aloud.
+//! Assist in calls (plans/archive/Machine-Learning.md §2.8, docs/ai/Assist.md "Assist in calls"): a director's spoken
+//! request to their own assistant, run and answered aloud.
 //!
 //! - **Hearing.** While Assist listens in a call (`start#CallAssist`), the media node's captions join each leg's
 //!   captions up to a pause and hand what the leg said to `hear#CallAssist` ([`hear_call_assist`]). It is a request

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Weights (plans/Machine-Learning.md §2.1.2, Weights; §2.1.4): safetensors files, single or sharded through
+//! Weights (plans/archive/Machine-Learning.md §2.1.2, Weights; §2.1.4): safetensors files, single or sharded through
 //! `model.safetensors.index.json`, and GGUF files, loaded into a [`StateDict`] read by the checkpoint's own names.
 //!
 //! - Floating point tensors load at the dtype asked for; with none asked, f32 on the CPU (a bf16 checkpoint is
@@ -24,7 +24,8 @@
 //!   file (kept open from the load) at its first use and kept. A linear weight [`StateDict::matmul`] takes is quantized
 //!   (q8_0) straight from the file's bytes, a few rows at a time in f32, and only the quantized copy is kept; `get`
 //!   reads the dense tensor and keeps it, or for a weight already quantized gives a copy it does not keep; what neither
-//!   takes is never read. Such a load is its own in the cache, not shared with a dense one (plans/Machine-Learning.md
+//!   takes is never read. Such a load is its own in the cache, not shared with a dense one
+//! (plans/archive/Machine-Learning.md
 //!   D35, D40).
 //! - [`LoadOptions::only`] loads the tensors under one name prefix (a speech codec's decoder without its encoder).
 //! - Each load goes through a process-wide cache keyed by the files' canonical paths, their identity (size, modified

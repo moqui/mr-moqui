@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Output held to a JSON schema (plans/Machine-Learning.md §2.11, "Arguments that parse"): a [`Grammar`] masks a
-//! decoding step's logits to the tokens whose bytes can continue a value of the schema, and follows the tokens sampled.
-//! A chat script holds a tool call's arguments to the tool's parameters, or a whole reply to a response schema.
+//! Output held to a JSON schema (plans/archive/Machine-Learning.md §2.11, "Arguments that parse"): a [`Grammar`] masks
+//! a decoding step's logits to the tokens whose bytes can continue a value of the schema, and follows the tokens
+//! sampled. A chat script holds a tool call's arguments to the tool's parameters, or a whole reply to a response
+//! schema.
 //!
 //! **The schema subset** (what tool calls use; docs/dev/JS-ML.md, Grammars): `type` `object` (its `properties` only, in
 //! any order, each at most once, `required` ones before the close; an object of no `properties` is any object),

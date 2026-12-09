@@ -225,7 +225,7 @@ Live captions are off unless `calls/captions@enabled` is `true`, and they need a
 to the `transcribe-live` feature, else to `transcribe`, set up as for the Assist drawer's dictation
 ([Assist](../ai/Assist.md)). The model is on an OpenAI-compatible endpoint (`POST /v1/audio/transcriptions`, such as a
 local Whisper server or a hosted one) or on the built-in engine's `local` endpoint, in the server's own process
-([Machine-Learning](../../plans/Machine-Learning.md) §2.2; a build without the `ml` feature answers "not built in" for it).
+([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2; a build without the `ml` feature answers "not built in" for it).
 `start#Captions` asks `get#SpeechProvider` about `transcribe-live`, and the notice names the provider it finds.
 
 | Property | Default | |
@@ -268,10 +268,10 @@ How they work:
    words. Each `say` it plays is that leg's caption, with its text, when its audio starts on the leg's played clock (a
    say cleared before it plays has none), and is stored as the others are with `calls/captions@store`.
 
-**Assist in calls** ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls), plans/Machine-Learning.md §2.8) listens
-through the captions. A host turns it on (`start#CallAssist`, the Assist button beside CC), which turns the captions on
-too; the notice then carries `assist: true` and the browser adds that Assist is listening to the captions' notice,
-which names the provider that hears what people say. Turned on while captions are on, every leg is told again. A
+**Assist in calls** ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls), plans/archive/Machine-Learning.md §2.8)
+listens through the captions. A host turns it on (`start#CallAssist`, the Assist button beside CC), which turns the
+captions on too; the notice then carries `assist: true` and the browser adds that Assist is listening to the captions'
+notice, which names the provider that hears what people say. Turned on while captions are on, every leg is told again. A
 phone hears Assist's own prompt (three rising tones, then `calls/assist@prompt-audio` or `prompt-text`), after the
 captions' prompt when the captions came on with it, and so does a phone that answers while Assist listens; the notice's
 row logs the prompts played (`phonePrompts`). While it listens, each leg's captions are joined until a chunk that ended at a
@@ -286,13 +286,14 @@ edge node's link brings to another member is sent there ([Assist, One node hears
 `stop#Captions` stops both; Assist's leg leaving the call stops Assist. It is refused in an end-to-end encrypted call, as captions are, and needs a
 chat room (`noRoom`) and a voice (`calls/agent@url`, `noVoice`).
 
-**A kept transcript** ([Call recording, Transcripts](Call-Recording.md#transcripts), plans/Machine-Learning.md §2.9). A
-host turns on Keep a transcript (`start#CallTranscript`), or the room keeps one from its start: the captions come on,
-and while every current leg allows it the media node keeps each caption (`startCaptions` with `keep`). Each caption is
-the transcript's only when `store#CallTranscript` finds that its leg allows it now (noticed, not withdrawn, not waiting
-for its acknowledgement), which holds a node that missed a `keep: false` too; `calls/captions@store` keeps the others as
-no transcript's (the node says so, `captionsStore`), and without it they are not kept. The notice carries `transcript`
-(that the call's hosts keep it and which host turned it on, whether each leg acknowledges, and whether it waits,
+**A kept transcript** ([Call recording, Transcripts](Call-Recording.md#transcripts), plans/archive/Machine-Learning.md
+§2.9). A host turns on Keep a transcript (`start#CallTranscript`), or the room keeps one from its start: the captions
+come on, and while every current leg allows it the media node keeps each caption (`startCaptions` with `keep`). Each
+caption is the transcript's only when `store#CallTranscript` finds that its leg allows it now (noticed, not withdrawn,
+not waiting for its acknowledgement), which holds a node that missed a `keep: false` too; `calls/captions@store` keeps
+the others as no transcript's (the node says so, `captionsStore`), and without it they are not kept. The notice carries
+`transcript` (that the call's hosts keep it and which host turned it on, whether each leg acknowledges, and whether it
+waits,
 `pauseReason` `ack` or `withdrawn`), with the notice and consent of a recording: `calls/transcript@ack-required`,
 Acknowledge and Withdraw consent (`ack#TranscriptNotice`, `withdraw#TranscriptConsent`, a withdrawal holding for the
 person's later legs), a phone's tone and its key 1. It is refused in an end-to-end encrypted call.

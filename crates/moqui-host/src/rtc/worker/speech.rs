@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The worker's speech (plans/Machine-Learning.md §2.6, §2.7): [`Voices`] is what the worker hears and speaks through,
-//! and [`Bound`] is the server's, the models bound to `transcribe-live` (else `transcribe`) and `speak`.
+//! The worker's speech (plans/archive/Machine-Learning.md §2.6, §2.7): [`Voices`] is what the worker hears and speaks
+//! through, and [`Bound`] is the server's, the models bound to `transcribe-live` (else `transcribe`) and `speak`.
 //!
 //! - **Hearing** on the built-in engine is its stream ([`moqui_llm::local::LocalEngine::open_transcribe`]): the turn's
 //!   audio pushed as it comes and finished at the turn's end. On an endpoint, which has no stream, the turn is gathered

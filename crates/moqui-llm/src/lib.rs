@@ -515,7 +515,7 @@ pub fn stop() {
 /// calls that other members send on (`call-assist`), and the sync of the skill files into their rows; with the `ml`
 /// feature, first the built-in engine of the local endpoint.
 pub fn start(factory: &Arc<ExecutionContextFactory>) {
-    // the built-in engine behind the local endpoint (plans/Machine-Learning.md §2.2), from the ml conf
+    // the built-in engine behind the local endpoint (plans/archive/Machine-Learning.md §2.2), from the ml conf
     #[cfg(feature = "ml")]
     local::engine::install(factory);
     run::start(factory);

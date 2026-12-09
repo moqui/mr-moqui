@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     why not, when not), New call (people picked by name, a video or an audio call), the calls ringing for the user or that
     they are in (Answer, Decline or Open), and the user's call history: All, Missed, Placed and Answered (outcome), each
     call with the others in it, when, how long, Call back (the same people, or the room's call), and Transcript for an
-    ended call that kept a live transcript the user, a host, may save (the call's page, plans/Machine-Learning.md §2.9). Opening Missed marks
+    ended call that kept a live transcript the user, a host, may save (the call's page, plans/archive/Machine-Learning.md §2.9). Opening Missed marks
     the missed calls seen, so they no longer count on Home; Recordings opens the call recordings (W5, Recordings.xml). Call links (W3): a link to a meeting for people with no
     account (its address shown once, when it is made), each with Open (its meeting, with the user as host) and Revoke;
     Meetings: the user's meetings of the next week from the apps' meetings-source providers, with Join. The rows come from
@@ -379,7 +379,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="callBack" text="Call back" icon="sym_o_call" condition="canCallBack">
                         <parameter name="otherUserIds"/><parameter name="chatRoomId"/><parameter name="isRoomCall"/><parameter name="video"/>
                         <parameter name="e2ee"/></link>
-                    <!-- a live transcript kept in the call, saved from the call's page while its rows are kept (plans/Machine-Learning.md §2.9) -->
+                    <!-- a live transcript kept in the call, saved from the call's page while its rows are kept (plans/archive/Machine-Learning.md §2.9) -->
                     <link url="../Call" text="Transcript" icon="sym_o_description" condition="transcriptSavable"><parameter name="callSessionId"/></link>
                 </default-field></field>
             </form-list>

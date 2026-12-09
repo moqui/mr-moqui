@@ -21,8 +21,8 @@ use moqui_client::speech::{DeviceSpeech, MAX_TRANSCRIBE_SECONDS, TRANSCRIBE_RATE
 
 use super::{models_json, recording_fits};
 
-/// plans/Machine-Learning.md §2.10: the shell is offered the framework's Qwen3-ASR and Qwen3-TTS, each with its size,
-/// state, licence and attribution, and never a path on the device.
+/// plans/archive/Machine-Learning.md §2.10: the shell is offered the framework's Qwen3-ASR and Qwen3-TTS, each with its
+/// size, state, licence and attribution, and never a path on the device.
 #[test]
 fn the_shell_is_offered_the_frameworks_speech_models_with_no_path() {
     let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");

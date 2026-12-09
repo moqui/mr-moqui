@@ -19,8 +19,8 @@ as the apps are, so Tauri stays out of the server builds.
   `packages_delete`, `packages_status`, the shell's only; plans/archive/Maps-Offline.md §2.4); a download runs as
   `ShellHost::start_package_download` says (a thread by default, Android's WorkManager worker on the phone), and the
   schemes answer `/__moqui-app/maps/<packageId>/<path>` from the device to the shell's origin only.
-- `speech`: speech on the device ([Machine-Learning](../../plans/Machine-Learning.md) §2.10; feature `speech`, which
-  the desktop app turns on, and the Android app with its own `speech` feature): the shell's `speech_transcribe`,
+- `speech`: speech on the device ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.10; feature `speech`,
+  which the desktop app turns on, and the Android app with its own `speech` feature): the shell's `speech_transcribe`,
   `speech_speak` and `speech_models` on moqui-client's `speech`, the device's speech installed by the app
   (`speech::install`, the framework's `ml/` and the models' directory; the phone's `speech::install_speech` with
   `DeviceSpeech::phone`), told when the app goes to the background and back (`speech::set_foreground`, the phone's) and

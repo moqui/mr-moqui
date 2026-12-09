@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Scaled dot product attention (plans/Machine-Learning.md §2.1.1; §2.1.2, `F.scaled_dot_product_attention`): PyTorch's
+//! Scaled dot product attention (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `F.scaled_dot_product_attention`):
+//! PyTorch's
 //! `torch.nn.functional.scaled_dot_product_attention` for inference, fused in one native call.
 //!
 //! - `query (b, hq, sq, d)`, `key (b, hkv, skv, d)`, `value (b, hkv, skv, dv)`, or the same without the batch dim.

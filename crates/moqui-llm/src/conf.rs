@@ -13,8 +13,8 @@
  */
 
 //! The `llm-facade` conf element (plans/archive/LLM-A2A-Assist.md section 6), read from the merged conf. A bad entry (an endpoint
-//! with an unknown protocol, a model with no endpoint, a reasoning patch that is not a JSON object) is left out and named
-//! in [`LlmConf::problems`]; the rest still loads.
+//! with an unknown protocol, a model with no endpoint, a reasoning patch that is not a JSON object) is left out and
+//! named in [`LlmConf::problems`]; the rest still loads.
 //!
 //! ```xml
 //! <llm-facade enabled="true">
@@ -42,7 +42,8 @@ pub enum ProtocolId {
     AnthropicMessages,
     /// The scripted fake of the tests.
     Fake,
-    /// The built-in engine, in this process (plans/Machine-Learning.md §2.2, D12): no URL, no HTTP ([`crate::local`]).
+    /// The built-in engine, in this process (plans/archive/Machine-Learning.md §2.2, D12): no URL, no HTTP
+    /// ([`crate::local`]).
     Local,
 }
 
@@ -385,7 +386,7 @@ pub struct BindConf {
 /// `transcribe` (dictation in the drawer, voicemail, voice notes) and `text-action` (the inline text actions) are bound
 /// only by a site that wants them: a text action falls back to the fast tier, dictation to the browser's speech API when
 /// the admin allows it. `transcribe-live` is speech to text for captions and the call worker, which falls back to
-/// `transcribe` when unbound; `speak` is text to speech (plans/Machine-Learning.md §2.2).
+/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2).
 pub const FEATURES: [&str; 10] = [
     "assist",
     "title",

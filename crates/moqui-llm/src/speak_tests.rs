@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Text to speech (plans/Machine-Learning.md §2.6): the fake engine's frames, an endpoint on loopback answering WAV and
-//! PCM, the encoder's three formats decoded back, and the server's call through the hook (`speak#Text`'s code, the
-//! prompt cache) with its refusals: not configured, not built in, an external user, the quota, the text's limit.
+//! Text to speech (plans/archive/Machine-Learning.md §2.6): the fake engine's frames, an endpoint on loopback answering
+//! WAV and PCM, the encoder's three formats decoded back, and the server's call through the hook (`speak#Text`'s code,
+//! the prompt cache) with its refusals: not configured, not built in, an external user, the quota, the text's limit.
 
 use std::net::TcpListener;
 use std::sync::mpsc;

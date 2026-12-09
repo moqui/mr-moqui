@@ -62,7 +62,7 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | `GET /models`, `GET /models/{alias}` | The aliases the caller may use whose model can take a call; a chat model on the built-in engine with its `context_length` once known |
 | `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint, or answered in the server's own process by a chat model on the built-in engine ([Chat on the built-in engine](#chat-on-the-built-in-engine)) |
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false`, or by a chat model on the built-in engine |
-| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
+| `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
 | `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |
 | `POST /audio/speech` | Text to speech, OpenAI's JSON, audio back ([Audio](#audio)), to the `/v1/audio/speech` of such an endpoint or to a model on the built-in engine |
 
@@ -107,7 +107,8 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 
 ## Chat on the built-in engine
 
-A chat model on the `local` endpoint ([Built-In-Models](Built-In-Models.md), plans/Machine-Learning.md §2.11) answers
+A chat model on the `local` endpoint ([Built-In-Models](Built-In-Models.md), plans/archive/Machine-Learning.md §2.11)
+answers
 `/chat/completions` and `/responses` in the server's own process, as the audio routes do (§2.6): a desktop in client
 mode, an agent, another node or another server uses this server's small models with its own key, client and quotas.
 The keys, `require-client`, the aliases (a request names an alias, never a model's file), the allowlists, admission and
@@ -183,7 +184,7 @@ curl https://erp.example.com/llm/v1/chat/completions -H "Authorization: Bearer $
 
 ## Audio
 
-The two audio routes serve endpoint models and models on the built-in engine alike ([Machine-Learning](../../plans/Machine-Learning.md)
+The two audio routes serve endpoint models and models on the built-in engine alike ([Machine-Learning](../../plans/archive/Machine-Learning.md)
 §2.6), so a desktop in client mode, an agent, another node or another server uses this server's speech with its own key,
 client and quotas. The code is `prepare_transcription`, `check_audio` and the audio half of `Upstream` in
 `crates/moqui-llm/src/gateway/mod.rs`.

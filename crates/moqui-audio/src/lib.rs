@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The audio that calls, phone calls and speech models share (plans/Machine-Learning.md §2.1.1, M5): mono `i16` PCM,
-//! coded, resampled, and read and written as files. No framework dependency and no SFU, so moqui-rtc (the call audio
-//! core), moqui-host (voicemail, prompts, captions) and moqui-ml (speech to text and text to speech) link it, and it
-//! builds for Android.
+//! The audio that calls, phone calls and speech models share (plans/archive/Machine-Learning.md §2.1.1, M5): mono `i16`
+//! PCM, coded, resampled, and read and written as files. No framework dependency and no SFU, so moqui-rtc (the call
+//! audio core), moqui-host (voicemail, prompts, captions) and moqui-ml (speech to text and text to speech) link it, and
+//! it builds for Android.
 //!
 //! - [`opus`]: the Opus encoder and decoder at 48 kHz mono (opus-rs, a pure-Rust port of libopus 1.6), with loss
 //!   concealment, in-band FEC and the check of a packet before the library reads it.
@@ -27,7 +27,7 @@
 //! - [`webm`]: the Opus of a WebM (a browser's voice note) written as Ogg Opus, never re-encoded.
 //! - [`peaks`]: a WAV's or Ogg Opus file's waveform for a player to draw (plans/Media.md §2.5).
 //! - [`stretches`]: the stretches of speech in a recording, by level, each transcribed on its own and put at its
-//!   time (a transcript's turns, plans/Machine-Learning.md §2.9).
+//!   time (a transcript's turns, plans/archive/Machine-Learning.md §2.9).
 //!
 //! The call audio works on 20 ms frames at 48 kHz ([`RATE`], [`FRAME`]), the rate of the browsers' Opus.
 

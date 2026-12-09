@@ -4,7 +4,8 @@ Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (th
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
 the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); Burn's main tracked on the branch
 `burn-update-0-23`, not merged (BE10); open: admission's estimate on a GPU (§7) and open point 4 (`burn-cuda` and
-`ring`). The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put
+`ring`). The user's direction after the Burn spike ([Machine-Learning §8](archive/Machine-Learning.md#8-burn-spike)):
+put
 `ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text, text
 to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade). Burn
 becomes the engine, and candle goes, if it runs them as well; candle stays as the light default otherwise.

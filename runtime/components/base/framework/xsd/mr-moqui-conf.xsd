@@ -1668,7 +1668,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:enumeration value="anthropic-messages"/>
                         <xs:enumeration value="fake"/>
                         <xs:enumeration value="local"><xs:annotation><xs:documentation>The built-in engine, in this
-                            process: no url (plans/Machine-Learning.md §2.2)</xs:documentation></xs:annotation></xs:enumeration>
+                            process: no url (plans/archive/Machine-Learning.md §2.2)</xs:documentation></xs:annotation></xs:enumeration>
                     </xs:restriction></xs:simpleType>
                 </xs:attribute>
                 <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>The base URL, as
@@ -2021,8 +2021,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <xs:element name="ml">
         <xs:annotation><xs:documentation>The built-in engine, the models of the llm-facade's local endpoint
-            (plans/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md): catalog models of the components'
-            ml/catalog.json run in this process. Read once at boot.</xs:documentation></xs:annotation>
+            (plans/archive/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md): catalog models of the
+            components' ml/catalog.json run in this process. Read once at boot.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>false: no
                 engine runs, and every model on the local endpoint (but the fake) answers notBuiltIn.</xs:documentation></xs:annotation></xs:attribute>
@@ -2958,7 +2958,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="prompt-audio" type="xs:string"/>
                     <xs:attribute name="prompt-text" type="xs:string" default=""><xs:annotation><xs:documentation>The recording notice as text, spoken by the model bound to speak when prompt-audio is empty.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
-                <xs:element minOccurs="0" name="transcript"><xs:annotation><xs:documentation>A transcript a host keeps of a call (plans/Machine-Learning.md §2.9): its notice and consent, as the recording's.</xs:documentation></xs:annotation><xs:complexType>
+                <xs:element minOccurs="0" name="transcript"><xs:annotation><xs:documentation>A transcript a host keeps of a call (plans/archive/Machine-Learning.md §2.9): its notice and consent, as the recording's.</xs:documentation></xs:annotation><xs:complexType>
                     <xs:attribute name="ack-required" type="xs:string" default="false"><xs:annotation><xs:documentation>Each leg must acknowledge the notice that a transcript is kept; nothing is kept while a current leg has not, or after one withdraws. A phone presses 1.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="prompt-audio" type="xs:string"><xs:annotation><xs:documentation>A WAV file a phone leg hears after the transcript tone.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="prompt-text" type="xs:string" default=""><xs:annotation><xs:documentation>The transcript notice as text, spoken by the model bound to speak when prompt-audio is empty.</xs:documentation></xs:annotation></xs:attribute>
@@ -2966,7 +2966,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="workers" type="xs:string" default="1"><xs:annotation><xs:documentation>The recordings transcribed at once by the transcripts' drain (transcribe#Recording), each on a thread of its own, and as many files (transcribe#File).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="file-job-days" type="xs:string" default="7"><xs:annotation><xs:documentation>How long a file's transcript (transcribe#File), made and not saved or discarded, is kept for its requester before the hourly expire#Recordings deletes it.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
-                <xs:element minOccurs="0" name="assist"><xs:annotation><xs:documentation>Assist in calls (plans/Machine-Learning.md §2.8): the phone's notice that Assist listens.</xs:documentation></xs:annotation><xs:complexType>
+                <xs:element minOccurs="0" name="assist"><xs:annotation><xs:documentation>Assist in calls (plans/archive/Machine-Learning.md §2.8): the phone's notice that Assist listens.</xs:documentation></xs:annotation><xs:complexType>
                     <xs:attribute name="prompt-audio" type="xs:string" default=""><xs:annotation><xs:documentation>A WAV file a phone leg hears after the Assist tones, when Assist starts listening in its call or it joins a call where Assist listens.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="prompt-text" type="xs:string" default="Assist is listening: the hosts, and the members they choose, can ask it by name"><xs:annotation><xs:documentation>The Assist notice as text, localized in the server's default locale (LocalizedMessage) and spoken by the model bound to speak when prompt-audio is empty; empty, or nothing bound to speak, plays the tones alone.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>

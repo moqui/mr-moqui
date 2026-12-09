@@ -8,27 +8,29 @@
 // captions never downgrade it), and a speech provider is set up. CallCaptions keeps the state; nothing of the audio is
 // kept, and the text only when calls/captions@store is true. A phone in the call hears the notice as a prompt instead.
 //
-// Assist in calls (plans/Machine-Learning.md §2.8, D39): a host turns Assist on (startAssist). It listens through the
-// captions (turned on with it, and their notice says Assist listens) and speaks on a voice agent leg (CltAgent, the
-// worker hearing only for barge-in). The host always directs it, a member when a host switches them on in the people
-// list (setAssistDirector), a guest never; what a director asks their own assistant by name is decided and run by
-// hear#CallAssist (moqui-llm call_assist.rs). Stopping the captions stops Assist too, and so does its leg leaving the
-// call however it does (assistLeft: its worker gone, a host's removal, the call's end). Turning it off takes back the
-// room membership turning it on added. Every leg is told each time it comes on: the media node's notice to the browsers, a
-// phone Assist's own prompt (calls/assist@prompt-audio or prompt-text), each logged as a CallCaptionsNotice with assist Y.
+// Assist in calls (plans/archive/Machine-Learning.md §2.8, D39): a host turns Assist on (startAssist). It listens
+// through the captions (turned on with it, and their notice says Assist listens) and speaks on a voice agent leg
+// (CltAgent, the worker hearing only for barge-in). The host always directs it, a member when a host switches them on
+// in the people list (setAssistDirector), a guest never; what a director asks their own assistant by name is decided
+// and run by hear#CallAssist (moqui-llm call_assist.rs). Stopping the captions stops Assist too, and so does its leg
+// leaving the call however it does (assistLeft: its worker gone, a host's removal, the call's end). Turning it off
+// takes back the room membership turning it on added. Every leg is told each time it comes on: the media node's notice
+// to the browsers, a phone Assist's own prompt (calls/assist@prompt-audio or prompt-text), each logged as a
+// CallCaptionsNotice with assist Y.
 //
-// A kept transcript (plans/Machine-Learning.md §2.9, D7): a host turns on "Keep a transcript" (startTranscript), or the
-// room's keepCallTranscript does when a host's leg binds (transcriptChange), which runs the captions with store: the
-// media node keeps each caption as a CallTranscript row (startCaptions with keep). Every leg gets the notice of who keeps
-// it, as the recording's: a CallTranscriptConsent row per leg (a phone hears the transcript tone, twice under
-// calls/transcript@ack-required, and presses 1 to acknowledge), and the captions' notice frame carries it (transcript).
-// Under ack-required nothing is kept while a current leg has not acknowledged; any leg withdraws (and acknowledges
-// again), which stops the keeping while it is in the call. A withdrawal holds for its party: a leg of the same
-// participant (a rejoin, a reconnect, a move to another device) or phone number that joins later starts withdrawn.
-// Off with stopTranscript (a host) or with the captions. The media node keeps the captions, and storeCaption holds each
-// to the policy again: only a caption of a leg that allows it now is the transcript's (transcriptStartedDate); one kept
-// by calls/captions@store alone is not. The rows expire by calls/captions@retention-days (CallRecordings.js
-// expireItem); a document saved from them belongs to the one who saved it (CallTranscripts.js).
+// A kept transcript (plans/archive/Machine-Learning.md §2.9, D7): a host turns on "Keep a transcript"
+// (startTranscript), or the room's keepCallTranscript does when a host's leg binds (transcriptChange), which runs the
+// captions with store: the media node keeps each caption as a CallTranscript row (startCaptions with keep). Every leg
+// gets the notice of who keeps it, as the recording's: a CallTranscriptConsent row per leg (a phone hears the
+// transcript tone, twice under calls/transcript@ack-required, and presses 1 to acknowledge), and the captions' notice
+// frame carries it (transcript). Under ack-required nothing is kept while a current leg has not acknowledged; any leg
+// withdraws (and acknowledges again), which stops the keeping while it is in the call. A withdrawal holds for its
+// party: a leg of the same participant (a rejoin, a reconnect, a move to another device) or phone number that joins
+// later starts withdrawn. Off with stopTranscript (a host) or with the captions. The media node keeps the captions, and
+// storeCaption holds each to the policy again: only a caption of a leg that allows it now is the transcript's
+// (transcriptStartedDate); one kept by calls/captions@store alone is not. The rows expire by
+// calls/captions@retention-days (CallRecordings.js expireItem); a document saved from them belongs to the one who saved
+// it (CallTranscripts.js).
 
 const SESSION = 'moqui.call.CallSession'
 const PARTICIPANT = 'moqui.call.CallParticipant'
@@ -452,7 +454,7 @@ function tellNode({ callSessionId }) {
   return {}
 }
 
-// ---------- a kept transcript (plans/Machine-Learning.md §2.9) ----------
+// ---------- a kept transcript (plans/archive/Machine-Learning.md §2.9) ----------
 
 /** Whether each leg must acknowledge a transcript's notice (calls/transcript@ack-required). */
 function transcriptAckRequired() {

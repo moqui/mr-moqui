@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Generating (plans/Machine-Learning.md §2.1.2, §2.11): `KVCache` (keys and values grown in place along a dim),
+//! Generating (plans/archive/Machine-Learning.md §2.1.2, §2.11): `KVCache` (keys and values grown in place along a
+//! dim),
 //! `sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})` and a seeded `Sampler` for a
 //! decoding loop, `chat_template(template, messages, {tools, add_generation_prompt, ...extra})`, and `Grammar`, output
 //! held to a JSON schema or a tool call by a mask on the logits (crate::grammar).

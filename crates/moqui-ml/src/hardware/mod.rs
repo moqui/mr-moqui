@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Hardware detection (plans/Machine-Learning.md §2.4, Hardware; §2.1.4, admission): what System's Built-in page shows
-//! at its top and what the engine's admission check reads.
+//! Hardware detection (plans/archive/Machine-Learning.md §2.4, Hardware; §2.1.4, admission): what System's Built-in
+//! page shows at its top and what the engine's admission check reads.
 //!
 //! - The CPU: its model, physical and logical cores, and the SIMD features candle's kernels use (AVX2, AVX-512, NEON
 //!   and the rest), by `std::arch`'s runtime detection.

@@ -14,7 +14,7 @@
 
 //! The facade's Burn arm (plans/ML-Burn-Engine.md §2, phase B2): a tensor of Burn's dispatch backend
 //! (`burn_dispatch::DispatchTensor`) worked by its op traits on run-time shapes, as the Burn spike's `Dyn` was
-//! (plans/Machine-Learning.md §8), with candle's semantics on top.
+//! (plans/archive/Machine-Learning.md §8), with candle's semantics on top.
 //!
 //! - **Kinds and dtypes.** A tensor is of Burn's float or int kind, by its dtype; the facade's dtypes are candle's, so a
 //!   comparison gives `u8` (Burn's bool is turned into `u8` at once, as candle's comparisons give), an `argmax` `u32`,

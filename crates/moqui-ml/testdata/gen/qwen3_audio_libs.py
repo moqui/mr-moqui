@@ -1,6 +1,6 @@
 # The opt-in references of the audio libraries (framework ml/lib/audio_encoder.js and
-# ml/lib/codec/qwen3_tts_tokenizer.js; plans/Machine-Learning.md §2.1.3 Shared libraries, §2.3), made once with the
-# reference environment from the real models, written as small JSON summaries to testdata/qwen3_audio/:
+# ml/lib/codec/qwen3_tts_tokenizer.js; plans/archive/Machine-Learning.md §2.1.3 Shared libraries, §2.3), made once with
+# the reference environment from the real models, written as small JSON summaries to testdata/qwen3_audio/:
 #
 # - encoder.json: Qwen3-ASR-0.6B's audio tower on the Whisper features of testdata/audio/fogg16k.wav: the output's
 #   shape, its mean and standard deviation, per token its mean, standard deviation and dot product with a fixed probe

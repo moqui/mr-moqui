@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Tokens (plans/Machine-Learning.md §2.1.2): `tokenizer(file, dir or GGUF state dict)` with Hugging Face's
+//! Tokens (plans/archive/Machine-Learning.md §2.1.2): `tokenizer(file, dir or GGUF state dict)` with Hugging Face's
 //! `encode(text, {add_special_tokens, split_special_tokens})` (ids as an `Int32Array`; `split_special_tokens` encodes
 //! a special token's text in untrusted text as ordinary text), `decode(ids, {skip_special_tokens})`, `token_to_id` and
 //! `id_to_token`, and `added_tokens` (the texts of its added tokens). A file must be inside the model's directory.

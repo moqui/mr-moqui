@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('getState', context))</script></actions>
     </service>
 
-    <!-- Assist in calls (plans/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): Assist listens through the
+    <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): Assist listens through the
         captions and answers on a voice agent leg. More refusals: notAllowed (not a host; a guest or a host as a
         director), noRoom (the call has no chat room, where the answers and approvals go), noVoice (calls/agent@url is
         not set), noAssist (the agent assist is missing, disabled or has no chat user), and join#AgentLeg's. -->
@@ -113,7 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistDirector', context))</script></actions>
     </service>
 
-    <!-- A kept transcript (plans/Machine-Learning.md §2.9, D7, D20; docs/interfaces/Call-Recording.md, Transcripts): a host
+    <!-- A kept transcript (plans/archive/Machine-Learning.md §2.9, D7, D20; docs/interfaces/Call-Recording.md, Transcripts): a host
         keeps the captions as the call's transcript, with the recording's notice and consent. More refusals: notAllowed
         (not a host), notKept (no transcript is kept, to ack or withdraw), notInCall. -->
     <service verb="start" noun="CallTranscript">

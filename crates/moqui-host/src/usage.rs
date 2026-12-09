@@ -858,9 +858,9 @@ moqui conf env [--names] [text]
 
 const MODELS: &str = "\
 moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]
-    The models of the built-in engine (plans/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog models
-    of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/ in
-    the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
+    The models of the built-in engine (plans/archive/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog
+    models of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/
+    in the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
     (Enterprise, Maximal and Debug).
     list           Each catalog model: its mode, size, whether its files are here (present, partial, missing) and its
                    licence; then the directories of the store no catalog lists

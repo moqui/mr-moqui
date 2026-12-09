@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen3-TTS-12Hz CustomVoice, mode `tts` (plans/Machine-Learning.md §2.1.3, §2.3, §2.6; D32: preset speakers, no
-// cloning): `voices(model)` and `speak(model, text, {voice, rate, language, seed}, onFrame)`, 24 kHz PCM in frames of
-// 80 ms. Ported from the reference's `generate_custom_voice` (qwen_tts: inference/qwen3_tts_model.py and
+// Qwen3-TTS-12Hz CustomVoice, mode `tts` (plans/archive/Machine-Learning.md §2.1.3, §2.3, §2.6; D32: preset speakers,
+// no cloning): `voices(model)` and `speak(model, text, {voice, rate, language, seed}, onFrame)`, 24 kHz PCM in frames
+// of 80 ms. Ported from the reference's `generate_custom_voice` (qwen_tts: inference/qwen3_tts_model.py and
 // Qwen3TTSForConditionalGeneration.generate in core/models/modeling_qwen3_tts.py).
 //
 // - Three parts. The talker, a Qwen3 decoder of 28 layers (lib/transformer.js; its multimodal RoPE has the same

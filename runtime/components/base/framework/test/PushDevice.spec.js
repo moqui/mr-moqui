@@ -155,8 +155,8 @@ feature("an app signed in with its device key registers its FCM token, tied to t
         stored.visitId == null
         config.server.features.nativePush.providers.includes("fcm")
         config.server.features.nativePush.registered == true
-        // what the apps' moqui.speech reads after the device's own model (plans/Machine-Learning.md §2.10): the conf's
-        // defaults, the gateway off and no browser speech API
+        // what the apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10): the
+        // conf's defaults, the gateway off and no browser speech API
         config.server.features.speech.gateway == false
         config.server.features.speech.browserDictation == false
         second.status == 200
@@ -561,9 +561,9 @@ feature("a browser's subscription with no provider is still a Web Push subscript
     }
 })
 
-// plans/Machine-Learning.md §2.10: the apps' moqui.speech skips a server whose gateway would refuse the device's key
-// (require-client, on by default, takes only a key an LlmApiClient with the gateway scope names), so no refused call is
-// shown first
+// plans/archive/Machine-Learning.md §2.10: the apps' moqui.speech skips a server whose gateway would refuse the
+// device's key (require-client, on by default, takes only a key an LlmApiClient with the gateway scope names), so no
+// refused call is shown first
 feature("clientConfig offers the gateway's speech only where the gateway takes the device's key", {
     when() {
         const phone = deviceKey("Speech spec phone")

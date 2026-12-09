@@ -85,10 +85,11 @@ pub const VAULT_LEASE: &str = "vault-lease";
 /// (moqui-host `presenter::route`).
 pub const PRESENTER: &str = "presenter";
 
-/// What a leg of a call said, for the member that hears the call while Assist listens (plans/Machine-Learning.md §2.8,
-/// docs/ai/Assist.md "Assist in calls"; the node named by `CallCaptions.assistNodeId`), `{"target", "callSessionId",
-/// "callLegId", "text"}`: `hear#CallAssist` sends it there when an edge link's delegation brings it to another member,
-/// so one node keeps the call's "Yes?" turns and speaking order (moqui-llm `call_assist`).
+/// What a leg of a call said, for the member that hears the call while Assist listens
+/// (plans/archive/Machine-Learning.md §2.8, docs/ai/Assist.md "Assist in calls"; the node named by
+/// `CallCaptions.assistNodeId`), `{"target", "callSessionId", "callLegId", "text"}`: `hear#CallAssist` sends it there
+/// when an edge link's delegation brings it to another member, so one node keeps the call's "Yes?" turns and speaking
+/// order (moqui-llm `call_assist`).
 pub const CALL_ASSIST: &str = "call-assist";
 /// A listener change made on one member for every member (`set#Listener`'s `allMembers`, plans/archive/Runtime-Config.md §3.6,
 /// RC10), `{"changeId", "from", "user", "listener", "service", "settings": [{"selector", "value"}], "reason", ..}`: each

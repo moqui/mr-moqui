@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in speech worker (plans/Machine-Learning.md §2.7, docs/interfaces/Call-Agent.md "The built-in worker"):
+//! The built-in speech worker (plans/archive/Machine-Learning.md §2.7, docs/interfaces/Call-Agent.md "The built-in
+//! worker"):
 //! `calls/agent@url` `local:` runs the agent bridge's worker in this process, over a pair of channels
 //! ([`super::transport::pair`]) with the same messages and events as an external `ws://` worker, so the apps' agent
 //! services do not change.

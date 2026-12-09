@@ -233,8 +233,8 @@ networks" choice, the phone's alone.
 
 ## Speech on this device
 
-Dictation and reading aloud on the phone with no server ([Machine-Learning](../../plans/Machine-Learning.md) §2.10,
-M9), as the desktop's client mode has them ([Desktop-Client, Speech on this
+Dictation and reading aloud on the phone with no server ([Machine-Learning](../../plans/archive/Machine-Learning.md)
+§2.10, M9), as the desktop's client mode has them ([Desktop-Client, Speech on this
 computer](Desktop-Client.md#speech-on-this-computer)): the built-in engine (`moqui_client::speech`, on moqui-ml with its
 script engine) in the app's own process. **On by default** (D40, the user's of 2026-12-09): the app's `speech`
 feature; `./moq android build --no-speech` (or `dev --no-speech`) leaves it out, about 20 MB less in the APK, and the

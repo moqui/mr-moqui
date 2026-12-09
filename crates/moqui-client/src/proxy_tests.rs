@@ -252,8 +252,8 @@ fn seen_by_server(path: &str, origin: &str, headers: &[(&str, &str)]) -> String 
     server.join().unwrap()
 }
 
-/// plans/Machine-Learning.md §2.10: the shell's speech reaches the server's gateway with the account's key as its
-/// bearer token; no other path, and no server page, gets the key that way.
+/// plans/archive/Machine-Learning.md §2.10: the shell's speech reaches the server's gateway with the account's key as
+/// its bearer token; no other path, and no server page, gets the key that way.
 #[test]
 fn the_shells_speech_reaches_the_gateway_with_the_key_as_its_bearer() {
     let shell = crate::SHELL_ORIGIN;

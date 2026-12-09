@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Speech on the phone (plans/Machine-Learning.md §2.10, M9; feature `speech`, on by default, D40): dictation and
-//! reading aloud by the built-in engine in the app's own process, as the desktop's client mode has them
+//! Speech on the phone (plans/archive/Machine-Learning.md §2.10, M9; feature `speech`, on by default, D40): dictation
+//! and reading aloud by the built-in engine in the app's own process, as the desktop's client mode has them
 //! (`moqui_client::speech`, the shell's commands in `moqui_client_tauri::speech`).
 //!
 //! - **Scripts:** the framework's model scripts and their catalog, staged with the shell's files as `ml/`

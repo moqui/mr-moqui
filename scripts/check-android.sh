@@ -36,7 +36,7 @@ for target in $targets; do
     # its speech on the device (feature speech, which the app's build turns on), the library as the app links it
     echo "== cargo clippy -p moqui-client --features speech --target $target" >&2
     cargo clippy -p moqui-client --no-deps --features speech --target "$target" "$@" -- -D warnings
-    # the app as built by default, with speech on the device (plans/Machine-Learning.md §2.10, D40: the built-in
+    # the app as built by default, with speech on the device (plans/archive/Machine-Learning.md §2.10, D40: the built-in
     # engine in the app, and the commands on moqui-client's speech)
     echo "== cargo clippy in $mobile --target $target" >&2
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --target "$target" -- -D warnings)

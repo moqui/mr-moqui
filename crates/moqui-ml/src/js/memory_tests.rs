@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A model script's memory (plans/Machine-Learning.md §2.1.4): a tiny transformer block written in JavaScript on random
-//! weights with real names decodes 50 steps with `scope` around each and its live tensors do not grow; without `scope`
-//! the tensors' declared bytes make the collector run under a small heap cap (D25), while holding them hits the cap;
+//! A model script's memory (plans/archive/Machine-Learning.md §2.1.4): a tiny transformer block written in JavaScript
+//! on random weights with real names decodes 50 steps with `scope` around each and its live tensors do not grow;
+//! without `scope` the tensors' declared bytes make the collector run under a small heap cap (D25), while holding them
+//! hits the cap;
 //! `scope`, `keep` and `dispose` free what they should, and a disposed tensor says so; with the count of calls on,
 //! `memory()` gives the bindings called and the time in them.
 

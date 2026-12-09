@@ -1,7 +1,7 @@
 # moqui-ml
 
-The machine learning engine's native core ([Machine-Learning](../../plans/Machine-Learning.md) §2.1, §2.1.1, phase
-M5): a tensor engine and the small set of native operations model scripts call through `ec.ml`. No framework
+The machine learning engine's native core ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.1, §2.1.1,
+phase M5): a tensor engine and the small set of native operations model scripts call through `ec.ml`. No framework
 dependency, so the server, the desktop app and the Android app link it. Functions take and give `tensor::Tensor`s with
 PyTorch's layouts and meaning; an `Error` names the operation, its operands' shapes and dtypes, and why.
 

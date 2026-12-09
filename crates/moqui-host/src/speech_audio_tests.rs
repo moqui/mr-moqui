@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A file's audio for a transcript (plans/Machine-Learning.md §2.9): WAV and Ogg Opus read in place, any other file
-//! through a fake media helper (`phone-wav` at 16 kHz, removed by the caller), and refused `notAvailable` without one;
-//! only a file's first bytes read to tell its type, and the byte cap (`calls/transcript@max-file-mb`) kept.
+//! A file's audio for a transcript (plans/archive/Machine-Learning.md §2.9): WAV and Ogg Opus read in place, any other
+//! file through a fake media helper (`phone-wav` at 16 kHz, removed by the caller), and refused `notAvailable` without
+//! one; only a file's first bytes read to tell its type, and the byte cap (`calls/transcript@max-file-mb`) kept.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

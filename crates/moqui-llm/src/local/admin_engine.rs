@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The Built-in page's services that need the engine (plans/Machine-Learning.md §2.4, D13; the `ml` feature): the
-//! page's lists, a model added from disk and its confirmed script, Download, Remove, Load and Unload. The catalog, the
-//! store and the settings are the running engine's, else read from the factory as `moqui models` reads them, so the
+//! The Built-in page's services that need the engine (plans/archive/Machine-Learning.md §2.4, D13; the `ml` feature):
+//! the page's lists, a model added from disk and its confirmed script, Download, Remove, Load and Unload. The catalog,
+//! the store and the settings are the running engine's, else read from the factory as `moqui models` reads them, so the
 //! page shows the hardware, the catalog and the store when the engine is off; the fit mark is then the same check
 //! against the free memory with nothing loaded.
 

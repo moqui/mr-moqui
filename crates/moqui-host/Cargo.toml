@@ -106,7 +106,7 @@ rtc = ["axum", "dep:moqui-rtc", "dep:moqui-audio", "dep:turn-client-proto", "dep
 # Chromium per presenter session behind its own filtering proxy, and the node's side (src/presenter/): the workers it
 # dials, the sessions, the browser tool's provider. In Maximal and Enterprise; not Lite.
 presenter = ["rtc", "llm", "pdf", "dep:url"]
-# The built-in machine learning engine (crates/moqui-ml on candle, plans/Machine-Learning.md §2.1, §2.2, D18): models on the
+# The built-in machine learning engine (crates/moqui-ml on candle, plans/archive/Machine-Learning.md §2.1, §2.2, D18): models on the
 # llm-facade's local endpoint (embeddings, classification, speech) answered in this process. In Maximal, Enterprise and
 # Debug; not Lite. Until the engine is wired in, a local model that is not the fake answers notBuiltIn.
 ml = ["llm", "moqui-llm/ml"]

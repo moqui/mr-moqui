@@ -7,9 +7,9 @@ media helper with its job runner (`moqui-helper`, `moqui-media`, `crates/moqui-h
 The helper ships in packages only with `--with-gpl-helper` until open point 1 is settled. Left before this plan is
 archived: the checks on Linux and Windows (open point 3).
 
-This is the media half of the first pass of 2026-12-05; the other half is [Machine-Learning](Machine-Learning.md). It
-was split and corrected the same day after a review against the code. The direction and the decisions of §5 are the
-user's of 2026-12-05:
+This is the media half of the first pass of 2026-12-05; the other half is
+[Machine-Learning](archive/Machine-Learning.md). It was split and corrected the same day after a review against the
+code. The direction and the decisions of §5 are the user's of 2026-12-05:
 
 - HEIC and HEIF read by a pure-Rust decoder in the main binary.
 - FFmpeg in `mr-gpl-helper`, used at once for call recordings and general business media, and later for streaming in
@@ -274,8 +274,8 @@ The first use of the helper.
   `web-audio` variant (MP3 plays everywhere) or a `web-video` one, made on demand. A Safari too old for VP9 plays the
   video only from a helper with H.264; otherwise the page says so and offers the download.
 - **Transcripts of a recording** are in
-  [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files). They need no helper: the
-  tracks are Ogg Opus, which the server decodes itself.
+  [Machine-Learning §2.9](archive/Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files). They need no
+  helper: the tracks are Ogg Opus, which the server decodes itself.
 - **Deleting** a recording deletes its variants and exports still held by the job. A file already saved to someone's
   Files stays theirs; the delete dialog says so.
 
@@ -291,9 +291,9 @@ The first use of the helper.
     where `media@variants-at-upload` says so (after the upload commits, by the file's type and probed codecs). The
     original stays the download. A file the helper cannot read is answered so for a few hours with no job.
   - "Transcribe" on an audio or video file is in
-    [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files) (M8). It uses this
-    helper's `phone-wav` at 16 kHz (`SpeechServices.prepare#SpeechAudio`) for any format but WAV and Ogg Opus, which are
-    read in process; without a helper only those two are taken (`notAvailable`).
+    [Machine-Learning §2.9](archive/Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files) (M8). It uses
+    this helper's `phone-wav` at 16 kHz (`SpeechServices.prepare#SpeechAudio`) for any format but WAV and Ogg Opus,
+    which are read in process; without a helper only those two are taken (`notAvailable`).
 - **Phone audio.** Voicemail greetings, voicemail and IVR prompts, queue messages and hold music accept any audio file
   when the helper is there. It is converted with loudness made even (EBU R128) to what each needs (16-bit PCM WAV at
   the rate the engine uses, or Ogg Opus). Without the helper the rule stays as it is today: WAV or Ogg Opus, converted
@@ -328,8 +328,8 @@ segments made on demand, their cache, and music for a phone. The `media@stream-s
 ## 3. Phases
 
 M0a before M1; M0c before M2; M2 before M3 and M4 (and M10, now in Future-Plans). M1 stands alone. The ids are those of
-the first pass; M0b and M5 to M9 are in [Machine-Learning](Machine-Learning.md#3-phases). Each phase's commit has its
-own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
+the first pass; M0b and M5 to M9 are in [Machine-Learning](archive/Machine-Learning.md#3-phases). Each phase's commit
+has its own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
 | --- | --- | --- |
@@ -362,7 +362,7 @@ own regression tests (§4), and `./moq test-framework` runs once at the end of a
 ## 5. Decisions
 
 The numbers are those of the first pass, with D21 to D23, D27 and D28 added; D3, D6 to D20, D24 to D26 and D29 are in
-[Machine-Learning](Machine-Learning.md#5-decisions).
+[Machine-Learning](archive/Machine-Learning.md#5-decisions).
 
 | # | Decision | Whose |
 | --- | --- | --- |

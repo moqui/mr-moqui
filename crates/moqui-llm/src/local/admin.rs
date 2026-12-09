@@ -12,11 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The services of System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, §2.3 "A model added
-//! by hand", D13, D16; phase M5a), `org.moqui.agent.LocalModelServices`: the hardware, the installed and catalog models
-//! with their fit marks and download progress, a model added from disk and its confirmed script, Download, Remove,
-//! Load and Unload, the settings of a model, Try it, and Bind. Reference: docs/ai/Built-In-Models.md, "The Built-in
-//! page".
+//! The services of System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, §2.3 "A model
+//! added by hand", D13, D16; phase M5a), `org.moqui.agent.LocalModelServices`: the hardware, the installed and catalog
+//! models with their fit marks and download progress, a model added from disk and its confirmed script, Download,
+//! Remove, Load and Unload, the settings of a model, Try it, and Bind. Reference: docs/ai/Built-In-Models.md, "The
+//! Built-in page".
 //!
 //! - **Who.** Reading the page, Load, Unload, the settings, Try it and Bind need `AgentAdmin`, as the endpoint models
 //!   do. Download, Remove, Add from disk and Confirm also need `ML_MODEL_ADMIN`: they change what is on the server's

@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Chat on the built-in engine (plans/Machine-Learning.md §2.11, D41): the `local` protocol's half of the `chat` mode.
+//! Chat on the built-in engine (plans/archive/Machine-Learning.md §2.11, D41): the `local` protocol's half of the
+//! `chat` mode.
 //!
 //! - **The request** ([`encode`]): the facade's [`ModelRequest`] as a chat model script takes it, Hugging Face's chat
 //!   messages (the system text first; an assistant's `tool_calls` with object `arguments`; a tool result's

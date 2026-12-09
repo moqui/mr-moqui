@@ -12,11 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Opt-in (plans/Machine-Learning.md §2.11, docs/ai/Gateway.md "Chat on the built-in engine"): Qwen3-1.7B Q8_0 on the
-//! built-in engine answers the gateway's `/chat/completions` as an OpenAI client asks it, whole, streamed, with a tool
-//! call and with a required one (told in the system message, held by the grammar), and a conversation's next turn
-//! reuses its key/value cache while another conversation does not: the request bodies are the JSON a client sends, through the gateway's front door (`serve`, with a key),
-//! the model's GGUF in the main checkout's `runtime/models/qwen3-1.7b-q8_0`.
+//! Opt-in (plans/archive/Machine-Learning.md §2.11, docs/ai/Gateway.md "Chat on the built-in engine"): Qwen3-1.7B Q8_0
+//! on the built-in engine answers the gateway's `/chat/completions` as an OpenAI client asks it, whole, streamed, with
+//! a tool call and with a required one (told in the system message, held by the grammar), and a conversation's next
+//! turn reuses its key/value cache while another conversation does not: the request bodies are the JSON a client sends,
+//! through the gateway's front door (`serve`, with a key), the model's GGUF in the main checkout's
+//! `runtime/models/qwen3-1.7b-q8_0`.
 //! `cargo test -p moqui-llm --features ml --lib local::engine::real_gateway -- --ignored --nocapture`.
 
 use std::sync::Arc;

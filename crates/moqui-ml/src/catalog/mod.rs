@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The model catalog (plans/Machine-Learning.md §2.3, "How catalog models arrive"; D6, D15): a component's
+//! The model catalog (plans/archive/Machine-Learning.md §2.3, "How catalog models arrive"; D6, D15): a component's
 //! `ml/catalog.json`, listing the models the component's scripts run, each with its publisher's files at a pinned
 //! revision. Reference: docs/ai/Built-In-Models.md.
 //!

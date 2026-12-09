@@ -259,10 +259,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentUse" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0"/>
-    <!-- System › LLM and Agents › Models › Built-in (plans/Machine-Learning.md §2.4, D13; LocalModelServices): besides
-        AgentAdmin, Download, Remove, Add from disk and the confirmation of a script brought in a model's directory.
-        Confirming a script chooses code the server runs, so it is sealed (MoquiDefaultConf authz sealed-permissions)
-        and granted to ADMIN_ADV, as CONF_EDIT is. -->
+    <!-- System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, D13; LocalModelServices):
+        besides AgentAdmin, Download, Remove, Add from disk and the confirmation of a script brought in a model's
+        directory. Confirming a script chooses code the server runs, so it is sealed (MoquiDefaultConf authz
+        sealed-permissions) and granted to ADMIN_ADV, as CONF_EDIT is. -->
     <moqui.security.UserPermission userPermissionId="ML_MODEL_ADMIN" description="Download, remove and add built-in models, and confirm a model's own script"/>
     <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="ML_MODEL_ADMIN" fromDate="0"/>
     <!-- Sealed (MoquiDefaultConf authz sealed-permissions): save or reset the instance's Constitution and change the

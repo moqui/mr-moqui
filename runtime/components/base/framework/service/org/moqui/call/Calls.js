@@ -292,7 +292,7 @@ function setShareMode(p) {
 }
 
 /**
- * Whether userId may save the ended call's live transcript (plans/Machine-Learning.md §2.9, D20): one was kept in it, its
+ * Whether userId may save the ended call's live transcript (plans/archive/Machine-Learning.md §2.9, D20): one was kept in it, its
  * rows are kept still, and the user is a host (an admitted host, or the owner of its call link; D8).
  */
 function transcriptSavable(session, userId) {
@@ -515,7 +515,7 @@ function recordingChange(callSessionId, change, callLegId) {
       ec.logger.warn(`Assist in call ${callSessionId}: the window of leg ${callLegId} was not deleted: ${err && err.message ? err.message : err}`)
     }
   }
-  // a kept transcript (plans/Machine-Learning.md §2.9): a leg's notice, or its leaving, or the room's default at a host's bind
+  // a kept transcript (plans/archive/Machine-Learning.md §2.9): a leg's notice, or its leaving, or the room's default at a host's bind
   if ((change === 'legBound' || change === 'legLeft') && callLegId && transcriptConcerned(callSessionId, change)) {
     ec.service.sync().name('org.moqui.call.CallCaptionServices.note#TranscriptChange').parameters({ callSessionId, change, callLegId })
       .disableAuthz().call()

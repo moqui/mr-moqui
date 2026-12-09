@@ -888,7 +888,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the room's calls end-to-end encrypted, or not (W8: owners and moderators; org.moqui.call.CallServices) -->
-    <!-- whether the room's calls keep a transcript from their start (plans/Machine-Learning.md §2.9): an owner or moderator -->
+    <!-- whether the room's calls keep a transcript from their start (plans/archive/Machine-Learning.md §2.9): an owner or moderator -->
     <transition name="setCallTranscript">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#RoomCallTranscript').parameters({chatRoomId: chatRoomId || '',

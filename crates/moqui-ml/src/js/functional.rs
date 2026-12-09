@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ec.ml.F`, `torch.nn.functional`'s names (plans/Machine-Learning.md §2.1.2): `linear`, the convolutions (stride,
-//! padding as a number, a pair, `'same'` or `'valid'`, dilation, groups), the norms, `embedding`, the activations,
+//! `ec.ml.F`, `torch.nn.functional`'s names (plans/archive/Machine-Learning.md §2.1.2): `linear`, the convolutions
+//! (stride, padding as a number, a pair, `'same'` or `'valid'`, dilation, groups), the norms, `embedding`, the
+//! activations,
 //! `pad`, `interpolate`, the fused `scaled_dot_product_attention` (causal top left or bottom right, a mask, grouped
 //! query heads), `rope` and `rope_cos_sin` (ours), `snake_beta` (ours: a vocoder's activation), `normalize` and
 //! `dropout` (the identity at inference). Keyword

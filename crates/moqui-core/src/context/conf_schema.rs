@@ -362,7 +362,8 @@ pub static CATALOG: &[Unit] = &[
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
-    // the built-in engine, started with the agent runtime from these settings (plans/Machine-Learning.md §2.1.4)
+    // the built-in engine, started with the agent runtime from these settings (plans/archive/Machine-Learning.md
+    // §2.1.4)
     single("ml", Class::Restart("the built-in engine is started at boot")),
     // media processing (plans/Media.md §2.3): read at each job, the helpers started again when what they run with
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
@@ -494,9 +495,9 @@ pub static CATALOG: &[Unit] = &[
         single("queue", Class::Live),
         single("recording", Class::Live),
         single("captions", Class::Live),
-        // a transcript a host keeps of a call: its notice and consent (plans/Machine-Learning.md §2.9)
+        // a transcript a host keeps of a call: its notice and consent (plans/archive/Machine-Learning.md §2.9)
         single("transcript", Class::Live),
-        // Assist in calls: the phone's notice that Assist listens (plans/Machine-Learning.md §2.8)
+        // Assist in calls: the phone's notice that Assist listens (plans/archive/Machine-Learning.md §2.8)
         single("assist", Class::Live),
         // the agent bridge of voice agents in calls (docs/interfaces/Call-Agent.md)
         single("agent", Class::Live).secrets(&[("token", Secret::Kept)]),

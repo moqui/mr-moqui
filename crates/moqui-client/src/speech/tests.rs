@@ -448,8 +448,9 @@ impl Network for FakeNetwork {
     }
 }
 
-/// plans/Machine-Learning.md §2.10, as the map packages on the phone: a download the person keeps to unmetered networks
-/// waits while the network is metered and goes on when it is not; one not kept to them, or a cancel, does not wait.
+/// plans/archive/Machine-Learning.md §2.10, as the map packages on the phone: a download the person keeps to unmetered
+/// networks waits while the network is metered and goes on when it is not; one not kept to them, or a cancel, does not
+/// wait.
 #[test]
 fn a_download_kept_to_unmetered_networks_waits_while_the_network_is_metered() {
     let scratch = Scratch::new("unmetered");
@@ -493,9 +494,9 @@ fn a_download_kept_to_unmetered_networks_waits_while_the_network_is_metered() {
     wait_for(&speech, "fake-tts", "cancelled");
 }
 
-/// plans/Machine-Learning.md §2.10: on the phone the models run while the app is in front. In the background an idle
-/// model unloads, a reading under way stops and its model unloads as it ends, and calls are refused until the app is
-/// in front again.
+/// plans/archive/Machine-Learning.md §2.10: on the phone the models run while the app is in front. In the background an
+/// idle model unloads, a reading under way stops and its model unloads as it ends, and calls are refused until the app
+/// is in front again.
 #[test]
 fn in_the_background_the_models_unload_and_calls_are_refused() {
     let scratch = Scratch::new("background");
@@ -744,7 +745,7 @@ fn the_desktop_dictates_and_reads_aloud_with_the_real_models() {
     speech.shutdown();
 }
 
-/// B2 of the Android review (plans/Machine-Learning.md §2.10): a model still loading when the app goes to the
+/// B2 of the Android review (plans/archive/Machine-Learning.md §2.10): a model still loading when the app goes to the
 /// background is interrupted with its engine, not loaded there, and the call is refused; in front again the next call
 /// makes a new engine.
 #[test]

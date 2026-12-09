@@ -644,7 +644,7 @@ along with this software (see the LICENSE.md file). If not, see
             description="A browser worker may take a presenter, and in production none runs as a child of this server"
             healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.agent.PresenterServices.check#PresenterReadiness"
             requiredPermission="ADMIN_OVERVIEW_VIEW" sequenceNum="145"/>
-    <!-- The built-in models (plans/Machine-Learning.md §2.6), org.moqui.agent.AgentAdminServices.check#LocalModelReadiness
+    <!-- The built-in models (plans/archive/Machine-Learning.md §2.6), org.moqui.agent.AgentAdminServices.check#LocalModelReadiness
         (crates/moqui-llm/src/local/readiness.rs; its grant is data/AgentTypeData.xml LocalModelReadiness): a warning
         for each feature bound to a model on the local endpoint that cannot answer (not built in, in no catalog, not
         downloaded) -->

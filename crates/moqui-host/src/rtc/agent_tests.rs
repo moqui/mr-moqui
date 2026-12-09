@@ -92,7 +92,7 @@ fn a_clear_moves_the_worker_clock_to_what_was_played() {
 }
 
 /// A say's text is its leg's caption when its first audio plays on the leg's played clock; one cleared before it
-/// plays has none (plans/Machine-Learning.md §2.8).
+/// plays has none (plans/archive/Machine-Learning.md §2.8).
 #[test]
 fn a_says_text_is_its_caption_when_its_audio_plays() {
     let mut lines = SaidLines::default();
@@ -456,13 +456,13 @@ fn an_agent_leg_on_the_built_in_worker_hears_a_turn_and_answers_a_say() {
 
 // ---------- acceptance: the voice agent on `local:` with the real models ----------
 
-/// Acceptance (plans/Machine-Learning.md §3 M6 "Done when", §4 "the voice agent on `local:`"): an agent leg on the
-/// built-in worker, with the real Qwen3-ASR-0.6B bound to `transcribe-live` and Qwen3-TTS-0.6B-CustomVoice to `speak`,
-/// in a call (the bridge, the room's real media on a stand-in driver, a person's leg playing 9.7 s of speech in real
-/// time) produces `turn.final` and answers `say` with audio. It asserts only that; §2.7's targets (first audio within
-/// 500 ms of `say`, `turn.final` within 1 s of the end of the turn, the speech keeping up as it plays) are measured and
-/// printed, not asserted: M0b found CPU text to speech slower than real time (RTF about 1.6; Metal bf16 0.9), so on
-/// the default server device (cpu) "keeping up" is expected to be missed. The models come from
+/// Acceptance (plans/archive/Machine-Learning.md §3 M6 "Done when", §4 "the voice agent on `local:`"): an agent leg on
+/// the built-in worker, with the real Qwen3-ASR-0.6B bound to `transcribe-live` and Qwen3-TTS-0.6B-CustomVoice to
+/// `speak`, in a call (the bridge, the room's real media on a stand-in driver, a person's leg playing 9.7 s of speech
+/// in real time) produces `turn.final` and answers `say` with audio. It asserts only that; §2.7's targets (first audio
+/// within 500 ms of `say`, `turn.final` within 1 s of the end of the turn, the speech keeping up as it plays) are
+/// measured and printed, not asserted: M0b found CPU text to speech slower than real time (RTF about 1.6; Metal bf16
+/// 0.9), so on the default server device (cpu) "keeping up" is expected to be missed. The models come from
 /// `moqui_conf__ml__models_location` when set, else this checkout's `runtime/models` (`moqui_conf__ml__device` and
 /// `moqui_conf__ml__threads` are read too); without them the test prints SKIPPED and passes, or fails when
 /// `MOQUI_ACCEPT_REQUIRE_MODELS=1`. The worker runs without a meter here (no database). Run alone, once (the engine
@@ -702,12 +702,13 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
 
 // ---------- acceptance: the assistant's name heard through local speech ----------
 
-/// Acceptance (docs/ai/Assist.md "The assistant's name", plans/Machine-Learning.md §2.8 and §2.10): the wake word as
-/// the real models hear it. Each phrase is spoken by Qwen3-TTS-0.6B-CustomVoice (`speak`, seeded so a run is the same
-/// each time), cut as a caption is (a leg's 48 kHz frames through captions' gate, `voice::Chunker`), transcribed by
-/// Qwen3-ASR-0.6B (`transcribe-live`), and the text is given to `moqui_llm::name::addressed` with the name "Pip": the
-/// phrases addressed to Pip wake, the one that only begins with its letters does not. The texts heard are printed. The models and the variables are the voice agent's test's (above); without them it prints SKIPPED.
-/// Run alone, once (the engine is registered once a process):
+/// Acceptance (docs/ai/Assist.md "The assistant's name", plans/archive/Machine-Learning.md §2.8 and §2.10): the wake
+/// word as the real models hear it. Each phrase is spoken by Qwen3-TTS-0.6B-CustomVoice (`speak`, seeded so a run is
+/// the same each time), cut as a caption is (a leg's 48 kHz frames through captions' gate, `voice::Chunker`),
+/// transcribed by Qwen3-ASR-0.6B (`transcribe-live`), and the text is given to `moqui_llm::name::addressed` with the
+/// name "Pip": the phrases addressed to Pip wake, the one that only begins with its letters does not. The texts heard
+/// are printed. The models and the variables are the voice agent's test's (above); without them it prints SKIPPED. Run
+/// alone, once (the engine is registered once a process):
 /// `cargo test -p moqui-host --lib -- --ignored --nocapture --exact rtc::agent::tests::acceptance_the_name_wakes_through_the_local_speech_models`.
 #[cfg(feature = "ml")]
 #[test]
@@ -869,8 +870,8 @@ fn models_dir(ids: &[&str]) -> std::path::PathBuf {
         .unwrap_or_else(|| repo.join("runtime/models"))
 }
 
-/// Acceptance (plans/Machine-Learning.md §3 M7 "Done when", §4 "Assist in a call"): a director's spoken request to
-/// their assistant by its name is heard and answered aloud, a sentence that does not begin with the name is not, and
+/// Acceptance (plans/archive/Machine-Learning.md §3 M7 "Done when", §4 "Assist in a call"): a director's spoken request
+/// to their assistant by its name is heard and answered aloud, a sentence that does not begin with the name is not, and
 /// Assist's own words are never sent to speech to text. With the real Qwen3-ASR-0.6B (the captions' `transcribe-live`)
 /// and Qwen3-TTS-0.6B-CustomVoice (the person's voice, seeded, and Assist's), in a call on a stand-in driver: a
 /// person's leg says "Hey Assist, what is the capital of France?" and then "Pipeline review is done." in real time;

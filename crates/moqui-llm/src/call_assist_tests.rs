@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Assist in calls (plans/Machine-Learning.md §2.8) on the scripted fake provider and the in-memory database: a
+//! Assist in calls (plans/archive/Machine-Learning.md §2.8) on the scripted fake provider and the in-memory database: a
 //! director's request by their assistant's name runs as their Assist, and its answer is said on the call's Assist leg
 //! a sentence at a time and posted in the call's chat; a member the host did not switch on, a guest even when
 //! switched on, and a request to another name are not heard; a member the host switches on is. The streamed text is

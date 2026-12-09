@@ -21,8 +21,8 @@ run() {
 }
 run --workspace --all-targets "$@"
 # The client without its mesh and speech features (mesh_off.rs, no src/speech): the workspace's run builds it with both,
-# which its own tests turn on (the speech as the desktop app builds it, plans/Machine-Learning.md §2.10); the library
-# alone is the build the mobile app links until CM10.
+# which its own tests turn on (the speech as the desktop app builds it, plans/archive/Machine-Learning.md §2.10); the
+# library alone is the build the mobile app links until CM10.
 run -p moqui-client --lib "$@"
 # The Dev package, commented out: the release build (Maximal with the dev tools) is the default now.
 # run -p moqui --no-default-features --features dev --all-targets "$@"
@@ -41,7 +41,7 @@ run -p moqui-host --no-default-features --features manage --all-targets "$@"
 run -p moqui-host --no-default-features --features lan --all-targets "$@"
 # the Assist presenter alone (rtc, llm and pdf, no server package around it)
 run -p moqui-host --no-default-features --features presenter --all-targets "$@"
-# the built-in machine learning engine alone (ml, with llm; plans/Machine-Learning.md D18)
+# the built-in machine learning engine alone (ml, with llm; plans/archive/Machine-Learning.md D18)
 run -p moqui-host --no-default-features --features ml --all-targets "$@"
 # media processing alone (media: the media helpers' pool on moqui-helper and moqui-media; plans/Media.md §2.3)
 run -p moqui-host --no-default-features --features media --all-targets "$@"
@@ -83,9 +83,10 @@ run -p moqui-report --no-default-features --all-targets "$@"
 run -p moqui-devkit --all-targets "$@"
 run -p moqui-tools --all-targets "$@"
 run -p moqui-maps --all-targets "$@"
-# The shared audio crate, checked alone (plans/Machine-Learning.md §2.1.1).
+# The shared audio crate, checked alone (plans/archive/Machine-Learning.md §2.1.1).
 run -p moqui-audio --all-targets "$@"
-# The machine learning engine's native core alone, CPU only as the packages build it (plans/Machine-Learning.md §2.1.1).
+# The machine learning engine's native core alone, CPU only as the packages build it (plans/archive/Machine-Learning.md
+# §2.1.1).
 run -p moqui-ml --all-targets "$@"
 # its Burn engine (plans/ML-Burn-Engine.md BE5: build options in no package): Flex alone, with CubeCL's Vulkan, and on
 # macOS with its Metal
@@ -97,8 +98,8 @@ fi
 if [ "$(uname -s)" = Darwin ]; then
     run -p moqui-ml --features burn-metal --all-targets "$@"
 fi
-# its CUDA build (an operator's own, plans/Machine-Learning.md D19) where the CUDA toolkit is: candle's kernels and
-# cudarc's build need nvcc on the PATH
+# its CUDA build (an operator's own, plans/archive/Machine-Learning.md D19) where the CUDA toolkit is: candle's kernels
+# and cudarc's build need nvcc on the PATH
 nvcc_dir=""
 if command -v nvcc >/dev/null 2>&1; then
     nvcc_dir=$(dirname "$(command -v nvcc)")

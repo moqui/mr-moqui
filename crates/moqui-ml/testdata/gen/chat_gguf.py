@@ -1,4 +1,4 @@
-# References for a GGUF run by lib/transformer.js (plans/Machine-Learning.md §2.11; tests/chat.rs):
+# References for a GGUF run by lib/transformer.js (plans/archive/Machine-Learning.md §2.11; tests/chat.rs):
 # testdata/chat/tiny.json holds three tiny decoder models, a Qwen3 (q_norm and k_norm, tied), a Qwen2 (q, k and v
 # biases) and a Llama (grouped-query heads, an untied head and Llama 3's rotary scaling), each as transformers' config
 # and tensor names and shapes, whose values the Rust test makes with the hash of tests/qwen3_text.rs keyed by the

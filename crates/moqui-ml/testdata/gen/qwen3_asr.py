@@ -1,5 +1,5 @@
-# The opt-in reference of the speech to text script (framework ml/qwen3_asr.js; plans/Machine-Learning.md §2.1.3,
-# §2.6, D32), made once with the reference environment from the real model and written to
+# The opt-in reference of the speech to text script (framework ml/qwen3_asr.js; plans/archive/Machine-Learning.md
+# §2.1.3, §2.6, D32), made once with the reference environment from the real model and written to
 # testdata/qwen3_asr/reference.json: for testdata/audio/fogg16k.wav (16 kHz) and tts_ryan.wav (24 kHz, resampled
 # by librosa as the reference does), qwen_asr's transcription on the CPU at f32 with greedy decoding (its own default),
 # with the language detected and forced to English: the prompt's token ids (the audio pads as a count), the generated

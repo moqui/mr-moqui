@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The fused blocks (plans/Machine-Learning.md §2.1.1): operations a model script would otherwise make from many calls
-//! in a hot path. Each takes and gives candle tensors, with PyTorch's layouts and meaning (§2.1.2, rule 1); candle-nn's
-//! kernels are used where they exist and are right, and the rest is written here. Beside them are the operations candle
-//! lacks that `ec.ml` needs (§2.1.2, rule 2): `einsum`, `topk`, `sort` and `cumsum` along any dim, `tril`/`triu`, `pad`'s modes,
+//! The fused blocks (plans/archive/Machine-Learning.md §2.1.1): operations a model script would otherwise make from
+//! many calls in a hot path. Each takes and gives candle tensors, with PyTorch's layouts and meaning (§2.1.2, rule 1);
+//! candle-nn's kernels are used where they exist and are right, and the rest is written here. Beside them are the
+//! operations candle lacks that `ec.ml` needs (§2.1.2, rule 2): `einsum`, `topk`, `sort` and `cumsum` along any dim,
+//! `tril`/`triu`, `pad`'s modes,
 //! `interpolate`, an LSTM, batch norm and weight norm, seeded random tensors and `multinomial`; and for the vocoders of
 //! speech codecs a `conv1d` without candle's im2col and the SnakeBeta activation. For a decoder's hot path (§2.1.3,
 //! "When a script is too slow"): `linear` with a path of its own for a few rows on the CPU, and a whole pre-norm decoder

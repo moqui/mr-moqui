@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The fake engine (plans/Machine-Learning.md §2.6, "A fake engine for tests"): a model on the local endpoint whose
-//! provider model name is `fake` or `fake:<anything>` ([`super::is_fake`]) is answered here, with no model, in every
-//! build. Every answer is deterministic:
+//! The fake engine (plans/archive/Machine-Learning.md §2.6, "A fake engine for tests"): a model on the local endpoint
+//! whose provider model name is `fake` or `fake:<anything>` ([`super::is_fake`]) is answered here, with no model, in
+//! every build. Every answer is deterministic:
 //!
 //! - **embed**: a hashed bag of words, L2-normalised: each lower-cased word adds ±1 at a place its FNV-1a hash picks, so
 //!   texts sharing words are near and a query finds its document. `api-config` `dimensions` (default 8).

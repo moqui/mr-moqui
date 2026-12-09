@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the built-in engine is set up from (plans/Machine-Learning.md §2.1.4 "Conf", §2.3 "How catalog models arrive"),
-//! shared by the server ([`super::engine`]) and `moqui models`: the `ml` conf element as [`MlSettings`], the components'
-//! catalogs, model scripts and script libraries as [`Sources`], and the store's downloads over the server's outbound
-//! HTTP client as [`HttpFetch`]. Reference: docs/ai/Built-In-Models.md.
+//! What the built-in engine is set up from (plans/archive/Machine-Learning.md §2.1.4 "Conf", §2.3 "How catalog models
+//! arrive"), shared by the server ([`super::engine`]) and `moqui models`: the `ml` conf element as [`MlSettings`], the
+//! components' catalogs, model scripts and script libraries as [`Sources`], and the store's downloads over the server's
+//! outbound HTTP client as [`HttpFetch`]. Reference: docs/ai/Built-In-Models.md.
 //!
 //! - **Settings** are the attributes of `<ml/>` (MoquiDefaultConf.xml has each default); a value that does not read is
 //!   logged and its default used (failure tolerance).

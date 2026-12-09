@@ -3,7 +3,8 @@
 The built-in machine learning engine runs models in the server's own process: each model is its publisher's weight
 files and a JavaScript model script on `ec.ml` (the [JS-ML](../dev/JS-ML.md) reference). This page is the catalog
 format that lists a component's models, the store that keeps their files, the sessions that run them and the engine's
-settings. The design is [plans/Machine-Learning.md](../../plans/Machine-Learning.md) (§2.1.3, §2.1.4, §2.3, §2.4).
+settings. The design is [plans/archive/Machine-Learning.md](../../plans/archive/Machine-Learning.md) (§2.1.3, §2.1.4,
+§2.3, §2.4).
 
 The code: `crates/moqui-ml/src/catalog` (the catalog), `src/store` (the store, a model added by hand, the memory
 estimate), `src/session` (sessions, the engine, the compute pool) and `src/hardware` (detection); the facade's side is
@@ -309,8 +310,8 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
 **Weights are shared by every session.** The weight cache keys a load by its files (path, size, modified time and a
 hash of the header), dtype, device, quantization and prefix (`only`), and holds it only while something has it. A
 quantizing load (`quantize`, candle's CPU) holds its linear weights only at 8 bits and reads each tensor at its first
-use, so it is not shared with a dense load of the same files (plans/Machine-Learning.md D40, in place of D35's one
-shared load). A session's runtime holds every load
+use, so it is not shared with a dense load of the same files (plans/archive/Machine-Learning.md D40, in place of D35's
+one shared load). A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
 since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped

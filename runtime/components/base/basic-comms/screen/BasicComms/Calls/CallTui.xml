@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     the browsers send their keys to); the terminal does not answer one, as it cannot encrypt media. Live captions (W6): whether
     they are on, who turned them on and who transcribes them (CallCaptionServices get#CaptionState), with Turn on and Turn
     off for a person in the call; the lines themselves are the browser's, as they come with the call's media. A kept
-    transcript (plans/Machine-Learning.md §2.9): its notice for everyone in the call, with Acknowledge (or Consent again)
+    transcript (plans/archive/Machine-Learning.md §2.9): its notice for everyone in the call, with Acknowledge (or Consent again)
     and Withdraw consent (CallCaptionServices ack#TranscriptNotice, withdraw#TranscriptConsent), and for a host the
     Transcript menu: Keep a transcript or Stop keeping it (start#CallTranscript, stop#CallTranscript) and Save the
     transcript, the dialog of the browser's m-transcript-save (CallTranscriptServices get#TranscriptOptions,
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."><parameter name="callSessionId"/></error-response>
     </transition>
 
-    <!-- a kept transcript (plans/Machine-Learning.md §2.9): the services check who may (a host keeps and saves; each leg
+    <!-- a kept transcript (plans/archive/Machine-Learning.md §2.9): the services check who may (a host keeps and saves; each leg
         answers its own notice); each says what it did on the message line -->
     <transition name="startTranscript">
         <actions><script><![CDATA[
@@ -153,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
                 + '. ' + L('The lines show in the browser.')
             : L('Captions are off')
         canCaptions = captionsShown && canLeave
-        // a kept transcript (plans/Machine-Learning.md §2.9): its notice, as the browser's banner words it, and this leg's answer
+        // a kept transcript (plans/archive/Machine-Learning.md §2.9): its notice, as the browser's banner words it, and this leg's answer
         const transcript = captions && captions.on ? captions.transcript || null : null
         const mine = captionOut.myTranscriptConsent || {}
         transcriptShown = !!transcript && canLeave
