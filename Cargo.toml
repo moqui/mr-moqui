@@ -215,6 +215,7 @@ rustix = { version = "1", default-features = false, features = ["std", "time"] }
 # The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,
 # plans/ML-Helper.md §2.1), as mr-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the tree.
 landlock = "0.4"
+libc = "0.2"
 # And makes no socket once confined, which Landlock before its ABI 9 does not cover for pathname Unix sockets (a local
 # database's): a seccomp filter (rust-vmm's, Apache-2.0 OR BSD-3-Clause, on libc alone; its JSON front end left out).
 seccompiler = { version = "0.5", default-features = false }

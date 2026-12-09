@@ -47,7 +47,7 @@ rustix = { workspace = true, features = ["process", "stdio"] }
 landlock = { workspace = true }
 # And makes no socket once confined (src/sandbox.rs): a seccomp filter, with libc's syscall numbers.
 seccompiler = { workspace = true }
-libc = "0.2"
+libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto picks
