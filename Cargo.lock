@@ -8274,6 +8274,7 @@ dependencies = [
  "moqui-devkit",
  "moqui-lib",
  "moqui-ml",
+ "moqui-ml-meta",
  "quickjs-oxide",
  "rust_decimal",
  "serde",
