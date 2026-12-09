@@ -267,27 +267,29 @@ impl RemoteEngine {
         let mut gave_up = false;
         loop {
             match answers.recv_timeout(GIVE_UP_POLL) {
-                Ok(Reply::Message(Envelope {
-                    body: Body::Opened,
-                    session: Some(id),
-                    ..
-                })) => {
-                    return Ok(RemoteSession {
-                        wire,
-                        generation,
-                        id,
-                        model: spec.id.clone(),
-                        mode: spec.mode,
-                        timeout: self.inner.config.call_timeout,
-                        last_call: AtomicU64::new(0),
-                        _busy: busy,
-                    })
+                Ok(Reply::Message(answer)) => {
+                    return match *answer {
+                        Envelope {
+                            body: Body::Opened,
+                            session: Some(id),
+                            ..
+                        } => Ok(RemoteSession {
+                            wire,
+                            generation,
+                            id,
+                            model: spec.id.clone(),
+                            mode: spec.mode,
+                            timeout: self.inner.config.call_timeout,
+                            last_call: AtomicU64::new(0),
+                            _busy: busy,
+                        }),
+                        Envelope {
+                            body: Body::Failed(error),
+                            ..
+                        } => Err(error),
+                        other => Err(fail(ErrorKind::Closed(unexpected(&other.body)))),
+                    }
                 }
-                Ok(Reply::Message(Envelope {
-                    body: Body::Failed(error),
-                    ..
-                })) => return Err(error),
-                Ok(Reply::Message(other)) => return Err(fail(ErrorKind::Closed(unexpected(&other.body)))),
                 Ok(Reply::Lost(why)) => return Err(fail(ErrorKind::Closed(why))),
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(fail(ErrorKind::Closed("the ML helper's link ended".to_string())))
@@ -529,10 +531,11 @@ pub fn held_on(engine: TensorEngine, kind: DeviceKind, kinds: &[DeviceKind]) -> 
         TensorEngine::Candle => HeldOn::CandleCpu,
         TensorEngine::Burn => HeldOn::Cpu,
     };
-    let runs = |kind: &DeviceKind| match (engine, kind) {
-        (_, DeviceKind::Cpu | DeviceKind::Auto) => false,
-        (TensorEngine::Candle, DeviceKind::Vulkan(_)) => false,
-        _ => true,
+    let runs = |kind: &DeviceKind| {
+        !matches!(
+            (engine, kind),
+            (_, DeviceKind::Cpu | DeviceKind::Auto) | (TensorEngine::Candle, DeviceKind::Vulkan(_))
+        )
     };
     match kind {
         DeviceKind::Cpu => cpu,

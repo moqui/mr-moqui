@@ -32,7 +32,7 @@ use super::{HEARTBEAT, HEARTBEATS_MISSED};
 
 /// What a call's channel gets: a message of its call, or the helper's end.
 pub(super) enum Reply {
-    Message(Envelope),
+    Message(Box<Envelope>),
     Lost(String),
 }
 
@@ -252,14 +252,11 @@ impl Wire {
         drop(state);
         match reply {
             Some(reply) => {
-                if let Err(mpsc::SendError(Reply::Message(Envelope {
-                    body: Body::Opened,
-                    session: Some(session),
-                    ..
-                }))) = reply.send(Reply::Message(message))
-                {
-                    // its caller went: the session is let go at once
-                    let _ = self.send(&Envelope::on_session(None, session, Body::Close));
+                if let Err(mpsc::SendError(Reply::Message(unsent))) = reply.send(Reply::Message(Box::new(message))) {
+                    if let (Body::Opened, Some(session)) = (&unsent.body, unsent.session) {
+                        // its caller went: the session is let go at once
+                        let _ = self.send(&Envelope::on_session(None, session, Body::Close));
+                    }
                 }
             }
             None => {

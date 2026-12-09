@@ -36,7 +36,7 @@ fn safetensors() -> Vec<u8> {
     }
     values[3] = 1.0;
     let mut header = json!({"w": {"dtype": "F32", "shape": [4, 4], "data_offsets": [0, 64]}}).to_string();
-    while header.len() % 8 != 0 {
+    while !header.len().is_multiple_of(8) {
         header.push(' ');
     }
     let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
@@ -302,7 +302,7 @@ fn an_open_session_embeds_on_its_weights_and_its_log_lines_reach_the_server() {
         ask,
         Body::AskFit {
             model: "tiny-embed".to_string(),
-            need: spec.need.clone(),
+            need: spec.need,
         },
     ));
     assert_eq!(server.answer().body, Body::Fit(moqui_ml_proto::types::Fit::Fits));
