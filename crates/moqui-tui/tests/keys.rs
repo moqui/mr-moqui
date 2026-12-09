@@ -1869,15 +1869,29 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
             Some("O6")
         );
         assert_eq!(session.walk_place().map(|(_, text)| text), Some("6 of 212".to_string()));
-        // past the page's last row: a message, no request
+        // past the page's last row: the list's next page is asked for (round 2), and its first record opens; this link
+        // answers each page with these rows, so it is O4 again, the seventh of 212
         let asked = levels(&link).len();
         press(session, &link, Key::Char(']'));
-        assert_eq!(levels(&link).len(), asked);
-        assert!(
-            session.message().contains("last record of the list's page"),
-            "{}",
-            session.message()
+        let asked_for: Vec<_> = levels(&link).into_iter().skip(asked).collect();
+        assert_eq!(asked_for.len(), 2, "{asked_for:?}");
+        assert_eq!(
+            (
+                asked_for[0].0.as_str(),
+                asked_for[0].1.get("pageIndex").map(String::as_str)
+            ),
+            ("/apps/app/Orders", Some("2"))
         );
+        assert_eq!(asked_for[1].1.get("orderId").map(String::as_str), Some("O4"));
+        assert_eq!(session.walk_place().map(|(_, text)| text), Some("7 of 212".to_string()));
+        // and back: the page before, at its last record
+        press(session, &link, Key::Char('['));
+        assert_eq!(
+            last_level(&link).unwrap().1.get("orderId").map(String::as_str),
+            Some("O6")
+        );
+        assert_eq!(session.walk_place().map(|(_, text)| text), Some("6 of 212".to_string()));
+        let asked = levels(&link).len();
         // in a text field `[` is typed
         assert!(session.focus_key("Note.text"));
         press(session, &link, Key::Char('['));

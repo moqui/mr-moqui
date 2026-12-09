@@ -7919,9 +7919,27 @@
             // the tree's focused row follows into the pane once a row is peeked
             treeFocus(key) { if (this.peekShown && this.peekKey && key) this.peekSelect(key); },
             openFull() {
-                const params = Object.assign({}, this.peek.parameters || {}, { [this.peek.keyField]: this.peekKey });
-                const url = this.peek.url + "?" + moqui.objToSearch(params);
-                if (this.$root && this.$root.setUrl) this.$root.setUrl(this.$root.getLinkPath ? this.$root.getLinkPath(url) : url);
+                const linkOf = (key) => {
+                    const url = this.peek.url + "?" + moqui.objToSearch(Object.assign({}, this.peek.parameters || {}, { [this.peek.keyField]: key }));
+                    return this.$root && this.$root.getLinkPath ? this.$root.getLinkPath(url) : url;
+                };
+                const url = linkOf(this.peekKey);
+                // the walk of the list's page (moqui.recordWalk), as a click on a row's link keeps it: [ and ] step from the record
+                const keys = this.rows.filter((row) => row && !row._moquiRowType).map((row) => this.peekKeyOf(row)).filter((key) => key !== null && key !== undefined && key !== "");
+                const at = keys.indexOf(this.peekKey);
+                const root_ = this.$root;
+                if (at >= 0 && keys.length > 1 && root_ && "recordWalk" in root_) {
+                    const table = this.$el && this.$el.querySelector ? this.$el.querySelector(".m-list-views-list .table") : null;
+                    const number = (name) => {
+                        const text = table ? table.getAttribute(name) : null;
+                        const value = text === null || text === "" ? NaN : Number(text);
+                        return Number.isFinite(value) && value >= 0 ? value : null;
+                    };
+                    const walk = recordWalk.ofLinks(keys.map(linkOf), at, root_.currentLinkUrl, number("data-count"), number("data-page-index"), number("data-page-size"));
+                    root_.recordWalk = walk;
+                    recordWalk.save(walk);
+                }
+                if (root_ && root_.setUrl) root_.setUrl(url);
             },
             // the separator dragged: the pane's width, kept for the tab, between 320 px and what leaves the list 480 px
             onPeekResize(event) {
@@ -9988,6 +10006,18 @@
     // The pure part of the palette (IronStone design-drawers-commons §1.5), tested under Node: the prefix of the text, the
     // screens of the shell data with their ranking by title, and the groups in the order the palette shows them.
     const palette = {
+        // The walk of a provider group's rows (round 2; moqui.recordWalk): when the row opened is one of a group the server
+        // answered (a find: record codes, `so acme`), the group's rows that open the same screen, at least two, in its order;
+        // else null. Its list is none, so leaving the records found drops it.
+        walkOf(groups, row) {
+            const same = (one) => one === row || (one && row && one.index !== undefined && one.index === row.index);
+            const group = (groups || []).find((one) => String(one.key || "").indexOf("source:") === 0 && (one.rows || []).some(same));
+            if (!group || !row || !row.url || row.more) return null;
+            const path = recordWalk.pathOf(row.url);
+            const links = group.rows.filter((one) => one && !one.more && one.url && recordWalk.pathOf(one.url) === path).map((one) => one.url);
+            const at = links.indexOf(row.url);
+            return at < 0 || links.length < 2 ? null : recordWalk.ofLinks(links, at, "", null, null, null);
+        },
         LIMIT: 5,
         RECENT_LIMIT: 25,
         // > is actions only, : screens only, and the prefix of a palette source (@, #, the gallery's ~) the provider groups of
@@ -10433,12 +10463,57 @@
                 const value = text === null || text === "" ? NaN : Number(text);
                 return Number.isFinite(value) && value >= 0 ? value : null;
             };
-            const count = number("data-count");
-            const pageIndex = number("data-page-index");
-            const pageSize = number("data-page-size");
+            return recordWalk.ofLinks(links, at, here, number("data-count"), number("data-page-index"), number("data-page-size"));
+        },
+        // The walk of every row's link of a page of a list (here the list's url, with the list's count, page index and size when
+        // it has them), at the link at: its place in the whole list, and the page and size by which the pages before and after
+        // are asked for (round 2).
+        ofLinks(links, at, here, count, pageIndex, pageSize) {
             const offset = pageIndex !== null && pageSize ? pageIndex * pageSize : 0;
             const total = count !== null && count >= offset + links.length ? count : offset + links.length;
-            return { list: String(here || ""), links, at, offset, total };
+            const paged = pageIndex !== null && pageSize ? { page: pageIndex, size: pageSize } : {};
+            return Object.assign({ list: String(here || ""), links, at, offset, total }, paged);
+        },
+        // The list's page before (delta -1) or after (1) to ask for: its url in the terminal's render (renderMode=tui, the rows as
+        // JSON, which the shell reads without drawing the screen), loaded at loadPath; null when the walk is not of a whole page or
+        // the list ends there.
+        otherPage(walk, delta, loadPath) {
+            if (!walk || !walk.size || !walk.list) return null;
+            if (delta < 0 ? walk.offset === 0 : walk.offset + walk.links.length >= walk.total) return null;
+            const page = (Number(walk.page) || 0) + (delta < 0 ? -1 : 1);
+            const list = moqui.parseHref(walk.list);
+            const query = Object.assign({}, list.query, { pageIndex: String(page) });
+            return { page, list: list.path + "?" + moqui.objToSearch(query),
+                url: (loadPath ? loadPath(list.path) : list.path) + "?" + moqui.objToSearch(Object.assign({}, query, { renderMode: "tui" })) };
+        },
+        // The walk of another page of the list from its terminal model (the answer to otherPage's url): each row's first link to the
+        // screen of target (the walk's links), at the page's first (delta 1) or last (-1); toLink makes a model's /apps link the
+        // page's. null when the page asked for is not the one answered or opens no such record.
+        fromModel(model, target, delta, asked, toLink) {
+            const lists = [];
+            const visit = (nodes) => (Array.isArray(nodes) ? nodes : []).forEach((node) => {
+                if (!node || typeof node !== "object") return;
+                if (node.t === "formList") lists.push(node);
+                visit(node.c);
+            });
+            visit(model && model.c);
+            const path = recordWalk.pathOf(target);
+            const linkOf = (cell) => {
+                if (Array.isArray(cell)) { for (const one of cell) { const found = linkOf(one); if (found) return found; } return null; }
+                if (!cell || cell.t !== "link" || !cell.url) return null;
+                const href = toLink ? toLink(cell.url) : cell.url;
+                return recordWalk.pathOf(href) === path ? href : null;
+            };
+            for (const list of lists) {
+                const paging = list.paging || {};
+                if (Number(paging.index) !== asked.page) continue;
+                const links = (list.rows || []).filter((row) => !row.total).map((row) => (row.cells || []).map(linkOf).find(Boolean)).filter(Boolean);
+                if (!links.length) continue;
+                const at = delta < 0 ? links.length - 1 : 0;
+                const count = Number.isFinite(Number(paging.count)) ? Number(paging.count) : null;
+                return recordWalk.ofLinks(links, at, asked.list, count, asked.page, Number(paging.size) || null);
+            }
+            return null;
         },
         // Where the screen at path with parameters is in the walk: the index of its link, the one the walk is at first; -1 for none.
         where(walk, path, parameters) {
@@ -10472,8 +10547,12 @@
         target(walk, index, delta, path) {
             const next = index + delta;
             if (!walk || index < 0 || next < 0 || next >= walk.links.length) return null;
-            const from = recordWalk.pathOf(walk.links[index]);
-            const to = moqui.parseHref(walk.links[next]);
+            return recordWalk.onSubscreen(walk.links[index], walk.links[next], path);
+        },
+        // The url of the record toHref on the subscreen of fromHref's record that path is on.
+        onSubscreen(fromHref, toHref, path) {
+            const from = recordWalk.pathOf(fromHref);
+            const to = moqui.parseHref(toHref);
             const here = recordWalk.pathOf(path);
             const rest = here.indexOf(from + "/") === 0 ? here.slice(from.length) : "";
             return recordWalk.pathOf(to.path) + rest + (to.search ? "?" + to.search : "");
@@ -10862,7 +10941,13 @@
                 // a new tab, or the root's own place for one (the desktop and mobile shell: an app window)
                 if (newTab && this.$root.openNewTab) this.$root.openNewTab(row.url);
                 else if (newTab) root.open(this.$root.getLinkPath(row.url), "_blank");
-                else this.$root.setUrl(row.url);
+                else {
+                    // a row of a provider group (a find the server answered: record codes, so acme) starts a walk over that
+                    // group's rows to the same screen, so [ and ] step through what was found
+                    const walk = palette.walkOf(this.groups, row);
+                    if (walk && "recordWalk" in this.$root) { this.$root.recordWalk = walk; recordWalk.save(walk); }
+                    this.$root.setUrl(row.url);
+                }
             }
         }
     });
@@ -11922,6 +12007,24 @@
                 const url = recordWalk.target(this.recordWalk, at, delta, this.currentLinkPath);
                 if (!url) {
                     const walk = this.recordWalk;
+                    // past the page: the list's page before or after, read as the terminal's model, and its first or last record
+                    const asked = recordWalk.otherPage(walk, delta, (path) => this.shellLoadPath(path));
+                    if (asked) {
+                        const from = walk.links[at];
+                        const path = this.currentLinkPath;
+                        moqui.request(asked.url).then((result) => {
+                            const next = recordWalk.fromModel(result && result.json, from, delta, asked,
+                                (href) => (this.basePath && href.indexOf(this.basePath + "/") === 0 ? this.linkBasePath + href.slice(this.basePath.length) : href));
+                            if (!next || this.recordWalk !== walk) {
+                                if (!next) this.addNotify(delta < 0 ? this.labels.recordFirstOfPage : this.labels.recordLastOfPage, "info");
+                                return;
+                            }
+                            this.recordWalk = next;
+                            recordWalk.save(next);
+                            this.setUrl(recordWalk.onSubscreen(from, next.links[next.at], path));
+                        }, () => this.addNotify(delta < 0 ? this.labels.recordFirstOfPage : this.labels.recordLastOfPage, "info"));
+                        return true;
+                    }
                     const whole = delta < 0 ? walk.offset === 0 : walk.offset + walk.links.length >= walk.total;
                     this.addNotify(delta < 0 ? (whole ? this.labels.recordFirst : this.labels.recordFirstOfPage) : (whole ? this.labels.recordLast : this.labels.recordLastOfPage), "info");
                     return true;

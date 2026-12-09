@@ -318,6 +318,8 @@ pub struct Session {
     go_wait: Option<shortcuts::GoWait>,
     /// The list the record shown was opened from, for `[` and `]` (F5).
     walk: Option<RecordWalk>,
+    /// A `[` or `]` past the walk's page, while the list's next page is asked for.
+    walk_turn: Option<walk::WalkTurn>,
     /// The link pushes notifications, so the counters are read on a push rather than each minute.
     pushed: bool,
     /// The loop sends the components' frames on the push channel ([`Self::take_frames`]), so they push rather than
@@ -441,6 +443,7 @@ impl Session {
             go_wait: None,
             focus_after: None,
             walk: None,
+            walk_turn: None,
             pushed: false,
             frames: false,
             joined: BTreeMap::new(),
@@ -580,6 +583,7 @@ impl Session {
             (Purpose::Palette, Reply::Json(result)) => self.palette_reply(result),
             (Purpose::Counts, Reply::Json(result)) => self.counts_reply(result),
             (Purpose::Indicators, Reply::Json(result)) => self.indicators_reply(result),
+            (Purpose::WalkPage, Reply::Level(result)) => self.walk_page_reply(result),
             (Purpose::Tree(key), Reply::Json(result)) => self.tree_reply(&key, result),
             (Purpose::Component(id), Reply::Json(result)) => self.component_reply(&id, result),
             (Purpose::Menu, Reply::Json(result)) => self.menu_reply(result),

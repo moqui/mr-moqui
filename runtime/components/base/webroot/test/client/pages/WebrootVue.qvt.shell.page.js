@@ -285,7 +285,7 @@ test("a screen's key clicks its element, last of all the keys, and only in the o
 // same screen, with the list's count and page; the record shown is found among them (or a subscreen of one), and the shell's own [ and ]
 // go to the one before and after it on the same subscreen, never past the page. A column whose rows link different screens counts the
 // links kept; a screen neither in the walk nor its list as it was drops it.
-test("a record opened from a list row walks that list's page: where it is of the whole list, and the one before and after it", () => {
+test("a record opened from a list row walks that list's page: where it is of the whole list, and the one before and after it", async () => {
     const walk = moqui.recordWalk;
     const options = qvt.rootOptions({});
     const host = document.createElement("div");
@@ -302,7 +302,8 @@ test("a record opened from a list row walks that list's page: where it is of the
     // the shell, as far as [ and ] use it
     const vm = { labels: Object.assign({}, qvt.shellLabels), recordWalk: null, currentLinkPath: "/qapps/app/Orders", currentParameters: { statusId: "Open" },
         currentLinkUrl: "/qapps/app/Orders?statusId=Open", currentAppQuickCreate: [], notes: [], urls: [],
-        addNotify(message) { this.notes.push(message); }, setUrl(url) { this.urls.push(url); } };
+        addNotify(message) { this.notes.push(message); }, setUrl(url) { this.urls.push(url); }, basePath: "/apps", linkBasePath: "/qapps",
+        shellLoadPath(url) { return options.methods.shellLoadPath.call(vm, url); } };
     Object.defineProperty(vm, "recordWalkAt", { get: () => options.computed.recordWalkAt.call(vm) });
     Object.defineProperty(vm, "recordWalkText", { get: () => options.computed.recordWalkText.call(vm) });
     vm.stepRecord = (delta) => options.methods.stepRecord.call(vm, delta);
@@ -319,7 +320,7 @@ test("a record opened from a list row walks that list's page: where it is of the
         // a click on the second row's order: the whole list's place
         options.methods.onListLinkClick.call(vm, { button: 0, target: at("O5") });
         assert.deepEqual(vm.recordWalk, { list: "/qapps/app/Orders?statusId=Open", links: ["/qapps/app/Order?orderId=O4", "/qapps/app/Order?orderId=O5",
-            "/qapps/app/Order?orderId=O6"], at: 1, offset: 3, total: 212 });
+            "/qapps/app/Order?orderId=O6"], at: 1, offset: 3, total: 212, page: 1, size: 3 });
         assert.deepEqual(walk.load(), vm.recordWalk, "kept for the tab");
         go("/qapps/app/Order", { orderId: "O5" });
         assert.equal(vm.recordWalkText, "5 of 212");
@@ -327,9 +328,37 @@ test("a record opened from a list row walks that list's page: where it is of the
         assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6"]);
         go("/qapps/app/Order/Items", { orderId: "O6", tab: "x" });
         assert.equal(vm.recordWalkText, "6 of 212");
-        // past the page's last row: a message; typed into a field: nothing
-        assert.equal(keymap.handle(key("]"), 2000), true);
-        assert.deepEqual([vm.urls.length, vm.notes], [1, [vm.labels.recordLastOfPage]]);
+        // past the page's last row: the list's next page, read as the terminal's model, and its first record on the same subscreen
+        // (round 2); a page the server answers as another, or that opens no such record, is a message
+        const request = moqui.request;
+        const pages = [];
+        let answer = { v: 1, c: [{ t: "section", c: [{ t: "formList", id: "Orders", paging: { index: 2, size: 3, count: 212 }, rows: [
+            { cells: [{ t: "link", url: "/apps/app/Party?partyId=P7" }, [{ t: "link", url: "/apps/app/Order?orderId=O7" }]] },
+            { cells: [[{ t: "link", url: "/apps/app/Order?orderId=O8" }]] }] }] }] };
+        moqui.request = (url) => { pages.push(url); return Promise.resolve({ json: answer }); };
+        try {
+            assert.equal(keymap.handle(key("]"), 2000), true);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            assert.deepEqual(pages, ["/apps/app/Orders?statusId=Open&pageIndex=2&renderMode=tui"]);
+            assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6", "/qapps/app/Order/Items?orderId=O7"]);
+            assert.deepEqual([vm.recordWalk.list, vm.recordWalk.links, vm.recordWalk.at, vm.recordWalk.offset, vm.recordWalk.page],
+                ["/qapps/app/Orders?statusId=Open&pageIndex=2", ["/qapps/app/Order?orderId=O7", "/qapps/app/Order?orderId=O8"], 0, 6, 2]);
+            go("/qapps/app/Order/Items", { orderId: "O7", tab: "x" });
+            assert.equal(vm.recordWalkText, "7 of 212");
+            // the page before, answered as page 2 again: not the page asked for, a message and the walk as it was
+            assert.equal(keymap.handle(key("["), 2500), true);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            assert.deepEqual(pages[1], "/apps/app/Orders?statusId=Open&pageIndex=1&renderMode=tui");
+            assert.deepEqual([vm.urls.length, vm.notes], [2, [vm.labels.recordFirstOfPage]]);
+        } finally {
+            moqui.request = request;
+        }
+        // the walk of the first page again, for what follows
+        options.methods.onListLinkClick.call(vm, { button: 0, target: at("O6") });
+        go("/qapps/app/Order/Items", { orderId: "O6", tab: "x" });
+        vm.urls.length = 1;
+        vm.notes.length = 0;
+        // typed into a field: nothing
         assert.equal(keymap.handle(key("[", { target: input }), 3000), false);
         assert.equal(keymap.handle(key("["), 4000), true);
         assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6", "/qapps/app/Order/Items?orderId=O5"]);
@@ -349,8 +378,16 @@ test("a record opened from a list row walks that list's page: where it is of the
         go("/qapps/app/Orders", { statusId: "Open" });
         vm.currentLinkUrl = "/qapps/app/Orders?statusId=Open";
         const customers = walk.fromLink(at("P2"), vm.currentLinkUrl);
-        assert.deepEqual([customers.links, customers.at, customers.offset, customers.total],
-            [["/qapps/app/Party?partyId=P1", "/qapps/app/Party?partyId=P2"], 1, 0, 2]);
+        assert.deepEqual([customers.links, customers.at, customers.offset, customers.total, customers.size],
+            [["/qapps/app/Party?partyId=P1", "/qapps/app/Party?partyId=P2"], 1, 0, 2, undefined]);
+        assert.equal(walk.otherPage(customers, 1), null, "a walk of fewer links than rows asks for no other page");
+        // a palette find's rows to the same screen walk; one of another screen, a more row, or a group of the client's do not
+        const found = { key: "source:MarbleRecords", rows: [{ index: 0, url: "/qapps/app/Order?orderId=O1" }, { index: 1, url: "/qapps/app/Party?partyId=P1" },
+            { index: 2, url: "/qapps/app/Order?orderId=O2" }, { index: 3, url: "/qapps/app/Search?q=o", more: true }] };
+        const byFind = moqui.shellPalette.walkOf([found], { index: 2, url: "/qapps/app/Order?orderId=O2" });
+        assert.deepEqual([byFind.links, byFind.at, byFind.total, byFind.list], [["/qapps/app/Order?orderId=O1", "/qapps/app/Order?orderId=O2"], 1, 2, ""]);
+        assert.equal(moqui.shellPalette.walkOf([found], found.rows[1]), null);
+        assert.equal(moqui.shellPalette.walkOf([Object.assign({}, found, { key: "recent" })], found.rows[0]), null);
         assert.equal(walk.text(customers, 1, vm.labels.recordOf), "2 of 2");
         assert.equal(walk.fromLink(at("filter"), vm.currentLinkUrl), null);
         assert.equal(walk.fromLink(at("F"), vm.currentLinkUrl), null);
