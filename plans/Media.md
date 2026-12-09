@@ -290,11 +290,13 @@ The first use of the helper.
   - Voice notes (Comms phase 7) come from the browser as WebM or MP4: Safari records AAC. They are kept as Ogg Opus
     with their peaks.
   - MMS media browsers cannot play (AMR audio, 3GP video) gets a variant ([SMS](../docs/interfaces/SMS.md)).
-  - As built (M3b): `ChatServices.make#AttachmentMedia` (moqui-host `chat_media`), after the upload's commit (at once
-    for a voice note, which its message then carries); a WebM voice note is remuxed in process by moqui-audio's
-    `webm`, and a WAV's or Ogg Opus file's waveform read there (`peaks`); the peaks are 64, kept as base64 of their
-    bytes; the poster and a variant are copies beside the file under the chat root (`posterLocation`,
-    `variantLocation`), counted in `mediaSize` against the day's bytes, so they outlive `media@variant-days`.
+  - As built (M3b): `ChatServices.make#AttachmentMedia` (moqui-host `chat_media`), after the upload's commit; a voice
+    note's in-process work (a WebM remuxed by moqui-audio's `webm`, a WAV's or Ogg Opus file's waveform by its
+    `peaks`) at once, which its message then carries, and anything needing the helper (Safari's MP4) after the commit;
+    a voice note is at most 15 minutes, longer is an ordinary sound. The peaks are 64, kept as base64 of their bytes;
+    the poster and a variant are copies beside the file under the chat root (`posterLocation`, `variantLocation`),
+    counted in `mediaSize` against the day's bytes, and what the helper kept under `media@variant-location` is taken
+    away once they are made and when the file goes (`media::forget`), so nothing of a chat file outlives it there.
 - **Business content.** The services are there for product and marketing videos (`get#MediaVariant` for a `web-video`
   variant, `make#Thumbnail` for a poster, `get#MediaPeaks` for audio); an app calls them and keeps no media code of its
   own. mr-mantle and mr-boss have no product video type yet, so M3 changes no business app: it changes only mr-boss's

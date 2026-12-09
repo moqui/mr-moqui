@@ -2891,7 +2891,7 @@ along with this software (see the LICENSE.md file). If not, see
                             fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp,
                             durationMs: remake ? null : file.durationMs ?? null, peaks: remake ? null : file.peaks ?? null}, true, null, null)
                         copy.create()
-                        if (remake) {
+                        if (remake && ec.factory.hasFeature('chat-media')) {
                             const authzWasDisabled = ec.artifactExecution.disableAuthz()
                             try { ec.service.special().name('org.moqui.chat.ChatServices.make#AttachmentMedia').parameter('chatAttachmentId', copy.chatAttachmentId).registerOnCommit() }
                             catch (err) { ec.logger.warn(`The forwarded chat file ${copy.chatAttachmentId} gets no poster: ${err && err.message ? err.message : err}`) }
@@ -3927,22 +3927,28 @@ along with this software (see the LICENSE.md file). If not, see
             if (!sealed && (/^image\/hei[cf]/i.test(contentType) || /\.hei[cf]$/i.test(name)))
                 ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
             // a sound's or a video's media (plans/Media.md §2.5 "Chat"); never failing the upload
-            if (!sealed && (/^(audio|video)\//i.test(contentType) || /\.(mp3|m4a|aac|ogg|opus|oga|wav|flac|amr|weba|webm|mp4|m4v|mov|mkv|avi|3gp|3g2)$/i.test(name))) {
+            if (!sealed && ec.factory.hasFeature('chat-media') && (/^(audio|video)\//i.test(contentType) || /\.(mp3|m4a|aac|ogg|opus|oga|wav|flac|amr|weba|webm|mp4|m4v|mov|mkv|avi|3gp|3g2)$/i.test(name))) {
                 const MEDIA = 'org.moqui.chat.ChatServices.make#AttachmentMedia'
                 ec.message.pushErrors()
                 try {
+                    // a voice note: only what is done in process now (a WebM remuxed to Ogg Opus, its waveform), so the
+                    // message carries it; anything needing the media helper (Safari's MP4) is the job after the commit
+                    let later = !voiceNote
                     if (voiceNote) {
-                        const made = ec.service.sync().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: true}).disableAuthz().call() || {}
+                        const made = ec.service.sync().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: true, inProcessOnly: true})
+                                .disableAuthz().call() || {}
                         if (!ec.message.hasError() && made.location) {
                             location = made.location; fileName = made.fileName; contentType = made.contentType
                             fileSize = made.fileSize != null ? Number(made.fileSize) : fileSize
                             durationMs = made.durationMs != null ? Number(made.durationMs) : null
                             peaks = made.peaks || null
                         }
-                    } else {
+                        later = contentType !== 'audio/ogg'
+                    }
+                    if (later) {
                         // the framework's own work on a file this upload checked
                         const authzWasDisabled = ec.artifactExecution.disableAuthz()
-                        try { ec.service.special().name(MEDIA).parameter('chatAttachmentId', chatAttachmentId).registerOnCommit() }
+                        try { ec.service.special().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: !!voiceNote}).registerOnCommit() }
                         finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
                     }
                 } catch (err) {
@@ -3976,18 +3982,24 @@ along with this software (see the LICENSE.md file). If not, see
             name).poster.jpg), and for AMR audio or 3GP video (what MMS brings) a variant a browser plays (the media
             helper's web-audio or web-video, beside it as (file name).play.(its extension)), which the room plays while the
             file downloads as it came. voiceNote: a voice note recorded in the room, kept as Ogg Opus: a WebM remuxed in
-            process (never re-encoded), anything else (Safari's MP4 and AAC) through the helper's voice-ogg; it keeps what
-            came when neither works. A WAV's or Ogg Opus file's waveform is read in process; the rest needs the media
-            helper (org.moqui.media.MediaServices), and without one is left out. The poster's and variant's bytes
+            process (never re-encoded) and its first second decoded back before it replaces the original; anything else
+            (Safari's MP4 and AAC) through the helper's voice-ogg, by the job after the upload, which replaces the file
+            and its row (the message plays what came until then); it keeps what came when neither works, and a recording
+            over 15 minutes is kept as an ordinary sound. inProcessOnly: only what is done in process (the upload's call),
+            never a media helper job. A WAV's or Ogg Opus file's waveform up to 15 minutes is read in process; the rest
+            needs the media helper (org.moqui.media.MediaServices), and without one is left out. What the helper made is
+            kept under media@variant-location only until the copies are beside the file, then taken away
+            (forget#AttachmentMedia's rule). The poster's and variant's bytes
             (mediaSize) count against the uploader's chat@attachment-daily-bytes, or with chatBridgeId a bridged file's
             against channels@inbound-media-bytes-per-day when it is set; one past what is left is not made. None for a file
             of an encrypted room, one that has its media, or one that is neither a sound nor a video. It never fails its
-            caller: upload#Attachment (at once for a voice note, after its commit for any other file), store#BridgeMedia
-            and a forward's copy (after the commit), XmppServices attach#Upload. Out: the file as it is now, with its
-            media.</description>
+            caller: upload#Attachment (at once and in process only for a voice note, after its commit for the rest),
+            store#BridgeMedia, the attachment transition when a playable copy is not there yet, and a forward's copy (after
+            the commit), XmppServices attach#Upload. Out: the file as it is now, with its media.</description>
         <in-parameters>
             <parameter name="chatAttachmentId" required="true"/>
             <parameter name="voiceNote" type="Boolean" default="false"/>
+            <parameter name="inProcessOnly" type="Boolean" default="false"/>
             <parameter name="chatBridgeId"/>
         </in-parameters>
         <out-parameters>
@@ -4003,6 +4015,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="poster" type="Boolean"/>
             <parameter name="variant" type="Boolean"/>
         </out-parameters>
+    </service>
+
+    <service verb="forget" noun="AttachmentMedia" type="rust" location="moqui_host::chat_media::forget_attachment_media"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (remove#AttachmentFile, before the file goes): what the media helper made of a chat file and
+            kept under media@variant-location (its probe, poster, web-audio and web-video variants, peaks and their failure
+            marks, named by the keyed scheme of org.moqui.media.MediaServices; no link followed) is removed, so nothing of a
+            deleted chat file is left there. removedCount.</description>
+        <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
 
     <service verb="get" noun="Attachment">
@@ -4139,8 +4161,16 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             // the text of a voice note (transcribe#VoiceNote) goes with it
             ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
-            // the JPEG rendition of a HEIC (make#AttachmentRendition), always under the chat root
-            // and a video's poster and a variant a browser plays (make#AttachmentMedia), also under it
+            // what the media helper kept of it under media@variant-location, named by its version, so while it is there (a
+            // host with chat media: moqui-host)
+            if (ec.factory.hasFeature('chat-media')) {
+                ec.message.pushErrors()
+                try { ec.service.sync().name('org.moqui.chat.ChatServices.forget#AttachmentMedia').parameter('chatAttachmentId', chatAttachmentId).disableAuthz().call() }
+                catch (err) { ec.logger.warn(`The media cache of chat file ${chatAttachmentId} was not cleared: ${err && err.message ? err.message : err}`) }
+                finally { ec.message.clearErrors(); ec.message.popErrors() }
+            }
+            // the JPEG rendition of a HEIC (make#AttachmentRendition), always under the chat root, and a video's poster and
+            // a variant a browser plays (make#AttachmentMedia), also under it
             for (const derived of [file.renditionLocation, file.posterLocation, file.variantLocation]) {
                 const at = derived ? String(derived) : ''
                 if (!at.startsWith(chatRoot)) continue

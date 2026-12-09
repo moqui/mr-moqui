@@ -160,8 +160,10 @@ With the media helper ([Media-Helper](Media-Helper.md); plans/Media.md §2.5 "Ph
 file (MP3, M4A, FLAC, AMR, ...; still at most 10 MB): `convert#GreetingAudio` gives what it does not read itself to the
 helper (`transcode#Media`, preset `voice-ogg` with its loudness made even, EBU R128, the first minute kept), reads the
 Ogg Opus back as the engine will, and keeps it; a file that is not sound is `badAudio`, a job that did not run (busy,
-its time limit) `mediaFailed`. WAV and Ogg Opus keep the in-process path and need no helper. Without a helper the rule
-stays WAV or Ogg Opus (`notAvailable` from the conversion, refused as before). `get#AudioUploadRule` (`anyAudio`) says
+its time limit) `mediaFailed`. WAV (16-bit PCM) and Ogg Opus keep the in-process path and need no helper; a WAV this
+reader refuses (mu-law, A-law, 24-bit, float, over 48 kHz or two channels) goes to the helper too. Without a helper the
+rule stays WAV or Ogg Opus (`notAvailable` from the conversion; such a WAV `badAudio` with the reader's reason, refused
+as before). `get#AudioUploadRule` (`anyAudio`) says
 which rule holds, and the upload screens' help says it: Settings › Phone, and System › Voice's ring groups, IVR menus and
 queues; IVR prompts and a queue's hold music and position prompt are converted the same way (Ivr.js `storePromptFile`).
 

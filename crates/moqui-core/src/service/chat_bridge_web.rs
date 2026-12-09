@@ -887,11 +887,12 @@ fn store_bridge_media(
 }
 
 /// `make#AttachmentMedia` of bridged file `id` registered to run once the transaction commits, as the framework's own
-/// work (authorization off); in a build without it (no moqui-host) nothing. One not registered is logged and the file
-/// stays as it came.
+/// work (authorization off); nothing where its Rust function is not linked (a build with no moqui-host: the service is
+/// defined in ChatServices.xml either way, so its registration is what tells). One not registered is logged and the
+/// file stays as it came.
 fn register_attachment_media(id: &str, bridge_id: &str) {
     const MAKE: &str = "org.moqui.chat.ChatServices.make#AttachmentMedia";
-    if !crate::service::call::is_service_defined(MAKE, None) {
+    if crate::service::rust_services::get("moqui_host::chat_media::make_attachment_media").is_none() {
         return;
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);

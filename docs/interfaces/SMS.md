@@ -220,8 +220,8 @@ post to the room as it.
    media once the message is kept (`make#AttachmentMedia`, plans/Media.md §2.5): AMR audio and 3GP video, which browsers
    do not play, get a copy made by the media helper (`web-audio`, MP3; `web-video`, WebM), kept beside the file as
    `<name>.play.<extension>` (`ChatAttachment.variantLocation`), which the room's player gets (Chat's `attachment`
-   transition with `inline`; a sound's copy not made yet is asked for then) while a download gets the original; its bytes
-   count against `channels@inbound-media-bytes-per-day` when that is set. Without the helper the file is served as it
+   transition with `inline`; one not made yet is asked of the job then, and the room offers the download meanwhile)
+   while a download gets the original; its bytes count against `channels@inbound-media-bytes-per-day` when that is set. Without the helper the file is served as it
    came. A file that cannot be
    fetched is named in the message (`[A file not received: image/png]`) and the rest go on. The first text of a new
    outside number is filed on a record by the apps' `external-conversation` providers (`file#ExternalConversation`, as

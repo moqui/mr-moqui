@@ -16,7 +16,7 @@
 //! stays as it came unless the media helper converts it, and a waveform comes from the helper only.
 
 /// Not in this build.
-pub(super) fn remux_webm(_bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn remux_webm(_bytes: &[u8]) -> Result<(Vec<u8>, u64), String> {
     Err("this build reads no WebM (the rtc feature)".to_string())
 }
 

@@ -118,7 +118,9 @@ fn a_recorders_live_webm_is_written_as_ogg_opus_that_plays_the_same() {
     assert_eq!(track.packets, packets);
     assert_eq!(track.head, head(1, 312));
 
-    let ogg = to_ogg_opus(&file, 7).unwrap();
+    let remuxed = to_ogg_opus(&file, 7).unwrap();
+    assert!(remuxed.duration_ms.abs_diff(2_000) <= 20, "{} ms", remuxed.duration_ms);
+    let ogg = remuxed.ogg;
     let read = crate::ogg::packets(&ogg).unwrap();
     assert_eq!(read[0], head(1, 312), "the OpusHead kept");
     assert_eq!(&read[2..], &packets[..]);
@@ -174,7 +176,7 @@ fn a_muxers_webm_with_block_groups_and_lacing_reads_to_the_same_packets() {
         track.packets,
         vec![a.clone(), b.clone(), c.clone(), a.clone(), b.clone(), c.clone()]
     );
-    let ogg = to_ogg_opus(&file, 1).unwrap();
+    let ogg = to_ogg_opus(&file, 1).unwrap().ogg;
     assert_eq!(packets_of(&ogg)[0][9], 2, "two channels kept");
 }
 
@@ -211,4 +213,21 @@ fn a_file_cut_short_keeps_its_frames_and_what_is_not_opus_in_webm_is_refused() {
     // an Opus track with no frames
     let empty = [ebml_header(), element(super::SEGMENT, &tracks(&head(1, 312)))].concat();
     assert!(opus_track(&empty).unwrap_err().contains("no Opus audio"));
+}
+
+#[test]
+fn an_opus_head_this_server_would_not_read_is_refused() {
+    let (packets, _) = encoded();
+    let with_head = |opus_head: Vec<u8>| {
+        let mut body = tracks(&opus_head);
+        body.extend(element(super::CLUSTER, &simple_block(2, &packets[0])));
+        [ebml_header(), element(super::SEGMENT, &body)].concat()
+    };
+    assert!(opus_track(&with_head(head(1, 312))).is_ok());
+    // three channels with mapping family 0, a version past 0.x, a head cut short
+    assert!(opus_track(&with_head(head(3, 312))).is_err());
+    let mut later = head(1, 312);
+    later[8] = 0x10;
+    assert!(opus_track(&with_head(later)).is_err());
+    assert!(opus_track(&with_head(head(1, 312)[..18].to_vec())).is_err());
 }

@@ -219,19 +219,26 @@ along with this software (see the LICENSE.md file). If not, see
             if (out.expiring) ec.web.response.setHeader('Cache-Control', 'no-store')
             // a HEIC photo shows as its JPEG rendition (plans/Media.md §2.1); the file itself downloads as it came
             if (String(inline) === 'true' && out.renditionLocation) { ec.web.sendResourceResponse(out.renditionLocation, true); return }
-            // a video's poster (poster=true), and AMR or 3GP plays as its variant (plans/Media.md §2.5); a sound's not made
-            // yet is asked of the media helper now (short: an MMS clip), sharing the job already making it after the upload
+            // a video's poster (poster=true), and AMR or 3GP plays as its copy (plans/Media.md §2.5), both made by the job
+            // after the upload (ChatServices make#AttachmentMedia)
             if (String(poster) === 'true') {
                 if (out.posterLocation) ec.web.sendResourceResponse(out.posterLocation, true)
                 else ec.web.sendJsonResponse({})
                 return
             }
             if (String(inline) === 'true' && out.variantLocation) { ec.web.sendResourceResponse(out.variantLocation, true); return }
-            if (String(inline) === 'true' && out.variantPreset === 'web-audio') {
-                const made = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaVariant').parameters({location: out.location,
-                    preset: out.variantPreset, queueWaitSeconds: 10}).disableAuthz().call() || {}
+            // AMR or 3GP whose playable copy is not made yet: the background job is asked for, once (no job runs here), and
+            // the player told it is not ready, so the room offers the download; with no helper it is served as it came
+            if (String(inline) === 'true' && out.variantPreset) {
+                const state = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaVariant').parameters({location: out.location,
+                    preset: out.variantPreset, keptOnly: true}).disableAuthz().call() || {}
                 ec.message.clearErrors()
-                if (made.variantLocation) { ec.web.sendResourceResponse(made.variantLocation, true); return }
+                if (['notReady', 'preparing'].includes(state.reasonCode) || state.variantLocation) {
+                    if (state.reasonCode === 'notReady' && ec.factory.hasFeature('chat-media')) ec.service.async().name('org.moqui.chat.ChatServices.make#AttachmentMedia')
+                            .parameter('chatAttachmentId', chatAttachmentId).disableAuthz().call()
+                    ec.web.sendJsonResponse({reasonCode: 'preparing'})
+                    return
+                }
             }
             // inline: a picture the room shows, or a sound or video its player plays (a voice note); anything else is a download
             ec.web.sendResourceResponse(out.location, String(inline) === 'true'

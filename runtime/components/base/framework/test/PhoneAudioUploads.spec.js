@@ -38,6 +38,15 @@ const voicemail = (verb, parameters) =>
             .parameters(parameters || {})
             .call()
     )
+// a mu-law WAV (format 7, 8-bit, silence), which the server does not read itself; every byte under 128, so it is stored
+// as text unchanged
+function muLawWav() {
+    const u16 = value => String.fromCharCode(value & 255, (value >> 8) & 255)
+    const u32 = value => u16(value & 0xffff) + u16((value >>> 16) & 0xffff)
+    const data = "\u0000".repeat(64)
+    const format = u16(7) + u16(1) + u32(8000) + u32(8000) + u16(1) + u16(8)
+    return "RIFF" + u32(36 + data.length) + "WAVEfmt " + u32(16) + format + "data" + u32(data.length) + data
+}
 // a WAV of a fifth of a second of a tone at 8 kHz, 16-bit mono, each character a byte
 function wav() {
     const u16 = value => String.fromCharCode(value & 255, (value >> 8) & 255)
@@ -69,10 +78,12 @@ spec({
         sys(() => {
             const prompts = ec.resource.getLocationReference("dbresource://moqui/call/prompt/spec-phone-audio")
             if (prompts.exists) prompts.delete()
-            const source = ec.resource.getLocationReference(
-                "dbresource://moqui/call/voicemail/greeting/spec-phone-audio/upload.mp3"
-            )
-            if (source.exists) source.delete()
+            for (const name of ["upload.mp3", "upload.wav"]) {
+                const source = ec.resource.getLocationReference(
+                    "dbresource://moqui/call/voicemail/greeting/spec-phone-audio/" + name
+                )
+                if (source.exists) source.delete()
+            }
             ec.entity.find("moqui.call.VoicemailBox").condition("userId", A).deleteAll()
         })
     }
@@ -105,16 +116,33 @@ feature("with no media helper an upload is WAV or Ogg Opus: an MP3 greeting or p
     }
 })
 
-feature("convert#GreetingAudio answers notAvailable for audio it does not read itself when there is no media helper", {
-    when() {
-        const root = "dbresource://moqui/call/voicemail/greeting/spec-phone-audio"
-        sys(() => ec.resource.getLocationReference(root + "/upload.mp3").putText(MP3))
-        return voicemail("convert#GreetingAudio", {sourceLocation: root + "/upload.mp3", targetLocation: root + "/greeting.ogg"})
-    },
-    then(converted) {
-        converted.errors == ""
-        converted.reasonCode == "notAvailable"
-        // a fixed text: nothing of the server's paths or the helper's words
-        !converted.errorText.includes("/")
+feature(
+    "with no media helper convert#GreetingAudio answers notAvailable for other audio, and badAudio for a WAV it does not read",
+    {
+        when() {
+            const root = "dbresource://moqui/call/voicemail/greeting/spec-phone-audio"
+            sys(() => ec.resource.getLocationReference(root + "/upload.mp3").putText(MP3))
+            sys(() => ec.resource.getLocationReference(root + "/upload.wav").putText(muLawWav()))
+            return {
+                mp3: voicemail("convert#GreetingAudio", {
+                    sourceLocation: root + "/upload.mp3",
+                    targetLocation: root + "/greeting.ogg"
+                }),
+                // a mu-law WAV goes to the helper as any other audio; with none it is refused for what it is
+                muLaw: voicemail("convert#GreetingAudio", {
+                    sourceLocation: root + "/upload.wav",
+                    targetLocation: root + "/greeting.ogg"
+                })
+            }
+        },
+        then({mp3, muLaw}) {
+            mp3.errors == ""
+            mp3.reasonCode == "notAvailable"
+            // a fixed text: nothing of the server's paths or the helper's words
+            !mp3.errorText.includes("/")
+            muLaw.errors == ""
+            muLaw.reasonCode == "badAudio"
+            muLaw.errorText.includes("16-bit PCM")
+        }
     }
-})
+)

@@ -183,6 +183,20 @@ pub struct PeaksResult {
     pub made: bool,
 }
 
+/// What was made of a source and kept under `media@variant-location`, for [`super::forget`] to take away once the
+/// caller keeps its own copy (a chat file's poster and playable copy) or the source goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made<'a> {
+    /// Its probe.
+    Probe,
+    /// A thumbnail within `side`, of the best frame, as `format` (`jpeg`, `png`, `webp`).
+    Thumbnail { side: u32, format: &'a str },
+    /// A preset's output with `params`, in either web format.
+    Variant { preset: &'a str, params: &'a MediaParams },
+    /// A waveform of `count` peaks.
+    Peaks { count: u32 },
+}
+
 /// What a variant is now, with no job run ([`super::variant_state`], `get#MediaVariant` with `keptOnly`): a player asks
 /// before it starts one and while it waits.
 #[derive(Clone, Debug, PartialEq, Eq)]

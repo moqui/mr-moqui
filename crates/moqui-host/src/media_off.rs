@@ -29,7 +29,7 @@ pub(crate) mod types;
 use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
-    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    JobError, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
     StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 
@@ -146,4 +146,9 @@ pub fn variant_state(
     _params: &MediaParams,
 ) -> Result<VariantState, JobError> {
     Err(not_built())
+}
+
+/// Nothing is kept without media processing.
+pub fn forget(_factory: &ExecutionContextFactory, _source: &MediaSource, _made: &[Made<'_>]) -> usize {
+    0
 }

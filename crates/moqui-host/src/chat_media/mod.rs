@@ -25,8 +25,12 @@
 //!   `chat@attachment-daily-bytes`, or a bridged file's against `channels@inbound-media-bytes-per-day` when it is set,
 //!   as a HEIC's rendition does; one past what is left is not made.
 //! - **Never failing its caller**: what goes wrong is logged and the file stays as it came. `upload#Attachment` calls
-//!   it at once for a voice note (in process it takes milliseconds; a helper job waits at most a few seconds for a
-//!   helper) and after its commit for any other file, as `store#BridgeMedia` does, so no upload waits on a video.
+//!   it at once for a voice note with only the work done in process (a WebM remuxed, a waveform read: milliseconds),
+//!   and after its commit for anything else (Safari's voice note converted then, which the message plays as it came
+//!   until it is), as `store#BridgeMedia` does, so no upload waits on the media helper.
+//! - **Nothing left in the media cache.** What the helper made (a probe, a poster, a variant, peaks) is kept under
+//!   `media@variant-location` until the chat's own copies are beside the file, then taken away
+//!   ([`crate::media::forget`]); `forget#AttachmentMedia` does the same when the file goes.
 
 mod process;
 
@@ -44,7 +48,7 @@ use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
-use crate::media::{JobError, MediaParams, MediaSource, PeaksResult, ProbeResult, StoredMedia, Transcoded};
+use crate::media::{JobError, Made, MediaParams, MediaSource, PeaksResult, ProbeResult, StoredMedia, Transcoded};
 use process::{File, Media, Ops};
 
 moqui_core::extension::submit! {
@@ -57,25 +61,22 @@ moqui_core::extension::submit! {
 
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, make_attachment_media)?;
+    moqui_core::rust_service!(map, forget_attachment_media)?;
     Ok(())
 }
 
 const ATTACHMENT: &str = "moqui.chat.ChatAttachment";
-/// How long a voice note, which its sender waits for, waits for a free media helper.
-const VOICE_WAIT_SECONDS: u64 = 5;
 
 /// The resource facade and the media jobs of the server.
 struct HostOps<'a> {
     factory: &'a ExecutionContextFactory,
-    queue_wait_seconds: Option<u64>,
 }
 
 impl HostOps<'_> {
     fn source(&self, location: &str) -> MediaSource {
         MediaSource {
             location: location.to_string(),
-            version_name: None,
-            queue_wait_seconds: self.queue_wait_seconds,
+            ..MediaSource::default()
         }
     }
 }
@@ -130,7 +131,7 @@ impl Ops for HostOps<'_> {
         crate::media::peaks(self.factory, &self.source(location), count)
     }
 
-    fn remux_webm(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    fn remux_webm(&self, bytes: &[u8]) -> Result<(Vec<u8>, u64), String> {
         audio::remux_webm(bytes)
     }
 
@@ -202,10 +203,48 @@ fn done(row: &moqui_core::entity::EntityValue) -> bool {
         .any(|key| !text(row, key).is_empty())
 }
 
-/// `make#AttachmentMedia` (internal): the media of chat file `chatAttachmentId` (`voiceNote`: kept as Ogg Opus), with
-/// `chatBridgeId` for a bridged file, recorded on its row. Out: the file as it is now (its location, name, type and
-/// bytes, a voice note's changed to Ogg Opus) and durationMs, width, height, peaks, poster and variant. It never fails
-/// its caller.
+/// What the chat media ask of the media helper for a file, kept under `media@variant-location` until the chat's own
+/// copies are made ([`crate::media::forget`]).
+fn asked_of_helper(params: &MediaParams) -> [Made<'_>; 5] {
+    [
+        Made::Probe,
+        Made::Thumbnail {
+            side: process::POSTER_SIDE,
+            format: "jpeg",
+        },
+        Made::Variant {
+            preset: "web-audio",
+            params,
+        },
+        Made::Variant {
+            preset: "web-video",
+            params,
+        },
+        Made::Peaks {
+            count: process::PEAK_COUNT,
+        },
+    ]
+}
+
+/// Takes away what the media helper made of the chat file at `location` and kept under `media@variant-location`: the
+/// chat keeps its own copies beside the file, which go with it (`remove#AttachmentFile`), so none outlives it there.
+fn forget_kept(factory: &ExecutionContextFactory, location: &str) -> usize {
+    let source = MediaSource {
+        location: location.to_string(),
+        ..MediaSource::default()
+    };
+    let params = MediaParams::default();
+    crate::media::forget(factory, &source, &asked_of_helper(&params))
+}
+
+fn flag(parameters: &BTreeMap<String, Value>, key: &str) -> bool {
+    matches!(param(parameters, key).to_ascii_lowercase().as_str(), "true" | "y")
+}
+
+/// `make#AttachmentMedia` (internal): the media of chat file `chatAttachmentId` (`voiceNote`: kept as Ogg Opus;
+/// `inProcessOnly`: only what is done in process, as during an upload), with `chatBridgeId` for a bridged file,
+/// recorded on its row. Out: the file as it is now (its location, name, type and bytes, a voice note's changed to Ogg
+/// Opus) and durationMs, width, height, peaks, poster and variant. It never fails its caller.
 fn make_attachment_media(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -214,23 +253,25 @@ fn make_attachment_media(
     if id.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let voice_note = matches!(
-        param(parameters, "voiceNote").to_ascii_lowercase().as_str(),
-        "true" | "y"
-    );
-    let bridge = param(parameters, "chatBridgeId");
-    attachment_media(facade, &id, voice_note, &bridge).or_else(|error| {
+    let asked = Asked {
+        voice_note: flag(parameters, "voiceNote"),
+        in_process_only: flag(parameters, "inProcessOnly"),
+        bridge: param(parameters, "chatBridgeId"),
+    };
+    attachment_media(facade, &id, &asked).or_else(|error| {
         tracing::error!("Chat file {id} gets no media: {}", error.message());
         Ok(BTreeMap::new())
     })
 }
 
-fn attachment_media(
-    facade: &EntityFacade,
-    id: &str,
+/// What a caller of `make#AttachmentMedia` asked.
+struct Asked {
     voice_note: bool,
-    bridge: &str,
-) -> Result<BTreeMap<String, Value>, LibError> {
+    in_process_only: bool,
+    bridge: String,
+}
+
+fn attachment_media(facade: &EntityFacade, id: &str, asked: &Asked) -> Result<BTreeMap<String, Value>, LibError> {
     // the framework's own derived files of a row its caller wrote
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let Some(mut row) = facade
@@ -249,10 +290,17 @@ fn attachment_media(
         file_name: text(&row, "fileName"),
         content_type: text(&row, "contentType"),
         folder: format!("{}/{}/{id}", root.trim_end_matches('/'), text(&row, "chatRoomId")),
-        voice_note,
+        voice_note: asked.voice_note,
+        in_process_only: asked.in_process_only,
     };
+    // a voice note the upload could not make Ogg Opus is converted by the job after it, whatever the upload found
+    let unconverted = asked.voice_note && !asked.in_process_only && file.content_type != "audio/ogg";
+    // and AMR or 3GP with no playable copy yet is asked again (the attachment transition, when a player wants it)
+    let unplayable = !asked.in_process_only
+        && text(&row, "variantLocation").is_empty()
+        && process::variant_preset(&file.file_name, &file.content_type).is_some();
     if file.location.is_empty()
-        || done(&row)
+        || (done(&row) && !unconverted && !unplayable)
         || !moqui_core::service::chat_wants_media(&file.file_name, &file.content_type)
     {
         return Ok(answer(&row));
@@ -269,19 +317,19 @@ fn attachment_media(
     let uploader = text(&row, "uploadedByUserId");
     let left = if !uploader.is_empty() {
         Some(moqui_core::service::chat_daily_bytes_left(facade, &uploader)?)
-    } else if !bridge.is_empty() {
-        moqui_core::service::chat_bridge::bridge_media_left(facade, bridge)?
+    } else if !asked.bridge.is_empty() {
+        moqui_core::service::chat_bridge::bridge_media_left(facade, &asked.bridge)?
     } else {
         None
     };
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .ok_or_else(|| LibError::new("make#AttachmentMedia needs an execution context"))?;
-    let ops = HostOps {
-        factory: &factory,
-        queue_wait_seconds: voice_note.then_some(VOICE_WAIT_SECONDS),
-    };
+    let ops = HostOps { factory: &factory };
     let media = process::process(&ops, &file, left);
     if media == Media::default() {
+        if !asked.in_process_only {
+            forget_kept(&factory, &file.location);
+        }
         return Ok(answer(&row));
     }
     record(&mut row, &media);
@@ -296,14 +344,51 @@ fn attachment_media(
         }
         return Err(error);
     }
-    if media.converted.is_some() {
+    // the chat keeps its own copies now: what the helper kept of the file goes, before the file it names
+    forget_kept(&factory, &file.location);
+    if let Some((converted, _)) = &media.converted {
+        forget_kept(&factory, &converted.location);
         ops.delete(&file.location);
     }
     let size = media.derived_size();
-    if uploader.is_empty() && !bridge.is_empty() && size > 0 {
-        moqui_core::service::chat_bridge::count_media_day(facade, bridge, i64::try_from(size).unwrap_or(i64::MAX));
+    if uploader.is_empty() && !asked.bridge.is_empty() && size > 0 {
+        moqui_core::service::chat_bridge::count_media_day(
+            facade,
+            &asked.bridge,
+            i64::try_from(size).unwrap_or(i64::MAX),
+        );
     }
     Ok(answer(&row))
+}
+
+/// `forget#AttachmentMedia` (internal; `remove#AttachmentFile`, before the file goes): what the media helper made of
+/// chat file `chatAttachmentId` and kept under `media@variant-location` is taken away, so nothing of it is left there.
+/// Out: removedCount.
+fn forget_attachment_media(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let id = param(parameters, "chatAttachmentId");
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let location = if id.is_empty() {
+        String::new()
+    } else {
+        facade
+            .find(ATTACHMENT)?
+            .eq("chatAttachmentId", Value::string(&id))
+            .select_field("location")
+            .one()?
+            .map(|row| text(&row, "location"))
+            .unwrap_or_default()
+    };
+    let removed = match ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory())) {
+        Some(factory) if !location.is_empty() => forget_kept(&factory, &location),
+        _ => 0,
+    };
+    Ok(BTreeMap::from([(
+        "removedCount".to_string(),
+        Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),
+    )]))
 }
 
 /// The row's fields for `media`.

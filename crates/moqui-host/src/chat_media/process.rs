@@ -24,8 +24,12 @@ use crate::media::{JobError, PeaksResult, ProbeResult, StoredMedia, Transcoded};
 pub(crate) const PEAK_COUNT: u32 = 64;
 /// The box a video's poster fits in: twice the room's widest picture.
 pub(crate) const POSTER_SIDE: u32 = 640;
-/// The longest sound whose waveform is read in process: a voice note is at most ten minutes (Chat.qvue VOICE_MAX_MS).
-pub(crate) const IN_PROCESS_SECONDS: usize = 3 * 3600;
+/// The longest sound whose waveform is read in process, and the longest voice note kept as Ogg Opus: a voice note is
+/// at most ten minutes (Chat.qvue VOICE_MAX_MS); a longer recording is kept as an ordinary sound, its waveform the
+/// media helper's.
+pub(crate) const IN_PROCESS_SECONDS: usize = 15 * 60;
+/// [`IN_PROCESS_SECONDS`] in milliseconds.
+const VOICE_MAX_MS: u64 = IN_PROCESS_SECONDS as u64 * 1000;
 
 /// The resources and media jobs the steps use.
 pub(crate) trait Ops {
@@ -38,8 +42,8 @@ pub(crate) trait Ops {
     fn variant(&self, location: &str, preset: &str) -> Result<StoredMedia, JobError>;
     fn transcode(&self, location: &str, preset: &str, output: &str) -> Result<Transcoded, JobError>;
     fn peaks(&self, location: &str, count: u32) -> Result<PeaksResult, JobError>;
-    /// A WebM's Opus as Ogg Opus, in process (moqui-audio, a build with it).
-    fn remux_webm(&self, bytes: &[u8]) -> Result<Vec<u8>, String>;
+    /// A WebM's Opus as Ogg Opus, and its length, in process (moqui-audio, a build with it).
+    fn remux_webm(&self, bytes: &[u8]) -> Result<(Vec<u8>, u64), String>;
     /// A WAV's or Ogg Opus file's peaks and length, in process.
     fn waveform(&self, bytes: &[u8], count: u32) -> Result<(Vec<u8>, u64), String>;
 }
@@ -56,6 +60,9 @@ pub(crate) struct File {
     pub(crate) folder: String,
     /// A voice note recorded in the room: kept as Ogg Opus.
     pub(crate) voice_note: bool,
+    /// Only what is done in process, as during an upload: no media helper job (a WebM voice note remuxed, a WAV's or
+    /// Ogg Opus file's waveform); the rest is the job after the commit.
+    pub(crate) in_process_only: bool,
 }
 
 /// A file made beside the chat file: where, and its bytes.
@@ -166,8 +173,9 @@ fn ogg_name(file_name: &str) -> String {
     format!("{stem}.ogg")
 }
 
-/// The voice note `bytes` of `file` as Ogg Opus: remuxed here from WebM, else made by the media helper (`voice-ogg`:
-/// Safari's MP4 and AAC). None when it is Ogg Opus already or neither worked, which leaves it as it came.
+/// The voice note `bytes` of `file` as Ogg Opus: remuxed here from WebM, else (not [`File::in_process_only`]) made by
+/// the media helper (`voice-ogg`: Safari's MP4 and AAC). None when it is Ogg Opus already, longer than
+/// [`IN_PROCESS_SECONDS`] (kept as an ordinary sound), or neither worked, which leaves it as it came.
 fn voice_as_ogg(ops: &dyn Ops, file: &File, bytes: &[u8]) -> Option<(Derived, Vec<u8>)> {
     if is_ogg_opus(bytes) {
         return None;
@@ -179,17 +187,39 @@ fn voice_as_ogg(ops: &dyn Ops, file: &File, bytes: &[u8]) -> Option<(Derived, Ve
     let target = format!("{}/{name}", file.folder);
     if is_webm(bytes) {
         match ops.remux_webm(bytes) {
-            Ok(ogg) => match ops.write(&target, &ogg) {
+            Ok((_, duration_ms)) if duration_ms > VOICE_MAX_MS => {
+                tracing::info!(
+                    "Chat voice note {} is longer than a voice note: kept as a sound",
+                    file.id
+                );
+                return None;
+            }
+            Ok((ogg, _)) => match ops.write(&target, &ogg) {
                 Ok(()) => {
                     let size = ogg.len() as u64;
                     return Some((Derived { location: target, size }, ogg));
                 }
                 Err(why) => tracing::warn!("Chat voice note {}: its Ogg Opus was not written: {why}", file.id),
             },
-            Err(why) => tracing::info!(
-                "Chat voice note {}: its WebM was not remuxed ({why}); trying the media helper",
+            Err(why) => tracing::info!("Chat voice note {}: its WebM was not remuxed: {why}", file.id),
+        }
+    }
+    if file.in_process_only {
+        return None;
+    }
+    // a recording longer than a voice note stays as it came, an ordinary sound
+    match ops.probe(&file.location) {
+        Ok(probed) if probed.duration_ms.is_some_and(|duration| duration > VOICE_MAX_MS) => {
+            tracing::info!(
+                "Chat voice note {} is longer than a voice note: kept as a sound",
                 file.id
-            ),
+            );
+            return None;
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::info!("Chat voice note {} kept as it came: {}", file.id, error.message());
+            return None;
         }
     }
     match ops.transcode(&file.location, "voice-ogg", &target) {
@@ -244,7 +274,8 @@ fn peaks_text(peaks: &[u8]) -> Option<String> {
 }
 
 /// The media of `file`, with at most `left` bytes made beside it (a poster, a variant); none when it is neither a sound
-/// nor a video. Every step that fails is logged and left out.
+/// nor a video. With [`File::in_process_only`] only what is done here (a WebM voice note remuxed, a WAV's or Ogg Opus
+/// file's waveform), never a media helper job. Every step that fails is logged and left out.
 pub(crate) fn process(ops: &dyn Ops, file: &File, left: Option<u64>) -> Media {
     let mut media = Media::default();
     let sound = is_sound(&file.file_name, &file.content_type);
@@ -275,6 +306,7 @@ pub(crate) fn process(ops: &dyn Ops, file: &File, left: Option<u64>) -> Media {
                 media.peaks = peaks_text(&peaks);
                 media.duration_ms = Some(duration_ms);
             }
+            _ if file.in_process_only => {}
             _ => match ops.peaks(&current.location, PEAK_COUNT) {
                 Ok(made) => {
                     media.peaks = peaks_text(&made.peaks);
@@ -283,7 +315,11 @@ pub(crate) fn process(ops: &dyn Ops, file: &File, left: Option<u64>) -> Media {
                 Err(error) => tracing::debug!("Chat file {}: no waveform: {}", file.id, error.message()),
             },
         }
-    } else {
+    }
+    if file.in_process_only {
+        return media;
+    }
+    if video {
         match ops.probe(&file.location) {
             Ok(probed) => {
                 media.duration_ms = probed.duration_ms;

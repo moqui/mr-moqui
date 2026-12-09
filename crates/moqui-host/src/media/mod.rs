@@ -52,7 +52,7 @@ use pool::{Availability, Pool, PoolConfig, PoolStatus};
 use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
-    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    JobError, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
     StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
@@ -469,10 +469,7 @@ pub fn thumbnail(
         _ => (ImageFormat::Jpeg, "jpg"),
     };
     let side = side.clamp(16, THUMBNAIL_MAX_SIDE);
-    let what = format!(
-        "thumbnail\n{side}\n{}\n{asked}",
-        at_ms.map_or("best".to_string(), |at| at.to_string())
-    );
+    let what = thumbnail_what(side, at_ms, asked);
     let version = resources::source_version(factory, source)?;
     let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
     let store = ResourceStore { factory };
@@ -506,6 +503,128 @@ pub fn thumbnail(
         duration_ms: None,
         at_ms: made_info.map(|made| made.at_ms),
     })
+}
+
+/// What a thumbnail is, in its kept name's key: its box, its frame, its picture's extension.
+fn thumbnail_what(side: u32, at_ms: Option<u64>, extension: &str) -> String {
+    format!(
+        "thumbnail\n{side}\n{}\n{extension}",
+        at_ms.map_or("best".to_string(), |at| at.to_string())
+    )
+}
+
+/// What a variant is, in its kept name's key: its preset and parameters.
+fn variant_what(preset: &Preset, params: &TranscodeParams) -> String {
+    format!(
+        "variant\n{}\n{}",
+        preset.name(),
+        serde_json::to_string(params).unwrap_or_default()
+    )
+}
+
+/// What a waveform is, in its kept name's key.
+fn peaks_what(count: u32) -> String {
+    format!("peaks\n{count}")
+}
+
+/// Every extension a variant may be kept with: what its maker answers may be any of them (`output_extensions`), or `bin`
+/// for an admin's preset of a container it does not name.
+const KEPT_EXTENSIONS: [&str; 12] = [
+    "webm", "mkv", "mp4", "m4a", "ogg", "mp3", "wav", "flac", "jpg", "png", "webp", "bin",
+];
+
+/// The locations under `root` where what `made` names of `version` would be kept, with its failure marks: every
+/// extension it may have, and a variant in either web format, as its maker names them (`key` the names' key).
+pub(crate) fn kept_locations(root: &str, key: &[u8], version: &variant::SourceVersion, made: &Made<'_>) -> Vec<String> {
+    let at = |what: &str, extensions: &[&str]| -> Vec<String> {
+        let base = variant_base(root, &variant_key(key, version, what));
+        extensions
+            .iter()
+            .map(|extension| format!("{base}.{extension}"))
+            .collect()
+    };
+    match made {
+        Made::Probe => vec![
+            probe_cache::location(root, key, version),
+            probe_cache::mark_location(root, key, version, probe_cache::WHAT),
+        ],
+        Made::Thumbnail { side, format } => {
+            let asked = match *format {
+                "png" => "png",
+                "webp" => "webp",
+                _ => "jpg",
+            };
+            at(
+                &thumbnail_what((*side).clamp(16, THUMBNAIL_MAX_SIDE), None, asked),
+                &picture_extensions(asked),
+            )
+        }
+        Made::Variant { preset, params } => {
+            let name = preset.trim();
+            let preset = match Preset::parse(name) {
+                Some(Preset::Admin(_)) | None => Preset::Admin(name.strip_prefix("admin:").unwrap_or(name).to_string()),
+                Some(preset) => preset,
+            };
+            let mut locations = Vec::new();
+            for format in [WebFormat::Webm, WebFormat::Mp4] {
+                let mut params = transcode_params(params);
+                if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
+                    params.web_format = Some(format);
+                }
+                let what = variant_what(&preset, &params);
+                locations.extend(at(&what, &KEPT_EXTENSIONS));
+                locations.push(probe_cache::mark_location(root, key, version, &what));
+            }
+            locations.sort();
+            locations.dedup();
+            locations
+        }
+        Made::Peaks { count } => at(&peaks_what((*count).clamp(PEAKS_MIN, PEAKS_MAX)), &["json"]),
+    }
+}
+
+/// Removes the file at `path` when it is a file or a link (the link itself, never what it points at); whether it went.
+pub(crate) fn remove_kept_file(path: &std::path::Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() || meta.file_type().is_symlink() => match std::fs::remove_file(path) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!("A kept media file {} was not removed: {error}", path.display());
+                false
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Takes away what `made` names of `source`'s current version from `media@variant-location`: the probe, thumbnails,
+/// variants and peaks, and their failure marks, by the names their makers give them (an HMAC of the source, its version
+/// and what was made, so nothing is listed or matched by pattern); a link is removed, never followed. For a caller that
+/// keeps its own copy (a chat file's poster or playable copy) or whose source goes. How many files went; a source not
+/// there (so no version to name) is none.
+pub fn forget(factory: &ExecutionContextFactory, source: &MediaSource, made: &[Made<'_>]) -> usize {
+    let settings = MediaSettings::current();
+    let Ok(version) = resources::source_version(factory, source) else {
+        return 0;
+    };
+    let key = name_key();
+    let resource = factory.resource();
+    let mut removed = 0;
+    for item in made {
+        for location in kept_locations(&settings.variant_location, &key, &version, item) {
+            let local = resource
+                .get(&location)
+                .ok()
+                .and_then(|reference| reference.file_path().map(std::path::Path::to_path_buf))
+                .filter(|path| !moqui_lib::vfs::is_from_overlay(path));
+            let gone = match local {
+                Some(path) => remove_kept_file(&path),
+                None => matches!(resource.delete(&location), Ok(true)),
+            };
+            removed += usize::from(gone);
+        }
+    }
+    removed
 }
 
 /// The extension of a location.
@@ -682,11 +801,7 @@ fn variant_plan(
         params.web_format = Some(format);
     }
     let extensions = output_extensions(factory, &preset, format);
-    let what = format!(
-        "variant\n{}\n{}",
-        preset.name(),
-        serde_json::to_string(&params).unwrap_or_default()
-    );
+    let what = variant_what(&preset, &params);
     let key = name_key();
     Ok(VariantPlan {
         base: variant_base(&settings.variant_location, &variant_key(&key, &version, &what)),
@@ -790,7 +905,7 @@ pub fn peaks(factory: &ExecutionContextFactory, source: &MediaSource, count: u32
     let version = resources::source_version(factory, source)?;
     let base = variant_base(
         &settings.variant_location,
-        &variant_key(&name_key(), &version, &format!("peaks\n{count}")),
+        &variant_key(&name_key(), &version, &peaks_what(count)),
     );
     let store = ResourceStore { factory };
     let scratch_dir = job_base(factory);

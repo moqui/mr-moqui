@@ -105,6 +105,40 @@ pub(crate) fn refusal_of(error: &crate::media::JobError) -> Refusal {
     }
 }
 
+/// How an upload is converted.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Read here: its 48 kHz audio.
+    Encode(Vec<i16>),
+    /// By the media helper; `unread` is why this reader refused a WAV or Ogg Opus (none for any other file).
+    Helper { unread: Option<String> },
+}
+
+/// The route of an upload from what this reader made of it (`decoded`: none for a file that is not WAV or Ogg Opus): a
+/// WAV it refuses (mu-law, A-law, 24-bit, float, over 48 kHz, over two channels) goes to the helper as any other audio.
+pub(crate) fn route(decoded: Option<Result<Vec<i16>, String>>) -> Route {
+    match decoded {
+        Some(Ok(pcm)) if !pcm.is_empty() => Route::Encode(pcm),
+        Some(Ok(_)) => Route::Helper {
+            unread: Some("no audio in it".to_string()),
+        },
+        Some(Err(why)) => Route::Helper { unread: Some(why) },
+        None => Route::Helper { unread: None },
+    }
+}
+
+/// The answer when the helper did not make a file: a WAV or Ogg Opus this reader refused, with no helper, is `badAudio`
+/// with the reader's words, as before the helper; anything else is the helper's refusal.
+pub(crate) fn helper_refused(unread: Option<String>, refused: Refusal) -> Refusal {
+    match unread {
+        Some(why) if refused.reason == "notAvailable" => Refusal {
+            reason: "badAudio",
+            text: why,
+        },
+        _ => refused,
+    }
+}
+
 /// Any audio at `source` as Ogg Opus at `target` by the media helper (`voice-ogg`, its loudness made even, EBU R128;
 /// the first minute kept), then read back as the engine reads it: its length in milliseconds. A file the engine cannot
 /// play is removed and refused.
@@ -183,23 +217,26 @@ fn convert_greeting_audio(
         out.insert("errorText".to_string(), Value::string(text));
         Ok(out)
     };
-    // any other audio goes through the media helper, its loudness made even (plans/Media.md §2.5 "Phone audio")
-    if !in_process(&bytes) {
-        return match through_helper(&factory, &source, &target) {
-            Ok(duration_ms) => {
-                out.insert(
-                    "durationMs".to_string(),
-                    Value::I64(i64::try_from(duration_ms).unwrap_or(i64::MAX)),
-                );
-                Ok(out)
-            }
-            Err(Refusal { reason, text }) => answer(out, reason, &text),
-        };
-    }
-    let pcm = match decode_48k(&bytes, MAX_GREETING_SECONDS) {
-        Ok(pcm) if !pcm.is_empty() => pcm,
-        Ok(_) => return answer(out, "badAudio", "no audio in it"),
-        Err(err) => return answer(out, "badAudio", &err),
+    // a WAV or Ogg Opus is converted here; one this reader refuses (mu-law, 24-bit, float, over 48 kHz) and any other
+    // audio go to the media helper, its loudness made even (plans/Media.md §2.5 "Phone audio")
+    let decoded = in_process(&bytes).then(|| decode_48k(&bytes, MAX_GREETING_SECONDS));
+    let pcm = match route(decoded) {
+        Route::Encode(pcm) => pcm,
+        Route::Helper { unread } => {
+            return match through_helper(&factory, &source, &target) {
+                Ok(duration_ms) => {
+                    out.insert(
+                        "durationMs".to_string(),
+                        Value::I64(i64::try_from(duration_ms).unwrap_or(i64::MAX)),
+                    );
+                    Ok(out)
+                }
+                Err(refused) => {
+                    let Refusal { reason, text } = helper_refused(unread, refused);
+                    answer(out, reason, &text)
+                }
+            };
+        }
     };
     let pcm = &pcm[..pcm.len().min(MAX_GREETING_SECONDS * RATE)];
     let serial = std::time::SystemTime::now()

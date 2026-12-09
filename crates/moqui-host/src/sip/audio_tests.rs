@@ -15,7 +15,7 @@
 //! Phone audio uploads (plans/Media.md §2.5 "Phone audio"): which files are converted here and which go to the media
 //! helper, and what an upload is answered when the helper did not make the file.
 
-use super::{in_process, refusal_of, Refusal};
+use super::{helper_refused, in_process, refusal_of, route, Refusal, Route};
 use crate::media::JobError;
 
 #[test]
@@ -56,4 +56,55 @@ fn a_job_that_did_not_make_the_file_is_answered_by_its_reason_with_no_detail() {
         refusal_of(&JobError::Timeout("past 1800 s".to_string())).reason,
         "mediaFailed"
     );
+}
+
+/// A WAV of mu-law samples (format 7, 8-bit): a WAV by its first bytes, which this reader refuses.
+fn mu_law_wav() -> Vec<u8> {
+    let data = vec![0xFFu8; 800];
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&7u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&8_000u32.to_le_bytes());
+    out.extend_from_slice(&8_000u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+#[test]
+fn a_wav_this_reader_refuses_goes_to_the_helper_and_without_one_is_bad_audio() {
+    let wav = mu_law_wav();
+    assert!(in_process(&wav), "a WAV by its first bytes");
+    let decoded = Some(moqui_audio::decode::decode_48k(&wav, 60));
+    let Route::Helper { unread } = route(decoded) else {
+        panic!("a mu-law WAV is not read here");
+    };
+    let why = unread.clone().unwrap();
+    assert!(why.contains("16-bit PCM"), "{why}");
+    // no helper: refused as before, with the reader's words
+    let none = helper_refused(unread.clone(), refusal_of(&JobError::NotAvailable("none".to_string())));
+    assert_eq!(none.reason, "badAudio");
+    assert_eq!(none.text, why);
+    // a helper that could not read it either answers so
+    let bad = helper_refused(
+        unread,
+        refusal_of(&JobError::Helper {
+            code: "bad_input".to_string(),
+            message: String::new(),
+        }),
+    );
+    assert_eq!(bad.text, "The file is not media this server can read");
+    // a PCM WAV is read here; any other file goes to the helper with nothing read
+    let pcm = moqui_audio::wav::write(&[1000i16; 480], 48_000);
+    assert!(matches!(
+        route(Some(moqui_audio::decode::decode_48k(&pcm, 60))),
+        Route::Encode(_)
+    ));
+    assert_eq!(route(None), Route::Helper { unread: None });
 }

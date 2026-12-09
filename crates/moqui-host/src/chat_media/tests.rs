@@ -29,6 +29,8 @@ struct Fake {
     helper: bool,
     deleted: RefCell<Vec<String>>,
     jobs: RefCell<Vec<String>>,
+    /// A probe's or a remux's length in place of the real one: a recording longer than a voice note.
+    long_ms: Option<u64>,
 }
 
 impl Fake {
@@ -75,7 +77,7 @@ impl Ops for Fake {
     fn probe(&self, _location: &str) -> Result<ProbeResult, JobError> {
         self.job("probe")?;
         Ok(ProbeResult {
-            duration_ms: Some(12_500),
+            duration_ms: Some(self.long_ms.unwrap_or(12_500)),
             has_video: true,
             width: Some(1280),
             height: Some(720),
@@ -109,8 +111,9 @@ impl Ops for Fake {
             made: true,
         })
     }
-    fn remux_webm(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
-        super::audio::remux_webm(bytes)
+    fn remux_webm(&self, bytes: &[u8]) -> Result<(Vec<u8>, u64), String> {
+        let (ogg, duration_ms) = super::audio::remux_webm(bytes)?;
+        Ok((ogg, self.long_ms.unwrap_or(duration_ms)))
     }
     fn waveform(&self, bytes: &[u8], count: u32) -> Result<(Vec<u8>, u64), String> {
         super::audio::waveform(bytes, count, 600)
@@ -127,7 +130,13 @@ fn file(name: &str, content_type: &str, voice_note: bool) -> File {
         content_type: content_type.to_string(),
         folder: ROOT.to_string(),
         voice_note,
+        in_process_only: false,
     }
+}
+
+fn in_upload(mut file: File) -> File {
+    file.in_process_only = true;
+    file
 }
 
 /// A WebM as MediaRecorder writes it (a Segment and a Cluster of unknown size), with `seconds` of a tone as Opus.
@@ -250,7 +259,7 @@ fn safaris_voice_note_goes_through_the_helper_and_without_one_stays_as_it_came()
     let fake = Fake::with(true, &location, b"\x00\x00\x00\x20ftypM4A ");
     let media = process(&fake, &file("Voice note 2.m4a", "audio/mp4", true), None);
     assert_eq!(media.converted.unwrap().0.location, format!("{ROOT}/Voice note 2.ogg"));
-    assert_eq!(fake.jobs.borrow()[0], "voice-ogg");
+    assert_eq!(*fake.jobs.borrow(), ["probe", "voice-ogg"]);
     assert!(media.peaks.is_some(), "peaks of the Ogg Opus, in process");
 
     let fake = Fake::with(false, &location, b"\x00\x00\x00\x20ftypM4A ");
@@ -274,4 +283,50 @@ fn an_ogg_opus_sound_is_read_in_process_and_a_file_that_is_neither_gets_nothing(
         Default::default()
     );
     assert!(fake.jobs.borrow().is_empty());
+}
+
+#[test]
+fn during_the_upload_only_in_process_work_runs_and_the_helper_is_left_to_the_job_after_it() {
+    // Safari's voice note: nothing in process, so no job of the helper inside the upload
+    let location = format!("{ROOT}/Voice note 3.m4a");
+    let fake = Fake::with(true, &location, b"\x00\x00\x00\x20ftypM4A ");
+    let media = process(&fake, &in_upload(file("Voice note 3.m4a", "audio/mp4", true)), None);
+    assert_eq!(media, Default::default());
+    assert!(fake.jobs.borrow().is_empty(), "{:?}", fake.jobs.borrow());
+    // a WebM one is remuxed with its peaks, still with no job
+    let location = format!("{ROOT}/Voice note 4.webm");
+    let fake = Fake::with(true, &location, &recorder_webm(1));
+    let media = process(&fake, &in_upload(file("Voice note 4.webm", "audio/webm", true)), None);
+    assert!(media.converted.is_some() && media.peaks.is_some());
+    assert!(fake.jobs.borrow().is_empty(), "{:?}", fake.jobs.borrow());
+    // an AMR file and a video wait for the job: no peaks, probe, poster or variant asked for
+    let fake = Fake::with(true, &format!("{ROOT}/voice.amr"), b"#!AMR\n");
+    assert_eq!(
+        process(&fake, &in_upload(file("voice.amr", "audio/amr", false)), None),
+        Default::default()
+    );
+    let fake = Fake::with(true, &format!("{ROOT}/clip.mp4"), b"video");
+    assert_eq!(
+        process(&fake, &in_upload(file("clip.mp4", "video/mp4", false)), None),
+        Default::default()
+    );
+    assert!(fake.jobs.borrow().is_empty());
+}
+
+#[test]
+fn a_recording_longer_than_a_voice_note_is_kept_as_an_ordinary_sound() {
+    let location = format!("{ROOT}/Voice note 5.webm");
+    let mut fake = Fake::with(true, &location, &recorder_webm(1));
+    fake.long_ms = Some(16 * 60 * 1000);
+    let media = process(&fake, &file("Voice note 5.webm", "audio/webm", true), None);
+    assert_eq!(media.converted, None);
+    assert!(!fake.jobs.borrow().contains(&"voice-ogg".to_string()));
+    let location = format!("{ROOT}/Voice note 6.m4a");
+    let mut fake = Fake::with(true, &location, b"\x00\x00\x00\x20ftypM4A ");
+    fake.long_ms = Some(16 * 60 * 1000);
+    let media = process(&fake, &file("Voice note 6.m4a", "audio/mp4", true), None);
+    assert_eq!(media.converted, None);
+    assert_eq!(fake.jobs.borrow()[0], "probe");
+    assert!(!fake.jobs.borrow().contains(&"voice-ogg".to_string()));
+    assert!(media.peaks.is_some(), "its waveform from the helper, as any sound's");
 }
