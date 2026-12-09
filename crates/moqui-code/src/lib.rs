@@ -29,6 +29,7 @@ pub mod checkpoint;
 pub mod command;
 pub mod compute;
 pub mod cost;
+pub mod cost_compute;
 pub mod delegate;
 pub mod driver;
 pub mod effect;
@@ -144,3 +145,5 @@ mod limits_tests;
 mod parity_tests;
 #[cfg(test)]
 mod reflink_tests;
+#[cfg(test)]
+mod cost_compute_tests;
