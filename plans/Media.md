@@ -268,9 +268,13 @@ The first use of the helper.
 
 - **Files.**
   - `get#Preview` gains `video` (a poster frame, duration, size) and `audio` (duration, waveform peaks).
-  - `list#Folder` shows duration and size for media.
-  - A video the browser cannot play (HEVC in `.mov`, AVI, WMV, MKV with codecs it lacks) plays through a `web-video`
-    variant made on demand, or at upload where `media@variants-at-upload` says so. The original stays the download.
+  - `list#Folder` shows duration and size for media, read only from the probe cache (a probe kept by version beside
+    the variants, written when a preview or an upload probes the file): listing never runs a job.
+  - A video or audio file the browser cannot play (HEVC in `.mov`, AVI, WMV, MKV with codecs it lacks, AMR) plays
+    through a `web-video` or `web-audio` variant made on demand on a service worker, never in the request
+    (`get#PlaybackVariant`; the Files screen's `playPrepare` starts it and `play` serves it once kept), or at upload
+    where `media@variants-at-upload` says so (after the upload commits, by the file's type and probed codecs). The
+    original stays the download. A file the helper cannot read is answered so for a few hours with no job.
   - "Transcribe" on an audio or video file is in
     [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files). It uses this helper's
     `pcm` for any format but WAV and Ogg Opus.
@@ -291,8 +295,10 @@ The first use of the helper.
     `webm`, and a WAV's or Ogg Opus file's waveform read there (`peaks`); the peaks are 64, kept as base64 of their
     bytes; the poster and a variant are copies beside the file under the chat root (`posterLocation`,
     `variantLocation`), counted in `mediaSize` against the day's bytes, so they outlive `media@variant-days`.
-- **Business content.** Product and marketing videos (mr-mantle and mr-boss content) get a `web-video` variant
-  and a poster through the same services; the apps call them and keep no media code of their own.
+- **Business content.** The services are there for product and marketing videos (`get#MediaVariant` for a `web-video`
+  variant, `make#Thumbnail` for a poster, `get#MediaPeaks` for audio); an app calls them and keeps no media code of its
+  own. mr-mantle and mr-boss have no product video type yet, so M3 changes no business app: it changes only mr-boss's
+  Files screen (the Files app), which previews and plays drives' files as above.
 - **The test client's video** keeps running an installed `ffmpeg`; it is a developer tool. It may move to the helper
   later.
 

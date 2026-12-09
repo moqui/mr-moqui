@@ -32,6 +32,7 @@ pub(crate) mod jobdir;
 pub(crate) mod jobs;
 pub(crate) mod memory;
 pub(crate) mod pool;
+pub(crate) mod probe_cache;
 pub(crate) mod resources;
 pub(crate) mod services;
 pub(crate) mod settings;
@@ -52,7 +53,7 @@ use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
     JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
-    StoredMedia, Transcoded, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
+    StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 
@@ -338,7 +339,8 @@ fn jobs_of<'a>(
     }
 }
 
-/// What `source` is: its container, duration, streams, tags and chapters.
+/// What `source` is: its container, duration, streams, tags and chapters; a version probed before is answered from the
+/// probe cache ([`probe_cache`]).
 ///
 /// # Errors
 ///
@@ -346,12 +348,34 @@ fn jobs_of<'a>(
 pub fn probe(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<ProbeResult, JobError> {
     let settings = MediaSettings::current();
     // a source that is not there is said as such, helper or not
-    resources::source_version(factory, source)?;
-    let pool = ready_pool(factory, &settings)?;
-    let input = resources::source_input(factory, source, settings.max_input_bytes())?;
-    let base = job_base(factory);
-    let info = jobs_of(&pool, &base, &settings, source).probe(input)?;
-    Ok(probe_result(&info))
+    let version = resources::source_version(factory, source)?;
+    let key = name_key();
+    let store = ResourceStore { factory };
+    let scratch_dir = job_base(factory);
+    // a version probed before is answered from the probe cache, one probe for requests at once, and a file the helper
+    // could not read is answered so again for a while, with no job
+    let mark = probe_cache::mark_location(&settings.variant_location, &key, &version, probe_cache::WHAT);
+    let (probed, _) = probe_cache::marked(
+        &store,
+        &mark,
+        &probe_cache::scratch(&scratch_dir, "probe-failed"),
+        probe_cache::now_ms(),
+        || {
+            probe_cache::cached(
+                &media().variants,
+                &probe_cache::base(&settings.variant_location, &key, &version, probe_cache::WHAT),
+                &store,
+                &probe_cache::scratch(&scratch_dir, "probe"),
+                || {
+                    let pool = ready_pool(factory, &settings)?;
+                    let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+                    let info = jobs_of(&pool, &scratch_dir, &settings, source).probe(input)?;
+                    Ok(probe_result(&info))
+                },
+            )
+        },
+    )?;
+    Ok(probed)
 }
 
 /// A probe's answer as the API gives it: the whole of it in camel case, and the figures shown most.
@@ -587,43 +611,33 @@ pub fn variant(
     params: &MediaParams,
 ) -> Result<StoredMedia, JobError> {
     let settings = MediaSettings::current();
-    let preset = &preset_named(factory, preset)?;
-    let params = transcode_params(params);
-    let version = resources::source_version(factory, source)?;
-    // the web format is the helper's to allow, so it is decided before the name: a helper with H.264 later makes a new
-    // variant rather than taking the WebM one; with no helper a WebM one kept is still answered
-    let pool = ready_pool(factory, &settings);
-    let format = match &pool {
-        Ok(pool) => web_format(pool, settings.web_format),
-        Err(_) => WebFormat::Webm,
-    };
-    let mut params = params;
-    if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
-        params.web_format = Some(format);
-    }
-    let extensions = output_extensions(factory, preset, format);
-    let what = format!(
-        "variant\n{}\n{}",
-        preset.name(),
-        serde_json::to_string(&params).unwrap_or_default()
-    );
-    let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
+    let plan = variant_plan(factory, &settings, source, preset, params)?;
+    let (preset, params, base, extensions) = (&plan.preset, &plan.params, &plan.base, &plan.extensions);
     let store = ResourceStore { factory };
     let mut made_info = None;
-    let (got, location) = media().variants.get_or_make(&base, &extensions, &store, || {
-        let pool = pool.clone()?;
-        offered(&pool, preset)?;
-        let input = resources::source_input(factory, source, settings.max_input_bytes())?;
-        let job_base = job_base(factory);
-        let (encoded, extension) = jobs_of(&pool, &job_base, &settings, source).transcode(
-            input,
-            preset.clone(),
-            params.clone(),
-            extensions[0],
-            |file, extension| store.put(&format!("{base}.{extension}"), file),
-        )?;
-        made_info = Some(encoded);
-        Ok(extension)
+    let (got, location) = media().variants.get_or_make(base, extensions, &store, || {
+        // a file the helper could not read, or a preset it cannot make, is answered so again for a while
+        probe_cache::marked(
+            &store,
+            &plan.mark,
+            &probe_cache::scratch(&job_base(factory), "variant-failed"),
+            probe_cache::now_ms(),
+            || {
+                let pool = plan.pool.clone()?;
+                offered(&pool, preset)?;
+                let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+                let job_base = job_base(factory);
+                let (encoded, extension) = jobs_of(&pool, &job_base, &settings, source).transcode(
+                    input,
+                    preset.clone(),
+                    params.clone(),
+                    extensions[0],
+                    |file, extension| store.put(&format!("{base}.{extension}"), file),
+                )?;
+                made_info = Some(encoded);
+                Ok(extension)
+            },
+        )
     })?;
     Ok(StoredMedia {
         content_type: jobs::content_type_of(extension_of(&location)).to_string(),
@@ -634,6 +648,89 @@ pub fn variant(
         duration_ms: made_info.and_then(|made| made.duration_ms),
         at_ms: None,
     })
+}
+
+/// A variant's preset, parameters, name (`base`, without its extension), the extensions it may have, its failure
+/// mark's location, and the pool or why there is none.
+struct VariantPlan {
+    preset: Preset,
+    params: TranscodeParams,
+    base: String,
+    extensions: Vec<&'static str>,
+    mark: String,
+    pool: Result<Arc<Pool>, JobError>,
+}
+
+fn variant_plan(
+    factory: &ExecutionContextFactory,
+    settings: &MediaSettings,
+    source: &MediaSource,
+    preset: &str,
+    params: &MediaParams,
+) -> Result<VariantPlan, JobError> {
+    let preset = preset_named(factory, preset)?;
+    let mut params = transcode_params(params);
+    let version = resources::source_version(factory, source)?;
+    // the web format is the helper's to allow, so it is decided before the name: a helper with H.264 later makes a new
+    // variant rather than taking the WebM one; with no helper a WebM one kept is still answered
+    let pool = ready_pool(factory, settings);
+    let format = match &pool {
+        Ok(pool) => web_format(pool, settings.web_format),
+        Err(_) => WebFormat::Webm,
+    };
+    if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
+        params.web_format = Some(format);
+    }
+    let extensions = output_extensions(factory, &preset, format);
+    let what = format!(
+        "variant\n{}\n{}",
+        preset.name(),
+        serde_json::to_string(&params).unwrap_or_default()
+    );
+    let key = name_key();
+    Ok(VariantPlan {
+        base: variant_base(&settings.variant_location, &variant_key(&key, &version, &what)),
+        mark: probe_cache::mark_location(&settings.variant_location, &key, &version, &what),
+        preset,
+        params,
+        extensions,
+        pool,
+    })
+}
+
+/// What the variant of `source` by `preset` with `params` is now, with no job run: kept, being made by this server,
+/// failed lately in a way a retry would not mend, or not made (with why no helper could make it, when none could).
+/// A player asks this before it starts a variant and while it waits for one.
+///
+/// # Errors
+///
+/// A preset that is not one, or the source not there.
+pub fn variant_state(
+    factory: &ExecutionContextFactory,
+    source: &MediaSource,
+    preset: &str,
+    params: &MediaParams,
+) -> Result<VariantState, JobError> {
+    let settings = MediaSettings::current();
+    let plan = variant_plan(factory, &settings, source, preset, params)?;
+    let store = ResourceStore { factory };
+    for extension in &plan.extensions {
+        let location = format!("{}.{extension}", plan.base);
+        if store.exists(&location)? {
+            return Ok(VariantState::Kept(StoredMedia {
+                content_type: jobs::content_type_of(extension).to_string(),
+                location,
+                ..StoredMedia::default()
+            }));
+        }
+    }
+    if media().variants.making(&plan.base) {
+        return Ok(VariantState::Making);
+    }
+    if let Some(failed) = probe_cache::failed_lately(&store, &plan.mark, probe_cache::now_ms()) {
+        return Ok(VariantState::Failed(failed));
+    }
+    Ok(VariantState::Absent(plan.pool.err()))
 }
 
 /// `source` made by `preset` with `params` and stored at `output_location` (an export to someone's files, which the
