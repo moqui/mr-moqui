@@ -18,7 +18,8 @@
 //! Weights): its tensors are made on candle and kept as facade tensors. On Burn, which has no quantized multiply of
 //! GGUF's blocks, every tensor is read on candle's CPU and dequantized there at load (BE2: a dequantized GGUF is the
 //! accepted trade), then made dense on the Burn device, all at one dtype: the load's, else f32 on the CPU, else bf16
-//! or f16 where the GPU computes in it (half the bytes of f32; four times a file's 4-bit blocks).
+//! or f16 where the GPU computes in it (half the bytes of f32; four times a file's 4-bit blocks). A llama, Qwen2 or
+//! Qwen3 file's tensors are then named as transformers names them (hf.rs).
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -38,7 +39,7 @@ type Tensors = BTreeMap<String, Weight>;
 type Metadata = BTreeMap<String, Value>;
 
 /// Reads every tensor and the metadata of one GGUF file; the dtype is the one dense tensors were loaded at.
-pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metadata, DType)> {
+pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
     let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
     let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
     // candle reads the file; on another engine's device on its CPU, each tensor then dequantized and moved, every
@@ -89,8 +90,24 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<(Tensors, Metad
         };
         tensors.insert(name.clone(), weight);
     }
-    let meta = content.metadata.into_iter().collect();
-    Ok((tensors, meta, dtype))
+    let meta: Metadata = content.metadata.into_iter().collect();
+    // the known decoder architectures by transformers' names, llama's Q and K unpermuted (hf.rs)
+    let (tensors, aliases) = super::hf::rename(tensors, &meta).map_err(|e| Error::format(path, e))?;
+    Ok(GgufRead {
+        tensors,
+        meta,
+        dtype,
+        aliases,
+    })
+}
+
+/// What [`read`] gives: the tensors (by transformers' names for a known architecture), the metadata, the dtype dense
+/// tensors were loaded at, and the GGUF's own names of renamed tensors.
+pub(super) struct GgufRead {
+    pub tensors: Tensors,
+    pub meta: Metadata,
+    pub dtype: DType,
+    pub aliases: BTreeMap<String, String>,
 }
 
 /// The dtype a block-quantized tensor dequantizes to on another engine than candle: the one asked for, else f32 on the

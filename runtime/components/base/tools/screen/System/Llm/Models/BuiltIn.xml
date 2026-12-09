@@ -205,11 +205,10 @@ along with this software (see the LICENSE.md file). If not, see
                             condition="running &amp;&amp; loaded" parameter-map="{localModelId: localModelId}"/>
                     <container-dialog id="TryModel_${localModelId}" type="default" button-text="Try it" icon="sym_o_science" width="600"
                             title="Try ${localModelId}" condition="running &amp;&amp; canTry">
-                        <label type="p" condition="mode === 'chat'" text="Trying a chat model here is not built yet."/>
-                        <section name="TryForm" condition="mode !== 'chat'"><widgets>
+                        <section name="TryForm"><widgets>
                         <form-single name="TryModel_${localModelId}" transition="tryModel">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
-                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : 'Text'}">
+                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : 'Text'}">
                                 <text-area rows="3" cols="60"/></conditional-field><default-field><ignored/></default-field></field>
                             <field name="labels"><conditional-field condition="mode === 'classify'" title="Labels" tooltip="Separated by commas">
                                 <text-line size="50"/></conditional-field><default-field><ignored/></default-field></field>

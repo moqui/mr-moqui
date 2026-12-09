@@ -627,13 +627,18 @@ impl Decoder for FakeDecoder {
                 delta: text(event.get("delta")).unwrap_or_default(),
             }),
             "tool_end" => out.push(ProviderEvent::ToolEnd { index }),
-            "usage" => out.push(ProviderEvent::Usage(Usage {
-                input: count(event.get("input")),
-                cached_input: count(event.get("cached_input")),
-                cache_write: count(event.get("cache_write")),
-                output: count(event.get("output")),
-                reasoning: count(event.get("reasoning")),
-            })),
+            "usage" => {
+                out.push(ProviderEvent::Usage(Usage {
+                    input: count(event.get("input")),
+                    cached_input: count(event.get("cached_input")),
+                    cache_write: count(event.get("cache_write")),
+                    output: count(event.get("output")),
+                    reasoning: count(event.get("reasoning")),
+                }));
+                if event.get("estimated").and_then(Json::as_bool) == Some(true) {
+                    out.push(ProviderEvent::UsageEstimated);
+                }
+            }
             "finish" => {
                 self.done = true;
                 let reason = text(event.get("reason")).unwrap_or_default();

@@ -33,7 +33,7 @@ use super::{class, func, getter, Fail, Ml, Res};
 use crate::ops;
 use crate::ops::linear::LinearWeight;
 use crate::tensor::{DType, Tensor};
-use crate::weights::Hold;
+use crate::weights::{Hold, Weight};
 
 /// The classes of `ec.ml.nn`.
 pub(crate) const CLASSES: &[&str] = &[
@@ -70,6 +70,11 @@ pub(crate) enum Module {
         weight: Tensor,
         /// The dtype rows are given at when the table is held at another (`hold: 'file'`).
         out: Option<DType>,
+    },
+    /// A GGUF's quantized token embeddings, kept quantized: only the rows looked up are dequantized (a candle
+    /// escape: candle's quantized embedding).
+    QEmbedding {
+        weight: std::sync::Arc<candle_core::quantized::QTensor>,
     },
     LayerNorm {
         weight: Option<Tensor>,
@@ -142,7 +147,7 @@ impl Module {
             | Module::RmsNorm { weight, .. }
             | Module::GroupNorm { weight, .. }
             | Module::BatchNorm { weight, .. } => weight.clone(),
-            Module::Lstm(_) | Module::Decoder(_) => None,
+            Module::Lstm(_) | Module::Decoder(_) | Module::QEmbedding { .. } => None,
         }
     }
 
@@ -179,6 +184,18 @@ fn folded_weight(d: &Dict) -> Res<Option<Tensor>> {
         }
     }
     Ok(None)
+}
+
+/// Rows of a quantized embedding by index, in the input's shape, dequantized to f32 (only those rows).
+fn q_embedding(ids: &Tensor, q: &candle_core::quantized::QTensor) -> Res<Tensor> {
+    let e = |e: crate::tensor::Error| Fail::Ml(crate::Error::op("embedding", &[("input", ids)], e));
+    let Some(c) = ids.as_candle() else {
+        return Err(Fail::Type(
+            "embedding: a quantized embedding takes ids on candle's device".to_string(),
+        ));
+    };
+    let rows = q.embedding(c).map_err(crate::tensor::Error::from).map_err(e)?;
+    Tensor::from_candle(rows).map_err(e)
 }
 
 fn required_weight(d: &Dict, prefix: &str, class: &str) -> Res<Tensor> {
@@ -226,6 +243,11 @@ fn make(s: &mut Scope<'_>, class: &str, d: &Dict, prefix: &str, opts: Option<&Ob
             Module::ConvTranspose1d { weight, args }
         }
         "Embedding" => match get_string(s, opts, "hold")?.as_deref() {
+            // a table held quantized (a GGUF's) stays so, only the rows looked up dequantized, whatever the hold
+            Some("load" | "file") | None if d.has("weight") && d.is_quantized("weight")? => match d.weight("weight")? {
+                Weight::Quantized(weight) => Module::QEmbedding { weight },
+                Weight::Dense(weight) => Module::Embedding { weight, out: None },
+            },
             // the table as the file holds it (a quantizing load's bf16, half of f32's bytes), rows given at the load's
             None | Some("load") => Module::Embedding {
                 weight: required_weight(d, prefix, class)?,
@@ -386,6 +408,7 @@ fn forward(s: &mut Scope<'_>, ml: &Ml, m: &Module) -> Res<Value> {
             conv_apply(s, &x, weight, args, *n, if *n == 1 { "Conv1d" } else { "Conv2d" })?
         }
         Module::ConvTranspose1d { weight, args } => conv_transpose_apply(s, &x, weight, args)?,
+        Module::QEmbedding { weight } => q_embedding(&x, weight)?,
         Module::Embedding { weight, out } => {
             let rows = embedding(&x, weight)?;
             match out {

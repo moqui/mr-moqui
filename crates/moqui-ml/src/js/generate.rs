@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Generating (plans/Machine-Learning.md §2.1.2): `KVCache` (keys and values grown in place along a dim),
+//! Generating (plans/Machine-Learning.md §2.1.2, §2.11): `KVCache` (keys and values grown in place along a dim),
 //! `sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})` and a seeded `Sampler` for a
-//! decoding loop, and `chat_template(template, messages, {tools, add_generation_prompt, ...extra})`.
+//! decoding loop, `chat_template(template, messages, {tools, add_generation_prompt, ...extra})`, and `Grammar`, output
+//! held to a JSON schema or a tool call by a mask on the logits (crate::grammar).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,12 +23,14 @@ use std::rc::Rc;
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{
-    arg_string, arg_tensor, arg_usize, array_items, get, get_num, is_array, num_of, numbers_of, options_of, opts_at,
-    value_array,
+    arg_string, arg_tensor, arg_usize, array_items, get, get_bool, get_num, is_array, num_of, numbers_of, options_of,
+    opts_at, value_array,
 };
 use super::tensor::{storages_bytes, wrap};
 use super::{class, func, getter, Fail, Ml, Res};
+use crate::grammar::{Grammar, Spec};
 use crate::ops::{KVCache, SampleOptions, Sampler};
+use crate::tokenizer::Tokenizer;
 
 pub(crate) struct Cache(pub(crate) RefCell<KVCache>);
 
@@ -124,6 +127,47 @@ fn draw(s: &mut Scope<'_>, rng: &mut Sampler, o: Option<&ObjectRef>) -> Res<Valu
     }
     let values: Vec<f64> = ids.iter().map(|&i| f64::from(i)).collect();
     super::convert::number_array(s, &values)
+}
+
+fn this_grammar(s: &mut Scope<'_>, what: &str) -> Res<Rc<RefCell<Grammar>>> {
+    s.this_host_data::<RefCell<Grammar>>()?
+        .ok_or_else(|| Fail::Type(format!("Grammar.{what}: the receiver is not a Grammar")))
+}
+
+/// A grammar's spec from its options (argument 2): `{schema}`, or `{tools: [{name, parameters}], name_key, args_key}`
+/// (a tool may also be given as Chat Completions' `{type: 'function', function: {name, parameters}}`).
+fn grammar_spec(s: &mut Scope<'_>) -> Res<Spec> {
+    let value = s.arg(1);
+    let json = crate::session::convert::js_to_json(s, &value).map_err(Fail::Type)?;
+    if let Some(schema) = json.get("schema") {
+        return Ok(Spec::Schema(schema.clone()));
+    }
+    let Some(tools) = json.get("tools").and_then(serde_json::Value::as_array) else {
+        return Err(Fail::Type("Grammar: give {schema} or {tools}".to_string()));
+    };
+    let mut list = Vec::with_capacity(tools.len());
+    for tool in tools {
+        let tool = tool.get("function").unwrap_or(tool);
+        let Some(name) = tool.get("name").and_then(serde_json::Value::as_str) else {
+            return Err(Fail::Type("Grammar: each tool needs a name".to_string()));
+        };
+        let parameters = tool.get("parameters").cloned().unwrap_or(serde_json::Value::Null);
+        list.push((name.to_string(), parameters));
+    }
+    if list.is_empty() {
+        return Err(Fail::Type("Grammar: no tools".to_string()));
+    }
+    let key = |k: &str, default: &str| {
+        json.get(k)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(default)
+            .to_string()
+    };
+    Ok(Spec::Tools {
+        tools: list,
+        name_key: key("name_key", "name"),
+        args_key: key("args_key", "arguments"),
+    })
 }
 
 /// A JavaScript value as a template value: objects keep their key order.
@@ -230,10 +274,25 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let n = cache.0.borrow().max_len();
         Ok(Value::number(n as f64))
     })?;
-    func(context, ml, &proto, "truncate", 1, |s, _| {
+    getter(context, ml, &proto, "capacity", |s, _| {
+        let cache = this_cache(s, "capacity")?;
+        let n = cache.0.borrow().capacity();
+        Ok(Value::number(n as f64))
+    })?;
+    getter(context, ml, &proto, "bytes", |s, _| {
+        let cache = this_cache(s, "bytes")?;
+        let n = cache.0.borrow().bytes();
+        Ok(Value::number(n as f64))
+    })?;
+    func(context, ml, &proto, "truncate", 2, |s, _| {
         let cache = this_cache(s, "truncate")?;
         let n = arg_usize(s, 0, "KVCache.truncate")?;
-        cache.0.borrow_mut().truncate(n);
+        let o = opts_at(s, 1)?;
+        if get_bool(s, o.as_ref(), "in_place", false)? {
+            cache.0.borrow_mut().truncate_in_place(n);
+        } else {
+            cache.0.borrow_mut().truncate(n);
+        }
         if let Some(this) = this_object(s) {
             size_cache(s, &this, &cache)?;
         }
@@ -296,6 +355,69 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let out = draw(s, &mut state, o.as_ref());
         *rng.borrow_mut() = state;
         out
+    })?;
+
+    let grammar_proto = ml.protos.grammar.clone();
+    let made_grammar = grammar_proto.clone();
+    class(context, ml, target, "Grammar", 2, &grammar_proto, move |s, _| {
+        let Some(tokenizer) = s.arg_host_data::<Tokenizer>(0)? else {
+            return Err(Fail::Type("Grammar: argument 1 must be an ec.ml.tokenizer".to_string()));
+        };
+        let spec = grammar_spec(s)?;
+        let grammar =
+            Grammar::new(&spec, tokenizer.grammar_vocab()).map_err(|why| Fail::Range(format!("Grammar: {why}")))?;
+        Ok(Value::Object(
+            s.new_host_object(RefCell::new(grammar), Some(&made_grammar))?,
+        ))
+    })?;
+    func(context, ml, &grammar_proto, "mask", 1, |s, ml| {
+        let g = this_grammar(s, "mask")?;
+        let logits = arg_tensor(s, 0, "Grammar.mask")?;
+        let e = |e: crate::tensor::Error| Fail::Ml(crate::Error::op("Grammar.mask", &[("logits", &logits)], e));
+        let dims = logits.dims().to_vec();
+        let vocab = dims.last().copied().unwrap_or(0);
+        let mut values: Vec<f32> = logits
+            .to_dtype(crate::tensor::DType::F32)
+            .and_then(|t| t.flatten_all())
+            .and_then(|t| t.to_vec1::<f32>())
+            .map_err(e)?;
+        // none allowed (alternatives past the matcher's limit dropped): the logits as they are, never a dead mask
+        let Some(allowed) = g.borrow().allowed_or_none() else {
+            return wrap(s, ml, logits.clone());
+        };
+        for row in values.chunks_mut(vocab.max(1)) {
+            for (i, logit) in row.iter_mut().enumerate() {
+                if !allowed.get(i).copied().unwrap_or(false) {
+                    *logit = f32::NEG_INFINITY;
+                }
+            }
+        }
+        let masked = crate::tensor::Tensor::from_vec(values, dims.as_slice(), &logits.device())
+            .and_then(|t| t.to_dtype(logits.dtype()))
+            .map_err(e)?;
+        wrap(s, ml, masked)
+    })?;
+    func(context, ml, &grammar_proto, "accept", 1, |s, _| {
+        let g = this_grammar(s, "accept")?;
+        let id = arg_usize(s, 0, "Grammar.accept")?;
+        let accepted = g.borrow_mut().accept(id as u32);
+        Ok(Value::Bool(accepted))
+    })?;
+    func(context, ml, &grammar_proto, "accept_text", 1, |s, _| {
+        let g = this_grammar(s, "accept_text")?;
+        let text = arg_string(s, 0, "Grammar.accept_text")?;
+        let accepted = g.borrow_mut().accept_bytes(text.as_bytes());
+        Ok(Value::Bool(accepted))
+    })?;
+    func(context, ml, &grammar_proto, "reset", 0, |s, _| {
+        let g = this_grammar(s, "reset")?;
+        g.borrow_mut().reset();
+        Ok(Value::Undefined)
+    })?;
+    getter(context, ml, &grammar_proto, "done", |s, _| {
+        let g = this_grammar(s, "done")?;
+        let done = g.borrow().done();
+        Ok(Value::Bool(done))
     })?;
 
     func(context, ml, target, "chat_template", 3, |s, _| {
