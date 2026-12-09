@@ -23,14 +23,17 @@ tcp = []
 # other crates' (the adapter, the apps).
 fake = ["tcp", "helper"]
 # The mesh helper protocol alone (src/helper/proto.rs, plans/archive/Chat-Mesh.md §4.9): JSON lines to a helper process
-# that drives a radio. Light enough for the helper (mr-gpl-helper) to link with default features off.
-helper-proto = ["dep:serde", "dep:serde_json"]
-# A radio driven by a helper process (src/helper/network.rs, CM11b): the MeshNetwork over the helper protocol, by
-# starting the helper the operator installed (mr-gpl-helper) as a process of its own and watching it. Nothing of the
-# helper is linked.
-helper = ["helper-proto", "dep:rustix"]
+# that drives a radio, on moqui-helper's framing. Light enough for the helper (mr-gpl-helper) to link with default
+# features off.
+helper-proto = ["dep:serde", "dep:serde_json", "dep:moqui-helper", "moqui-helper/proto"]
+# A radio driven by a helper process (src/helper/network.rs, CM11b): the MeshNetwork over the helper protocol, a layer
+# over moqui-helper's supervisor that starts the helper the operator installed (mr-gpl-helper) as a process of its own
+# and watches it. Nothing of the helper is linked.
+helper = ["helper-proto", "moqui-helper/process"]
 
 [dependencies]
+# The helper protocol's framing and the helper's supervisor (plans/Media.md §2.3), shared with the media helper.
+moqui-helper = { workspace = true, optional = true }
 serialport = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -39,10 +42,6 @@ sha2 = { workspace = true }
 tracing = { workspace = true }
 # A radio's private key zeroed when dropped (SecretKey).
 zeroize = { workspace = true }
-
-[target.'cfg(unix)'.dependencies]
-# The helper's process group killed as one (helper feature): rustix's safe kill_process_group, no unsafe here.
-rustix = { workspace = true, optional = true, features = ["process"] }
 
 [dev-dependencies]
 # The fake mesh tests (tests/fake_mesh.rs) run in every `cargo test`, not only with --features fake.

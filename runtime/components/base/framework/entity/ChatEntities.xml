@@ -1555,4 +1555,13 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </extend-entity>
     <!-- ========== end a radio running Meshtastic ========== -->
+
+    <!-- ========== Renditions of files a browser cannot show (plans/Media.md §2.1) ========== -->
+    <extend-entity entity-name="ChatAttachment" package="moqui.chat">
+        <field name="renditionLocation" type="text-medium"><description>A JPEG of a HEIC or HEIF photo, beside the file
+            as (file name).jpg (ChatServices make#AttachmentRendition): upright, sRGB, at most 2560 px a side, no EXIF.
+            The room shows it; the file downloads as it came. None in an encrypted room</description></field>
+        <field name="renditionSize" type="number-integer"><description>The rendition's bytes, counted with fileSize against
+            the uploader's chat@attachment-daily-bytes</description></field>
+    </extend-entity>
 </entities>

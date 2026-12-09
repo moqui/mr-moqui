@@ -20,7 +20,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   (`cargo install`, or the binary copied beside `moqui`). It is not bundled in mr-moqui's packages, as `signal-cli` is
   not.
 - **The helper links mr-moqui's protocol module**, a CC0 crate, by git: moqui-mesh with default features off and
-  `helper-proto` on, which brings only serde and serde_json (and moqui-mesh's own small dependencies). The helper's
+  `helper-proto` on, which brings only serde, serde_json and moqui-helper's framing (and moqui-mesh's own small
+  dependencies). The helper's
   `Cargo.toml` pins it to a mr-moqui revision; `./moq build` patches it to the checkout's own `crates/moqui-mesh`, so
   both sides of a build speak the same protocol.
 - **The server finds the helper** by `chat/mesh@helper-command`: by default `mr-gpl-helper` beside its own executable
@@ -155,18 +156,25 @@ The helper to mr-moqui:
 ## Code and tests
 
 - `crates/moqui-mesh/src/helper/proto.rs`: the types, `Request` and `FromHelper` with their `encode` and `decode`,
-  `read_line`, `LineSplitter` and `write_line`, `negotiate` and `HelperHello::agreed`, `contacts_lines` and
-  `ContactsCollector`, and the checks of each line. The dispatch on `type` is written out rather than left
-  to serde's tagged enums, which do not read numbers back under serde_json's `arbitrary_precision`.
+  `HelperHello::agreed`, `contacts_lines` and `ContactsCollector`, and the checks of each line. The dispatch on `type`
+  is written out rather than left to serde's tagged enums, which do not read numbers back under serde_json's
+  `arbitrary_precision`. The framing it re-exports (`read_line`, `LineSplitter`, `write_line`, `ProtoError`,
+  `negotiate`, `MAX_LINE`) and the envelope of a typed line are moqui-helper's `proto`, which the media helper's
+  protocol shares ([Media-Helper](Media-Helper.md)).
 - `crates/moqui-mesh/src/helper/proto_tests.rs`: every command and line round-tripped, unknown fields and types, bad
-  lines, the line limit and the bounded reader and splitter, version agreement, a long contact list split and capped,
-  channels without keys, required fields, the checks, a PKC message's key, errors that echo no values
-  (`cargo test -p moqui-mesh --lib helper`).
-- `crates/moqui-mesh/src/helper/network.rs` (feature `helper`): mr-moqui's side, the helper started, its hello checked,
-  commands answered by id within their time, events mapped to `MeshEvent` (a direct message's `sender_key` only from a
-  `pkc` message's key; a `delivery` as `Acknowledged`, `Relayed` or `NotDelivered`), its log kept, its input written by
-  a thread of its own through a bounded queue, its environment cut to the path, home, locale and log filter, and the
-  helper started again with backoff when it ends or stops answering (killed with its process group); `crates/moqui-mesh/src/fake/helper.rs` (feature `fake`): a fake helper of
-  mr-moqui's own over in-memory pipes (`cargo test -p moqui-mesh --lib helper::network`).
+  lines, the line limit, version agreement, a long contact list split and capped, channels without keys, required
+  fields, the checks, a PKC message's key, errors that echo no values (`cargo test -p moqui-mesh --lib helper`); the
+  bounded reader and splitter are tested in moqui-helper (`cargo test -p moqui-helper --lib proto`).
+- `crates/moqui-mesh/src/helper/network.rs` (feature `helper`): mr-moqui's side, a layer over moqui-helper's
+  supervisor: its hello checked, commands answered by id within their time, events mapped to `MeshEvent` (a direct
+  message's `sender_key` only from a `pkc` message's key; a `delivery` as `Acknowledged`, `Relayed` or
+  `NotDelivered`), and its watchdog, hung after three commands in a row with no answer; `crates/moqui-mesh/src/fake/helper.rs`
+  (feature `fake`): a fake helper of mr-moqui's own over in-memory pipes (`cargo test -p moqui-mesh --lib
+  helper::network`).
+- `crates/moqui-helper/src/process/` (moqui-helper's feature `process`): the supervisor both helpers share, the helper
+  started with its environment cut to the path, home, locale and log filter, its input written by a thread of its own
+  through a bounded queue, its log kept, and started again with backoff when it ends or its layer's watchdog takes it
+  as hung (killed with its process group); `crates/moqui-helper/src/lookup.rs`: where the program is found
+  (`cargo test -p moqui-helper`).
 - The helper's side, and its fake device, are in mr-gpl-helper; mr-moqui's driver (CM11b) is tested against a
   fake helper of its own.

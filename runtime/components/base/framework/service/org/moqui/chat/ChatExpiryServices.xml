@@ -61,7 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="ViewOnceFile">
         <description>The file of a view-once message, for the download transition (which sends the location, not cached): for a
-            recipient in the window of their open#ViewOnce, each download counted (3 at most). Else not found.</description>
+            recipient in the window of their open#ViewOnce, each download counted (3 at most). Else not found. A HEIC with a
+            JPEG rendition (ChatServices make#AttachmentRendition) gives the rendition, which is what is shown.</description>
         <in-parameters>
             <parameter name="chatAttachmentId" required="true"/>
             <parameter name="nowMillis" type="Long"/>

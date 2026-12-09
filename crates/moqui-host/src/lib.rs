@@ -135,6 +135,13 @@ pub mod logging;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 #[doc(hidden)]
 pub mod lsp;
+// Media jobs (plans/Media.md §2.3): the media helpers and org.moqui.media.MediaServices; without the media feature the
+// services answer not available.
+#[cfg(feature = "media")]
+pub mod media;
+#[cfg(not(feature = "media"))]
+#[path = "media_off.rs"]
+pub mod media;
 mod monitor;
 #[cfg(feature = "pdf")]
 pub mod pdf;
@@ -2433,6 +2440,8 @@ fn boot_server_factory(
     // the Assist presenter's browser tool and its workers (calls/presenter@enabled)
     #[cfg(feature = "presenter")]
     presenter::install(&factory);
+    // the media helpers (media@enabled), so System › Monitor › Media and the readiness check know whether one answers
+    media::install(&factory);
     #[cfg(feature = "print")]
     ipp::install();
     // call media (media-server@enabled), after the cluster so the node registers under its instance id; phone calls
@@ -2529,6 +2538,8 @@ impl Drop for ServeProcess {
         if let Some(factory) = &self.factory {
             factory.shutdown();
         }
+        // the media helpers: their input closed, each killed after its grace
+        media::stop();
         self.pass_sender.take();
         self.pdf.take();
         if let Some(listeners) = self.listeners.take() {
@@ -2639,6 +2650,7 @@ pub fn build_features() -> Vec<&'static str> {
         ("rtc", cfg!(feature = "rtc")),
         ("ml", cfg!(feature = "ml")),
         ("presenter", cfg!(feature = "presenter")),
+        ("media", cfg!(feature = "media")),
         ("sip", cfg!(feature = "sip")),
         ("xmpp", cfg!(feature = "xmpp")),
         ("edge", cfg!(feature = "edge")),

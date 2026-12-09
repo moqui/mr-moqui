@@ -63,6 +63,11 @@ fn memory_tree_finds_children_under_a_matching_directory() {
         ("clip.mp4", "video/mp4"),
         ("memo.wav", "audio/wav"),
         ("photo.webp", "image/webp"),
+        ("IMG_0001.HEIC", "image/heic"),
+        ("photo.heif", "image/heif"),
+        ("scan.tif", "image/tiff"),
+        ("scan.tiff", "image/tiff"),
+        ("icon.bmp", "image/bmp"),
         // a map archive, binary so never compressed (is_text_content_type)
         ("us.pmtiles", "application/vnd.pmtiles"),
     ] {

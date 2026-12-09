@@ -492,57 +492,6 @@ fn a_key_on_two_nodes_is_refused_until_a_pkc_message_settles_it() {
     network.send_direct(&ann_key, "again", 0, 0).unwrap();
 }
 
-/// A helper's kill takes its process group (CM11b review): what it started goes with it.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_kill_takes_the_helpers_process_group() {
-    let spawn = CommandSpawn {
-        program: "sh".to_string(),
-    };
-    let mut process = spawn
-        .spawn(&["-c".to_string(), "sleep 30 & echo $!; wait".to_string()])
-        .unwrap();
-    let mut out = BufReader::new(process.stdout);
-    let pid = match read_line(&mut out).unwrap() {
-        ReadLine::Line(line) => line.trim().to_string(),
-        other => panic!("no pid: {other:?}"),
-    };
-    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
-    assert!(proc.exists());
-    process.child.kill();
-    let until = Instant::now() + WAIT;
-    loop {
-        // gone, or a zombie waiting for init
-        let state = std::fs::read_to_string(proc.join("stat")).unwrap_or_default();
-        if state.is_empty() || state.split_whitespace().nth(2) == Some("Z") {
-            break;
-        }
-        assert!(Instant::now() < until, "the helper's child {pid} was killed");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// The helper's environment is the path, home, locale and log filter only (CM11b review).
-#[cfg(target_os = "linux")]
-#[test]
-fn a_helper_keeps_only_the_path_home_locale_and_log_filter_of_the_environment() {
-    let spawn = CommandSpawn {
-        program: "sh".to_string(),
-    };
-    let mut process = spawn.spawn(&["-c".to_string(), "env | sort".to_string()]).unwrap();
-    let mut seen = String::new();
-    process.stdout.read_to_string(&mut seen).unwrap();
-    for line in seen.lines() {
-        let name = line.split('=').next().unwrap_or_default();
-        assert!(
-            KEPT_ENV.contains(&name) || name.starts_with("LC_") || name == "PWD" || name == "SHLVL" || name == "_",
-            "{name} reached the helper"
-        );
-    }
-    assert!(seen.lines().any(|line| line.starts_with("PATH=")));
-    process.child.kill();
-}
-
 /// Acceptance: the real helper, `MOQUI_GPL_HELPER` its path (mr-gpl-helper, installed or built apart; never linked),
 /// pointed at a TCP port nothing listens on: it answers the hello at once with its name, version and network, this side
 /// agrees, and with no radio the link stays down; closing its input ends it. Its fake radio is a library of its own

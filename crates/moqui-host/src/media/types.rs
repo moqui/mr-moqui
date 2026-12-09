@@ -1,0 +1,252 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The media module's API types, the same in a build with the `media` feature and without it (`media_off.rs`), so
+//! the services ([`super::services`]) and their callers need no `cfg` of their own.
+
+/// Why a media job failed, or did not run; [`JobError::reason_code`] is what a service answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobError {
+    /// No helper can take it: off, not installed, refused, not in this build (why).
+    NotAvailable(String),
+    /// The queue is full.
+    Busy,
+    /// Past its time limit, or waited past it in the queue.
+    Timeout(String),
+    /// The helper went over its memory limit.
+    Memory(String),
+    /// No progress for the quiet time.
+    Stuck(String),
+    /// The helper ended while it ran.
+    Crashed(String),
+    /// The helper answered an error: its code (docs/interfaces/Media-Helper.md "Errors") and message.
+    Helper { code: String, message: String },
+    /// A preset that is neither a built-in nor an admin's in the conf.
+    UnknownPreset(String),
+    /// The source is not there (or not a file).
+    NotFound,
+    /// Too little free disk space under the helpers' root for the source and a margin.
+    NoSpace,
+    /// This side refused it: an input too large, an output outside the work directory.
+    Refused(String),
+    /// Anything else on this side (a directory not made, a file not stored).
+    Failed(String),
+}
+
+impl JobError {
+    /// The service's `reasonCode`.
+    pub fn reason_code(&self) -> &'static str {
+        match self {
+            JobError::NotAvailable(_) => "notAvailable",
+            JobError::Busy => "busy",
+            JobError::Timeout(_) => "timeout",
+            JobError::Memory(_) => "memory",
+            JobError::Stuck(_) => "stuck",
+            JobError::Crashed(_) => "crashed",
+            JobError::Helper { code, .. } => match code.as_str() {
+                "bad_input" => "badInput",
+                "unsupported" | "not_available" => "unsupported",
+                "refused" | "bad_request" => "refused",
+                "busy" => "busy",
+                "timeout" => "timeout",
+                "cancelled" => "cancelled",
+                _ => "failed",
+            },
+            JobError::UnknownPreset(_) => "unknownPreset",
+            JobError::NotFound => "notFound",
+            JobError::NoSpace => "noSpace",
+            JobError::Refused(_) => "refused",
+            JobError::Failed(_) => "failed",
+        }
+    }
+
+    /// The fixed message a service's caller is given for its reason code: nothing of the server's paths, locations or
+    /// the helper's own words, which stay in the log and System › Monitor › Media's failures ([`JobError::message`]).
+    pub fn caller_message(&self) -> &'static str {
+        match self.reason_code() {
+            "notAvailable" => "Media processing is not available on this server",
+            "busy" => "Media processing is busy; try again later",
+            "timeout" => "The media job took longer than its time limit",
+            "memory" => "The media job went over its memory limit",
+            "stuck" => "The media job stopped making progress",
+            "crashed" => "The media job ended unexpectedly",
+            "badInput" => "The file is not media this server can read",
+            "unsupported" => "This server's media processing cannot make that",
+            "cancelled" => "The media job was cancelled",
+            "unknownPreset" => "That is not a media preset of this server",
+            "notFound" => "File not found",
+            "noSpace" => "There is not enough free disk space for the media job",
+            "refused" => "The media job was refused",
+            _ => "The media job failed",
+        }
+    }
+
+    /// The message for the log and the Monitor's failures: the rule broken; a caller is given [`caller_message`].
+    ///
+    /// [`caller_message`]: JobError::caller_message
+    pub fn message(&self) -> String {
+        match self {
+            JobError::NotAvailable(why) => format!("Media processing is not available: {why}"),
+            JobError::Busy => "Media processing is busy: too many jobs are waiting; try again later".to_string(),
+            JobError::Timeout(why)
+            | JobError::Memory(why)
+            | JobError::Stuck(why)
+            | JobError::Crashed(why)
+            | JobError::Refused(why)
+            | JobError::Failed(why) => why.clone(),
+            JobError::Helper { code, message } => format!("The media helper failed the job ({code}): {message}"),
+            JobError::UnknownPreset(name) => format!("{name} is not a media preset of this server"),
+            JobError::NotFound => "File not found".to_string(),
+            JobError::NoSpace => "there is not enough free disk space under the media helpers' root".to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for JobError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+/// A media job's source: a resource location, and the version to read where the storage keeps versions (its current
+/// one when none is named).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaSource {
+    pub location: String,
+    pub version_name: Option<String>,
+    /// How long the caller waits in the queue for a helper, seconds (held to the job time limit); 30 when none. A
+    /// long job is run asynchronously by its caller rather than waited for.
+    pub queue_wait_seconds: Option<u64>,
+}
+
+/// The queue wait when a caller names none.
+pub const QUEUE_WAIT_SECONDS: u64 = 30;
+
+/// The typed parameters of a transcode or a variant (docs/interfaces/Media-Helper.md "Commands", `params`): each left
+/// out takes the preset's own. Never an FFmpeg option.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaParams {
+    pub max_width: Option<u32>,
+    pub max_height: Option<u32>,
+    pub video_kbps: Option<u32>,
+    pub audio_kbps: Option<u32>,
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+    pub sample_rate: Option<u32>,
+    pub loudness: bool,
+}
+
+/// What a probe found, with the figures a caller shows most.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProbeResult {
+    /// The whole answer, camel case: `container`, `durationMs`, `bitRate`, `streams`, `tags`, `chapters`, `coverArt`.
+    pub info: serde_json::Value,
+    pub duration_ms: Option<u64>,
+    pub has_video: bool,
+    pub has_audio: bool,
+    /// The first video stream's size.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// A thumbnail or a variant kept under `media@variant-location`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredMedia {
+    pub location: String,
+    pub content_type: String,
+    /// Made by this call (not found kept, or made by another call it waited for).
+    pub made: bool,
+    /// What the helper said of it, when this call made it.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_ms: Option<u64>,
+    pub at_ms: Option<u64>,
+}
+
+/// A waveform's peaks of a source (`get#MediaPeaks`): each 0 to 255, evenly over the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeaksResult {
+    pub peaks: Vec<u8>,
+    pub duration_ms: u64,
+    /// Made by this call; false when kept (or made by another call it waited for).
+    pub made: bool,
+}
+
+/// The peaks a caller gets when it names no count, and the fewest and most it may ask for.
+pub const PEAKS_DEFAULT: u32 = 200;
+pub const PEAKS_MIN: u32 = 16;
+pub const PEAKS_MAX: u32 = 2000;
+
+/// A file a transcode made and stored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Transcoded {
+    pub content_type: String,
+    pub bytes: u64,
+    pub duration_ms: Option<u64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub container: String,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+}
+
+/// What the media jobs say of themselves (System › Monitor › Media, `get#MediaStatus`).
+#[derive(Clone, Debug, Default)]
+pub struct MediaStatus {
+    /// This build has the `media` feature.
+    pub built: bool,
+    pub enabled: bool,
+    /// The helper's program as looked up.
+    pub program: String,
+    pub pool: Option<PoolStatusView>,
+    pub settings: Option<MediaSettingsView>,
+}
+
+/// The pool's status.
+#[derive(Clone, Debug, Default)]
+pub struct PoolStatusView {
+    /// `ready` (a helper said hello), `starting` or `unavailable`.
+    pub state: String,
+    pub reason: Option<String>,
+    pub helper: String,
+    pub helper_version: String,
+    pub ffmpeg: String,
+    pub decoders: Vec<String>,
+    pub encoders: Vec<String>,
+    pub hwaccels: Vec<String>,
+    pub presets: Vec<String>,
+    pub workers: usize,
+    pub ready_workers: usize,
+    pub running: usize,
+    pub queued: usize,
+    pub completed: u64,
+    pub failed: u64,
+    /// `(milliseconds since the epoch, kind, message)`, oldest first.
+    pub failures: Vec<(i64, String, String)>,
+    pub log: Vec<String>,
+}
+
+/// The settings the status shows.
+#[derive(Clone, Debug, Default)]
+pub struct MediaSettingsView {
+    pub workers: usize,
+    pub queue: usize,
+    pub job_timeout_seconds: u64,
+    pub memory_limit_mb: u64,
+    pub max_input_mb: u64,
+    pub hwaccel: Vec<String>,
+    pub web_format: String,
+    pub variant_location: String,
+    pub variant_days: u64,
+}

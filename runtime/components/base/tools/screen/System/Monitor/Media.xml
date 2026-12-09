@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- Monitor › Media (plans/Media.md §2.3, docs/tools/Monitoring.md "Media"): the media helpers' state from
+    org.moqui.media.MediaServices.get#MediaStatus: whether a helper answers, its versions, codecs and hardware, the jobs
+    running and waiting, and the last failures. Read only; the settings are the conf's media element. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Media" default-menu-index="19" default-menu-group="Health" menu-image="sym_o_movie" menu-image-type="icon">
+    <actions><script><![CDATA[
+        const status = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaStatus').call()?.status || {}
+        const say = (text) => ec.l10n.localize(text)
+        const states = {ready: 'A media helper answers', starting: 'The media helpers are starting',
+            unavailable: 'No media helper answers', off: 'Media processing is off (media@enabled)',
+            notBuilt: 'Media processing is not in this build'}
+        stateText = say(states[status.state] || String(status.state || ''))
+        reasonText = status.reason ? String(status.reason) : null
+        const settings = status.settings || {}
+        const list = (value) => Array.from(value || []).join(', ')
+        summaryList = [
+            {name: say('Program'), value: status.program || ''},
+            {name: say('Helper'), value: [status.helper, status.helperVersion].filter((part) => part).join(' ')},
+            {name: say('FFmpeg'), value: status.ffmpeg || ''},
+            {name: say('Hardware'), value: list(status.hwaccels) || say('none')},
+            {name: say('Workers'), value: `${status.readyWorkers || 0} / ${status.workers || 0}`},
+            {name: say('Jobs running'), value: String(status.running || 0)},
+            {name: say('Jobs waiting'), value: `${status.queued || 0} / ${settings.queue ?? ''}`},
+            {name: say('Done, failed'), value: `${status.completed || 0}, ${status.failed || 0}`},
+            {name: say('Limits'), value: `${settings.jobTimeoutSeconds ?? ''} s, ${settings.memoryLimitMb ?? ''} MiB, ${settings.maxInputMb ?? ''} MiB in`},
+            {name: say('Web format'), value: settings.webFormat || ''},
+            {name: say('Variants'), value: `${settings.variantLocation || ''}, ${settings.variantDays ?? ''} days`}
+        ].filter((row) => row.value !== '')
+        codecList = [
+            {kind: say('Decoders'), names: list(status.decoders)},
+            {kind: say('Encoders'), names: list(status.encoders)},
+            {kind: say('Presets'), names: list(status.presets)}
+        ].filter((row) => row.names)
+        failureList = Array.from(status.failures || [])
+        logList = Array.from(status.log || []).slice(-20).map((line) => ({line}))
+    ]]></script></actions>
+    <widgets>
+        <label text="Media helpers" type="h4"/>
+        <label text="${stateText}" type="p"/>
+        <section name="Reason" condition="reasonText"><widgets><label text="${reasonText}" type="p"/></widgets></section>
+        <label text="Video and audio are probed, thumbnailed and transcoded by mr-gpl-helper media, a separate program that links FFmpeg. Without it, previews and variants of media are left out and everything else works." type="p"/>
+        <form-list name="MediaSummary" list="summaryList" skip-form="true">
+            <field name="name"><default-field title=""><display/></default-field></field>
+            <field name="value"><default-field title=""><display/></default-field></field>
+        </form-list>
+        <form-list name="MediaCodecs" list="codecList" skip-form="true">
+            <field name="kind"><default-field title=""><display/></default-field></field>
+            <field name="names"><default-field title=""><display/></default-field></field>
+        </form-list>
+        <label text="Recent failures" type="h5"/>
+        <form-list name="MediaFailures" list="failureList" skip-form="true">
+            <field name="date"><default-field title="When"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
+            <field name="kind"><default-field><display/></default-field></field>
+            <field name="message"><default-field><display/></default-field></field>
+        </form-list>
+        <label text="Helper log" type="h5"/>
+        <form-list name="MediaLog" list="logList" skip-form="true">
+            <field name="line"><default-field title=""><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

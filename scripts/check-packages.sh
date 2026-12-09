@@ -4,10 +4,10 @@
 # Lite, Maximal (with and without the dev tools) and Enterprise packages of the binary, the host with no features (`cargo lint-min`) and with only
 # the terminal client (the client-only build of `moqui tui --server`) and with only the SMTP listener (which shares the
 # SSH server's request worker handoff and must build without SSH) and with only phone calls (sip, with the call media it
-# joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan), the vault crate natively and as its wasm module (whose
+# joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan) and with only media processing (media), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
-# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); the drivers with no
+# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); the drivers with no
 # database client, with their tests; the mail crate without imap (the send half alone, as Lite links it); the
 # terminal client on its own feature sets (the model alone is what moqui-core's tests link); the lib crate with only its
 # container driver and its fake engine (docker-fake), with its tests and opt-in test; then the scripted TUI
@@ -42,6 +42,8 @@ run -p moqui-host --no-default-features --features lan --all-targets "$@"
 run -p moqui-host --no-default-features --features presenter --all-targets "$@"
 # the built-in machine learning engine alone (ml, with llm; plans/Machine-Learning.md D18)
 run -p moqui-host --no-default-features --features ml --all-targets "$@"
+# media processing alone (media: the media helpers' pool on moqui-helper and moqui-media; plans/Media.md §2.3)
+run -p moqui-host --no-default-features --features media --all-targets "$@"
 # the agent runtime and its tests without the engine (the workspace lint builds it with ml, as the host does)
 run -p moqui-llm --all-targets "$@"
 run -p moqui-vault --no-default-features --all-targets "$@"
@@ -73,6 +75,8 @@ if grep -vxE 'burn-pack|burn-cubecl-fusion|cubecl-environment' <<<"$cbor_by" | g
     exit 1
 fi
 run -p moqui-core --no-default-features --all-targets "$@"
+# the image module without its HEIC reader (images_heic_off.rs)
+run -p moqui-core --no-default-features --features image --all-targets "$@"
 run -p moqui-entity --all-targets "$@"
 run -p moqui-report --no-default-features --all-targets "$@"
 run -p moqui-devkit --all-targets "$@"
@@ -112,6 +116,14 @@ run -p moqui-channels --no-default-features --all-targets "$@"
 run -p moqui-channels --no-default-features --features imessage --all-targets "$@"
 # The mesh helper protocol alone, as the helper (mr-gpl-helper) links it.
 run -p moqui-mesh --no-default-features --features helper-proto --lib "$@"
+# The helpers' shared crate on each feature: the lookup alone, the framing (as the protocol crates link it for the
+# helper), and the supervisor.
+run -p moqui-helper --no-default-features --lib "$@"
+run -p moqui-helper --no-default-features --features proto --lib "$@"
+run -p moqui-helper --no-default-features --features process --all-targets "$@"
+# The media helper protocol alone, as the helper links it, and with its fake.
+run -p moqui-media --no-default-features --features helper-proto --lib "$@"
+run -p moqui-media --no-default-features --features fake --all-targets "$@"
 run -p moqui-drivers --all-targets "$@"
 run -p moqui-mail --no-default-features --all-targets "$@"
 run -p moqui-tui --no-default-features --features model --all-targets "$@"

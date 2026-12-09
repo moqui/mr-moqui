@@ -82,13 +82,14 @@ need_cef_build_tools() {
 }
 
 task_desktop() {
-    local command=dev release=
+    local command=dev release= with_gpl_helper=
     local -a cargo_args
     cargo_args=()
     while [ $# -gt 0 ]; do
         case $1 in
             dev | build) command=$1 ;;
             --release) release=1 ;;
+            --with-gpl-helper) with_gpl_helper=1 ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -124,7 +125,16 @@ task_desktop() {
         stage_client_shell "$ROOT/target/desktop-shell"
         stage_desktop_sidecar "$ROOT/target/desktop-bin"
         stage_desktop_notices "$app/Cargo.lock" "$ROOT/target/desktop-notices"
-        tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":["../../target/desktop-bin/moqui"]}}')
+        # the GPL helper beside the sidecar, where the server looks for it, only when asked (--with-gpl-helper,
+        # MOQ_PACKAGE_GPL_HELPER=1; off until plans/Media.md open point 1 is settled), its source offer in the notices
+        local external='"../../target/desktop-bin/moqui"'
+        if gpl_helper_packaged "$with_gpl_helper"; then
+            stage_desktop_gpl_helper "$ROOT/target/desktop-bin" "$ROOT/target/desktop-notices"
+            external="$external,\"../../target/desktop-bin/mr-gpl-helper\""
+        else
+            run_cmd rm -f "$ROOT/target/desktop-bin"/mr-gpl-helper-* "$ROOT/target/desktop-notices/mr-gpl-helper-SOURCE-OFFER.txt"
+        fi
+        tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
         local updater
         updater=$(desktop_updater_config) || exit 1
         [ -z "$updater" ] || tauri_args+=(--config "$updater")
@@ -714,6 +724,21 @@ stage_desktop_sidecar() {
     run_cmd cp "$bin" "$stage/moqui-$triple" || die "could not stage $(rel "$bin") for the bundle"
 }
 
+# The GPL helper (the Maximal package's, ./moq build --gpl-helper) in $1 as mr-gpl-helper-<host triple>, the name
+# bundle.externalBin looks for, so the bundle puts it beside the sidecar moqui, which looks for it there; its source
+# offer (GPL-3.0 §6) in the notices $2.
+stage_desktop_gpl_helper() {
+    local stage=$1 notices=$2 helper triple suffix=''
+    helper=$(gpl_helper_for_package release) || exit 1
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
+    ! moq_on_windows || suffix=.exe
+    run_cmd mkdir -p "$stage" "$notices" || die "could not create $(rel "$stage")"
+    run_cmd cp "$helper" "$stage/mr-gpl-helper-$triple$suffix" || die "could not stage $(rel "$helper") for the bundle"
+    dry_run || gpl_helper_source_offer "$notices/mr-gpl-helper-SOURCE-OFFER.txt" "$helper" ||
+        die "could not write the GPL helper's source offer"
+}
+
 # The client's shell, in $1, in the layout moqui_client::assets reads (crates/moqui-client/src/assets.rs): the shell's
 # page and scripts as shell/, and the webroot's client and the libraries the shell loads as webroot/js, webroot/css and
 # webroot/libs/<id>. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app
@@ -940,6 +965,9 @@ and the app has no updates:
 
 Options:
       --release        Optimized (build always is)
+      --with-gpl-helper  build: put the GPL helper (target/release/mr-gpl-helper) beside the sidecar,
+                       with its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=1. Off by
+                       default until plans/Media.md open point 1 (codec patents) is settled
 EOF
 }
 

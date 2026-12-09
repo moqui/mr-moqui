@@ -511,7 +511,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   smaller, and a PNG stays a PNG (made smaller only past 2048 px, so a screenshot keeps its sharp text); either way its
   metadata (EXIF, a PNG's text chunks, the GPS location among them) is gone. **This changes how Chat worked before, when
   every photo went at full size.** The file's chip in the composer has Original, which sends that photo as it is,
-  details and location included. A GIF, a video, and a photo the browser cannot read (HEIC on most) go as they are. In a
+  details and location included. A GIF and a video go as they are. A photo the browser cannot read (HEIC on most) goes
+  as it is too, and the server makes a JPEG of it (upright, at most 2560 px, no EXIF) that the room shows; the
+  original downloads as it came. In a
   room that goes out by text, the message's files share the text's total limit (Telnyx 1 MiB, Twilio 5 MB, Sinch 1 MiB,
   or the bridge's `maxMediaBytes`): each photo is fitted under its share, Original is offered only when the original
   fits, and a message whose files are still over the limit is not sent and says to send fewer at a time.

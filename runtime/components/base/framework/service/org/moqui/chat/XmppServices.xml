@@ -964,6 +964,8 @@ along with this software (see the LICENSE.md file). If not, see
             row.setFields({chatRoomId: chatRoomId, location: upload.location, fileName: upload.fileName, contentType: upload.contentType,
                 fileSize: upload.fileSize, uploadedByUserId: ec.user.userId, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
+            // a HEIC photo gets a JPEG rendition the room shows (plans/Media.md §2.1), under the chat root
+            ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
         ]]></script></actions>
     </service>
 

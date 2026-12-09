@@ -70,7 +70,8 @@ bundles it runs the script first.
 
 ### The GPL helper
 
-A radio running Meshtastic is driven by `mr-gpl-helper` ([Mesh-Helper](interfaces/Mesh-Helper.md)), GPL-3.0, from
+A radio running Meshtastic and media processing are driven by `mr-gpl-helper` ([Mesh-Helper](interfaces/Mesh-Helper.md),
+[Media-Helper](interfaces/Media-Helper.md)), GPL-3.0, from
 its own repository, [moqui/mr-gpl-helper](https://github.com/moqui/mr-gpl-helper). The server starts it as a process
 of its own and nothing of it is linked into moqui. Its clone lives at `helpers/mr-gpl-helper`, which mr-moqui's git
 ignores; `./moq git-pull` and `./moq git-status` include it, so it stays in lockstep as the component repositories do.
@@ -85,8 +86,10 @@ ignores; `./moq git-pull` and `./moq git-status` include it, so it stays in lock
   mr-moqui's `.cargo/config.toml` (its profiles and `[env]`). Cargo runs the build scripts of the clone and its
   dependencies, as for any crate: the clone is moqui's own repository.
 - The build patches the helper's `moqui-mesh` git dependency to this checkout's `crates/moqui-mesh`, so both sides
-  speak the protocol of the same tree. For that reason it builds without `--locked`. The patch rewrites the helper's
-  tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
+  speak the protocol of the same tree; `moqui-media` (the media helper's protocol,
+  [Media-Helper](interfaces/Media-Helper.md)) and `moqui-helper` (the framing both share) are patched the same way
+  when the helper's `Cargo.toml` names them, and otherwise come with the patched crate by its path. For that reason
+  it builds without `--locked`. The patch rewrites the helper's tracked `Cargo.lock`, and a trap puts the file back when cargo ends, fails or is interrupted. A lock that has
   changes of its own is never put back: the build warns and leaves it as cargo wrote it.
 - It links the binary beside moqui, as `target/<package>/mr-gpl-helper`. The server looks there first
   ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)).
@@ -98,10 +101,43 @@ protocol version"); `./moq build` brings it up to date.
 When the helper cannot be cloned or built, the build warns, naming it, and goes on; an interrupted one (Ctrl-C)
 stops the build. An offline build does not clone it.
 `--no-gpl-helper` (or `MOQ_GPL_HELPER=0`) skips it entirely and touches no GPL code. `--gpl-helper` (or
-`MOQ_GPL_HELPER=1`) builds it for any package, and then a failure stops the build. Nothing GPL is packaged: `./moq
-archive`, `podman/build.sh` (which builds with `--no-gpl-helper`) and the desktop app take moqui alone, and
-`crates/moqui-embedded/archive-excludes.txt` keeps out a copy put in the runtime. A server installed from a package
-gets the helper separately ([Run-Deploy, Optional services](Run-Deploy.md#optional-services)).
+`MOQ_GPL_HELPER=1`) builds it for any package, and then a failure stops the build.
+
+**The media subcommand** ([Media-Helper](interfaces/Media-Helper.md)), for a package with media (not Lite) and a helper
+whose `Cargo.toml` has the `media` feature:
+
+- First FFmpeg: the helper's `scripts/build-ffmpeg.sh target/gpl-helper/ffmpeg-<version>` (the version its
+  `FFMPEG_VERSION` pins), static, from pinned tarballs checked by their SHA-256. The script skips the build when its
+  stamp in the prefix matches its pins and flags, so it runs once, and again when they move. It needs a C toolchain,
+  make, cmake, ninja, meson, curl, nasm on x86-64, pkg-config and libclang (bindgen's); `./moq build` checks for
+  pkg-config and libclang first.
+- Then the helper with `--features media`, `PKG_CONFIG_PATH=<prefix>/lib/pkgconfig` and `FFMPEG_DIR` unset (with it,
+  ffmpeg-sys-next links FFmpeg's own libraries without the codec libraries). ffmpeg-sys-next copies the static
+  libraries into its own output and does not notice a prefix built again, so `cargo clean -p ffmpeg-sys-next` runs in
+  the helper's target first when the prefix's stamp is not the one the last helper build of that profile used
+  (`target/gpl-helper/ffmpeg-used-<profile>`).
+- When FFmpeg does not build, or the helper does not build with media, the build warns and builds the helper without
+  it, as other helper failures are handled; its media jobs then answer not available. A helper of before (no `media`
+  feature, no script) is built as it always was.
+- The operator's H.264 and AAC build (D22) is by hand: `scripts/build-ffmpeg.sh --h264
+  target/gpl-helper/ffmpeg-<version>-h264` and `--features h264` against that prefix.
+
+**Packaging is opt in, off by default.** `./moq build` writes a build record beside the helper,
+`target/<package>/mr-gpl-helper.rev`: the helper's revision built, whether its tree had local changes, this
+repository's revision (the protocol crates the build patched in), whether its media subcommand was built and with which
+FFmpeg stamp, and the tarballs that FFmpeg was built from. `./moq archive --with-gpl-helper` (or
+`MOQ_PACKAGE_GPL_HELPER=1`) puts `target/<package>/mr-gpl-helper` beside `moqui` in the archive with
+`mr-gpl-helper-SOURCE-OFFER.txt`, written from that record: the helper's repository and revision, this repository's
+revision, and, when media was built, the pinned tarballs with their SHA-256 (GPL-3.0 §6). It refuses a helper with no
+record, or one built from a tree with local changes, whose source no offer can name. `./moq desktop
+build --with-gpl-helper` (or the same variable) stages it as an `externalBin` beside the sidecar `moqui`, where the
+server looks for it, with the source offer in the bundle's notices. It is an aggregate of separate programs: nothing
+of the helper is linked into moqui. It is off by default because what the shipped helper decodes (H.264, AAC, HEVC) is
+covered by codec patents, and distributing it in a package waits for a legal read (plans/Media.md open point 1); the
+encoders it ships are royalty-free (D22). Without the flag `./moq archive`, `podman/build.sh` (which builds with
+`--no-gpl-helper`) and the desktop app take moqui alone, and `crates/moqui-embedded/archive-excludes.txt` keeps out a
+copy put in the runtime either way. A server installed from a package without it gets the helper separately
+([Run-Deploy, Optional services](Run-Deploy.md#optional-services)).
 
 ### Browser libraries of a component
 
@@ -251,7 +287,7 @@ flag and uses that binary. `moqui version` prints a binary's package and feature
 
 | Package | `./moq` flag | Profile | Binary | What it has |
 |---|---|---|---|---|
-| Lite | `--lite` | `lite` | `target/lite/moqui` | The web server on embedded Postgres, PDF (through Chromium), outbound mail (SMTP), the terminal client (`moqui tui`) |
+| Lite | `--lite` | `lite` | `target/lite/moqui` | The web server on embedded Postgres, PDF (through Chromium), outbound mail (SMTP), images with HEIC, the terminal client (`moqui tui`) |
 | Debug | `--debug` | `dev` | `target/debug/moqui` | Every feature and the dev tools, unoptimized framework code with debug info |
 | Maximal | (none) or `--release` | `release` | `target/release/moqui` | Every feature, Postgres embedded, and the dev tools (`devtools`) |
 | Enterprise | `--enterprise` | `enterprise` | `target/enterprise/moqui` | Every feature, with the databases external (Postgres and MySQL drivers, no embedded Postgres) |
@@ -312,14 +348,23 @@ build, with no features of its own.
 | `smtp` | host (`moqui-mail`) | Outbound mail: `send#EmailMessage`, `send#EmailTemplate`, password reset and notification mail | yes | yes | yes |
 | `imap` | host (`moqui-mail`) | Inbound mail: `poll#EmailServer`, the mail client's sync, IDLE, rules and import (includes `smtp`) | | yes | yes |
 | `git` | host (`moqui-git`) | `git://` locations, git drives, `org.moqui.git.GitServices`, the git server over HTTP and SSH, LFS | | yes | yes |
-| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`) and elFinder thumbnails | | yes | yes |
+| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`), file previews and elFinder thumbnails: jpg, png, gif, tiff, webp and bmp, read and written | yes | yes | yes |
+| `heic` | core (`heifer`, `moxcms`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
 | `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech) answered in the server's own process. Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. On macOS it always has `accelerate` and `metal` (the system's own frameworks; `ml@device` `auto` picks Metal); `cuda` is an operator's own build (D19). In Debug too | | yes | yes |
+| `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/Media.md §2.3): a pool of media helpers (`mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
 `mail` is `smtp` and `imap` together. The browser build has none of the core features, and no framework crate.
+
+The helper crates have features of their own, in no package: `moqui-helper`'s `proto` (the line framing and version
+agreement a helper protocol shares) and `process` (the supervisor of a helper process: the mesh's and the media
+helper's, plans/Media.md §2.3), which `moqui-mesh`'s `helper-proto` and `helper` and the host's `media` turn on; and
+`moqui-media`'s `helper-proto` (the media helper's protocol, CC0, which mr-gpl-helper links and the host's `media`
+turns on) and `fake` (a fake media helper for tests, [Media-Helper](interfaces/Media-Helper.md)).
+`scripts/check-packages.sh` lints each, and the host with `media` alone.
 
 More features are in no package; they are build options of any package (`./moq build --embed <level>`,
 `--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs); and
@@ -560,7 +605,8 @@ moqui-host/axum,moqui-host/embedded-postgres,moqui-host/pdf,moqui-host/smtp -p m
 package. Without it, Lite still takes 293 s more compile CPU and 21 more crates than Oct 19's row; that came with
 the code and dependencies added since, and is not broken down here.
 
-The embedded Postgres archive is 11.9 MB of each binary that has it.
+The embedded Postgres archive is 11.9 MB of each binary that has it. The `heic` feature adds about 0.9 MB to a
+stripped binary (measured in Media M0a, Dec 8, 2026; Lite took `image` and `heic` after these rows were measured).
 
 | Build | Rebuild after a one-line edit in moqui-core | Load seed, seed-initial, install (8141 records) |
 |---|---|---|
