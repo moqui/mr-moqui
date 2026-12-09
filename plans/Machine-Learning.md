@@ -1,11 +1,12 @@
 # Machine learning
 
-Status 2026-12-09: M0b and M5 to M7 built (the Qwen3 defaults, D30 to D33; M6's lead, D38; Assist in calls, D39, D42,
-D43), and M9's desktop half; checked on Linux with CUDA (§6 point 5); speech on a CPU at q8_0 (D35); the engine on Burn
-as a build option ([ML-Burn-Engine](ML-Burn-Engine.md), BE5). Next, in order (D37): M8, M9's Android half, M11. This is
-the machine learning half of the first pass of 2026-12-05; the other half is [Media](Media.md). It was split, corrected
-and widened the same day after a review against the code. The direction and the decisions of §5 are the user's of
-2026-12-05:
+Status 2026-12-09: built through M11. M0b and M5 to M9 and M11 (the Qwen3 defaults, D30 to D33; M6's lead, D38; Assist
+in calls, D39, D42, D43; transcripts; speech on the desktop and on Android, D40, D44; small chat models, D41), checked
+on Linux with CUDA (§6 point 5); speech on a CPU at q8_0 with only the 8-bit copy held (D35); the engine on Burn as a
+build option ([ML-Burn-Engine](ML-Burn-Engine.md), BE5). Open: a real arm64 phone's figures, the gateway's chat for
+local models, a 30B class model on a GPU (D26), and §6's points. This is the machine learning half of the first pass of
+2026-12-05; the other half is [Media](Media.md). It was split, corrected and widened the same day after a review against
+the code. The direction and the decisions of §5 are the user's of 2026-12-05:
 
 - candle as the inference runtime (the spike's binary size is in §2.1.1; the only one as first decided, since
   2026-12-08 the default one with Burn's backends as build options, BE5), in a crate `moqui-ml`, with each model a JavaScript model script on `ec.ml`, an API
@@ -758,8 +759,32 @@ little: small models in full (D41), large ones as far as the measurements justif
     candle is expected to be slower than llama.cpp or vLLM on the same hardware. The external endpoint stays the way
     for Assist's main model until M11's numbers say otherwise.
 - **What M11 measures.** The same GGUF on candle and on llama.cpp, on a CPU and on a GPU (CUDA, and Metal on the
-  Mac), at about 1B, 4B and 8B (D41; 30B was the first pass's): tokens per second, time to first token, memory. The
-  table goes here.
+  Mac), at about 1B, 4B and 8B (D41; 30B was the first pass's): tokens per second, time to first token, memory.
+  **Measured 2026-12-09** on the Ryzen 9 9900X (12 threads) and the RTX 5070 Ti, Qwen's own Qwen3 GGUFs, a 512-token
+  prompt and 128 decoded tokens: candle through `ml/chat.js` (`crates/moqui-ml/tests/chat.rs`
+  `timings_of_the_real_ggufs`, one model a process) against llama.cpp's `llama-bench` (279ba5e, built locally with
+  CUDA for sm_120, its CPU run with the GPU hidden). Tokens a second, candle / llama.cpp:
+
+  | Model | CPU decode | CPU prefill | CUDA decode | CUDA prefill |
+  | --- | --- | --- | --- | --- |
+  | Qwen3-1.7B Q8_0 | 26.1 / 35.4 (74%) | 432 / 593 | 231 / 352 (66%) | 13,842 / 31,661 |
+  | Qwen3-4B Q4_K_M | 16.5 / 25.4 (65%) | 227 / 385 | 173 / 239 (72%) | 6,046 / 13,202 |
+  | Qwen3-4B Q8_0 | 12.7 / 15.3 (83%) | 197 / 235 | 130 / 166 (78%) | 6,188 / 14,427 |
+  | Qwen3-8B Q4_K_M | 9.7 / 13.7 (71%) | 172 / 217 | 121 / 152 (80%) | 4,496 / 7,672 |
+  | Qwen3-8B Q8_0 | 7.2 / 8.3 (87%) | 144 / 117 | 82 / 96 (85%) | 4,614 / 8,535 |
+
+  - Decoding, candle runs at 65 to 87% of llama.cpp's speed, nearer it the larger the model; prefill about the same on
+    the CPU (59 to 123%) and about half on CUDA (43 to 59%). Time to the first token of a 500-token prompt: 1.2 s
+    (1.7B) to 3.7 s (8B Q8_0) on the CPU, 41 to 124 ms on CUDA.
+  - Memory, resident after the run: 1.7B 3.8 GB on the CPU (the file and an f32 key/value cache for the default 8192
+    context), 4B 5.7 and 8.6 GB, 8B 10.7 and 16.4 GB (8B Q8_0 about 5 GB above the file and its cache: open); on CUDA
+    the process holds about 0.7 GB of host memory.
+  - So the small models serve the cheap features well on either (a title in under a second on the CPU), an 8B is
+    usable on the GPU (80+ tokens a second) and slow on the CPU (7 to 10); Assist's main model stays on an endpoint
+    (D26) until a 30B class model is measured on a GPU that holds it.
+  - Found by the CUDA run: candle's CUDA has no index kernels or casts for i32 ids, which the scripts give
+    (`ec.ml.tensor` of an `Int32Array`); the facade now widens i32 and i16 ids to i64 through the host on candle's
+    GPUs (`tensor::layout::candle_ids`, for `index_select`, `gather`, `embedding` and a quantized table's lookup).
 - **What a chat model needs beyond `generate`:**
   - **Its tokenizer and template from the file.** A GGUF carries its vocabulary and a Jinja chat template; `ec.ml`
     reads both, so a published GGUF needs no other file. A safetensors model brings `tokenizer.json` and its template.
@@ -791,7 +816,7 @@ its own regression tests (§4), and `./moq test-framework` runs once at the end 
 | M7 | **Done 2026-12-09** (74fc80904, 98565cb61; merged 1f391b308). A host turns Assist on in a call (`start#CallAssist`): captions on, every leg's notice says Assist listens (phone legs hear the captions notice again), and its voice is a `CltAgent` leg with `hear` `barge`. Directors: the presenter's when there is one, else the host and the members a host switches on in the people list (`CallParticipant.assistDirector`, D39); never a guest or the agent. Captions join a leg's chunks until one ends at the pause (an end is sent after a 5 s cut once the speaker pauses, through empty or failed chunks, and by time); `hear#CallAssist` takes it as a request when it begins with the director's own assistant's name (the name alone: "Yes?", then the next words), only from an answered, non-agent leg, from an edge node only for its own legs (the residual risk accepted, D43). The run is the director's own Assist (their permissions, quota, Constitution; approvals on their screen), said sentence by sentence on the agent leg, one answer at a time per leg, and posted in the call's chat unless the room has external members (then only said, D42). Captions never transcribe an agent leg; each say is its caption when it plays. Assist goes off with its leg. Acceptance `rtc::agent::tests::acceptance_assist_in_a_call` (CPU, Qwen3 ASR and TTS): the request heard and answered, an aside ignored, first audio 419 ms after the say, no speech to text of Assist's words. Open: a phone leg's notice has no Assist prompt of its own; "Yes?" can fall between another answer's sentences; the "Yes?" window is per process | A director's spoken request to their assistant by its name runs and is answered aloud; a non-director's is ignored, and one to another name; Assist's own words are not sent to speech to text |
 | M8 | **Done 2026-12-09** (71ba50032, cfb25c23b; merged c4e1ce389). Transcripts (§2.9). Kept live: a host's Keep a transcript, or the room's own `ChatRoom.keepCallTranscript`, through the captions; a caption goes into the transcript only while it is on and its leg was told, has not withdrawn and, under `calls/transcript@ack-required`, acknowledged (checked by the server, `CallTranscript.transcriptStartedDate` tags it; plain stored captions are never a transcript); the recording's notice and consent, a withdrawal following the person across their legs, a phone's tone and its 1 answering the notice it heard last. From a recording: a job (`media/drain.rs`, status and progress on the recording, one at a time), each leg's Ogg Opus track in stretches by `transcribe#Audio` `turns`, merged by time, the speaker by leg (D36). From a file: WAV and Ogg Opus in process, other formats through the media helper's `phone-wav` at 16 kHz, `notAvailable` without one, `calls/transcript@max-file-mb` (256) bounding what is read. The document (`hh:mm:ss Name: text`, a summary off by default, the host told when its model is not local), saved by the hosts to a Knowledge page or `Calls/<date> <room>.md` in Files, private (D8), also after the call from its history; retention as D20. Acceptance `CallTranscriptSaved` (Qwen3-TTS spoke both legs, Qwen3-ASR heard both turns word for word, saved to Files and Knowledge, the other person refused) | A transcript of a two-person call lands in the host's Files and in a Knowledge space, private |
 | M9 | Desktop and Android (§2.10): the desktop first, then Android, whose APK size is recorded and judged before it ships (D40). **The desktop done 2026-12-09** (40931311a, c1562aa30; merged 6494b1d71): the client mode runs Qwen3-ASR and Qwen3-TTS on the device with no node (`moqui_client::speech`, moqui-client-tauri's `speech_transcribe`, `speech_speak`, `speech_models`, the scripts staged with the shell, the node's own models store, a download only on the user's consent); `moqui.speech` takes the device's model, then the server's gateway (when this account's key may use it), then the browser's only where `assist@browser-dictation` allows it; dictation in Chat and the Assist drawer, read-aloud of messages and Assist's answers. On the CPU at q8_0 (Ryzen 9 9900X): dictation RTF 0.16 warm, read-aloud RTF 0.78 warm with first audio 280 ms. **Android done 2026-12-09** (e291f742d, 0886b13c2, 6ebfca5fb, 839a6f745, 6631da9fb; merged b421d1be6), **on by default** (D44): the app's `speech` feature runs Qwen3-ASR and Qwen3-TTS on the phone's CPU, one model at a time within 60% of its memory, unloaded after 2 minutes idle and shut down in the background with its memory given back; downloads only with consent, optionally on unmetered networks only, resumed on failure; `./moq android --no-speech` leaves it out. The APK: arm64-v8a 50.3 → 70.9 MB (+6.2 MB compressed), x86_64 50.7 → 72.9 MB. A quantizing load now keeps linear weights only at q8_0, read lazily (on every CPU: ASR 4.3 → 1.2 GB after load, TTS 4.8 → 1.8 GB, and faster). On the 6 GB x86_64 emulator (no AVX2): dictation of 9.7 s in 16.5 s warm (2.4 GB), read-aloud RTF 5.7, first audio 2.9 s (2.2 GB). Open: a real arm64 phone's figures | Dictation and read-aloud work offline on both, with models downloaded as the user allowed |
-| M11 | Chat models (§2.11), small ones in full (D41): candle against llama.cpp at about 1B, 4B and 8B (D33 moved the comparison here), then the template and tokenizer from a GGUF, tool calls, the grammar, the cache between turns, the reported context | `title` and `summarize` run on a built-in model; a GGUF added from disk answers in Try it with its speed shown |
+| M11 | **Done 2026-12-09** (f0a618bff, f14e53be4, d504b0ce6, 2a543a64a, the merge 8ac673c33; merged 20ead8ab3). Chat models (§2.11), small ones in full (D41): a GGUF read by transformers' names with its settings from its metadata (`weights/hf.rs`; llama, qwen2 and qwen3; a Llama's Q and K unpermuted), `ml/chat.js` on `lib/transformer.js` (template, tokenizer and stops from the file), the `local` protocol's chat streaming the facade's events, tool calls per template family and only of tools offered, `ec.ml.Grammar` holding tool arguments and replies to a JSON schema, the cache between turns kept in place within the working memory (bytes, count, idle) with the engine's affinity, added tokens neutralized in untrusted text, the context reported, a GGUF added from disk, the catalog's Qwen3-1.7B Q8_0 and 4B Q4_K_M. Qwen3-1.7B on the CPU: the same top token as transformers at every position, a title in 0.9 s, a summary in 1.5 s through their bindings. Against llama.cpp: §2.11, What M11 measures. Open: the gateway's `/chat/completions` for local models | `title` and `summarize` run on a built-in model; a GGUF added from disk answers in Try it with its speed shown |
 
 ## 4. Tests
 
