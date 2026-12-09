@@ -110,6 +110,27 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========== Screen Documentation ========== -->
+    <!-- The records a user last opened (recent-records, org.moqui.ui.HomeServices; docs/ui/Qvt-Client.md, Home pins and
+        recent records): written by note#RecentRecord when a screen with a context element is shown, once a minute per record,
+        the latest 50 per user; read only for the current user, each record read again as the user when listed. -->
+    <entity entity-name="UserRecentRecord" package="moqui.screen" use="transactional" cache="never">
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="recordEntity" type="text-medium" is-pk="true"><description>The record's entity name, as the screen's
+            context element gives it.</description></field>
+        <field name="recordId" type="text-medium" is-pk="true"/>
+        <field name="appName" type="text-short"><description>The first name of the screen's path under the apps root
+            (marble).</description></field>
+        <field name="screenPath" type="text-medium"><description>The screen's path under the app's root
+            (Order/OrderDetail).</description></field>
+        <field name="screenParameters" type="text-long"><description>The screen's parameters, as a JSON object of
+            text.</description></field>
+        <field name="title" type="text-medium"/>
+        <field name="lastViewedDate" type="date-time"/>
+        <field name="viewCount" type="number-integer"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="userAccount"/>
+        <index name="USER_RECENT_VIEWED"><index-field name="userId"/><index-field name="lastViewedDate"/></index>
+    </entity>
+
     <entity entity-name="ScreenDocument" package="moqui.screen" use="configuration" cache="true">
         <field name="screenLocation" type="text-medium" is-pk="true"/>
         <field name="docIndex" type="number-integer" is-pk="true">

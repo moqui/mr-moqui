@@ -744,6 +744,13 @@ fn scan_screen_text(
         malformed_comments: moqui_lib::node::malformed_comments(text),
         ..FileReport::default()
     };
+    // an app home's widgets are read as the sections they stand for, as the screen's load writes them; an attribute
+    // not of its form is the load's error
+    if moqui_core::screen::home_widgets::has_home_widgets(&root) {
+        if let Err(err) = moqui_core::screen::home_widgets::expand(&root, &file.path.display().to_string()) {
+            file.generated_errors.push((root.line(), err.to_string()));
+        }
+    }
     scan_node(&root, false, &mut file);
     scan_widgets(&root, names, opaque, &mut file);
     let xsd_dir = moqui_core::context::framework_dir().join("xsd");

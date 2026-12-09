@@ -437,29 +437,26 @@ all passed; `cargo test -p moqui-devkit --lib shortcut_lint` 3 passed; `cargo te
 `moqui lint --screens` on the runtime: no screen key findings (none across files in Marble today). Prettier was not run on
 the JS: `WebrootVue.qvt.js`, `ScreenTui.js` and the entry spec were not Prettier-clean before this batch.
 
+**Home pins and recent records** (built after review, same batch). `saved-find-pins` and `recent-records` (mr-xml-screen.xsd)
+are written by the screen's load as a section of links (`screen/home_widgets.rs`, also read so by `moqui lint --screens`), so
+every mode draws them. Pins: `HomeServices.get#SavedFindPins` lists the user's saved finds whose form's screen is under
+`screen-root` (paths from `ec.screen.getScreenInfoList`, kept 10 minutes) and counts each through the list's `actions/<form>`
+request rendered as the user from `screen-root`, in a transaction of its own rolled back (a refusal marks no caller's
+transaction), kept 60 s per user, active organization and find (Marble's `ListFind.queueLinks` keeps its counts the same way
+but counts each queue with its own entity find, so only its rule was lifted, not its code); no `pageSize` is sent, since a
+request's page size becomes the user's preference. Recent: `moqui.screen.UserRecentRecord` (transactional, never cached, pk
+user, entity, id; an index on user and date), written by `note#RecentRecord` from `/apps/recentRecord`, which the browser's
+shell (`noteRecentRecord`, on `screenRecord`) and the terminal (`note_recent_record`, after a leaf or parent comes) post once
+for each record and screen; written again only after a minute, the latest 50 kept. `get#RecentRecords` reads each record by
+its one primary key field as the user when it lists them, so one the user can no longer see is not shown (stored records are
+never trusted for visibility). The services are `ALL_USERS` without inherited authorization (`HomeWidgetServices`). Tests:
+`moqui-core` `screen::home_widgets::tests` (2), `moqui-tui` `tests/shell.rs` `a_record_shown_is_posted_once_as_a_recent_record`,
+framework spec `HomeWidgets` (5 features, fixtures `test/screen/Home*.xml`: counts as the user, kept a minute, an always-actions
+refusal, kept once a minute, the latest 50, a deleted record and another user's not listed, the terminal's render).
+
 **Left.**
 
-- **Home pins** (MR-Upgrade §5.2 Home; written as a design, not built: it needs a server count of a saved find and a new
-  entity, larger than the rest). What exists: saved finds (`moqui.screen.form.FormListFind`, the user's through
-  `FormListFindUserView`; `saved_finds.rs`), which Marble's home lists as links with no count; the palette's Recent, which
-  is the browser tab's history only; Marble's queue counts on its find screens (seeded saved finds, counted by each
-  screen's own actions, 60 s per user). Design:
-  - A widget `<saved-find-pins under="component://mr-marble/screen/" limit="12" counts="true"/>` (mr-xml-screen.xsd): the
-    user's saved finds whose form location is under `under`, each a pin (its description, a link to its screen with
-    `formListFindId`) with the count of rows it finds. The count is the list's: `org.moqui.ui.HomeServices.count#SavedFind`
-    resolves the find's form location to its screen and form-list, and asks that screen's `actions/<form>` transition (the
-    implicit rows endpoint, which already applies a saved find and refuses on an always-actions guard) with the find's
-    parameters and `pageSize=1`, as the user, reading `<list>Count`; kept 60 s per user and find (Marble's queue rule), a
-    failure a pin with no count. Unpinning is the saved find's own delete; a pin flag (`FormListFind.pinned`, or a
-    `UserPreference` `HOME_PINS` list of find ids) orders and limits them.
-  - A server list of recent records: an entity `moqui.screen.UserRecentRecord` (userId, recordEntity, recordId, title,
-    screenUrl, lastViewedDate, viewCount; pk userId+recordEntity+recordId), written when a screen with a `context` record
-    renders for a user (the render already knows the record: `m-screen-context` and the terminal's `context` node), at most
-    once a minute per record, pruned to the latest 50 per user; read by `get#RecentRecords` under the user's authorization
-    (a record whose screen the user may no longer view is left out); a widget `<recent-records limit="10" under="..."/>`
-    and the palette's Recent group from it (both clients).
-  - Tests: the count against a seeded find (holder and a user whose filters hide the rows), the recent list written once
-    per minute and pruned, another user's records never read.
+- The palette's Recent is still the tab's history; it could read `get#RecentRecords` too.
 - Marble's adoption (a later batch, no component change here): the home's `SavedFindsSection` to the widgets above; ids on
   the record screens' side boxes (the memory needs an id); an entry list's `focus-field` with a `transition-last-row`
   where an entry row is a form-list; the order header's band and action rows already have their CSS.

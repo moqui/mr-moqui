@@ -318,6 +318,8 @@ pub struct Session {
     go_wait: Option<shortcuts::GoWait>,
     /// The list the record shown was opened from, for `[` and `]` (F5).
     walk: Option<RecordWalk>,
+    /// The record last posted as one the user opened (entity, id and screen path), so each is posted once.
+    recent_key: String,
     /// A `[` or `]` past the walk's page, while the list's next page is asked for.
     walk_turn: Option<walk::WalkTurn>,
     /// The link pushes notifications, so the counters are read on a push rather than each minute.
@@ -444,6 +446,7 @@ impl Session {
             focus_after: None,
             walk: None,
             walk_turn: None,
+            recent_key: String::new(),
             pushed: false,
             frames: false,
             joined: BTreeMap::new(),
@@ -554,6 +557,7 @@ impl Session {
                 if let Ok(model) = result {
                     self.nav.set_parent(model, parameters);
                     self.reindex(true);
+                    self.note_recent_record();
                 }
             }
             (Purpose::Transition, Reply::Transition(result)) => self.transition_reply(result),
@@ -2191,6 +2195,7 @@ impl Session {
         };
         let missing = self.nav.set_leaf(model, parameters.clone());
         self.check_walk();
+        self.note_recent_record();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame
         let page = self.path().to_string();
         for path in missing {

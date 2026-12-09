@@ -268,6 +268,22 @@ screen as `m-container-box`'s `memory-key` (a short hash of the location of the 
 record header's box, which the record's screen holds, is remembered across the record's subscreens; without it the key is the
 page's path.
 
+**Home pins and recent records** (plans/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
+home, which the screen's load writes as a section of links (`screen/home_widgets.rs`), so every mode draws them, the terminal
+as a line of links. `<saved-find-pins screen-root="component://my-app/screen/MyApp.xml" link-base=".." under="..."/>`: the
+user's saved finds whose form is in a screen under `screen-root`, by description, each a link with its `formListFindId` and
+the count of rows it gives (`org.moqui.ui.HomeServices.get#SavedFindPins`). The count is the list's own `actions/<form>`
+request with the find, rendered as the user from `screen-root` in a transaction of its own that is rolled back, so the
+list's authorization, entity filters and always-actions apply (a refusal is a pin with no count) and a refusal never marks
+the home's transaction; counts are kept 60 s per user, active organization and find. `<recent-records app="my-app"
+link-base=".."/>`: the records the user last opened in the app, newest first. The shell posts the record of the screen shown
+(`screenRecord`, from its `m-screen-context`) to `/apps/recentRecord` once for each record and screen, with the screen's
+path under the apps root and its parameters (a peek or tree level left out); `note#RecentRecord` keeps it in
+`moqui.screen.UserRecentRecord` (written again only after a minute, or when its title or screen changed; the latest 50 per
+user). A record is listed only while the user may still read it: `get#RecentRecords` reads its entity by its one primary key
+field as the user, with their authorization and entity filters, when the list is drawn, so a record of another organization
+or one deleted is left out, as is one of an entity with a key of several fields. Each user reads only their own rows.
+
 **A record's band and action rows** (MR-Upgrade §5.4): the style names `m-record-band` (on a `label`, one line of what the
 record is) and `m-action-row` (on a `container` of the record's buttons) have CSS of their own in `WebrootVue.qvt.css`: the band
 a heading's weight at little more than body size, inset as a box's content; a row a wrapping line of buttons with small gaps,

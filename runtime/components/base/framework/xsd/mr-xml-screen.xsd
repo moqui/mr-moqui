@@ -1762,6 +1762,46 @@ along with this software (see the LICENSE.md file). If not, see
             false the card is not rendered.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>CSS classes for the card.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
+    <xs:element name="saved-find-pins" substitutionGroup="AllWidgets"><xs:annotation><xs:documentation>
+        An app home's pins: the current user's saved finds (FormListFind, theirs by FormListFindUser) whose form is in a
+        screen under screen-root, each a link to that screen with the find (formListFindId) and the count of rows the find
+        gives. The count is the list's own: the screen's implicit actions/&lt;form&gt; request with the find,
+        rendered as the user from screen-root, so the list's authorization, entity filters and always-actions apply; a
+        refusal, an error or a screen not under screen-root leaves the pin without a count (the screen not mounted: no pin).
+        Counts are kept 60 seconds per user (and active organization). Read when the screen loads as a section of links,
+        so every render mode draws it, the terminal as a line of links (org.moqui.ui.HomeServices.get#SavedFindPins;
+        docs/ui/Qvt-Client.md, Home pins and recent records).</xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="id" type="xs:string" default="SavedFindPins"><xs:annotation><xs:documentation>The section's
+            name and the container's id; a name.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="screen-root" type="xs:string" use="required"><xs:annotation><xs:documentation>The location of
+            the screen the pins' paths are under, the app's root (component://my-app/screen/MyApp.xml).</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="link-base" type="xs:string" default=".."><xs:annotation><xs:documentation>The path from the
+            screen that holds the pins to screen-root: names and .., no expression.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="under" type="xs:string"><xs:annotation><xs:documentation>A form location prefix the finds'
+            forms start with (component://my-app/screen/); by default every saved find whose screen is under
+            screen-root.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="limit" type="xs:string" default="12"><xs:annotation><xs:documentation>The most pins, 1 to
+            100, by the finds' descriptions.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="counts" type="boolean" default="true"/>
+        <xs:attribute name="title" type="xs:string"><xs:annotation><xs:documentation>A label before the pins.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:complexType></xs:element>
+    <xs:element name="recent-records" substitutionGroup="AllWidgets"><xs:annotation><xs:documentation>
+        The records the current user last opened in an app, newest first, each a link to its screen with its parameters:
+        the server's list (moqui.screen.UserRecentRecord) that the browser and the terminal write when a screen with a
+        context element (record-entity and record-id) is shown, once a minute per record, the latest 50 per user. A record
+        is listed only while the user may still read it: its entity is read by its one primary key field as the user,
+        with their authorization and entity filters, when the list is drawn (a record of a key of several fields, of an
+        entity no longer defined or that the user may no longer read is left out). Read when the screen loads as a
+        section of links, so every render mode draws it (org.moqui.ui.HomeServices.get#RecentRecords; docs/ui/Qvt-Client.md,
+        Home pins and recent records).</xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="id" type="xs:string" default="RecentRecords"/>
+        <xs:attribute name="app" type="xs:string" use="required"><xs:annotation><xs:documentation>The app's name, the first
+            name of its screens' paths under the apps root (marble for /qapps/marble/...).</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="link-base" type="xs:string" default=".."><xs:annotation><xs:documentation>The path from the
+            screen that holds the list to the app's root: names and .., no expression.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="limit" type="xs:string" default="10"/>
+        <xs:attribute name="title" type="xs:string"/>
+    </xs:complexType></xs:element>
     <xs:element name="nav-card" substitutionGroup="AllWidgets"><xs:annotation><xs:documentation>
         A navigation tile: an icon, a title and one line saying what is there, the whole card a link to a screen, with up
         to three secondary links along its bottom (the featured screens of an app home, the shortcuts of a landing). Put

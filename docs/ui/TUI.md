@@ -488,6 +488,10 @@ which keep the parameter, do not open it again. A box opens as the user left it 
 over its `initial`: by the screen that holds it (the box node's `memory`, a hash of that screen's location, so a record
 header's box is remembered on each of the record's subscreens) and the box's id, else by the screen's path.
 
+A screen with a record (its `context`) is posted once for each record and screen to `/apps/recentRecord`, as the browser's
+shell posts it, so an app home's `recent-records` lists what the user opened in either client; `saved-find-pins` and
+`recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records).
+
 A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
 are forms after the list, their fields on one line under the columns' titles, posting to that transition with the row's
 map and hidden values (in the browser they are rows of the table). The list's `focus-field` takes the cursor as the screen

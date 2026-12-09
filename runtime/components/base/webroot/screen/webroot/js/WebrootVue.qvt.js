@@ -11956,6 +11956,23 @@
             openScreenWindow() {
                 if (moqui.floats) moqui.floats.openScreen(this.currentLinkUrl, this.headerTitle || "");
             },
+            // The record of the screen shown, posted once for each record and screen (/apps/recentRecord: HomeServices.note#RecentRecord
+            // keeps it for an app home's recent-records); the screen's path under the apps root and its parameters, a peek or
+            // tree level left out. Its answer is not waited for, and a failure is only logged.
+            noteRecentRecord(record) {
+                if (!record || !record.entity || !record.id || !this.userId) return null;
+                const link = this.linkBasePath || "";
+                const path = String(this.currentLinkPath || "");
+                const under = link && path.indexOf(link + "/") === 0 ? path.slice(link.length + 1) : path.replace(/^\/+/, "");
+                const key = [record.entity, record.id, under].join("\u0001");
+                if (!under || key === this.recentRecordKey) return null;
+                this.recentRecordKey = key;
+                const parameters = Object.assign({}, this.currentParameters || {});
+                recordWalk.CLIENT_STATE.forEach((name) => { delete parameters[name]; });
+                return moqui.request(this.appRootPath + "/apps/recentRecord", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken,
+                    recordEntity: record.entity, recordId: record.id, recordTitle: record.title || "", screenPath: under,
+                    screenParameters: JSON.stringify(parameters) } }).then(null, (err) => { console.info("recent record not kept", err && err.status); });
+            },
             // A + menu kind: its screen in the quick-create dialog, with the record of the screen context as parameters.
             openQuickCreate(item) {
                 if (!item || !item.url) return;
@@ -12281,6 +12298,8 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
+            // a screen with a record (its context) is kept as one the user last opened, for an app home's recent-records
+            screenRecord(record) { this.noteRecentRecord(record); },
             // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
             currentLinkUrl() {
                 if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;

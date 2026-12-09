@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- An app home's pins and recent records (the saved-find-pins and recent-records widgets, mr-xml-screen.xsd; HomeServices.js;
+    docs/ui/Qvt-Client.md, Home pins and recent records). Each reads and writes the current user's rows only. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="SavedFindPins" allow-remote="false">
+        <description>The current user's saved finds (FormListFindUserView) whose form is in a screen under screenRoot and
+            whose form location starts with under, by their descriptions, at most limit (12): each {formListFindId, label,
+            path (under screenRoot), formName, count}. The count is the list's: the screen's implicit actions/&lt;form&gt;
+            request with the find, rendered as the user from screenRoot, so the list's authorization, entity
+            filters and always-actions apply; a refusal, an error or no count leaves it null, and counts false asks none. Kept
+            60 s per user, active organization and find; the paths under a root 10 minutes. A find whose screen is not under
+            screenRoot is left out. Adds no error.</description>
+        <in-parameters>
+            <parameter name="screenRoot" required="true"/>
+            <parameter name="under"/>
+            <parameter name="limit" type="Integer" default="12"/>
+            <parameter name="counts" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="pins" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/HomeServices.js').execute('pins', context))</script></actions>
+    </service>
+
+    <service verb="note" noun="RecentRecord" allow-remote="false">
+        <description>The record the current user is shown (a screen with a context element; the shell's /recentRecord, which
+            the browser and the terminal post): kept in moqui.screen.UserRecentRecord as the user's latest, written again only
+            once a minute has passed or its title or screen changed, the latest 50 per user kept. screenPath is the screen's
+            path under the apps root (its first name the app), screenParameters its parameters (JSON or a map; the client's own
+            state left out). An entity that is not defined, or a path that is not of screen names, writes nothing.</description>
+        <in-parameters>
+            <parameter name="recordEntity" required="true"/>
+            <parameter name="recordId" required="true"/>
+            <parameter name="recordTitle"/>
+            <parameter name="screenPath" required="true"/>
+            <parameter name="screenParameters" type="Object"/>
+        </in-parameters>
+        <out-parameters><parameter name="written" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/HomeServices.js').execute('note', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RecentRecords" allow-remote="false">
+        <description>The records the current user last opened in app, newest first, at most limit (10), each one the user may
+            still read: its entity read by its one primary key field as the user, with their authorization and entity filters,
+            now (a record of a key of several fields, or of an entity no longer defined, is left out). Each {recordEntity,
+            recordId, title, path (under the app's root), parameters, lastViewedDate}. Adds no error.</description>
+        <in-parameters>
+            <parameter name="app" required="true"/>
+            <parameter name="limit" type="Integer" default="10"/>
+        </in-parameters>
+        <out-parameters><parameter name="records" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/ui/HomeServices.js').execute('recent', context))</script></actions>
+    </service>
+</services>

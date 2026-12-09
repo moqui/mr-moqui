@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The HomeWidgets spec's guarded list: its always-actions refuse it while the user's HOME_SPEC_REFUSE preference is Y. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="false" default-menu-title="Guarded">
+    <always-actions>
+        <if condition="ec.user.getPreference('HOME_SPEC_REFUSE') == 'Y'"><return error="true" message="Not this list"/></if>
+    </always-actions>
+    <widgets>
+        <form-list name="GuardedList" list="guardedList" skip-form="true">
+            <entity-find entity-name="moqui.test.TestEntity" list="guardedList"><search-form-inputs/></entity-find>
+            <field name="testId"><header-field><text-find/></header-field><default-field><display/></default-field></field>
+            <field name="testMedium"><header-field><text-find/></header-field><default-field><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

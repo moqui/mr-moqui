@@ -238,6 +238,45 @@ impl Session {
         found
     }
 
+    /// The record of the screen shown is posted once for each record and screen (`/apps/recentRecord`, which keeps it for an
+    /// app home's `recent-records`, as the browser's shell posts it): the screen's path under the apps root and its
+    /// parameters, the client's own state left out.
+    pub(super) fn note_recent_record(&mut self) {
+        let Some((entity, id, title)) = self.screen_record() else {
+            return;
+        };
+        let path = self.path().trim_start_matches('/');
+        let under = path.strip_prefix("apps/").unwrap_or(path).to_string();
+        let key = format!("{entity}\u{1}{id}\u{1}{under}");
+        if under.is_empty() || key == self.recent_key {
+            return;
+        }
+        self.recent_key = key;
+        let parameters: serde_json::Map<String, serde_json::Value> = self
+            .parameters()
+            .iter()
+            .filter(|(name, _)| !["peekId", "treeLevel", "_openDialog", "pageIndex"].contains(&name.as_str()))
+            .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
+            .collect();
+        self.lanes.push(
+            Purpose::RecentRecord,
+            LinkCall::Json {
+                url: "/apps/recentRecord".to_string(),
+                method: "post".to_string(),
+                parameters: BTreeMap::from([
+                    ("recordEntity".to_string(), entity),
+                    ("recordId".to_string(), id),
+                    ("recordTitle".to_string(), title),
+                    ("screenPath".to_string(), under),
+                    (
+                        "screenParameters".to_string(),
+                        serde_json::Value::Object(parameters).to_string(),
+                    ),
+                ]),
+            },
+        );
+    }
+
     /// The quick create kinds on now: every app's, but one that needs a record while the screen has none.
     pub(super) fn quick_create_items(&self) -> Vec<crate::link::ShellAction> {
         let record = self.screen_record().is_some();

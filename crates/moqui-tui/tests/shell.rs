@@ -1292,3 +1292,50 @@ fn the_shell_indicators_are_chips_and_quick_create_takes_the_screens_record() {
         Some("/apps/app/QuickTask?recordEntity=mantle.order.OrderHeader&recordId=SO%201&recordTitle=Order%20SO%201")
     );
 }
+
+/// Round 2 home: a screen with a record (its `context`) is posted once as one the user opened (`/apps/recentRecord`), its
+/// path under the apps root and its parameters without the client's own state; the same record and screen again is not
+/// posted, and a screen with no record posts nothing.
+#[test]
+fn a_record_shown_is_posted_once_as_a_recent_record() {
+    let link = FakeLink::from_json(&[MAIN_JSON, RECORD_JSON]).unwrap();
+    link.answer_shell(shell());
+    link.answer_json(
+        "/apps/recentRecord",
+        BTreeMap::new(),
+        serde_json::json!({ "written": true }),
+    );
+    let posted = |link: &FakeLink| -> Vec<BTreeMap<String, String>> {
+        calls(link)
+            .into_iter()
+            .filter_map(|call| match call {
+                LinkCall::Json {
+                    url,
+                    method,
+                    parameters,
+                } if url == "/apps/recentRecord" && method == "post" => Some(parameters),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    assert!(posted(&link).is_empty());
+    session.navigate("/apps/app/Record?orderId=SO1&peekId=X", true);
+    session.run_now(&link);
+    let sent = posted(&link);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0],
+        map(&[
+            ("recordEntity", "mantle.order.OrderHeader"),
+            ("recordId", "SO 1"),
+            ("recordTitle", "Order SO 1"),
+            ("screenPath", "app/Record"),
+            ("screenParameters", r#"{"orderId":"SO1"}"#),
+        ])
+    );
+    session.navigate("/apps/app/Record?orderId=SO1", true);
+    session.run_now(&link);
+    assert_eq!(posted(&link).len(), 1);
+}
