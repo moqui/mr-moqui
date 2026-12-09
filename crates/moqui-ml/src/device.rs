@@ -180,6 +180,16 @@ fn burn_device(kind: DeviceKind) -> Result<Device> {
             }
             if built.burn_vulkan {
                 match burn_gpu::vulkan(0) {
+                    // an integrated GPU can be slower than the CPU (and short of memory): asked for by name alone
+                    Ok(Device::Burn(d)) if d.is_integrated_gpu() => {
+                        static SAID: AtomicBool = AtomicBool::new(false);
+                        if !SAID.swap(true, Ordering::Relaxed) {
+                            tracing::info!(
+                                "ml@device auto: the one Vulkan GPU is integrated, which can be slower than the CPU: \
+                                 the CPU is used (ml@device vulkan takes the GPU)"
+                            );
+                        }
+                    }
                     Ok(d) => return Ok(d),
                     Err(e) => said_once(&e),
                 }
@@ -217,14 +227,34 @@ mod burn_gpu {
         Err(Error::Device("this binary was not built with burn-cuda".to_string()))
     }
 
+    /// The discrete GPU `ordinal` through Vulkan; where there is none, `vulkan:0` is the first integrated GPU (most of
+    /// Intel's, AMD's APUs), the machine's one GPU.
     #[cfg(feature = "burn-vulkan")]
     pub(super) fn vulkan(ordinal: usize) -> Result<Device> {
         super::shared_gpu(super::Engine::Burn, super::DeviceKind::Vulkan(ordinal), || {
-            let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::vulkan(
-                burn::tensor::DeviceKind::DiscreteGpu(ordinal),
-            )));
-            super::probe(&device).map_err(|e| Error::Device(format!("vulkan:{ordinal} is not available: {e}")))?;
-            Ok(device)
+            // wgpu panics for a GPU kind the machine has none of: caught here, so the integrated one is tried next
+            let open = |kind| -> std::result::Result<Device, String> {
+                std::panic::catch_unwind(|| {
+                    let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::vulkan(
+                        kind,
+                    )));
+                    super::probe(&device).map(|()| device).map_err(|e| e.to_string())
+                })
+                .unwrap_or_else(|_| Err("not a device here".to_string()))
+            };
+            match open(burn::tensor::DeviceKind::DiscreteGpu(ordinal)) {
+                Ok(device) => Ok(device),
+                Err(discrete) if ordinal == 0 => match open(burn::tensor::DeviceKind::IntegratedGpu(0)) {
+                    Ok(device) => {
+                        tracing::info!("vulkan:0 names the integrated GPU, as there is no discrete one ({discrete})");
+                        Ok(device)
+                    }
+                    Err(e) => Err(Error::Device(format!(
+                        "vulkan:0 is not available: no discrete GPU ({discrete}) and no integrated one ({e})"
+                    ))),
+                },
+                Err(e) => Err(Error::Device(format!("vulkan:{ordinal} is not available: {e}"))),
+            }
         })
     }
 

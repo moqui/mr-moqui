@@ -107,9 +107,10 @@ presenter = ["rtc", "llm", "pdf", "dep:url"]
 # llm-facade's local endpoint (embeddings, classification, speech) answered in this process. In Maximal, Enterprise and
 # Debug; not Lite. Until the engine is wired in, a local model that is not the fake answers notBuiltIn.
 ml = ["llm", "moqui-llm/ml"]
-# The built-in engine on NVIDIA GPUs (moqui-llm's cuda), in no package: `./moq build -- --features cuda`.
+# The built-in engine on NVIDIA GPUs (moqui-llm's cuda), a build option in no package: `./moq build -- --features cuda`.
 cuda = ["ml", "moqui-llm/cuda"]
-# The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), in no package yet.
+# The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), build
+# options in no package; burn-vulkan recommended for AMD and Intel GPUs (docs/Build-Test.md, A Burn build).
 burn = ["ml", "moqui-llm/burn"]
 burn-cuda = ["burn", "moqui-llm/burn-cuda"]
 burn-vulkan = ["burn", "moqui-llm/burn-vulkan"]

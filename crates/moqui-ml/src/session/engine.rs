@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -434,12 +434,75 @@ struct Inner {
     compute_threads: usize,
     /// The engine has shut down (read without the lock by a session's send).
     shut: AtomicBool,
+    workers: Arc<Workers>,
+    /// The [`Engine`] handles: the last one dropped shuts the engine down. Counted apart from `Arc<Inner>`, which a
+    /// session, a session thread and the idle unloader hold too.
+    handles: AtomicUsize,
+}
+
+/// The session threads still running, counted until each has dropped its runtime and tensors, so that a shutdown can
+/// wait for them: a thread still on a GPU when the process exits crashes it on NVIDIA's Vulkan driver, and an engine
+/// opened next would load its weights beside the ones not yet freed (plans/ML-Burn-Engine.md §7).
+#[derive(Default)]
+struct Workers {
+    live: Mutex<usize>,
+    ended: Condvar,
+}
+
+impl Workers {
+    fn count(&self) -> MutexGuard<'_, usize> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until no session thread runs, for at most `limit`; the threads still running.
+    fn wait(&self, limit: Duration) -> usize {
+        let deadline = Instant::now() + limit;
+        let mut live = self.count();
+        while *live > 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            live = self
+                .ended
+                .wait_timeout(live, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        *live
+    }
+}
+
+/// Held by a session thread for its whole run, the last thing it drops: it counts the thread as ended.
+struct WorkerGuard(Arc<Workers>);
+
+impl WorkerGuard {
+    fn new(workers: &Arc<Workers>) -> WorkerGuard {
+        *workers.count() += 1;
+        WorkerGuard(Arc::clone(workers))
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let mut live = self.0.count();
+        *live = live.saturating_sub(1);
+        self.0.ended.notify_all();
+    }
 }
 
 /// The engine: opens sessions and keeps their threads, queues and memory in bounds. Cloning shares it.
-#[derive(Clone)]
 pub struct Engine {
     inner: Arc<Inner>,
+}
+
+impl Clone for Engine {
+    fn clone(&self) -> Engine {
+        self.inner.handles.fetch_add(1, Ordering::SeqCst);
+        Engine {
+            inner: Arc::clone(&self.inner),
+        }
+    }
 }
 
 impl fmt::Debug for Engine {
@@ -466,6 +529,8 @@ impl Engine {
             changed: Condvar::new(),
             compute_threads,
             shut: AtomicBool::new(false),
+            workers: Arc::default(),
+            handles: AtomicUsize::new(1),
         });
         if inner.config.idle_unload_minutes > 0 {
             let weak = Arc::downgrade(&inner);
@@ -688,16 +753,52 @@ impl Engine {
     }
 
     /// Stops everything: idle sessions unload; running calls, loads and every later call on an open session are
-    /// interrupted or refused; waiters are refused; no session opens.
+    /// interrupted or refused; waiters are refused; no session opens. Then waits, for at most twice `stop_grace`, for
+    /// the session threads to end and free what they hold (one a caller still holds a session of ends when it lets
+    /// the session go); those still running are logged.
     pub fn shutdown(&self) {
         self.inner.shut.store(true, Ordering::SeqCst);
-        let mut st = self.inner.lock();
-        st.shutdown = true;
-        st.slots.retain(|s| s.busy);
-        for slot in &st.slots {
-            slot.control.kill();
+        {
+            let mut st = self.inner.lock();
+            st.shutdown = true;
+            st.slots.retain(|s| s.busy);
+            for slot in &st.slots {
+                slot.control.kill();
+            }
+            self.inner.changed.notify_all();
         }
-        self.inner.changed.notify_all();
+        let limit = self.inner.config.stop_grace.saturating_mul(2);
+        let left = self.inner.workers.wait(limit);
+        if left > 0 {
+            tracing::warn!(
+                "the built-in engine shut down with {left} session thread(s) still running after {:.1} s",
+                limit.as_secs_f64()
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+impl Engine {
+    /// The session threads still running, read through a handle that outlives the engine: waiting at most `limit`
+    /// for them to end.
+    pub(super) fn live_workers(&self) -> impl Fn(Duration) -> usize {
+        let workers = Arc::clone(&self.inner.workers);
+        move |limit| workers.wait(limit)
+    }
+}
+
+impl Drop for Engine {
+    /// The last handle shuts the engine down (and waits for its threads) when no caller holds a session; one still
+    /// held keeps the engine running for it, and the engine's threads end, unwaited, as their sessions are let go.
+    fn drop(&mut self) {
+        if self.inner.handles.fetch_sub(1, Ordering::SeqCst) != 1 || self.inner.shut.load(Ordering::SeqCst) {
+            return;
+        }
+        let held = self.inner.lock().slots.iter().any(|s| s.caller.is_some());
+        if !held {
+            self.shutdown();
+        }
     }
 }
 
@@ -977,6 +1078,7 @@ impl Inner {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let device = device::device(self.config.engine, self.device_kind(spec))
             .map_err(|e| fail(ErrorKind::Config(e.to_string())))?;
+        let memory = device.clone();
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
         let (loaded_tx, loaded): (Sender<Result<(), SessionError>>, Receiver<_>) = mpsc::channel();
@@ -1004,10 +1106,19 @@ impl Inner {
             }),
         };
         let thread_control = Arc::clone(&control);
+        let guard = WorkerGuard::new(&self.workers);
         std::thread::Builder::new()
             .name(format!("ml-{}", spec.id))
             .stack_size(worker::STACK)
-            .spawn(move || worker::run(start, thread_control, loaded_tx, inbox))
+            .spawn(move || {
+                // dropped after the run, and with it the session's runtime and tensors
+                let _guard = guard;
+                worker::run(start, thread_control, loaded_tx, inbox);
+                // what the session's tensors held, given back rather than kept by a stream no thread uses
+                if let Err(e) = memory.release_memory() {
+                    tracing::warn!("a session's memory on its device was not released: {e}");
+                }
+            })
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);
         match loaded.recv_timeout(limit) {

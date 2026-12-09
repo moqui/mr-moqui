@@ -1,8 +1,8 @@
 # The built-in engine on Burn
 
 Status 2026-12-08: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
-§7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"). Open: the user's decision (§5, open
-point 1) and what §7 lists. The user's direction after the Burn spike
+§7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle
+stays the engine, Burn's backends are build options. Open: what §7 lists. The user's direction after the Burn spike
 ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
 type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
 quantized LLMs on the CPU (slower there is an accepted trade). Burn becomes the engine, and candle goes, if it runs them
@@ -183,15 +183,14 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 | BE2 | GPUs before quantized CPU LLMs: a dequantized GGUF on Burn is accepted | The user's, 2026-12-07 |
 | BE3 | Burn's CUDA keeps TF32 for f32 matrix products (CubeCL's own choice; open point 5), and the tests widen for it rather than a fork of cubecl-cuda keeping f32 exact | The user's, 2026-12-08 |
 | BE4 | Burn's CUDA and Vulkan are built without autotune (Metal keeps it): its winners, kept for a bucket of shapes, failed on other shapes of it on CUDA (a matmul in the tiny codec's stream, flash attention on a decode step), and at the level that tunes each shape for itself a stream's partials waited seconds for it; without it nothing failed and CUDA's ASR ran best from the first run (§7) | The user's, 2026-12-08 |
+| BE5 | The packages: candle stays the default engine, with the CPU in every build and Metal (with Accelerate) in every macOS build, `auto` taking Metal there; candle's CUDA (`cuda`) and Burn's backends (`burn`, `burn-vulkan`, `burn-cuda`, `burn-metal`) are build options in no package, any of them supported by build config; `burn-vulkan` the one recommended, for AMD and Intel GPUs. Burn's `vulkan` takes an integrated GPU where there is no discrete one, `auto` a discrete GPU alone (docs/Build-Test.md, A Burn build) | The user's, 2026-12-08 |
 
 ## 5. Open points
 
 1. The packages: whether Vulkan (about 67 MB) and CUDA (about 118 MB with LLVM) go in the default build or stay the
    operator's own, as CUDA is today (D19). Measured on Linux (§3, "B5 on Linux"): `burn-vulkan` adds 91 MiB stripped
-   (23 gzipped), `burn-cuda` 142 (45). **Proposed:** candle stays the engine and is not removed (Burn is slower on
-   every target the packages serve, CUDA by 5 to 8 times on decode loops); `burn-cuda` in no package (candle's CUDA,
-   the operator's own build, is the faster one); `burn-vulkan` an operator's build for a GPU candle cannot use (AMD,
-   Intel), or in a package if those GPUs are to work out of the box, at 91 MiB. The user's.
+   (23 gzipped), `burn-cuda` 142 (45). **Decided 2026-12-08 (BE5):** candle stays the engine; candle's CUDA and every
+   Burn backend are build options, `burn-vulkan` recommended for AMD and Intel GPUs.
 2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
    script's own chains, or more fused blocks. Measured again on Linux without autotune: an ASR decode step of about 100
    bindings 26 ms on Burn's CUDA against candle's 4, a reranked pair 41 ms against 11.
@@ -305,12 +304,21 @@ Open:
 - **TTS at f16** gives NaN or infinite logits in the code predictor on Vulkan (its one half precision; not the
   attention's QK^T, checked with the queries scaled first). The real TTS tests skip f16. A GPU without bf16 loads TTS
   at f32 unless f16 is asked for; the script could refuse f16 for the talker.
-- **A session's worker outlives it.** `Session` and `Engine` drop without waiting for the worker, which may still be
-  on the GPU: NVIDIA's Vulkan driver then segfaults at process exit (the tiny TTS tests, some M0b runs; the tests pass
-  first), CUDA's server thread panics with CUDA_ERROR_DEINITIALIZED at exit, and a second engine loads beside the first
-  one's weights: the real TTS speak test, three engines in one process, runs the 16 GB GPU out of memory on CUDA (on
-  Vulkan it fits by 1 GB). A bounded wait for the workers in `Engine::shutdown` (and the tests calling it) is the fix
-  proposed.
+- **TTS on Burn's CUDA at bf16** speaks the real test's sentence for 9.8 s where 3 to 8 are expected (the end of
+  speech comes late; f32 speaks it in 5.6 s): bf16 with TF32's products drifts the talker. Its teacher-forced logits
+  agree 363 of 384 (the bound 94%).
+- **Fixed 2026-12-08: a session's worker outlived it.** `Session` and `Engine` dropped without waiting for the worker,
+  still on the GPU at process exit (NVIDIA's Vulkan driver segfaulted; CUDA's server thread panicked), and a second
+  engine loaded beside the first one's weights (the real TTS speak test ran the 16 GB GPU out of memory). Now
+  `Engine::shutdown`, and dropping the last engine handle when no caller holds a session, waits for the session
+  threads (at most twice the stop grace); the server's stop shuts its engine down so (`moqui_llm::stop`, after the
+  listeners); and a thread that ends gives its device's free pool pages back (`Device::release_memory`; CubeCL kept
+  them for the ended thread's stream). The tiny TTS tests exit cleanly on Vulkan; the speak test's GPU
+  memory stays at 5 to 8 GB across its engines.
+- **An integrated GPU** (the Ryzen's own Radeon, 2 compute units, Mesa's RADV): the lib and tiny model tests pass on it
+  (the fusion guard on RADV too); the real embedder matches the reference but at 1.1 texts/s (f32) and 2.6 (f16)
+  against Flex's 9, and ASR at f32 lost the device (its weights past the GPU's 2 GB). So `auto` keeps to a discrete
+  GPU (BE5).
 - The audio libraries' real encoder test (needs `target/ml-ref/audio/fox16k.wav`, not on this machine).
 
 Checks at the end: `scripts/check-packages.sh` with nvcc on `PATH` passes (`burn-cuda` and candle's `cuda` linted);

@@ -457,6 +457,18 @@ impl BurnDevice {
         self.runtime() == Some(Runtime::Metal)
     }
 
+    /// Whether the device is an integrated GPU (wgpu's, opened as one: `vulkan:0` on a machine with no discrete GPU).
+    pub fn is_integrated_gpu(&self) -> bool {
+        match self.dispatch() {
+            #[cfg(any(feature = "burn-vulkan", feature = "burn-metal"))]
+            DispatchDevice::Cube(burn_dispatch::devices::CubeDevice::Wgpu(w)) => {
+                matches!(w.kind, burn_dispatch::devices::WgpuDeviceKind::IntegratedGpu(_))
+            }
+            #[allow(unreachable_patterns)]
+            _ => false,
+        }
+    }
+
     /// The CubeCL runtime of a GPU device. Vulkan and Metal are both wgpu's, told apart by the graphics API the device
     /// is pinned to (`Device::vulkan`, `Device::metal`).
     fn runtime(&self) -> Option<Runtime> {
@@ -508,6 +520,15 @@ impl BurnDevice {
     /// Waits for the device's queued work.
     pub fn synchronize(&self) -> Result<()> {
         run("synchronize", || self.0.sync())?.map_err(|e| Error::msg(format!("synchronize: burn failed: {e:?}")))
+    }
+
+    /// Gives the free pages of a GPU's memory pools back to the driver (CubeCL keeps them for its next allocations,
+    /// and a new thread's stream does not take another's).
+    pub fn release_memory(&self) -> Result<()> {
+        if self.is_cpu() {
+            return Ok(());
+        }
+        run("release_memory", || self.0.memory_cleanup())
     }
 }
 

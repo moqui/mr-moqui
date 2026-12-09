@@ -680,6 +680,16 @@ impl Device {
         }
     }
 
+    /// Gives memory the device's engine keeps for later allocations, and no tensor holds, back to the system: Burn's
+    /// GPUs' free pool pages, after a session's thread ends (plans/ML-Burn-Engine.md §7); nothing on candle.
+    pub fn release_memory(&self) -> Result<()> {
+        match self {
+            Device::Cpu | Device::Candle(_) => Ok(()),
+            #[cfg(feature = "burn")]
+            Device::Burn(d) => d.release_memory(),
+        }
+    }
+
     /// The CPU of the device's engine, where host values are staged for it: a dtype the GPU lacks (f64 on Metal or
     /// Vulkan) is made or read there.
     #[inline]

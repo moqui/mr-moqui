@@ -930,5 +930,6 @@ naga, its SPIR-V compiler); with Burn CUDA 125.8 MB and with the CubeCL CPU 119.
   the RTX 5070 Ti) all four meet their references on Flex, Vulkan and CUDA, and candle holds by more: its CUDA is 5 to
   8× Burn's on decode loops (an ASR step 4 ms against 26), Burn ahead only on long half precision batches on Vulkan;
   Flex about candle's CPU speed; `burn-vulkan` adds 91 MiB to the binary, `burn-cuda` 142 (ML-Burn-Engine §3, "B5 on
-  Linux"). Proposed: candle stays; Burn's Vulkan an operator's build for the GPUs candle cannot use.
+  Linux"). Decided (ML-Burn-Engine BE5): candle stays the engine; its CUDA and Burn's backends are build options,
+  `burn-vulkan` recommended for AMD and Intel GPUs.
 

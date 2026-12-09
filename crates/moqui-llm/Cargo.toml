@@ -19,7 +19,7 @@ ml = ["dep:moqui-ml"]
 # (nvcc) to build; in no package (plans/Machine-Learning.md D19).
 cuda = ["ml", "moqui-ml/cuda"]
 # The built-in engine on Burn (`ml@engine` `burn`, plans/ML-Burn-Engine.md): Flex on the CPU, and CubeCL's CUDA,
-# Vulkan and Metal. In no package yet.
+# Vulkan and Metal: build options in no package, burn-vulkan recommended for AMD and Intel GPUs (BE5).
 burn = ["ml", "moqui-ml/burn"]
 burn-cuda = ["burn", "moqui-ml/burn-cuda"]
 burn-vulkan = ["burn", "moqui-ml/burn-vulkan"]
