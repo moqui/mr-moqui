@@ -282,9 +282,20 @@ which decides whether it is a director's request. `stop#CallAssist` (a host) sto
 `stop#Captions` stops both; Assist's leg leaving the call stops Assist. It is refused in an end-to-end encrypted call, as captions are, and needs a
 chat room (`noRoom`) and a voice (`calls/agent@url`, `noVoice`).
 
-Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2) and
-a recording's transcript will use the same seam, and `CallTranscript` holds their text too; a recording's transcripts
-are deleted with it.
+**A kept transcript** ([Call recording, Transcripts](Call-Recording.md#transcripts), plans/Machine-Learning.md §2.9). A
+host turns on Keep a transcript (`start#CallTranscript`), or the room keeps one from its start: the captions come on,
+and while every current leg allows it the media node keeps each caption (`startCaptions` with `keep`). Each caption is
+the transcript's only when `store#CallTranscript` finds that its leg allows it now (noticed, not withdrawn, not waiting
+for its acknowledgement), which holds a node that missed a `keep: false` too; `calls/captions@store` keeps the others as
+no transcript's (the node says so, `captionsStore`), and without it they are not kept. The notice carries `transcript`
+(that the call's hosts keep it and which host turned it on, whether each leg acknowledges, and whether it waits,
+`pauseReason` `ack` or `withdrawn`), with the notice and consent of a recording: `calls/transcript@ack-required`,
+Acknowledge and Withdraw consent (`ack#TranscriptNotice`, `withdraw#TranscriptConsent`, a withdrawal holding for the
+person's later legs), a phone's tone and its key 1. It is refused in an end-to-end encrypted call.
+
+Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2), a
+recording's transcript (with `turns`: the audio cut into stretches of speech, each with its time) and a file's use the
+same seam, and `CallTranscript` holds their text too; a recording's transcripts are deleted with it.
 
 ## Encrypted calls
 

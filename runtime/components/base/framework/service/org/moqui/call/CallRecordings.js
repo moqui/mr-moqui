@@ -7,8 +7,10 @@
 // rtc 'recording' frame the media node sends to every browser leg of the room (and again to a late joiner), or for a leg
 // that is not a browser notify#LegRecording, a prompt played to the phone (VoiceServices.notify#PhoneLeg); each notice is
 // a CallRecordingConsent row. Under the acknowledgement policy the recording pauses while a current leg has not
-// acknowledged, and after any withdraws; resuming starts a new period of segments. A phone acknowledges by pressing 1
-// (ack#LegRecordingNotice, from its DTMF) and withdraws by hanging up. Who may do what is in CallRecordingServices.xml.
+// acknowledged, and after any withdraws; resuming starts a new period of segments. A withdrawal holds for its party: a
+// leg of the same participant (a rejoin, a reconnect, a move to another device) or phone number noticed later starts
+// withdrawn. A phone acknowledges by pressing 1 (ack#LegRecordingNotice, from its DTMF) and withdraws by hanging up. Who
+// may do what is in CallRecordingServices.xml.
 
 const SESSION = 'moqui.call.CallSession'
 const PARTICIPANT = 'moqui.call.CallParticipant'
@@ -22,6 +24,9 @@ const CONSENT = 'moqui.call.CallRecordingConsent'
 const CONSENT_HISTORY = 'moqui.call.CallRecordingConsentHistory'
 /** A recording's transcripts (W6's CallTranscript) go with it (plans/archive/Comms-Framework.md §5.4). */
 const TRANSCRIPT = 'moqui.call.CallTranscript'
+/** A recording's transcript job (CallTranscripts.js): waiting or being made, and its states as the screen has them. */
+const TRANSCRIPT_JOB_ACTIVE = ['CrxPending', 'CrxRunning']
+const TRANSCRIPT_JOB_CODES = { CrxPending: 'pending', CrxRunning: 'running', CrxDone: 'done', CrxFailed: 'failed' }
 
 /** Where the files go; store#RecordingFile refuses any other place. */
 const ROOT = 'dbresource://moqui/call/recording'
@@ -224,11 +229,38 @@ function acknowledge(consent, method) {
   return consent
 }
 
-/** Gives a leg the notice once: its consent row, and for a leg that is not a browser the hook. */
+/**
+ * The withdrawal a leg's party gave this recording on another of its legs (its participant's, or for a phone its
+ * number's), when that was its latest answer: a rejoin does not take it back.
+ */
+function partyWithdrawal(recording, leg) {
+  const ids = new Set()
+  const add = (fields) => {
+    for (const other of find(LEG).condition(Object.assign({ callSessionId: leg.callSessionId }, fields)).selectField('callLegId').list()) {
+      if (other.callLegId !== leg.callLegId) ids.add(other.callLegId)
+    }
+  }
+  if (leg.callParticipantId) add({ callParticipantId: leg.callParticipantId })
+  if (leg.phoneNumber && !WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) add({ phoneNumber: leg.phoneNumber })
+  if (!ids.size) return null
+  let latest = null
+  let latestMs = -1
+  for (const answer of find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', Array.from(ids)).list()) {
+    const at = Math.max(ms(answer.ackDate) || 0, ms(answer.withdrawnDate) || 0)
+    if (at > latestMs) {
+      latestMs = at
+      latest = answer
+    }
+  }
+  return latest?.withdrawnDate || null
+}
+
+/** Gives a leg the notice once: its consent row (withdrawn when its party withdrew on another leg), and for a leg that is not a browser the hook. */
 function notice(recording, leg, acknowledged) {
   const existing = currentConsent(recording.callRecordingId, leg.callLegId)
   if (existing) return existing
   const now = ec.user.nowTimestamp
+  const carried = acknowledged ? null : partyWithdrawal(recording, leg)
   const web = WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
   const consent = ec.entity.makeValue(CONSENT)
   consent.setSequencedIdPrimary()
@@ -237,7 +269,7 @@ function notice(recording, leg, acknowledged) {
     callParticipantId: leg.callParticipantId, callLegId: leg.callLegId,
     recordingScope: KIND_CODES[recording.kindEnumId] || 'perTrack', policyRevision: recording.policyRevision,
     noticeDate: now, noticeMethodEnumId: web ? 'CnmWeb' : 'CnmVoice', ackRequired: recording.ackRequired === 'Y' ? 'Y' : 'N',
-    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null,
+    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null, withdrawnDate: carried,
   }, true, null, null)
   consent.create()
   if (!web) {
@@ -707,6 +739,10 @@ function find_(p) {
     return Object.assign(recordingView(r), {
       ownerUserId: r.ownerUserId, ownerName: userNamesById[r.ownerUserId] || r.ownerUserId, people, durationMs,
       canDelete: r.ownerUserId === me && !ACTIVE.includes(r.statusId),
+      // its transcript job (CallTranscripts.js transcribe#Recording): state and progress, for Transcribe
+      transcript: r.transcriptStatusId ? { state: TRANSCRIPT_JOB_CODES[r.transcriptStatusId] || 'failed', progress: Number(r.transcriptProgress || 0),
+        turnCount: r.transcriptTurnCount == null ? null : Number(r.transcriptTurnCount), failedCount: Number(r.transcriptFailedCount || 0),
+        errorText: r.transcriptErrorText || null } : { state: null },
       periods: Array.from(periods.entries()).sort((a, b) => a[0] - b[0]).map(([period, list]) => ({ period, segments: list })),
     })
   })
@@ -806,7 +842,15 @@ function expire() {
     for (const dir of root.getDirectoryEntries().slice(0, 500)) orphans.push({ location: dir.getLocation() })
   }
   const recovered = eachSafely('stale', stale) + eachSafely('failedSegment', failed) + eachSafely('orphanFiles', orphans) +
-    eachSafely('staleExport', staleExports())
+    eachSafely('staleExport', staleExports()) + eachSafely('staleTranscript', staleTranscripts())
+  // transcripts waiting since a restart: their drain is woken, and takes them
+  if (find(RECORDING).condition('transcriptStatusId', 'CrxPending').count() > 0) {
+    try {
+      ec.service.sync().name('org.moqui.call.CallTranscriptServices.drain#RecordingTranscripts').disableAuthz().call()
+    } catch (err) {
+      ec.logger.warn(`Call recording transcripts' drain not woken: ${err && err.message ? err.message : err}`)
+    }
+  }
   // exports waiting since a restart: the drain is woken, and takes them
   if (find(EXPORT).condition('statusId', 'CrePending').count() > 0) {
     try {
@@ -827,7 +871,8 @@ function expireItem(p) {
   if (p.itemKind === 'captions') {
     const days = Number(ec.factory.getConfValue('calls/captions@retention-days') || 0)
     if (!(days > 0)) return { done: false }
-    const deleted = find(TRANSCRIPT).condition('callRecordingId', null).condition('voicemailId', null)
+    // a chat voice note's transcript goes with its file (ChatServices remove#AttachmentFile), never by this age
+    const deleted = find(TRANSCRIPT).condition('callRecordingId', null).condition('voicemailId', null).condition('chatAttachmentId', null)
       .condition('createdDate', '<', new Date(nowMs() - days * 86400000)).deleteAll()
     return { done: deleted > 0 }
   }
@@ -852,6 +897,15 @@ function expireItem(p) {
     }
     row.setFields({ statusId: 'CreFailed', reasonCode: 'stale', endedDate: ec.user.nowTimestamp,
       errorText: ec.l10n.localize('The export did not end: it waited too long, or its server stopped while it was made') }, true, null, null)
+    row.update()
+    return { done: true }
+  }
+  if (p.itemKind === 'staleTranscript') {
+    const row = find(RECORDING).condition('callRecordingId', p.callRecordingId).forUpdate(true).one()
+    if (!row || !TRANSCRIPT_JOB_ACTIVE.includes(row.transcriptStatusId)) return { done: false }
+    row.setFields({ transcriptStatusId: 'CrxFailed', transcriptReasonCode: 'stale', transcriptEndedDate: ec.user.nowTimestamp,
+      transcriptErrorText: ec.l10n.localize('The transcript did not end: it waited too long, or its server stopped while it was made') },
+      true, null, null)
     row.update()
     return { done: true }
   }
@@ -1224,6 +1278,23 @@ function makeExport(id, row, plan) {
     ec.message.popErrors()
   }
   return {}
+}
+
+/**
+ * Transcript jobs that will not end: waiting longer than a day, or running past three times the recording's length and
+ * half an hour (a server stopped under them), within a day.
+ */
+function staleTranscripts() {
+  const now = nowMs()
+  const stale = []
+  for (const row of find(RECORDING).condition('transcriptStatusId', 'in', TRANSCRIPT_JOB_ACTIVE).limit(500).list()) {
+    const running = row.transcriptStatusId === 'CrxRunning'
+    const since = ms(running ? row.transcriptRunDate : row.transcriptRequestedDate) || 0
+    const lengthMs = Math.max((ms(row.endedDate) || 0) - (ms(row.startedDate) || 0), 0)
+    const limit = running ? Math.min(DAY_MS, 3 * lengthMs + 30 * 60000) : DAY_MS
+    if (since + limit < now) stale.push({ callRecordingId: row.callRecordingId })
+  }
+  return stale
 }
 
 /**

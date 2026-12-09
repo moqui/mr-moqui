@@ -291,6 +291,19 @@ function setShareMode(p) {
   return { call: view(session, me) }
 }
 
+/**
+ * Whether userId may save the ended call's live transcript (plans/Machine-Learning.md §2.9, D20): one was kept in it, its
+ * rows are kept still, and the user is a host (an admitted host, or the owner of its call link; D8).
+ */
+function transcriptSavable(session, userId) {
+  if (!userId || session.statusId !== 'CssEnded') return false
+  if (!one('moqui.call.CallCaptions', { callSessionId: session.callSessionId })?.transcriptStartedDate) return false
+  const host = one(PARTICIPANT, { callSessionId: session.callSessionId, userId })
+  if (!(host?.roleEnumId === 'CprHost' && host.admissionStatusId === 'CasAdmitted') && linkOwner(session) !== userId) return false
+  return find('moqui.call.CallTranscript').condition('callSessionId', session.callSessionId)
+    .condition('transcriptStartedDate', '!=', null).count() > 0
+}
+
 function view(session, forUserId) {
   const participants = participantsOf(session.callSessionId)
   const legs = legsOf(session.callSessionId)
@@ -368,6 +381,8 @@ function view(session, forUserId) {
     participants: list,
     myLegId: myLeg ? myLeg.callLegId : null,
     myLegStatus: myLeg ? LEG_CODES[myLeg.statusId] || null : null,
+    // an ended call's live transcript this user may save from the call's page (§2.9)
+    transcriptSavable: transcriptSavable(session, forUserId),
     transfer: transfer ? { callTransferId: transfer.callTransferId, kind: transfer.kindEnumId === 'CtkAttended' ? 'attended' : 'blind',
       status: TRANSFER_CODES[transfer.statusId] || null, fromUserId: transfer.fromUserId || null,
       mine: !!forUserId && transfer.fromUserId === forUserId, targetName: transfer.reasonText || transfer.targetId || null } : null,
@@ -470,6 +485,18 @@ function linkLegNode(session, node) {
 }
 
 /**
+ * Whether a leg's change concerns the call's transcript: one is kept, or (a bind) the call's room keeps transcripts and
+ * none was turned on in the call yet.
+ */
+function transcriptConcerned(callSessionId, change) {
+  const row = one('moqui.call.CallCaptions', { callSessionId })
+  if (row && row.transcriptOn === 'Y') return true
+  if (change !== 'legBound' || row?.transcriptStartedDate) return false
+  const session = one(SESSION, { callSessionId })
+  return !!session?.chatRoomId && find('moqui.chat.ChatRoom').condition({ chatRoomId: session.chatRoomId, keepCallTranscript: 'Y' }).count() > 0
+}
+
+/**
  * The call's recording (W5, CallRecordings.js) hears of a leg bound (a late joiner's notice), a leg gone, or the end;
  * only while one is going. A leg bound while captions are on gets their notice (W6). It never fails the call's own change.
  */
@@ -477,6 +504,11 @@ function recordingChange(callSessionId, change, callLegId) {
   // W6: a leg that joins while captions are on gets their notice, logged per leg (CallCaptions.js)
   if (change === 'legBound' && callLegId && find('moqui.call.CallCaptions').condition({ callSessionId, captionsOn: 'Y' }).count() > 0) {
     ec.service.sync().name('org.moqui.call.CallCaptionServices.note#CaptionsLeg').parameters({ callSessionId, callLegId })
+      .disableAuthz().call()
+  }
+  // a kept transcript (plans/Machine-Learning.md §2.9): a leg's notice, or its leaving, or the room's default at a host's bind
+  if ((change === 'legBound' || change === 'legLeft') && callLegId && transcriptConcerned(callSessionId, change)) {
+    ec.service.sync().name('org.moqui.call.CallCaptionServices.note#TranscriptChange').parameters({ callSessionId, change, callLegId })
       .disableAuthz().call()
   }
   if (find('moqui.call.CallRecording').condition('callSessionId', callSessionId)
@@ -2355,6 +2387,9 @@ function history(p) {
   const phoneLegs = Array.from(find(LEG).condition('callSessionId', 'in', ids).condition('legTypeEnumId', 'CltPstn')
     .selectField('callSessionId').selectField('callParticipantId').selectField('phoneNumber').selectField('offeredDate').orderBy('offeredDate').list())
     .filter((leg) => leg.phoneNumber && !forwards.has(leg.callParticipantId))
+  // the calls of the page that kept a live transcript (§2.9), asked once
+  const kept = new Set(Array.from(find('moqui.call.CallCaptions').condition('callSessionId', 'in', ids).condition('transcriptStartedDate', '!=', null)
+    .selectField('callSessionId').list()).map((row) => row.callSessionId))
   const callList = rowsOf.map((log) => {
     const session = sessions.get(log.callSessionId) || {}
     const others = people.filter((x) => x.callSessionId === log.callSessionId && x.userId !== me)
@@ -2375,6 +2410,8 @@ function history(p) {
       otherUserIdList: others.map((x) => x.userId).filter((id) => id),
       otherNames: others.map((x) => x.displayName || names[x.userId] || x.userId),
       otherNumberList,
+      // the live transcript kept in it, which the user may save (History's Transcript opens the call's page)
+      transcriptSavable: kept.has(log.callSessionId) && transcriptSavable(sessions.get(log.callSessionId), me),
       url: callLink(log.callSessionId),
     }
   })
