@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use moqui_ml::store::{Fetch, Sink};
+use moqui_ml::session::EngineHooks;
+use moqui_ml_meta::store::{Fetch, Sink};
 
 use super::*;
 use crate::provider::CancelToken;
@@ -210,7 +211,12 @@ impl Scratch {
             .to_string()
         });
         let sources = Sources::new(&dir.join("fw"), &[], dir.join("tmp"));
-        BuiltIn::new(&settings, sources, fetch, EngineHooks::default())
+        BuiltIn::new(
+            &settings,
+            sources,
+            fetch,
+            Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
+        )
     }
 }
 
@@ -747,7 +753,7 @@ fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
     loop {
         match store.fetch(&entry, &served, &mut |_| true) {
             Ok(()) => break,
-            Err(moqui_ml::store::StoreError::Busy { .. }) if Instant::now() < until => {
+            Err(moqui_ml_meta::store::StoreError::Busy { .. }) if Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(error) => panic!("the stalled fetch did not let go: {error}"),
@@ -756,19 +762,28 @@ fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
 }
 
 #[test]
-fn the_engine_stopping_is_not_built_in_and_a_queue_wait_past_the_deadline_is_a_timeout() {
+fn the_engine_stopping_is_not_built_in_its_helper_ending_a_failure_and_a_queue_wait_past_the_deadline_a_timeout() {
     let error = |kind| SessionError {
         model: "m".to_string(),
         mode: Mode::Embed,
         kind,
     };
     let call = within();
+    // the helper ended (a crash, killed as hung, not started in time): a failure the caller may try again
     let closed = local_error(
-        &error(ErrorKind::Closed("the engine has shut down".into())),
+        &error(ErrorKind::Closed("the ML helper ended during the call".into())),
         &call,
         false,
     );
-    assert_eq!(closed.code(), "notBuiltIn", "{closed}");
+    assert_eq!(closed.code(), "failed", "{closed}");
+    assert_eq!(closed.to_provider().class, crate::provider::ErrorClass::Server);
+    // not installed, refused, the engine off: not built in, not tried again
+    let missing = local_error(
+        &error(ErrorKind::Config("the ML helper moqui-ml-helper was not found".into())),
+        &call,
+        false,
+    );
+    assert_eq!(missing.code(), "notBuiltIn", "{missing}");
     let interrupted = local_error(&error(ErrorKind::Interrupted("stopped".into())), &call, true);
     assert_eq!(interrupted.code(), "notBuiltIn", "{interrupted}");
     assert_eq!(
@@ -848,18 +863,13 @@ fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
         let engine = scratch
             .engine_with("ask", "3", "cpu", |_| Arc::new(MemoryFetch::default()))
             .with_rows(Arc::new(move |name| (name == "tiny-q").then(|| given.clone())));
-        assert_eq!(engine.on, HeldOn::CandleCpu);
+        assert_eq!(engine.held_on_for(None), HeldOn::CandleCpu);
         let spec = engine.spec(&model("q", "tiny-q"), Mode::Embed).expect("a spec");
         assert_eq!(spec.need.weights_bytes, q8, "{device:?} {dtype:?}");
         assert_eq!(spec.need.working_bytes, 1 << 20);
-        let need = need_for(
-            &engine.store,
-            &engine.catalog,
-            "tiny-q",
-            Some(&row),
-            TensorEngine::Candle,
-            engine.on,
-        )
+        let need = need_for(&engine.store, &engine.catalog, "tiny-q", Some(&row), &|kind| {
+            engine.held_on_for(kind)
+        })
         .expect("a need");
         assert_eq!(need.weights_bytes, q8, "{device:?} {dtype:?}");
         // a row whose own settings turn quantize off holds it dense: at f32 on the CPU, or the row's dtype
@@ -868,14 +878,9 @@ fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
             settings: Some(serde_json::json!({"quantize": false})),
             ..row
         };
-        let need = need_for(
-            &engine.store,
-            &engine.catalog,
-            "tiny-q",
-            Some(&dense),
-            TensorEngine::Candle,
-            engine.on,
-        )
+        let need = need_for(&engine.store, &engine.catalog, "tiny-q", Some(&dense), &|kind| {
+            engine.held_on_for(kind)
+        })
         .expect("a need");
         assert_eq!(need.weights_bytes, dense_bytes, "{device:?} {dtype:?}");
         engine.shutdown();

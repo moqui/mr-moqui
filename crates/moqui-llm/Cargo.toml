@@ -11,26 +11,20 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The built-in engine (plans/archive/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml
-# (src/local/engine.rs, models.rs); without it a local model that is not the fake answers notBuiltIn (src/local).
+# The built-in engine (plans/archive/Machine-Learning.md §2.2, D18): a model on the local endpoint runs on moqui-ml in
+# the helper process moqui-ml-helper (src/local/engine.rs, models.rs, remote; plans/ML-Helper.md H1, H-4), so this
+# feature links no candle or Burn: its GPU builds are the helper's (moqui-ml-helper's cuda and burn-vulkan). Without it
+# a local model that is not the fake answers notBuiltIn (src/local).
 [features]
-ml = ["dep:moqui-ml"]
-# The built-in engine on NVIDIA GPUs (candle's CUDA backend; `ml@device` `cuda` or `auto`). Needs the CUDA toolkit
-# (nvcc) to build; in no package (plans/archive/Machine-Learning.md D19).
-cuda = ["ml", "moqui-ml/cuda"]
-# The built-in engine on Burn (`ml@engine` `burn`, plans/ML-Burn-Engine.md): Flex on the CPU, and CubeCL's CUDA,
-# Vulkan and Metal: build options in no package, burn-vulkan recommended for AMD and Intel GPUs (BE5).
-burn = ["ml", "moqui-ml/burn"]
-burn-cuda = ["burn", "moqui-ml/burn-cuda"]
-burn-vulkan = ["burn", "moqui-ml/burn-vulkan"]
-burn-metal = ["burn", "moqui-ml/burn-metal"]
+ml = ["dep:moqui-ml-proto", "dep:moqui-helper"]
 
 [dependencies]
 moqui-core = { workspace = true, features = ["http"] }
 # A recording decoded to 16 kHz for the built-in engine's speech to text (src/local).
 moqui-audio = { workspace = true }
-# The built-in engine under the ml feature: its catalog, store, sessions and hardware report (src/local/engine.rs).
-moqui-ml = { workspace = true, optional = true }
+# The built-in engine under the ml feature: the helper protocol and the supervisor of its process (src/local/remote).
+moqui-ml-proto = { workspace = true, optional = true }
+moqui-helper = { workspace = true, optional = true, features = ["process"] }
 # The device names a model's settings may give, read as ml@device reads them, in every build (src/local/admin.rs);
 # no candle (plans/ML-Helper.md §2.1).
 moqui-ml-meta = { workspace = true }
@@ -54,15 +48,19 @@ tracing = { workspace = true }
 # The Constitution's reference URLs and trusted origins (src/constitution).
 url = { workspace = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto
-# picks (plans/archive/Machine-Learning.md §2.1.1, M0b: Accelerate doubles prefill, Metal bf16 is the only target that
-# speaks faster than real time). Both are the system's own frameworks: nothing to ship.
-moqui-ml = { workspace = true, optional = true, features = ["accelerate", "metal"] }
-
 [dev-dependencies]
 # moqui_core::testing, the in-memory entity facade the tests open; telemetry for the gen_ai spans test.
 moqui-core = { workspace = true, features = ["http", "test-support", "telemetry"] }
+# The engine's tests run the helper's loop in their own process (src/local/remote/in_process.rs) with their own engine
+# hooks; the helper's binary is the integration test's (tests/ml_helper.rs). Tests only: the library links neither.
+moqui-ml = { workspace = true }
+moqui-ml-helper = { workspace = true }
+
+# The engine in the built helper binary, killed and started again (plans/ML-Helper.md H-4): it runs the workspace's
+# target/<profile>/moqui-ml-helper (cargo build -p moqui-ml-helper; cargo test --workspace builds it) or MOQUI_ML_HELPER.
+[[test]]
+name = "ml_helper"
+required-features = ["ml"]
 
 [lints]
 workspace = true

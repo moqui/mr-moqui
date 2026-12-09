@@ -1201,6 +1201,8 @@ const RECORD_JSON: &str = r#"{
 /// Round 2 (plans/MR-Upgrade-Framework.md): the title line draws the shell's indicators (`/shellIndicators`, Marble's
 /// organization) as chips that open their screens, asked again on a push their `refreshOn` names; quick create offers a
 /// kind that needs a record only on a screen with one (its `context`), and sends the record as the browser's + does.
+/// It draws the shell, so it needs the `ui` feature.
+#[cfg(feature = "ui")]
 #[test]
 fn the_shell_indicators_are_chips_and_quick_create_takes_the_screens_record() {
     let mut with_note = shell();

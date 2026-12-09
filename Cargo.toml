@@ -46,6 +46,8 @@ members = [
     # an engine helper process (plans/ML-Helper.md §2.1, H-3).
     "crates/moqui-ml-meta",
     "crates/moqui-ml-proto",
+    # The engine in a helper process the server supervises (plans/ML-Helper.md §2.1, H-4): the server links no candle.
+    "crates/moqui-ml-helper",
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
@@ -142,6 +144,9 @@ moqui-ml = { path = "crates/moqui-ml" }
 # server and an engine helper (plans/ML-Helper.md §2.1, H-3).
 moqui-ml-meta = { path = "crates/moqui-ml-meta" }
 moqui-ml-proto = { path = "crates/moqui-ml-proto" }
+# The engine's helper binary and its serve loop (plans/ML-Helper.md §2.1, H-4); moqui-llm's tests run its loop in their
+# own process.
+moqui-ml-helper = { path = "crates/moqui-ml-helper" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }
@@ -207,6 +212,13 @@ indexmap = "2"
 foldhash = "0.2"
 # The thread's CPU clock for the operation profile (moqui-core telemetry/profile.rs); already in the tree.
 rustix = { version = "1", default-features = false, features = ["std", "time"] }
+# The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,
+# plans/ML-Helper.md §2.1), as mr-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the tree.
+landlock = "0.4"
+libc = "0.2"
+# And makes no socket once confined, which Landlock before its ABI 9 does not cover for pathname Unix sockets (a local
+# database's): a seccomp filter (rust-vmm's, Apache-2.0 OR BSD-3-Clause, on libc alone; its JSON front end left out).
+seccompiler = { version = "0.5", default-features = false }
 # A terminal session's screen as text (crates/moqui-host/src/term/screen.rs, plans/archive/Terminal-Fancy2.md §4.2), MIT; it
 # brings vte, unicode-width and itoa, of which unicode-width and itoa are in the tree already.
 vt100 = { version = "0.18.1", default-features = false, features = ["std"] }

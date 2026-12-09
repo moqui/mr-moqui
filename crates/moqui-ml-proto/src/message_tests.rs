@@ -261,7 +261,13 @@ fn every_message_round_trips() {
         Body::Refused {
             reason: "versions 2..3 do not meet 1..1".to_string(),
         },
-        Body::Configure(config()),
+        Body::Configure(Configure {
+            engine: config(),
+            lib_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml")],
+            script_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml/models")],
+            kernel_cache: Some(PathBuf::from("/srv/moqui/runtime/models/.kernels")),
+            spill: Some(PathBuf::from("/srv/moqui/runtime/tmp/ml-helper")),
+        }),
         Body::Open {
             spec: spec(),
             caller: "user-100000".to_string(),

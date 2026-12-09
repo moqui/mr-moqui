@@ -7,7 +7,7 @@
 # joins) and with only XMPP (xmpp, without the call media) and with only the LAN path (lan) and with only media processing (media), the vault crate natively and as its wasm module (whose
 # tree must hold no getrandom), and the framework with none (what the browser build links); the entity crate alone (without the test-support the workspace's tests turn on); the report crate without
 # xlsx (as the browser links it); the dev kit without its file watcher (as Lite links it); the Tools crate alone (on
-# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); its metadata and helper protocol crates alone, with no candle, Burn or gemm in their trees; the drivers with no
+# moqui-core with only the features it asks for); the channels crate without mesh radios; the mesh crate with only its helper protocol; the helpers' crate on each feature and the media protocol alone and with its fake; the Overture crate alone (its tests, which no host feature set builds); the audio crate alone; the machine learning crate alone (its CPU build, its Burn engine on Flex, Vulkan and (on macOS) Metal, and its CUDA builds, candle's and Burn's, where the CUDA toolkit is); its metadata and helper protocol crates alone, with no candle, Burn or gemm in their trees; the engine's helper binary on its CPU, Vulkan and (where the CUDA toolkit is) CUDA builds, and the server's packages and the host with ml, with no candle, Burn or gemm in their trees (the engine runs in the helper); the drivers with no
 # database client, with their tests; the mail crate without imap (the send half alone, as Lite links it); the
 # terminal client on its own feature sets (the model alone is what moqui-core's tests link); the lib crate with only its
 # container driver and its fake engine (docker-fake), with its tests and opt-in test; then the scripted TUI
@@ -113,6 +113,26 @@ if [ -n "$nvcc_dir" ]; then
     # Burn's CUDA (compiled at run time with NVRTC; its LLVM is downloaded prebuilt at build time)
     PATH="$nvcc_dir:$PATH" run -p moqui-ml --features burn-cuda --all-targets "$@"
 fi
+# The engine's helper binary (plans/ML-Helper.md §2.1, H-4) on each of its builds: the CPU (Metal and Accelerate on
+# macOS), Burn's Vulkan (moqui-ml-helper-vulkan) and candle's CUDA (moqui-ml-helper-cuda) where nvcc is.
+run -p moqui-ml-helper --all-targets "$@"
+if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then
+    run -p moqui-ml-helper --features burn-vulkan --all-targets "$@"
+fi
+if [ -n "$nvcc_dir" ]; then
+    PATH="$nvcc_dir:$PATH" run -p moqui-ml-helper --features cuda --all-targets "$@"
+fi
+# The server links no engine: the packages with the ml feature and the host with it alone hold no candle, Burn or gemm
+# on any target (moqui-llm's ml is the helper protocol and the supervisor; the engine is moqui-ml-helper's).
+for args in "-p moqui" "-p moqui --no-default-features --features enterprise" "-p moqui-host --no-default-features --features ml"; do
+    echo "== cargo tree $args: no candle, Burn or gemm" >&2
+    # shellcheck disable=SC2086 # the arguments are words
+    server_tree=$(cargo tree $args --target all -e normal --prefix none --format '{p}')
+    if grep -E '^(candle|burn|gemm|cubecl|moqui-ml) ' <<<"$server_tree"; then
+        echo "cargo tree $args links the crates above; the engine belongs in moqui-ml-helper" >&2
+        exit 1
+    fi
+done
 # The engine's catalog, store, need and hardware detection, and the helper protocol, alone (plans/ML-Helper.md §2.1):
 # the server links them without the engine, so neither may bring candle, Burn or gemm into its tree.
 run -p moqui-ml-meta --all-targets "$@"

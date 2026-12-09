@@ -74,8 +74,9 @@ pub enum Body {
     Welcome { protocol: u32 },
     /// Server: the hello is refused, and the link ends.
     Refused { reason: String },
-    /// Server: the engine's settings, after the welcome and at each change.
-    Configure(EngineConfig),
+    /// Server: what the helper runs with, once, after the welcome: the engine's settings and the directories it may
+    /// reach. A change of settings starts another helper.
+    Configure(Configure),
     /// Server, a call: open a session of `spec` for `caller` (`moqui_ml::session::Engine::open_bounded`); `options`
     /// are every call's defaults.
     Open {
@@ -120,6 +121,34 @@ pub enum Body {
     Error { message: String },
     /// Server: stop everything and exit.
     Shutdown,
+}
+
+/// What the helper runs with ([`Body::Configure`]): the engine's settings, and the directories it reads and writes,
+/// which a helper that confines itself (Landlock on Linux) holds itself to before its first session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Configure {
+    pub engine: EngineConfig,
+    /// Where `ec.ml.require` finds script libraries (each component's `ml/`): read.
+    pub lib_roots: Vec<PathBuf>,
+    /// The directories of the components' model scripts: read.
+    pub script_roots: Vec<PathBuf>,
+    /// Where Burn's GPU kernels are compiled to (the models location's `.kernels`): read and written.
+    pub kernel_cache: Option<PathBuf>,
+    /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
+    pub spill: Option<PathBuf>,
+}
+
+impl Configure {
+    /// `engine` with no directories but its own.
+    pub fn of(engine: EngineConfig) -> Configure {
+        Configure {
+            engine,
+            lib_roots: Vec::new(),
+            script_roots: Vec::new(),
+            kernel_cache: None,
+            spill: None,
+        }
+    }
 }
 
 /// The helper's hello.

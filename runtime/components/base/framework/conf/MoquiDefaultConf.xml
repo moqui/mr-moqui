@@ -1341,7 +1341,8 @@
     </llm-facade>
 
     <!-- The built-in engine (plans/archive/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md), the models of
-        the local endpoint: each a catalog model of a component's ml/catalog.json, run in this process. Read once at
+        the local endpoint: each a catalog model of a component's ml/catalog.json, run in a helper process the server
+        starts at the first use and supervises (moqui-ml-helper, plans/ML-Helper.md §2.1). Read once at
         boot. enabled false answers notBuiltIn for every local model. models-location is the store (relative to the
         runtime), model-roots a comma list of other directories a model may be added from by hand, which should hold
         model files and nothing else (an admin of the Built-in page sees the files there, and a model's script reads its
@@ -1358,9 +1359,15 @@
         (CUDA in a cuda build, else Metal, which every macOS build has, else the CPU, as in the Linux packages; on Burn
         CUDA, then Vulkan's discrete GPU, then Flex); cpu keeps the models off a GPU. metal is candle's, vulkan Burn's,
         and on Burn cpu is its Flex backend. isolation is
-        in-process (worker, a child process, is later). -->
+        in-process (within the helper's process; worker, a child process of the helper, is later). helper is the helper
+        program: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan, when one is installed (beside the
+        server's binary, else on the PATH) and reports a working GPU of its kind, else moqui-ml-helper (the CPU, Metal on
+        a Mac); any other value is a program's name on the PATH or a path. helper-idle-exit-minutes is how long the
+        helper runs with no session open and no call before it is stopped, giving its memory back (0: never); it starts
+        again at the next use. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"/>
+            max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"
+            helper="auto" helper-idle-exit-minutes="30"/>
 
     <!-- Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
         thumbnailed and transcoded by the media helper, `mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
