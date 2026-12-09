@@ -253,7 +253,7 @@ flag and uses that binary. `moqui version` prints a binary's package and feature
 
 | Package | `./moq` flag | Profile | Binary | What it has |
 |---|---|---|---|---|
-| Lite | `--lite` | `lite` | `target/lite/moqui` | The web server on embedded Postgres, PDF (through Chromium), outbound mail (SMTP), the terminal client (`moqui tui`) |
+| Lite | `--lite` | `lite` | `target/lite/moqui` | The web server on embedded Postgres, PDF (through Chromium), outbound mail (SMTP), images with HEIC, the terminal client (`moqui tui`) |
 | Debug | `--debug` | `dev` | `target/debug/moqui` | Every feature and the dev tools, unoptimized framework code with debug info |
 | Maximal | (none) or `--release` | `release` | `target/release/moqui` | Every feature, Postgres embedded, and the dev tools (`devtools`) |
 | Enterprise | `--enterprise` | `enterprise` | `target/enterprise/moqui` | Every feature, with the databases external (Postgres and MySQL drivers, no embedded Postgres) |
@@ -314,7 +314,8 @@ build, with no features of its own.
 | `smtp` | host (`moqui-mail`) | Outbound mail: `send#EmailMessage`, `send#EmailTemplate`, password reset and notification mail | yes | yes | yes |
 | `imap` | host (`moqui-mail`) | Inbound mail: `poll#EmailServer`, the mail client's sync, IDLE, rules and import (includes `smtp`) | | yes | yes |
 | `git` | host (`moqui-git`) | `git://` locations, git drives, `org.moqui.git.GitServices`, the git server over HTTP and SSH, LFS | | yes | yes |
-| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`) and elFinder thumbnails | | yes | yes |
+| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`), file previews and elFinder thumbnails: jpg, png, gif, tiff, webp and bmp, read and written | yes | yes | yes |
+| `heic` | core (`heifer`, `moxcms`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
@@ -551,7 +552,8 @@ moqui-host/axum,moqui-host/embedded-postgres,moqui-host/pdf,moqui-host/smtp -p m
 package. Without it, Lite still takes 293 s more compile CPU and 21 more crates than Oct 19's row; that came with
 the code and dependencies added since, and is not broken down here.
 
-The embedded Postgres archive is 11.9 MB of each binary that has it.
+The embedded Postgres archive is 11.9 MB of each binary that has it. The `heic` feature adds about 0.9 MB to a
+stripped binary (measured in Media M0a, Dec 8, 2026; Lite took `image` and `heic` after these rows were measured).
 
 | Build | Rebuild after a one-line edit in moqui-core | Load seed, seed-initial, install (8141 records) |
 |---|---|---|

@@ -366,6 +366,13 @@ zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG. rayon itself comes in with candle
 # for moqui-ml (plans/Machine-Learning.md §2.1), not through image.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+# HEIC and HEIF read by the image module (plans/Media.md §2.1, M0a): heifer's container and its own HEVC decoder, all
+# forbid(unsafe_code), MIT OR Apache-2.0. Pinned, since it releases often: review an upgrade. No encoder, no AVIF.
+# heifer-isobmff is named for the item properties (irot, imir), to know when the EXIF orientation applies.
+heifer = { version = "=1.2.0", default-features = false, features = ["heic"] }
+heifer-isobmff = "=1.2.0"
+# ICC profiles to sRGB for a HEIC (Display P3 on an iPhone); the version image already links.
+moxcms = "0.8.1"
 
 # Line diffs for DbResource version history (stored reverse deltas) and the version compare view. Apache-2.0, no
 # required dependencies; `inline` is the word-level highlight of a changed line.

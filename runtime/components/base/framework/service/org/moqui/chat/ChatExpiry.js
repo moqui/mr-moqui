@@ -142,7 +142,8 @@ function checkViewOnce(p) {
   const files = Array.from(p.attachmentRows || [])
   if (!p.emptyBody || (p.recordCount || 0) > 0 || p.forward) return refuse('viewOnceFiles', 'A view-once photo or video has no text')
   if (files.length !== 1) return refuse('viewOnceFiles', 'A view-once message is one photo or one video')
-  if (!p.encrypted && !VIEW_ONCE_TYPE.test(String(files[0].contentType || ''))) return refuse('viewOnceFiles', 'A view-once message is one photo or one video')
+  // a HEIC is one photo when it has its JPEG rendition (make#AttachmentRendition), which is what is shown
+  if (!p.encrypted && !VIEW_ONCE_TYPE.test(String(files[0].contentType || '')) && !files[0].renditionLocation) return refuse('viewOnceFiles', 'A view-once message is one photo or one video')
   return {}
 }
 
@@ -278,6 +279,8 @@ function viewOnceFile(p) {
   if (!ec.service.sync().name(CHAT + '.get#RoomAccess').parameter('chatRoomId', file.chatRoomId).call()?.isMember) return missing()
   open.set('downloadCount', Number(open.downloadCount || 0) + 1)
   open.update()
+  // a HEIC is shown as its JPEG rendition (plans/Media.md §2.1): a view-once file is only ever shown
+  if (file.renditionLocation) return { location: file.renditionLocation, fileName: file.fileName + '.jpg', contentType: 'image/jpeg' }
   return { location: file.location, fileName: file.fileName, contentType: file.contentType }
 }
 

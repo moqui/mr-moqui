@@ -2887,6 +2887,9 @@ along with this software (see the LICENSE.md file). If not, see
                         copy.setFields({chatRoomId: chatRoomId, location: location, fileName: file.fileName ?? null, contentType: file.contentType ?? null,
                             fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp}, true, null, null)
                         copy.create()
+                        // a HEIC's JPEG rendition for the copy (make#AttachmentRendition, which passes over any other file)
+                        copy.renditionLocation = ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition')
+                                .parameter('chatAttachmentId', copy.chatAttachmentId).call()?.renditionLocation ?? null
                         attachmentRows.push(copy)
                     } catch (err) {
                         ec.logger.error(`Could not copy chat file ${file.chatAttachmentId} (${file.location}) for a forward to room ${chatRoomId}: ${err && err.message ? err.message : err}`)
@@ -2945,7 +2948,7 @@ along with this software (see the LICENSE.md file). If not, see
             // an encrypted room's files are opaque: their names and types are in the ciphertext
             const attachments = attachmentRows.map((row, index) => ({chatAttachmentId: row.chatAttachmentId, attachmentSeq: index + 1,
                 fileName: ciphertext ? null : row.fileName ?? null, contentType: ciphertext ? null : row.contentType ?? null,
-                fileSize: row.fileSize != null ? Number(row.fileSize) : null}))
+                fileSize: row.fileSize != null ? Number(row.fileSize) : null, ...(!ciphertext && row.renditionLocation ? {rendition: true} : {})}))
             const content = ciphertext ? {encrypted: ciphertext, mentions: mentionIds, attachments: attachments, records: []}
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
@@ -3848,7 +3851,8 @@ along with this software (see the LICENSE.md file). If not, see
             was uploaded (its name and type travel in the encrypted message). uploadId in place of file is a file the user sent
             in chunks (ClientSyncServices.upload#Chunk), complete. A file is at most chat@attachment-max-bytes (25 MB by
             default, as a chunked upload), and a user uploads at most chat@attachment-daily-bytes (1 GB by default) to chat in
-            a day (SEC-COM-03).</description>
+            a day (SEC-COM-03). A HEIC or HEIF photo of a room that is not encrypted gets a JPEG rendition
+            (make#AttachmentRendition).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="file" type="FileItem"/>
@@ -3889,16 +3893,33 @@ along with this software (see the LICENSE.md file). If not, see
             if (fileSize > most) { chatAttachmentId = null; location = null; ec.message.addError(`The file is larger than ${Math.floor(most / 1048576) || most + ' bytes'}${most >= 1048576 ? ' MB' : ''}`); return }
             const daily = Number(ec.factory.getConfValue('chat@attachment-daily-bytes') || 1073741824)
             const dayAgo = new Date(Number(ec.user.nowTimestamp) - 86400000)
+            // a HEIC's JPEG rendition (make#AttachmentRendition) counts too
             const today = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('uploadedByUserId', me)
-                    .condition('uploadedDate', '>=', dayAgo).selectField('fileSize').disableAuthz().list())
-                    .reduce((sum, one) => sum + Number(one.fileSize || 0), 0)
+                    .condition('uploadedDate', '>=', dayAgo).selectField('fileSize').selectField('renditionSize').disableAuthz().list())
+                    .reduce((sum, one) => sum + Number(one.fileSize || 0) + Number(one.renditionSize || 0), 0)
             if (today + fileSize > daily) { chatAttachmentId = null; location = null; ec.message.addError(ec.l10n.localize('Too many files today; try again later')); return }
             if (sent) ec.resource.getLocationReference(location).copyFrom(sent.location)
             else file.write(location)
             row.setFields({chatRoomId: chatRoomId, location: location, fileName: fileName, contentType: contentType, fileSize: fileSize,
                 uploadedByUserId: me, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
+            // a HEIC photo gets a JPEG rendition the room shows (plans/Media.md §2.1); it never fails the upload
+            if (!sealed && (/^image\/hei[cf]/i.test(contentType) || /\.hei[cf]$/i.test(name)))
+                ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
         ]]></script></actions>
+    </service>
+
+    <service verb="make" noun="AttachmentRendition" type="rust" location="moqui_core::service::chat_rendition::make_attachment_rendition"
+            allow-remote="false">
+        <description>Internal: the JPEG rendition of a chat file that is a HEIC or HEIF photo, which most browsers cannot
+            show (plans/Media.md §2.1), kept beside it as (file name).jpg and recorded as its renditionLocation: upright,
+            in sRGB, at most 2560 px a side, with no EXIF. get#Attachment gives it for the room to show; the file downloads
+            as it came. Its bytes (renditionSize) count against the uploader's chat@attachment-daily-bytes. None for a file
+            of an encrypted room, one that has one, or one that is not a HEIC; none past the uploader's bytes left today, or
+            when no image slot comes free in a few seconds. One not made is logged and the file stays as it is, so it never
+            fails its caller (upload#Attachment, a forward's copy, XmppServices attach#Upload).</description>
+        <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="renditionLocation"/></out-parameters>
     </service>
 
     <service verb="get" noun="Attachment">
@@ -3914,6 +3935,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chatRoomId"/>
             <parameter name="eventSeq" type="Integer"/>
             <parameter name="expiring" type="Boolean"><description>Its message disappears: the download is not to be cached</description></parameter>
+            <parameter name="renditionLocation"><description>A JPEG of a HEIC or HEIF photo, for the room to show in its
+                place (make#AttachmentRendition); the file itself downloads</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const row = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).one()
@@ -3928,6 +3951,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (kind.viewOnce || kind.due) { missing(); return }
             expiring = !!kind.expiring
             location = row.location; fileName = row.fileName; contentType = row.contentType
+            renditionLocation = row.renditionLocation || null
             fileSize = row.fileSize != null ? Number(row.fileSize) : null
             chatRoomId = row.chatRoomId
             eventSeq = row.eventSeq != null ? Number(row.eventSeq) : null
@@ -4007,7 +4031,8 @@ along with this software (see the LICENSE.md file). If not, see
             before its ChatAttachment row is deleted. A file under the chat root (chat@attachment-root) is deleted; a file
             put over XMPP, under the upload root (xmpp-server/upload@root, attach#Upload), is deleted when no other chat file is on
             it, with the XmppUpload rows of its location (SEC-COM-14). The text of a voice note (CallTranscript) goes too. The XmppUpload rows made to serve this chat file to
-            XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it.</description>
+            XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it. Its JPEG rendition, under the
+            chat root, goes too.</description>
         <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
         <actions><script><![CDATA[
             const file = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
@@ -4018,6 +4043,12 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             // the text of a voice note (transcribe#VoiceNote) goes with it
             ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
+            // the JPEG rendition of a HEIC (make#AttachmentRendition), always under the chat root
+            const rendition = file.renditionLocation ? String(file.renditionLocation) : ''
+            if (rendition.startsWith(chatRoot)) {
+                const ref = ec.resource.getLocationReference(rendition)
+                if (ref && ref.exists) ref.delete()
+            }
             if (location.startsWith(chatRoot)) {
                 ec.resource.getLocationReference(location).delete()
             } else if (location.startsWith(uploadRoot) && !ec.entity.find('moqui.chat.ChatAttachment').condition('location', location)
@@ -4273,6 +4304,7 @@ along with this software (see the LICENSE.md file). If not, see
                     fileName: sealed ? null : row.fileName ?? null, contentType: sealed ? null : row.contentType ?? null, encrypted: sealed, fileSize: row.fileSize != null ? Number(row.fileSize) : null,
                     senderUserId: event.senderUserId ?? null, senderName: event.senderUserId ? names[event.senderUserId] || event.senderUserId : null,
                     sentDate: toMillis(event.sentDate), threadRootEventSeq: event.threadRootEventSeq != null ? Number(event.threadRootEventSeq) : null}
+                if (!sealed && row.renditionLocation) file.rendition = true
                 if (sealed) {
                     const summary = summaries[String(row.eventSeq)] || {}
                     Object.assign(file, {encryptedContent: summary.encrypted ?? null, encryptedEventSeq: summary.encryptedEventSeq ?? null,

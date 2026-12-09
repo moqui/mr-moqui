@@ -44,8 +44,8 @@ zip = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
-# moqui_core::testing, the in-memory entity facade the tests open; image and xlsx for the file services' previews.
-moqui-core = { workspace = true, features = ["http", "test-support", "image", "xlsx"] }
+# moqui_core::testing, the in-memory entity facade the tests open; image (with heic) and xlsx for the file services' previews.
+moqui-core = { workspace = true, features = ["http", "test-support", "image", "heic", "xlsx"] }
 # The elFinder connector, whose git volume a test runs (run#ElFinderCommand).
 moqui-dav = { workspace = true }
 # The report definitions' git sync, which a push to a repository runs (pull#DefinitionGitSyncs), as in the host.

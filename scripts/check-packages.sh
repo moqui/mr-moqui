@@ -73,6 +73,8 @@ if grep -vxE 'burn-pack|burn-cubecl-fusion|cubecl-environment' <<<"$cbor_by" | g
     exit 1
 fi
 run -p moqui-core --no-default-features --all-targets "$@"
+# the image module without its HEIC reader (images_heic_off.rs)
+run -p moqui-core --no-default-features --features image --all-targets "$@"
 run -p moqui-entity --all-targets "$@"
 run -p moqui-report --no-default-features --all-targets "$@"
 run -p moqui-devkit --all-targets "$@"

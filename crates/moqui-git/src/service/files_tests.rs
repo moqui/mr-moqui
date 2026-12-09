@@ -1945,6 +1945,25 @@ fn an_image_preview_is_a_thumbnail_made_once() {
     );
     assert_eq!(out_text(&again, "previewLocation"), location, "the cached thumbnail");
     let _ = std::fs::remove_file(on_disk(&location));
+    // a phone's HEIC (plans/Media.md §2.1): turned upright by its irot and imir, 17x33 (a fixture of moqui-core's, its
+    // source and licence in that directory's NOTICE)
+    let heic = include_bytes!("../../../moqui-core/src/service/testdata/heic/transforms-odd.heic");
+    ok(
+        "upload#Resource",
+        &[("driveId", text(&personal)), ("file", upload("IMG_0001.HEIC", heic))],
+    );
+    let photo = ok(
+        "get#Preview",
+        &[
+            ("driveId", text(&personal)),
+            ("path", text("IMG_0001.HEIC")),
+            ("size", Value::I64(128)),
+        ],
+    );
+    assert_eq!(out_text(&photo, "kind"), "image");
+    assert_eq!(out_text(&photo, "contentType"), "image/png");
+    assert_eq!((number(photo.get("width")), number(photo.get("height"))), (17, 33));
+    let _ = std::fs::remove_file(on_disk(&out_text(&photo, "previewLocation")));
     ok(
         "upload#Resource",
         &[
