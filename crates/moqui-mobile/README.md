@@ -163,12 +163,12 @@ so it installs beside a Play copy of the default APK, whose id (`MOQUI_ANDROID_D
 ## Speech on this device
 
 Dictation and reading aloud on the phone by the built-in engine (moqui-ml, with its script engine), on the CPU while
-the app is in front: the `speech` feature, **off by default** until what it adds to the APK is judged
-([Machine-Learning](../../plans/Machine-Learning.md) §2.10, D40). How it works is
+the app is in front: the `speech` feature, **on by default** (about 20 MB in the APK;
+[Machine-Learning](../../plans/Machine-Learning.md) §2.10, D40). How it works is
 [Mobile-Client](../../docs/ui/Mobile-Client.md#speech-on-this-device), with what it adds to the APK.
 
 ```sh
-./moq android build --speech                  # with it (dev --speech likewise; --release too)
+./moq android build --no-speech               # without it (dev --no-speech likewise; --release too)
 ```
 
 ## Test

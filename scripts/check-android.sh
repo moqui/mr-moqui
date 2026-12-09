@@ -33,15 +33,17 @@ for target in $targets; do
     # the client's own lints (its dependencies, moqui-lib among them, are linted on the desktops by cargo lint; they
     # are still compiled for the target here)
     cargo clippy -p moqui-client --no-deps --target "$target" --all-targets "$@" -- -D warnings
-    # its speech on the device (feature speech, which the phone's build turns on), the library as the app links it
+    # its speech on the device (feature speech, which the app's build turns on), the library as the app links it
     echo "== cargo clippy -p moqui-client --features speech --target $target" >&2
     cargo clippy -p moqui-client --no-deps --features speech --target "$target" "$@" -- -D warnings
+    # the app as built by default, with speech on the device (plans/Machine-Learning.md §2.10, D40: the built-in
+    # engine in the app, and the commands on moqui-client's speech)
     echo "== cargo clippy in $mobile --target $target" >&2
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --target "$target" -- -D warnings)
-    # speech on the device (plans/Machine-Learning.md §2.10, the app's speech feature, off by default): the built-in
-    # engine in the app, and the commands on moqui-client's speech
-    echo "== cargo clippy in $mobile --features speech --target $target" >&2
-    (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --features speech --target "$target" -- -D warnings)
+    # and without it (./moq android --no-speech)
+    echo "== cargo clippy in $mobile --no-default-features --target $target" >&2
+    (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --no-default-features --target "$target" \
+        -- -D warnings)
     echo "== cargo clippy -p moqui-client-tauri in $mobile --target $target" >&2
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy -p moqui-client-tauri --no-deps --target "$target" -- -D warnings)
     # its speech commands, in its own workspace (a dependency's features cannot be named from the app's)

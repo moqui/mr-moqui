@@ -300,7 +300,7 @@ ANDROID_AVD_DEFAULT=moqui-36
 ANDROID_AVD_API=36
 
 task_android() {
-    local command= release= window= phone= speech=
+    local command= release= window= phone= nospeech=
     local -a tauri_args
     tauri_args=()
     while [ $# -gt 0 ]; do
@@ -308,7 +308,8 @@ task_android() {
             --release) release=1 ;;
             --window) window=1 ;;
             --phone) phone=1 ;;
-            --speech) speech=1 ;;
+            --speech) ;; # the default since D40
+            --no-speech) nospeech=1 ;;
             --)
                 shift
                 tauri_args+=("$@")
@@ -332,7 +333,7 @@ task_android() {
     case $command in emulator | init) [ -z "$release" ] || warn "--release is ignored for $command" ;; esac
     [ "$command" = emulator ] || [ -z "$window" ] || warn "--window is ignored for $command"
     case $command in emulator | init) [ -z "$phone" ] || warn "--phone is ignored for $command" ;; esac
-    case $command in emulator | init) [ -z "$speech" ] || warn "--speech is ignored for $command" ;; esac
+    case $command in emulator | init) [ -z "$nospeech" ] || warn "--no-speech is ignored for $command" ;; esac
     # The SDK, the JDK, and for a build the NDK and its compilers; the emulator needs only the SDK.
     local ANDROID_ENV_NO_NDK=
     [ "$command" != emulator ] || ANDROID_ENV_NO_NDK=1
@@ -397,11 +398,11 @@ task_android() {
         # cargo tauri android dev starts the Tauri identifier's package (org.moqui.mobile), not this one
         [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
     fi
-    if [ -n "$speech" ] && [ "$command" != init ]; then
-        # Dictation and reading aloud on the phone (plans/Machine-Learning.md §2.10, M9): the built-in engine in the
-        # app, off by default until the user has judged what it adds to the APK (D40)
-        tauri_args+=(--features speech)
-        info "With speech on the device (the built-in engine, CPU only)"
+    if [ -n "$nospeech" ] && [ "$command" != init ]; then
+        # Dictation and reading aloud on the phone (plans/Machine-Learning.md §2.10, M9) are the app's default feature
+        # (D40); this leaves the built-in engine out (the app has no other default feature)
+        tauri_args+=(--no-default-features)
+        info "Without speech on the device (the shell uses the server's)"
     fi
     [ -n "$phone" ] || [ "$command" = init ] || android_without_phone "$app"
     if [ "$command" = build ] && [ -n "$release" ]; then
@@ -1010,10 +1011,10 @@ so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, d
 org.moqui.mobile) it looks for. A release makes both: build --release, then build --release
 --phone. Native push needs the phone APK's id in google-services.json too.
 
---speech builds the app with speech on the device (cargo feature speech, plans/Machine-Learning.md
-§2.10): dictation and reading aloud by the built-in engine on the CPU while the app is in front,
-its models downloaded as the person allows. Off by default until what it adds to the APK is judged
-(D40).
+Speech on the device is in every build (cargo feature speech, the app's default; plans/Machine-Learning.md
+§2.10, D40): dictation and reading aloud by the built-in engine on the CPU while the app is in front,
+its models downloaded as the person allows. --no-speech leaves it out (about 20 MB less in the APK);
+the shell then uses the server's speech.
 
 A release build is signed with the upload key from these variables, else it is unsigned (with a
 warning: an unsigned APK does not install, and Play takes only a signed AAB):

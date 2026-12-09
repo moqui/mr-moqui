@@ -548,7 +548,7 @@ without a gap after the first.
 
 ## On Android
 
-The Android app built with its `speech` feature (off by default until what it adds to the APK is judged, D40;
+The Android app with its `speech` feature (on by default, D40;
 [Mobile-Client, Speech on this device](../ui/Mobile-Client.md#speech-on-this-device)) runs the same engine, catalog
 and store in its own process (`DeviceSpeech::phone`, `phone_config`): the CPU alone, one session thread (a dictation's
 model unloads for a reading's, so both are never in memory), the models held to 60% of the phone's memory (admission

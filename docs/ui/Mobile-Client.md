@@ -236,9 +236,9 @@ networks" choice, the phone's alone.
 Dictation and reading aloud on the phone with no server ([Machine-Learning](../../plans/Machine-Learning.md) §2.10,
 M9), as the desktop's client mode has them ([Desktop-Client, Speech on this
 computer](Desktop-Client.md#speech-on-this-computer)): the built-in engine (`moqui_client::speech`, on moqui-ml with its
-script engine) in the app's own process. **Off by default**, until the user has judged what it adds to the APK (D40):
-the app's `speech` feature, built with `./moq android build --speech` (or `dev --speech`). Without it the shell's
-commands answer `built: false` and the shell uses the server's speech, as before.
+script engine) in the app's own process. **On by default** (D40, the user's of 2026-12-09): the app's `speech`
+feature; `./moq android build --no-speech` (or `dev --no-speech`) leaves it out, about 20 MB less in the APK, and the
+shell's commands then answer `built: false` and the shell uses the server's speech.
 
 - **Scripts:** the framework's model scripts and their catalog are staged with the shell's files (`ml/`), so they are
   embedded in the app and are its version. The engine reads a script from a file, so at the start they are written to
@@ -268,7 +268,7 @@ commands answer `built: false` and the shell uses the server's speech, as before
   `download(id, wifiOnly)` with the phone's choice.
 
 What it adds to the release APK of one ABI, measured 2026-12-09 (unsigned, `./moq android build --release --target
-<abi> --apk`, with and without `--speech`):
+<abi> --apk`, with `--no-speech` and without):
 
 | ABI | Without speech | With speech | The library, raw | The library, deflated |
 | --- | --- | --- | --- | --- |
