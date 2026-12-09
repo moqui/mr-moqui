@@ -24,7 +24,11 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   the tensors under a prefix. A process-wide cache keyed by canonical path, size, modified time, a header hash, the
   dtype, device, quantization and prefix shares one copy between sessions (the whole file's SHA-256 is a check when
   asked).
-  Every file, shards included, must resolve inside `LoadOptions::root` when given. Pickles are refused.
+  Every file, shards included, must resolve inside `LoadOptions::root` when given. Pickles are refused. A llama, Qwen2
+  or Qwen3 GGUF reads by transformers' names, a Llama's Q and K rows unpermuted, with `StateDict::config` the
+  `config.json` its metadata stands for (`src/weights/hf.rs`, plans §2.11).
+- `src/grammar`: output held to a JSON schema or a tool call (`ec.ml.Grammar`): the schema subset tool calls use,
+  compiled to a pushdown matcher over bytes, and the mask of a step's logits by a trie of the vocabulary's token bytes.
 - `src/tokenizer.rs`: Hugging Face tokenizers (fancy-regex, no C) from `tokenizer.json`, from `vocab.json` and
   `merges.txt` with `tokenizer_config.json`'s added tokens (as Qwen3-ASR and Qwen3-TTS ship), or from a GGUF's `gpt2`
   vocabulary.
@@ -65,6 +69,8 @@ MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=metal cargo test -p moqui-ml --fe
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
 cargo test -p moqui-ml --test qwen3_asr                 # the speech to text script (tests/qwen3_asr.rs)
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)
+cargo test -p moqui-ml --test chat                      # GGUFs on lib/transformer.js and ml/chat.js (tests/chat.rs)
+cargo test -p moqui-ml --release --test chat -- --ignored --nocapture   # the real Qwen3 GGUFs, and their timings
 MOQUI_ML_TEST_ENGINE=burn cargo test -p moqui-ml --features burn-metal --test qwen3_text -- --ignored --nocapture
 cargo test -p moqui-ml --features burn-metal --test kernel_cache   # Burn's kernels kept under the models location
 cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul
@@ -100,7 +106,7 @@ in without its dependencies):
 ```sh
 uv venv --python 3.12 target/ml-ref/venv
 uv pip install --python target/ml-ref/venv/bin/python torch torchaudio qwen-asr librosa soundfile \
-    sentence-transformers tokenizers safetensors numpy accelerate einops onnxruntime sox
+    sentence-transformers tokenizers safetensors numpy accelerate einops onnxruntime sox gguf
 uv pip install --python target/ml-ref/venv/bin/python --no-deps qwen-tts
 ```
 
@@ -116,4 +122,5 @@ target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_text.py [
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_audio_libs.py  # needs the ASR and TTS models
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_asr.py   # qwen_asr's transcripts
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/qwen3_tts.py         # needs the TTS model
+target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/chat_gguf.py [--real] # needs `gguf`; --real the 1.7B GGUF
 ```

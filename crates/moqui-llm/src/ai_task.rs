@@ -374,7 +374,8 @@ pub fn run_task(
     } else {
         task.feature.clone()
     };
-    // a classification on the built-in engine is the engine's classify, not a completion
+    // a classification on the built-in engine is the engine's classify, not a completion (unless the model there is a
+    // chat model, which completes as an endpoint's does)
     let target = match (model, bound) {
         (Some(model), _) => llm
             .resolve(
@@ -388,7 +389,15 @@ pub fn run_task(
         (None, Some(bound)) => bound.ok(),
         (None, None) => None,
     };
-    if let Some(target) = target.filter(crate::local::is_local) {
+    let engine_classifies = |target: &crate::registry::Target| {
+        crate::local::is_local(target)
+            && crate::local::engine_for(&target.model)
+                .ok()
+                .and_then(|engine| engine.mode(&target.model))
+                .as_deref()
+                != Some("chat")
+    };
+    if let Some(target) = target.filter(engine_classifies) {
         if let Some(asked) = local_classify_input(&task, input, &prepared) {
             let output = classify_local(&llm, facade, &target, &asked, allow_in_transaction)?;
             return Ok(TaskOutput {

@@ -53,8 +53,11 @@ pub(super) struct Control {
     deadline_ms: AtomicU64,
     /// The running call's sequence number; 0 when none runs.
     current: AtomicU64,
-    /// Calls up to this sequence number are to stop.
+    /// Calls up to this sequence number are to stop (their callbacks answer `false`).
     stop_upto: AtomicU64,
+    /// Calls up to this sequence number are interrupted if they run past the grace after the latest stop (a stop, not
+    /// an ask: [`Control::ask_upto`]).
+    interrupt_upto: AtomicU64,
     /// When the latest stop was asked for.
     stop_ms: AtomicU64,
     next: AtomicU64,
@@ -72,6 +75,7 @@ impl Control {
             deadline_ms: AtomicU64::new(NONE),
             current: AtomicU64::new(0),
             stop_upto: AtomicU64::new(0),
+            interrupt_upto: AtomicU64::new(0),
             stop_ms: AtomicU64::new(NONE),
             next: AtomicU64::new(0),
             grace,
@@ -106,6 +110,13 @@ impl Control {
     /// and a running one is interrupted if it has not returned within the grace. A later call is not touched.
     pub(super) fn stop_upto(&self, seq: u64) {
         self.stop_ms.store(self.now_ms(), Ordering::SeqCst);
+        self.stop_upto.fetch_max(seq, Ordering::SeqCst);
+        self.interrupt_upto.fetch_max(seq, Ordering::SeqCst);
+    }
+
+    /// Asks the calls up to `seq` to stop, as [`Control::stop_upto`] does, but interrupts none: a script that honours
+    /// its callback's `false` ends its call itself and answers it (a chat's reply and its usage).
+    pub(super) fn ask_upto(&self, seq: u64) {
         self.stop_upto.fetch_max(seq, Ordering::SeqCst);
     }
 
@@ -146,7 +157,9 @@ impl Control {
         }
         let grace = u64::try_from(self.grace.as_millis()).unwrap_or(0);
         let since = self.stop_ms.load(Ordering::SeqCst);
-        (self.stopped() && since != NONE && now >= since.saturating_add(grace))
+        let current = self.current.load(Ordering::SeqCst);
+        let interrupting = current != 0 && current <= self.interrupt_upto.load(Ordering::SeqCst);
+        (interrupting && since != NONE && now >= since.saturating_add(grace))
             .then_some("it was stopped and did not return")
     }
 }
@@ -190,6 +203,9 @@ pub(super) struct Start {
     pub lib_roots: Vec<PathBuf>,
     pub device: crate::tensor::Device,
     pub heap_bytes: usize,
+    /// The working memory its admission counted (the heap past the floor), which `load` sees as
+    /// `weights.working_bytes`.
+    pub working_bytes: u64,
     pub load_timeout: Duration,
     pub logger: ScriptLogger,
     /// Called after a release with whether the session can serve again.
@@ -455,8 +471,9 @@ fn error_text(js: &mut impl Js, control: &Control, err: RuntimeError) -> String 
     }
 }
 
-/// `{dir, files: {"<relative path>": "<absolute path>"}}`: the model's directory and its files by the catalog's names,
-/// which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`).
+/// `{dir, files: {"<relative path>": "<absolute path>"}, working_bytes}`: the model's directory and its files by the
+/// catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` open (only inside `dir`), and the working memory its
+/// admission counted (what a chat script keeps its conversations' caches within).
 fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
     let mut files = serde_json::Map::new();
     for file in &start.files {
@@ -468,6 +485,7 @@ fn weights_value(js: &mut impl Js, start: &Start) -> Result<Value, String> {
     let value = serde_json::json!({
         "dir": start.dir.display().to_string(),
         "files": files,
+        "working_bytes": start.working_bytes,
     });
     json_to_js(js, &value)
 }

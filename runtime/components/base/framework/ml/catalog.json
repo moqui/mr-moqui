@@ -386,6 +386,108 @@
         }
       ],
       "working_memory_mb": 1536
+    },
+    {
+      "id": "qwen3-1.7b-q8_0",
+      "mode": "chat",
+      "name": "Qwen3 1.7B (Q8_0)",
+      "description": "A small chat model, its weights at 8 bits: titles, summaries, classification and tool calls for Assist's cheap features and offline use, with 8192 tokens of context.",
+      "script": "component://framework/ml/chat.js",
+      "settings": {
+        "max_tokens": 8192,
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20
+      },
+      "repository": "Qwen/Qwen3-1.7B-GGUF",
+      "revision": "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
+      "files": [
+        {
+          "path": "Qwen3-1.7B-Q8_0.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf",
+          "sha256": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+          "size": 1834426016
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Qwen3-1.7B by the Qwen team, Alibaba Cloud (Apache-2.0), as Qwen's own GGUF",
+      "languages": [
+        "en",
+        "zh",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "ru",
+        "ja",
+        "ko",
+        "ar",
+        "hi",
+        "id",
+        "vi",
+        "th",
+        "tr",
+        "nl",
+        "pl",
+        "sv",
+        "cs"
+      ],
+      "working_memory_mb": 3072
+    },
+    {
+      "id": "qwen3-4b-q4_k_m",
+      "mode": "chat",
+      "name": "Qwen3 4B (Q4_K_M)",
+      "description": "A small chat model, its weights at about 4.5 bits: better answers than the 1.7B for about a third more memory and time, with 8192 tokens of context.",
+      "script": "component://framework/ml/chat.js",
+      "settings": {
+        "max_tokens": 8192,
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20
+      },
+      "repository": "Qwen/Qwen3-4B-GGUF",
+      "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+      "files": [
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0), as Qwen's own GGUF",
+      "languages": [
+        "en",
+        "zh",
+        "es",
+        "fr",
+        "de",
+        "it",
+        "pt",
+        "ru",
+        "ja",
+        "ko",
+        "ar",
+        "hi",
+        "id",
+        "vi",
+        "th",
+        "tr",
+        "nl",
+        "pl",
+        "sv",
+        "cs"
+      ],
+      "working_memory_mb": 3584
     }
   ]
 }
