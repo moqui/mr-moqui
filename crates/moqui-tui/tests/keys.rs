@@ -1949,3 +1949,44 @@ fn a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own(
     assert_eq!(KeyPress::plain(Key::Char('h')).capital_alone(), None);
     assert_eq!(KeyPress::with_alt(Key::Char('H')).capital_alone(), None);
 }
+
+fn placed_json(form_name: &str) -> String {
+    format!(
+        r#"{{
+  "v": 1,
+  "screen": {{ "path": "/apps/app/Product", "title": "Product" }},
+  "focus": "P.price",
+  "c": [
+    {{ "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Hold", "shortcut": "h" }},
+    {{ "t": "form", "id": "P", "name": "{form_name}", "transitionUrl": "/apps/app/Product/storePrice", "c": [
+      {{ "t": "field", "id": "P.price", "name": "price", "title": "New price", "w": {{ "kind": "textLine", "value": "" }} }}
+    ] }}
+  ]
+}}"#
+    )
+}
+
+/// Round 2 terminal fixes: the field a form-single's `focus-field` put the cursor in as the screen came takes the
+/// screen's keys while it is empty and untouched (Edit Product's New price), as the browser's; once typed in, or in a
+/// list's add row (`<list>_last`), a letter is typed.
+#[test]
+fn a_screen_key_acts_in_the_untouched_field_a_focus_field_placed() {
+    let went = |form_name: &str, keys: &str| {
+        let json = placed_json(form_name);
+        let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+        let mut session = Session::start("/apps/app/Product");
+        session.run_now(&link);
+        assert_eq!(session.focus_id(), "P.price");
+        for ch in keys.chars() {
+            session.press(&KeyPress::plain(Key::Char(ch)), &link);
+        }
+        let held = link
+            .calls()
+            .iter()
+            .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/apps/app/Hold"));
+        (held, session.buffer("P.price").to_string())
+    };
+    assert_eq!(went("NewSalesPrice", "h"), (true, String::new()));
+    assert_eq!(went("NewSalesPrice", "1h"), (false, "1h".to_string()));
+    assert_eq!(went("Lines_last", "h"), (false, "h".to_string()));
+}

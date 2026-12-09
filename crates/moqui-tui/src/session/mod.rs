@@ -307,6 +307,10 @@ pub struct Session {
     /// The screen path and the field a form's submit answered with this screen asks the cursor back to (its
     /// `focus-field`), taken when that screen arrives; another reload keeps the focus where it is.
     focus_after: Option<(String, String)>,
+    /// The text field a form-single's `focus-field` put the cursor in as the screen came (not after its own submit,
+    /// not in a dialog): while it is empty and untouched (no key since), the screen's keys act there, as the browser's
+    /// `formFocus.placed`. Any key takes it.
+    placed: Option<String>,
     keys: KeyMap,
     key_skips: Vec<MergeSkip>,
     /// The key scheme in use, and the one `--keys` (or an agent) asked for, which wins over the shell's.
@@ -444,6 +448,7 @@ impl Session {
             numbering: false,
             go_wait: None,
             focus_after: None,
+            placed: None,
             walk: None,
             walk_turn: None,
             recent_key: String::new(),
@@ -1351,6 +1356,15 @@ impl Session {
         // acts as its letter for the layers and the scheme's keys (a list's j, a g chord), as the browser's Caps Lock does;
         // never as a screen action's key, since it may be Shift (Shift+d is no `d` Delete). A capital that something takes (a
         // screen's `B`, the scheme's `N`) keeps it, and a text field types the capital.
+        // a screen key in the untouched, empty field a focus-field put the cursor in (round 2 terminal fixes)
+        let placed = self.placed.take().filter(|key| {
+            key == self.focus_id()
+                && self.buffer(key).is_empty()
+                && self.focus().is_some_and(|item| item.kind == FocusKind::Text)
+        });
+        if placed.is_some() && self.overlays.is_empty() && self.placed_shortcut(press) {
+            return self.quit;
+        }
         if !self.dispatch_key(press, true) {
             if let Some(letter) = press.capital_alone() {
                 self.dispatch_key(&letter, false);
@@ -2254,6 +2268,22 @@ impl Session {
             {
                 self.open_dialog(&id);
             }
+        }
+        // the field the screen's focus-field put the cursor in, which takes the screen's keys while empty and untouched:
+        // on a screen gone to, not after a submit's answer, not in a dialog, and a form-single's (in a list's add row
+        // "apple" would press `a`)
+        self.placed = None;
+        if navigate && self.focus_after.is_none() && matches!(self.scope(), Scope::Main) {
+            let model_focus = self.model().focus.clone();
+            self.placed = self
+                .focus()
+                .filter(|item| item.kind == FocusKind::Text && !model_focus.is_empty() && item.key == model_focus)
+                .filter(|item| {
+                    self.index.form_of(&item.node).is_some_and(|form| {
+                        !matches!(form.name.rsplit_once('_'), Some((_, "first" | "second" | "last")))
+                    })
+                })
+                .map(|item| item.key.clone());
         }
         // the entry row: the submitted form's focus-field, when its answer was this screen
         if let Some((path, field)) = self.focus_after.take() {

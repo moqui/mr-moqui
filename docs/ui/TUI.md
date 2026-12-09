@@ -489,6 +489,10 @@ on the message line, and the screen loads again on the screen shown (never the a
 record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
 ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
 
+A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
+(no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
+Not in a list's add row, where a word typed would press its first letter's key, and not after the form's own save.
+
 A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
 its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
 other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
