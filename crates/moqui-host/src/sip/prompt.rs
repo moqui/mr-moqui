@@ -13,10 +13,11 @@
  */
 
 //! A call's notices to a phone leg (docs/interfaces/SIP.md, "Notices"): what a browser sees as an `rtc` frame (the
-//! recording, captions) a phone hears as a prompt. The voice services ask for one with `send#SipControl` (action
+//! recording, captions, a kept transcript) a phone hears as a prompt. The voice services ask for one with `send#SipControl` (action
 //! `prompt`, from `VoiceServices.notify#PhoneLeg`); each is a tone pattern of its own, then the deployment's recorded
-//! audio when a setting names a WAV file (`calls/recording@prompt-audio`, `calls/captions@prompt-audio`), else its text
-//! spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`).
+//! audio when a setting names a WAV file (`calls/recording@prompt-audio`, `calls/captions@prompt-audio`,
+//! `calls/transcript@prompt-audio`), else its text spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`,
+//! `calls/transcript@prompt-text`).
 //!
 //! **Prompts from text** (plans/Machine-Learning.md §2.6): [`text_audio`] speaks a text by the model bound to `speak`
 //! into the 48 kHz WAV the engine plays, through `moqui_core::service::speech::text_prompt`, which keeps it under
@@ -46,6 +47,10 @@ pub(crate) enum Notice {
     RecordingAck,
     /// Captions are on: two rising tones.
     Captions,
+    /// A host keeps a transcript of the call (plans/Machine-Learning.md §2.9): one 1100 Hz tone.
+    Transcript,
+    /// A transcript is kept and each leg must acknowledge: the 1100 Hz tone twice, asking for 1.
+    TranscriptAck,
 }
 
 impl Notice {
@@ -54,6 +59,8 @@ impl Notice {
         match code {
             "recordingAck" => Notice::RecordingAck,
             "captions" => Notice::Captions,
+            "transcript" => Notice::Transcript,
+            "transcriptAck" => Notice::TranscriptAck,
             _ => Notice::Recording,
         }
     }
@@ -64,6 +71,8 @@ impl Notice {
             Notice::Recording => &[(1400.0, 400)],
             Notice::RecordingAck => &[(1400.0, 400), (0.0, 200), (1400.0, 400)],
             Notice::Captions => &[(900.0, 250), (0.0, 150), (1200.0, 250)],
+            Notice::Transcript => &[(1100.0, 400)],
+            Notice::TranscriptAck => &[(1100.0, 400), (0.0, 200), (1100.0, 400)],
         }
     }
 
@@ -72,6 +81,7 @@ impl Notice {
         match self {
             Notice::Recording | Notice::RecordingAck => "calls/recording@prompt-audio",
             Notice::Captions => "calls/captions@prompt-audio",
+            Notice::Transcript | Notice::TranscriptAck => "calls/transcript@prompt-audio",
         }
     }
 
@@ -80,6 +90,7 @@ impl Notice {
         match self {
             Notice::Recording | Notice::RecordingAck => "calls/recording@prompt-text",
             Notice::Captions => "calls/captions@prompt-text",
+            Notice::Transcript | Notice::TranscriptAck => "calls/transcript@prompt-text",
         }
     }
 }

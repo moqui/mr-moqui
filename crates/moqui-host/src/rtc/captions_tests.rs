@@ -421,6 +421,7 @@ struct Recorded {
     agents: Vec<String>,
     said: Said,
     listening: bool,
+    keeping: bool,
     heard: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -454,6 +455,10 @@ impl Outside for Recorded {
 
     fn listening(&self) -> bool {
         self.listening
+    }
+
+    fn keeping(&self) -> bool {
+        self.keeping
     }
 
     fn heard(&mut self, leg: &str, text: &str) {
@@ -627,7 +632,7 @@ fn the_notice_says_when_the_text_is_kept() {
         user_id: None,
         provider_label: "Whisper".to_string(),
         local: true,
-        assist: false,
+        ..StartOptions::default()
     };
     let property = |name: &str| {
         if name == "calls/captions@retention-days" {
@@ -643,6 +648,53 @@ fn the_notice_says_when_the_text_is_kept() {
     );
     let not_kept = notice_of(&options, false, &property);
     assert!(not_kept.get("stored").is_none(), "{not_kept}");
+    // a host keeps a transcript (plans/Machine-Learning.md §2.9): the text is kept, and the notice says who keeps it
+    let transcript = json!({"keptBy": "Ann Host", "ackRequired": true, "state": "paused", "pauseReason": "ack"});
+    let keeping = StartOptions {
+        keep: true,
+        transcript: Some(transcript.clone()),
+        ..options.clone()
+    };
+    let notice = notice_of(&keeping, false, &property);
+    assert_eq!(notice["stored"].as_bool(), Some(true));
+    assert_eq!(notice["transcript"], transcript);
+    // held for an acknowledgement: nothing kept yet, the notice still says whose it is
+    let held = notice_of(&StartOptions { keep: false, ..keeping }, false, &property);
+    assert!(held.get("stored").is_none(), "{held}");
+    assert_eq!(held["transcript"]["keptBy"], "Ann Host");
+}
+
+/// A kept transcript (plans/Machine-Learning.md §2.9) stores each caption with `calls/captions@store` off; captions
+/// with neither are only shown.
+#[test]
+fn a_kept_transcript_stores_the_captions() {
+    for keeping in [true, false] {
+        let (mut tap, receiver) = QueueTap::channel(64, TapKinds::Audio);
+        let recorded = Recorded {
+            keeping,
+            ..Recorded::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let transcriber: Arc<dyn Transcriber> = Arc::new(Fake::new(&[]));
+        let thread = {
+            let mut outside = recorded.clone();
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || run(&receiver, &mut outside, &transcriber, &settings(), &stop))
+        };
+        let a = leg("A");
+        let mut encoder = OpusEncoder::new(VOICE_BITRATE).unwrap();
+        for i in 0..20 {
+            send_frame(&mut tap, &mut encoder, &a, i, true);
+            std::thread::sleep(STEP);
+        }
+        tap.on_leave(&a);
+        wait_until(|| !lock(&recorded.frames).is_empty());
+        stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        assert_eq!(lock(&recorded.frames).len(), 1, "the caption is shown either way");
+        let stored = lock(&recorded.stored).clone();
+        assert_eq!(stored.len(), usize::from(keeping), "kept {keeping}: {stored:?}");
+    }
 }
 
 /// Waits up to two seconds for `done`.
@@ -802,7 +854,7 @@ fn what_a_leg_said_ends_with_no_text_on_failure_and_by_time() {
         send_out(
             &mut recorded.clone(),
             &mut speakers,
-            &settings(),
+            settings().store,
             out,
             Some((hearing, now)),
         );
@@ -907,7 +959,7 @@ fn a_cut_followed_by_silence_is_heard_without_more_speech() {
         send_out(
             &mut recorded,
             &mut speakers,
-            &settings(),
+            settings().store,
             out,
             Some((&mut hearing, sim.now)),
         );

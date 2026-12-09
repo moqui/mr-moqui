@@ -91,6 +91,27 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- a kept transcript (plans/Machine-Learning.md §2.9): the guest acknowledges its notice or withdraws, by the credential -->
+    <transition name="ackTranscript" require-session-token="false">
+        <actions><script><![CDATA[
+            const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
+            const out = check.valid ? ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#TranscriptNotice').parameter('credential', credential || '')
+                .requireNewTransaction(true).call() || {} : {reasonCode: 'notFound'}
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, transcript: out.transcript || null, myConsent: out.myConsent || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="withdrawTranscript" require-session-token="false">
+        <actions><script><![CDATA[
+            const check = ec.service.sync().name('org.moqui.call.CallServices.check#CallLinkToken').parameter('token', token || '').call() || {}
+            const out = check.valid ? ec.service.sync().name('org.moqui.call.CallCaptionServices.withdraw#TranscriptConsent').parameter('credential', credential || '')
+                .requireNewTransaction(true).call() || {} : {reasonCode: 'notFound'}
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, transcript: out.transcript || null, myConsent: out.myConsent || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="leaveGuest" require-session-token="false">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallServices.leave#AsGuest').parameter('credential', credential || '').requireNewTransaction(true).call()

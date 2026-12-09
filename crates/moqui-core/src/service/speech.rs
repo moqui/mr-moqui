@@ -65,6 +65,20 @@ fn refused(error: &SpeechError) -> BTreeMap<String, Value> {
     ])
 }
 
+/// `calls/transcript@max-file-mb` when it is empty or not a number: the most of a whole recording read at once.
+const DEFAULT_TURNS_MAX_MB: u64 = 256;
+
+/// The most bytes a whole recording (`turns`) may have: `calls/transcript@max-file-mb`, at least 1 MiB.
+fn turns_max_bytes() -> u64 {
+    crate::context::conf_env::setting("calls/transcript@max-file-mb")
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|mb| *mb > 0)
+        .unwrap_or(DEFAULT_TURNS_MAX_MB)
+        .saturating_mul(1024 * 1024)
+}
+
 /// `transcribe#Audio`: the audio at `audioLocation`, or in `audio` (bytes, or base64 text), as `text`.
 fn transcribe_audio(
     parameters: &BTreeMap<String, Value>,
@@ -72,6 +86,25 @@ fn transcribe_audio(
 ) -> Result<BTreeMap<String, Value>, LibError> {
     use base64::Engine;
     let factory = factory()?;
+    let turns = parameters
+        .get("turns")
+        .is_some_and(|value| to_plain_string(value) == "true");
+    // a whole recording is read into memory and decoded there: its size is checked first, by its stat
+    if let (true, Some(location)) = (turns, text(parameters, "audioLocation")) {
+        let max = turns_max_bytes();
+        if let Some(stat) = factory.resource().stat(&location)? {
+            if stat.size > max {
+                return Ok(refused(&SpeechError::new(
+                    "tooLarge",
+                    format!(
+                        "the audio is {} MB, over calls/transcript@max-file-mb ({} MB)",
+                        stat.size / (1024 * 1024),
+                        max / (1024 * 1024)
+                    ),
+                )));
+            }
+        }
+    }
     let audio: Vec<u8> = match (text(parameters, "audioLocation"), parameters.get("audio")) {
         (Some(location), _) => match factory.resource().location_bytes(&location)? {
             Some(bytes) => bytes,
@@ -119,6 +152,49 @@ fn transcribe_audio(
         timeout,
         max_seconds,
     };
+    // a whole recording, stretch by stretch with the time of each (plans/Machine-Learning.md §2.9)
+    if turns {
+        return Ok(match crate::llm_hooks::transcribe_turns(&factory, &request) {
+            Ok(made) => {
+                let turns: Vec<Value> = made
+                    .turns
+                    .iter()
+                    .map(|turn| {
+                        let mut map = moqui_lib::object::ValueMap::default();
+                        map.insert(
+                            "startMs".to_string(),
+                            Value::I64(i64::try_from(turn.start_ms).unwrap_or(i64::MAX)),
+                        );
+                        map.insert(
+                            "endMs".to_string(),
+                            Value::I64(i64::try_from(turn.end_ms).unwrap_or(i64::MAX)),
+                        );
+                        map.insert("text".to_string(), Value::string(&turn.text));
+                        Value::Map(map)
+                    })
+                    .collect();
+                let text = made
+                    .turns
+                    .iter()
+                    .map(|turn| turn.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                BTreeMap::from([
+                    ("text".to_string(), Value::string(text)),
+                    ("turnList".to_string(), Value::List(turns)),
+                    (
+                        "failedCount".to_string(),
+                        Value::I64(i64::try_from(made.failed).unwrap_or(i64::MAX)),
+                    ),
+                    (
+                        "durationMs".to_string(),
+                        Value::I64(i64::try_from(made.duration_ms).unwrap_or(i64::MAX)),
+                    ),
+                ])
+            }
+            Err(error) => refused(&error),
+        });
+    }
     Ok(match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => BTreeMap::from([("text".to_string(), Value::string(text))]),
         Err(error) => refused(&error),
