@@ -290,10 +290,11 @@ second of a key in its scope, or a key a screen above it on the same page has (i
 terminal sends: Shift+b and Caps Lock with b are both `B`, and a terminal does not say which (a plain byte; a terminal that
 reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same way). So that Caps Lock changes no
 key, as in the browser, a capital letter typed alone that nothing takes (no layer, no key of the scheme or a theme, no
-screen key; after `g`, no chord) acts as its small letter: with Caps Lock on, `h`, `j` and a `g o` chord act; a capital that
-something takes (a screen's `R`, the scheme's `N`, a `g O` chord) keeps its own, so no Shift key is lost, and a text field
-types the capital. The one difference left: with Caps Lock on, a letter whose capital is bound acts as the capital (the
-terminal cannot tell it from Shift). A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
+screen key; after `g`, no chord) acts as its small letter for the layers and the scheme's keys: with Caps Lock on, `j`, the
+row keys and a `g o` chord act. It never acts as a screen action's key, since it may be Shift (Shift+d is no `d` Delete), so
+under Caps Lock the screen's small-letter keys do not act; a capital that something takes (a screen's `R`, the scheme's `N`,
+a `g O` chord) keeps its own, and a text field types the capital. With Caps Lock on, a letter whose capital is bound acts as
+the capital (the terminal cannot tell it from Shift). A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
 to that key.
 
 **Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`

@@ -1348,18 +1348,21 @@ impl Session {
         }
         // Caps Lock (round 2): a terminal sends the capital for Caps Lock with a letter as it does for Shift with it, and says
         // nothing of which, so a capital letter typed alone that nothing takes (no layer, no key of the scheme, no screen key)
-        // acts as its letter, as the browser's Caps Lock with a letter does; a capital that something takes (a screen's `B`,
-        // the scheme's `N`) keeps it, so no Shift key is lost. A text field types the capital, as it always did.
-        if !self.dispatch_key(press) {
+        // acts as its letter for the layers and the scheme's keys (a list's j, a g chord), as the browser's Caps Lock does;
+        // never as a screen action's key, since it may be Shift (Shift+d is no `d` Delete). A capital that something takes (a
+        // screen's `B`, the scheme's `N`) keeps it, and a text field types the capital.
+        if !self.dispatch_key(press, true) {
             if let Some(letter) = press.capital_alone() {
-                self.dispatch_key(&letter);
+                self.dispatch_key(&letter, false);
             }
         }
         self.quit
     }
 
-    /// A key through the layers, then the keymap, then the screen's keys: whether one took it.
-    fn dispatch_key(&mut self, press: &KeyPress) -> bool {
+    /// A key through the layers, then the keymap, then (with `screen_keys`) the screen's keys: whether one took it. The
+    /// Caps Lock fallback has no screen keys: Shift with a letter is that, and must never press the small letter's action
+    /// (Shift+d a `d` Delete).
+    fn dispatch_key(&mut self, press: &KeyPress, screen_keys: bool) -> bool {
         let handled = self.go_key(press)
             || self.overlay_key(press)
             || self.assist_key(press)
@@ -1381,7 +1384,7 @@ impl Session {
                 true
             }
             // a screen action's key, which no layer and no key of the scheme took
-            None => self.shortcut_key(press),
+            None => screen_keys && self.shortcut_key(press),
         }
     }
 

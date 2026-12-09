@@ -1910,9 +1910,9 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
     }
 }
 
-/// Round 2 (plans/MR-Upgrade-Framework.md): a capital letter that nothing takes acts as its letter, so Caps Lock (which the
-/// terminal sends as the capital) changes no key, as in the browser; a capital the screen keys (`R`) or the scheme binds
-/// (`N`) keeps its own action, and a text field types the capital.
+/// Round 2 (plans/MR-Upgrade-Framework.md): a capital letter that nothing takes acts as its letter for the scheme's keys and the
+/// layers (Caps Lock, which the terminal sends as the capital, changes no such key), but never as a screen action's key, since
+/// it may be Shift; a capital the screen keys (`R`) keeps its action, and a text field types the capital.
 #[test]
 fn a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own() {
     let json = KEYED_JSON.replace(
@@ -1922,12 +1922,13 @@ fn a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own(
     );
     let link = FakeLink::from_json(&[&json]).unwrap();
     let mut session = Session::new(ScreenModel::from_json(&json).unwrap());
-    session.set_key_scheme_override(Some(KeyScheme::Classic));
+    session.set_key_scheme_override(Some(KeyScheme::Modern));
+    // J is Modern's j, the next focus; H is no Hold (it may be Shift+h)
+    let before = session.focus_id().to_string();
+    press(&mut session, &link, Key::Char('J'));
+    assert_ne!(session.focus_id(), before);
     press(&mut session, &link, Key::Char('H'));
-    assert_eq!(
-        levels(&link).last().map(|(path, _)| path.as_str()),
-        Some("/apps/app/Order/Hold")
-    );
+    assert!(levels(&link).is_empty(), "{:?}", link.calls());
     press(&mut session, &link, Key::Char('R'));
     assert_eq!(
         levels(&link).last().map(|(path, _)| path.as_str()),
