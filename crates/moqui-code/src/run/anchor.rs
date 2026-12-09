@@ -21,9 +21,14 @@
 //! eventSeq, eventHash, terminal}`; a node is SHA-256 of `0x01` and its two child hashes; an unpaired node is paired
 //! with itself; the empty root is SHA-256 of `0x02`.
 //!
-//! Not here yet: the Ed25519 signature by the independent anchor signer and the create-only object store copy
-//! (S3 Object Lock). Until then an anchor is `AgeaSealed`: it proves order and content against the database, not
-//! against an attacker who can rewrite the whole database.
+//! Audit streams ([`crate::audit`]) are covered too: each stream head is a leaf with `runId` `audit:<streamId>`.
+//!
+//! Signature: when the `AgskAnchor` role has a key, [`seal`] signs the manifest hash with it (domain
+//! `moqui.code.anchor.v1`, record `<environmentId>/<anchorSeq>`), and the manifest names the key. [`verify_all`]
+//! checks it with [`crate::record_sign::check`], so an unsigned anchor fails while `signedRecordsRequired` is on.
+//!
+//! Not here yet: the create-only object store copy (S3 Object Lock). Until then an anchor is `AgeaSealed`: a signed
+//! anchor proves its manifest against the key registry, but the registry itself still lives in the database.
 
 use std::collections::BTreeMap;
 
@@ -36,6 +41,7 @@ use serde_json::{json, Value as Json};
 use sha2::Digest as _;
 
 use super::{RUN, RUN_EVENT, TERMINAL};
+use crate::record_sign;
 use crate::support::{in_tx, int_of, json_of, stamp, text_of};
 
 const ANCHOR: &str = "moqui.agent.code.AgentEventAnchor";
@@ -131,7 +137,63 @@ fn heads(facade: &EntityFacade, cutoff_ms: i64) -> Result<Vec<Leaf>, Error> {
             terminal: TERMINAL.contains(&status.as_str()) && event_seq == last,
         });
     }
+    let streams = facade
+        .find(crate::audit::STREAM)?
+        .order_by("streamId", false)
+        .disable_authz()
+        .list()?;
+    for stream in streams.iter() {
+        let stream_id = text_of(stream, "streamId").unwrap_or_default();
+        let head = facade
+            .find(crate::audit::EVENT)?
+            .eq("streamId", Value::string(&stream_id))
+            .condition(Condition::less_equal("eventDate", stamp(cutoff_ms)))
+            .order_by("auditSeq", true)
+            .limit(1)
+            .disable_authz()
+            .list()?;
+        let Some(event) = head.iter().next() else {
+            continue;
+        };
+        out.push(Leaf {
+            run_id: format!("{AUDIT_PREFIX}{stream_id}"),
+            event_seq: int_of(event, "auditSeq").unwrap_or_default(),
+            event_hash: text_of(event, "eventHash").unwrap_or_default(),
+            terminal: false,
+        });
+    }
     Ok(out)
+}
+
+/// The leaf `runId` prefix of an audit stream head.
+pub const AUDIT_PREFIX: &str = "audit:";
+
+/// The stored hash of the event a leaf covers.
+fn stored_hash(facade: &EntityFacade, leaf: &Leaf) -> Result<Option<String>, Error> {
+    let stored = if let Some(stream) = leaf.run_id.strip_prefix(AUDIT_PREFIX) {
+        facade
+            .find(crate::audit::EVENT)?
+            .eq("streamId", Value::string(stream))
+            .eq("auditSeq", Value::I64(leaf.event_seq))
+            .disable_authz()
+            .one()?
+    } else {
+        facade
+            .find(RUN_EVENT)?
+            .eq("runId", Value::string(&leaf.run_id))
+            .eq("eventSeq", Value::I64(leaf.event_seq))
+            .disable_authz()
+            .one()?
+    };
+    Ok(stored.and_then(|event| text_of(&event, "eventHash")))
+}
+
+/// The first broken sequence of the chain a leaf covers.
+fn chain_break(facade: &EntityFacade, leaf: &Leaf) -> Result<Option<i64>, Error> {
+    match leaf.run_id.strip_prefix(AUDIT_PREFIX) {
+        Some(stream) => crate::audit::verify(facade, stream),
+        None => super::chain::verify(facade, &leaf.run_id),
+    }
 }
 
 /// Seal the next anchor of `environment_id` over the run heads at `cutoff_ms`. Returns the anchor sequence. An
@@ -163,6 +225,7 @@ pub fn seal(facade: &EntityFacade, environment_id: &str, cutoff_ms: i64, now: i6
             .unwrap_or_else(|| FIRST_EVENT_HASH.to_string());
         let leaves = heads(facade, cutoff_ms)?;
         let root = merkle_root(&leaves);
+        let key_id = record_sign::active_key_id(facade, record_sign::ANCHOR)?;
         let manifest = json!({
             "schemaVersion": SCHEMA,
             "environmentId": environment_id,
@@ -171,7 +234,7 @@ pub fn seal(facade: &EntityFacade, environment_id: &str, cutoff_ms: i64, now: i6
             "cutoffMs": cutoff_ms,
             "leafCount": leaves.len(),
             "rootHash": root,
-            "keyId": null,
+            "keyId": key_id,
             "leaves": leaves.iter().map(Leaf::to_json).collect::<Vec<_>>(),
         });
         let text = moqui_lib::json::canonical(&manifest);
@@ -183,7 +246,23 @@ pub fn seal(facade: &EntityFacade, environment_id: &str, cutoff_ms: i64, now: i6
         row.set("cutoffDate", stamp(cutoff_ms));
         row.set("leafCount", Value::I64(i64::try_from(leaves.len()).unwrap_or(i64::MAX)));
         row.set("rootHash", Value::string(&root));
-        row.set("manifestHash", Value::string(sha256_hex(&text)));
+        let manifest_hash = sha256_hex(&text);
+        let record_id = format!("{environment_id}/{seq}");
+        let signed = record_sign::sign(
+            facade,
+            record_sign::ANCHOR,
+            record_sign::ANCHOR_DOMAIN,
+            &record_id,
+            &manifest_hash,
+        )?;
+        if signed.as_ref().map(|(id, _)| id) != key_id.as_ref() {
+            return Err(Error::new("the anchor key changed while sealing"));
+        }
+        if let Some((id, signature)) = signed {
+            row.set("keyId", Value::string(id));
+            row.set("signature", Value::string(signature));
+        }
+        row.set("manifestHash", Value::string(manifest_hash));
         row.set("manifestJson", Value::string(text));
         row.set("statusId", Value::string(SEALED));
         row.set("publishedDate", stamp(now));
@@ -240,6 +319,21 @@ pub fn verify_all(facade: &EntityFacade, environment_id: &str) -> Result<Report,
         {
             fail("the link to the anchor before is broken".into());
         }
+        let key_id = text_of(row, "keyId");
+        if manifest["keyId"].as_str() != key_id.as_deref() {
+            fail("the manifest names another key".into());
+        }
+        let signed = record_sign::check(
+            facade,
+            record_sign::ANCHOR_DOMAIN,
+            &format!("{environment_id}/{seq}"),
+            &text_of(row, "manifestHash").unwrap_or_default(),
+            key_id.as_deref(),
+            text_of(row, "signature").as_deref(),
+        )?;
+        if !signed {
+            fail("the signature does not verify".into());
+        }
         let leaves: Vec<Leaf> = manifest["leaves"]
             .as_array()
             .map(|a| a.iter().filter_map(Leaf::from_json).collect())
@@ -251,13 +345,7 @@ pub fn verify_all(facade: &EntityFacade, environment_id: &str) -> Result<Report,
             fail("the Merkle root does not match the leaves".into());
         }
         for leaf in &leaves {
-            let stored = facade
-                .find(RUN_EVENT)?
-                .eq("runId", Value::string(&leaf.run_id))
-                .eq("eventSeq", Value::I64(leaf.event_seq))
-                .disable_authz()
-                .one()?;
-            match stored.and_then(|event| text_of(&event, "eventHash")) {
+            match stored_hash(facade, leaf)? {
                 Some(hash) if hash == leaf.event_hash => {}
                 Some(_) => fail(format!("run {} event {} changed", leaf.run_id, leaf.event_seq)),
                 None => fail(format!("run {} event {} is missing", leaf.run_id, leaf.event_seq)),
@@ -265,7 +353,7 @@ pub fn verify_all(facade: &EntityFacade, environment_id: &str) -> Result<Report,
             let broken = match chains.get(&leaf.run_id) {
                 Some(broken) => *broken,
                 None => {
-                    let broken = super::chain::verify(facade, &leaf.run_id)?;
+                    let broken = chain_break(facade, leaf)?;
                     chains.insert(leaf.run_id.clone(), broken);
                     broken
                 }

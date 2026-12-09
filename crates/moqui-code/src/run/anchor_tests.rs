@@ -156,3 +156,117 @@ fn a_changed_event_or_manifest_fails() {
         report.failures
     );
 }
+
+fn anchor_row(facade: &moqui_core::entity::EntityFacade, seq: i64) -> moqui_core::entity::EntityValue {
+    facade
+        .find("moqui.agent.code.AgentEventAnchor")
+        .unwrap()
+        .eq("anchorSeq", Value::I64(seq))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn a_signed_anchor_covers_the_audit_stream_and_fails_on_a_bad_signature() {
+    use std::sync::Arc;
+
+    use crate::ops::{set_switch, Actor, SwitchScope};
+    use crate::record_sign::{enroll, ANCHOR};
+    use crate::record_sign_tests::KeySigner;
+
+    let facade = self::facade();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+    let public = key.verifying_key().to_bytes();
+    let key_id = enroll(&facade, ANCHOR, &public, Arc::new(KeySigner(key)), T0).unwrap();
+    add_run(&facade, "R1", "AgrCompleted", 2, T0);
+    set_switch(
+        &facade,
+        &Actor::Operator("o".into()),
+        SwitchScope::Tool,
+        "bash",
+        "abuse",
+        T0 + 500,
+    )
+    .unwrap()
+    .unwrap();
+    seal(&facade, "env1", T0 + 10_000, T0 + 10_000).unwrap();
+
+    let anchor = anchor_row(&facade, 1);
+    assert_eq!(
+        crate::support::text_of(&anchor, "keyId").as_deref(),
+        Some(key_id.as_str())
+    );
+    let report = verify_all(&facade, "env1").unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(
+        report.coverage.get("audit:ops"),
+        Some(&1),
+        "the audit stream head is a leaf"
+    );
+    assert_eq!(report.coverage.get("R1"), Some(&2));
+
+    // A rewritten audit event fails the anchor that covers it.
+    let mut event = facade
+        .find(crate::audit::EVENT)
+        .unwrap()
+        .eq("streamId", Value::string("ops"))
+        .eq("auditSeq", Value::I64(1))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    event.set("payloadJson", Value::string(r#"{"actor":"nobody"}"#));
+    event.update(&facade).unwrap();
+    let report = verify_all(&facade, "env1").unwrap();
+    assert!(
+        report.failures.iter().any(|f| f.contains("audit:ops chain breaks")),
+        "{:?}",
+        report.failures
+    );
+
+    // A changed signature fails.
+    let facade = self::facade();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[42; 32]);
+    let public = key.verifying_key().to_bytes();
+    enroll(&facade, ANCHOR, &public, Arc::new(KeySigner(key)), T0).unwrap();
+    seal(&facade, "env1", T0, T0).unwrap();
+    let mut anchor = anchor_row(&facade, 1);
+    let other = crate::link::b64(&[0u8; 64]);
+    anchor.set("signature", Value::string(other));
+    anchor.update(&facade).unwrap();
+    let report = verify_all(&facade, "env1").unwrap();
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|f| f.contains("the signature does not verify")),
+        "{:?}",
+        report.failures
+    );
+}
+
+#[test]
+fn an_unsigned_anchor_fails_once_signatures_are_required() {
+    let facade = self::facade();
+    seal(&facade, "env1", T0, T0).unwrap();
+    assert!(
+        verify_all(&facade, "env1").unwrap().failures.is_empty(),
+        "unsigned passes while not required"
+    );
+    crate::settings::set_server(&facade, "signedRecordsRequired", &json!(true), "A").unwrap();
+    let report = verify_all(&facade, "env1").unwrap();
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|f| f.contains("the signature does not verify")),
+        "{:?}",
+        report.failures
+    );
+    assert!(
+        seal(&facade, "env1", T0 + 1, T0 + 1).is_err(),
+        "no anchor key: sealing is refused"
+    );
+}

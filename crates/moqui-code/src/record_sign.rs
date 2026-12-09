@@ -96,6 +96,15 @@ fn active_key(facade: &EntityFacade, role: &str) -> Result<Option<EntityValue>, 
         .one()
 }
 
+/// The key ID of the active key of `role`, if any.
+///
+/// # Errors
+///
+/// A database error.
+pub fn active_key_id(facade: &EntityFacade, role: &str) -> Result<Option<String>, Error> {
+    Ok(active_key(facade, role)?.and_then(|row| text_of(&row, "keyId")))
+}
+
 /// Record a new key for `role` and its signer handle. The old active key becomes `retired` and still verifies the
 /// records it signed. Returns the key ID.
 ///
