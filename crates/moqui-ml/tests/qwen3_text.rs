@@ -163,6 +163,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
             .map(|f| (*f).to_string())
             .collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,
@@ -713,8 +714,15 @@ fn real() -> Value {
     read_json(&testdata("real.json"))
 }
 
+/// The model's directory under `runtime/models`, found walking up (a worktree's checkout has none of its own).
 fn models(id: &str) -> PathBuf {
-    crate_dir().join("../../runtime/models").join(id)
+    let mut dir = crate_dir();
+    loop {
+        let candidate = dir.join("runtime/models").join(id);
+        if candidate.join("model.safetensors").is_file() || !dir.pop() {
+            return candidate;
+        }
+    }
 }
 
 fn real_spec(id: &str, mode: Mode, script: &str, settings: Value) -> ModelSpec {

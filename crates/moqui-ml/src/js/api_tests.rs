@@ -269,6 +269,127 @@ fn a_runtime_holds_one_load_of_its_files_the_latest() {
     assert_eq!(old.holders(), 1);
 }
 
+/// A quantizing load in a script (D40): `sd.quantize`, a Linear held at q8_0 and its `rows`, an Embedding held at the
+/// file's bf16 giving f32 rows, and `only`.
+#[test]
+fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
+    use crate::tensor::{DType, Device, Tensor};
+    if !matches!(test_load().device, Device::Cpu) {
+        return; // quantize is candle's CPU's
+    }
+    let scratch = crate::store::scratch::Scratch::new("js-quantize");
+    let path = scratch.path().join("m.safetensors");
+    let lin: Vec<f32> = (0..4 * 32).map(|i| ((i * 7 % 13) as f32 - 6.0) / 6.0).collect();
+    let emb = Tensor::from_vec(
+        (0..3 * 32).map(|i| i as f32 / 4.0).collect::<Vec<f32>>(),
+        (3, 32),
+        &Device::Cpu,
+    )
+    .unwrap()
+    .to_dtype(DType::BF16)
+    .unwrap();
+    crate::tensor::save_safetensors(
+        &std::collections::HashMap::from([
+            ("lin.weight", Tensor::from_vec(lin, (4, 32), &Device::Cpu).unwrap()),
+            ("emb.weight", emb),
+            ("other.weight", Tensor::new(&[1f32], &Device::Cpu).unwrap()),
+        ]),
+        &path,
+    )
+    .unwrap();
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    let r = js.text(
+        "const sd = ec.ml.load('m.safetensors', {quantize: 'q8_0'});
+         const lin = ec.ml.nn.Linear(sd, 'lin');
+         const x = ec.ml.ones(2, 32);
+         const all = lin.forward(x);
+         const rows = lin.rows([3, 0]).forward(x);
+         const emb = ec.ml.nn.Embedding(sd, 'emb', {hold: 'file'});
+         const e = emb.forward(ec.ml.tensor(new Uint32Array([2, 0])));
+         const dense = ec.ml.load('m.safetensors');
+         JSON.stringify([sd.quantize, dense.quantize, sd.is_quantized('lin.weight'), lin.weight,
+             rows.shape, rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 0, 1)], 1)).abs().max().item(),
+             emb.weight.dtype, e.dtype, e.shape, e.select(0, 0).select(0, 1).item(),
+             ec.ml.load('m.safetensors', {only: 'lin.'}).keys()])",
+    );
+    assert_eq!(
+        r,
+        r#"["q8_0",null,true,null,[2,2],0,"bfloat16","float32",[2,32],16.25,["lin.weight"]]"#
+    );
+    assert!(js
+        .error("ec.ml.nn.Embedding(ec.ml.load('m.safetensors'), 'emb', {hold: 'gpu'})")
+        .contains("hold"));
+    // the rows of a quantized layer are the new layer's own: it declares their q8_0 blocks (2 rows of one block)
+    let rows = js
+        .eval("ec.ml.nn.Linear(ec.ml.load('m.safetensors', {quantize: 'q8_0'}), 'lin').rows([3, 0])")
+        .unwrap();
+    assert_eq!(
+        js.context.host_object_size(rows.as_object().unwrap()).unwrap(),
+        Some(2 * 34)
+    );
+    // get of a weight held quantized is a copy for the call, and declares its bytes
+    assert_eq!(
+        js.text(
+            "const q = ec.ml.load('m.safetensors', {quantize: 'q8_0'}); ec.ml.nn.Linear(q, 'lin');
+             const m0 = ec.ml.memory().bytes; const w = q.get('lin.weight');
+             JSON.stringify([q.is_quantized('lin.weight'), ec.ml.memory().bytes - m0])"
+        ),
+        "[true,512]"
+    );
+}
+
+/// A GGUF's quantized table, tied as an output head: the Embedding stays quantized whatever its `hold` (rows
+/// dequantized as looked up), and the head's `rows` copy its k-quant blocks as `Linear.rows` copies a q8_0 weight's.
+#[test]
+fn a_gguf_table_stays_quantized_as_an_embedding_and_a_head() {
+    use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
+    if !matches!(test_load().device, crate::tensor::Device::Cpu)
+        || crate::testdata::test_engine() != crate::device::Engine::Candle
+    {
+        return; // a GGUF's quantized weights are candle's
+    }
+    let scratch = crate::store::scratch::Scratch::new("js-gguf-table");
+    let values: Vec<f32> = (0..4 * 256).map(|i| ((i * 7 % 23) as f32 - 11.0) / 11.0).collect();
+    let table = candle_core::Tensor::from_vec(values, (4, 256), &candle_core::Device::Cpu).unwrap();
+    let q = QTensor::quantize(&table, GgmlDType::Q4K).unwrap();
+    let mut file = std::fs::File::create(scratch.path().join("m.gguf")).unwrap();
+    gguf_file::write(&mut file, &[], &[("emb.weight", &q)]).unwrap();
+    drop(file);
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    let r = js.text(
+        "const sd = ec.ml.load('m.gguf');
+         const emb = ec.ml.nn.Embedding(sd, 'emb', {hold: 'file'});
+         const plain = ec.ml.nn.Embedding(sd, 'emb');
+         const ids = ec.ml.tensor(new Uint32Array([3, 1]));
+         const e = emb.forward(ids);
+         const dense = sd.get('emb.weight').index_select(0, ids);
+         const head = ec.ml.nn.Linear(sd, 'emb');
+         const x = ec.ml.ones(1, 256);
+         const all = head.forward(x);
+         const rows = head.rows([3, 1]).forward(x);
+         JSON.stringify([sd.is_quantized('emb.weight'), emb.weight, e.shape, e.dtype,
+             e.sub(dense).abs().max().item(), plain.forward(ids).sub(e).abs().max().item(), head.weight, rows.shape,
+             rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 1, 1)], 1)).abs().max().item()])",
+    );
+    assert_eq!(r, r#"[true,null,[2,256],"float32",0,0,null,[1,2],0]"#);
+}
+
+/// `Linear.rows` on the test device (Burn's too): the rows selected where the weight is, with the bias's.
+#[test]
+fn linear_rows_select_on_the_test_device() {
+    let js = js();
+    let r = js.text(
+        "const lin = ec.ml.nn.Linear(ec.ml.state_dict({weight: ec.ml.tensor([[1, 2], [3, 4], [5, 6]]),
+                                                         bias: ec.ml.tensor([0.5, 1, 1.5])}));
+         const x = ec.ml.tensor([[1, 1]]);
+         const rows = lin.rows([2, 0]);
+         JSON.stringify([rows.weight.device === lin.weight.device, rows.forward(x).flatten().tolist(),
+             lin.forward(x).flatten().tolist()])",
+    );
+    let device = test_device_name();
+    assert_eq!(r, "[true,[12.5,3.5],[3.5,8,12.5]]", "on {device}");
+}
+
 #[test]
 fn tokenizers_encode_and_decode() {
     let fx: serde_json::Value =

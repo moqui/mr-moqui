@@ -23,10 +23,12 @@
 //   prefix), `embed` (the token embeddings' name under it, `embed_tokens`; `null` for a model fed only embeddings),
 //   `attention_chunk` and `fused` come only from the overrides.
 // - `load(sd, settings)`: the layers from a state dict, by the checkpoint's own weight names, with or without the
-//   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is
-//   `lm_head.weight`, or the token embeddings when `tie_word_embeddings`; `null` when neither is there. A GGUF's
-//   quantized head stays quantized (its rows for `vocab_rows` dequantized as an embedding's are), and its
-//   `rope_freqs.weight` (Llama 3's scaling as llama.cpp writes it) divides the rotary frequencies.
+//   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is an
+//   `nn.Linear` of `lm_head.weight`, or of the token embeddings when `tie_word_embeddings`; `null` when neither is there.
+//   A quantizing load (`quantize`) holds the head at 8 bits and the token embeddings at the file's dtype; a GGUF's
+//   quantized head and embeddings stay as its publisher quantized them (the embeddings' rows dequantized as looked
+//   up, the head's rows for `vocab_rows` copied quantized), and its `rope_freqs.weight` (Llama 3's scaling as
+//   llama.cpp writes it) divides the rotary frequencies.
 // - `pad(rows, {pad_id, side})`: token id rows (`Int32Array`s) as one `(batch, seq)` uint32 id tensor and its uint32
 //   attention mask (1 for a token, 0 for padding), left or right padded.
 // - `forward(model, ids, {inputs_embeds, attention_mask, positions, cache, logits_at, vocab_rows, hidden})`: a prefill
@@ -124,7 +126,9 @@ function load(sd, settings) {
     const prefix = s.prefix !== undefined && s.prefix !== null ? s.prefix : sd.has("model.embed_tokens.weight") ? "model." : ""
     const nn = ec.ml.nn
     const eps = {eps: s.rms_norm_eps}
-    const embed = s.embed === null ? null : nn.Embedding(sd, prefix + (s.embed || "embed_tokens"))
+    const embed_name = prefix + (s.embed || "embed_tokens")
+    // the table at the file's dtype in a quantizing load (bf16, half of f32's bytes), its rows given at the load's
+    const embed = s.embed === null ? null : nn.Embedding(sd, embed_name, {hold: "file"})
     const layers = []
     for (let i = 0; i < s.num_hidden_layers; i++) {
         const p = `${prefix}layers.${i}.`
@@ -154,20 +158,11 @@ function load(sd, settings) {
         })
     }
     const norm = nn.RMSNorm(sd, prefix + "norm", eps)
-    // The output head: lm_head, or the token embeddings when tied. A quantized one (a GGUF's) is multiplied quantized,
-    // and its rows for `vocab_rows` are looked up as an embedding's.
-    const embed_name = prefix + (s.embed || "embed_tokens")
-    const head_name = sd.has("lm_head.weight")
-        ? "lm_head"
-        : embed && (s.tie_word_embeddings || !s.vocab_size)
-          ? embed_name
-          : null
+    // The output head: lm_head, or the token embeddings when tied, multiplied quantized when held so (a GGUF's, or a
+    // quantizing load's), its rows for `vocab_rows` by Linear.rows.
     let lm_head = null
-    let head = null
-    if (head_name && sd.is_quantized(head_name + ".weight")) {
-        head = {linear: nn.Linear(sd, head_name), rows: head_name === embed_name ? embed : nn.Embedding(sd, head_name)}
-    } else if (head_name === "lm_head") lm_head = sd.get("lm_head.weight")
-    else if (head_name) lm_head = embed.weight
+    if (sd.has("lm_head.weight")) lm_head = nn.Linear(sd, "lm_head")
+    else if (embed && (s.tie_word_embeddings || !s.vocab_size)) lm_head = nn.Linear(sd, embed_name)
     // The rotary frequencies as transformers makes them, in f32: 1 / theta^(2i / head_dim); Llama 3's scaling as
     // transformers' _compute_llama3_parameters, or a GGUF's own factors (rope_freqs.weight) as llama.cpp divides by them.
     const inv_freq = ec.ml.keep(
@@ -183,7 +178,7 @@ function load(sd, settings) {
             return f
         })
     )
-    return {settings: s, embed, layers, norm, lm_head, head, inv_freq}
+    return {settings: s, embed, layers, norm, lm_head, inv_freq}
 }
 
 // Llama 3's rotary scaling of `inv` (a Float32Array) as transformers computes it.
@@ -241,14 +236,9 @@ function pick(hidden, at) {
 
 // Logits of `x (…, hidden)`: every token's, or only the token ids in `rows`.
 function logits(model, x, rows) {
-    if (model.head) {
-        if (!rows) return model.head.linear.forward(x)
-        return ec.ml.F.linear(x, model.head.rows.forward(ec.ml.tensor(Uint32Array.from(rows))))
-    }
     if (!model.lm_head) throw new Error("transformer.logits: the checkpoint has no output head")
-    let w = model.lm_head
-    if (rows) w = w.index_select(0, ec.ml.tensor(Uint32Array.from(rows)))
-    return ec.ml.F.linear(x, w)
+    const head = rows ? model.lm_head.rows(rows) : model.lm_head
+    return head.forward(x)
 }
 
 function new_cache(model, max_len) {

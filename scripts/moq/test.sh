@@ -684,9 +684,10 @@ task_test_clients() {
         suite "cargo test in $dir" cargo test --manifest-path "$dir/Cargo.toml" ${cargo_args[@]+"${cargo_args[@]}"}
         if [ "$name" = mobile ]; then
             # the phone APK (plans/archive/Comms-Messaging2.md §2): the app with its plugins, and the plugin crates' own tests
-            # (members of the app's workspace, crates/tauri-plugin-sim-*)
-            suite "cargo test in $dir --features phone" cargo test --manifest-path "$dir/Cargo.toml" --workspace \
-                --features moqui-mobile/phone ${cargo_args[@]+"${cargo_args[@]}"}
+            # (members of the app's workspace, crates/tauri-plugin-sim-*); with speech on the device too (its feature, off by
+            # default: plans/Machine-Learning.md §2.10, src/speech.rs), in the same build rather than a third
+            suite "cargo test in $dir --features phone,speech" cargo test --manifest-path "$dir/Cargo.toml" --workspace \
+                --features moqui-mobile/phone,moqui-mobile/speech ${cargo_args[@]+"${cargo_args[@]}"}
         fi
         if [ "$name" = tauri ]; then
             # speech on the device (plans/Machine-Learning.md §2.10): the commands on moqui-client's speech, as the desktop

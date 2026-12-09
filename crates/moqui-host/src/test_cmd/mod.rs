@@ -1337,7 +1337,7 @@ fn print_coverage(
 /// The models an acceptance run on a scratch runtime uses: `ml@models-location` (empty is `models`) resolved against the
 /// real runtime when it is relative, so a spec finds the checkout's `runtime/models` and not an empty folder of the
 /// scratch runtime. None when the run is on the real runtime or the setting is absolute already.
-#[cfg(any(feature = "ml", test))]
+#[cfg(any(all(feature = "ml", feature = "embedded-postgres"), test))]
 pub(crate) fn acceptance_models_location(real_runtime: &Path, run_runtime: &Path, configured: &str) -> Option<PathBuf> {
     let configured = configured.trim();
     let location = Path::new(if configured.is_empty() { "models" } else { configured });

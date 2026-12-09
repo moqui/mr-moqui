@@ -1316,6 +1316,10 @@ module.exports = {
         };
     },
     computed: {
+        // the Android app (its notifications are its pushes, as MapsOffline's): its speech is on this device, and a
+        // model's download may wait for an unmetered network
+        phone() { return !!(window.moquiDesktop && window.moquiDesktop.pushDelivers === true); },
+        speechTitle() { return this.phone ? t('Speech on this device') : t('Speech on this computer'); },
         // the carrier call's bar: "On a call · 2:31" and who
         simCallText() {
             const call = this.simCall;
@@ -2395,28 +2399,32 @@ module.exports = {
             clearTimeout(this.speechTimer);
             return moqui.speech.models().then((list) => {
                 this.speechBox.models = list.models || [];
-                if (this.speechBox.open && this.speechBox.models.some((model) => model.state === 'downloading')) this.speechTimer = setTimeout(() => this.readSpeech(), 1000);
+                if (this.speechBox.open && this.speechBox.models.some((model) => model.state === 'downloading' || model.state === 'waiting')) this.speechTimer = setTimeout(() => this.readSpeech(), 1000);
             }, (err) => { this.speechBox.result = String((err && err.message) || err || t('That did not work')); });
         },
         speechClosed() { clearTimeout(this.speechTimer); },
         speechSize(bytes) { return (Number(bytes || 0) / 1e9).toFixed(1) + ' GB'; },
         speechStateText(model) {
             const done = model.bytes ? Math.floor((100 * model.done) / model.bytes) : 0;
-            return { present: t('On this computer'), downloading: fill(t('Downloading, {percent}%'), { percent: done }), partial: t('Partly downloaded'),
+            return { present: this.phone ? t('On this device') : t('On this computer'), downloading: fill(t('Downloading, {percent}%'), { percent: done }),
+                waiting: t('Waiting for Wi-Fi or another unmetered network'), partial: t('Partly downloaded'),
                 failed: t('The download failed') + (model.message ? ': ' + model.message : ''), cancelled: t('Download stopped') }[model.state] || t('Not downloaded');
         },
-        // a download only once the person agrees: its size, its licence and whom it credits, and its publisher's notice
+        // a download only once the person agrees: its size, its licence and whom it credits, and its publisher's notice; on
+        // the phone also whether it waits for Wi-Fi or another unmetered network (checked at first, as the model is large)
         speechDownload(model) {
             const lines = [fill(t('{name} is {size} from its publisher. Its weights are under {licence}: {attribution}.'),
                 { name: model.name, size: this.speechSize(model.bytes), licence: model.licence.weights, attribution: model.attribution })];
             if (model.notice) lines.push(model.notice);
-            this.$q.dialog({ title: t('Download a speech model?'), message: lines.join('\n\n'), class: 'm-shell-speech-confirm', style: 'white-space:pre-line',
-                ok: { label: t('Download'), noCaps: true, unelevated: true, color: 'primary' }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
-                .onOk(() => this.speechAction('download', model));
+            const unmetered = this.phone ? { options: { type: 'checkbox', model: ['wifiOnly'],
+                items: [{ label: t('Download only on Wi-Fi or other unmetered networks'), value: 'wifiOnly' }] } } : {};
+            this.$q.dialog(Object.assign({ title: t('Download a speech model?'), message: lines.join('\n\n'), class: 'm-shell-speech-confirm', style: 'white-space:pre-line',
+                ok: { label: t('Download'), noCaps: true, unelevated: true, color: 'primary' }, cancel: { label: t('Cancel'), flat: true, noCaps: true } }, unmetered))
+                .onOk((chosen) => this.speechAction('download', model, { wifiOnly: this.phone && Array.isArray(chosen) && chosen.indexOf('wifiOnly') >= 0 }));
         },
-        speechAction(action, model) {
+        speechAction(action, model, options) {
             this.speechBox.result = '';
-            return moqui.speech[action](model.id).then(() => this.readSpeech(), (err) => {
+            return moqui.speech[action](model.id, options).then(() => this.readSpeech(), (err) => {
                 this.speechBox.result = String((err && err.message) || err || t('That did not work'));
                 this.readSpeech();
             });
@@ -3068,7 +3076,7 @@ module.exports = {
                                                   }),
                                                   _createVNode(_component_q_item_section, null, {
                                                     default: _withCtx(() => [
-                                                      _createTextVNode(_toDisplayString(_ctx.t('Speech on this computer')), 1)
+                                                      _createTextVNode(_toDisplayString(_ctx.speechTitle), 1)
                                                     ]),
                                                     _: 1
                                                   })
@@ -3859,16 +3867,29 @@ module.exports = {
                             default: _withCtx(() => [
                               _createVNode(_component_q_card_section, { class: "text-h6" }, {
                                 default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.t('Speech on this computer')), 1)
+                                  _createTextVNode(_toDisplayString(_ctx.speechTitle), 1)
                                 ]),
                                 _: 1
                               }),
-                              _createVNode(_component_q_card_section, { class: "q-pt-none text-body2 m-muted" }, {
-                                default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.t('Dictation and reading aloud run on this computer with a model downloaded here, so what you say and read stays here. Without one, the server\'s speech is used where it has it.')), 1)
-                                ]),
-                                _: 1
-                              }),
+                              (_ctx.phone)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 0,
+                                    class: "q-pt-none text-body2 m-muted"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.t('Dictation and reading aloud run on this device with a model downloaded here, so what you say and read stays here. A model runs only while the app is open. Without one, the server\'s speech is used where it has it.')), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 1,
+                                    class: "q-pt-none text-body2 m-muted"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.t('Dictation and reading aloud run on this computer with a model downloaded here, so what you say and read stays here. Without one, the server\'s speech is used where it has it.')), 1)
+                                    ]),
+                                    _: 1
+                                  })),
                               _createVNode(_component_q_list, {
                                 separator: "",
                                 class: "m-shell-speech-models"
@@ -3901,7 +3922,7 @@ module.exports = {
                                               ]),
                                               _: 2
                                             }, 1024),
-                                            (model.state === 'downloading' && model.bytes)
+                                            ((model.state === 'downloading' || model.state === 'waiting') && model.bytes)
                                               ? (_openBlock(), _createBlock(_component_q_linear_progress, {
                                                   key: 0,
                                                   value: model.done / model.bytes,
@@ -3913,9 +3934,21 @@ module.exports = {
                                         }, 1024),
                                         _createVNode(_component_q_item_section, { side: "" }, {
                                           default: _withCtx(() => [
-                                            (model.state === 'downloading')
+                                            (model.state === 'waiting')
                                               ? (_openBlock(), _createBlock(_component_q_btn, {
                                                   key: 0,
+                                                  flat: "",
+                                                  dense: "",
+                                                  "no-caps": "",
+                                                  color: "primary",
+                                                  class: "m-shell-speech-now",
+                                                  label: _ctx.t('Download now'),
+                                                  onClick: $event => (_ctx.speechAction('download', model, { wifiOnly: false }))
+                                                }, null, 8, ["label", "onClick"]))
+                                              : _createCommentVNode("", true),
+                                            (model.state === 'downloading' || model.state === 'waiting')
+                                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                  key: 1,
                                                   flat: "",
                                                   dense: "",
                                                   "no-caps": "",
@@ -3925,7 +3958,7 @@ module.exports = {
                                                 }, null, 8, ["label", "onClick"]))
                                               : (model.state === 'present')
                                                 ? (_openBlock(), _createBlock(_component_q_btn, {
-                                                    key: 1,
+                                                    key: 2,
                                                     flat: "",
                                                     dense: "",
                                                     "no-caps": "",
@@ -3935,7 +3968,7 @@ module.exports = {
                                                     onClick: $event => (_ctx.speechAction('remove', model))
                                                   }, null, 8, ["label", "onClick"]))
                                                 : (_openBlock(), _createBlock(_component_q_btn, {
-                                                    key: 2,
+                                                    key: 3,
                                                     flat: "",
                                                     dense: "",
                                                     "no-caps": "",
@@ -3956,7 +3989,7 @@ module.exports = {
                               }),
                               (_ctx.speechBox.result)
                                 ? (_openBlock(), _createBlock(_component_q_card_section, {
-                                    key: 0,
+                                    key: 2,
                                     class: "text-body2 m-shell-speech-result"
                                   }, {
                                     default: _withCtx(() => [

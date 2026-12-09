@@ -18,10 +18,12 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::need::{need_of_files, weight_bytes};
+use super::need::{need_of_files, weight_bytes, weight_bytes_with, HeldOn};
 use super::scratch::Scratch;
 use super::*;
 use crate::catalog::Catalog;
+use crate::catalog::FileLoad;
+use crate::device::{DeviceKind, Engine};
 
 fn sha(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
@@ -154,27 +156,113 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
     store.fetch(&model, &fake, &mut |_| true).expect("again");
     assert!(fake.requests.borrow().is_empty());
     // The memory need: the bf16 weights at f32 on a CPU, at bf16 when asked, plus the working memory.
-    let need = store.need(&model, true);
+    let need = store.need(&model, HeldOn::CandleCpu);
     assert_eq!(need.weights_bytes, 4 * 8 * 4);
     assert_eq!(need.working_bytes, 1024 * 1024);
     assert!(need.exact);
-    // with `quantize`, the q8_0 copy beside the f32 weights on a CPU (17/64 more), nothing on a GPU
+    // with `quantize`, a matrix of 8 features is not whole blocks of 32: at f32 still; nothing changes on a GPU
     let mut quantized = model.clone();
     quantized.settings = serde_json::json!({"quantize": "q8_0"});
+    assert_eq!(store.need(&quantized, HeldOn::CandleCpu).weights_bytes, 4 * 8 * 4);
     assert_eq!(
-        store.need(&quantized, true).weights_bytes,
-        4 * 8 * 4 + 4 * 8 * 4 / 64 * 17
-    );
-    assert_eq!(
-        store.need(&quantized, false).weights_bytes,
-        store.need(&model, false).weights_bytes
+        store.need(&quantized, HeldOn::Gpu).weights_bytes,
+        store.need(&model, HeldOn::Gpu).weights_bytes
     );
     let path = store.file_path("tiny", "model.safetensors").expect("path");
     assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
     assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);
     store.remove("tiny").expect("removes");
     assert!(store.list().is_empty());
-    assert!(!store.need(&model, true).exact);
+    assert!(!store.need(&model, HeldOn::CandleCpu).exact);
+}
+
+/// With `quantize` on candle's CPU a linear weight is held only at q8_0 (34 bytes a block of 32), a token or codec
+/// table at the file's dtype, a table that is also the output head (no `lm_head` beside it) at both, and the rest at
+/// the load's; on Burn's CPU everything is f32 and on a GPU nothing changes. A file's `only` and `quantize: false`
+/// count it as its script loads it.
+#[test]
+fn a_quantized_need_counts_what_the_scripts_hold() {
+    let scratch = Scratch::new("need-q8");
+    let q8 = |n: u64| n / 32 * 34;
+    let measure = |file: &str, tensors: &[(&str, &str, &[u64])], on: HeldOn, quantize: bool, load: &FileLoad| {
+        let path = scratch.path().join(file);
+        std::fs::write(&path, safetensors(tensors)).expect("writes");
+        weight_bytes_with(&path, None, on, quantize, load).expect("measures")
+    };
+    let all = FileLoad::default();
+    // only candle's CPU quantizes; Burn's CPU (or a build without Burn, which then runs on the CPU) holds f32
+    assert_eq!(HeldOn::on(Engine::Candle, DeviceKind::Cpu), HeldOn::CandleCpu);
+    assert_eq!(HeldOn::on(Engine::Burn, DeviceKind::Cpu), HeldOn::Cpu);
+    assert!(HeldOn::CandleCpu.quantizes() && !HeldOn::Cpu.quantizes() && HeldOn::Cpu.is_cpu());
+    // a head of its own: the table at bf16, the head and the linear at q8_0, the norm at f32
+    let headed: &[(&str, &str, &[u64])] = &[
+        ("model.layers.0.mlp.up_proj.weight", "BF16", &[4, 64]),
+        ("model.embed_tokens.weight", "BF16", &[8, 64]),
+        ("lm_head.weight", "BF16", &[8, 64]),
+        ("model.norm.weight", "BF16", &[64]),
+    ];
+    let candle = measure("headed.safetensors", headed, HeldOn::CandleCpu, true, &all);
+    assert_eq!(candle, q8(256) + 512 * 2 + q8(512) + 64 * 4);
+    let f32 = (256 + 512 + 512 + 64) * 4;
+    assert_eq!(
+        measure("headed.safetensors", headed, HeldOn::CandleCpu, false, &all),
+        f32,
+        "not asked"
+    );
+    assert_eq!(
+        measure("headed.safetensors", headed, HeldOn::Cpu, true, &all),
+        f32,
+        "Burn's CPU holds f32"
+    );
+    assert_eq!(
+        measure("headed.safetensors", headed, HeldOn::Gpu, true, &all),
+        f32 / 2,
+        "a GPU: the file's"
+    );
+    // tied: the table at bf16 and the head made of it at q8_0
+    let tied: &[(&str, &str, &[u64])] = &[
+        ("thinker.model.embed_tokens.weight", "BF16", &[8, 64]),
+        ("thinker.model.norm.weight", "BF16", &[64]),
+    ];
+    assert_eq!(
+        measure("tied.safetensors", tied, HeldOn::CandleCpu, true, &all),
+        512 * 2 + q8(512) + 64 * 4
+    );
+    assert_eq!(
+        measure("tied.safetensors", tied, HeldOn::Cpu, true, &all),
+        (512 + 64) * 4,
+        "once on Burn"
+    );
+    // the TTS's tables, held at bf16; an "embed" that is no table (a codebook) is a matrix as any other
+    let tables: &[(&str, &str, &[u64])] = &[
+        ("talker.model.text_embedding.weight", "BF16", &[4, 64]),
+        ("talker.code_predictor.model.codec_embedding.3.weight", "BF16", &[4, 64]),
+        ("quantizer.codebook.embed_sum", "BF16", &[4, 64]),
+        ("talker.codec_head.weight", "BF16", &[4, 64]),
+    ];
+    assert_eq!(
+        measure("tables.safetensors", tables, HeldOn::CandleCpu, true, &all),
+        256 * 2 * 2 + q8(256) * 2
+    );
+    // a codec loaded dense and only its decoder
+    let codec: &[(&str, &str, &[u64])] = &[
+        ("decoder.proj.weight", "F32", &[4, 64]),
+        ("decoder.codebook.embedding_sum", "F32", &[4, 64]),
+        ("encoder.proj.weight", "F32", &[4, 64]),
+    ];
+    let decoder = FileLoad {
+        only: Some("decoder.".to_string()),
+        quantize: false,
+    };
+    assert_eq!(
+        measure("codec.safetensors", codec, HeldOn::CandleCpu, true, &decoder),
+        512 * 4
+    );
+    assert_eq!(
+        measure("codec.safetensors", codec, HeldOn::CandleCpu, true, &all),
+        q8(256) * 3,
+        "as a quantizing load of it all would hold it"
+    );
 }
 
 #[test]
@@ -416,7 +504,7 @@ fn the_hf_layout_verifies_against_a_catalog_entry() {
         mine.files
     );
     // bf16 on disk, f32 on a CPU: twice the file.
-    let need = store.need(model, true);
+    let need = store.need(model, HeldOn::CandleCpu);
     assert!(need.exact);
     let file = model.weight_files().next().expect("weights").size;
     assert!(

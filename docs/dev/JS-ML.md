@@ -156,10 +156,10 @@ not tell is an option.
 
 | Class | Weights | Options |
 | --- | --- | --- |
-| `Linear` | `weight`, `bias` | a GGUF's quantized weight gives a quantized Linear |
+| `Linear` | `weight`, `bias` | a GGUF's quantized weight, or a quantizing load's, gives a quantized Linear (its `weight` is `null`); `rows(ids)` gives the Linear of only those outputs (a vocabulary's few rows of an output head), a quantized weight's rows taken as they are |
 | `Conv1d`, `Conv2d` | `weight`, `bias` | `stride`, `padding`, `dilation`, `groups` |
 | `ConvTranspose1d` | `weight`, `bias` | the same and `output_padding` |
-| `Embedding` | `weight` | |
+| `Embedding` | `weight` | a quantized table (a GGUF's) stays quantized, only the rows looked up dequantized (its `weight` is `null`); `hold: 'file'`: the table at the file's dtype in a quantizing load (bf16, half of f32's bytes), its rows given at the load's dtype; another load gives what it holds |
 | `LayerNorm`, `RMSNorm` | `weight`, `bias` | `eps` |
 | `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
 | `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
@@ -194,9 +194,10 @@ compute, in the same order. `lib/transformer.js` builds one per layer unless its
 
 ## Weights
 
-`ec.ml.load(files, {dtype, device, verify, quantize})` reads one or more `.safetensors` files, a `model.safetensors.index.json`
-or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`, `shape(name)`, `keys()`,
-`prefix(p)`, `meta(key?)`, `config()`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
+`ec.ml.load(files, {dtype, device, verify, quantize, only})` reads one or more `.safetensors` files, a
+`model.safetensors.index.json` or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`,
+`shape(name)`, `keys()`, `prefix(p)`, `meta(key?)`, `config()`, and `format`, `dtype`, `device`, `quantize`.
+`only: 'decoder.'` loads only the tensors whose names start with it (a speech codec's decoder without its encoder). A relative name is under the model's directory; an
 absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
 ([moqui-ml](../../crates/moqui-ml/README.md)); floating point loads at float32 on the CPU unless a dtype is asked for.
 The session holds each whole load (not only what its layers use) until it ends, so a script may drop the state dict
@@ -219,13 +220,18 @@ GGUF as the factors of `rope_freqs.weight` (kept by that name), which `lib/trans
 weight stays quantized: `nn.Linear` multiplies it so, and `nn.Embedding` looks rows up in it, dequantizing only those.
 
 `quantize: 'q8_0'` multiplies linear weights at 8 bits on candle's CPU, where a decode step is bound by reading its
-weights: a dense matrix of a safetensors load that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks
-of 32, is quantized at its first use and kept with the load, shared by every session asking for it (a session not
-asking shares the same load, dense). `get` still gives the dense tensor and `is_quantized` still answers false: the
-load keeps both, so memory grows by about a quarter of those weights rather than shrinking. On a GPU, on Burn and for
-a GGUF the option changes nothing. Nothing is written: the publisher's files are read as they are. Qwen3-ASR's step is
-about twice as fast with the same transcripts; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully
-(plans/Machine-Learning.md D35); the catalog sets it for both.
+weights, and holds them only so. A quantizing safetensors load reads no tensor up front: each is read at its first use
+from the file the load opened (kept open: a file replaced or deleted since still reads as it was, one changed in place
+is refused) and kept. A matrix that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks of 32, is
+quantized straight from the file's bytes (a few rows at a time in f32) and only the q8_0 copy is kept (1.0625 bytes a
+weight against f32's 4); `get` reads the dense tensor at the load's dtype and keeps it, or for a weight a layer took
+quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
+output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
+layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
+does not share it. On a GPU, on Burn and for a GGUF the option changes nothing. Nothing is written: the publisher's
+files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
+f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/Machine-Learning.md D35, D40);
+the catalog sets it for both.
 
 ## Generating
 

@@ -159,14 +159,21 @@
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
-        // icon for a link text. New at each render's outermost unit, so a later render sees its own locale and theme.
+        // icon for a link text. New at each render's outermost unit, so a later render sees its own locale and theme. A text
+        // whose localization holds a ${ (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
             if (text.indexOf("${") >= 0) return x(text);
             let found = renderTexts.get(text);
+            if (found === PER_ROW) return x(text);
             if (found === undefined) {
+                if (String(L(text) || "").indexOf("${") >= 0) {
+                    renderTexts.set(text, PER_ROW);
+                    return x(text);
+                }
                 found = x(text);
                 renderTexts.set(text, found);
             }
@@ -907,7 +914,7 @@
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             return "<button" + A({
                 type: "button", id: id + "-button", "data-dialog": id, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,
-                title: tooltip || text, "aria-label": text
+                title: tooltip || text, "aria-label": text, accesskey: accessKey(n)
             }) + ">" + icon(iconClass) + e(text) + "</button>";
         };
         const dialogShell = (n, id, text, bodyAttrs, body, extra) =>
@@ -1787,13 +1794,21 @@
                 const params = url.getParameterMap();
                 const name = at(n, "parameter-name") || "statusId";
                 const title = at(n, "title") ? x(at(n, "title")) : "";
+                // shortcuts: each button's key by its status ("OrderApproved:a"), as a shortcut's accesskey
+                const keys = {};
+                if (st.entry === "") String(at(n, "shortcuts") || "").split(",").forEach((pair) => {
+                    const colon = pair.indexOf(":");
+                    const chars = colon > 0 ? Array.from(pair.slice(colon + 1).trim()) : [];
+                    if (chars.length === 1 && !KEY_BAD.test(chars[0])) keys[pair.slice(0, colon).trim()] = chars[0];
+                });
                 out += '<span class="status-actions">';
                 transitions.forEach((tr) => {
                     out += "<form" + A({ method: "post", action: url.url, class: "status-form" }) + ">" + "<input" + A({ type: "hidden", name: "moquiSessionToken", value: token() }) + ">";
                     Object.keys(params).forEach((key) => { if (key !== name) out += "<input" + A({ type: "hidden", name: key, value: params[key] === null || params[key] === undefined ? "" : params[key] }) + ">"; });
                     out += "<input" + A({ type: "hidden", name, value: tr.toStatusId }) + ">" + "<button" + A({
                         type: "submit", "data-btn": tr.isNext ? "primary" : tr.isDanger ? "danger" : "default", "data-to-status": tr.toStatusId,
-                        "data-confirm": xn(at(n, "confirm")) === "false" ? null : tr.label + (title ? ": " + title : "") + "?"
+                        "data-confirm": xn(at(n, "confirm")) === "false" ? null : tr.label + (title ? ": " + title : "") + "?",
+                        accesskey: Object.prototype.hasOwnProperty.call(keys, tr.toStatusId) ? keys[tr.toStatusId] : null
                     }) + ">" + e(tr.label) + "</button></form>";
                 });
                 out += "</span>";

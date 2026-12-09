@@ -180,11 +180,22 @@
         // A string expression for a text with ${} in it. localize says whether the pattern is localized first, as
         // ec.resource.expand does. The table maps each expression text to a function over the scope, so the browser never
         // compiles code, and a localized pattern can use the expressions the original has.
+        // A text with no ${} whose localization has them (a LocalizedMessage template such as ProductNameTemplate, "${pseudoId||
+        // productId}: ${productName||name||''}") is expanded as such, its table made of the localized pattern's expressions (in
+        // the locale the template is built in), so each row shows its own values; ec.l10n.localize alone left the ${} as text.
+        const localizedPattern = (text) => {
+            try { return typeof ec !== "undefined" && ec && ec.l10n ? String(ec.l10n.localize(text) || "") : text; } catch (err) { return text; }
+        };
         const exp = (text, n, attrName, localize) => {
-            if (!isDynamic(text)) return localize ? "ec.l10n.localize(" + sq(text) + ")" : sq(text);
+            let pattern = text;
+            if (!isDynamic(text)) {
+                if (!localize) return sq(text);
+                pattern = localizedPattern(text);
+                if (!isDynamic(pattern)) return "ec.l10n.localize(" + sq(text) + ")";
+            }
             const seen = {};
             const entries = [];
-            split(text).forEach((part) => {
+            split(pattern).forEach((part) => {
                 if (part.expr === undefined) return;
                 const key = part.expr.trim();
                 if (seen[key]) return;
@@ -2508,6 +2519,8 @@
             if (at(n, "parameter-name") && at(n, "parameter-name") !== "statusId") out["parameter-name"] = at(n, "parameter-name");
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             if (at(n, "confirm") === "false") out[":confirm"] = "false";
+            // the keys of its buttons by status (fixed text, as a shortcut; m-status-bar reads the pairs)
+            if (at(n, "shortcuts") && !st.inList) out.shortcuts = at(n, "shortcuts");
             plainAttr(out, "class", at(n, "style"), n);
             w(withCondition(n, "<m-status-bar" + A(out) + "></m-status-bar>\n"));
         };

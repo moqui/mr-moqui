@@ -483,6 +483,9 @@ pub enum Node {
         /// The list whose selected rows it posts: a row-selection action's form with no dialog, drawn after its list.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         list: String,
+        /// The name of its `focus-field`: the field the cursor goes back to when its submit answers with this screen.
+        #[serde(default, rename = "focusField", skip_serializing_if = "String::is_empty")]
+        focus_field: String,
         #[serde(default)]
         c: Vec<Node>,
     },

@@ -157,7 +157,11 @@ impl Shown for Session {
     }
 
     fn collapsed(&self, id: &str, initial: &str) -> bool {
-        self.collapsed.get(id).copied().unwrap_or(initial == "closed")
+        self.collapsed
+            .get(id)
+            .or_else(|| self.box_memory.get(&format!("{}#{id}", self.path())))
+            .copied()
+            .unwrap_or(initial == "closed")
     }
 
     fn tree_rows(&self, id: &str) -> Vec<TreeRow> {
@@ -308,6 +312,8 @@ impl Session {
     pub(super) fn toggle_box(&mut self, id: &str) {
         let closed = self.is_collapsed(id);
         self.collapsed.insert(id.to_string(), !closed);
+        let key = format!("{}#{id}", self.path());
+        self.box_memory.insert(key, !closed);
         self.rebuild_focus();
     }
 

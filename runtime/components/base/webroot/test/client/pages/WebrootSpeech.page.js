@@ -9,7 +9,7 @@ const asked = [];
 let deviceModels = [];
 const device = {
     models: () => Promise.resolve({ built: true, models: deviceModels }),
-    download: (id) => { asked.push(["download", id]); return Promise.resolve({ built: true, models: deviceModels }); },
+    download: (id, wifiOnly) => { asked.push(["download", id, wifiOnly]); return Promise.resolve({ built: true, models: deviceModels }); },
     cancel: (id) => { asked.push(["cancel", id]); return Promise.resolve({}); },
     remove: (id) => { asked.push(["remove", id]); return Promise.resolve({}); },
     transcribe: (audio, language) => { asked.push(["transcribe", audio.length, language]); return Promise.resolve({ text: "heard on the device" }); },
@@ -162,7 +162,9 @@ test("the models' changes go to the host and are read again", async () => {
     await speech.download("asr");
     await speech.remove("tts");
     await speech.cancel("asr");
-    assert.deepEqual(asked, [["download", "asr"], ["remove", "tts"], ["cancel", "asr"]]);
+    // on the phone the person may keep a download to unmetered networks
+    await speech.download("tts", { wifiOnly: true });
+    assert.deepEqual(asked, [["download", "asr", false], ["remove", "tts"], ["cancel", "asr"], ["download", "tts", true]]);
     delete window.moquiDesktop;
     await assert.rejects(() => speech.download("asr"));
     window.fetch = realFetch;

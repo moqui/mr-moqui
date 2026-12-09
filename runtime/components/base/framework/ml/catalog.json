@@ -301,7 +301,9 @@
           "path": "speech_tokenizer/model.safetensors",
           "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/resolve/85e237c12c027371202489a0ec509ded67b5e4b5/speech_tokenizer/model.safetensors",
           "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
-          "size": 682293092
+          "size": 682293092,
+          "only": "decoder.",
+          "quantize": false
         },
         {
           "path": "speech_tokenizer/preprocessor_config.json",

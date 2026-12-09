@@ -273,3 +273,89 @@ fields, and the screen behind loads again" and the walk test's peek, tree-level 
 - No "nothing to open" message in the browser (the terminal has one).
 - A form-list's `focus-field` and the focus of its add row after a save (above).
 - A keep-open dialog's reopen after the page reloads shows the dialog's open transition again (a short flicker).
+
+## Fixes from the record passes
+
+What the Marble record passes ran into (batch `fw4`, Dec 9, 2026), each reproduced on a framework fixture first.
+
+- **A dialog's key, and Caps Lock.** In a real page (`WebrootVue.qvt.entry.spec.js`, and once in the real shell on a probe
+  gallery screen) a `dynamic-dialog`'s key and a `container-dialog`'s key in a section of a tab panel open their dialogs: the
+  macros and the components were right. What failed was the match: `keymap.matches` asked `shiftKey` for a capital, so a key
+  event of `B` with no Shift (an automation's) never pressed `B`. The rule now (after review): a letter typed alone with Caps
+  Lock off is the character typed (`KeyboardEvent.key`); with Caps Lock on (`getModifierState`) the letter and the Shift key
+  decide, as before, so Caps Lock changes no key (`g` chords and the row keys act, Caps Lock with b is `b`); with Ctrl, Alt
+  or Cmd the Shift key counts. The terminal reads the character its terminal sends (Caps Lock with b is `B` there); one that
+  reports keys as `CSI u` has its Shift and Caps Lock bits read that way (`decode::take_kitty`). The `x` that "did not open Close" did not reproduce: a page whose form has a `focus-field` starts
+  with the focus in that field, where a screen key is typed into the field (documented under Keys).
+- **`_openDialog`.** The browser opened a dialog named by `_openDialog` only from the server-merged macros (`open-dialog`);
+  a server-static screen's template holds no request data, so Edit Supplier's `?_openDialog=BuyingProfileDialog` opened
+  nothing. `m-container-dialog` and `m-dynamic-dialog` now open when the screen's query (`mScreen`, else the page's
+  `currentParameters`) names their id (`moqui.openDialogAsked`); once open, the parameter leaves the page's URL
+  (`moqui.openDialogDone`, `replaceState`), so a reload does not open it again. The terminal opens the named
+  dialog when a screen is gone to with it (a transition's answer, a link), not on its reloads (`level_reply`), and then
+  leaves the cursor in the dialog rather than an entry row's field.
+- **Keep-open reset.** The form started again after a keep-open save showed Required on its emptied fields: the rules ran
+  on the change. `keepOpen.submitted` calls the form's `resetValidation` once the fields are drawn.
+- **focus-field after a submit.** The browser focused a form's `focus-field` on every mount (so a reload by another form,
+  or a keep-open dialog's save, took the cursor from where the user was) and, for a drop-down, focused its hidden select
+  (nothing). `moqui.formFocus`: a screen gone to focuses as before; after a reload of the same screen only the form whose
+  submit was answered with it focuses its field; the element is the shown control of that name (a drop-down's search
+  input). The terminal kept the focus on the submit button: the form node now carries `focusField`, and a submit answered
+  with the screen shown puts the cursor back in it when the screen comes (`focus_after`); another form's save leaves it.
+  A form-list's `focus-field` ("in the first row") is still honored by no client: left (a list has no single row form to
+  come back to; Marble's entry rows are form-singles).
+- **Status-bar keys.** `status-bar shortcuts="OrderApproved:a, OrderCompleted:F"` (XSD documented): the key of the button of
+  each status the bar may move to, fixed text. Browser: `m-status-bar`'s `shortcuts` prop puts `data-shortcut`,
+  `aria-keyshortcuts` and the `m-kbd` hint on the button (`moqui.statusShortcuts`), pressed as its click with its
+  confirmation; plain html writes `accesskey`; the terminal gives the key to the transition's link (`ScreenSupport
+  statusShortcutsOf`). `moqui lint --screens` checks each pair as a shortcut in the screen's scope
+  (`moqui_lib::shortcut::pairs`), and reports a pair with no status.
+- **A box remembers.** `m-container-box` with an id opens as the user left it, by the screen's path and the box id in
+  `localStorage` (`moqui.boxMemory`, try/catch, the latest 500); the terminal keeps it for the session (`box_memory`).
+- **html accesskey** on a `container-dialog`'s and a `dynamic-dialog`'s button.
+- **`--db snapshot` restore: "component mr-mantle is not loaded".** A real framework bug, shown by the worktree layout. A
+  runtime with no `components/components.xml` on disk (the worktree setup copies none) reads the binary's built-in one
+  through the vfs, which the host mounts on the runtime. The scratch runtime linked the manifest only when it was on disk,
+  and nothing mounts the built-in files on the scratch except a data load (`ensure_runtime`): a run that loaded booted fine,
+  a run that restored the day's snapshot booted with the framework alone. Reproduced with a copy of the layout (second run
+  failed every time). `scratch_runtime` now writes the manifest the runtime reads when it is not a file of its own.
+  (`runtime/save` was not shared between runtimes.)
+- **A list link's text that is a localized template** (Marble's Find Asset Product column, `text="ProductNameTemplate"`)
+  showed the first row's text on every row in qvt and html: the macros cache the texts with no `${` per render, and this one
+  has its `${}` in the LocalizedMessage. `xc` now expands per row a text whose localization holds `${`. Followed and
+  disabled links alike (the stock batch saw it on disabled ones). A server-static template showed the pattern itself
+  (`ec.l10n.localize`): such a text is now `ec.resource.expand` with the localized pattern's expressions in its table
+  (`ScreenQvtStatic.js` `exp`; the pattern of the locale the template is built in, and the catalog's in the browser).
+- **The terminal pass** (added to the batch): a blank `display text=" "` between a cell's links added a line to every row
+  (`$addPart` trims); a `field-row-big`'s title is drawn as its row's label (a text node first in the row); `moqui lint
+  --screens` puts the browser-only parts of `template/` screen files (section-include targets) on the TUI worklist.
+
+**Files.** `WebrootVue.qvt.js` (`keymap.matches`, `moqui.formFocus`, `moqui.openDialogAsked`, `moqui.boxMemory`,
+`moqui.statusShortcuts`, `keepOpen.submitted`, `m-form`, the dialogs, `m-container-box`, `m-status-bar`, `setUrl`) and its
+`WebrootVue.qvt.render.js`; `ScreenQvt.js`, `ScreenQvtStatic.js`, `ScreenHtml.js`, `ScreenTui.js`, `ScreenSupport.js`;
+`mr-xml-screen.xsd`; `crates/moqui-tui/src/{decode,forms,model}.rs`, `session/{mod,submit,structure}.rs`;
+`crates/moqui-lib/src/shortcut.rs`; `crates/moqui-devkit/src/{shortcut_lint,screen_lint}.rs`;
+`crates/moqui-host/src/test_cmd/fixture.rs`. Docs: `docs/ui/Qvt-Client.md`, `docs/ui/TUI.md`, `docs/dev/Practices-App-Dev.md`.
+
+**Tests.** Webroot client `WebrootVue.qvt.entry.spec.js` (new, real Vue and Quasar: the dialogs' and a status bar's keys,
+`B` with Shift and alone, Shift with Caps Lock as `b`, `_openDialog`, the box memory; focus-field on a drop-down, after the
+submitted form's reload only, and a keep-open form with no Required: the last fails on the old code), the F2 test's key
+matching (`WebrootVue.qvt.shell.page.js`). `moqui-tui` `tests/dynamic.rs`
+`a_submit_answered_with_this_screen_puts_the_cursor_back_in_its_focus_field`,
+`a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to`, `tests/structure.rs` (box remembered), `decode`
+(CSI u letters). `moqui-core` `screen::tests::qvt::a_status_bar_shows_the_stages_and_the_transitions_of_the_flow` and
+`tui::a_status_bar_has_its_stages_and_a_link_per_transition` (fixture `status.xml` with `shortcuts`), the html accesskeys
+in `a_shortcut_marks_its_element_and_shows_its_key`, `widgets::a_localized_template_link_text_is_each_rows_own` (fixture
+`Render/RowTemplates.xml`; fails on the old code), `tui::a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label`
+(fixture `tui-rows.xml`); goldens `status.qvt`, `Static/golden/render/status.html`, `tui-dialog.js`, `tui-dynamics.js`.
+`moqui-lib` `shortcut::tests` (pairs), `moqui-devkit` `shortcut_lint::tests` (a status bar's keys), `screen_lint` (a
+template's worklist part), `moqui-host` `test_cmd::fixture::tests::the_scratch_runtime_gets_the_manifest_the_runtime_reads_from_the_binary`.
+
+**Left.**
+
+- A form-list's `focus-field`, and the focus of its `last-row-field` add row after a save.
+- The browser's screen keys do not act while the focus is in a text field, which a `focus-field` puts it in on load.
+- In the terminal, Caps Lock with a letter is its capital (the character the terminal sends), where the browser keeps the
+  letter; a `g` chord there needs Caps Lock off.
+- The box memory is keyed by the page's path (the leaf screen), not the screen that holds the box: a record header's box
+  is remembered per subscreen of the record.

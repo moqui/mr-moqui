@@ -1593,6 +1593,11 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
         out.contains(r#"action="/setStatus" :parameters="{'entitySyncId':'S1'}" title="Sync S1""#),
         "{out}"
     );
+    // the keys of its buttons by status, which m-status-bar puts on them as data-shortcut (moqui.statusShortcuts)
+    assert!(
+        out.contains(r#"shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?""#),
+        "{out}"
+    );
     let read_only = bar("ReadOnly");
     assert_eq!(states(&read_only).len(), 3);
     assert!(buttons(&read_only).is_empty());
@@ -1635,8 +1640,10 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
         r#"<div id="SyncStatus" class="status-bar" data-status="EsRunning">"#,
         r#"<span class="status-chip" data-state="done" data-color="grey-7" data-stage="EsNotStarted">&check; Not Started</span>"#,
         r#"data-state="current" data-color="primary" data-stage="EsRunning" aria-current="step">Running</span>"#,
-        r#"<input type="hidden" name="entitySyncId" value="S1"><input type="hidden" name="statusId" value="EsComplete"><button type="submit" data-btn="primary" data-to-status="EsComplete" data-confirm="Complete: Sync S1?">Complete</button>"#,
-        r#"data-btn="danger" data-to-status="EsOtherError""#,
+        r#"<input type="hidden" name="entitySyncId" value="S1"><input type="hidden" name="statusId" value="EsComplete"><button type="submit" data-btn="primary" data-to-status="EsComplete" data-confirm="Complete: Sync S1?" accesskey="p">Complete</button>"#,
+        r#"data-btn="danger" data-to-status="EsOtherError" data-confirm="Error: Sync S1?" accesskey="Q""#,
+        // a key the shortcuts give is written as it is: the lint reports a reserved one (?), which never acts
+        r#"data-to-status="EsNotStarted" data-confirm="Reset Not Started: Sync S1?" accesskey="?""#,
     ] {
         assert!(html.contains(expected), "{expected} in {html}");
     }
@@ -2297,7 +2304,14 @@ fn a_shortcut_marks_its_element_and_shows_its_key() {
         assert!(!out.contains(absent), "{absent} in {out}");
     }
     let html = render_mode("keys", "", "html", &[]);
-    for expected in [r#"accesskey="h""#, r#"accesskey="R""#, r#"accesskey="w""#] {
+    // a container-dialog's and a dynamic-dialog's button too
+    for expected in [
+        r#"accesskey="h""#,
+        r#"accesskey="R""#,
+        r#"accesskey="w""#,
+        r#"accesskey="d""#,
+        r#"accesskey="l""#,
+    ] {
         assert!(html.contains(expected), "{expected} in {html}");
     }
     assert!(!html.contains(r#"accesskey="x""#), "{html}");
@@ -2369,10 +2383,17 @@ fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     let currency = out
         .find(r#"id="OrderHeader_currencyUomId_display""#)
         .unwrap_or_else(|| panic!("{out}"));
-    assert!(!out[currency..].split('>').next().unwrap_or("").contains("compact-text"), "{out}");
+    assert!(
+        !out[currency..].split('>').next().unwrap_or("").contains("compact-text"),
+        "{out}"
+    );
     let note = out.find(r#"name="note""#).unwrap_or_else(|| panic!("{out}"));
     let note_box = out[..note].rfind("<div class=").unwrap_or(0);
-    assert!(out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#), "{}", &out[note_box..note]);
+    assert!(
+        out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#),
+        "{}",
+        &out[note_box..note]
+    );
     let html = render_mode("fields-text", "", "html", &[]);
     assert!(html.contains(r#"<span class="display String">SO100</span>"#), "{html}");
 }

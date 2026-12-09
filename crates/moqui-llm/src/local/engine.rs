@@ -66,7 +66,7 @@ use moqui_ml::session::{
     self as ml, Chunk, DownloadPolicy, Engine, EngineHooks, ErrorKind, Event, ModelSpec, OpenBounds, Pcm, Request,
     Response, Session, SessionError,
 };
-use moqui_ml::store::need::{need_of_files, Need};
+use moqui_ml::store::need::{need_of_files, HeldOn, Need};
 use moqui_ml::store::{mib, Fetch, Progress, Status, Store, StoreError};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -370,8 +370,8 @@ pub struct BuiltIn {
     lib_roots: Vec<PathBuf>,
     download: DownloadPolicy,
     fetch: Arc<dyn Fetch + Send + Sync>,
-    /// Whether the weights run on the CPU (the memory estimate's dtype).
-    cpu: bool,
+    /// Where the weights are held (the memory estimate's dtype and quantization).
+    on: HeldOn,
     /// The spec of each catalog model that was ready once, with the fingerprint of the row it was made with.
     specs: Mutex<HashMap<String, (String, ModelSpec)>>,
     /// The `LlmLocalModel` row of a name; none once the engine is shut down (its factory's database let go).
@@ -407,7 +407,7 @@ impl BuiltIn {
         if config.engine == moqui_ml::device::Engine::Burn && config.models_location.is_absolute() {
             moqui_ml::device::set_kernel_cache(&config.models_location.join(".kernels"));
         }
-        let cpu = moqui_ml::device::device(config.engine, config.device).map_or(true, |device| device.is_cpu());
+        let on = HeldOn::on(config.engine, config.device);
         let stopping = Arc::new(AtomicBool::new(false));
         BuiltIn {
             catalog: sources.catalog(),
@@ -417,7 +417,7 @@ impl BuiltIn {
             engine: Engine::new(config, hooks),
             sources,
             fetch: fetch(Arc::clone(&stopping)),
-            cpu,
+            on,
             specs: Mutex::new(HashMap::new()),
             rows: RwLock::new(Arc::new(|_| None)),
             used: Mutex::new(HashMap::new()),
@@ -521,7 +521,7 @@ impl BuiltIn {
             name,
             self.row(name).as_ref(),
             self.engine.config().engine,
-            self.cpu,
+            self.on,
         )
     }
 
@@ -611,7 +611,7 @@ impl BuiltIn {
 
     /// Whether the weights run on the CPU on `device` (`None`: the engine's own).
     fn cpu_for(&self, device: Option<DeviceKind>) -> bool {
-        cpu_on(self.engine.config().engine, device, self.cpu)
+        cpu_on(self.engine.config().engine, device, self.on.is_cpu())
     }
 
     /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
@@ -642,7 +642,7 @@ impl BuiltIn {
         let failed = |why: String| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id));
         let script = self.sources.script(&entry.script).map_err(failed)?;
         let mut spec =
-            ModelSpec::from_catalog(entry, &self.store, script, self.cpu).map_err(|error| failed(error.to_string()))?;
+            ModelSpec::from_catalog(entry, &self.store, script, self.on).map_err(|error| failed(error.to_string()))?;
         spec.lib_roots.clone_from(&self.lib_roots);
         if let Some(row) = &row {
             spec.settings = merged_settings(&spec.settings, row);
@@ -722,6 +722,7 @@ impl BuiltIn {
             files: hand_files(&found.dir, given_file),
             dir: found.dir,
             file_sha256: Vec::new(),
+            file_loads: Vec::new(),
             need,
             dtype: row.dtype.clone(),
             device,
@@ -1371,7 +1372,7 @@ fn merged_settings(base: &Json, row: &LocalModelRow) -> Json {
 
 /// What model `name` needs in memory with `store` and `catalog`: a catalog model's files as they are in the store
 /// (their catalog sizes for those not fetched), a model added by hand's files, each at the dtype and on the device its
-/// row names on `engine` (`cpu`: whether the engine's own device is the CPU), with a model added by hand's working
+/// row names on `engine` (`on`: where the engine's own device holds them), with a model added by hand's working
 /// memory.
 pub fn need_for(
     store: &Store,
@@ -1379,10 +1380,11 @@ pub fn need_for(
     name: &str,
     row: Option<&LocalModelRow>,
     engine: TensorEngine,
-    cpu: bool,
+    on: HeldOn,
 ) -> Option<Need> {
+    let cpu = on.is_cpu();
     if let Some(entry) = catalog.get(name) {
-        let mut need = store.need(entry, cpu);
+        let mut need = store.need(entry, on);
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
             let present: Vec<PathBuf> = entry
                 .weight_files()

@@ -310,6 +310,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, files: &[&str], setti
         dir: dir.to_path_buf(),
         files: files.iter().map(|f| (*f).to_string()).collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: 256 << 20,

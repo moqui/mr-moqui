@@ -467,6 +467,23 @@ fn browser_only_parts_and_bare_expansions_in_tui_texts_are_listed() {
     let report = lint_screens(std::slice::from_ref(&dir)).unwrap();
     assert_eq!(report.files[0].tui_missing.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
+    // a file of screen parts under template/ (a section-include's target): its browser-only parts are on the worklist too
+    let dir = std::env::temp_dir().join(format!("moqui-screen-lint-{}-template", std::process::id()));
+    std::fs::create_dir_all(dir.join("template/order")).unwrap();
+    std::fs::write(
+        dir.join("template/order/Parts.xml"),
+        r#"<screen><widgets><section name="Chart"><widgets>
+            <render-mode><text type="qvt"><![CDATA[<m-chart/>]]></text></render-mode>
+        </widgets></section></widgets></screen>"#,
+    )
+    .unwrap();
+    let report = lint_screens(std::slice::from_ref(&dir)).unwrap();
+    assert_eq!(report.files.len(), 1);
+    assert_eq!(report.files[0].tui_missing.len(), 1, "{:?}", report.files[0]);
+    assert!(report
+        .render()
+        .contains("TUI worklist: 1 browser-only part(s) in 1 screen(s)"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

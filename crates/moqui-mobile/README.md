@@ -21,7 +21,9 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   own mesh radio over USB (usb-serial-for-android) and Bluetooth LE, its device I/O in Kotlin and its codec in Rust
   (`radio.rs` and the Kotlin `MeshRadio`, `MeshRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-mesh-radio)),
   and the phone APK's plugins seen from the app (`sim.rs`: their host, the `sim_*` commands' work, their pushes and
-  the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)).
+  the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)), and
+  dictation and reading aloud on the phone in a build with the `speech` feature (`speech.rs`; [Speech on this
+  device](#speech-on-this-device)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into
@@ -158,11 +160,23 @@ It uses the "Another app" variables (`MOQUI_ANDROID_APP_ID`, `MOQUI_ANDROID_APP_
 so it installs beside a Play copy of the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`, default
 `org.moqui.mobile`) it looks for. Native push needs a client for `org.moqui.phone` in `google-services.json` too.
 
+## Speech on this device
+
+Dictation and reading aloud on the phone by the built-in engine (moqui-ml, with its script engine), on the CPU while
+the app is in front: the `speech` feature, **off by default** until what it adds to the APK is judged
+([Machine-Learning](../../plans/Machine-Learning.md) §2.10, D40). How it works is
+[Mobile-Client](../../docs/ui/Mobile-Client.md#speech-on-this-device), with what it adds to the APK.
+
+```sh
+./moq android build --speech                  # with it (dev --speech likewise; --release too)
+```
+
 ## Test
 
 ```sh
 ./moq test-clients mobile     # the host logic, on the desktop (cd crates/moqui-mobile && cargo test), then the
-                              # phone APK's with its plugin crates (cargo test --workspace --features moqui-mobile/phone)
+                              # phone APK's with its plugin crates and speech on the device (cargo test --workspace
+                              # --features moqui-mobile/phone,moqui-mobile/speech)
 scripts/check-android.sh      # clippy for aarch64-linux-android and x86_64-linux-android
 scripts/android-smoke.sh      # on the emulator, when asked: the shell's ready line, a forged notification tap
                               # refused, the frame check, a relaunch

@@ -199,8 +199,22 @@ fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
                 link(&dir, &layout::set_dir(&scratch, set))?;
             }
         }
-        if layout::manifest(runtime).is_file() {
-            link(&layout::manifest(runtime), &layout::manifest(&scratch))?;
+        // The sets' manifest the runtime reads: its own file, linked; else the one built into the binary, which the vfs
+        // mounts on the runtime (embedded_files::mount) and not on the scratch, so a restored snapshot's boot, which
+        // mounts nothing (a load mounts its runtime), would find no manifest and load the framework alone; written out.
+        let manifest = layout::manifest(runtime);
+        if manifest.is_file() {
+            link(&manifest, &layout::manifest(&scratch))?;
+        } else {
+            match moqui_lib::vfs::read(&manifest) {
+                Ok(text) => std::fs::write(layout::manifest(&scratch), text)
+                    .map_err(io("could not write the scratch components.xml"))?,
+                Err(err) => tracing::warn!(
+                    path = %manifest.display(),
+                    error = %err,
+                    "the runtime has no components.xml, on disk or built in: the scratch runtime loads the framework alone"
+                ),
+            }
         }
         // The real runtime's install, after any move from where an earlier build put it.
         let install = crate::db::embedded::shared_install_dir(runtime, &runtime.join("db/embedded"));
