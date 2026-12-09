@@ -78,8 +78,8 @@ pinned revision with only the files its script reads:
 | --- | --- | --- | --- |
 | `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
-| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15) |
-| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32) |
+| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights at 8 bits on candle's CPU, a decode step twice as fast with the same transcripts; nothing on a GPU) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (none; `q8_0` keeps up in real time on a CPU but speaks less faithfully) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU

@@ -913,12 +913,22 @@ fn the_real_qwen3_asr_transcribes_as_the_reference_does() {
     let scratch = Scratch::new("real");
     let ids_script = scratch.0.join("ids.js");
     std::fs::write(&ids_script, IDS).expect("ids.js");
+    // and on candle's CPU with the catalog's quantize (q8_0, plans/Machine-Learning.md D35): the words, not the tokens
+    let mut devices = common::real_devices();
+    if common::test_engine() == moqui_ml::device::Engine::Candle && common::tiny_device() == DeviceKind::Cpu {
+        devices.push(common::RealDevice {
+            name: "cpu f32 q8_0".into(),
+            kind: DeviceKind::Cpu,
+            settings: json!({"quantize": "q8_0"}),
+            strict: false,
+        });
+    }
     for common::RealDevice {
         name,
         kind: device,
         settings,
         strict,
-    } in common::real_devices()
+    } in devices
     {
         let log = Log::default();
         let engine = engine(&log, device);

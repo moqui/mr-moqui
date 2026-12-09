@@ -154,6 +154,11 @@ impl Store {
                 }
             }
         }
+        // `quantize` on candle's CPU keeps a q8_0 copy of the linear weights beside the dense f32 ones (1.0625 bytes a
+        // weight against 4): at most 17/64 more
+        if cpu && entry.settings.get("quantize").is_some_and(|q| q.is_string()) {
+            need.weights_bytes = need.weights_bytes.saturating_add(need.weights_bytes / 64 * 17);
+        }
         need
     }
 }

@@ -140,7 +140,8 @@
         "max_chunk_seconds": 30,
         "context": "",
         "partial_ms": 1000,
-        "stream_max_seconds": 15
+        "stream_max_seconds": 15,
+        "quantize": "q8_0"
       },
       "repository": "Qwen/Qwen3-ASR-0.6B",
       "revision": "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",

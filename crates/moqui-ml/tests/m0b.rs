@@ -22,7 +22,8 @@
 //!
 //! `MOQUI_ML_TEST_ENGINE` (`candle`, `burn`), `MOQUI_ML_TEST_DEVICE` (`cpu`, `metal`, and on Burn `vulkan`, `cuda`),
 //! `MOQUI_M0B_DTYPE` (`f32`; on a GPU another is the checkpoint's own, `bf16` here, or `f16` asked for) and
-//! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs. Each test prints
+//! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs, and
+//! `MOQUI_M0B_QUANTIZE` (`q8_0`) how its linear weights multiply. Each test prints
 //! `M0B {...}`, one JSON line of its numbers.
 //!
 //! - `embed`, `rerank`, `asr`, `tts`: load (cold: the first in the process; warm: a second session while the first
@@ -78,6 +79,16 @@ fn scratch(name: &str) -> PathBuf {
 /// The device, the settings that give the dtype, and a label: `cpu f32`, `cpu+accelerate f32`, `metal f32`, `metal
 /// bf16`; on Burn `burn flex f32`, `burn metal bf16`, ….
 fn target() -> (DeviceKind, Value, String) {
+    let (device, mut settings, mut label) = target_dtype();
+    // MOQUI_M0B_QUANTIZE (`q8_0`): ec.ml.load's quantize, the linear weights at 8 bits (candle's CPU)
+    if let Ok(q) = std::env::var("MOQUI_M0B_QUANTIZE") {
+        settings["quantize"] = json!(q);
+        label = format!("{label} {q}");
+    }
+    (device, settings, label)
+}
+
+fn target_dtype() -> (DeviceKind, Value, String) {
     let device = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
     let dtype = std::env::var("MOQUI_M0B_DTYPE").unwrap_or_else(|_| "f32".into());
     let burn = common::test_engine() == moqui_ml::device::Engine::Burn;
