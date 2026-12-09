@@ -35,6 +35,10 @@ for target in $targets; do
     cargo clippy -p moqui-client --no-deps --target "$target" --all-targets "$@" -- -D warnings
     echo "== cargo clippy in $mobile --target $target" >&2
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --target "$target" -- -D warnings)
+    # speech on the device (plans/Machine-Learning.md §2.10, the app's speech feature, off by default): the built-in
+    # engine in the app, and the commands on moqui-client's speech
+    echo "== cargo clippy in $mobile --features speech --target $target" >&2
+    (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy --no-deps --features speech --target "$target" -- -D warnings)
     echo "== cargo clippy -p moqui-client-tauri in $mobile --target $target" >&2
     (cd "$mobile" && CARGO_TARGET_DIR="$root/target" cargo clippy -p moqui-client-tauri --no-deps --target "$target" -- -D warnings)
     # the phone APK (plans/archive/Comms-Messaging2.md §2): the app with its plugins, and the plugin crates (members of the app's

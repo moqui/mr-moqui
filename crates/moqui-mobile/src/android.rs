@@ -929,6 +929,31 @@ pub(crate) fn device_model() -> Result<String, String> {
     })
 }
 
+/// Whether the network now is metered, or there is none (`ConnectivityManager.isActiveNetworkMetered`, with the
+/// `ACCESS_NETWORK_STATE` WorkManager's manifest brings): a speech model's download the person kept to unmetered
+/// networks waits while it is (plans/Machine-Learning.md §2.10, src/speech.rs).
+#[cfg_attr(not(feature = "speech"), allow(dead_code))]
+pub(crate) fn network_metered() -> Result<bool, String> {
+    with_context(|env, app| {
+        let name = env.new_string("connectivity")?;
+        let manager = env
+            .call_method(
+                app,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(true);
+        }
+        let metered = env
+            .call_method(&manager, jni_str!("isActiveNetworkMetered"), jni_sig!("()Z"), &[])?
+            .z()?;
+        Ok(metered)
+    })
+}
+
 /// Open `url` with Android's handler of its scheme (the browser for http and https), as a new task.
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
     with_context(|env, app| {

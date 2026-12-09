@@ -231,6 +231,47 @@ networks" choice, the phone's alone.
   and reads an intercepted body's length as an Int32, so no member past 2 GiB less a byte is unpacked (on every device,
   so a package is the same everywhere); the server's `maps@package-max-bytes` (2 GiB) keeps packages under it.
 
+## Speech on this device
+
+Dictation and reading aloud on the phone with no server ([Machine-Learning](../../plans/Machine-Learning.md) §2.10,
+M9), as the desktop's client mode has them ([Desktop-Client, Speech on this
+computer](Desktop-Client.md#speech-on-this-computer)): the built-in engine (`moqui_client::speech`, on moqui-ml with its
+script engine) in the app's own process. **Off by default**, until the user has judged what it adds to the APK (D40):
+the app's `speech` feature, built with `./moq android build --speech` (or `dev --speech`). Without it the shell's
+commands answer `built: false` and the shell uses the server's speech, as before.
+
+- **Scripts:** the framework's model scripts and their catalog are staged with the shell's files (`ml/`), so they are
+  embedded in the app and are its version. The engine reads a script from a file, so at the start they are written to
+  `speech/scripts/` in the app's data directory (`src/speech.rs`), again only when the app's differ from what is there
+  (a hash of them).
+- **Models:** Qwen3-ASR and Qwen3-TTS, run at `q8_0` on the CPU alone (`DeviceSpeech::phone`), kept in
+  `speech/models/` in the app's data directory (no backup). A model is downloaded only when the person asks, in the
+  account menu's **Speech on this device**, after the dialog with its size, licence and attribution, which on the phone
+  also has "Download only on Wi-Fi or other unmetered networks" (checked at first: the models are 1.9 and 2.5 GB). A
+  download kept to them waits, as `waiting`, while Android says the network is metered or there is none
+  (`ConnectivityManager.isActiveNetworkMetered`, asked every 2 seconds), and one under way pauses there with what
+  arrived kept, going on when the network is not metered. Unlike a map package's it is no WorkManager job: it runs in
+  the app's process while Android keeps it, and a download cut by the process's end resumes when Download is pressed
+  again. Remove deletes the model's files.
+- **While the app is in front:** paused (another app, the screen off), every model unloads, a reading under way stops
+  at its next frame and its model unloads as it ends, and calls are refused until the app resumes; downloads go on.
+  A model is otherwise kept loaded for 10 minutes after its last use.
+- **Commands and bridge:** `speech_models`, `speech_transcribe` and `speech_speak`, the desktop's names and shapes
+  (moqui-client-tauri's `speech`), the shell's alone with its load's nonce; `moquiDesktop.speech` in the bridge, its
+  `download(id, wifiOnly)` with the phone's choice.
+
+What it adds to the release APK of one ABI, measured 2026-12-09 (unsigned, `./moq android build --release --target
+<abi> --apk`, with and without `--speech`):
+
+| ABI | Without speech | With speech | The library, raw | The library, deflated |
+| --- | --- | --- | --- | --- |
+| arm64-v8a | 50.3 MB | 70.9 MB (+20.6) | 48.1 to 68.7 MB | 21.8 to 27.9 MB (+6.2) |
+| x86_64 | 50.7 MB | 72.9 MB (+22.2) | 48.6 to 70.7 MB | 22.0 to 28.7 MB (+6.7) |
+
+The APK stores the library uncompressed, so the installed app grows by the raw figure and a download from Play by
+about the deflated one. The models are not in the APK: Qwen3-ASR 0.6B is 1.88 GB and Qwen3-TTS 0.6B 2.50 GB on the
+device.
+
 ## Back
 
 Android's back (the gesture or the button) asks the page first (`MainActivity.kt`'s back callback, added after
@@ -1056,8 +1097,10 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
   and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
 - `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
-- `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone`: the phone APK's host (`sim.rs`,
-  `screening.rs`) and the plugin crates.
+- `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone,moqui-mobile/speech`: the phone
+  APK's host (`sim.rs`, `screening.rs`) and the plugin crates, and speech on the device (`speech_tests.rs`: the model
+  scripts staged from the app's files once and again when they change, a fake script's dictation from them only while
+  the app is in front). The unmetered wait and the background's unload are `moqui-client`'s (`speech::tests`).
 - `scripts/check-android.sh`: clippy for both Android targets, then the plugins' Kotlin: the phone APK's Gradle sync
   (a cargo check of the app with `--features phone` and `TAURI_ANDROID_PROJECT_PATH`, as `./moq android build --phone`
   makes it, which puts the plugins' libraries in `gen/android`'s settings) and `./gradlew

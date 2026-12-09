@@ -40,7 +40,7 @@ pub struct HttpFetch {
 
 impl HttpFetch {
     /// Downloads over `client` (tests).
-    #[cfg(test)]
+    #[cfg(all(test, not(target_os = "android")))]
     pub(crate) fn with_client(client: reqwest::blocking::Client) -> HttpFetch {
         HttpFetch { client: Some(client) }
     }

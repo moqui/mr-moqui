@@ -16,7 +16,11 @@
 //! fetch for the downloads, and, opt-in, the framework's Qwen3 speech models from runtime/models timed as the desktop
 //! app in client mode runs them.
 
-use std::io::{self, Read as _, Write as _};
+use std::io;
+// the TLS file server of the download tests, which needs the TLS proofs' certificates (crate::tls_tests, not on Android)
+#[cfg(not(target_os = "android"))]
+use std::io::{Read as _, Write as _};
+#[cfg(not(target_os = "android"))]
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -301,10 +305,10 @@ fn a_model_is_downloaded_when_asked_checked_and_removed() {
         WEIGHTS.to_vec(),
     ));
     let speech = speech(&scratch, Arc::clone(&fetch));
-    assert!(speech.download("nothing-such").is_err());
-    speech.download("fake-tts").expect("started");
+    assert!(speech.download("nothing-such", false).is_err());
+    speech.download("fake-tts", false).expect("started");
     assert_eq!(state_of(&speech, "fake-tts").state, "downloading");
-    speech.download("fake-tts").expect("one under way goes on");
+    speech.download("fake-tts", false).expect("one under way goes on");
     wait_for(&speech, "fake-tts", "present");
     assert_eq!(fetch.asked.lock().expect("asked").len(), 1, "fetched once");
     assert!(speech.speak("one", None).is_ok());
@@ -314,7 +318,7 @@ fn a_model_is_downloaded_when_asked_checked_and_removed() {
         "https://models.example/fake-stt/config.json".to_string(),
         b"{\"fake\": nope}".to_vec(),
     ));
-    speech.download("fake-stt").expect("started");
+    speech.download("fake-stt", false).expect("started");
     let failed = wait_for(&speech, "fake-stt", "failed");
     assert!(
         failed.message.as_deref().is_some_and(|why| why.contains("SHA-256")),
@@ -389,10 +393,10 @@ fn a_download_stops_when_cancelled_and_at_shutdown_and_nothing_runs_after() {
         WEIGHTS.to_vec(),
     ));
     let speech = speech(&scratch, fetch);
-    speech.download("fake-stt").expect("started");
+    speech.download("fake-stt", false).expect("started");
     assert!(speech.cancel("fake-stt"));
     let stopping = speech
-        .download("fake-stt")
+        .download("fake-stt", false)
         .expect_err("the cancelled one is still stopping");
     assert!(stopping.contains("still stopping"), "{stopping}");
     wait_for(&speech, "fake-stt", "cancelled");
@@ -402,6 +406,97 @@ fn a_download_stops_when_cancelled_and_at_shutdown_and_nothing_runs_after() {
     assert!(speech.speak("before", None).is_ok());
     speech.shutdown();
     assert!(speech.speak("after", None).expect_err("stopped").contains("stopped"));
+}
+
+/// The phone's network in a test: metered until told otherwise.
+struct FakeNetwork(std::sync::atomic::AtomicBool);
+
+impl Network for FakeNetwork {
+    fn metered(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// plans/Machine-Learning.md §2.10, as the map packages on the phone: a download the person keeps to unmetered networks
+/// waits while the network is metered and goes on when it is not; one not kept to them, or a cancel, does not wait.
+#[test]
+fn a_download_kept_to_unmetered_networks_waits_while_the_network_is_metered() {
+    let scratch = Scratch::new("unmetered");
+    let fetch = Arc::new(FakeFetch::default());
+    for id in ["fake-stt", "fake-tts"] {
+        fetch
+            .files
+            .lock()
+            .expect("files")
+            .push((format!("https://models.example/{id}/config.json"), WEIGHTS.to_vec()));
+    }
+    let speech = speech(&scratch, Arc::clone(&fetch));
+    let network = Arc::new(FakeNetwork(std::sync::atomic::AtomicBool::new(true)));
+    speech.set_network(Arc::clone(&network) as Arc<dyn Network>);
+
+    speech.download("fake-tts", true).expect("started");
+    wait_for(&speech, "fake-tts", "waiting");
+    assert!(speech.ready(Mode::Tts).is_none());
+    std::thread::sleep(NETWORK_CHECK * 2);
+    assert_eq!(state_of(&speech, "fake-tts").state, "waiting", "still metered");
+    assert!(
+        fetch.asked.lock().expect("asked").is_empty(),
+        "nothing fetched on a metered network"
+    );
+    speech.download("fake-tts", true).expect("one waiting goes on");
+
+    // the person did not keep this one to unmetered networks: it goes now
+    speech.download("fake-stt", false).expect("started");
+    wait_for(&speech, "fake-stt", "present");
+
+    network.0.store(false, Ordering::SeqCst);
+    wait_for(&speech, "fake-tts", "present");
+    assert_eq!(fetch.asked.lock().expect("asked").len(), 2);
+
+    // a cancel ends a waiting download
+    speech.remove("fake-tts").expect("removed");
+    network.0.store(true, Ordering::SeqCst);
+    speech.download("fake-tts", true).expect("started");
+    wait_for(&speech, "fake-tts", "waiting");
+    assert!(speech.cancel("fake-tts"));
+    wait_for(&speech, "fake-tts", "cancelled");
+}
+
+/// plans/Machine-Learning.md §2.10: on the phone the models run while the app is in front. In the background an idle
+/// model unloads, a reading under way stops and its model unloads as it ends, and calls are refused until the app is
+/// in front again.
+#[test]
+fn in_the_background_the_models_unload_and_calls_are_refused() {
+    let scratch = Scratch::new("background");
+    let speech = speech(&scratch, Arc::default());
+    install(&scratch, "fake-stt");
+    install(&scratch, "fake-tts");
+    assert!(speech.transcribe(vec![0.1; 160], None).is_ok());
+    assert!(state_of(&speech, "fake-stt").loaded);
+
+    let reading = {
+        let speech = Arc::clone(&speech);
+        std::thread::spawn(move || speech.speak("slowly", None))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !in_use(&speech, "fake-tts") {
+        assert!(Instant::now() < deadline, "the reading never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    speech.set_foreground(false);
+    assert!(!state_of(&speech, "fake-stt").loaded, "the idle model unloads at once");
+    let _ = reading.join().expect("joined");
+    assert!(
+        !state_of(&speech, "fake-tts").loaded,
+        "the reading's model unloads as it ends"
+    );
+    let refused = speech.speak("hello", None).expect_err("in the background");
+    assert!(refused.contains("only while the app is open"), "{refused}");
+    assert!(speech.transcribe(vec![0.1; 160], None).is_err());
+
+    speech.set_foreground(true);
+    assert!(speech.speak("hello", None).is_ok());
+    assert!(speech.transcribe(vec![0.1; 160], None).is_ok());
 }
 
 #[test]
@@ -421,13 +516,15 @@ fn the_fetch_follows_https_redirects_and_resumes_by_range() {
     assert_eq!(pcm16_le(&[0x00, 0x80, 0xff, 0x7f, 0x01]), vec![-1.0, 32767.0 / 32768.0]);
 }
 
-/// What a fetch wrote: where it began and the bytes.
+/// What a fetch wrote: where it began and the bytes (the TLS file server's tests, not on Android).
+#[cfg(not(target_os = "android"))]
 #[derive(Default)]
 struct Collected {
     from: Option<u64>,
     bytes: Vec<u8>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Sink for Collected {
     fn begin(&mut self, from: u64) -> io::Result<()> {
         self.from = Some(from);
@@ -445,6 +542,7 @@ impl Sink for Collected {
 /// (`tls_tests::issued`): `/hops/<n>` redirects to `/hops/<n - 1>` and `/hops/0` answers [`WEIGHTS`]; `/plain`
 /// redirects to plain http; `/stall` sends its head and a part of its body, then nothing for two seconds. The client
 /// trusts the authority and waits at most 500 ms for each answer and read.
+#[cfg(not(target_os = "android"))]
 fn file_server() -> (u16, HttpFetch) {
     let (root, identity) = crate::tls_tests::issued();
     let config = Arc::new(
@@ -473,6 +571,7 @@ fn file_server() -> (u16, HttpFetch) {
     (port, HttpFetch::with_client(client))
 }
 
+#[cfg(not(target_os = "android"))]
 fn answer_file(config: Arc<rustls::ServerConfig>, tcp: TcpStream) {
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
     let Ok(connection) = rustls::ServerConnection::new(config) else {
@@ -517,6 +616,7 @@ fn answer_file(config: Arc<rustls::ServerConfig>, tcp: TcpStream) {
 }
 
 #[test]
+#[cfg(not(target_os = "android"))]
 fn the_download_follows_at_most_five_redirects_https_only_and_ends_when_the_server_stalls() {
     let (port, fetch) = file_server();
     let at = |path: &str| format!("https://localhost:{port}{path}");

@@ -542,6 +542,28 @@ catalog's settings, `q8_0` on candle's CPU, an AMD Ryzen 9 9900X, 12 cores, Linu
 The text came back right in both rounds. A warm read-aloud keeps ahead of its playback, so the shell's pieces play
 without a gap after the first.
 
+## On Android
+
+The Android app built with its `speech` feature (off by default until what it adds to the APK is judged, D40;
+[Mobile-Client, Speech on this device](../ui/Mobile-Client.md#speech-on-this-device)) runs the same engine, catalog
+and store in its own process (`DeviceSpeech::phone`): the CPU alone, two session threads, a model unloaded as the app
+goes to the background and calls refused there, the scripts staged from the app's embedded files and the models in the
+app's data directory, downloaded only when the person agrees, with the choice of unmetered networks only.
+
+Measured on 2026-12-09 on the moqui-36 emulator (x86_64, Android 16, 4 cores of the same Ryzen 9 9900X without AVX2 or
+FMA, so slower than its host and not a phone's figure), offline, through the shell's commands as the page calls them
+(an optimized build with `--speech`):
+
+| | First call (the model loads) | Warm | Peak resident memory |
+| --- | --- | --- | --- |
+| Dictation: 9.7 s of speech (`fogg16k.wav`) by Qwen3-ASR | 21.8 s (RTF 2.2) | 14.4 s (RTF 1.5) | about 4.6 GB |
+| Read aloud: two sentences, 8 s of speech, by Qwen3-TTS (`ryan`) | 61.2 s, first audio at 18.4 s | 49.7 s (RTF 5.9), first audio at 2.4 s | about 5.1 GB |
+
+Both transcripts came back right. With 6 GB of memory the emulator's low-memory killer ended the app while
+Qwen3-TTS loaded, and once while it still held about 4.5 GB after a dictation, its model removed (memory the
+allocator had not given back); with 12 GB both ran. A phone's arm64 cores with NEON and dot
+products are expected to be faster than this emulator, but the memory is the models' own.
+
 ## Hardware
 
 System's Built-in page shows what the server found: the CPU's model, physical and logical cores and SIMD features

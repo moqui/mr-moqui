@@ -24,6 +24,8 @@ const NOT_BUILT: &str = "This app is built without speech on the device";
 
 pub fn install(_app: &AppHandle, _scripts: &Path, _models: &Path) {}
 
+pub fn set_foreground(_app: &AppHandle, _foreground: bool) {}
+
 pub fn shutdown(_app: &AppHandle) {}
 
 /// # Errors
@@ -62,6 +64,7 @@ pub async fn speech_models(
     _nonce: Option<String>,
     _action: Option<String>,
     _id: Option<String>,
+    _wifi_only: Option<bool>,
 ) -> Result<Value, String> {
     Ok(json!({ "built": false, "models": [] }))
 }
