@@ -548,14 +548,14 @@ fn the_codec_stream_equals_the_whole_decode() {
     let streamed = floats(&out["streamed"]);
     assert_eq!(streamed.len(), 20 * CODEC_HOP);
     let d = max_abs_diff(&whole, &streamed);
-    assert!(d < 1e-5, "stream vs whole: {d}");
+    assert!(d < common::tf32_tol(1e-5), "stream vs whole: {d}");
     let d = max_abs_diff(&whole, &floats(&out["sliced"]));
-    assert!(d < 1e-5, "decode in slices vs one pass: {d}");
+    assert!(d < common::tf32_tol(1e-5), "decode in slices vs one pass: {d}");
     assert_eq!(out["frames"].as_u64(), Some(20));
     assert_eq!(out["rest"].as_u64(), Some(0));
     let again = floats(&out["again"]);
     assert!(
-        max_abs_diff(&again, &whole[..4 * CODEC_HOP]) < 1e-5,
+        max_abs_diff(&again, &whole[..4 * CODEC_HOP]) < common::tf32_tol(1e-5),
         "a finished stream starts again"
     );
     assert_eq!(out["empty"].as_u64(), Some(0), "no frames, no samples");
@@ -563,11 +563,14 @@ fn the_codec_stream_equals_the_whole_decode() {
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors[1].as_str().unwrap().contains("past its codebook"), "{errors:?}");
     assert!(
-        max_abs_diff(&floats(&out["guarded"]), &whole) < 1e-5,
+        max_abs_diff(&floats(&out["guarded"]), &whole) < common::tf32_tol(1e-5),
         "a failed push leaves the stream as it was"
     );
     let single = floats(&out["single"]);
-    assert!(max_abs_diff(&single, &whole[..8 * CODEC_HOP]) < 1e-5, "frame by frame");
+    assert!(
+        max_abs_diff(&single, &whole[..8 * CODEC_HOP]) < common::tf32_tol(1e-5),
+        "frame by frame"
+    );
 }
 
 #[test]
@@ -591,7 +594,11 @@ fn a_long_codec_stream_stays_one_pass() {
     ));
     assert_eq!(out["n"].as_u64(), Some(240 * CODEC_HOP as u64));
     let d = out["diff"].as_f64().unwrap();
-    assert!(d < 1e-4, "long stream vs one pass: {d} (scale {})", out["scale"]);
+    assert!(
+        d < common::tf32_tol(1e-4),
+        "long stream vs one pass: {d} (scale {})",
+        out["scale"]
+    );
 }
 
 #[test]
@@ -615,11 +622,11 @@ fn the_codec_decodes_in_the_references_chunks() {
     let h = CODEC_HOP;
     assert_eq!(chunked.len(), 20 * h);
     assert!(
-        max_abs_diff(&chunked[..8 * h], &whole[..8 * h]) < 1e-6,
+        max_abs_diff(&chunked[..8 * h], &whole[..8 * h]) < common::tf32_tol(1e-6),
         "the first chunk is the whole decode's"
     );
-    assert!(max_abs_diff(&chunked[8 * h..16 * h], &floats(&out["second"])) < 1e-6);
-    assert!(max_abs_diff(&chunked[16 * h..], &floats(&out["third"])) < 1e-6);
+    assert!(max_abs_diff(&chunked[8 * h..16 * h], &floats(&out["second"])) < common::tf32_tol(1e-6));
+    assert!(max_abs_diff(&chunked[16 * h..], &floats(&out["third"])) < common::tf32_tol(1e-6));
 }
 
 #[test]

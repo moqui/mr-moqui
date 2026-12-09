@@ -38,15 +38,47 @@ pub fn test_device() -> Device {
     crate::device::device(test_engine(), kind).unwrap_or_else(|e| panic!("the test device: {e}"))
 }
 
-/// A test's tolerances widened for what `device` computes less exactly: Burn's CUDA multiplies f32 matrices in TF32
-/// (a 10-bit mantissa, about 1e-3 relative, plans/ML-Burn-Engine.md §5, open point 5), so its floor is 2e-3 absolute and
-/// relative; every other device keeps the test's own.
+/// The half precision a test checks on `device`: bf16, or f16 where the device has no bf16 (NVIDIA's Vulkan).
+pub fn half_dtype(device: &Device) -> DType {
+    if device.supports_dtype(DType::BF16) {
+        DType::BF16
+    } else {
+        DType::F16
+    }
+}
+
+/// A test's tolerances widened for what `device` computes less exactly: Burn's CUDA multiplies f32 matrices in TF32 (a
+/// 10-bit mantissa; kept, plans/ML-Burn-Engine.md §5, open point 5), so every check on it has a floor of 2e-3 absolute
+/// and relative, enough where a product's inner dim is small; [`tf32_tolerance`] widens further where it is not. Every
+/// other device keeps the test's own.
 pub fn device_tolerance(atol: f64, rtol: f64, device: &Device) -> (f64, f64) {
-    if device.engine() == Engine::Burn && device.is_cuda() {
+    if is_tf32(device) {
         (atol.max(2e-3), rtol.max(2e-3))
     } else {
         (atol, rtol)
     }
+}
+
+/// The tolerances of a check whose result goes through wide f32 matrix products (a linear layer, a decoder, a
+/// convolution, a recurrence): TF32's error grows with the inner dim, about 7e-4 times its square root for unit-normal
+/// operands (1.5e-2 on a 256-wide linear's output near zero, 8e-3 between a decoder's fused and separate operations),
+/// so on Burn's CUDA 3e-2 absolute and 1e-2 relative. For `device`, the one the products ran on, also when the result
+/// is read back elsewhere.
+pub fn tf32_tolerance(atol: f64, rtol: f64, device: &Device) -> (f64, f64) {
+    if is_tf32(device) {
+        (atol.max(3e-2), rtol.max(1e-2))
+    } else {
+        (atol, rtol)
+    }
+}
+
+/// A largest absolute difference `tol` widened as [`tf32_tolerance`] widens `atol`, for a check of one bound.
+pub fn tf32_atol(tol: f32, device: &Device) -> f32 {
+    tf32_tolerance(f64::from(tol), 0.0, device).0 as f32
+}
+
+fn is_tf32(device: &Device) -> bool {
+    device.engine() == Engine::Burn && device.is_cuda()
 }
 
 pub fn dir(area: &str) -> PathBuf {

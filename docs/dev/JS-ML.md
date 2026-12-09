@@ -283,16 +283,17 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 `ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default, compiles}`; the
 session's is `default`. `compiles` is true for a device that compiles its kernels at run time (Burn's GPUs: CubeCL
-compiles and autotunes each new kernel on first use, kept on disk under the models location's `.kernels`), where a
+compiles each new kernel on first use, and on Metal autotunes it, kept on disk under the models location's `.kernels`), where a
 model's load runs its common shapes once so its first call is not the slow one. The hardware detection may add to
 each entry.
 
 The devices are of the session's tensor engine, `ml@engine` ([Built-in models](../ai/Built-In-Models.md#the-engine-and-its-settings)):
 on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda`, `vulkan` (`vulkan:1` for the second
 discrete GPU) and `metal` (CubeCL's, through wgpu's Metal). A script reads the same on either: the dtypes (a comparison gives `uint8`), the results within each
-operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 1e-3 relative), and for a bad operation
+operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 7e-4 times the square root of the inner
+dim), and for a bad operation
 (shapes, dtypes, dims, an index past its dim) candle's error. A GPU that lacks a dtype (NVIDIA's Vulkan has no
-bfloat16, Metal and some Vulkan GPUs no float64) refuses a tensor of it, where a load converts to float32. Tensors of
+bfloat16, Metal and Vulkan no float64) refuses a tensor of it, where a load converts to float32. Tensors of
 two engines do not meet in one session, and `x.to('vulkan')` on candle (or `'metal'` on Burn without `burn-metal`) is
 an error.
 

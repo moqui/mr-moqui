@@ -797,6 +797,16 @@ fn real(dir: &Path, settings: Value) -> ModelSpec {
     )
 }
 
+/// The real devices of the build but f16: Qwen3-TTS's code predictor gives NaN or infinite logits at f16 (on Burn's
+/// Vulkan, whose GPU has no bf16; plans/ML-Burn-Engine.md §7), so it runs at f32 or bf16. A GPU without bf16 loads
+/// the checkpoint at f32 unless f16 is asked for.
+fn tts_devices() -> Vec<common::RealDevice> {
+    common::real_devices()
+        .into_iter()
+        .filter(|d| d.settings["dtype"] != "f16")
+        .collect()
+}
+
 fn reference() -> Value {
     let path = crate_dir().join("testdata/qwen3_audio/tts.json");
     serde_json::from_str(&std::fs::read_to_string(path).expect("tts.json")).expect("JSON")
@@ -829,7 +839,7 @@ fn the_real_model_computes_the_references_logits_and_greedy_codes() {
         kind: device,
         settings,
         strict,
-    } in common::real_devices()
+    } in tts_devices()
     {
         let dir = scratch("real-equivalence");
         let log = Log::default();
@@ -944,7 +954,7 @@ fn the_real_model_speaks_a_sentence_in_real_time_or_not() {
         kind: device,
         settings,
         ..
-    } in common::real_devices()
+    } in tts_devices()
     {
         for (lead, push) in [(4, 4), (2, 4), (1, 4)] {
             let dir = scratch("real-speak");

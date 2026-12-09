@@ -22,11 +22,12 @@ accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
 # The Burn engine under the tensor facade (plans/ML-Burn-Engine.md), chosen at run time by `ml@engine`: `burn` is Flex,
 # Burn's CPU backend (its rayon and simd, without which it runs on one thread); `burn-cuda`, `burn-vulkan` and
 # `burn-metal` add CubeCL's CUDA (compiled at run time with NVRTC), Vulkan and Metal (wgpu with its MSL compiler), each
-# with fusion, autotune and the kernel cache on disk (`burn/cubecl` for its directory, under the models location). In
-# no package yet (plans/ML-Burn-Engine.md §4).
+# with fusion and the kernel cache on disk (`burn/cubecl` for its directory, under the models location); Metal with
+# autotune too, CUDA and Vulkan without it (BE4: its cached winners fail on other shapes, and tuning each new one stalls
+# a stream). In no package yet (plans/ML-Burn-Engine.md §4).
 burn = ["dep:burn", "dep:burn-backend", "dep:burn-dispatch", "dep:burn-std", "burn/flex", "burn/rayon", "burn/simd"]
-burn-cuda = ["burn", "burn/cuda", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
-burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
+burn-cuda = ["burn", "burn/cuda", "burn/fusion", "burn/persistence", "burn/cubecl"]
+burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/persistence", "burn/cubecl"]
 burn-metal = ["burn", "burn/metal", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
 
 [dependencies]
