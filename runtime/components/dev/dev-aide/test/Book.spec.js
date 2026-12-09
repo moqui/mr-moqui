@@ -1,8 +1,9 @@
 // The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9): every relative link of a chapter opens a chapter, a heading of one
 // or a figure of the book; every Dev AIDE screen the book links to exists (one not built yet is named without a link);
-// each XML block of the appendix is a part of the example component's hemp/ files; the figures transition sends a
-// figure and refuses anything else; and the Book screen shows a chapter with the contents and finds a search's lines, in
-// one render; and the menu's phase pages link chapters of the book and screens that exist.
+// each XML block of the appendix is a part of the example component's hemp/ files; each chapter's Chinese text
+// (<chapter>.zh.md, book/TRANSLATION.md) has the English blocks and the same code; the figures transition sends a
+// figure and refuses anything else; and the Book screen shows a chapter with the contents, that chapter's headings and
+// a search's lines, in one render; and the menu's phase pages link chapters of the book and screens that exist.
 // Run: ./moq test dev-aide --spec Book
 const BOOK_JS = "component://dev-aide/service/org/moqui/devaide/Book.js"
 const DEV_AIDE = "component://dev-aide/screen/DevAide.xml"
@@ -32,8 +33,9 @@ function relativeProblem(from, href) {
     }
     const target = lib.chapter(path || from)
     if (!target) return from + ": " + href + " is no chapter of the book"
-    // as m-markdown's scrollToHash finds it in the page: a heading's id as rendered, or md- and the slug of the words
-    const ids = lib.headings(target.text).map(heading => heading.id)
+    // as m-markdown's scrollToHash finds it in the page: a heading's id as rendered, or md- and the slug of the words; a
+    // Chinese chapter's headings are its own, in Chinese
+    const ids = lib.headings(target.lang == "zh" ? target.zhText : target.text).map(heading => heading.id)
     if (anchor && !ids.includes(anchor) && !ids.includes(lib.HEADING_PREFIX + lib.slug(decodeURIComponent(anchor)))) {
         return from + ": " + href + " is no heading of " + target.file
     }
@@ -114,6 +116,106 @@ feature("every section of the book a skill of the dev agent names is there", {
     then() {
         problems.join("; ") == ""
         named > 10
+    }
+})
+
+// A chapter's Chinese text (book/TRANSLATION.md) says the same: a block for each of the English ones, kind for kind, the
+// code and the figure the same; and the both view the Book screen draws, English block then Chinese, keeps the English
+// headings as the only headings (so its ids are the chapter's), shows the Chinese heading as a bold line under its
+// English one, and writes a block shared word for word only once.
+feature("each chapter's Chinese text has the English block for block, and the both view keeps the English headings", {
+    when() {
+        const lib = book()
+        problems = []
+        chapters = 0
+        shared = 0
+        expected = lib.CHAPTERS.length
+        for (const entry of lib.CHAPTERS) {
+            const chapter = lib.chapter(entry.file)
+            if (!chapter.zh) {
+                problems.push(entry.file + " has no Chinese text")
+                continue
+            }
+            if (!chapter.zhText) {
+                problems.push(chapter.zh + " is empty or missing")
+                continue
+            }
+            chapters++
+            const en = lib.blocks(chapter.text)
+            const zh = lib.blocks(chapter.zhText)
+            if (en.length != zh.length)
+                problems.push(entry.file + " has " + en.length + " blocks, " + chapter.zh + " has " + zh.length)
+            for (let index = 0; index < Math.min(en.length, zh.length); index++) {
+                if (en[index].kind != zh[index].kind)
+                    problems.push(
+                        chapter.zh +
+                            " block " +
+                            (index + 1) +
+                            " is a " +
+                            zh[index].kind +
+                            ", " +
+                            entry.file +
+                            "'s is a " +
+                            en[index].kind
+                    )
+                if ((en[index].kind == "code" || en[index].kind == "figure") && en[index].text.trim() != zh[index].text.trim())
+                    problems.push(chapter.zh + " block " + (index + 1) + " is not the one of " + entry.file)
+                if (en[index].text.trim() == zh[index].text.trim() && !["heading", "code", "figure"].includes(en[index].kind))
+                    shared++
+            }
+            const both = lib.aligned(chapter)
+            const shown = lib.blocks(both)
+            for (let index = 1; index < shown.length; index++) {
+                if (shown[index].text.trim() == shown[index - 1].text.trim())
+                    problems.push(chapter.zh + ": the both view repeats an identical block")
+            }
+            const enHeadings = lib.headings(chapter.text)
+            const zhHeadings = lib.headings(chapter.zhText)
+            for (const block of shown) {
+                if (block.kind == "heading" && /[\u4e00-\u9fff]/.test(block.text))
+                    problems.push(chapter.zh + ": the both view writes a Chinese heading")
+            }
+            zhHeadings.forEach((heading, index) => {
+                if (enHeadings[index] && enHeadings[index].text == heading.text) return
+                if (!both.includes("**" + heading.text + "**"))
+                    problems.push(chapter.zh + ": the both view leaves out the heading " + heading.text)
+            })
+            const ids = enHeadings.map(heading => heading.id)
+            for (const match of both.matchAll(/\]\(#([^)\s]+)\)/g)) {
+                const wanted = decodeURIComponent(match[1])
+                if (!ids.includes(wanted) && !ids.includes(lib.HEADING_PREFIX + lib.slug(wanted)))
+                    problems.push(chapter.zh + ": the both view links " + match[1] + ", no English heading of it")
+            }
+            const last = zh.length > 1 ? zh[zh.length - 1].text.split("\n")[0].trim() : ""
+            if (last && !both.includes(last)) problems.push(chapter.zh + ": the both view leaves out its last block")
+        }
+    },
+    then() {
+        problems.join("; ") == ""
+        chapters == expected
+        shared > 0
+    }
+})
+
+// The links of a chapter's Chinese text open its chapters (X.zh.md), a heading of one of them, a figure or a Dev AIDE screen
+feature("every relative link of a chapter's Chinese text opens its chapters", {
+    when() {
+        const lib = book()
+        problems = []
+        zhLinks = 0
+        for (const entry of lib.CHAPTERS) {
+            const chapter = lib.chapter(entry.file)
+            for (const href of linksOf(chapter.zhText)) {
+                if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("/")) continue
+                zhLinks++
+                const problem = relativeProblem(chapter.zh, href)
+                if (problem) problems.push(problem)
+            }
+        }
+    },
+    then() {
+        problems.join("; ") == ""
+        zhLinks > 20
     }
 })
 
@@ -250,5 +352,7 @@ feature("the Book shows a chapter with the contents, the release and a search's 
         page.output.includes("Appendix: Examples")
         page.output.includes("Released with MR Moqui " + ec.factory.moquiVersion)
         page.output.includes("lines with idea to incorporate")
+        page.output.includes("On this page")
+        page.output.includes('href="#md-business-process-story"')
     }
 })

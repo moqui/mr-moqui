@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Book" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9, H14): a chapter a page, the contents and Search beside it.
+    <description>The HEMP book in Dev AIDE (plans/Dev-HEMP.md §9, H14): a chapter a page, the contents and Search on one side, the chapter's headings on the other.
         Its chapters tell each high-level activity of the Story of HEMP, and the help links of the HEMP screens open its
         sections. A help link is not screen flow: the About elements of the other outlines name no target here, so the
         Screen Flow Diagram is not drawn around the Book; only the Overview's card of an artifact with no screen, which
@@ -48,6 +48,19 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="eo3i6" kind="label" label="Release">
             <shows>"Released with MR Moqui" and the running version, which is the book's release</shows>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+    </section>
+    <section id="s4k2m" title="On this page">
+        <element id="e8nqp" kind="link" label="On this page">
+            <shows>the headings of the chapter below its title, each indented by its level; nothing when the chapter has no such heading</shows>
+            <interaction>a heading clicked</interaction>
+            <response>the page scrolls to that heading</response>
             <link type="designs" ref="story/HempProcess#a55og"/>
             <link type="designs" ref="story/HempProcess#ash91"/>
             <link type="designs" ref="story/HempProcess#as0if"/>

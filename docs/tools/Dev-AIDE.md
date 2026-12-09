@@ -61,7 +61,14 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | **Review** | `Review` | Its page (`Summary`), Implementation Review (`Review/Implementation`) and Test Scenario (`Review/TestScenarios`: the High Level Test Scenarios, and the component's specs below them) ([Review](#review)) |
 | **Boards** | `Boards` | Its page (`Summary`), the component's boards and layout sketches (`Boards/List`) and the board editor (`Boards/Board`) ([Boards](#boards)) |
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
-| **Book** | `Book` | The HEMP book, a chapter a page |
+| **Book** | `Book` | The HEMP book, a chapter a page, in English, Chinese or both (`?lang=`) |
+
+The Book shows a chapter in English, in Chinese or both, a paragraph of each (`?lang=en`, `?lang=zh` or `?lang=both`, the
+default): each chapter has its Chinese text beside it, `book/<chapter>.zh.md`, and the English file is the one the book is
+and the dev agent's skills read. The two are kept block for block alike; a block the two share word for word is printed
+once in the both view. `book/TRANSLATION.md` has the conventions and the glossary (`./moq test dev-aide --spec Book`
+checks them). To the right of the chapter, On this page lists that chapter's headings below its title, and choosing
+one scrolls the page to it. On a wide page the chapter list and On this page stay in view while the chapter scrolls.
 
 A phase's page quotes the high-level activity chapter 2 of the book gives it, says who does it, lists its artifacts
 (each linking its screen where Dev AIDE has one, with its count and coverage line for the component picked, the
