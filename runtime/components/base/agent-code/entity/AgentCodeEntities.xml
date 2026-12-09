@@ -639,6 +639,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusText" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="closedDate" type="date-time"/>
+        <field name="environmentId" type="id"/>
+        <field name="controlGeneration" type="number-integer"><description>Advances on owner or worker change; separate from the runner generation</description></field>
+        <field name="lastActiveDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentBrowserProfile" package="moqui.agent.code" use="transactional" cache="never">
@@ -655,6 +658,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tabId" type="id"/>
         <field name="runId" type="id"/>
         <field name="statusId" type="id"><description>running, succeeded, failed, interrupted</description></field>
+        <field name="requestId" type="text-medium"/>
+        <field name="ownerUserId" type="id"/>
         <field name="location" type="text-medium"/>
         <field name="startedDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
@@ -686,9 +691,36 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="conversationId" type="id"/>
         <field name="claimRunId" type="id"/>
         <field name="ownerEnumId" type="id"/>
-        <field name="statusId" type="id"/>
+        <field name="statusId" type="id"><description>opening, ready, closing, closed, cleanup_failed</description></field>
         <field name="openedDate" type="date-time"/>
         <field name="closedDate" type="date-time"/>
+        <field name="fenceToken" type="number-integer"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <field name="controlUserId" type="id"/>
+        <field name="backendRef" type="text-medium"><description>Pod UID or simulator UDID and deployment reference</description></field>
+        <field name="requestId" type="text-medium"/>
+    </entity>
+
+    <entity entity-name="AgentDeviceSlot" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One row per (deviceHostId, platform, deviceRef). The primary key serializes claims; liveSessionId allows one live lease. The last fence stays while the slot exists.</description>
+        <field name="deviceHostId" type="id" is-pk="true"/>
+        <field name="platform" type="text-medium" is-pk="true"/>
+        <field name="deviceRef" type="text-medium" is-pk="true"/>
+        <field name="liveSessionId" type="id"/>
+        <field name="fenceToken" type="number-integer"/>
+        <field name="quarantined" type="text-indicator"/>
+        <field name="lastChangeDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentMcpAppContext" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Model context text from one bound MCP App instance (plan 08 §5, IMP-037). One row per tool call.</description>
+        <field name="toolCallId" type="id" is-pk="true"/>
+        <field name="threadId" type="id"/>
+        <field name="serverId" type="id"/>
+        <field name="resourceUri" type="text-medium"/>
+        <field name="contextText" type="text-very-long"/>
+        <field name="approvalId" type="id"/>
+        <field name="updatedDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentSecretSource" package="moqui.agent.code" use="transactional" cache="never">

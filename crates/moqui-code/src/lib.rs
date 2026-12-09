@@ -33,6 +33,7 @@ pub mod compute;
 pub mod cost;
 pub mod cost_compute;
 pub mod delegate;
+pub mod device;
 pub mod driver;
 pub mod effect;
 pub mod egress;
@@ -50,6 +51,7 @@ pub mod ops;
 pub mod order_key;
 pub mod person;
 pub mod pr;
+pub mod preview;
 pub mod reflink;
 pub mod rollout;
 pub mod run;
@@ -151,6 +153,8 @@ mod budget_tests;
 #[cfg(test)]
 mod cost_compute_tests;
 #[cfg(test)]
+mod device_tests;
+#[cfg(test)]
 mod improve_tests;
 #[cfg(test)]
 mod landing_tests;
@@ -158,6 +162,8 @@ mod landing_tests;
 mod limits_tests;
 #[cfg(test)]
 mod parity_tests;
+#[cfg(test)]
+mod preview_tests;
 #[cfg(test)]
 mod reflink_tests;
 #[cfg(test)]
