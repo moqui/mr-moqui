@@ -534,6 +534,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="coalesceWindowSeconds" type="number-integer"/>
         <field name="filtersJson" type="text-very-long"/>
         <field name="holdOffline" type="text-indicator"/>
+        <field name="signatureRequired" type="text-indicator"/>
+        <field name="tokenVersion" type="number-integer"/>
+        <field name="inputFieldsJson" type="text-very-long"><description>The enrolled input schema: the only body fields kept and rendered</description></field>
+        <field name="promptTemplate" type="text-very-long"><description>The pinned prompt; only {{field}} placeholders of enrolled fields render</description></field>
     </entity>
 
     <entity entity-name="AgentWebhookDelivery" package="moqui.agent.code" use="transactional" cache="never">
@@ -560,6 +564,43 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="firstDate" type="date-time"/>
         <field name="windowEndDate" type="date-time"/>
         <field name="lastDeliveryId" type="id"/>
+        <field name="slotKey" type="text-medium"><description>The occurrence a coalesced delivery joined</description></field>
+    </entity>
+
+    <entity entity-name="AgentScheduleOccurrence" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One claimed schedule slot (07 section 3.1). slotKey is the UTC due instant in milliseconds, manual:{requestId}
+            for Run now, or hook:{deliveryId}. The row is the launch deduplication boundary: one row, one launch.</description>
+        <field name="triggerId" type="id" is-pk="true"/>
+        <field name="slotKey" type="text-medium" is-pk="true"/>
+        <field name="scheduledDate" type="date-time"/>
+        <field name="statusId" type="text-short"><description>queued, running, succeeded, failed, skipped</description></field>
+        <field name="scheduleRevision" type="number-integer"/>
+        <field name="runAsUserId" type="id"/>
+        <field name="grantJson" type="text-very-long"><description>The bounded run grant: stored scope intersected with current rights</description></field>
+        <field name="runId" type="id"/>
+        <field name="reason" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="finishedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentInboxEntry" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One attention item per recipient and committed event (08 section 1, notification inbox).</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="eventId" type="id" is-pk="true"/>
+        <field name="topic" type="text-medium"/>
+        <field name="kind" type="text-short"><description>completion, failure, approval, input, guest</description></field>
+        <field name="conversationId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="readDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentPushSend" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One logical alert per user and event: a replayed effect finds the row and sends nothing.</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="eventId" type="id" is-pk="true"/>
+        <field name="subscriptionIds" type="text-long"><description>The devices whose agentPrefs allowed the alert</description></field>
+        <field name="payloadJson" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentPreviewTab" package="moqui.agent.code" use="transactional" cache="never">

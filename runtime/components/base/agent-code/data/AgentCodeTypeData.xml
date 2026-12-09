@@ -171,4 +171,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgraRecovery" enumTypeId="AgentRunAttemptReason" enumCode="recovery" sequenceNum="3" description="Recovery"/>
 
     <moqui.basic.Enumeration enumId="AgikSteer" enumTypeId="AgentInputKind" enumCode="steer" sequenceNum="20" description="Steer"/>
+    <!-- Scheduled tasks and the attention topics (plan 08 sections 1 and 9, IP-4.1) -->
+    <moqui.basic.Enumeration enumId="AgttCodeTask" enumTypeId="AgentTriggerType" enumCode="code_task" sequenceNum="3" description="Agent Code Task"/>
+    <moqui.security.user.NotificationTopic topic="AgentCode" description="Agent Code runs" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AgentCodeApproval" description="Agent Code approvals" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AgentCodeInput" description="Agent Code input requests" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AgentCodeGuest" description="Agent Code guest messages" receiveNotifications="Y" pushNotifications="Y" persistOnSend="Y" isPrivate="Y"/>
 </entity-facade-xml>

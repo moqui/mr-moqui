@@ -23,6 +23,7 @@
 //! it through the [`moqui_core::extension`] entry below; moqui-host links it under its `code` feature.
 
 pub mod account;
+pub mod automation;
 pub mod change;
 pub mod checkpoint;
 pub mod command;

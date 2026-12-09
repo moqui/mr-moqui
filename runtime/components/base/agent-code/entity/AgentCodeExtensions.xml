@@ -155,6 +155,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="nextRunDate" type="date-time"/>
         <field name="lastRunStatusEnumId" type="id"/>
         <field name="runCount" type="number-integer"/>
+        <field name="scheduleKind" type="text-short"><description>interval, fixed_time, once, webhook</description></field>
+        <field name="timeZone" type="text-medium"/>
+        <field name="title" type="text-medium"/>
+        <field name="bindToThread" type="text-indicator"/>
+        <field name="freshSession" type="text-indicator"/>
+        <field name="scheduleRevision" type="number-integer"/>
+        <field name="clientRequestId" type="id"/>
+        <field name="budgetMicros" type="number-integer"/>
+        <field name="authorityJson" type="text-very-long"><description>The exact schedule, scope, budget and run-as identity a human signed</description></field>
+        <field name="authorityHash" type="text-medium"/>
+        <field name="authorityReceiptId" type="id"/>
+        <field name="authorizedByUserId" type="id"/>
+        <field name="authorizedDate" type="date-time"/>
     </extend-entity>
 
     <extend-entity entity-name="LlmModel" package="moqui.llm">
