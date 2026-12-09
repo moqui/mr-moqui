@@ -185,13 +185,16 @@ impl Scratch {
     }
 
     fn engine(&self, download: &str, fetch: Arc<dyn Fetch + Send + Sync>) -> BuiltIn {
-        self.engine_with(download, "3", move |_| fetch)
+        self.engine_with(download, "3", "", move |_| fetch)
     }
 
+    /// An engine of these settings; an empty `device` is `ml@device`'s default (auto: a GPU when the build and the
+    /// machine have one).
     fn engine_with(
         &self,
         download: &str,
         max_concurrent: &str,
+        device: &str,
         fetch: impl FnOnce(Arc<std::sync::atomic::AtomicBool>) -> Arc<dyn Fetch + Send + Sync>,
     ) -> BuiltIn {
         let dir = self.0.clone();
@@ -199,6 +202,7 @@ impl Scratch {
             match name {
                 "download" => download,
                 "max-concurrent" => max_concurrent,
+                "device" => device,
                 "threads" => "2",
                 "idle-unload-minutes" => "1",
                 _ => "",
@@ -609,7 +613,7 @@ fn a_call_waiting_for_a_session_thread_ends_at_its_deadline_or_cancel() {
     scratch.downloaded("tiny-embed");
     scratch.downloaded("tiny-stt");
     // one session thread, held by an open transcription stream
-    let engine = scratch.engine_with("ask", "1", |_| Arc::new(MemoryFetch::default()));
+    let engine = scratch.engine_with("ask", "1", "", |_| Arc::new(MemoryFetch::default()));
     let stream = engine
         .open_transcribe(
             &model("stt-model", "tiny-stt"),
@@ -723,7 +727,7 @@ impl Fetch for StallFetch {
 #[test]
 fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
     let scratch = Scratch::new("stall");
-    let engine = scratch.engine_with("auto", "3", |stop| Arc::new(StallFetch(stop)));
+    let engine = scratch.engine_with("auto", "3", "", |stop| Arc::new(StallFetch(stop)));
     let embedder = model("embed-model", "tiny-embed");
     let started = engine
         .embed(&embedder, &["ab".to_string()], EmbedKind::Query, &within())
@@ -839,10 +843,11 @@ fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
             ..LocalModelRow::default()
         };
         let given = row.clone();
+        // the engine's own device is the CPU (ml@device cpu, whatever GPU the build and the machine have): candle's,
+        // which quantizes
         let engine = scratch
-            .engine("ask", Arc::new(MemoryFetch::default()))
+            .engine_with("ask", "3", "cpu", |_| Arc::new(MemoryFetch::default()))
             .with_rows(Arc::new(move |name| (name == "tiny-q").then(|| given.clone())));
-        // the engine's own device is the CPU here (no GPU build): candle's, which quantizes
         assert_eq!(engine.on, HeldOn::CandleCpu);
         let spec = engine.spec(&model("q", "tiny-q"), Mode::Embed).expect("a spec");
         assert_eq!(spec.need.weights_bytes, q8, "{device:?} {dtype:?}");
