@@ -1342,6 +1342,20 @@ impl Session {
                 self.focus_key(&id);
             }
         }
+        // Caps Lock (round 2): a terminal sends the capital for Caps Lock with a letter as it does for Shift with it, and says
+        // nothing of which, so a capital letter typed alone that nothing takes (no layer, no key of the scheme, no screen key)
+        // acts as its letter, as the browser's Caps Lock with a letter does; a capital that something takes (a screen's `B`,
+        // the scheme's `N`) keeps it, so no Shift key is lost. A text field types the capital, as it always did.
+        if !self.dispatch_key(press) {
+            if let Some(letter) = press.capital_alone() {
+                self.dispatch_key(&letter);
+            }
+        }
+        self.quit
+    }
+
+    /// A key through the layers, then the keymap, then the screen's keys: whether one took it.
+    fn dispatch_key(&mut self, press: &KeyPress) -> bool {
         let handled = self.go_key(press)
             || self.overlay_key(press)
             || self.assist_key(press)
@@ -1350,17 +1364,21 @@ impl Session {
             || self.list_key(press)
             || self.tree_key(press)
             || self.component_key(press);
-        if !handled {
-            match self.keys.action(press) {
-                Some(Action::GoTo) => self.start_go(press),
-                Some(action) => self.act(action),
-                // a screen action's key, which no layer and no key of the scheme took
-                None => {
-                    self.shortcut_key(press);
-                }
-            }
+        if handled {
+            return true;
         }
-        self.quit
+        match self.keys.action(press) {
+            Some(Action::GoTo) => {
+                self.start_go(press);
+                true
+            }
+            Some(action) => {
+                self.act(action);
+                true
+            }
+            // a screen action's key, which no layer and no key of the scheme took
+            None => self.shortcut_key(press),
+        }
     }
 
     /// Pasted text, as one event: into the focused text field through its limits. A newline in a one-line field is a

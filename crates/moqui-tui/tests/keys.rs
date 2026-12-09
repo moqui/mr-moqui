@@ -1909,3 +1909,40 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
         assert!(session.walk_place().is_none());
     }
 }
+
+/// Round 2 (plans/MR-Upgrade-Framework.md): a capital letter that nothing takes acts as its letter, so Caps Lock (which the
+/// terminal sends as the capital) changes no key, as in the browser; a capital the screen keys (`R`) or the scheme binds
+/// (`N`) keeps its own action, and a text field types the capital.
+#[test]
+fn a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own() {
+    let json = KEYED_JSON.replace(
+        r#"{ "t": "link", "id": "next","#,
+        r#"{ "t": "link", "id": "release", "text": "Release", "url": "/apps/app/Order/Release", "shortcut": "R" },
+    { "t": "link", "id": "next","#,
+    );
+    let link = FakeLink::from_json(&[&json]).unwrap();
+    let mut session = Session::new(ScreenModel::from_json(&json).unwrap());
+    session.set_key_scheme_override(Some(KeyScheme::Classic));
+    press(&mut session, &link, Key::Char('H'));
+    assert_eq!(
+        levels(&link).last().map(|(path, _)| path.as_str()),
+        Some("/apps/app/Order/Hold")
+    );
+    press(&mut session, &link, Key::Char('R'));
+    assert_eq!(
+        levels(&link).last().map(|(path, _)| path.as_str()),
+        Some("/apps/app/Order/Release")
+    );
+    // typed into a text field, the capital is text
+    let (mut session, link) = keyed_session(KeyScheme::Modern);
+    assert!(session.focus_key("Note.text"));
+    press(&mut session, &link, Key::Char('H'));
+    assert_eq!(session.buffer("Note.text"), "H");
+    assert!(levels(&link).is_empty());
+    assert_eq!(
+        KeyPress::plain(Key::Char('H')).capital_alone(),
+        Some(KeyPress::plain(Key::Char('h')))
+    );
+    assert_eq!(KeyPress::plain(Key::Char('h')).capital_alone(), None);
+    assert_eq!(KeyPress::with_alt(Key::Char('H')).capital_alone(), None);
+}
