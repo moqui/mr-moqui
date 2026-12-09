@@ -2,12 +2,12 @@
 
 Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
-the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); open: admission's estimate on a GPU (§7)
-and open point 4 (`burn-cuda` and `ring`). The user's direction after the Burn spike
-([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
-type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
-quantized LLMs on the CPU (slower there is an accepted trade). Burn becomes the engine, and candle goes, if it runs them
-as well; candle stays as the light default otherwise.
+the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); Burn's main tracked on the branch
+`burn-update-0-23`, not merged (BE10); open: admission's estimate on a GPU (§7) and open point 4 (`burn-cuda` and
+`ring`). The user's direction after the Burn spike ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put
+`ec.ml` on Burn and see whether it can run every model type the engine has (embedding, reranking, speech to text, text
+to speech), with the GPUs a higher priority than quantized LLMs on the CPU (slower there is an accepted trade). Burn
+becomes the engine, and candle goes, if it runs them as well; candle stays as the light default otherwise.
 
 ## 1. Where it starts
 
@@ -189,6 +189,7 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 | BE7 | TTS on Burn's CUDA at bf16 speaking long: the speak test with several seeds first; if bf16 is reliably long, TTS loads at f32 on Burn's CUDA unless a dtype is set, else the point closes | The user's, 2026-12-09 |
 | BE8 | Burn's per-operation overhead (open point 2), bounded: no read-back of index tensors to the host (`index_select`, `gather`, `embedding`, scatter) with the bounds still held, then one decode step profiled on CUDA (Vulkan timed: nsys does not see its compute) and the numbers recorded; no fused CubeCL kernels | The user's, 2026-12-09 |
 | BE9 | The test recordings (fox16k.wav and tts_ryan.wav, lost with target/ml-ref on both machines): a public recording (public domain, else CC-BY with attribution) in fox16k's place and tts_ryan made again, both committed under `crates/moqui-ml/testdata`, and every reference made from them made again, the Opus copy (`testdata/fox16k.opus`, used by the ASR, M0b and moqui-host tests) with them | The user's, 2026-12-09 |
+| BE10 | Burn's main is tracked by `rev` ahead of 0.23.0 on the branch `burn-update-0-23` (pushed), which goes to master only when it is functional and performs as 0.22.1 does; the pin is moved and measured again as Burn nears its release. Measured 2026-12-09 at 38bd0a3e (0.23.0-pre.3; CubeCL f2aa7d0c, CubeK f42e25e3): a small port (argmax's index dtype, attention's new arguments, Metal's device), every test passing on Flex, Vulkan and CUDA with one workaround (a half-precision batch-1 rank-3 product with a transposed weight panics on CUDA, tracel-ai/cubek#1310: done at rank 2 there); Vulkan faster (reranked pair 89 to 43 ms, TTS predictor 109 to 81 ms a frame, ASR step 35 to 31 ms), the CPU level. Not merged: (1) CubeCL's kernel cache is SQLite through rusqlite 0.41 in every Burn GPU build, and with the workspace's 0.43 both link `sqlite3`, so cargo refuses the whole workspace's lock (the branch patches a local CubeCL checkout, as its Cargo.toml says); (2) CUDA's batched products are 2.5 to 4.8 times slower without autotune (embedding 16 short texts 234 to 49 a second, a label batch 35 to 103 ms), a CUDA decode step now bound by Burn's host-side dispatch (5.7 ms of GPU time in 26). BE4 holds (Vulkan's autotune still fails). The merge clears Dependabot's zip 0.6.6 (tch and torch-sys go) | The user's, 2026-12-09 |
 
 ## 5. Open points
 
@@ -240,7 +241,15 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 
 ## 6. Upstream
 
-The issue texts for the user to file, none filed. Burn's fusion and zero-element operations (2026-12-07):
+The issue texts for the user to file, none filed. CubeCL's SQLite kernel cache (2026-12-09, BE10):
+
+> **cubecl-environment: rusqlite 0.41 conflicts with applications on a newer rusqlite**
+>
+> CubeCL's kernel cache uses rusqlite 0.41 (libsqlite3-sys 0.39) in every GPU build. An application whose own
+> workspace uses rusqlite 0.43 (libsqlite3-sys 0.40) cannot resolve its lock at all, as both link `sqlite3`. Moving
+> CubeCL's workspace dependency to 0.43 builds and passes the kernel cache's tests unchanged.
+
+The others: Burn's fusion and zero-element operations (2026-12-07):
 
 > **Fusion: an operation joins a pending zero-element block when its dim of 1 meets the block's 0, and its output is
 > never written**
