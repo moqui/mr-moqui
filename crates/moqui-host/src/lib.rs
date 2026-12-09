@@ -146,6 +146,9 @@ pub mod media;
 // in process needs the rtc feature's moqui-audio, the rest the media helper.
 mod chat_media;
 mod monitor;
+// A file's audio for a transcript (plans/Machine-Learning.md §2.9): WAV and Ogg Opus in process, the rest through the
+// media helper; in every build.
+mod speech_audio;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 // The PASS authority over gRPC (plans/archive/Edge-Node.md §5.5): direct on the gRPC listener and on the edge link, and the

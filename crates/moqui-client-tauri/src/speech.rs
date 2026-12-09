@@ -1,0 +1,160 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The shell's commands of speech on the device (plans/Machine-Learning.md §2.10, M9; feature `speech`,
+//! `moqui_client::speech`): `speech_transcribe` (dictation), `speech_speak` (reading aloud) and `speech_models` (the
+//! speech models: list, download, cancel, remove), each refusing a page that is not the shell
+//! ([`crate::ShellHost::is_shell_page`]). The shell's `moqui.speech` calls them through `moquiDesktop.speech`, and uses
+//! the device's model first, then the server's speech, then the browser's where the server's conf allows it.
+//!
+//! The app installs the device's speech once it runs as a client ([`install`]: the framework's model scripts it carries
+//! and its models' directory, the desktop's node's own store) and stops it when it quits ([`shutdown`]). A download is
+//! started only by `speech_models` `download`, which the shell sends after the person agreed to the model's size,
+//! licence and attribution. The commands answer model ids, names, sizes, states and licences, never a path.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use moqui_client::speech::{self, DeviceSpeech};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, Webview};
+
+use crate::commands::blocking;
+use crate::state;
+
+/// The device's speech, managed on the app while it runs as a client.
+pub struct SpeechState {
+    pub speech: Arc<DeviceSpeech>,
+}
+
+/// Manage the device's speech on `app`: the scripts and catalog of `scripts` (the framework's `ml/`), the models in
+/// `models`. Nothing is loaded or fetched until the shell asks.
+pub fn install(app: &AppHandle, scripts: &Path, models: &Path) {
+    let speech = Arc::new(DeviceSpeech::open(scripts, models));
+    tracing::info!(
+        "Speech on this device: {} model(s) offered, kept in {}",
+        speech.models().len(),
+        models.display()
+    );
+    app.manage(SpeechState { speech });
+}
+
+/// Stop the device's speech with the app: its downloads stop (kept for a resume) and its engine shuts down.
+pub fn shutdown(app: &AppHandle) {
+    if let Some(state) = app.try_state::<SpeechState>() {
+        state.speech.shutdown();
+    }
+}
+
+/// The device's speech, for a page that is the shell.
+fn shell_speech(app: &AppHandle, webview: &Webview, nonce: Option<&str>) -> Result<Arc<DeviceSpeech>, String> {
+    let client = state(app)?;
+    if !client.shell.is_shell_page(webview, nonce) {
+        return Err("Only the app's shell may do that".to_string());
+    }
+    app.try_state::<SpeechState>()
+        .map(|state| Arc::clone(&state.speech))
+        .ok_or_else(|| "Speech on this device is not set up".to_string())
+}
+
+/// Whether a recording of `base64_len` characters is within the longest the device takes (16-bit samples at 16 kHz in
+/// base64), checked before it is decoded.
+pub fn recording_fits(base64_len: usize) -> bool {
+    base64_len <= (speech::MAX_TRANSCRIBE_SECONDS * speech::TRANSCRIBE_RATE as usize * 2).div_ceil(3) * 4
+}
+
+/// What `speech_models` answers: the models and whether the device can run them.
+pub fn models_json(speech: &DeviceSpeech) -> Value {
+    json!({ "built": true, "models": speech.models() })
+}
+
+/// The text of a recording: `audio`, 16-bit little-endian 16 kHz mono samples in base64 (the page decodes and
+/// resamples its recording), in `language` when given. Answers `{text, language, model, audioMs, millis}`.
+#[tauri::command]
+pub async fn speech_transcribe(
+    app: AppHandle,
+    webview: Webview,
+    nonce: Option<String>,
+    audio: String,
+    language: Option<String>,
+) -> Result<Value, String> {
+    let speech = shell_speech(&app, &webview, nonce.as_deref())?;
+    if !recording_fits(audio.len()) {
+        return Err("The recording is too long".to_string());
+    }
+    blocking(move || {
+        let pcm = speech::pcm16_base64(&audio)?;
+        let heard = speech.transcribe(pcm, language)?;
+        serde_json::to_value(heard).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// `text` read aloud in `voice` (one of the model's, else its default): answers `{audio, rate, model, millis,
+/// firstMillis}`, the audio a 16-bit 24 kHz mono WAV in base64.
+#[tauri::command]
+pub async fn speech_speak(
+    app: AppHandle,
+    webview: Webview,
+    nonce: Option<String>,
+    text: String,
+    voice: Option<String>,
+) -> Result<Value, String> {
+    let speech = shell_speech(&app, &webview, nonce.as_deref())?;
+    if text.len() > speech::MAX_SPEAK_CHARS * 4 {
+        return Err("The text is too long".to_string());
+    }
+    blocking(move || {
+        let spoken = speech.speak(&text, voice.as_deref())?;
+        Ok(json!({
+            "audio": speech::wav16_base64(&spoken.pcm, speech::SPEAK_RATE),
+            "rate": speech::SPEAK_RATE,
+            "model": spoken.model,
+            "millis": spoken.millis,
+            "firstMillis": spoken.first_millis,
+        }))
+    })
+    .await
+}
+
+/// The device's speech models: `action` `list` (the default), `download` (asked for by the person, with `id`),
+/// `cancel` or `remove` (with `id`). Answers the list after the action ([`models_json`]).
+#[tauri::command]
+pub async fn speech_models(
+    app: AppHandle,
+    webview: Webview,
+    nonce: Option<String>,
+    action: Option<String>,
+    id: Option<String>,
+) -> Result<Value, String> {
+    let speech = shell_speech(&app, &webview, nonce.as_deref())?;
+    blocking(move || {
+        let id = id.unwrap_or_default();
+        match action.as_deref().unwrap_or("list") {
+            "list" => {}
+            "download" => speech.download(&id)?,
+            "cancel" => {
+                speech.cancel(&id);
+            }
+            "remove" => speech.remove(&id)?,
+            other => return Err(format!("No speech model action {other}")),
+        }
+        Ok(models_json(&speech))
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "speech_tests.rs"]
+mod tests;

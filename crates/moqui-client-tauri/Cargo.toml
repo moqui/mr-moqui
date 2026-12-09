@@ -12,6 +12,12 @@ edition = "2021"
 license = "CC0-1.0"
 publish = false
 
+# speech: dictation and reading aloud on the device (plans/Machine-Learning.md §2.10, M9; src/speech.rs): moqui-client's
+# speech, which links the built-in engine (moqui-ml). Off by default: the desktop app turns it on; without it the
+# commands answer that the build has none (src/speech_off.rs).
+[features]
+speech = ["moqui-client/speech"]
+
 [dependencies]
 moqui-client = { path = "../moqui-client" }
 moqui-lib = { path = "../moqui-lib" }

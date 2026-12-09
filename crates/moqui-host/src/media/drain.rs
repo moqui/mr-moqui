@@ -12,31 +12,30 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The call recordings' exports drain (plans/Media.md §2.4; docs/interfaces/Call-Recording.md, Export and playback): an
-//! export can take as long as its recording and more, so none runs on a service worker. One thread of this process,
-//! started when an export is asked for (`drain#RecordingExports`) and ending when none is waiting, claims the waiting
-//! exports oldest first (`claim#RecordingExport`: one running for each user at a time, the claim locked so two servers
-//! never take the same one) and runs each on a framework thread of its own as its requester (`run#RecordingExport`), at
-//! most `media@workers` at once, as many as there are helpers. An export the helpers were too busy for goes back to
-//! waiting and the drain tries again a little later. The same file in a build without the `media` feature, where no
-//! export is ever asked for (export#Recording refuses `notAvailable`).
+//! The drains of long jobs on call recordings, none of which runs on a service worker: the exports (plans/Media.md
+//! §2.4; docs/interfaces/Call-Recording.md, Export and playback), which can take as long as their recording and more,
+//! and the transcripts (plans/Machine-Learning.md §2.9, `transcribe#Recording`), which take each leg's track through
+//! speech to text. Each drain is one thread of this process, started when a job is asked for (`drain#RecordingExports`,
+//! `drain#RecordingTranscripts`) and ending when none is waiting; it claims the waiting jobs oldest first (its claim
+//! service locks the row, so two servers never take the same one) and runs each on a framework thread of its own as its
+//! requester, at most its workers at once (`media@workers` for the exports, as many as there are helpers;
+//! `calls/transcript@workers` for the transcripts). A job that found its resources busy goes back to waiting and the
+//! drain tries again a little later. The same file in a build without the `media` feature, where no export is ever asked
+//! for (export#Recording refuses `notAvailable`) but transcripts are.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{framework_thread, ExecutionContextFactory};
 use moqui_core::service::call::{sync_with_owned, CallOptions};
 use moqui_lib::object::{to_plain_string, Value};
 
-const CLAIM: &str = "org.moqui.call.CallRecordingServices.claim#RecordingExport";
-const RUN: &str = "org.moqui.call.CallRecordingServices.run#RecordingExport";
 /// How long the drain sleeps between looks while exports run (a woken drain looks at once).
 const IDLE_WAIT: Duration = Duration::from_secs(15);
 /// How long it waits before claiming again after an export found every helper busy.
 const BUSY_BACKOFF: Duration = Duration::from_secs(30);
 
-#[derive(Default)]
 struct State {
     /// The drain's thread runs.
     thread: bool,
@@ -48,23 +47,71 @@ struct State {
     backoff_until: Option<Instant>,
 }
 
-#[derive(Default)]
 struct Drain {
     state: Mutex<State>,
     changed: Condvar,
 }
 
-fn drain() -> &'static Drain {
-    static DRAIN: OnceLock<Drain> = OnceLock::new();
-    DRAIN.get_or_init(Drain::default)
+impl Drain {
+    const fn new() -> Self {
+        Drain {
+            state: Mutex::new(State {
+                thread: false,
+                active: 0,
+                woken: false,
+                backoff_until: None,
+            }),
+            changed: Condvar::new(),
+        }
+    }
 }
+
+/// One kind of job: its services, the parameter naming a job, its threads' names and how many run at once.
+pub(crate) struct Kind {
+    /// What the log calls a job of it.
+    label: &'static str,
+    /// The drain's thread, and each job's.
+    thread: &'static str,
+    job_thread: &'static str,
+    /// Claims the oldest waiting job: answers the job's id (`id`) and its requester's `username`, or nothing.
+    claim: &'static str,
+    /// Runs a claimed job, given its id; answers `requeue` true when it found its resources busy.
+    run: &'static str,
+    id: &'static str,
+    workers: fn() -> usize,
+    drain: Drain,
+}
+
+/// The call recordings' exports (CallRecordingServices `claim#RecordingExport`, `run#RecordingExport`).
+pub(crate) static EXPORTS: Kind = Kind {
+    label: "Call recording export",
+    thread: "moqui-recording-exports",
+    job_thread: "moqui-recording-export",
+    claim: "org.moqui.call.CallRecordingServices.claim#RecordingExport",
+    run: "org.moqui.call.CallRecordingServices.run#RecordingExport",
+    id: "callRecordingExportId",
+    workers: export_workers,
+    drain: Drain::new(),
+};
+
+/// The call recordings' transcripts (CallTranscriptServices `claim#RecordingTranscript`, `run#RecordingTranscript`).
+pub(crate) static TRANSCRIPTS: Kind = Kind {
+    label: "Call recording transcript",
+    thread: "moqui-recording-transcripts",
+    job_thread: "moqui-recording-transcript",
+    claim: "org.moqui.call.CallTranscriptServices.claim#RecordingTranscript",
+    run: "org.moqui.call.CallTranscriptServices.run#RecordingTranscript",
+    id: "callRecordingId",
+    workers: transcript_workers,
+    drain: Drain::new(),
+};
 
 fn lock(mutex: &Mutex<State>) -> MutexGuard<'_, State> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The exports run at once: `media@workers`, the helpers there are.
-fn workers() -> usize {
+fn export_workers() -> usize {
     moqui_core::context::conf_env::setting("media@workers")
         .trim()
         .parse::<usize>()
@@ -72,9 +119,28 @@ fn workers() -> usize {
         .clamp(1, 64)
 }
 
-/// Wakes the drain: it looks for waiting exports at once, its thread started when it is not running.
+/// The transcripts made at once: `calls/transcript@workers`.
+fn transcript_workers() -> usize {
+    moqui_core::context::conf_env::setting("calls/transcript@workers")
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(1)
+        .clamp(1, 16)
+}
+
+/// Wakes the exports' drain ([`wake_kind`]).
 pub(crate) fn wake(factory: &Arc<ExecutionContextFactory>) {
-    let drain = drain();
+    wake_kind(&EXPORTS, factory);
+}
+
+/// Wakes the transcripts' drain ([`wake_kind`]).
+pub(crate) fn wake_transcripts(factory: &Arc<ExecutionContextFactory>) {
+    wake_kind(&TRANSCRIPTS, factory);
+}
+
+/// Wakes a drain: it looks for waiting jobs at once, its thread started when it is not running.
+pub(crate) fn wake_kind(kind: &'static Kind, factory: &Arc<ExecutionContextFactory>) {
+    let drain = &kind.drain;
     let mut state = lock(&drain.state);
     state.woken = true;
     drain.changed.notify_all();
@@ -85,11 +151,11 @@ pub(crate) fn wake(factory: &Arc<ExecutionContextFactory>) {
     drop(state);
     let weak = Arc::downgrade(factory);
     let spawned = std::thread::Builder::new()
-        .name("moqui-recording-exports".to_string())
-        .spawn(framework_thread(move || run(&weak)));
+        .name(kind.thread.to_string())
+        .spawn(framework_thread(move || run(kind, &weak)));
     if let Err(error) = spawned {
         lock(&drain.state).thread = false;
-        tracing::error!("The call recordings' exports wait: no thread for their drain: {error}");
+        tracing::error!("{} jobs wait: no thread for their drain: {error}", kind.label);
     }
 }
 
@@ -104,57 +170,57 @@ fn text(answer: &BTreeMap<String, Value>, key: &str) -> String {
     answer.get(key).map(to_plain_string).unwrap_or_default()
 }
 
-/// The next waiting export claimed for this drain: its id and its requester's username.
-fn claim(factory: &Arc<ExecutionContextFactory>) -> Option<(String, String)> {
+/// The next waiting job claimed for this drain: its id and its requester's username.
+fn claim(kind: &'static Kind, factory: &Arc<ExecutionContextFactory>) -> Option<(String, String)> {
     let context = factory.new_context();
     let _entered = context.enter();
-    match sync_with_owned(CLAIM, BTreeMap::new(), &options()) {
+    match sync_with_owned(kind.claim, BTreeMap::new(), &options()) {
         Ok(answer) => {
-            let id = text(&answer, "callRecordingExportId");
+            let id = text(&answer, kind.id);
             (!id.is_empty()).then(|| (id, text(&answer, "username")))
         }
         Err(error) => {
-            tracing::error!("The call recordings' exports drain could not claim one: {error}");
+            tracing::error!("The drain of {} jobs could not claim one: {error}", kind.label);
             None
         }
     }
 }
 
-/// Runs a claimed export on a framework thread of its own, as its requester.
-fn start(factory: &Arc<ExecutionContextFactory>, id: String, username: String) {
+/// Runs a claimed job on a framework thread of its own, as its requester.
+fn start(kind: &'static Kind, factory: &Arc<ExecutionContextFactory>, id: String, username: String) {
     let factory = Arc::clone(factory);
     let run_id = id.clone();
     let spawned = std::thread::Builder::new()
-        .name("moqui-recording-export".to_string())
+        .name(kind.job_thread.to_string())
         .spawn(framework_thread(move || {
             let requeued = {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 if !username.is_empty() {
                     if let Err(error) = moqui_core::user::internal_login_user(&username) {
-                        tracing::warn!("Call recording export {run_id} runs with no user: {error}");
+                        tracing::warn!("{} {run_id} runs with no user: {error}", kind.label);
                     }
                 }
-                let parameters = BTreeMap::from([("callRecordingExportId".to_string(), Value::string(&run_id))]);
-                match sync_with_owned(RUN, parameters, &options()) {
+                let parameters = BTreeMap::from([(kind.id.to_string(), Value::string(&run_id))]);
+                match sync_with_owned(kind.run, parameters, &options()) {
                     Ok(answer) => matches!(answer.get("requeue"), Some(Value::Bool(true))),
                     Err(error) => {
-                        tracing::error!("Call recording export {run_id} failed: {error}");
+                        tracing::error!("{} {run_id} failed: {error}", kind.label);
                         false
                     }
                 }
             };
-            ended(requeued);
+            ended(kind, requeued);
         }));
     if let Err(error) = spawned {
-        tracing::error!("Call recording export {id} waits: no thread to run it: {error}");
-        ended(true);
+        tracing::error!("{} {id} waits: no thread to run it: {error}", kind.label);
+        ended(kind, true);
     }
 }
 
-/// An export ended: room for the next, after a while when the helpers were busy.
-fn ended(requeued: bool) {
-    let drain = drain();
+/// A job ended: room for the next, after a while when its resources were busy.
+fn ended(kind: &'static Kind, requeued: bool) {
+    let drain = &kind.drain;
     let mut state = lock(&drain.state);
     state.active = state.active.saturating_sub(1);
     if requeued {
@@ -163,10 +229,11 @@ fn ended(requeued: bool) {
     drain.changed.notify_all();
 }
 
-/// The drain's loop: claims while there is room, then sleeps until woken, an export ends, or a while passes; ends when
+/// The drain's loop: claims while there is room, then sleeps until woken, a job ends, or a while passes; ends when
 /// nothing runs, nothing waits and no one woke it.
-fn run(factory: &Weak<ExecutionContextFactory>) {
-    let drain = drain();
+fn run(kind: &'static Kind, factory: &Weak<ExecutionContextFactory>) {
+    let drain = &kind.drain;
+    let workers = kind.workers;
     loop {
         let Some(strong) = factory.upgrade() else {
             lock(&drain.state).thread = false;
@@ -182,11 +249,11 @@ fn run(factory: &Weak<ExecutionContextFactory>) {
                     break;
                 }
             }
-            let Some((id, username)) = claim(&strong) else {
+            let Some((id, username)) = claim(kind, &strong) else {
                 break;
             };
             lock(&drain.state).active += 1;
-            start(&strong, id, username);
+            start(kind, &strong, id, username);
         }
         drop(strong);
         let mut state = lock(&drain.state);

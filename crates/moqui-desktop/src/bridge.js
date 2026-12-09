@@ -363,6 +363,18 @@
             addresses: (packageId, text, options) => shellAsk("packages_addresses", { packageId: String(packageId || ""), text: String(text || ""),
                 country: options && options.country ? String(options.country) : null, near: options && Array.isArray(options.near) ? options.near.map(Number) : null,
                 limit: options && options.limit ? Number(options.limit) : null })
+        }),
+        // speech on this computer (plans/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the speech
+        // models ({built, models}: each one's id, mode stt or tts, size, state, licence and attribution; never a path), a
+        // download the person agreed to, its cancel and a removal; a recording's text (16-bit 16 kHz mono samples in
+        // base64) and a text read aloud (a 24 kHz WAV in base64)
+        speech: Object.freeze({
+            models: () => shellAsk("speech_models", { action: "list" }),
+            download: (id) => shellAsk("speech_models", { action: "download", id: String(id || "") }),
+            cancel: (id) => shellAsk("speech_models", { action: "cancel", id: String(id || "") }),
+            remove: (id) => shellAsk("speech_models", { action: "remove", id: String(id || "") }),
+            transcribe: (audio, language) => shellAsk("speech_transcribe", { audio: String(audio || ""), language: language ? String(language) : null }),
+            speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
         })
     }));
 })();

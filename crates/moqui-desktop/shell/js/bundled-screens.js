@@ -1309,7 +1309,10 @@ module.exports = {
                 device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
             // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
             lanStatus: null,
-            lanBox: { open: false, entered: '', busy: false, result: '' }
+            lanBox: { open: false, entered: '', busy: false, result: '' },
+            // speech on this computer (moqui.speech, plans/Machine-Learning.md §2.10): whether the app has it, and its dialog
+            speechBuilt: false,
+            speechBox: { open: false, models: [], result: '' }
         };
     },
     computed: {
@@ -2383,6 +2386,41 @@ module.exports = {
                 else this.meshBox.result = t('Linked.');
             }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
         },
+        // ---- speech on this computer: the models, read as the dialog opens and every second while one downloads ----
+        openSpeech() {
+            Object.assign(this.speechBox, { open: true, result: '' });
+            this.readSpeech();
+        },
+        readSpeech() {
+            clearTimeout(this.speechTimer);
+            return moqui.speech.models().then((list) => {
+                this.speechBox.models = list.models || [];
+                if (this.speechBox.open && this.speechBox.models.some((model) => model.state === 'downloading')) this.speechTimer = setTimeout(() => this.readSpeech(), 1000);
+            }, (err) => { this.speechBox.result = String((err && err.message) || err || t('That did not work')); });
+        },
+        speechClosed() { clearTimeout(this.speechTimer); },
+        speechSize(bytes) { return (Number(bytes || 0) / 1e9).toFixed(1) + ' GB'; },
+        speechStateText(model) {
+            const done = model.bytes ? Math.floor((100 * model.done) / model.bytes) : 0;
+            return { present: t('On this computer'), downloading: fill(t('Downloading, {percent}%'), { percent: done }), partial: t('Partly downloaded'),
+                failed: t('The download failed') + (model.message ? ': ' + model.message : ''), cancelled: t('Download stopped') }[model.state] || t('Not downloaded');
+        },
+        // a download only once the person agrees: its size, its licence and whom it credits, and its publisher's notice
+        speechDownload(model) {
+            const lines = [fill(t('{name} is {size} from its publisher. Its weights are under {licence}: {attribution}.'),
+                { name: model.name, size: this.speechSize(model.bytes), licence: model.licence.weights, attribution: model.attribution })];
+            if (model.notice) lines.push(model.notice);
+            this.$q.dialog({ title: t('Download a speech model?'), message: lines.join('\n\n'), class: 'm-shell-speech-confirm', style: 'white-space:pre-line',
+                ok: { label: t('Download'), noCaps: true, unelevated: true, color: 'primary' }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk(() => this.speechAction('download', model));
+        },
+        speechAction(action, model) {
+            this.speechBox.result = '';
+            return moqui.speech[action](model.id).then(() => this.readSpeech(), (err) => {
+                this.speechBox.result = String((err && err.message) || err || t('That did not work'));
+                this.readSpeech();
+            });
+        },
         // the account's local addresses (moquiDesktop.lan): read as the dialog opens, saved as one a line
         openLan() {
             Object.assign(this.lanBox, { open: true, busy: true, result: '' });
@@ -2495,6 +2533,8 @@ module.exports = {
         this.onPageContextEvent = (event) => this.onPageContext(event);
         window.addEventListener('moqui-browse', this.onBrowseEvent);
         window.addEventListener('moqui-page-context', this.onPageContextEvent);
+        // speech on this computer, where the app has it (its Speech dialog in the account menu)
+        if (moqui.speech && moqui.speech.onDevice()) moqui.speech.models().then((list) => { this.speechBuilt = !!list.built; }, () => {});
         // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
         this.offerTimer = setTimeout(() => { this.offerContactsSync(); this.tellOtherApp(); }, 3000);
         // my presence on the tray, as m-qapps-root hands it
@@ -2559,6 +2599,7 @@ module.exports = {
                   const _component_q_card_actions = _resolveComponent("q-card-actions")
                   const _component_q_card = _resolveComponent("q-card")
                   const _component_q_dialog = _resolveComponent("q-dialog")
+                  const _component_q_linear_progress = _resolveComponent("q-linear-progress")
                   const _component_q_checkbox = _resolveComponent("q-checkbox")
                   const _component_m_shell_palette = _resolveComponent("m-shell-palette")
                   const _component_m_call_dock = _resolveComponent("m-call-dock")
@@ -3011,9 +3052,35 @@ module.exports = {
                                                 [_directive_close_popup]
                                               ])
                                             : _createCommentVNode("", true),
-                                          (_ctx.lanOffered)
+                                          (_ctx.speechBuilt)
                                             ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                 key: 5,
+                                                clickable: "",
+                                                class: "m-shell-speech",
+                                                onClick: _ctx.openSpeech
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_icon, { name: "sym_o_record_voice_over" })
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_section, null, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Speech on this computer')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              }, 8, ["onClick"])), [
+                                                [_directive_close_popup]
+                                              ])
+                                            : _createCommentVNode("", true),
+                                          (_ctx.lanOffered)
+                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                key: 6,
                                                 clickable: "",
                                                 class: "m-shell-lan-addresses",
                                                 onClick: _ctx.openLan
@@ -3779,6 +3846,143 @@ module.exports = {
                         ]),
                         _: 1
                       }, 8, ["modelValue", "onUpdate:modelValue"]),
+                      _createVNode(_component_q_dialog, {
+                        modelValue: _ctx.speechBox.open,
+                        "onUpdate:modelValue": $event => ((_ctx.speechBox.open) = $event),
+                        onHide: _ctx.speechClosed
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_card, {
+                            class: "m-shell-speech-box",
+                            style: {"min-width":"340px","max-width":"520px"}
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_card_section, { class: "text-h6" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Speech on this computer')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_card_section, { class: "q-pt-none text-body2 m-muted" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Dictation and reading aloud run on this computer with a model downloaded here, so what you say and read stays here. Without one, the server\'s speech is used where it has it.')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              _createVNode(_component_q_list, {
+                                separator: "",
+                                class: "m-shell-speech-models"
+                              }, {
+                                default: _withCtx(() => [
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.speechBox.models, (model) => {
+                                    return (_openBlock(), _createBlock(_component_q_item, {
+                                      key: model.id,
+                                      "data-model": model.id,
+                                      "data-state": model.state
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_item_section, null, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_item_label, null, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(model.name), 1)
+                                              ]),
+                                              _: 2
+                                            }, 1024),
+                                            _createVNode(_component_q_item_label, { caption: "" }, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(model.mode === 'stt' ? _ctx.t('Dictation') : _ctx.t('Reading aloud')) + " · " + _toDisplayString(_ctx.speechSize(model.bytes)) + " · " + _toDisplayString(_ctx.speechStateText(model)), 1)
+                                              ]),
+                                              _: 2
+                                            }, 1024),
+                                            _createVNode(_component_q_item_label, { caption: "" }, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(model.licence.weights) + " · " + _toDisplayString(model.attribution), 1)
+                                              ]),
+                                              _: 2
+                                            }, 1024),
+                                            (model.state === 'downloading' && model.bytes)
+                                              ? (_openBlock(), _createBlock(_component_q_linear_progress, {
+                                                  key: 0,
+                                                  value: model.done / model.bytes,
+                                                  class: "q-mt-xs"
+                                                }, null, 8, ["value"]))
+                                              : _createCommentVNode("", true)
+                                          ]),
+                                          _: 2
+                                        }, 1024),
+                                        _createVNode(_component_q_item_section, { side: "" }, {
+                                          default: _withCtx(() => [
+                                            (model.state === 'downloading')
+                                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                  key: 0,
+                                                  flat: "",
+                                                  dense: "",
+                                                  "no-caps": "",
+                                                  class: "m-shell-speech-cancel",
+                                                  label: _ctx.t('Cancel'),
+                                                  onClick: $event => (_ctx.speechAction('cancel', model))
+                                                }, null, 8, ["label", "onClick"]))
+                                              : (model.state === 'present')
+                                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                    key: 1,
+                                                    flat: "",
+                                                    dense: "",
+                                                    "no-caps": "",
+                                                    color: "negative",
+                                                    class: "m-shell-speech-remove",
+                                                    label: _ctx.t('Remove'),
+                                                    onClick: $event => (_ctx.speechAction('remove', model))
+                                                  }, null, 8, ["label", "onClick"]))
+                                                : (_openBlock(), _createBlock(_component_q_btn, {
+                                                    key: 2,
+                                                    flat: "",
+                                                    dense: "",
+                                                    "no-caps": "",
+                                                    color: "primary",
+                                                    class: "m-shell-speech-download",
+                                                    label: _ctx.t('Download'),
+                                                    onClick: $event => (_ctx.speechDownload(model))
+                                                  }, null, 8, ["label", "onClick"]))
+                                          ]),
+                                          _: 2
+                                        }, 1024)
+                                      ]),
+                                      _: 2
+                                    }, 1032, ["data-model", "data-state"]))
+                                  }), 128))
+                                ]),
+                                _: 1
+                              }),
+                              (_ctx.speechBox.result)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 0,
+                                    class: "text-body2 m-shell-speech-result"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.speechBox.result), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              _createVNode(_component_q_card_actions, { align: "right" }, {
+                                default: _withCtx(() => [
+                                  _withDirectives(_createVNode(_component_q_btn, {
+                                    flat: "",
+                                    "no-caps": "",
+                                    label: _ctx.t('Close')
+                                  }, null, 8, ["label"]), [
+                                    [_directive_close_popup]
+                                  ])
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["modelValue", "onUpdate:modelValue", "onHide"]),
                       _createVNode(_component_q_dialog, {
                         modelValue: _ctx.devicesOpen,
                         "onUpdate:modelValue": $event => ((_ctx.devicesOpen) = $event)
@@ -7077,6 +7281,11 @@ const composerTemplate = `
             </q-popup-proxy>
         </q-btn>
         <q-btn flat round dense size="sm" icon="sym_o_alternate_email" class="m-chat-mention-btn" :aria-label="room.t('Mention someone')" @click="insert('@')"><q-tooltip>{{room.t('Mention someone')}}</q-tooltip></q-btn>
+        <!-- dictation where the page has moqui.speech (the apps' shell, plans/Machine-Learning.md §2.10): the device's model,
+            the server's speech, or the browser's where the server allows it; the text goes in the composer, never sent by itself -->
+        <q-btn v-if="dictateWay" flat round dense size="sm" :icon="dictation ? 'sym_o_stop_circle' : 'sym_o_keyboard_voice'" class="m-chat-dictate"
+                :color="dictation ? 'negative' : undefined" :loading="dictationBusy" :data-dictation="dictateWay" :aria-label="dictation ? room.t('Stop dictation') : room.t('Dictate')"
+                @click="toggleDictation"><q-tooltip>{{dictation ? room.t('Stop dictation') : room.t('Dictate')}}</q-tooltip></q-btn>
         <q-btn v-if="!room.sealed" flat round dense size="sm" icon="sym_o_ballot" class="m-chat-poll-btn" :aria-label="room.t('Make a poll')" :disable="room.offline" @click="room.openPoll(threadRoot || null, '')">
             <q-tooltip>{{room.t('Make a poll')}}</q-tooltip></q-btn>
         <q-btn v-if="!room.sealed" flat round dense size="sm" icon="sym_o_view_agenda" class="m-chat-card-btn-open" :aria-label="room.t('Make a card')" :disable="room.offline"
@@ -7142,7 +7351,7 @@ const chatComposer = {
     data() {
         composerCount += 1;
         return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false,
-            nextRcsOnly: null, stickersOpen: false };
+            nextRcsOnly: null, stickersOpen: false, dictateWay: null, dictation: null, dictationBusy: false };
     },
     computed: {
         draftKey() { return draftPrefix() + this.room.roomId + (this.threadRoot ? ':' + this.threadRoot : ''); },
@@ -7466,9 +7675,64 @@ const chatComposer = {
                 });
             }));
         },
-        removeFile(file) { this.files = this.files.filter((item) => item !== file); }
+        removeFile(file) { this.files = this.files.filter((item) => item !== file); },
+        // ---- dictation (moqui.speech): recorded until Stop, then its text inserted; the browser's recognizer inserts as it
+        // hears; a recording at most what transcribe takes (moqui.speech.maxDictationMs, under the device's 5 minutes; a
+        // voice note keeps VOICE_MAX_MS) ----
+        toggleDictation() {
+            if (this.dictation) { this.stopDictation(true); return; }
+            if (this.dictationBusy || !moqui.speech) return;
+            const language = (moqui.config && moqui.config.locale) || undefined;
+            moqui.speech.how('transcribe').then((way) => {
+                this.dictateWay = way;
+                if (!way || this.gone) return;
+                if (way === 'browser') {
+                    const listening = moqui.speech.listen({ language, onText: (text) => this.insert(String(text || '').trim() + ' '),
+                        onError: () => moqui.notifyMessages([{ type: 'warning', message: t('The dictation did not work') }]),
+                        onEnd: () => { if (this.dictation && this.dictation.listening === listening) this.dictation = null; } });
+                    this.dictation = { listening };
+                    return;
+                }
+                return navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+                    if (this.gone) { stream.getTracks().forEach((track) => track.stop()); return; }
+                    const recorder = new window.MediaRecorder(stream);
+                    const longest = Math.min(VOICE_MAX_MS, moqui.speech.maxDictationMs || VOICE_MAX_MS);
+                    const dictation = { recorder, stream, chunks: [], keep: false, timer: setTimeout(() => this.stopDictation(true), longest) };
+                    recorder.ondataavailable = (event) => { if (event.data && event.data.size) dictation.chunks.push(event.data); };
+                    recorder.onstop = () => this.dictationStopped(dictation, language);
+                    this.dictation = dictation;
+                    recorder.start(1000);
+                });
+            }).catch(() => moqui.notifyMessages([{ type: 'warning', message: t('The microphone could not be opened: allow it to dictate') }]));
+        },
+        stopDictation(keep) {
+            const dictation = this.dictation;
+            if (!dictation) return;
+            this.dictation = null;
+            if (dictation.listening) { dictation.listening.stop(); return; }
+            clearTimeout(dictation.timer);
+            dictation.keep = !!keep;
+            if (dictation.recorder.state === 'inactive') this.dictationStopped(dictation);
+            else dictation.recorder.stop();
+        },
+        dictationStopped(dictation, language) {
+            dictation.stream.getTracks().forEach((track) => track.stop());
+            if (!dictation.keep || !dictation.chunks.length || this.gone) return;
+            this.dictationBusy = true;
+            moqui.speech.transcribe(new Blob(dictation.chunks, { type: dictation.chunks[0].type || 'audio/webm' }), { language }).then((heard) => {
+                this.dictationBusy = false;
+                if (heard.text && !this.gone) this.insert((isEmptyHtml(this.body) ? '' : ' ') + heard.text);
+            }, (err) => {
+                this.dictationBusy = false;
+                moqui.notifyMessages([{ type: 'warning', message: t('The dictation did not work') + (err && err.message ? ': ' + err.message : '') }]);
+                // the server may have refused: the next press may go another way
+                moqui.speech.how('transcribe').then((way) => { this.dictateWay = way; }, () => {});
+            });
+        }
     },
     mounted() {
+        // dictation only where the page has moqui.speech and a way to it (the device's model, the server's, the browser's)
+        if (moqui.speech) moqui.speech.how('transcribe').then((way) => { if (!this.gone) this.dictateWay = way; }, () => {});
         const saved = this.room.sealed ? sealedDrafts[this.draftKey] : storage.get(this.draftKey);
         if (saved) this.body = saved;
         // the desktop client's drafts, once read
@@ -7479,6 +7743,7 @@ const chatComposer = {
         clearTimeout(this.draftTimer);
         this.gone = true;
         this.stopVoice(false);
+        this.stopDictation(false);
         this.saveDraft();
         this.room.unregisterComposer(this, this.threadRoot);
     },
@@ -8214,6 +8479,9 @@ const roomTemplate = `
                 @update:model-value="(value) => { settings.callE2ee = value; }"></q-toggle>
         <div v-if="sealed" class="text-caption m-muted">{{t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')}}</div>
         <div v-else class="text-caption m-muted">{{t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')}}</div>
+        <!-- a transcript of each call from its start (plans/Machine-Learning.md §2.9): not where calls are end-to-end encrypted -->
+        <q-toggle v-if="!sealed && !settings.callE2ee" v-model="settings.keepTranscript" :label="t('Keep a transcript of each call')" class="q-mt-sm m-chat-room-call-transcript"></q-toggle>
+        <div v-if="!sealed && !settings.callE2ee" class="text-caption m-muted">{{t('The host keeps it from the start of the call; everyone in the call is told.')}}</div>
         <div class="row q-gutter-sm q-mt-md items-center">
             <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="settings.busy" @click="saveSettings"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -10095,6 +10363,8 @@ const chatRoom = {
                 add('thread', 'sym_o_forum', t('Reply in thread'), () => this.openThread(item.eventSeq));
             }
             add('copy', 'sym_o_content_copy', t('Copy text'), () => this.copyText(item));
+            // reading aloud where the page has moqui.speech (the apps' shell): also for accessibility
+            if (moqui.speech) add('read', 'sym_o_volume_up', t('Read aloud'), () => this.readAloud(item));
             add('link', 'sym_o_link', t('Copy link'), () => this.copyLink(item));
             if (this.isMember && !this.sealed) add('forward', 'sym_o_forward', t('Forward…'), () => this.openForward(item));
             if (this.canEdit(item)) add('edit', 'sym_o_edit', t('Edit'), () => this.startEdit(item));
@@ -10461,6 +10731,12 @@ const chatRoom = {
                 return;
             }
             this.confirm(t('Delete the message?'), message, t('Delete'), true).then(remove);
+        },
+        readAloud(item) {
+            const text = item.event.bodyText || plainOf(item.event.body);
+            if (!text || !moqui.speech) return;
+            moqui.speech.speak(text, { language: (moqui.config && moqui.config.locale) || undefined }).done
+                .catch((err) => moqui.notifyMessages([{ type: 'warning', message: t('The message could not be read aloud') + (err && err.message ? ': ' + err.message : '') }]));
         },
         copyText(item) {
             const text = item.event.bodyText || plainOf(item.event.body);
@@ -11296,7 +11572,8 @@ const chatRoom = {
         openSettings() {
             if (needsConnection()) return;
             this.settings = { open: true, roomName: this.room.roomName || '', topic: this.room.topic || '', visibility: this.room.visibilityEnumId || '',
-                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled, busy: false };
+                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled,
+                keepTranscript: !!this.room.keepCallTranscript, busy: false };
         },
         // ---- the room's bridges (C1, a bridge administrator) ----
         directionText(direction) {
@@ -11373,7 +11650,12 @@ const chatRoom = {
                     if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
                     if (moqui.crypto && moqui.crypto.settingsChanged) moqui.crypto.settingsChanged();
                 }) : () => null;
-            e2ee.then(verified).then(() => this.post('updateRoom', params)).then(() => {
+            // whether its calls keep a transcript (plans/Machine-Learning.md §2.9), after the encryption, which refuses it
+            const transcript = () => !this.sealed && !this.settings.callE2ee && !!this.settings.keepTranscript !== !!this.room.keepCallTranscript
+                ? this.post('setCallTranscript', { chatRoomId: this.roomId, keep: this.settings.keepTranscript ? 'true' : 'false' }).then((json) => {
+                    if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
+                }) : null;
+            e2ee.then(verified).then(transcript).then(() => this.post('updateRoom', params)).then(() => {
                 this.settings = Object.assign({}, this.settings, { open: false, busy: false });
                 this.reloadMeta();
                 this.$emit('changed');
@@ -18339,6 +18621,21 @@ module.exports = {
                               key: 7,
                               class: "text-caption m-muted"
                             }, _toDisplayString(_ctx.t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')), 1)),
+                        (!_ctx.sealed && !_ctx.settings.callE2ee)
+                          ? (_openBlock(), _createBlock(_component_q_toggle, {
+                              key: 8,
+                              modelValue: _ctx.settings.keepTranscript,
+                              "onUpdate:modelValue": $event => ((_ctx.settings.keepTranscript) = $event),
+                              label: _ctx.t('Keep a transcript of each call'),
+                              class: "q-mt-sm m-chat-room-call-transcript"
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
+                          : _createCommentVNode("", true),
+                        (!_ctx.sealed && !_ctx.settings.callE2ee)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 9,
+                              class: "text-caption m-muted"
+                            }, _toDisplayString(_ctx.t('The host keeps it from the start of the call; everyone in the call is told.')), 1))
+                          : _createCommentVNode("", true),
                         _createElementVNode("div", { class: "row q-gutter-sm q-mt-md items-center" }, [
                           _createVNode(_component_q_btn, {
                             unelevated: "",
@@ -20266,9 +20563,35 @@ module.exports = {
                         ]),
                         _: 1
                       }, 8, ["aria-label", "onClick"]),
-                      (!_ctx.room.sealed)
+                      (_ctx.dictateWay)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 3,
+                            flat: "",
+                            round: "",
+                            dense: "",
+                            size: "sm",
+                            icon: _ctx.dictation ? 'sym_o_stop_circle' : 'sym_o_keyboard_voice',
+                            class: "m-chat-dictate",
+                            color: _ctx.dictation ? 'negative' : undefined,
+                            loading: _ctx.dictationBusy,
+                            "data-dictation": _ctx.dictateWay,
+                            "aria-label": _ctx.dictation ? _ctx.room.t('Stop dictation') : _ctx.room.t('Dictate'),
+                            onClick: _ctx.toggleDictation
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.dictation ? _ctx.room.t('Stop dictation') : _ctx.room.t('Dictate')), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["icon", "color", "loading", "data-dictation", "aria-label", "onClick"]))
+                        : _createCommentVNode("", true),
+                      (!_ctx.room.sealed)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 4,
                             flat: "",
                             round: "",
                             dense: "",
@@ -20292,7 +20615,7 @@ module.exports = {
                         : _createCommentVNode("", true),
                       (!_ctx.room.sealed)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 4,
+                            key: 5,
                             flat: "",
                             round: "",
                             dense: "",
@@ -20401,14 +20724,14 @@ module.exports = {
                       }, 8, ["aria-label", "disable"]),
                       (!_ctx.room.compact && !_ctx.threadRoot)
                         ? (_openBlock(), _createElementBlock("span", {
-                            key: 5,
+                            key: 6,
                             class: "text-caption m-muted q-ml-sm ellipsis gt-xs"
                           }, _toDisplayString(_ctx.hint), 1))
                         : _createCommentVNode("", true),
                       _createVNode(_component_q_space),
                       (_ctx.voice)
                         ? (_openBlock(), _createElementBlock("div", {
-                            key: 6,
+                            key: 7,
                             class: "row items-center no-wrap q-gutter-x-xs m-chat-recording",
                             role: "status"
                           }, [
@@ -20465,7 +20788,7 @@ module.exports = {
                           ]))
                         : (_ctx.showVoice)
                           ? (_openBlock(), _createBlock(_component_q_btn, {
-                              key: 7,
+                              key: 8,
                               dense: "",
                               unelevated: "",
                               round: "",
@@ -20485,7 +20808,7 @@ module.exports = {
                               ]),
                               _: 1
                             }, 8, ["aria-label", "onClick"]))
-                          : (_openBlock(), _createElementBlock(_Fragment, { key: 8 }, [
+                          : (_openBlock(), _createElementBlock(_Fragment, { key: 9 }, [
                               _createVNode(_component_q_btn, {
                                 dense: "",
                                 unelevated: "",

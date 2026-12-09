@@ -44,6 +44,19 @@ pub fn decode_f32(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<f32
         .collect())
 }
 
+/// `bytes` as mono at `rate` on the file's own timeline, at most `max_seconds`: a WAV as [`decode`] reads it, an Ogg
+/// Opus file with the gaps a recorder left as silence ([`ogg::decode_opus_timed`]), so a sample's place is its time in
+/// the file (a transcript's turns, plans/Machine-Learning.md §2.9).
+pub fn decode_timed(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<i16>, String> {
+    if !bytes.starts_with(b"OggS") {
+        return decode(bytes, rate, max_seconds);
+    }
+    if [8_000, 12_000, 16_000, 24_000, 48_000].contains(&rate) {
+        return ogg::decode_opus_timed(bytes, rate, max_seconds);
+    }
+    Ok(resample(&ogg::decode_opus_timed(bytes, RATE, max_seconds)?, RATE, rate))
+}
+
 /// `bytes` as 48 kHz mono, the call audio's rate: [`decode`] at [`RATE`].
 pub fn decode_48k(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {
     decode(bytes, RATE, max_seconds)

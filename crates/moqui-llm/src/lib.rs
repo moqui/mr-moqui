@@ -31,6 +31,7 @@ pub mod ai_task;
 pub mod approval;
 pub mod assist;
 pub mod browser;
+pub mod call_assist;
 pub mod chat;
 pub mod chat_command;
 pub mod conf;
@@ -82,6 +83,7 @@ moqui_core::llm_hooks::submit! {
         sync_skills,
         script_paths: script::PATHS,
         transcribe: speech::transcribe,
+        transcribe_turns: speech::transcribe_turns,
         speech_provider: speech::provider,
         speak: speak::speak,
     }
@@ -92,6 +94,7 @@ fn register_services(
     map: &mut std::collections::BTreeMap<&'static str, moqui_core::llm_hooks::RustServiceFn>,
 ) -> Result<(), String> {
     services::register(map)?;
+    call_assist::register(map)?;
     assist::register(map)
 }
 

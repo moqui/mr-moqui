@@ -13,9 +13,13 @@ publish.workspace = true
 # CM9, src/mesh): moqui-mesh's codec with its TCP link, and the command MAC's HMAC. Off by default; the desktop app and
 # the Android app turn it on. mesh-serial adds the serial link (serialport, MPL-2.0), the desktop's USB radios; the
 # Android app leaves it out, its USB and Bluetooth radios being the shell's own links (CM10, moqui-mesh's host link).
+# speech: speech to text and text to speech on the device (plans/Machine-Learning.md §2.10, M9, src/speech): the
+# built-in engine (moqui-ml, which brings the script engine) running the framework's model scripts the app carries, its
+# models in a directory the app gives (the desktop's node's store). Off by default; the desktop app turns it on (Android later, D40).
 [features]
 mesh = ["dep:moqui-mesh", "moqui-mesh/tcp", "dep:hmac"]
 mesh-serial = ["mesh", "moqui-mesh/serial"]
+speech = ["dep:moqui-ml"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -31,6 +35,8 @@ moqui-lib = { workspace = true, features = ["http", "pin"] }
 mdns-sd = { workspace = true }
 # The account's mesh radio (feature mesh, src/mesh).
 moqui-mesh = { workspace = true, optional = true }
+# Speech on the device (feature speech, src/speech): the engine, its catalog and its store.
+moqui-ml = { workspace = true, optional = true }
 # The vault module run natively for the pages (src/vault/, plans/archive/Vault-Instances.md V5): ops::Session, randomness from
 # the OS; the fill rules for the host's session (src/vault/host.rs, plans/archive/Autofill-Tools.md §3.4, §3.5).
 moqui-vault = { workspace = true, features = ["std", "json", "fill"] }
@@ -46,6 +52,11 @@ tungstenite = { workspace = true }
 url = { workspace = true }
 zeroize = { workspace = true }
 
+# On macOS the device's speech has Accelerate for its CPU path and Metal for the GPU, as the server's engine has
+# (moqui-llm): the system's own frameworks, nothing to ship.
+[target.'cfg(target_os = "macos")'.dependencies]
+moqui-ml = { workspace = true, optional = true, features = ["accelerate", "metal"] }
+
 # The free space before an offline map's download starts (src/packages, statvfs); Android is Unix too.
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
@@ -54,8 +65,9 @@ rustix = { workspace = true, features = ["fs"] }
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
-# The mesh path's tests (src/mesh/tests.rs) run in every `cargo test`, not only with --features mesh, on fake radios.
-moqui-client = { path = ".", features = ["mesh"] }
+# The mesh path's tests (src/mesh/tests.rs) run in every `cargo test`, not only with --features mesh, on fake radios;
+# the device speech's (src/speech/tests.rs) likewise, on fake scripts and a fake fetch (`./moq test-clients client`).
+moqui-client = { path = ".", features = ["mesh", "speech"] }
 moqui-mesh = { workspace = true, features = ["fake"] }
 # The test servers' certificates of the TLS proofs (src/tls_tests.rs), as the host's tests make theirs.
 rcgen = { workspace = true }

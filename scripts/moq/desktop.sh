@@ -741,8 +741,10 @@ stage_desktop_gpl_helper() {
 
 # The client's shell, in $1, in the layout moqui_client::assets reads (crates/moqui-client/src/assets.rs): the shell's
 # page and scripts as shell/, and the webroot's client and the libraries the shell loads as webroot/js, webroot/css and
-# webroot/libs/<id>. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app
-# embedded as its Tauri assets (target/mobile-shell, its frontendDist).
+# webroot/libs/<id>; and the framework's model scripts with their catalog as ml/, which speech on the device runs
+# (moqui_client::speech, plans/Machine-Learning.md §2.10): versioned with the app, only the weights are downloaded. Both
+# apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app embedded as its Tauri assets
+# (target/mobile-shell, its frontendDist).
 stage_client_shell() {
     ensure_js
     js_report_fonts || return 1
@@ -759,6 +761,8 @@ stage_client_shell() {
         run_cmd rsync -a --delete --delete-excluded --exclude '.DS_Store' --exclude '/vault/' "$webroot/$lib/" "$stage/webroot/$lib/" \
             || die "could not stage webroot/$lib"
     done
+    run_cmd rsync -a --delete --exclude '.DS_Store' "$ROOT/runtime/$BASE_SET/framework/ml/" "$stage/ml/" \
+        || die "could not stage the framework's model scripts"
     local part files
     while IFS= read -r lib; do
         case $lib in '' | '#'*) continue ;; esac
