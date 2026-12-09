@@ -701,10 +701,10 @@ fn relative(a: f64, b: f64) -> f64 {
 }
 
 #[test]
-#[ignore = "needs runtime/models/qwen3-asr-0.6b and target/ml-ref/audio/fox16k.wav"]
+#[ignore = "needs runtime/models/qwen3-asr-0.6b"]
 fn the_encoder_matches_the_reference_on_the_real_weights() {
     let model = find_up("runtime/models/qwen3-asr-0.6b").expect("runtime/models/qwen3-asr-0.6b");
-    let (pcm, rate) = read_wav(&find_up("target/ml-ref/audio/fox16k.wav").expect("fox16k.wav"));
+    let (pcm, rate) = read_wav(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/audio/fogg16k.wav"));
     assert_eq!(rate, 16000);
     let config = std::fs::read_to_string(model.join("config.json")).expect("config.json");
     let reference = fixture("encoder.json");
@@ -738,21 +738,22 @@ fn the_encoder_matches_the_reference_on_the_real_weights() {
     let seconds = pcm.len() as f64 / 16000.0;
     assert_eq!(out["frames"], reference["frames"]);
     assert_eq!(out["shape"], reference["shape"]);
+    let (mean, mean_ref) = (out["mean"].as_f64().unwrap(), reference["mean"].as_f64().unwrap());
+    let (std, std_ref) = (out["std"].as_f64().unwrap(), reference["std"].as_f64().unwrap());
+    // TF32 on Burn's CUDA widens the bounds (ML-Burn-Engine BE3)
+    let bound = common::tf32_tol(1e-3);
+    // the mean is near zero beside the spread, so it is held to the spread, as the per-token checks are
     assert!(
-        relative(out["mean"].as_f64().unwrap(), reference["mean"].as_f64().unwrap()) < 1e-2,
-        "mean"
+        (mean - mean_ref).abs() < bound * std_ref,
+        "mean {mean} against {mean_ref}"
     );
-    assert!(
-        relative(out["std"].as_f64().unwrap(), reference["std"].as_f64().unwrap()) < 1e-3,
-        "std"
-    );
-    let std_ref = reference["std"].as_f64().unwrap();
+    assert!(relative(std, std_ref) < bound, "std {std} against {std_ref}");
     for key in ["token_mean", "token_std", "token_probe"] {
         let (a, b) = (floats(&out[key]), floats(&reference[key]));
         let scale = if key == "token_probe" { std_ref * 32.0 } else { std_ref };
         let d = max_abs_diff(&a, &b);
         assert!(
-            d < 1e-3 * scale.max(b.iter().fold(0.0f64, |m, v| m.max(v.abs()))),
+            d < bound * scale.max(b.iter().fold(0.0f64, |m, v| m.max(v.abs()))),
             "{key}: {d}"
         );
     }

@@ -325,8 +325,19 @@ Open:
   (the fusion guard on RADV too); the real embedder matches the reference but at 1.1 texts/s (f32) and 2.6 (f16)
   against Flex's 9, and ASR at f32 lost the device (its weights past the GPU's 2 GB). So `auto` keeps to a discrete
   GPU (BE5).
-- The audio libraries' real encoder test (needs `target/ml-ref/audio/fox16k.wav`, lost on both machines): new
-  recordings committed (BE9), the committed Opus copy `testdata/fox16k.opus` made again from the new one.
+- **Done 2026-12-09 (BE9): the test recordings.** `target/ml-ref/audio` was lost on both machines. The reading is now
+  a public domain LibriVox sentence with numbers in it (`testdata/audio/fogg16k.wav`, 9.7 s, cut where the reference's
+  greedy decode has its widest smallest margin, 0.37 logits, so the exact-token check holds on every device), and
+  `tts_ryan.wav` is made again; both are committed with their `NOTICE` and `testdata/gen/recordings.py`, and every
+  reference and the Opus copy are made from them. The mel features' check is a regular test now. **Found with the
+  longer reading:** `qwen_asr`'s audio encoder windows its attention (`n_window_infer`, 800 frames) only on flash attention; on the CPU
+  it attends across the whole input, so the references of audio over 8 s were not the model as served, where
+  `lib/audio_encoder.js` windows as flash attention does. The gen scripts now give the CPU reference the windows
+  (`common.window_audio_encoder`). The real encoder, ASR and transcription tests pass on candle's CPU and on Burn's
+  Flex, Vulkan and CUDA (the encoder's bounds widened for TF32 there, BE3), and M6's acceptance test passes alone on the
+  new reading. The reference environment's versions: torch 2.15, transformers 4.57.6, qwen-asr 0.0.6, qwen-tts 0.1.1.
+  M0b's ASR on the CPU with it: RTF 0.237 (0.213 on the minute), a step 41 ms, the turn's final 1,363 ms
+  after its end, partials 815 ms on average.
 
 Checks at the end: `scripts/check-packages.sh` with nvcc on `PATH` passes (`burn-cuda` and candle's `cuda` linted);
 `./moq test-framework` passes but `cargo test --workspace`, whose failures with `--no-fail-fast` are moqui-client's

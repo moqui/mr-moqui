@@ -141,8 +141,8 @@ pinned revision with only the files its script reads:
 Tests: `cargo test -p moqui-ml --test qwen3_asr` runs the speech script on a tiny Qwen3-ASR (the checkpoint's names)
 whose text model follows a fixed chain of tokens, for the prompt's layout, the decode's end, the parse, long audio and a
 stream's partials; `-- --ignored --nocapture` runs the real model against `qwen_asr`'s tokens and text
-(`testdata/gen/qwen3_asr.py`), on WAV, 24 kHz and Ogg Opus input (`testdata/fox16k.opus`), and prints the real-time
-factor and a stream's partial latency.
+(`testdata/gen/qwen3_asr.py`), on WAV, 24 kHz and Ogg Opus input (the committed recordings, `testdata/audio/`), and
+prints the real-time factor and a stream's partial latency.
 `cargo test -p moqui-ml --test qwen3_tts` runs the text to speech script on a tiny model with the
 checkpoint's names (voices, frames and their timings, a seed's reproducibility, a stop within one push, the end of
 speech, live tensors flat per frame); `-- --ignored --nocapture` checks the real model against the reference fed the
