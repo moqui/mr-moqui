@@ -64,7 +64,7 @@
 // never over the reference's max_new_tokens, and at most 60 + 8 a text token), `max_text_tokens` (512), the sampling
 // names above, `dtype` (the talker's for ec.ml.load; none: f32 on a CPU and on Burn's CUDA, the file's bf16 on another
 // GPU; f16 loads at f32, as its code predictor overflows), `quantize` (ec.ml.load's, for the talker and code predictor:
-// `q8_0` speaks in real time on a CPU but less faithfully, its end of speech sometimes late; none by default, D35) and
+// `q8_0` speaks in real time on a CPU but less faithfully, its end of speech sometimes late; the catalog sets it, D35) and
 // `codec_dtype` (float32).
 
 // Its helpers stay in a function of their own: the libraries it requires share the global scope.

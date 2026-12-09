@@ -243,7 +243,8 @@
       "settings": {
         "voice": "ryan",
         "language": "auto",
-        "push_frames": 4
+        "push_frames": 4,
+        "quantize": "q8_0"
       },
       "repository": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
       "revision": "85e237c12c027371202489a0ec509ded67b5e4b5",

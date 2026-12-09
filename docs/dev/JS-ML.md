@@ -212,7 +212,7 @@ asking shares the same load, dense). `get` still gives the dense tensor and `is_
 load keeps both, so memory grows by about a quarter of those weights rather than shrinking. On a GPU, on Burn and for
 a GGUF the option changes nothing. Nothing is written: the publisher's files are read as they are. Qwen3-ASR's step is
 about twice as fast with the same transcripts; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully
-(plans/Machine-Learning.md D35).
+(plans/Machine-Learning.md D35); the catalog sets it for both.
 
 ## Generating
 

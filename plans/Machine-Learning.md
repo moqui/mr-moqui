@@ -655,8 +655,8 @@ the pooling.
 
       Two legs keep up on that GPU. Four do not; through the worker they would play after a lead (inferred from the
       worker's tests, not measured with four legs).
-    - **On a CPU** with Qwen3-ASR at q8_0 (D35), the turn's final meets §2.7 (643 ms). TTS at f32 does not keep up
-      (RTF 1.7), so the lead makes it play whole, after a lead of about 40% of each sentence.
+    - **On a CPU** with Qwen3-ASR at q8_0 (D35), the turn's final meets §2.7 (643 ms), and Qwen3-TTS at q8_0 keeps up
+      (RTF 0.79), so only the first measure is held; at f32 (RTF 1.7) the lead makes a say play whole after about 40% of it.
 
 ### 2.8 Assist in calls
 
@@ -848,7 +848,7 @@ D28 are in [Media](Media.md#5-decisions).
 | D32 | Text to speech defaults to Qwen3-TTS-12Hz-0.6B-CustomVoice (preset speakers, no cloning); Qwen3-ASR-0.6B serves both `transcribe` and `transcribe-live` | The user's, 2026-12-06 |
 | D33 | M0b is trimmed to the Qwen3 defaults on a Mac and the server binary; the Android APK goes to M9 and the llama.cpp comparison to M11 | The user's, 2026-12-06 |
 | D34 | macOS builds always have Accelerate and Metal, and `ml@device` defaults to `auto` (Metal on a Mac, the CPU in the Linux packages); reduced precision on the CPU is left for later, M0b's numbers being the record | The user's, 2026-12-06 |
-| D35 | Speech on a CPU (open point 2): text to speech is the bottleneck, so TTS and ASR are measured on candle's CPU with bf16 and f16 weights and with 8-bit weights quantized in memory at load (nothing converted or hosted, D15); what keeps the quality and gains speed is adopted, after the user's listening Measured 2026-12-09 (§6 point 2): half precision is slower on candle's CPU; q8_0 adopted for ASR (twice as fast, the same transcripts), TTS's left to the user's listening | The user's, 2026-12-09 |
+| D35 | Speech on a CPU (open point 2): text to speech is the bottleneck, so TTS and ASR are measured on candle's CPU with bf16 and f16 weights and with 8-bit weights quantized in memory at load (nothing converted or hosted, D15); what keeps the quality and gains speed is adopted, after the user's listening Measured 2026-12-09 (§6 point 2): half precision is slower on candle's CPU; q8_0 adopted for ASR (twice as fast, the same transcripts) and, after the user's listening, for TTS (real time on a CPU, less faithful) | The user's, 2026-12-09 |
 | D36 | Diarization (open point 3) is later (§7): M7 and M8 attribute speech by leg | The user's, 2026-12-09 |
 | D37 | After M6 the phases go M7, M8, M9, M11 (D24's order) | The user's, 2026-12-09 |
 | D38 | M6's stall on a slow device: the worker measures its speech's speed per leg and holds just enough lead for a sentence to play without a stall (none when it keeps up), dropped on barge and `clear`; two and four legs measured on CUDA | The user's, 2026-12-09 |
@@ -888,8 +888,9 @@ D28 are in [Media](Media.md#5-decisions).
    - TTS at q8_0 keeps up in real time on the CPU (RTF 0.79 against 1.72, first audio 105 ms against 259, the talker
      11 ms and the code predictor 26 a frame against 30 and 80) but is less faithful: teacher forced, 348 of 384
      codes agree (bf16's bound is 92%), and its end of speech comes late with some seeds (9.2 s for a sentence f32
-     speaks in 6.6). The code predictor alone at q8_0 does not keep up (RTF 1.08) and drifts as much. **Open, for the
-     user's listening:** TTS stays at f32 by default; `quantize: q8_0` is a setting an admin can choose.
+     speaks in 6.6). The code predictor alone at q8_0 does not keep up (RTF 1.08) and drifts as much. **Decided by the
+     user after listening (2026-12-09): q8_0 by default** in the catalog's TTS entry too (`quantize` unset in a model's
+     settings gives f32).
 
    What M0b's numbers suggest (for the user's decision):
    - **Embeddings and classification** are fine on a CPU for background work (1.7 documents of 253 tokens a second, a
