@@ -975,7 +975,8 @@ D28 are in [Media](Media.md#5-decisions).
 is as efficient. Burn 0.22.1 (Oct 2026; MSRV 1.95): tensors no longer carry a backend type (a `Device` picks it at run
 time), all GPU backends are CubeCL's (CUDA, ROCm, Metal, Vulkan, WebGPU), the CPU has Flex (pure Rust, on `gemm` as
 candle is) and a CubeCL backend compiled through LLVM; ndarray and LibTorch are deprecated, and Burn's own candle
-backend is gone. The spike is `crates/moqui-ml-burn-spike`, a workspace of its own (its README says how to run it).
+backend is gone. The spike was `crates/moqui-ml-burn-spike`, a workspace of its own, removed 2026-12-09 once moqui-ml's
+Burn arm and M0b measured what it did (its code is in bde2e3993).
 
 **What it measured.** Qwen3-Embedding-0.6B's transformer over one batch of 5 texts of 253 tokens, the bf16
 checkpoint: on candle as moqui-ml runs the embedder (the fused `DecoderLayer` of `qwen3_embed.js`), and on Burn from its
