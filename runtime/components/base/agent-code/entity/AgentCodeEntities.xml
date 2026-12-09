@@ -1532,6 +1532,25 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
 
+    <entity entity-name="AgentCostAdjustment" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One reconciliation adjustment (plan 18 §6 step 6): the bill minus our sum for one check, billing scope, interval, currency and bill revision. A separate line; closed amounts do not change.</description>
+        <field name="adjustmentId" type="id" is-pk="true"/>
+        <field name="checkKind" type="text-short"><description>token, cloud or split</description></field>
+        <field name="billingScope" type="text-medium"><description>The API workspace (endpointId) or the cloud billing tag</description></field>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="billRevision" type="text-medium"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="amount" type="currency-precise"/>
+        <field name="ourAmount" type="currency-precise"/>
+        <field name="billedAmount" type="currency-precise"/>
+        <field name="reason" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="lastUpdatedDate" type="date-time"/>
+        <field name="supersededDate" type="date-time"><description>Set when a newer bill revision of the same key arrives.</description></field>
+        <index name="AGT_COST_ADJ_KEY" unique="true"><index-field name="checkKind"/><index-field name="billingScope"/><index-field name="fromDate"/><index-field name="currencyUomId"/><index-field name="billRevision"/></index>
+    </entity>
+
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>
