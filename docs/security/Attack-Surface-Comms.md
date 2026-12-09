@@ -166,14 +166,18 @@ Recordings screens' `transcriptOptions`, `saveTranscript`), for the call's hosts
 owner), during the call or after it (`get#Call`'s `transcriptSavable`, History's Transcript); a recording's
 (`transcribe#Recording`, a job of the transcripts' drain run as its requester; `claim#`, `run#RecordingTranscript`
 internal, `drain#RecordingTranscripts` only with authorization disabled) for whoever may play it; a file's
-(`transcribe#File`) for whoever may view it (`get#DriveAccess`); anyone else gets `notFound`. A file not WAV or Ogg
-Opus goes to the media helper through `SpeechServices.prepare#SpeechAudio` (internal, `phone-wav` at 16 kHz into
-`runtime/tmp/speech-audio`, removed after); what speech to text reads into memory is held to
+(`transcribe#File`) for whoever may view it (`get#DriveAccess`), as a job of the files' transcripts' drain run as its
+requester (`claim#`, `run#FileTranscript` and `note#FileTranscriptProgress` internal, `drain#FileTranscripts` only with
+authorization disabled), one waiting or running for a user (`transcribeRunning`, counted under a lock on their
+account row); anyone else gets `notFound`, and a file job (`get#`, `discard#FileTranscript`, a save from it) is its
+requester's alone. A file not WAV or Ogg Opus goes to the media helper through `SpeechServices.prepare#SpeechAudio`
+(internal, `phone-wav` at 16 kHz into `runtime/tmp/speech-audio`, removed after); what speech to text reads into memory is held to
 `calls/transcript@max-file-mb` by the file's stat, its type told from its first bytes. A save writes only where the
 caller may write (`update#WikiPage`, `save#Text`, each checking it; a `saveDriveId` the caller may not write is
 `notFound` before any of its paths is probed), by default the caller's private notes space and personal drive, which
-`get#TranscriptOptions` names without making; `save#Transcript`'s
-`document` (a file's transcript as the dialog got it) is the caller's own text into their own page or file. A summary
+`get#TranscriptOptions` names without making. A file's transcript document stays on its job (`CallFileTranscript`,
+never sent to the browser) until `save#Transcript` takes it (`fileTranscriptId`, the caller's own job, then deleted),
+the caller discards it, or `calls/transcript@file-job-days` after it ended (`expire#FileTranscripts`, hourly). A summary
 goes to the `summarize` binding only when asked, and to a model that is not local only after the dialog said so
 (`summaryNoticeSeen`, else `summaryNotLocal`).
 

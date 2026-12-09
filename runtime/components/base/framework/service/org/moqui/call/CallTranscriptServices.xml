@@ -15,28 +15,32 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Transcripts of calls in Knowledge or Files (plans/Machine-Learning.md §2.9, D8, D20, D36; docs/interfaces/Call-Recording.md,
     Transcripts): a call's live transcript (kept for the call's hosts through the captions, CallCaptionServices
     start#CallTranscript), one made from a recording (a job of the transcripts' drain: each leg's track transcribed by the
-    batch binding and merged by time), or one made from an audio or video file in Files, as a Markdown document saved to a
-    Knowledge page or a file in Files, private to the one who saves it by default. The policy is CallTranscripts.js beside
-    this file.
+    batch binding and merged by time), or one made from an audio or video file in Files (a job of the files' transcripts'
+    drain, its document kept until it is saved or expires), as a Markdown document saved to a Knowledge page or a file in
+    Files, private to the one who saves it by default. The policy is CallTranscripts.js beside this file.
 
     Refusals carry reasonCode: notSignedIn; notFound (a call, recording, file or drive the user may not read or write:
     the same answer as for one that does not exist); notKept (a call that kept no transcript); notAllowed (a recording
-    still going); transcribeRunning (its transcript is being made); noProvider, notConfigured, notBuiltIn, quota (speech
-    to text); notAvailable (a file that is not WAV or Ogg Opus on a server with no media helper), tooLarge (its sound over
-    calls/transcript@max-file-mb), badAudio; notTranscribed (a recording's transcript saved before it is made);
-    noSummary, summaryNotLocal (the summary's model is not local and the host has not confirmed). Like the call
+    still going); transcribeRunning (a recording's transcript is being made, or the user's file transcript waits or
+    runs: one at a time for a user); notConfigured, notBuiltIn, quota (speech to text); notTranscribed (a recording's
+    or a file's transcript saved before it is made); noSource (a save with no source); noSummary, summaryNotLocal (the
+    summary's model is not local and the host has not confirmed). A file's transcript job that fails says why in its
+    own reasonCode: notFound (its requester may no longer view the file), notAvailable (not WAV or Ogg Opus on a server
+    with no media helper), tooLarge (its sound over calls/transcript@max-file-mb), badAudio, busy and timeout (the media
+    helper's), invalid, failed, timeout, notConfigured, notBuiltIn and quota (speech to text), stale. Like the call
     services, they check the signed-in user themselves; the screens' transitions call them with authorization off. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="get" noun="TranscriptOptions">
         <description>What the save dialog shows for a source (callSessionId: a call's live transcript; callRecordingId: a
-            recording's; driveId and path: a file's): options {kind (live, recording or file), turnCount, pageName and
+            recording's; fileTranscriptId: a file's transcript job, the user's own; driveId and path: a file's): options {kind (live, recording or file), turnCount, pageName and
             filePath (the defaults: the date and the room, in Calls/ of the personal drive), notesSpaceId and notesSpaceName
             (the user's private notes space: named here, made by the first save into it), outlivesSource (the saved document stays when the
             recording is deleted or the kept rows expire), summary {available, local, providerLabel}}.</description>
         <in-parameters>
             <parameter name="callSessionId"/>
             <parameter name="callRecordingId"/>
+            <parameter name="fileTranscriptId"/>
             <parameter name="driveId"/>
             <parameter name="path"/>
         </in-parameters>
@@ -131,28 +135,99 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('storeRecording', context))</script></actions>
     </service>
 
-    <service verb="transcribe" noun="File" transaction="ignore">
-        <description>An audio or video file of a drive the user may view, transcribed as one voice: WAV and Ogg Opus read in
-            process, any other through the media helper (SpeechServices.prepare#SpeechAudio, a 16 kHz WAV of its sound);
+    <service verb="transcribe" noun="File">
+        <description>Asks for the transcript of an audio or video file of a drive the user may view, transcribed as one
+            voice: a job of the files' transcripts' drain (drain#FileTranscripts, woken after the commit), made as the
+            requester, so no request waits on the model and leaving the page loses nothing. One at a time for a user: a
+            second while one waits or runs is refused transcribeRunning; refused at once when no speech to text model is
+            set up. The job (run#FileTranscript) reads WAV and Ogg Opus in process and any other through the media helper
+            (SpeechServices.prepare#SpeechAudio, a 16 kHz WAV of its sound under runtime://tmp/speech-audio, removed after);
             with no helper only WAV and Ogg Opus are taken (notAvailable). Only its first bytes are read to tell its type;
             what speech to text reads is held to calls/transcript@max-file-mb (a larger WAV or Ogg Opus goes through the
-            helper, cut to fit; tooLarge with none) and four hours. Nothing is stored: document is the Markdown, with title
-            and baseName (the default page and file name), turnCount, failedCount and durationMs. No transaction while the
-            model works; it runs in the request, a file's sound at most four hours.</description>
+            helper, cut to fit; tooLarge with none) and four hours. fileTranscript is the job as get#FileTranscript shows
+            it.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="document"/>
-            <parameter name="title"/>
-            <parameter name="baseName"/>
-            <parameter name="turnCount" type="Integer"/>
-            <parameter name="failedCount" type="Integer"/>
-            <parameter name="durationMs" type="Long"/>
+            <parameter name="fileTranscript" type="Map"/>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('transcribeFile', context))</script></actions>
+    </service>
+    <service verb="get" noun="FileTranscript">
+        <description>A file's transcript job as its requester sees it, by fileTranscriptId, or with none the user's latest
+            not yet saved or discarded: fileTranscript {fileTranscriptId, state (null when there is none, pending,
+            running, done or failed), progress 0 to 1, driveId, path, fileName, title, baseName, turnCount, failedCount,
+            durationMs, reasonCode, errorText, requestedDate, endedDate, expireDate}; the document itself goes only to
+            save#Transcript. Another user's job is notFound.</description>
+        <in-parameters><parameter name="fileTranscriptId"/></in-parameters>
+        <out-parameters>
+            <parameter name="fileTranscript" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('fileJob', context))</script></actions>
+    </service>
+    <service verb="discard" noun="FileTranscript">
+        <description>The user's own file transcript job deleted, with its document; one running stops at its next progress
+            (its speech to text told to stop). Another user's is notFound.</description>
+        <in-parameters><parameter name="fileTranscriptId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="discarded" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('discardFile', context))</script></actions>
+    </service>
+    <service verb="drain" noun="FileTranscripts" type="rust" location="moqui_host::speech_audio::drain_file_transcripts">
+        <description>Wake the files' transcripts' drain (moqui-host src/media/drain.rs), as drain#RecordingTranscripts
+            does the recordings': it claims the waiting jobs oldest first (claim#FileTranscript) and runs each on a
+            framework thread as its requester (run#FileTranscript), at most calls/transcript@workers at once. Answers at
+            once. Only for a caller with authorization disabled (transcribe#File after its commit, expire#FileTranscripts
+            hourly).</description>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+    <service verb="claim" noun="FileTranscript" authenticate="false" allow-remote="false">
+        <description>Internal (the files' transcripts' drain): the oldest waiting file transcript job, its row locked and
+            marked running; fileTranscriptId and the requester's username, or nothing when none waits.</description>
+        <out-parameters>
+            <parameter name="fileTranscriptId"/>
+            <parameter name="username"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('claimFile', context))</script></actions>
+    </service>
+    <service verb="run" noun="FileTranscript" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (the files' transcripts' drain, as the requester): makes a claimed file transcript job's
+            document, its progress noted as speech to text goes (note#FileTranscriptProgress, each in a transaction of its
+            own; none is held while the model works). A requester who may no longer view the file, or a refusal of the
+            helper or of speech to text, fails the job with its reasonCode; the helper busy puts it back to wait
+            (requeue). A job discarded meanwhile stops. Done with no speech is done: its document says nothing was
+            said.</description>
+        <in-parameters><parameter name="fileTranscriptId" required="true"/></in-parameters>
+        <out-parameters><parameter name="requeue" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('runFile', context))</script></actions>
+    </service>
+    <service verb="note" noun="FileTranscriptProgress" authenticate="false" allow-remote="false">
+        <description>Internal (transcribe#Audio's progressService for run#FileTranscript): a running job's progress
+            (fraction 0 to 1); cancel true when the job is gone or no longer running (discarded, or failed as
+            stale).</description>
+        <in-parameters>
+            <parameter name="progressId" required="true"/>
+            <parameter name="fraction" type="BigDecimal"/>
+        </in-parameters>
+        <out-parameters><parameter name="cancel" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('noteFileProgress', context))</script></actions>
+    </service>
+    <service verb="expire" noun="FileTranscripts" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (expire#Recordings, hourly): file transcript jobs that waited or ran past a day failed
+            (stale); ended ones past their expireDate (calls/transcript@file-job-days after they ended) deleted with their
+            documents; the drain woken for those still waiting. Each job on its own: one that fails is logged and the
+            others go on.</description>
+        <out-parameters>
+            <parameter name="deletedCount" type="Integer"/>
+            <parameter name="staleCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('expireFiles', context))</script></actions>
     </service>
 
     <service verb="save" noun="Transcript" transaction="ignore">
@@ -162,7 +237,9 @@ along with this software (see the LICENSE.md file). If not, see
             may write: notFound before any of its paths is looked at otherwise); a name taken gets
             " (2)". Private to the host by default; its sharing is the space's or the file's own, and it is indexed as any
             page or file. The source: callSessionId (a live transcript, during the call or after it while its rows are
-            kept), callRecordingId (a recording's, once its transcript job is done, perhaps with nothing said), or document and title (a file's, from transcribe#File). With summary (off by default) the summarize
+            kept), callRecordingId (a recording's, once its transcript job is done, perhaps with nothing said), or
+            fileTranscriptId (a file's: the user's own job, once done, whose document is taken and the job then deleted).
+            With summary (off by default) the summarize
             binding adds a summary, decisions and action items; when that model is not local it is refused
             (summaryNotLocal) until summaryNoticeSeen says the host was told. A summary that fails leaves the document
             without one (summaryError). The saved document is the host's: deleting the recording, or the kept rows
@@ -171,8 +248,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="target" default-value="knowledge"><description>knowledge or files</description></parameter>
             <parameter name="callSessionId"/>
             <parameter name="callRecordingId"/>
-            <parameter name="document" allow-html="any"/>
-            <parameter name="title"/>
+            <parameter name="fileTranscriptId"/>
             <parameter name="wikiSpaceId"/>
             <parameter name="pageName"/>
             <parameter name="saveDriveId"/>

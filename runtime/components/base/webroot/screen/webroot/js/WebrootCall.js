@@ -4646,8 +4646,8 @@
     // Files (Calls/<date> <room>.md of their personal drive by default), private to them; optionally a summary, decisions
     // and action items by Assist, off by default, and when that model is not local the dialog says where the transcript
     // goes before it is sent. A recording's or a call's copy outlives them, and the dialog says so. source:
-    // {callSessionId}, {callRecordingId} or a file's {document, title} with its {driveId, path}; request(name, params,
-    // method) reaches the screen's transitions (transcriptOptions, saveTranscript).
+    // {callSessionId}, {callRecordingId} or a file's {fileTranscriptId} (its transcript job, done) with its {driveId,
+    // path}; request(name, params, method) reaches the screen's transitions (transcriptOptions, saveTranscript).
     components["m-transcript-save"] = {
         name: "mTranscriptSave",
         props: { modelValue: Boolean, source: { type: Object, default: () => ({}) }, request: Function },
@@ -4676,7 +4676,8 @@
             t,
             params() {
                 const s = this.source || {};
-                return { callSessionId: s.callSessionId || null, callRecordingId: s.callRecordingId || null, driveId: s.driveId || null, path: s.path || null };
+                return { callSessionId: s.callSessionId || null, callRecordingId: s.callRecordingId || null, fileTranscriptId: s.fileTranscriptId || null,
+                    driveId: s.driveId || null, path: s.path || null };
             },
             load() {
                 this.options = null;
@@ -4690,10 +4691,8 @@
                 }, () => { this.error = t("The transcript is not available"); });
             },
             save() {
-                const s = this.source || {};
                 const params = Object.assign(this.params(), { target: this.target, summary: this.summary ? "true" : "false",
                     summaryNoticeSeen: this.summaryAway ? "true" : "false" });
-                if (s.document) Object.assign(params, { document: s.document, title: s.title || "" });
                 if (this.target === "files") params.filePath = this.filePath;
                 else params.pageName = this.pageName;
                 this.busy = true;

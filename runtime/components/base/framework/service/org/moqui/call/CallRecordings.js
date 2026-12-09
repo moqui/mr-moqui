@@ -851,6 +851,18 @@ function expire() {
       ec.logger.warn(`Call recording transcripts' drain not woken: ${err && err.message ? err.message : err}`)
     }
   }
+  // files' transcript jobs: stale ones failed, unsaved ones past calls/transcript@file-job-days deleted, waiting ones taken
+  let fileTranscripts = {}
+  ec.message.pushErrors()
+  try {
+    fileTranscripts = ec.service.sync().name('org.moqui.call.CallTranscriptServices.expire#FileTranscripts').disableAuthz().call() || {}
+    if (ec.message.hasError()) ec.logger.error(`File transcripts not expired: ${ec.message.errorsString}`)
+  } catch (err) {
+    ec.logger.error(`File transcripts not expired: ${err && err.message ? err.message : err}`)
+  } finally {
+    ec.message.clearErrors()
+    ec.message.popErrors()
+  }
   // exports waiting since a restart: the drain is woken, and takes them
   if (find(EXPORT).condition('statusId', 'CrePending').count() > 0) {
     try {
@@ -860,8 +872,8 @@ function expire() {
     }
   }
   return {
-    deletedCount: eachSafely('retention', retention) + eachSafely('captions', [{}]),
-    recoveredCount: recovered,
+    deletedCount: eachSafely('retention', retention) + eachSafely('captions', [{}]) + Number(fileTranscripts.deletedCount || 0),
+    recoveredCount: recovered + Number(fileTranscripts.staleCount || 0),
   }
 }
 

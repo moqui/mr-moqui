@@ -90,13 +90,28 @@ pub struct SpeechRequest<'a> {
     /// The longest the audio may be, in seconds, for a model that decodes it in this process (the built-in engine):
     /// the caller's own bound (a caption chunk's, `voicemail@max-seconds`); `None` is 600.
     pub max_seconds: Option<u32>,
+    /// A whole recording's progress ([`transcribe_turns`]): told how far it is now and then, and answering false to
+    /// stop it (a file's transcript job discarded meanwhile). `None` for one piece of audio.
+    pub progress: Option<SpeechProgress<'a>>,
+}
+
+/// Told the fraction of a whole recording transcribed so far, 0 to 1 ([`SpeechRequest::progress`]); answers false to
+/// stop the transcription, which then ends `canceled`.
+#[derive(Clone, Copy)]
+pub struct SpeechProgress<'a>(pub &'a (dyn Fn(f64) -> bool + Sync));
+
+impl std::fmt::Debug for SpeechProgress<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SpeechProgress")
+    }
 }
 
 /// Why audio was not transcribed, or text not spoken. `code` is one of `notBuiltIn` (no agent runtime in this binary,
 /// or a model on the built-in engine with no engine here), `notConfigured` (no model bound to the feature, or the
 /// runtime is off),
 /// `invalid` (the audio, or the text and voice to speak), `refused` (text to speech for an external user, or with a
-/// transaction open), `quota`, `failed` (the provider) and `timeout`.
+/// transaction open), `quota`, `failed` (the provider), `timeout`, and `canceled` (a whole recording its
+/// [`SpeechProgress`] stopped).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeechError {
     pub code: &'static str,

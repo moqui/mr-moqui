@@ -371,7 +371,8 @@
         expire by calls/captions@retention-days. calls/transcript@max-file-mb: the most of a file or a recording's
         segment that speech to text reads into memory at once (a larger WAV or Ogg Opus file goes through the media
         helper, cut to fit, else it is refused). calls/transcript@workers: the recordings transcribed at once by the
-        transcripts' drain (transcribe#Recording). -->
+        transcripts' drain (transcribe#Recording), and as many files (transcribe#File). calls/transcript@file-job-days: how
+        long a file's transcript, made and not saved, is kept for its requester before it is deleted. -->
 
     <!-- Voicemail (V2; plans/archive/Comms-Framework.md §5.3, docs/interfaces/Voicemail.md): an inbound call to a user goes to their
         box after its rings (calls@ring-seconds by default), when they are in another call, or when they decline it.
@@ -420,7 +421,7 @@
         <queue tick-seconds="5" prompt-location=""/>
         <recording enabled="false" ack-required="false" policy-revision="1" retention-days="90" queue-frames="4096"
                 segment-mb="64" segment-minutes="30" max-mb="2048" prompt-audio="" prompt-text=""/>
-        <transcript ack-required="false" prompt-audio="" prompt-text="" max-file-mb="256" workers="1"/>
+        <transcript ack-required="false" prompt-audio="" prompt-text="" max-file-mb="256" workers="1" file-job-days="7"/>
     </calls>
     <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false">
         <turn-server enabled="false" port="3478" tls-port="" tls443-host="" host="" public-host="" relay-ports="49152-65535"

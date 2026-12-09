@@ -46,6 +46,7 @@ moqui_core::extension::submit! {
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, prepare_speech_audio)?;
     moqui_core::rust_service!(map, drain_recording_transcripts)?;
+    moqui_core::rust_service!(map, drain_file_transcripts)?;
     Ok(())
 }
 
@@ -57,6 +58,21 @@ fn drain_recording_transcripts(
     _parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    Ok(wake_drain(crate::media::drain::wake_transcripts))
+}
+
+/// `drain#FileTranscripts`: wakes the drain that makes the transcripts of files in Files
+/// ([`crate::media::drain::FILE_TRANSCRIPTS`]), as [`drain_recording_transcripts`] does the recordings'. Only for a
+/// caller with authorization disabled (`transcribe#File` after its commit, the hourly `expire#Recordings`).
+fn drain_file_transcripts(
+    _parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    Ok(wake_drain(crate::media::drain::wake_file_transcripts))
+}
+
+/// A transcripts' drain woken by `wake`, for a caller with authorization disabled; `notAllowed` for any other.
+fn wake_drain(wake: fn(&std::sync::Arc<ExecutionContextFactory>)) -> BTreeMap<String, Value> {
     let factory = moqui_core::context::ExecutionContext::with_current(|ec| {
         ec.authz_disabled().then(|| std::sync::Arc::clone(ec.factory()))
     })
@@ -67,13 +83,10 @@ fn drain_recording_transcripts(
                 "The transcripts' drain is woken only by the transcript services (authorization disabled)".to_string(),
             );
         });
-        return Ok(BTreeMap::from([(
-            "reasonCode".to_string(),
-            Value::string("notAllowed"),
-        )]));
+        return BTreeMap::from([("reasonCode".to_string(), Value::string("notAllowed"))]);
     };
-    crate::media::drain::wake_transcripts(&factory);
-    Ok(BTreeMap::new())
+    wake(&factory);
+    BTreeMap::new()
 }
 
 /// The rate speech to text hears a recording at.

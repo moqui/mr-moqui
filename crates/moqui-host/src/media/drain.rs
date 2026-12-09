@@ -14,12 +14,14 @@
 
 //! The drains of long jobs on call recordings, none of which runs on a service worker: the exports (plans/Media.md
 //! §2.4; docs/interfaces/Call-Recording.md, Export and playback), which can take as long as their recording and more,
-//! and the transcripts (plans/Machine-Learning.md §2.9, `transcribe#Recording`), which take each leg's track through
-//! speech to text. Each drain is one thread of this process, started when a job is asked for (`drain#RecordingExports`,
-//! `drain#RecordingTranscripts`) and ending when none is waiting; it claims the waiting jobs oldest first (its claim
-//! service locks the row, so two servers never take the same one) and runs each on a framework thread of its own as its
+//! and the transcripts (plans/Machine-Learning.md §2.9), which take each leg's track of a recording
+//! (`transcribe#Recording`) or the sound of a file in Files (`transcribe#File`) through speech to text. Each drain is one
+//! thread of this process, started when a job is asked for (`drain#RecordingExports`, `drain#RecordingTranscripts`,
+//! `drain#FileTranscripts`) and ending when none is waiting; it claims the waiting jobs oldest first (its claim service
+//! locks the row, so two servers never take the same one) and runs each on a framework thread of its own as its
 //! requester, at most its workers at once (`media@workers` for the exports, as many as there are helpers;
-//! `calls/transcript@workers` for the transcripts). A job that found its resources busy goes back to waiting and the
+//! `calls/transcript@workers` for the recordings' transcripts, and as many again for the files'). A job that found its
+//! resources busy goes back to waiting and the
 //! drain tries again a little later. The same file in a build without the `media` feature, where no export is ever asked
 //! for (export#Recording refuses `notAvailable`) but transcripts are.
 
@@ -106,6 +108,18 @@ pub(crate) static TRANSCRIPTS: Kind = Kind {
     drain: Drain::new(),
 };
 
+/// The files' transcripts (CallTranscriptServices `claim#FileTranscript`, `run#FileTranscript`).
+pub(crate) static FILE_TRANSCRIPTS: Kind = Kind {
+    label: "File transcript",
+    thread: "moqui-file-transcripts",
+    job_thread: "moqui-file-transcript",
+    claim: "org.moqui.call.CallTranscriptServices.claim#FileTranscript",
+    run: "org.moqui.call.CallTranscriptServices.run#FileTranscript",
+    id: "fileTranscriptId",
+    workers: transcript_workers,
+    drain: Drain::new(),
+};
+
 fn lock(mutex: &Mutex<State>) -> MutexGuard<'_, State> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -119,7 +133,7 @@ fn export_workers() -> usize {
         .clamp(1, 64)
 }
 
-/// The transcripts made at once: `calls/transcript@workers`.
+/// The transcripts made at once, of recordings and of files each: `calls/transcript@workers`.
 fn transcript_workers() -> usize {
     moqui_core::context::conf_env::setting("calls/transcript@workers")
         .trim()
@@ -136,6 +150,11 @@ pub(crate) fn wake(factory: &Arc<ExecutionContextFactory>) {
 /// Wakes the transcripts' drain ([`wake_kind`]).
 pub(crate) fn wake_transcripts(factory: &Arc<ExecutionContextFactory>) {
     wake_kind(&TRANSCRIPTS, factory);
+}
+
+/// Wakes the files' transcripts' drain ([`wake_kind`]).
+pub(crate) fn wake_file_transcripts(factory: &Arc<ExecutionContextFactory>) {
+    wake_kind(&FILE_TRANSCRIPTS, factory);
 }
 
 /// Wakes a drain: it looks for waiting jobs at once, its thread started when it is not running.
