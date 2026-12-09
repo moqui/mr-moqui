@@ -3226,3 +3226,41 @@ fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
     assert_eq!(row["c"][0]["text"], json!("Card:"), "{row:?}");
     client_model(&body);
 }
+
+/// Round 2 terminal fixes (plans/MR-Upgrade-Framework.md): a list field whose conditional-field has no title is titled as
+/// its column is, by its default-field ("Type"), not by its name ("Item Type Enum ID"), so the row editor labels it so;
+/// and a drop-down's `required-manual-select` reaches the client, which then leaves a choice of several to the user.
+#[test]
+fn a_rows_field_is_titled_as_its_column_and_a_manual_select_is_marked() {
+    let output = render(
+        "row-titles",
+        &format!(
+            r#"<screen require-authentication="false">
+            <transition name="saveRow"><default-response type="none"/></transition>
+            <actions><script>{ROWS}</script></actions><widgets>
+            <form-list name="Items" list="rows" transition="saveRow">
+                <field name="id"><default-field><hidden/></default-field></field>
+                <field name="itemTypeEnumId">
+                    <header-field><drop-down allow-empty="true"><option key="A" text="A"/></drop-down></header-field>
+                    <conditional-field condition="true"><drop-down><option key="A" text="A"/></drop-down></conditional-field>
+                    <default-field title="Type"><display/></default-field>
+                </field>
+                <field name="go"><default-field title="Go"><submit/></default-field></field>
+            </form-list>
+            <form-single name="Pick" transition="saveRow">
+                <field name="kind"><default-field><drop-down required-manual-select="true">
+                    <option key="A" text="A"/><option key="B" text="B"/></drop-down></default-field></field>
+            </form-single>
+        </widgets></screen>"#
+        ),
+        BTreeMap::new(),
+    );
+    let doc = document(&output);
+    let items = list_named(&doc, "Items");
+    assert_eq!(items["columns"][0]["title"], json!("Type"), "{items:?}");
+    let cell = &items["rows"][0]["cells"][0];
+    assert_eq!(cell["t"], json!("field"), "{cell}");
+    assert_eq!(cell["title"], json!("Type"), "{cell}");
+    let kind = field_named(&doc, "kind");
+    assert_eq!(kind["w"]["requiredManualSelect"], json!(true), "{kind:?}");
+}

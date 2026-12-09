@@ -202,7 +202,7 @@ $addPart($parts, $start, ($listForm ? (() => {
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:$uid("Rows.name." + $rowKey),name:"name_" + $index,title:String(ec.l10n.localize("Name") || ""),w:{kind:"textLine",value:String(sri.getFieldValueString({"name":"text-line","attrs":{},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}}}) || "" || "")}};
+            const $field = {t:"field",id:$uid("Rows.name." + $rowKey),name:"name_" + $index,title:String(String(ec.l10n.localize("Name") || "") || ""),w:{kind:"textLine",value:String(sri.getFieldValueString({"name":"text-line","attrs":{},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}}}) || "" || "")}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;
@@ -227,7 +227,7 @@ $addPart($parts, $start, ($listForm ? (() => {
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:$uid("Rows.name." + $rowKey),name:"name_" + $index,title:String(ec.l10n.localize("Name") || ""),w:{kind:"textLine",value:String(sri.getFieldValueString({"name":"text-line","attrs":{},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}}}) || "" || "")}};
+            const $field = {t:"field",id:$uid("Rows.name." + $rowKey),name:"name_" + $index,title:String(String(ec.l10n.localize("Name") || "") || ""),w:{kind:"textLine",value:String(sri.getFieldValueString({"name":"text-line","attrs":{},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}}}) || "" || "")}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;

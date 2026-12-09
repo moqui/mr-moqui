@@ -677,6 +677,8 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         const nullable = widget.name === "editable";
         const idExpr = o.idExpr || `$uid(${jsString(fieldIdOf(field))})`;
         const nameExpr = o.nameExpr || jsString(attr(field, "name") || "field");
+        // a list row's field with no title of its own is titled as its column (the row editor's labels)
+        const titleExpr = o.listTitle && !has(sub, "title") ? fieldTitleExpr(field) : fieldTitleOf(sub);
         // a visible-when or require-when: the field (with a multi row's suffix), its value and an operator other than equals
         const whenObject = (rule) => {
             const operator = attr(rule, "operator");
@@ -693,7 +695,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:String(${fieldTitleOf(sub)} || ""),w:${nullable ? "$w" : w}};
+            const $field = {t:"field",id:${idExpr},name:${nameExpr},title:String(${titleExpr} || ""),w:${nullable ? "$w" : w}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;
@@ -876,7 +878,8 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
         return {
             idExpr: `$uid(${jsString(fieldIdOf(field) + ".")} + $rowKey)`,
             nameExpr: multi ? `${jsString(name + "_")} + $index` : jsString(name),
-            suffixExpr: multi ? `"_" + $index` : ""
+            suffixExpr: multi ? `"_" + $index` : "",
+            listTitle: true
         };
     };
     // A section or section-iterate: rendered in place, or, inside a captured list row dialog, as the value of its node.
@@ -1126,8 +1129,13 @@ try {
             (widget.name === "display" && (attr(widget, "currency-unit-field") || /[#0]/.test(attr(widget, "format")))) ||
             (widget.name === "text-line" && attr(widget, "input-type") === "number"));
     };
+    // A list field's title, as its column's: a title the field gives, even an empty one, the header-field's, else the
+    // default-field's, else that of the part the header is drawn from (so a conditional-field with no title of its own is
+    // not labelled by the field's name when its default-field has a title: the row editor's "Type", not "Item Type Enum ID")
     const fieldTitleExpr = (field) => {
         const sub = S.headerSub(field);
+        const holder = [child(field, "header-field"), child(field, "default-field"), sub].find((part) => part?.attrs?.title !== undefined);
+        if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
         return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
     };
     const columnChoice = (field) => `{name:${jsString(attr(field, "name") || "")},title:${fieldTitleExpr(field)}}`;
@@ -1392,10 +1400,7 @@ try {
                 const sub = S.headerSub(field);
                 // a column of submit buttons has no title, as qvt's header and Java's leave it blank
                 if (sub && child(sub, "submit")) return '""';
-                const holder = [child(field, "header-field"), child(field, "default-field"), sub]
-                    .find((part) => part?.attrs?.title !== undefined);
-                if (holder) return attr(holder, "title") ? `String(${S.localizedTitle(holder)} || "")` : '""';
-                return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(attr(field, "name") || "");
+                return fieldTitleExpr(field);
             });
             // orderBy is the orderByField value for the column's first field with show-order-by, as the html header links send it
             const showOrderBy = (field) => {

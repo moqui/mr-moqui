@@ -429,8 +429,8 @@ columns drawn. A cell's row actions (an icon or button link, a link that posts, 
 is not counted in the footer. A `pre` text in a dialog wraps at the dialog's edge rather than being cut, and a dialog
 blanks a column and a row around its frame.
 
-A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields under their
-column titles; Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
+A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields labelled by
+their column titles (a field with no title of its own takes its column's: the default-field's, not the field's name); Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
 with a `dialog` is on F10; one without is its form after the list. Either form posts the rows selected with Space. F10 also offers the current row's dialogs and write links,
 including those inside a cell container; each keeps its own row's values and confirmation. It then lists the row's
 navigation links as `column ▸ text` (a dashboard row's Name, Receivable, Payable and Settings), since Enter and Right
