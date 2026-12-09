@@ -50,7 +50,7 @@ use super::{
     adapter_of, bridge_info, current_factory, now_millis, param, stamp, text_of, DeliveryKind, DeliveryOutcome,
     DeliveryRequest, BRIDGE, DELIVERY,
 };
-use crate::context::ExecutionContextFactory;
+use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 
 pub(super) fn register(
@@ -696,10 +696,28 @@ fn media_day_bytes(facade: &EntityFacade, bridge_id: &str) -> Result<u64, LibErr
         .unwrap_or(0))
 }
 
+/// What bridge `bridge_id`'s files may still take today under `channels@inbound-media-bytes-per-day`: none when that
+/// is not set (no limit). For what is made of a bridge's file later (moqui-host's chat media: a poster, a playable
+/// variant), counted as its rendition is.
+///
+/// # Errors
+///
+/// The day's row not read.
+pub fn bridge_media_left(facade: &EntityFacade, bridge_id: &str) -> Result<Option<u64>, LibError> {
+    let day_quota = crate::context::conf_env::setting("channels@inbound-media-bytes-per-day")
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(0);
+    if day_quota == 0 {
+        return Ok(None);
+    }
+    Ok(Some(day_quota.saturating_sub(media_day_bytes(facade, bridge_id)?)))
+}
+
 /// Add `size` bytes to bridge `bridge_id`'s count of today, in a short transaction of its own after the file was
 /// fetched, so files of one bridge are not fetched one at a time. Two first files of a day at once: the one whose
 /// create lost adds to the row the other made. A count that fails is logged and the file stays.
-fn count_media_day(facade: &EntityFacade, bridge_id: &str, size: i64) {
+pub fn count_media_day(facade: &EntityFacade, bridge_id: &str, size: i64) {
     let add = || {
         super::force_new(facade, MEDIA_DAY, || {
             let now = stamp(now_millis());
@@ -854,12 +872,37 @@ fn store_bridge_media(
             }
         }
     }
+    // a sound's or a video's length, waveform and poster, and for AMR or 3GP a variant a browser plays (plans/Media.md
+    // §2.5, docs/interfaces/SMS.md), made by moqui-host's chat media once the message is kept, so its transaction never
+    // waits on the media helper; counted against the bridge's day as the rendition is
+    if crate::service::chat_rendition::wants_media(&file_name, &content_type) {
+        register_attachment_media(&id, &bridge_id);
+    }
     Ok(BTreeMap::from([
         ("chatAttachmentId".to_string(), Value::string(id)),
         ("fileName".to_string(), Value::string(file_name)),
         ("contentType".to_string(), Value::string(content_type)),
         ("fileSize".to_string(), Value::I64(size)),
     ]))
+}
+
+/// `make#AttachmentMedia` of bridged file `id` registered to run once the transaction commits, as the framework's own
+/// work (authorization off); nothing where its Rust function is not linked (a build with no moqui-host: the service is
+/// defined in ChatServices.xml either way, so its registration is what tells). One not registered is logged and the
+/// file stays as it came.
+fn register_attachment_media(id: &str, bridge_id: &str) {
+    const MAKE: &str = "org.moqui.chat.ChatServices.make#AttachmentMedia";
+    if crate::service::rust_services::get("moqui_host::chat_media::make_attachment_media").is_none() {
+        return;
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let parameters = BTreeMap::from([
+        ("chatAttachmentId".to_string(), Value::string(id)),
+        ("chatBridgeId".to_string(), Value::string(bridge_id)),
+    ]);
+    if let Err(error) = crate::service::call::register_on_end(MAKE, &parameters, true) {
+        tracing::warn!("chat bridge {bridge_id}: file {id}'s media were not asked for: {error}");
+    }
 }
 
 // ---- send#BridgeDirect ----

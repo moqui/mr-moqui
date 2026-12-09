@@ -1564,4 +1564,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="renditionSize" type="number-integer"><description>The rendition's bytes, counted with fileSize against
             the uploader's chat@attachment-daily-bytes</description></field>
     </extend-entity>
+
+    <!-- ========== Sounds and videos of chat files (plans/Media.md §2.5 "Chat") ========== -->
+    <extend-entity entity-name="ChatAttachment" package="moqui.chat">
+        <field name="durationMs" type="number-integer"><description>A sound's or a video's length (ChatServices
+            make#AttachmentMedia)</description></field>
+        <field name="mediaWidth" type="number-integer"><description>A video's width in pixels</description></field>
+        <field name="mediaHeight" type="number-integer"><description>A video's height in pixels</description></field>
+        <field name="peaks" type="text-medium"><description>A sound's waveform for the room to draw: 64 peaks, each 0 to
+            255 of full scale, as the base64 of their bytes (88 characters, which fit here and travel in a message's
+            content as they are)</description></field>
+        <field name="posterLocation" type="text-medium"><description>A video's poster, a JPEG of a frame from its first
+            seconds, beside the file as (file name).poster.jpg; shown with the video's length before it plays</description></field>
+        <field name="variantLocation" type="text-medium"><description>A copy a browser plays of a sound or video it cannot
+            (AMR audio, 3GP video, as MMS brings them): the media helper's web-audio or web-video, beside the file as (file
+            name).play.(its extension). The room plays it; the file downloads as it came</description></field>
+        <field name="mediaSize" type="number-integer"><description>The poster's and the variant's bytes, counted with
+            fileSize against the uploader's chat@attachment-daily-bytes (a bridged file's against
+            channels@inbound-media-bytes-per-day when it is set)</description></field>
+    </extend-entity>
 </entities>

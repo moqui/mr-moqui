@@ -853,7 +853,7 @@ fn flag_of(value: &Value) -> bool {
 }
 
 /// `remove#MediaVariants`: the playback variants (`presetList`, by default `web-audio` and `web-video`) made of a
-/// source, removed (a call recording's, when it is deleted).
+/// source, removed by [`super::forget`] (a call recording's, when it is deleted).
 fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     if !authz_disabled() {
         return refuse(
@@ -873,18 +873,22 @@ fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out
             .collect(),
         _ => vec!["web-audio".to_string(), "web-video".to_string()],
     };
-    let names: Vec<&str> = presets
+    // what get#MediaVariant made of it, by the names its maker gives them (media::forget)
+    let defaults = super::MediaParams::default();
+    let made: Vec<super::Made<'_>> = presets
         .iter()
         .map(String::as_str)
         .filter(|name| !name.is_empty())
+        .map(|preset| super::Made::Variant {
+            preset,
+            params: &defaults,
+        })
         .collect();
-    match super::remove_variants(&*factory()?, &source, &names) {
-        Ok(removed) => Ok(BTreeMap::from([(
-            "removedCount".to_string(),
-            Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),
-        )])),
-        Err(error) => outcome(&error),
-    }
+    let removed = super::forget(&*factory()?, &source, &made);
+    Ok(BTreeMap::from([(
+        "removedCount".to_string(),
+        Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),
+    )]))
 }
 
 /// `drain#RecordingExports`: wakes the drain that runs the call recordings' exports ([`super::drain`]), started on a

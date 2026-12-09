@@ -142,6 +142,9 @@ pub mod media;
 #[cfg(not(feature = "media"))]
 #[path = "media_off.rs"]
 pub mod media;
+// The media of chat files (plans/Media.md §2.5 "Chat"): ChatServices make#AttachmentMedia, in every build; what it does
+// in process needs the rtc feature's moqui-audio, the rest the media helper.
+mod chat_media;
 mod monitor;
 #[cfg(feature = "pdf")]
 pub mod pdf;

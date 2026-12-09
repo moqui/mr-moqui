@@ -1326,3 +1326,92 @@ fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time
     assert!(started.elapsed() < Duration::from_secs(5));
     pool.close();
 }
+
+/// What a source's makers keep (a probe, a poster, a variant in its web format, peaks, a failure mark) is all named by
+/// `kept_locations` and taken away by `forget`'s removal, a link removed and never followed, and another source's kept
+/// files stay (plans/Media.md §2.5 "Chat": a chat file's derived files leave nothing in the media cache).
+#[test]
+fn forgetting_a_source_takes_away_what_was_kept_of_it_and_nothing_else() {
+    use super::{
+        kept_locations, peaks_what, remove_kept_file, thumbnail_what, transcode_params, variant_what, Made, MediaParams,
+    };
+    use moqui_media::proto::{Preset, WebFormat};
+    let scratch = Scratch::new("forget");
+    let root = scratch.path().join("variants").to_string_lossy().into_owned();
+    let key = b"key".to_vec();
+    let version = |location: &str| SourceVersion {
+        location: location.to_string(),
+        version: None,
+        size: Some(16),
+        modified: Some(1),
+    };
+    let (mine, other) = (
+        version("dbresource://chat/R1/A1/clip.3gp"),
+        version("dbresource://chat/R1/A2/clip.3gp"),
+    );
+    let named = |source: &SourceVersion, what: &str, extension: &str| {
+        format!("{}.{extension}", variant_base(&root, &variant_key(&key, source, what)))
+    };
+    let mut web = transcode_params(&MediaParams::default());
+    web.web_format = Some(WebFormat::Webm);
+    let kept = [
+        super::probe_cache::location(&root, &key, &mine),
+        named(&mine, &thumbnail_what(640, None, "jpg"), "jpg"),
+        named(&mine, &variant_what(&Preset::WebVideo, &web), "webm"),
+        named(&mine, &variant_what(&Preset::WebAudio, &web), "mp3"),
+        named(&mine, &peaks_what(64), "json"),
+        super::probe_cache::mark_location(&root, &key, &mine, &variant_what(&Preset::WebVideo, &web)),
+    ];
+    let outside = scratch.path().join("outside.txt");
+    std::fs::write(&outside, b"not the cache's").unwrap();
+    for (index, location) in kept.iter().enumerate() {
+        std::fs::create_dir_all(Path::new(location).parent().unwrap()).unwrap();
+        if index == 1 {
+            // a link where a poster would be: the link goes, what it points at stays
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&outside, location).unwrap();
+            #[cfg(not(unix))]
+            std::fs::write(location, b"kept").unwrap();
+        } else {
+            std::fs::write(location, b"kept").unwrap();
+        }
+    }
+    let others = named(&other, &thumbnail_what(640, None, "jpg"), "jpg");
+    std::fs::create_dir_all(Path::new(&others).parent().unwrap()).unwrap();
+    std::fs::write(&others, b"another file's poster").unwrap();
+
+    let params = MediaParams::default();
+    let made = [
+        Made::Probe,
+        Made::Thumbnail {
+            side: 640,
+            format: "jpeg",
+        },
+        Made::Variant {
+            preset: "web-audio",
+            params: &params,
+        },
+        Made::Variant {
+            preset: "web-video",
+            params: &params,
+        },
+        Made::Peaks { count: 64 },
+    ];
+    let locations: Vec<String> = made
+        .iter()
+        .flat_map(|item| kept_locations(&root, &key, &mine, item))
+        .collect();
+    for location in &kept {
+        assert!(locations.contains(location), "{location} is not named");
+    }
+    let removed = locations
+        .iter()
+        .filter(|location| remove_kept_file(Path::new(location)))
+        .count();
+    assert_eq!(removed, kept.len());
+    for location in &kept {
+        assert!(std::fs::symlink_metadata(location).is_err(), "{location} is left");
+    }
+    assert!(outside.exists(), "a link is never followed");
+    assert!(Path::new(&others).exists(), "another source's poster stays");
+}

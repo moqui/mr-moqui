@@ -31,7 +31,7 @@ pub(crate) mod types;
 use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
-    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    JobError, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
     StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
@@ -167,15 +167,7 @@ pub fn compose(
     Err(not_built())
 }
 
-/// Not built: no variant was made.
-///
-/// # Errors
-///
-/// Never.
-pub fn remove_variants(
-    _factory: &ExecutionContextFactory,
-    _source: &MediaSource,
-    _presets: &[&str],
-) -> Result<usize, JobError> {
-    Ok(0)
+/// Nothing is kept without media processing.
+pub fn forget(_factory: &ExecutionContextFactory, _source: &MediaSource, _made: &[Made<'_>]) -> usize {
+    0
 }

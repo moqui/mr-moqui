@@ -24,14 +24,18 @@
 //!   Ogg Opus files encoded from and decoded to 48 kHz PCM.
 //! - [`wav`]: 16-bit PCM WAV files read (mono, or stereo mixed down; 8 to 48 kHz) and written, at any rate.
 //! - [`decode`]: a WAV or Ogg Opus file, told apart by its first bytes, as PCM at a requested rate.
+//! - [`webm`]: the Opus of a WebM (a browser's voice note) written as Ogg Opus, never re-encoded.
+//! - [`peaks`]: a WAV's or Ogg Opus file's waveform for a player to draw (plans/Media.md §2.5).
 //!
 //! The call audio works on 20 ms frames at 48 kHz ([`RATE`], [`FRAME`]), the rate of the browsers' Opus.
 
 pub mod decode;
 pub mod ogg;
 pub mod opus;
+pub mod peaks;
 pub mod resample;
 pub mod wav;
+pub mod webm;
 
 /// The rate Opus and the call mixer work at.
 pub const RATE: u32 = 48_000;

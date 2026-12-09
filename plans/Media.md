@@ -291,12 +291,22 @@ The first use of the helper.
 - **Phone audio.** Voicemail greetings, voicemail and IVR prompts, queue messages and hold music accept any audio file
   when the helper is there. It is converted with loudness made even (EBU R128) to what each needs (16-bit PCM WAV at
   the rate the engine uses, or Ogg Opus). Without the helper the rule stays as it is today: WAV or Ogg Opus, converted
-  in process, and the screens say so.
+  in process, and the screens say so. As built (M3b): every upload (greetings, IVR prompts, hold music and position
+  prompts) is kept as Ogg Opus, which the engine decodes, so the helper makes `voice-ogg` with `loudness`, the first
+  minute, and `phone-wav` is not needed; WAV and Ogg Opus uploads keep the in-process path. `voicemail@prompt-location`
+  and `calls/queue@prompt-location` are the deployment's own files, not uploaded, so nothing converts them.
 - **Chat.**
   - A video attachment gets a poster and duration; an audio one a duration and waveform.
   - Voice notes (Comms phase 7) come from the browser as WebM or MP4: Safari records AAC. They are kept as Ogg Opus
     with their peaks.
   - MMS media browsers cannot play (AMR audio, 3GP video) gets a variant ([SMS](../docs/interfaces/SMS.md)).
+  - As built (M3b): `ChatServices.make#AttachmentMedia` (moqui-host `chat_media`), after the upload's commit; a voice
+    note's in-process work (a WebM remuxed by moqui-audio's `webm`, a WAV's or Ogg Opus file's waveform by its
+    `peaks`) at once, which its message then carries, and anything needing the helper (Safari's MP4) after the commit;
+    a voice note is at most 15 minutes, longer is an ordinary sound. The peaks are 64, kept as base64 of their bytes;
+    the poster and a variant are copies beside the file under the chat root (`posterLocation`, `variantLocation`),
+    counted in `mediaSize` against the day's bytes, and what the helper kept under `media@variant-location` is taken
+    away once they are made and when the file goes (`media::forget`), so nothing of a chat file outlives it there.
 - **Business content.** The services are there for product and marketing videos (`get#MediaVariant` for a `web-video`
   variant, `make#Thumbnail` for a poster, `get#MediaPeaks` for audio); an app calls them and keeps no media code of its
   own. mr-mantle and mr-boss have no product video type yet, so M3 changes no business app: it changes only mr-boss's

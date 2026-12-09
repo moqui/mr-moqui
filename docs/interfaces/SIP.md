@@ -427,7 +427,8 @@ A number routed to a menu (`PnrIvr`, System, Voice, IVR menus; `IvrMenu`, `IvrOp
 `receive#PhoneCall` answers `ivr`, the menu, and the engine runs its keys (`src/sip/ivr.rs`, a state machine with no
 I/O, like voicemail's):
 
-- the menu's prompt (the admin's uploaded audio, made Ogg Opus as a greeting is; else its text spoken, [Prompts from
+- the menu's prompt (the admin's uploaded audio, made Ogg Opus as a greeting is: WAV or Ogg Opus, or with the media
+  helper any audio file, its loudness made even, [Voicemail, Greetings](Voicemail.md#greetings); else its text spoken, [Prompts from
   text](#prompts-from-text); else three rising tones), then a key; a key during the prompt cuts it short;
 - `maxDigits` above 1 is an extension: keys until `#`, the most keys, or a pause of `timeoutSeconds`;
 - no key in `timeoutSeconds` plays the menu again, `maxRetries` times, then the timeout target;
@@ -476,7 +477,8 @@ its recording or tones as it would with no text: never a broken call.
 A call goes into a queue (`CallQueue`; System, Voice, Queues) from a number routed to it (`PnrQueue`), an IVR option or
 a transfer: a `CallQueueEntry`, waiting.
 
-- **What the caller hears.** Hold music looped (the queue's uploaded audio, else `calls@hold-music-location`, else a soft
+- **What the caller hears.** Hold music looped (the queue's uploaded audio, converted as a prompt is, so any audio file
+  with the media helper, else `calls@hold-music-location`, else a soft
   four-tone figure), and every `announceSeconds` their place: a chime, the queue's position prompt when uploaded (else
   its text spoken, [Prompts from text](#prompts-from-text)), then
   the place as digits when `calls/queue@prompt-location` has `0.wav` to `9.wav`, else a pip a place (a long tone past 9).

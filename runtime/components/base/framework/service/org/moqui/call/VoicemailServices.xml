@@ -155,9 +155,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="maxSeconds" type="Integer"/>
             <parameter name="transcribeOn" type="Boolean"/>
             <parameter name="pinMinDigits" type="Integer"/>
+            <parameter name="anyAudio" type="Boolean"><description>An upload may be any audio file (get#AudioUploadRule)</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('settings', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="AudioUploadRule">
+        <description>Which files a phone audio upload takes (a greeting, an IVR prompt, a queue's hold music or position
+            prompt; plans/Media.md §2.5 "Phone audio"), for the upload screens' help: anyAudio is true when a media helper
+            answers (MediaServices get#MediaStatus), which converts any audio file to Ogg Opus with its loudness made even;
+            false leaves the rule of WAV (16-bit PCM) or Ogg Opus. Changes nothing.</description>
+        <out-parameters><parameter name="anyAudio" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('audioUploads', context))</script></actions>
     </service>
 
     <service verb="update" noun="VoicemailSettings">
@@ -200,9 +210,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="store" noun="VoicemailGreeting">
         <description>The current user's greeting, recorded in the browser or uploaded: a WAV (16-bit PCM) or Ogg Opus file
-            of at most 10 MB and a minute. It is converted to Ogg Opus (convert#GreetingAudio) in a build with phone calls,
-            else kept as uploaded. Audio that does not read: reasonCode badAudio. With ringGroupId, the ring group's greeting
-            (voice admins only).</description>
+            of at most 10 MB and a minute, or with a media helper any audio file of at most 10 MB (get#AudioUploadRule). It
+            is converted to Ogg Opus (convert#GreetingAudio) in a build with phone calls, any other audio by the helper with
+            its loudness made even; else a WAV or Ogg Opus is kept as uploaded. Audio that does not read: reasonCode
+            badAudio; a media job that did not run (busy, its time limit): mediaFailed. With ringGroupId, the ring group's
+            greeting (voice admins only).</description>
         <in-parameters>
             <parameter name="file" type="FileItem" required="true"/>
             <parameter name="ringGroupId"><description>A ring group's box in place of the user's own: for voice admins
@@ -360,10 +372,16 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="convert" noun="GreetingAudio" type="rust" location="moqui_host::sip::audio::convert_greeting_audio"
             authenticate="false" allow-remote="false" transaction="ignore">
-        <description>Internal (store#VoicemailGreeting): the audio at sourceLocation (WAV 16-bit PCM or Ogg Opus, a minute
-            at most is kept) as Ogg Opus at targetLocation, both under dbresource://moqui/call/voicemail/greeting/;
-            durationMs. Audio that does not read is an answer: reasonCode badAudio and errorText. Only in a build with phone
-            calls (the sip feature): elsewhere the call fails and the upload is kept as it is.</description>
+        <description>Internal (store#VoicemailGreeting, Ivr.js storePromptFile): the audio at sourceLocation (a minute at
+            most is kept) as Ogg Opus at targetLocation, both under dbresource://moqui/call/voicemail/greeting/ or both
+            under dbresource://moqui/call/prompt/; durationMs. A WAV (16-bit PCM) or Ogg Opus is converted in process; any
+            other audio by the media helper (MediaServices transcode#Media, preset voice-ogg, its loudness made even, EBU
+            R128), and read back as the engine reads it. An answer, not an error: reasonCode badAudio (it does not read),
+            notAvailable (not a WAV or Ogg Opus and no media helper), mediaFailed (the job did not run: busy, its time
+            limit), with errorText. Called in the upload's own transaction (Voicemail.js convertUpload), which holds the
+            uploaded file: no transaction of its own, the minute kept and the helper's queue wait of 5 seconds bound it.
+            Only in a build with phone calls (the sip feature): elsewhere it is not called and a WAV or Ogg Opus upload is
+            kept as it is.</description>
         <in-parameters>
             <parameter name="sourceLocation" required="true"/>
             <parameter name="targetLocation" required="true"/>

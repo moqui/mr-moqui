@@ -263,10 +263,10 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   exports oldest first, one running for each user, and runs each on a framework thread as its requester, at most
   `media@workers` at once, never on a service worker; an export the helpers were too busy for waits again.
   `remove#MediaVariants` (authorization disabled) removes the variants `get#MediaVariant` made of a source with given
-  presets (a recording's playback variants, when it is deleted). The font's licence travels with the binary
+  presets through `media::forget` (a recording's playback variants, when it is deleted). The font's licence travels with the binary
   (`media::FONT_LICENSE`).
-- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks, compose,
-  remove_variants, status, available}`, which check no access.
+- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks,
+  compose, forget, status, available}`, which check no access.
 
 ## Code and tests
 

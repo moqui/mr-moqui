@@ -923,7 +923,8 @@ function settings(p) {
   const numbers = rows(NUMBER, { routeTypeEnumId: 'PnrUser', routeId: me }).map((n) => n.phoneNumber)
   const access = rows(NUMBER, { routeTypeEnumId: 'PnrVoicemail' }).map((n) => n.phoneNumber)
   return { box: settingsView(box), myNumberList: numbers, accessNumberList: access, ringSeconds: callRingSeconds(),
-    ringSecondsEach: RING_SECONDS, maxRings: MAX_RINGS, maxSeconds: maxSeconds(), transcribeOn: transcribeOn(), pinMinDigits: pinMinDigits() }
+    ringSecondsEach: RING_SECONDS, maxRings: MAX_RINGS, maxSeconds: maxSeconds(), transcribeOn: transcribeOn(), pinMinDigits: pinMinDigits(),
+    anyAudio: anyAudio() }
 }
 
 function updateSettings(p) {
@@ -980,11 +981,67 @@ function setPin(p) {
   return { box: settingsView(box) }
 }
 
-/** What a greeting upload is, from its first bytes: wav, ogg (Ogg Opus) or null. */
+/** What a greeting upload is, from its first bytes: wav, ogg (Ogg Opus) or null (moqui-host sip/audio.rs in_process). */
 function audioKind(head) {
   if (head.startsWith('RIFF') && head.slice(8, 12) === 'WAVE') return 'wav'
   if (head.startsWith('OggS') && head.indexOf('OpusHead') > 0 && head.indexOf('OpusHead') < 80) return 'ogg'
   return null
+}
+
+/**
+ * Whether a phone audio upload (a greeting; an IVR prompt or a queue's audio, Ivr.js storePromptFile) may be any audio file
+ * (plans/Media.md §2.5 "Phone audio"): a media helper answers (MediaServices get#MediaStatus), which convert#GreetingAudio
+ * converts it through to Ogg Opus with its loudness made even. Without one only WAV (16-bit PCM) and Ogg Opus, as before.
+ */
+function anyAudio() {
+  try {
+    const status = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaStatus').disableAuthz().call()?.status
+    return !!(status && status.found)
+  } catch (err) {
+    ec.logger.warn(`Media status not read for an audio upload: ${err && err.message ? err.message : err}`)
+    return false
+  }
+}
+
+/**
+ * convert#GreetingAudio of an upload just written (source, target), in this transaction, which holds the upload (a new
+ * one would not see it): bounded by the minute kept and the media helper's short queue wait, well inside the
+ * transaction's time. converted is its answer, null in a build without phone calls (the sip feature), which keeps a WAV
+ * or Ogg Opus as uploaded; failed when the file could not be stored (its error stays, so the upload fails). Also for
+ * Ivr.js.
+ */
+function convertUpload(p) {
+  if (!ec.factory.hasFeature('sip')) return { converted: null }
+  const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
+    .parameters({ sourceLocation: p.source, targetLocation: p.target }).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { failed: true }
+  return { converted: out }
+}
+
+/** The rule of phone audio uploads, for the screens' help (get#AudioUploadRule): anyAudio. */
+function audioUploads() {
+  return { anyAudio: anyAudio() }
+}
+
+/** The extension an upload is kept under before it is converted: its kind's, else its own name's, else audio. */
+function uploadExtension(kind, name) {
+  if (kind) return kind
+  const own = /\.([A-Za-z0-9]{1,8})$/.exec(String(name || ''))
+  return own ? own[1].toLowerCase() : 'audio'
+}
+
+/**
+ * convert#GreetingAudio's answer (null when the call failed: a build without phone calls) as a refusal of an upload of
+ * `what`, or null when it is kept (converted, or a WAV or Ogg Opus kept as uploaded). Also for Ivr.js.
+ */
+function conversionRefusal(p) {
+  const converted = p.converted
+  const rule = p.anyAudio ? `${p.what} is an audio file of at most 10 MB` : `${p.what} is a WAV or Ogg Opus file of at most 10 MB`
+  if (!converted) return p.kind ? null : refuse('badAudio', `${p.what} is a WAV or Ogg Opus file of at most 10 MB`)
+  if (!converted.reasonCode) return null
+  if (converted.reasonCode === 'notAvailable') return refuse('badAudio', `${p.what} is a WAV or Ogg Opus file of at most 10 MB`)
+  if (converted.reasonCode === 'mediaFailed') return refuse('mediaFailed', converted.errorText || rule)
+  return refuse('badAudio', 'That audio could not be read: ' + (converted.errorText || converted.reasonCode))
 }
 
 function deleteLocation(location) {
@@ -994,9 +1051,10 @@ function deleteLocation(location) {
 }
 
 /**
- * The user's greeting, recorded in the browser or uploaded: WAV (16-bit PCM) or Ogg Opus, at most a minute. It is
- * converted to Ogg Opus by the SIP engine's audio (convert#GreetingAudio, in a build with phone calls), which plays to a
- * caller and in the browser; in a build without it the upload is kept as it is.
+ * The user's greeting, recorded in the browser or uploaded: WAV (16-bit PCM) or Ogg Opus, or with a media helper any
+ * audio file (anyAudio), at most a minute kept. It is converted to Ogg Opus by the SIP engine's audio (convert#GreetingAudio,
+ * in a build with phone calls; any other audio through the helper), which plays to a caller and in the browser; in a build
+ * without it a WAV or Ogg Opus upload is kept as it is.
  */
 function storeGreeting(p) {
   const chosen = settingsBox(p, true)
@@ -1004,29 +1062,23 @@ function storeGreeting(p) {
   const file = p.file
   if (!file) return refuse('noFile', 'No file uploaded')
   const size = Number(file.getSize() || 0)
-  if (!size || size > MAX_GREETING_BYTES) return refuse('badAudio', 'A greeting is a WAV or Ogg Opus file of at most 10 MB')
-  const kind = audioKind(String(file.getString('ISO-8859-1') || '').slice(0, 96))
-  if (!kind) return refuse('badAudio', 'A greeting is a WAV or Ogg Opus file of at most 10 MB')
+  const kind = size && size <= MAX_GREETING_BYTES ? audioKind(String(file.getString('ISO-8859-1') || '').slice(0, 96)) : null
+  const any = !kind && anyAudio()
+  if (!size || size > MAX_GREETING_BYTES || (!kind && !any)) {
+    return refuse('badAudio', any ? 'A greeting is an audio file of at most 10 MB' : 'A greeting is a WAV or Ogg Opus file of at most 10 MB')
+  }
   const box = chosen.box
   const stamp = String(nowMs())
-  const upload = `${ROOT}/greeting/${box.voicemailBoxId}/upload-${stamp}.${kind}`
+  const upload = `${ROOT}/greeting/${box.voicemailBoxId}/upload-${stamp}.${uploadExtension(kind, file.getName())}`
   file.write(upload)
   const target = `${ROOT}/greeting/${box.voicemailBoxId}/greeting-${stamp}.ogg`
-  let converted = null
-  ec.message.pushErrors()
-  try {
-    const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
-      .parameters({ sourceLocation: upload, targetLocation: target }).requireNewTransaction(true).disableAuthz().call() || {}
-    if (!ec.message.hasError()) converted = out
-  } catch (err) {
-    ec.logger.info(`Voicemail greeting of box ${box.voicemailBoxId} kept as uploaded: ${err && err.message ? err.message : err}`)
-  } finally {
-    ec.message.clearErrors()
-    ec.message.popErrors()
-  }
-  if (converted && converted.reasonCode) {
+  const conversion = convertUpload({ source: upload, target })
+  if (conversion.failed) return { reasonCode: 'badAudio' }
+  const converted = conversion.converted
+  const refused = conversionRefusal({ converted, kind, anyAudio: any, what: 'A greeting' })
+  if (refused) {
     deleteLocation(upload)
-    return refuse('badAudio', 'That audio could not be read: ' + (converted.errorText || converted.reasonCode))
+    return refused
   }
   const old = box.greetingLocation
   const kept = converted ? target : upload
@@ -1062,7 +1114,7 @@ function greeting(p) {
 const operations = {
   routing, begin, store, receiveEdge, transcribe, notice, checkPin, phoneAct, findVoicemails, countUnheard, getVoicemail, audio, mark, remove,
   restore, emptyTrash, retryTranscript, expireTrash, expireItem, expirePinFailures, settings, updateSettings, setPin, storeGreeting, deleteGreeting,
-  greeting,
+  greeting, audioUploads, conversionRefusal, convertUpload,
 }
 
 function execute(op, parameters) {

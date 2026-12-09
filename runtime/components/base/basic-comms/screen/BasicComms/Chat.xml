@@ -219,6 +219,27 @@ along with this software (see the LICENSE.md file). If not, see
             if (out.expiring) ec.web.response.setHeader('Cache-Control', 'no-store')
             // a HEIC photo shows as its JPEG rendition (plans/Media.md §2.1); the file itself downloads as it came
             if (String(inline) === 'true' && out.renditionLocation) { ec.web.sendResourceResponse(out.renditionLocation, true); return }
+            // a video's poster (poster=true), and AMR or 3GP plays as its copy (plans/Media.md §2.5), both made by the job
+            // after the upload (ChatServices make#AttachmentMedia)
+            if (String(poster) === 'true') {
+                if (out.posterLocation) ec.web.sendResourceResponse(out.posterLocation, true)
+                else ec.web.sendJsonResponse({})
+                return
+            }
+            if (String(inline) === 'true' && out.variantLocation) { ec.web.sendResourceResponse(out.variantLocation, true); return }
+            // AMR or 3GP whose playable copy is not made yet: the background job is asked for, once (no job runs here), and
+            // the player told it is not ready, so the room offers the download; with no helper it is served as it came
+            if (String(inline) === 'true' && out.variantPreset) {
+                const state = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaVariant').parameters({location: out.location,
+                    preset: out.variantPreset, keptOnly: true}).disableAuthz().call() || {}
+                ec.message.clearErrors()
+                if (['notReady', 'preparing'].includes(state.reasonCode) || state.variantLocation) {
+                    if (state.reasonCode === 'notReady' && ec.factory.hasFeature('chat-media')) ec.service.async().name('org.moqui.chat.ChatServices.make#AttachmentMedia')
+                            .parameter('chatAttachmentId', chatAttachmentId).disableAuthz().call()
+                    ec.web.sendJsonResponse({reasonCode: 'preparing'})
+                    return
+                }
+            }
             // inline: a picture the room shows, or a sound or video its player plays (a voice note); anything else is a download
             ec.web.sendResourceResponse(out.location, String(inline) === 'true'
                 && /^(image\/(png|jpe?g|gif|webp)|audio\/(webm|ogg|mpeg|mp4|aac|wav|x-m4a)|video\/(mp4|webm|ogg|quicktime))(\s*;.*)?$/i.test(out.contentType || ''))
@@ -523,6 +544,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="upload">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.upload#ChatFiles').parameters({chatRoomId: chatRoomId || '', file: file || null,
+                voiceNote: String(voiceNote) === 'true',
                 uploadId: uploadId || null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {uploadList: out.uploadList, failedList: out.failedList,
                 messageInfos: (out.failedList || []).map((failed) => ({type: 'warning', message: failed.fileName + ': ' + failed.error}))})

@@ -64,6 +64,26 @@ pub(crate) fn wants_rendition(file_name: &str, content_type: &str) -> bool {
     ) || matches!(extension.as_str(), "heic" | "heif")
 }
 
+/// Whether a chat file named `file_name`, of `content_type`, is a sound or a video, by its type or its name: one that
+/// moqui-host's chat media (`make#AttachmentMedia`, plans/Media.md §2.5) gives a length, a waveform or a poster, and a
+/// variant a browser plays when it is AMR or 3GP.
+pub fn wants_media(file_name: &str, content_type: &str) -> bool {
+    let content_type = content_type.trim().to_ascii_lowercase();
+    let extension = file_name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    content_type.starts_with("audio/")
+        || content_type.starts_with("video/")
+        || MEDIA_EXTENSIONS.contains(&extension.as_str())
+}
+
+/// The names of sounds and videos whose type a sender left out (upload#Attachment checks the same list).
+const MEDIA_EXTENSIONS: [&str; 18] = [
+    "mp3", "m4a", "aac", "ogg", "opus", "oga", "wav", "flac", "amr", "weba", "webm", "mp4", "m4v", "mov", "mkv", "avi",
+    "3gp", "3g2",
+];
+
 /// Where the rendition of chat file `attachment_id` of room `room`, named `file_name`, is kept: beside the original
 /// under the chat root (`chat@attachment-root`), as `<file name>.jpg`, so it never takes the original's name.
 fn rendition_location(room: &str, attachment_id: &str, file_name: &str) -> String {
@@ -220,8 +240,9 @@ fn attachment_rendition(facade: &EntityFacade, id: &str) -> Result<Option<String
 }
 
 /// What `user` may still upload to chat today: `chat@attachment-daily-bytes` less the bytes of the files and
-/// renditions of theirs uploaded in the last day, as `upload#Attachment` counts them (SEC-COM-03).
-fn daily_bytes_left(facade: &EntityFacade, user: &str) -> Result<u64, LibError> {
+/// renditions, posters and variants (`mediaSize`, moqui-host's chat media) of theirs uploaded in the last day, as
+/// `upload#Attachment` counts them (SEC-COM-03).
+pub fn daily_bytes_left(facade: &EntityFacade, user: &str) -> Result<u64, LibError> {
     let daily = crate::context::conf_env::setting("chat@attachment-daily-bytes")
         .trim()
         .parse::<u64>()
@@ -237,11 +258,18 @@ fn daily_bytes_left(facade: &EntityFacade, user: &str) -> Result<u64, LibError> 
         ))
         .select_field("fileSize")
         .select_field("renditionSize")
+        .select_field("mediaSize")
         .list()?;
     let used: u64 = rows
         .values()
         .iter()
-        .flat_map(|row| [field_text(row, "fileSize"), field_text(row, "renditionSize")])
+        .flat_map(|row| {
+            [
+                field_text(row, "fileSize"),
+                field_text(row, "renditionSize"),
+                field_text(row, "mediaSize"),
+            ]
+        })
         .filter_map(|size| size.parse::<u64>().ok())
         .sum();
     Ok(daily.saturating_sub(used))
