@@ -366,9 +366,9 @@ helper's, plans/Media.md §2.3), which `moqui-mesh`'s `helper-proto` and `helper
 turns on) and `fake` (a fake media helper for tests, [Media-Helper](interfaces/Media-Helper.md)).
 `scripts/check-packages.sh` lints each, and the host with `media` alone.
 
-Five more features are in no package; they are build options of any package (`./moq build --embed <level>`,
+More features are in no package; they are build options of any package (`./moq build --embed <level>`,
 `--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs); and
-`./moq build -- --features cuda`, [A CUDA build](#a-cuda-build)):
+`./moq build -- --features cuda`, [A CUDA build](#a-cuda-build), or `burn-vulkan`, [A Burn build](#a-burn-build)):
 
 | Feature | Crate | What it builds in |
 |---|---|---|
@@ -377,6 +377,8 @@ Five more features are in no package; they are build options of any package (`./
 | `embed-opensearch` | host (`moqui-embedded/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
 | `cuda` | host (`moqui-llm`'s and `moqui-ml`'s `cuda`; includes `ml`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings), `ml@device`) |
+| `burn-vulkan` | host (`moqui-llm`'s and `moqui-ml`'s; includes `burn`) | The Burn engine (`ml@engine` `burn`) on a GPU through Vulkan: the one recommended for AMD and Intel GPUs, which candle has no backend for |
+| `burn`, `burn-cuda`, `burn-metal` | host (`moqui-llm`'s and `moqui-ml`'s; each includes `ml`) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on Metal through wgpu: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
 
 #### A CUDA build
 
@@ -393,6 +395,22 @@ such as `120`, for another), as PTX that the driver compiles when they load.
   fused blocks against the CPU's answers), and the speech acceptance tests with `--features cuda` and
   `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA build
   of `moqui-ml` where the toolkit is.
+
+#### A Burn build
+
+candle is the engine (`ml@engine` `candle`) of every package: the CPU, Metal on macOS, CUDA in a `cuda` build. The Burn
+engine is a build option for a GPU candle cannot use, AMD's and Intel's: `./moq build -- --features burn-vulkan`, and
+`ml@engine` `burn` (`moqui_conf__ml__engine=burn`). It compiles its kernels at run time through the Vulkan driver, so
+the build needs no SDK on Linux. `ml@device` `auto` takes a discrete GPU, else the CPU (Burn's Flex); an integrated GPU
+(most of Intel's, AMD's APUs) is taken only by name, `vulkan`, as it can be slower than the CPU and short of memory:
+measure first. On NVIDIA prefer candle's CUDA, 5 to 8 times Burn's on decode loops. `burn-vulkan` adds about 91 MiB to
+the binary (`burn-cuda` 142). NVIDIA's Vulkan has no bfloat16, so a model loads at float32 there unless asked for
+float16; Qwen3-TTS does not run at float16 ([ML-Burn-Engine](../plans/ML-Burn-Engine.md) §7).
+
+- **Checks.** `MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan
+  --lib` and the model tests (`--test qwen3_text` and the others; `-- --ignored` for the real models); `cuda` with
+  `--features burn-cuda`, whose build needs the CUDA toolkit's `nvcc` on the `PATH`. `scripts/check-packages.sh` lints
+  every Burn feature (`burn-cuda` where `nvcc` is).
 
 #### When a feature is left out
 

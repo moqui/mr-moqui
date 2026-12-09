@@ -116,9 +116,10 @@ ml = ["llm", "moqui-llm/ml"]
 # sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
 # services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).
 media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo", "dep:ab_glyph", "dep:image"]
-# The built-in engine on NVIDIA GPUs (moqui-llm's cuda), in no package: `./moq build -- --features cuda`.
+# The built-in engine on NVIDIA GPUs (moqui-llm's cuda), a build option in no package: `./moq build -- --features cuda`.
 cuda = ["ml", "moqui-llm/cuda"]
-# The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), in no package yet.
+# The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), build
+# options in no package; burn-vulkan recommended for AMD and Intel GPUs (docs/Build-Test.md, A Burn build).
 burn = ["ml", "moqui-llm/burn"]
 burn-cuda = ["burn", "moqui-llm/burn-cuda"]
 burn-vulkan = ["burn", "moqui-llm/burn-vulkan"]

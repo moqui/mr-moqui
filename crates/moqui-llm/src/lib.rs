@@ -499,6 +499,13 @@ pub fn facade(factory: &ExecutionContextFactory) -> Arc<LlmFacade> {
     })
 }
 
+/// Stop what [`start`] began that must end before the process does: the built-in engine's sessions, waited for
+/// (with the `ml` feature; a bounded wait, so call it off an async runtime's threads).
+pub fn stop() {
+    #[cfg(feature = "ml")]
+    local::engine::stop();
+}
+
 /// Start the run engine's background work on a booted server: the lease keeper, the recovery sweep on the scheduler's
 /// tick and one sweep now (the host calls it after the cluster starts, so the lease owner is the cluster instance id),
 /// the batch sweep of the agent triggers, the screen render's observer of the hand-off watches, and the sync of the skill

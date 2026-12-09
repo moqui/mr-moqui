@@ -22,10 +22,12 @@ inbound-smtp = ["moqui-host/inbound-smtp"]
 rtc = ["moqui-host/rtc"]
 # The built-in machine learning engine (crates/moqui-ml), in Enterprise, Maximal and Debug.
 ml = ["moqui-host/ml"]
-# The built-in engine on NVIDIA GPUs (needs the CUDA toolkit), in no package: `./moq build -- --features cuda`.
+# The built-in engine on NVIDIA GPUs (candle's CUDA; needs the CUDA toolkit), a build option in no package:
+# `./moq build -- --features cuda`.
 cuda = ["moqui-host/cuda"]
-# The built-in engine on Burn (`ml@engine` `burn`): Flex, and CubeCL's CUDA, Vulkan and Metal, in no package
-# yet: `./moq build -- --features burn-vulkan` (`burn-metal` on a Mac).
+# The built-in engine on Burn (`ml@engine` `burn`): Flex, and CubeCL's CUDA, Vulkan and Metal, build options in no
+# package; `burn-vulkan` the one recommended, for AMD and Intel GPUs: `./moq build -- --features burn-vulkan`
+# (docs/Build-Test.md, A Burn build).
 burn = ["moqui-host/burn"]
 burn-cuda = ["moqui-host/burn-cuda"]
 burn-vulkan = ["moqui-host/burn-vulkan"]

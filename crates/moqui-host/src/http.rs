@@ -572,6 +572,7 @@ pub(crate) async fn listen(
         }
         crate::edge_link::stopped(&link_factory);
         in_process.stop();
+        stop_builtin_engine().await;
         return Err(err);
     }
     let address = listeners
@@ -628,8 +629,18 @@ pub(crate) async fn listen(
     // the app held for the edge link's down connections, and for the host in process, holds the factory
     crate::edge_link::stopped(&link_factory);
     in_process.stop();
+    stop_builtin_engine().await;
     let _ = signal.await;
     Ok(())
+}
+
+/// The built-in engine's sessions closed and their threads waited for, so none is on a GPU when the process exits
+/// (plans/ML-Burn-Engine.md §7); a bounded wait, on a blocking thread.
+async fn stop_builtin_engine() {
+    #[cfg(feature = "llm")]
+    if let Err(err) = tokio::task::spawn_blocking(moqui_llm::stop).await {
+        tracing::error!("The built-in engine's stop did not finish: {err}");
+    }
 }
 
 /// How often the HTTPS listener's certificates are looked at for a first one added or the last one gone, as the

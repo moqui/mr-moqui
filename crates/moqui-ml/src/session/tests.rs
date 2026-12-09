@@ -692,6 +692,42 @@ fn shutdown_interrupts_and_refuses() {
     let _ = LogLevel::Info;
 }
 
+#[test]
+fn shutdown_waits_for_the_session_threads_and_dropping_the_last_handle_shuts_down() {
+    let scratch = Scratch::new("shutdown-wait");
+    let model = spec(&scratch, "endless", Mode::Embed, EMBED, 1);
+    // one session in a call that never ends, one idle: shutdown returns with neither thread left
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let live = engine.live_workers();
+    let busy = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let pending = busy.send(Request::Embed {
+        texts: vec!["loop".to_string()],
+        kind: EmbedKind::Query,
+    });
+    drop(engine.open(&model, "b", serde_json::json!({})).expect("opens"));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(live(Duration::ZERO), 2);
+    engine.shutdown();
+    assert!(pending.wait().is_err());
+    // the busy session's thread waits for its caller to let it go; then it ends
+    drop(busy);
+    assert_eq!(live(Duration::from_secs(5)), 0, "the threads ended");
+
+    // the last handle dropped with no session open shuts down and waits
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let live = engine.live_workers();
+    let second = engine.clone();
+    drop(engine.open(&model, "c", serde_json::json!({})).expect("opens"));
+    drop(engine);
+    assert_eq!(live(Duration::ZERO), 1, "a handle is left: the idle session stays");
+    drop(second);
+    assert_eq!(
+        live(Duration::ZERO),
+        0,
+        "dropping the last handle waited for the thread"
+    );
+}
+
 const SLOW: &str = r"
 ({
   load(weights, conf) { const t = Date.now(); while (Date.now() - t < conf.ms) {} return {}; },

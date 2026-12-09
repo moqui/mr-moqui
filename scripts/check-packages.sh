@@ -86,8 +86,8 @@ run -p moqui-maps --all-targets "$@"
 run -p moqui-audio --all-targets "$@"
 # The machine learning engine's native core alone, CPU only as the packages build it (plans/Machine-Learning.md §2.1.1).
 run -p moqui-ml --all-targets "$@"
-# its Burn engine (plans/ML-Burn-Engine.md), in no package yet: Flex alone, with CubeCL's Vulkan, and on macOS with its
-# Metal
+# its Burn engine (plans/ML-Burn-Engine.md BE5: build options in no package): Flex alone, with CubeCL's Vulkan, and on
+# macOS with its Metal
 run -p moqui-ml --features burn --all-targets "$@"
 # Vulkan on macOS needs the Vulkan SDK (MoltenVK) to build: there it is linted where VULKAN_SDK is set
 if [ "$(uname -s)" != Darwin ] || [ -n "${VULKAN_SDK:-}" ]; then

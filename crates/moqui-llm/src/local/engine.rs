@@ -205,6 +205,15 @@ pub fn active() -> Result<Arc<BuiltIn>, String> {
     }
 }
 
+/// Shuts the engine of this process down as the server stops: its sessions closed and their threads waited for (a
+/// bounded wait, `moqui_ml::session::Engine::shutdown`), so none is still on a GPU when the process exits.
+pub fn stop() {
+    let active = read(&ACTIVE).as_ref().ok().cloned();
+    if let Some(engine) = active {
+        engine.shutdown();
+    }
+}
+
 /// The registered engine: the process's [`BuiltIn`], whichever factory made it last.
 struct Dispatch;
 
