@@ -104,7 +104,7 @@ The client's core, what the desktop app's client mode and the mobile app run
 - `speech` (feature `speech`, off by default; the desktop app turns it on): dictation and reading aloud on the device
   ([Machine-Learning](../../plans/Machine-Learning.md) §2.10, M9): moqui-ml's engine with no node running the framework's
   speech models (`DeviceSpeech`: the catalog's `stt` and `tts` entries whose script is the framework's, from the `ml/`
-  the app carries), the models in a directory the host gives (the app's data directory), downloaded only when asked
+  the app carries), the models in a directory the host gives (the desktop's: its node's own store, `runtime/models`), downloaded only when asked
   (`HttpFetch` over this crate's client, https only, resumed and hash-checked by the store), the engine made at the
   first call and shut down with the app ([Desktop-Client](../../docs/ui/Desktop-Client.md#speech-on-this-computer)).
   The proxy adds the account's key as the bearer of the gateway's two speech paths from the shell
@@ -119,8 +119,8 @@ The threads are plain threads with blocking requests. The patterns follow `moqui
 
 ```sh
 cargo test -p moqui-client
-cargo test -p moqui-client --features speech --lib speech    # speech on the device, fake model scripts on the engine
-cargo test -p moqui-client --features speech --lib speech -- --ignored --nocapture   # timed, with runtime/models
+cargo test -p moqui-client --lib speech    # speech on the device, fake model scripts on the engine (tests turn it on)
+cargo test -p moqui-client --lib speech -- --ignored --nocapture   # timed, with runtime/models
 ./moq test-clients         # this crate's tests, then the Tauri glue's and the two apps' (outside the workspace)
 scripts/check-android.sh   # clippy on this crate and moqui-mobile for both Android targets (an NDK, ~/Android/Sdk)
                            # (ANDROID_NDK_HOME, an SDK's, or brew install --cask android-ndk)

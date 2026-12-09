@@ -19,7 +19,7 @@
 //! the device's model first, then the server's speech, then the browser's where the server's conf allows it.
 //!
 //! The app installs the device's speech once it runs as a client ([`install`]: the framework's model scripts it carries
-//! and its models' directory in the app's data directory) and stops it when it quits ([`shutdown`]). A download is
+//! and its models' directory, the desktop's node's own store) and stops it when it quits ([`shutdown`]). A download is
 //! started only by `speech_models` `download`, which the shell sends after the person agreed to the model's size,
 //! licence and attribution. The commands answer model ids, names, sizes, states and licences, never a path.
 

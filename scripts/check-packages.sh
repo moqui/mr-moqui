@@ -20,12 +20,10 @@ run() {
     cargo clippy "$@" -- -D warnings
 }
 run --workspace --all-targets "$@"
-# The client without its mesh feature (mesh_off.rs): the workspace's run builds it with mesh, which its own tests turn
-# on; the library alone is the build the mobile app links until CM10.
+# The client without its mesh and speech features (mesh_off.rs, no src/speech): the workspace's run builds it with both,
+# which its own tests turn on (the speech as the desktop app builds it, plans/Machine-Learning.md §2.10); the library
+# alone is the build the mobile app links until CM10.
 run -p moqui-client --lib "$@"
-# The client with speech on the device (src/speech, plans/Machine-Learning.md §2.10), as the desktop app builds it, with
-# its tests.
-run -p moqui-client --features speech --all-targets "$@"
 # The Dev package, commented out: the release build (Maximal with the dev tools) is the default now.
 # run -p moqui --no-default-features --features dev --all-targets "$@"
 run -p moqui --no-default-features --features maximal,devtools --all-targets "$@"

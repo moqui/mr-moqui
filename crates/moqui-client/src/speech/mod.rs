@@ -21,10 +21,10 @@
 //!   staged with the shell's files and versioned with the app; a development run reads the repository's). Only the
 //!   catalog's speech models (`stt`, `tts`) whose script is the framework's are offered; `ec.ml.require` loads from the
 //!   same directory.
-//! - **Models** are kept in the app's data directory (`models/`, in `hf download`'s layout, as `ml@models-location`),
-//!   fetched only when the person asks ([`DeviceSpeech::download`], on a thread, resumed and hash-checked by the store;
-//!   [`HttpFetch`] over this crate's client, https only), removed by [`DeviceSpeech::remove`]. Never a script: only the
-//!   weight files the catalog lists.
+//! - **Models** are kept in the directory the app gives (the desktop's: its node's own store, `runtime/models`, so a
+//!   model serves both modes), in `hf download`'s layout as `ml@models-location`, fetched only when the person asks
+//!   ([`DeviceSpeech::download`], on a thread, resumed and hash-checked by the store; [`HttpFetch`] over this crate's
+//!   client, https only), removed by [`DeviceSpeech::remove`]. Never a script: only the weight files the catalog lists.
 //! - **The engine** is made at the first call and runs a model in its own session thread, kept loaded for
 //!   [`IDLE_UNLOAD_MINUTES`] after its last use; [`DeviceSpeech::shutdown`] stops it with the app. The models run as the
 //!   catalog sets them (Qwen3-ASR and Qwen3-TTS at `q8_0` on candle's CPU; on macOS Metal where `auto` picks it).
@@ -182,6 +182,7 @@ impl DeviceSpeech {
         fetch: Arc<dyn Fetch + Send + Sync>,
     ) -> DeviceSpeech {
         let catalog = read_catalog(scripts);
+        sweep_removed(&config.models_location);
         let store = Store::new(config.models_location.clone(), Vec::new());
         DeviceSpeech {
             scripts: scripts.to_path_buf(),
@@ -380,12 +381,13 @@ impl DeviceSpeech {
         }
     }
 
-    /// The engine, made at the first call.
+    /// The engine, made at the first call. `shut` is read under the engine's lock, which [`Self::shutdown`] takes after
+    /// setting it, so no engine is made after the shutdown took the last one.
     fn engine(&self) -> Result<Engine, String> {
+        let mut engine = moqui_lib::sync::lock(&self.engine);
         if self.shut.load(Ordering::SeqCst) {
             return Err("Speech on this device has stopped".to_string());
         }
-        let mut engine = moqui_lib::sync::lock(&self.engine);
         Ok(engine
             .get_or_insert_with(|| Engine::new(self.config.clone(), self.hooks.clone()))
             .clone())
@@ -406,7 +408,7 @@ impl DeviceSpeech {
     ///
     /// # Errors
     ///
-    /// No speech model `id`, or the thread did not start.
+    /// No speech model `id`, a cancelled download of it still stopping, or the thread did not start.
     pub fn download(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let entry = self
             .catalog
@@ -415,11 +417,15 @@ impl DeviceSpeech {
             .ok_or_else(|| format!("No speech model {id}"))?;
         let stop = {
             let mut downloads = moqui_lib::sync::lock(&self.downloads);
-            if matches!(
-                downloads.get(id).map(|download| &download.state),
-                Some(DownloadState::Downloading { .. })
-            ) {
-                return Ok(());
+            if let Some(download) = downloads.get(id) {
+                if matches!(download.state, DownloadState::Downloading { .. }) {
+                    if download.stop.load(Ordering::SeqCst) {
+                        return Err(
+                            "The model's last download is still stopping; download it again in a moment".to_string(),
+                        );
+                    }
+                    return Ok(());
+                }
             }
             let stop = Arc::new(AtomicBool::new(false));
             downloads.insert(
@@ -499,11 +505,16 @@ impl DeviceSpeech {
             })
     }
 
-    /// Remove model `id` from this device: a download of it stopped, its sessions unloaded, its files deleted.
+    /// Remove model `id` from this device: a download of it stopped, its idle sessions unloaded, its files deleted.
+    /// The model's directory is first moved aside (a hidden `.removed-` directory beside the models, which no store
+    /// reads), so the model is either whole or gone; a file the OS will not delete yet (Windows keeps a file mapped by
+    /// a session still running, or open in another program) is left in that directory, logged, and deleted at the next
+    /// start ([`Self::open`]).
     ///
     /// # Errors
     ///
-    /// No speech model `id`, a download of it still stopping, or the files could not be deleted.
+    /// No speech model `id`, a download of it still stopping, a dictation or reading by it under way, or the model's
+    /// directory could not be moved aside (in use by another program): the model is then kept whole.
     pub fn remove(&self, id: &str) -> Result<(), String> {
         if self.catalog.get(id).is_none() {
             return Err(format!("No speech model {id}"));
@@ -512,10 +523,36 @@ impl DeviceSpeech {
             return Err("The model's download is stopping; remove it again in a moment".to_string());
         }
         if let Some(engine) = moqui_lib::sync::lock(&self.engine).as_ref() {
+            if engine.loaded().iter().any(|model| model.id == id && model.busy > 0) {
+                return Err("The model is in use; remove it again when its dictation or reading ends".to_string());
+            }
             engine.unload(id);
         }
         moqui_lib::sync::lock(&self.downloads).remove(id);
-        self.store.remove(id).map_err(|error| error.to_string())
+        let dir = self.store.model_dir(id).map_err(|error| error.to_string())?;
+        if !dir.exists() {
+            return Ok(());
+        }
+        let aside = self.config.models_location.join(format!(
+            "{REMOVED_PREFIX}{id}-{}",
+            jiff::Timestamp::now().as_millisecond()
+        ));
+        std::fs::rename(&dir, &aside).map_err(|error| {
+            tracing::warn!(
+                "The speech model {id} was not removed: {} not moved aside: {error}",
+                dir.display()
+            );
+            "The model's files are in use (by a program using this computer's models); close it and remove again"
+                .to_string()
+        })?;
+        if let Err(error) = std::fs::remove_dir_all(&aside) {
+            tracing::warn!(
+                "The speech model {id} is removed, but some of its files ({}) could not be deleted yet; they are deleted \
+                 at the next start: {error}",
+                aside.display()
+            );
+        }
+        Ok(())
     }
 
     /// Stop with the app: downloads stop where they are (kept for a resume) and the engine shuts down, its sessions'
@@ -552,6 +589,33 @@ fn read_catalog(scripts: &Path) -> Catalog {
         .models
         .retain(|entry| matches!(entry.mode, Mode::Stt | Mode::Tts) && script_of(scripts, &entry.script).is_ok());
     catalog
+}
+
+/// The start of a removed model's directory name, moved aside until it is deleted ([`DeviceSpeech::remove`]); hidden,
+/// so no store lists it.
+const REMOVED_PREFIX: &str = ".removed-";
+
+/// Delete what an earlier [`DeviceSpeech::remove`] could not (a file Windows kept mapped): each removed directory in
+/// `models` on its own, one still held logged and left for the next start.
+fn sweep_removed(models: &Path) {
+    let Ok(entries) = std::fs::read_dir(models) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let removed = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(REMOVED_PREFIX));
+        if !removed || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_dir_all(entry.path()) {
+            tracing::warn!(
+                "A removed speech model's files ({}) could not be deleted yet: {error}",
+                entry.path().display()
+            );
+        }
+    }
 }
 
 /// The catalog's name in its entries' `source`.

@@ -115,8 +115,11 @@ The apps' shell (`moqui.speech`, [Desktop-Client](../ui/Desktop-Client.md#speech
 for the aliases `transcribe` and `speak` when the device has no model of its own, with the account's device key as the
 bearer: a server that offers its speech to the apps names them, for example `<alias name="transcribe"
 feature="transcribe"/>` and `<alias name="speak" feature="speak"/>`. With `require-client` on (the default) a device's
-key is refused unless an `LlmApiClient` names it; the shell then takes the next way (the browser's, where allowed) for
-the rest of the session.
+key is refused unless an `LlmApiClient` with the gateway scope names it. The apps' client config says so beforehand
+(`/qapps/clientConfig` `server.features.speech`: `gateway` is true only when the gateway is on, the user has
+`LlmGatewayUse` and the key passes `require-client`, which it carries as `requireClient`), so the shell goes past a
+server that would refuse the key without asking it; a refusal it meets anyway (no such alias) sends it to the next way
+(the browser's, where allowed) for the rest of the session.
 
 **`POST /audio/transcriptions`** takes a `multipart/form-data` body: `file` (the audio), `model` (an alias), and
 optionally `language` (a tag such as `en` or `pt-BR`), `prompt`, `response_format` (`json`, the default, `text` or

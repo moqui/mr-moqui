@@ -16,7 +16,8 @@
 //! fetch for the downloads, and, opt-in, the framework's Qwen3 speech models from runtime/models timed as the desktop
 //! app in client mode runs them.
 
-use std::io;
+use std::io::{self, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -65,12 +66,14 @@ const STT: &str = r"
 })
 ";
 
-/// A tone for text: one 80 ms frame (1,920 samples at 24 kHz) a word, the voice's name in the first sample.
+/// A tone for text: one 80 ms frame (1,920 samples at 24 kHz) a word, the voice's name in the first sample; `slowly`
+/// takes 600 ms, so a test sees the model in use.
 const TTS: &str = r"
 ({
   load() { return {}; },
   voices() { return [{id: 'ryan'}, {id: 'serena'}]; },
   speak(model, text, opts, onFrame) {
+    if (text === 'slowly') { const end = Date.now() + 600; while (Date.now() < end) {} }
     const words = text.split(/\s+/).length;
     for (let i = 0; i < words; i++) {
       const frame = new Float32Array(1920).fill(0.25);
@@ -319,10 +322,59 @@ fn a_model_is_downloaded_when_asked_checked_and_removed() {
     );
     assert!(speech.ready(Mode::Stt).is_none());
 
+    // not while a reading by it is under way: the model stays whole
+    let reading = {
+        let speech = Arc::clone(&speech);
+        std::thread::spawn(move || speech.speak("slowly", None))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !in_use(&speech, "fake-tts") {
+        assert!(Instant::now() < deadline, "the reading never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let busy = speech.remove("fake-tts").expect_err("in use");
+    assert!(busy.contains("in use"), "{busy}");
+    assert!(reading.join().expect("joined").is_ok());
+    assert_eq!(state_of(&speech, "fake-tts").state, "present");
+
     speech.remove("fake-tts").expect("removed");
     assert_eq!(state_of(&speech, "fake-tts").state, "missing");
     assert!(!scratch.0.join("models/fake-tts").exists());
+    assert_eq!(removed_dirs(&scratch), 0, "moved aside, then deleted");
     assert!(speech.speak("one", None).is_err());
+}
+
+/// Whether a session of `id` is held by a call now.
+fn in_use(speech: &DeviceSpeech, id: &str) -> bool {
+    moqui_lib::sync::lock(&speech.engine)
+        .as_ref()
+        .is_some_and(|engine| engine.loaded().iter().any(|model| model.id == id && model.busy > 0))
+}
+
+/// The removed models' directories left in the store.
+fn removed_dirs(scratch: &Scratch) -> usize {
+    std::fs::read_dir(scratch.0.join("models")).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(REMOVED_PREFIX))
+            .count()
+    })
+}
+
+#[test]
+fn what_a_removal_could_not_delete_is_deleted_at_the_next_start() {
+    let scratch = Scratch::new("sweep");
+    install(&scratch, "fake-stt");
+    // as Windows leaves a removed model whose file a session still mapped
+    scratch.write("models/.removed-fake-tts-1/model.safetensors", WEIGHTS);
+    scratch.write("models/.hidden-other/kept", WEIGHTS);
+    let speech = speech(&scratch, Arc::default());
+    assert_eq!(removed_dirs(&scratch), 0);
+    assert!(
+        scratch.0.join("models/.hidden-other/kept").exists(),
+        "only a removed model's"
+    );
+    assert_eq!(state_of(&speech, "fake-stt").state, "present");
 }
 
 #[test]
@@ -339,6 +391,10 @@ fn a_download_stops_when_cancelled_and_at_shutdown_and_nothing_runs_after() {
     let speech = speech(&scratch, fetch);
     speech.download("fake-stt").expect("started");
     assert!(speech.cancel("fake-stt"));
+    let stopping = speech
+        .download("fake-stt")
+        .expect_err("the cancelled one is still stopping");
+    assert!(stopping.contains("still stopping"), "{stopping}");
     wait_for(&speech, "fake-stt", "cancelled");
     assert!(!speech.cancel("fake-stt"), "none under way");
 
@@ -363,6 +419,135 @@ fn the_fetch_follows_https_redirects_and_resumes_by_range() {
     );
     assert!(redirected("https://huggingface.co/a", "http://cdn.example/x").is_err());
     assert_eq!(pcm16_le(&[0x00, 0x80, 0xff, 0x7f, 0x01]), vec![-1.0, 32767.0 / 32768.0]);
+}
+
+/// What a fetch wrote: where it began and the bytes.
+#[derive(Default)]
+struct Collected {
+    from: Option<u64>,
+    bytes: Vec<u8>,
+}
+
+impl Sink for Collected {
+    fn begin(&mut self, from: u64) -> io::Result<()> {
+        self.from = Some(from);
+        self.bytes.clear();
+        Ok(())
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// A TLS server on loopback for [`HttpFetch`], its certificate for `localhost` from the test authority
+/// (`tls_tests::issued`): `/hops/<n>` redirects to `/hops/<n - 1>` and `/hops/0` answers [`WEIGHTS`]; `/plain`
+/// redirects to plain http; `/stall` sends its head and a part of its body, then nothing for two seconds. The client
+/// trusts the authority and waits at most 500 ms for each answer and read.
+fn file_server() -> (u16, HttpFetch) {
+    let (root, identity) = crate::tls_tests::issued();
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(identity.chain, identity.key)
+            .expect("certificate"),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
+    let port = listener.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        for tcp in listener.incoming() {
+            let Ok(tcp) = tcp else { return };
+            let config = Arc::clone(&config);
+            std::thread::spawn(move || answer_file(config, tcp));
+        }
+    });
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_millis(500))
+        .tls_certs_merge([reqwest::Certificate::from_der(&root).expect("root")])
+        .build()
+        .expect("client");
+    (port, HttpFetch::with_client(client))
+}
+
+fn answer_file(config: Arc<rustls::ServerConfig>, tcp: TcpStream) {
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+    let Ok(connection) = rustls::ServerConnection::new(config) else {
+        return;
+    };
+    let mut tls = rustls::StreamOwned::new(connection, tcp);
+    let mut head = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+        match tls.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => head.extend_from_slice(&buffer[..read]),
+        }
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+    let redirect =
+        |to: &str| format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+    let reply = match path.strip_prefix("/hops/").and_then(|n| n.parse::<u32>().ok()) {
+        Some(0) => {
+            let mut reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                WEIGHTS.len()
+            )
+            .into_bytes();
+            reply.extend_from_slice(WEIGHTS);
+            reply
+        }
+        Some(n) => redirect(&format!("/hops/{}", n - 1)).into_bytes(),
+        None if path == "/plain" => redirect("http://localhost/hops/0").into_bytes(),
+        None if path == "/stall" => {
+            let _ = tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\nconnection: close\r\n\r\nten bytes.");
+            let _ = tls.flush();
+            std::thread::sleep(Duration::from_secs(2));
+            return;
+        }
+        None => b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_vec(),
+    };
+    let _ = tls.write_all(&reply);
+    tls.conn.send_close_notify();
+    let _ = tls.flush();
+}
+
+#[test]
+fn the_download_follows_at_most_five_redirects_https_only_and_ends_when_the_server_stalls() {
+    let (port, fetch) = file_server();
+    let at = |path: &str| format!("https://localhost:{port}{path}");
+
+    let mut sink = Collected::default();
+    fetch.get(&at("/hops/5"), 0, &mut sink).expect("five redirects");
+    assert_eq!((sink.from, sink.bytes.as_slice()), (Some(0), WEIGHTS));
+
+    let mut sink = Collected::default();
+    let refused = fetch.get(&at("/hops/6"), 0, &mut sink).expect_err("six redirects");
+    assert!(refused.contains("redirected more than 5 times"), "{refused}");
+    assert_eq!(sink.from, None, "nothing written");
+
+    let plain = fetch
+        .get(&at("/plain"), 0, &mut Collected::default())
+        .expect_err("http");
+    assert!(plain.contains("not https"), "{plain}");
+    let missing = fetch
+        .get(&at("/nothing"), 0, &mut Collected::default())
+        .expect_err("404");
+    assert!(missing.contains("answered 404"), "{missing}");
+
+    let started = Instant::now();
+    let mut sink = Collected::default();
+    let stalled = fetch.get(&at("/stall"), 0, &mut sink).expect_err("stalled");
+    assert!(stalled.contains("stopped"), "{stalled}");
+    assert!(
+        started.elapsed() < Duration::from_millis(1800),
+        "ended by the idle timeout, not the server"
+    );
+    assert_eq!(sink.bytes, b"ten bytes.", "what arrived was written, for a resume");
 }
 
 /// The repository's `rel`, looked for from this crate up (a worktree's checkout is under the main one).

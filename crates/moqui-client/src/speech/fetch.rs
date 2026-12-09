@@ -16,7 +16,9 @@
 //! server's engine fetches them over its outbound client (moqui-llm's `HttpFetch`): one file at a time as a stream,
 //! resumed with a `Range` request (a `206` whose `Content-Range` starts elsewhere is asked again for the whole file), a
 //! redirect (Hugging Face's to its CDN) followed by hand, https only, at most [`MAX_REDIRECTS`], with no header but the
-//! client's own. TLS is checked against the OS trust store as every request of the crate.
+//! client's own. TLS is checked against the OS trust store as every request of the crate. A server that sends nothing
+//! for [`IDLE_TIMEOUT`] ends the file's fetch (reqwest's blocking timeout bounds each wait, the answer's head and each
+//! read, not the whole body), so a stalled download fails, keeping what arrived, and its Cancel takes effect.
 
 use std::io::Read;
 use std::time::Duration;
@@ -25,13 +27,23 @@ use moqui_ml::store::{Fetch, Sink};
 
 /// The most redirects a download follows.
 pub const MAX_REDIRECTS: usize = 5;
-/// The longest one file's download may take; a download stopped by it resumes where it stopped.
-const FILE_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
+/// The longest a download waits for the server's answer or its next bytes; a download stopped by it resumes where it
+/// stopped.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Downloads over this crate's client.
 #[derive(Debug, Clone, Default)]
 pub struct HttpFetch {
-    _private: (),
+    /// A client in place of this crate's (tests: one that trusts the test server's authority, with a short timeout).
+    client: Option<reqwest::blocking::Client>,
+}
+
+impl HttpFetch {
+    /// Downloads over `client` (tests).
+    #[cfg(test)]
+    pub(crate) fn with_client(client: reqwest::blocking::Client) -> HttpFetch {
+        HttpFetch { client: Some(client) }
+    }
 }
 
 /// The first byte of a `Content-Range: bytes <first>-<last>/<size>`.
@@ -68,10 +80,14 @@ fn shown(url: &str) -> String {
 
 impl Fetch for HttpFetch {
     fn get(&self, url: &str, offset: u64, sink: &mut dyn Sink) -> Result<(), String> {
-        let client = crate::http::client_with(FILE_TIMEOUT).map_err(|error| error.to_string())?;
+        let client = match &self.client {
+            Some(client) => client.clone(),
+            None => crate::http::client_with(IDLE_TIMEOUT).map_err(|error| error.to_string())?,
+        };
         let mut at = url.to_string();
         let mut offset = offset;
-        for _ in 0..=MAX_REDIRECTS + 1 {
+        let mut redirects = 0;
+        loop {
             if !at.starts_with("https://") {
                 return Err(format!("{} is not https", shown(&at)));
             }
@@ -92,6 +108,12 @@ impl Fetch for HttpFetch {
             };
             match status {
                 206 if range_start(header("content-range").as_deref()) != Some(offset) => {
+                    if offset == 0 {
+                        return Err(format!(
+                            "{} answered a part of the file when asked for all of it",
+                            shown(&at)
+                        ));
+                    }
                     // a range other than the one asked for: ask again for the whole file
                     offset = 0;
                 }
@@ -110,6 +132,10 @@ impl Fetch for HttpFetch {
                     }
                 }
                 301 | 302 | 303 | 307 | 308 => {
+                    redirects += 1;
+                    if redirects > MAX_REDIRECTS {
+                        return Err(format!("{} redirected more than {MAX_REDIRECTS} times", shown(url)));
+                    }
                     let location =
                         header("location").ok_or_else(|| format!("{} redirected with no Location", shown(&at)))?;
                     at = redirected(&at, &location)?;
@@ -117,6 +143,5 @@ impl Fetch for HttpFetch {
                 status => return Err(format!("{} answered {status}", shown(&at))),
             }
         }
-        Err(format!("{} redirected more than {MAX_REDIRECTS} times", shown(url)))
     }
 }

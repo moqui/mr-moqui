@@ -217,7 +217,6 @@ fn a_request_with_the_apps_origin_is_the_pages_own_and_any_other_is_cross_site()
     assert_eq!(site_by_origin(Some("https://widget.example.com"), ORIGIN), "cross-site");
 }
 
-/// The derived `Sec-Fetch-Site` reaches the server, and a page's own does not.
 /// The headers one request through the proxy brought to a server.
 fn seen_by_server(path: &str, origin: &str, headers: &[(&str, &str)]) -> String {
     use std::io::{Read, Write};
@@ -280,6 +279,7 @@ fn the_shells_speech_reaches_the_gateway_with_the_key_as_its_bearer() {
     }
 }
 
+/// The derived `Sec-Fetch-Site` reaches the server, and a page's own does not.
 #[test]
 fn the_hosts_fetch_site_goes_on_and_the_pages_does_not() {
     use std::io::{Read, Write};

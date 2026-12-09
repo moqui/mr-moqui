@@ -668,6 +668,7 @@ task_test_clients() {
         name=${line%%|*}
         dir=${line#*|}
         if [ "$name" = client ]; then
+            # its tests turn on its mesh and speech features (its dev-dependency on itself), so the device speech's run here
             suite "cargo test -p moqui-client" cargo test -p moqui-client ${cargo_args[@]+"${cargo_args[@]}"}
             continue
         fi

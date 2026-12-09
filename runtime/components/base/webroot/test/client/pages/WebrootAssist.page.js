@@ -766,6 +766,39 @@ test("dictation: this device's model first, then the server's transcription, the
     assert.equal(assist.insertDictation("Show", ""), "Show");
 });
 
+// plans/Machine-Learning.md §2.10: a model downloaded in the shell's Speech dialog serves the drawer's next dictation, and a
+// failure there does not turn the device off for good
+test("dictation: the drawer asks the device again for its model, at most every few seconds", async () => {
+    const saved = { state: assist.state, at: assist.deviceCheckedAt, speech: moqui.speech };
+    let present = false;
+    let asked = 0;
+    try {
+        assist.state = Object.assign({}, saved.state, { deviceDictation: undefined });
+        assist.deviceCheckedAt = 0;
+        moqui.speech = { onDevice: () => true, models: () => { asked++; return Promise.resolve({ built: true, models: [] }); },
+            how: () => Promise.resolve(present ? "device" : "server") };
+        assert.equal(await assist.checkDeviceDictation(), false);
+        present = true;
+        assert.equal(await assist.checkDeviceDictation(), false, "not asked again so soon");
+        assist.deviceCheckedAt -= 60000;
+        assert.equal(await assist.checkDeviceDictation(), true, "the download is seen");
+        assert.equal(assist.state.deviceDictation, true);
+        assert.equal(asked, 2);
+        moqui.speech = { onDevice: () => false };
+        assert.equal(await assist.checkDeviceDictation(), false, "no speech on this device: never asked");
+    } finally {
+        assist.state = saved.state;
+        assist.deviceCheckedAt = saved.at;
+        moqui.speech = saved.speech;
+    }
+});
+
+test("reading an answer aloud: its markdown as sentences, without code, images, links' targets or marks", () => {
+    assert.equal(assist.speakableText("## Orders\n\nYou have **3 open** orders, see [the list](/apps/x).\n\n```js\nconst a = 1;\n```\n" +
+        "- First _one_\n- snake_case_name\n\n---\n![chart](/x.png)\n1. Done"), "Orders. You have 3 open orders, see the list. First one. snake_case_name. Done.");
+    assert.equal(assist.speakableText(null), "");
+});
+
 test("queued messages: Edit and Cancel post queued; the answer changes the row's text or removes it", () => {
     assert.deepEqual(assist.queuedParams("IN2", "edit", "Also that"), { inputId: "IN2", op: "edit", text: "Also that" });
     assert.deepEqual(assist.queuedParams(7, "cancel", "ignored"), { inputId: "7", op: "cancel" });

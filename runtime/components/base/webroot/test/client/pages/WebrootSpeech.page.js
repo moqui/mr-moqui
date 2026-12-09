@@ -45,6 +45,8 @@ test("the order of choice: the device's model, then the server's speech, then th
     assert.equal(speech.choose({ device: false, server: false, browser: true, browserAllowed: false }), null, "the browser's API only where the conf allows it");
     assert.equal(speech.choose({ device: false, server: false, browser: false, browserAllowed: true }), null);
     assert.equal(speech.choose(null), null);
+    // a dictation stops under the device's 5 minutes, its WAV under the gateway's default max-audio-bytes (10 MiB)
+    assert.ok(speech.maxDictationMs < 300000 && (speech.maxDictationMs / 1000) * 32000 + 44 < 10485760);
 });
 
 test("how each kind is done follows the device's models, the server's config and its refusals", async () => {
@@ -133,6 +135,22 @@ test("a long text is read a piece at a time, each made on the device while the o
         assert.ok(spoken.length >= 2, "pieces: " + spoken.length);
         assert.ok(spoken.every((call) => call[2] === "ryan" && call[1].length <= 280));
         assert.equal(played.length, spoken.length, "each piece played");
+
+        // a piece the device fails ends the reading with its error, and the piece made ahead of it is no unhandled
+        // rejection
+        const unhandled = [];
+        const note = (event) => { unhandled.push(String(event.reason && event.reason.message)); event.preventDefault(); };
+        window.addEventListener("unhandledrejection", note);
+        const realSpeak = device.speak;
+        device.speak = () => Promise.reject(new Error("the model failed"));
+        try {
+            await assert.rejects(() => speech.speak("One sentence. " + "Another one here. ".repeat(40)).done, /the model failed/);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            assert.deepEqual(unhandled, []);
+        } finally {
+            device.speak = realSpeak;
+            window.removeEventListener("unhandledrejection", note);
+        }
     } finally {
         window.AudioContext = RealContext;
     }

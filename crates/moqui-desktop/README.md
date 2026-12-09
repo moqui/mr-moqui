@@ -160,7 +160,7 @@ device key the host keeps. The full description is [docs/ui/Desktop-Client.md](.
   ([Vaults](../../docs/security/Vaults.md#the-desktop-and-mobile-apps)).
 - **Speech:** dictation and reading aloud on this computer with no node (the `speech` feature, in the default build;
   `moqui_client_tauri::speech`): the framework's model scripts staged with the shell (`shell-assets/ml/`), the models
-  in `models/` of the app data directory, downloaded from the account menu's Speech on this computer, the engine shut
+  in the node's own store (`runtime/models/`, shared with the node's mode), downloaded from the account menu's Speech on this computer, the engine shut
   down at Quit; the shell's `moqui.speech` uses it first, then the server's gateway, then the browser's where the server
   allows it ([Desktop-Client](../../docs/ui/Desktop-Client.md#speech-on-this-computer)).
 - **Crypto and calls:** the shell owns the account's chat crypto device and its calls; an app window makes no device

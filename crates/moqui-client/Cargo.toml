@@ -15,7 +15,7 @@ publish.workspace = true
 # Android app leaves it out, its USB and Bluetooth radios being the shell's own links (CM10, moqui-mesh's host link).
 # speech: speech to text and text to speech on the device (plans/Machine-Learning.md §2.10, M9, src/speech): the
 # built-in engine (moqui-ml, which brings the script engine) running the framework's model scripts the app carries, its
-# models in the app's data directory. Off by default; the desktop app turns it on (Android later, D40).
+# models in a directory the app gives (the desktop's node's store). Off by default; the desktop app turns it on (Android later, D40).
 [features]
 mesh = ["dep:moqui-mesh", "moqui-mesh/tcp", "dep:hmac"]
 mesh-serial = ["mesh", "moqui-mesh/serial"]
@@ -65,8 +65,9 @@ rustix = { workspace = true, features = ["fs"] }
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
-# The mesh path's tests (src/mesh/tests.rs) run in every `cargo test`, not only with --features mesh, on fake radios.
-moqui-client = { path = ".", features = ["mesh"] }
+# The mesh path's tests (src/mesh/tests.rs) run in every `cargo test`, not only with --features mesh, on fake radios;
+# the device speech's (src/speech/tests.rs) likewise, on fake scripts and a fake fetch (`./moq test-clients client`).
+moqui-client = { path = ".", features = ["mesh", "speech"] }
 moqui-mesh = { workspace = true, features = ["fake"] }
 # The test servers' certificates of the TLS proofs (src/tls_tests.rs), as the host's tests make theirs.
 rcgen = { workspace = true }

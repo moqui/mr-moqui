@@ -524,8 +524,8 @@ The desktop app with its own node runs everything here in the node, in process. 
 started) it runs the framework's speech models itself for dictation and reading aloud (plans §2.10, M9;
 `crates/moqui-client/src/speech`, the commands in moqui-client-tauri's `speech`): the same engine, catalog and store
 with no facade, conf or database. Its scripts are the framework's `ml/` staged with the app's shell, only the catalog's
-`stt` and `tts` models with the framework's scripts are offered, and the models live in the app's data directory
-(`models/`), downloaded only when the person agrees in the shell (the size, licence and attribution shown first) and
+`stt` and `tts` models with the framework's scripts are offered, and the models live in the node's own store
+(`runtime/models/` of the app's data directory for the bundled runtime, shared with the node's mode), downloaded only when the person agrees in the shell (the size, licence and attribution shown first) and
 fetched over the client's own HTTP client, https only, resumed and checked as `moqui models fetch` does. The engine
 takes two session threads, keeps a model loaded for 10 minutes, picks its device by `auto`, and shuts down with the app.
 How the shell chooses between it, the server's gateway and the browser is [Desktop-Client, Speech on this

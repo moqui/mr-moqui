@@ -7,7 +7,7 @@
  *      speech_transcribe, speech_speak and speech_models), when a model of the kind is downloaded;
  *   2. the server's speech: its gateway's /llm/v1/audio/transcriptions and /llm/v1/audio/speech (the aliases transcribe
  *      and speak; the app's host adds the account's key as the bearer), when the server's client config says its
- *      gateway is on and the server has not refused it this session;
+ *      gateway is on and takes this account's key, and the server has not refused it this session;
  *   3. the browser's or the platform's speech API (SpeechRecognition, speechSynthesis), only where the server's conf
  *      allows it (llm-facade/assist@browser-dictation, off by default: the audio may go to the vendor).
  *
@@ -28,6 +28,9 @@
     const PATH = { transcribe: "/llm/v1/audio/transcriptions", speak: "/llm/v1/audio/speech" };
     // the longest piece one speak sends: a sentence or a few, so the first audio comes soon
     const PIECE_CHARS = 280;
+    // the longest dictation a page records: under the device's 5 minutes (moqui_client::speech::MAX_TRANSCRIBE_SECONDS),
+    // with room for the recorder's stop; its WAV (9.4 MB) is also under the gateway's default max-audio-bytes
+    const MAX_DICTATION_MS = 295 * 1000;
 
     // what the server offers (configure): its gateway's speech, and whether the browser's API may stand in
     const settings = { server: false, browserDictation: false };
@@ -243,12 +246,14 @@
             handle.via = via;
             if (!via) throw new Error("No reading aloud is set up here");
             if (via === "browser") return browser();
-            // each piece made while the one before plays
-            let next = list.length ? make(via, list[0]) : Promise.resolve(null);
+            // each piece made while the one before plays; one made ahead and never played (a piece before it failed, or
+            // the reading stopped) is not an unhandled rejection
+            const ahead = (promise) => { promise.catch(() => {}); return promise; };
+            let next = ahead(list.length ? make(via, list[0]) : Promise.resolve(null));
             const step = (i) => {
                 if (stopped || i >= list.length) return Promise.resolve();
                 const made = next;
-                next = i + 1 < list.length ? made.then(() => make(via, list[i + 1])) : null;
+                next = i + 1 < list.length ? ahead(made.then(() => make(via, list[i + 1]))) : null;
                 return made.then(play).then(() => step(i + 1));
             };
             return step(0);
@@ -259,8 +264,9 @@
         return handle;
     };
 
-    // What the server offers ({gateway, browserDictation} of clientConfig.server.features.speech); a new account's
-    // config clears the refusals.
+    // What the server offers ({gateway, browserDictation} of clientConfig.server.features.speech: gateway is true only
+    // when the gateway is on and takes this account's key, so a server whose require-client refuses the key is skipped
+    // without a refused call); a new account's config clears the refusals.
     const configure = (features) => {
         const given = features || {};
         settings.server = given.gateway === true;
@@ -270,6 +276,8 @@
 
     moqui.speech = Object.freeze({
         choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k,
+        // the longest recording transcribe takes: a page's dictation stops there
+        maxDictationMs: MAX_DICTATION_MS,
         // the device's models and their changes (the shell's Speech dialog): a download is the person's choice
         models: (refresh) => models(refresh !== false),
         download: (id) => (host() ? Promise.resolve(host().download(id)).finally(() => models(true)) : Promise.reject(new Error("No speech on this device"))),

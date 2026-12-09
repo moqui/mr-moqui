@@ -7677,7 +7677,8 @@ const chatComposer = {
         },
         removeFile(file) { this.files = this.files.filter((item) => item !== file); },
         // ---- dictation (moqui.speech): recorded until Stop, then its text inserted; the browser's recognizer inserts as it
-        // hears; at most VOICE_MAX_MS ----
+        // hears; a recording at most what transcribe takes (moqui.speech.maxDictationMs, under the device's 5 minutes; a
+        // voice note keeps VOICE_MAX_MS) ----
         toggleDictation() {
             if (this.dictation) { this.stopDictation(true); return; }
             if (this.dictationBusy || !moqui.speech) return;
@@ -7695,7 +7696,8 @@ const chatComposer = {
                 return navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
                     if (this.gone) { stream.getTracks().forEach((track) => track.stop()); return; }
                     const recorder = new window.MediaRecorder(stream);
-                    const dictation = { recorder, stream, chunks: [], keep: false, timer: setTimeout(() => this.stopDictation(true), VOICE_MAX_MS) };
+                    const longest = Math.min(VOICE_MAX_MS, moqui.speech.maxDictationMs || VOICE_MAX_MS);
+                    const dictation = { recorder, stream, chunks: [], keep: false, timer: setTimeout(() => this.stopDictation(true), longest) };
                     recorder.ondataavailable = (event) => { if (event.data && event.data.size) dictation.chunks.push(event.data); };
                     recorder.onstop = () => this.dictationStopped(dictation, language);
                     this.dictation = dictation;
