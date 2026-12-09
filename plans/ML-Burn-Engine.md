@@ -1,8 +1,9 @@
 # The built-in engine on Burn
 
-Status 2026-12-08: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
-§7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle
-stays the engine, Burn's backends are build options. Open: what §7 lists. The user's direction after the Burn spike
+Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
+§7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
+the engine, Burn's backends are build options. Open: what §7 lists, decided 2026-12-09 (BE6 to BE9), and open point 4
+(`burn-cuda` and `ring`). The user's direction after the Burn spike
 ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
 type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
 quantized LLMs on the CPU (slower there is an accepted trade). Burn becomes the engine, and candle goes, if it runs them
@@ -184,6 +185,10 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 | BE3 | Burn's CUDA keeps TF32 for f32 matrix products (CubeCL's own choice; open point 5), and the tests widen for it rather than a fork of cubecl-cuda keeping f32 exact | The user's, 2026-12-08 |
 | BE4 | Burn's CUDA and Vulkan are built without autotune (Metal keeps it): its winners, kept for a bucket of shapes, failed on other shapes of it on CUDA (a matmul in the tiny codec's stream, flash attention on a decode step), and at the level that tunes each shape for itself a stream's partials waited seconds for it; without it nothing failed and CUDA's ASR ran best from the first run (§7) | The user's, 2026-12-08 |
 | BE5 | The packages: candle stays the default engine, with the CPU in every build and Metal (with Accelerate) in every macOS build, `auto` taking Metal there; candle's CUDA (`cuda`) and Burn's backends (`burn`, `burn-vulkan`, `burn-cuda`, `burn-metal`) are build options in no package, any of them supported by build config; `burn-vulkan` the one recommended, for AMD and Intel GPUs. Burn's `vulkan` takes an integrated GPU where there is no discrete one, `auto` a discrete GPU alone (docs/Build-Test.md, A Burn build) | The user's, 2026-12-08 |
+| BE6 | TTS at f16 (NaN in the code predictor on Vulkan): the real TTS test runs at f16 on candle's CUDA first; if it fails there too the model does not run in f16 and `qwen3_tts.js` loads at f32 when f16 is asked (with a warning), else only on Burn, and the issue goes to §6 | The user's, 2026-12-09 |
+| BE7 | TTS on Burn's CUDA at bf16 speaking long: the speak test with several seeds first; if bf16 is reliably long, TTS loads at f32 on Burn's CUDA unless a dtype is set, else the point closes | The user's, 2026-12-09 |
+| BE8 | Burn's per-operation overhead (open point 2), bounded: no read-back of index tensors to the host (`index_select`, `gather`, `embedding`, scatter) with the bounds still held, then one decode step profiled on CUDA and Vulkan and the numbers recorded; no fused CubeCL kernels | The user's, 2026-12-09 |
+| BE9 | The test recordings (fox16k.wav and tts_ryan.wav, lost with target/ml-ref on both machines): a public recording (public domain, else CC-BY with attribution) in fox16k's place and tts_ryan made again, both committed under `crates/moqui-ml/testdata`, and every reference made from them made again, the Opus copy (`testdata/fox16k.opus`, used by the ASR, M0b and moqui-host tests) with them | The user's, 2026-12-09 |
 
 ## 5. Open points
 
@@ -192,8 +197,9 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
    (23 gzipped), `burn-cuda` 142 (45). **Decided 2026-12-08 (BE5):** candle stays the engine; candle's CUDA and every
    Burn backend are build options, `burn-vulkan` recommended for AMD and Intel GPUs.
 2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
-   script's own chains, or more fused blocks. Measured again on Linux without autotune: an ASR decode step of about 100
-   bindings 26 ms on Burn's CUDA against candle's 4, a reranked pair 41 ms against 11.
+   script's own chains, or more fused blocks. Measured again on Linux without autotune: an ASR decode step of about
+   100 bindings 26 ms on Burn's CUDA against candle's 4, a reranked pair 41 ms against 11. **Decided 2026-12-09
+   (BE8):** the bounded fix and a profile.
 3. Metal on the Mac desktop: Burn's `metal` against candle's: measured (§3, "B5 on the Mac"): candle's is faster but
    on long batches; the Mac's builds stay candle unless the user decides otherwise.
 4. `burn-cuda` and `ring`: Burn's CUDA backend links LLVM through cubecl-llvm, whose build dependency
@@ -301,10 +307,10 @@ queries scaled first; `testdata::half_dtype` for a GPU without bf16.
 
 Open:
 
-- **TTS at f16** gives NaN or infinite logits in the code predictor on Vulkan (its one half precision; not the
+- **TTS at f16** (BE6) gives NaN or infinite logits in the code predictor on Vulkan (its one half precision; not the
   attention's QK^T, checked with the queries scaled first). The real TTS tests skip f16. A GPU without bf16 loads TTS
   at f32 unless f16 is asked for; the script could refuse f16 for the talker.
-- **TTS on Burn's CUDA at bf16** speaks the real test's sentence for 9.8 s where 3 to 8 are expected (the end of
+- **TTS on Burn's CUDA at bf16** (BE7) speaks the real test's sentence for 9.8 s where 3 to 8 are expected (the end of
   speech comes late; f32 speaks it in 5.6 s): bf16 with TF32's products drifts the talker. Its teacher-forced logits
   agree 363 of 384 (the bound 94%).
 - **Fixed 2026-12-08: a session's worker outlived it.** `Session` and `Engine` dropped without waiting for the worker,
@@ -319,7 +325,8 @@ Open:
   (the fusion guard on RADV too); the real embedder matches the reference but at 1.1 texts/s (f32) and 2.6 (f16)
   against Flex's 9, and ASR at f32 lost the device (its weights past the GPU's 2 GB). So `auto` keeps to a discrete
   GPU (BE5).
-- The audio libraries' real encoder test (needs `target/ml-ref/audio/fox16k.wav`, not on this machine).
+- The audio libraries' real encoder test (needs `target/ml-ref/audio/fox16k.wav`, lost on both machines): new
+  recordings committed (BE9), the committed Opus copy `testdata/fox16k.opus` made again from the new one.
 
 Checks at the end: `scripts/check-packages.sh` with nvcc on `PATH` passes (`burn-cuda` and candle's `cuda` linted);
 `./moq test-framework` passes but `cargo test --workspace`, whose failures with `--no-fail-fast` are moqui-client's

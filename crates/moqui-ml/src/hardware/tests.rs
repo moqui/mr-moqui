@@ -99,7 +99,7 @@ fn nvidia_smi_rows_and_the_hints() {
         "{lines:?}"
     );
     assert!(
-        lines[2].starts_with("AMD GPU (card1): usable by the burn engine's Vulkan when it is a discrete GPU"),
+        lines[2].starts_with("AMD GPU (card1): usable by the burn engine's Vulkan (ml@engine burn; ml@device auto"),
         "{lines:?}"
     );
 }

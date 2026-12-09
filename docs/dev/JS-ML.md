@@ -281,10 +281,11 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 ## Devices
 
-`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default, compiles}`; the
-session's is `default`. `compiles` is true for a device that compiles its kernels at run time (Burn's GPUs: CubeCL
-compiles each new kernel on first use, and on Metal autotunes it, kept on disk under the models location's `.kernels`), where a
-model's load runs its common shapes once so its first call is not the slow one. The hardware detection may add to
+`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default, accelerate, compiles}`;
+the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. `compiles` is true for a
+device that compiles its kernels at run time (Burn's GPUs: CubeCL compiles each new kernel on first use, and on Metal
+autotunes it, kept on disk under the models location's `.kernels`), where a model's load runs its common shapes once
+so its first call is not the slow one. The hardware detection may add to
 each entry.
 
 The devices are of the session's tensor engine, `ml@engine` ([Built-in models](../ai/Built-In-Models.md#the-engine-and-its-settings)):

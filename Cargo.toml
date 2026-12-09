@@ -535,8 +535,8 @@ sasl = { version = "0.5", default-features = false }
 serialport = { version = "4.10", default-features = false }
 
 # --- moqui-ml (plans/Machine-Learning.md §2.1, §2.1.1) ---
-# The inference runtime, the only one (D9): tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant
-# loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
+# The inference runtime, the default one (D9 as revised by plans/ML-Burn-Engine.md BE5; Burn's is a build option):
+# tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
 # candle-transformers is not linked: its models are references for model scripts, not code we call.
 candle-core = { version = "0.11.1", default-features = false }
 # The fused norms, softmax and RoPE kernels candle has (moqui-ml src/ops). The same release as candle-core.

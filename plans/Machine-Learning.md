@@ -1,11 +1,15 @@
 # Machine learning
 
-Status 2026-12-06: plan; being built through M6 (Qwen3 defaults, D30 to D33). This is the machine learning half of the first pass of 2026-12-05; the other half
-is [Media](Media.md). It was split, corrected and widened the same day after a review against the code. The direction
-and the decisions of §5 are the user's of 2026-12-05:
+Status 2026-12-09: M0b and M5 to M6 built (2026-12-06, the Qwen3 defaults, D30 to D33), checked on Linux with CUDA
+(2026-12-07, §6 point 5); the engine on Burn as a build option ([ML-Burn-Engine](ML-Burn-Engine.md), BE5). Next, in
+order (D37): M6's lead (D38), M7, M8, M9 and M11, with the CPU's speech measured at reduced precision (D35). This is the
+machine learning half of the first pass of 2026-12-05; the other half is [Media](Media.md). It was split, corrected
+and widened the same day after a review against the code. The direction and the decisions of §5 are the user's of
+2026-12-05:
 
-- candle as the only inference runtime (the spike's binary size is in §2.1.1), in a crate `moqui-ml`, with each model
-  a JavaScript model script on `ec.ml`, an API with PyTorch's names (§2.1.2, §2.1.3).
+- candle as the inference runtime (the spike's binary size is in §2.1.1; the only one as first decided, since
+  2026-12-08 the default one with Burn's backends as build options, BE5), in a crate `moqui-ml`, with each model a JavaScript model script on `ec.ml`, an API
+  with PyTorch's names (§2.1.2, §2.1.3).
 - The built-in engine is an alternative to an external ML environment, for the common light work: embeddings,
   classification, speech to text, text to speech, and chat models where they are fast enough.
 - Built-in models are set up in the same System area as endpoint models: a model file or directory, the script that
@@ -36,23 +40,23 @@ Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design)
 
 ## 1. What is there
 
-Read from the code on 2026-12-05.
+Read from the code on 2026-12-05, and brought up to date on 2026-12-09 with what M5 to M6 built (§3).
 
 | Area | Now | Where |
 | --- | --- | --- |
 | The LLM facade | `llm-facade` has `endpoint` (a server, with a `protocol`: `chat-completions`, `responses`, `anthropic-messages`, `fake` or, since batch 2C, `local` for the built-in engine; a `local` flag meaning the data stays on site), `model` (on an endpoint) and `bind` (a feature to a model). Features are free text; the code resolves `assist`, `title`, `summarize`, `classify`, `ai-field`, `embed`, `transcribe`, `transcribe-live`, `speak` and `text-action`. Database rows (`LlmEndpoint`, `LlmModel`, `LlmFeatureBinding`) override the conf by id. The `fake` protocol answers in process. Speech and embeddings build their own HTTP calls and do not go through the `Protocol` trait. | `crates/moqui-llm/src/conf.rs`, `provider/mod.rs`, `registry.rs`; `LlmEntities.xml` |
-| System screens | System › LLM and Agents › Models: boxes Endpoints, Models and Feature Bindings, with detail screens. This is where an admin points the server at a llama-server, vLLM or other OpenAI-compatible endpoint. No screen for embeddings or speech settings. | `System/Llm/Models.xml`, `Models/ModelList.xml` |
-| The gateway | `/llm/v1` answers `/models`, `/chat/completions`, `/responses` and `/embeddings`, with keys, clients and quotas. Audio routes are not built. | `crates/moqui-llm/src/gateway.rs`; [Gateway](../docs/ai/Gateway.md) |
-| Speech to text | The `transcribe` binding: an OpenAI-compatible `/v1/audio/transcriptions` endpoint, behind `org.moqui.call.SpeechServices.transcribe#Audio` and `get#SpeechProvider`. It serves Assist's dictation, live captions, voicemail transcripts and chat voice notes. Since batch 2C the binding may name a model on the `local` endpoint (the built-in engine, `crates/moqui-llm/src/local`), which hears the audio decoded to 16 kHz in process; until the engine is wired in only its fake engine answers, any other model `notBuiltIn`. The `speech-local` stub and `calls/captions@provider` are gone. | `crates/moqui-llm/src/speech.rs`, `local/`; `crates/moqui-core/src/llm_hooks.rs` |
-| Captions | Each leg's own audio, gated by level (−50 dBov), cut at a 600 ms pause or at `calls/captions@chunk-seconds` (5), resampled to 16 kHz and sent as a WAV. Two chunks at once, a queue of six, 20 s each. They run on the call's media node. The notice's provider label and its `local` flag come from the `transcribe-live` binding's endpoint, else the `transcribe` one's (batch 2C). The agent's own voice is a leg and is captioned too. | `crates/moqui-host/src/rtc/captions.rs`; `CallCaptions.js`; [WebRTC, Captions](../docs/interfaces/WebRTC.md#captions) |
-| Text to speech | None. Phone prompts, the IVR and queue places are tones or the admin's recordings. | [Future-Plans](Future-Plans.md#comms) |
-| Voice agents | A `CltAgent` leg joins a call and talks to an external speech worker over `ws://` only (the agent bridge): the room's mix less the agent at 16 kHz in 20 ms frames in, PCM at 24 kHz out, `say` and `clear`, visemes, the played clock. The worker makes every speech event (`turn.final`, `vad.*`, `barge`, `say.*`); the server forwards them. No worker ships. | [Call-Agent](../docs/interfaces/Call-Agent.md); `crates/moqui-host/src/rtc/agent.rs` |
-| Assist in calls | The presenter is built (AP1 to AP3). Voice (AP7) is not: spoken requests from directors' captions, the `speak` binding and the speech worker. | [Assist-Presenter §2.13](archive/Assist-Presenter.md#213-voice); [Future-Plans](Future-Plans.md#assist-presenter) |
+| System screens | System › LLM and Agents › Models: boxes Endpoints, Models and Feature Bindings, with detail screens. This is where an admin points the server at a llama-server, vLLM or other OpenAI-compatible endpoint. Since M5a a Built-in page beside them: the hardware, installed models, the catalog, a model added from disk with its confirmed script (§2.4). | `System/Llm/Models.xml`, `Models/ModelList.xml`, `Models/BuiltIn.xml` |
+| The gateway | `/llm/v1` answers `/models`, `/chat/completions`, `/responses`, `/embeddings`, and since M5b `/audio/transcriptions` and `/audio/speech` for endpoint and local models, with keys, clients and quotas. | `crates/moqui-llm/src/gateway.rs`; [Gateway](../docs/ai/Gateway.md) |
+| Speech to text | The `transcribe` binding: an OpenAI-compatible `/v1/audio/transcriptions` endpoint, behind `org.moqui.call.SpeechServices.transcribe#Audio` and `get#SpeechProvider`. It serves Assist's dictation, live captions, voicemail transcripts and chat voice notes. Since batch 2C the binding may name a model on the `local` endpoint (the built-in engine, `crates/moqui-llm/src/local`), which hears the audio decoded to 16 kHz in process: Qwen3-ASR on the engine (`ml/qwen3_asr.js`), batch and live, or the fake engine in tests. The `speech-local` stub and `calls/captions@provider` are gone. | `crates/moqui-llm/src/speech.rs`, `local/`; `crates/moqui-core/src/llm_hooks.rs` |
+| Captions | Each leg's own audio, gated by level (−50 dBov), cut at a 600 ms pause or at `calls/captions@chunk-seconds` (5), resampled to 16 kHz and sent as a WAV. Two chunks at once, a queue of six, 20 s each. They run on the call's media node. The notice's provider label and its `local` flag come from the `transcribe-live` binding's endpoint, else the `transcribe` one's (batch 2C). Chunks start with the 200 ms before the gate opened (`voice::PRE_ROLL`). The agent's own voice is a leg and is captioned too (until M7). | `crates/moqui-host/src/rtc/captions.rs`; `CallCaptions.js`; [WebRTC, Captions](../docs/interfaces/WebRTC.md#captions) |
+| Text to speech | Since M5b the `speak` binding, `SpeechServices.speak#Text` and `stream#Speech`, and prompts from text (voicemail, IVR, queue places, the recording notice) cached by text, voice and model; Qwen3-TTS on the engine (`ml/qwen3_tts.js`). | `SpeechServices.xml`; `crates/moqui-llm/src/speak.rs`; [Built-In-Models](../docs/ai/Built-In-Models.md) |
+| Voice agents | A `CltAgent` leg joins a call and talks to an external speech worker over `ws://` only (the agent bridge): the room's mix less the agent at 16 kHz in 20 ms frames in, PCM at 24 kHz out, `say` and `clear`, visemes, the played clock. The worker makes every speech event (`turn.final`, `vad.*`, `barge`, `say.*`); the server forwards them. Since M6 the built-in worker runs in process with `calls/agent@url` `local:` (`hear` `turns` or `barge`), over a channel pair. | [Call-Agent](../docs/interfaces/Call-Agent.md#the-built-in-worker); `crates/moqui-host/src/rtc/agent.rs`, `rtc/transport.rs`, `rtc/worker/` |
+| Assist in calls | The presenter is built (AP1 to AP3), and so are the `speak` binding and the speech worker (M5b, M6). The assistant's name (`ASSIST_NAME`) and the matcher that hears it (`moqui_llm::name::addressed`, `wake_name`) are built. Voice (AP7, M7) is not: spoken requests from directors' captions answered aloud. | [Assist-Presenter §2.13](archive/Assist-Presenter.md#213-voice); [Future-Plans](Future-Plans.md#assist-presenter) |
 | Transcripts | `CallTranscript` rows from captions when `calls/captions@store` is true, kept for `calls/captions@retention-days` (30), and voicemail transcripts. Nothing transcribes a call recording, and no transcript becomes a document. A recording has a notice and consent (`calls/recording@ack-required`); captions have only a notice. | `CallEntities.xml` `CallTranscript`; [Call-Recording](../docs/interfaces/Call-Recording.md#the-notice-and-consent) |
-| Local models | None in process. Semantic Find's embedder is the `embed` binding (`search-facade/semantic@embedder` `llm`), in the guide's example an external `llama-server`. No inference crate in the workspace, and no rayon: `image`'s is turned off on purpose. | [Semantic-Find](../docs/ui/Semantic-Find.md); `crates/moqui-llm/src/embed.rs`; `Cargo.toml` |
-| The script engine | quickjs-oxide, the project's fork, a git dependency wrapped by moqui-core's `script` module; no crate of its own wraps it. An interpreter with no JIT; a host call costs 0.25 to 0.5 µs ([Profiling4](Profiling4.md)). A runtime is not `Send`: one thread each. The collector is mark-sweep, and host data counts as 0 bytes on its heap. Typed arrays exist in the engine, but only `Uint8Array` crosses to the host, by copy. `script/standalone.rs` is a runtime with no `ec`, a heap cap and an interrupt. A script module's value lives only for the run that loaded it. | `crates/moqui-core/src/script/`; [JS-Service-Scripts](../docs/dev/JS-Service-Scripts.md#script-modules) |
-| Audio code | Opus encode and decode, the resampler for any rates, the Ogg Opus writer and reader, the WAV reader and writer and decoding a WAV or Ogg Opus file at a chosen rate are in `moqui-audio` (moved there in M5 from moqui-rtc and moqui-host's `sip` and captions, which use it). No FFT anywhere. | `crates/moqui-audio/src/` |
-| Hardware | The server reads core count, memory and load on Linux only. No CPU model, no SIMD features, no GPU. | `crates/moqui-core/src/context/resources.rs` |
+| Local models | Since M5 `moqui-ml` (candle; Burn as a build option, BE5) under the `ml` feature, with rayon for it alone; the four Qwen3 scripts and their libraries in the framework's `ml/`, the catalog, the store and `moqui models`. Semantic Find's embedder is the `embed` binding, local or an endpoint. | `crates/moqui-ml`; `runtime/components/base/framework/ml/`; [Built-In-Models](../docs/ai/Built-In-Models.md); [Semantic-Find](../docs/ui/Semantic-Find.md) |
+| The script engine | quickjs-oxide, the project's fork, a git dependency wrapped by moqui-core's `script` module; no crate of its own wraps it. An interpreter with no JIT; a host call costs 0.25 to 0.5 µs ([Profiling4](Profiling4.md)). A runtime is not `Send`: one thread each. The collector is mark-sweep; since M5 (a9891d799) host objects declare their external bytes, so tensors press it (D25). Typed arrays cross to `ec.ml` (`Float32Array`, `Int32Array`, `Uint8Array`, one copy); elsewhere only `Uint8Array` crosses, by copy. `script/standalone.rs` is a runtime with no `ec`, a heap cap and an interrupt. A script module's value lives only for the run that loaded it. | `crates/moqui-core/src/script/`; [JS-Service-Scripts](../docs/dev/JS-Service-Scripts.md#script-modules) |
+| Audio code | Opus encode and decode, the resampler for any rates, the Ogg Opus writer and reader, the WAV reader and writer and decoding a WAV or Ogg Opus file at a chosen rate are in `moqui-audio` (moved there in M5 from moqui-rtc and moqui-host's `sip` and captions, which use it). The FFT, STFT and mel are moqui-ml's. | `crates/moqui-audio/src/`; `crates/moqui-ml/src/audio/` |
+| Hardware | The server reads core count, memory and load on Linux (`resources.rs`). Since M5a moqui-ml's hardware report adds the CPU's model, cores and SIMD features, memory on Linux (held to the cgroup's limit) and macOS, and the GPUs from Metal, `nvidia-smi` and `/sys/class/drm`; `moqui models hardware` prints it. Windows gives only logical cores and SIMD features. | `crates/moqui-core/src/context/resources.rs`; `crates/moqui-ml/src/hardware/` |
 | A cluster | A node's role is about edge and front only. A media node is one with `media-server@enabled`; a call is pinned to it. Nothing sends a service to the node that has a model or a GPU. | [WebRTC](../docs/interfaces/WebRTC.md); [Run-Deploy](../docs/Run-Deploy.md) |
 | Desktop and mobile | The desktop app is one binary that runs a node in process or as a sidecar, or is a client of a server; it links moqui-core and the script engine in every mode. The Android app is a client; its Rust core links neither and runs no JavaScript. It builds for arm64-v8a and x86_64. Offline map packages show the download pattern (asked, removable, and on the phone the user's choice of unmetered networks only). | [Desktop-Client](../docs/ui/Desktop-Client.md); `crates/moqui-desktop/README.md`; [Mobile-Client](../docs/ui/Mobile-Client.md#offline-map-packages) |
 | Knowledge and Files | Knowledge is the wiki's spaces (`WikiServices.xml`: `update#WikiPage`, `ensure#UserNotesSpace` for a private space); Files is the drives (`FileServices.xml`: `save#Text`, `ensure#PersonalDrive`). Both are indexed for search. | [Revision-Management](../docs/data/Revision-Management.md) |
@@ -66,7 +70,9 @@ D3, D9 and D10.
 - **The crate.** A new crate `moqui-ml` (CC0, permissive dependencies only) in the static graph of the server, the
   desktop app and the Android app. It binds to quickjs-oxide itself and does not depend on moqui-core, so the Android
   app can link it.
-- **What is native.** The compiled part is candle and a small set of native operations around it.
+- **What is native.** The compiled part is candle, and Burn in a `burn` build, behind one engine-enum tensor type
+  chosen at run time (`ml@engine`; [ML-Burn-Engine](ML-Burn-Engine.md)), and a small set of native operations around
+  it.
 - **What is script.** Each model's wiring is a JavaScript model script, written against `ec.ml`, an API with PyTorch's
   names. A new model, or a fix to one, is a script and its weights, not a new binary.
 - **Users.** Embeddings for Semantic Find and classification are the first (§2.5), then speech (§2.6), then small
@@ -86,7 +92,7 @@ D3, D9 and D10.
 
 | Native, in `moqui-ml` | Script, a model script |
 | --- | --- |
-| candle's tensors and operations on CPU (CUDA and Metal in GPU builds), quantized matrix multiplies | Each model's architecture: which layers, in what order, with which settings |
+| candle's tensors and operations on CPU (Metal in every macOS build, CUDA a build option; Burn's Flex, Vulkan, CUDA and Metal as build options, BE5), quantized matrix multiplies | Each model's architecture: which layers, in what order, with which settings |
 | Fused blocks where a script would make too many calls: attention with a key/value cache, RoPE, RMSNorm and LayerNorm, an LSTM, softmax, sampling | The weight names (a checkpoint's own, read as they are) |
 | Audio analysis: an FFT, mel spectrogram, STFT and inverse STFT. Decoding (WAV, Ogg Opus) and resampling come from the shared audio crate (below) | Decoding loops: greedy, beam, transducer, codebook and flow steps; streaming state |
 | Tokenizers (`tokenizer.json`, or the vocabulary in a GGUF), chat templates, the safetensors and GGUF loaders, the model store (§2.3) | Text and audio before and after: normalizing numbers for speech, joining segments |
@@ -99,22 +105,26 @@ D3, D9 and D10.
 - **No GPL in the path.** A text to speech model that needs espeak-ng (GPL-3.0) for grapheme to phoneme is not a
   default, and espeak-ng is not linked or run. If a needed language has no other way, that model's phonemizer is a
   later `mr-gpl-helper` subcommand, decided then.
-- **Inference: candle only** (D9). `candle-core` and `candle-nn` 0.11 (MIT OR Apache-2.0, pure Rust, by Hugging Face).
-  - **No other runtime.** No ONNX Runtime (`ort`), burn or tract, and no native library to ship on any platform.
+- **Inference: candle by default** (D9 as revised by ML-Burn-Engine BE1 and BE5). `candle-core` and `candle-nn` 0.11
+  (MIT OR Apache-2.0, pure Rust, by Hugging Face).
+  - **Burn as a build option.** Burn 0.22 runs the same scripts with `ml@engine burn` in a build with its `burn`,
+    `burn-vulkan`, `burn-cuda` or `burn-metal` feature, none of them in a package (BE5). No ONNX Runtime (`ort`) or
+    tract, and no native library to ship on any platform.
   - **candle-transformers** holds candle's models, which here are references for writing scripts, not code we call.
     The loaders are in candle-core. M0b measures the build without candle-transformers, with its few quantized-layer
     and sampling helpers written in `moqui-ml`: fewer crates and a shorter build if it holds.
   - **Hardware.** The packages build candle's CPU path (its own SIMD matrix code, `gemm`, threads on rayon).
-  - **GPU builds.** CUDA (`cuda`) and Metal (`metal`) are build features: Metal on the macOS desktop app; CUDA for a
-    server build the operator makes where the toolkit is (`nvcc`); the packages CI builds stay CPU only (D19), and
-    Build-Test gets the steps. candle has no Vulkan or other backend, so an AMD or Intel GPU is not used; System says
-    so (§2.4).
+  - **GPU builds.** Metal (with Accelerate) is in every macOS build, desktop and server (D34). CUDA (`cuda`) is a
+    build option for a server the operator builds where the toolkit is (`nvcc`); the other packages CI builds are CPU
+    only (D19), and Build-Test has the steps. candle has no Vulkan backend; an AMD or Intel GPU is used by Burn's
+    Vulkan in a `burn-vulkan` build (the Burn option recommended, BE5): a discrete one by `auto`, an integrated one
+    only by `ml@device vulkan`. System says which (§2.4).
   - **Accelerate on macOS.** candle's `accelerate` feature uses the system's own library for the CPU path, with
     nothing to ship. M0b measured it (§2.3): it speeds up whatever multiplies many rows at once (a 253-token
     document 2.4x, the reranker 2x, ASR's encoder and prefill: a turn's final 725 ms against 1,322, TTS's codec 16 ms
     a frame against 28), leaves batch-1 decode steps as they were (bound by memory), and slows only very short texts
-    (5-token texts 16 a call: 13.6/s against 36.8). M0b suggests `accelerate` on by default in the macOS builds,
-    desktop and server, with Metal preferred where the desktop has it.
+    (5-token texts 16 a call: 13.6/s against 36.8). Decided (D34) and built (63a3043f8): `accelerate` and Metal in
+    every macOS build, desktop and server, `auto` taking Metal.
   - **Never MKL.** Intel MKL (`mkl`) is never on: its licence is Intel's, not an open one.
   - **Precision.** On a CPU candle computes in f32, so a half-precision checkpoint takes about twice its file size in
     memory. Quantization is GGUF's k-quants, for matrix multiplies only; an int8 safetensors or ONNX file is not
@@ -295,8 +305,8 @@ D10.
   `worker` can later run the engine in a child process of the same binary (`moqui ml-worker`) for a server with large
   models or a GPU driver to distrust.
 - **Conf:**
-  `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb idle-unload-minutes device isolation/>`.
-  `device` is `cpu`, `cuda`, `metal` or `auto`.
+  `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb idle-unload-minutes engine device isolation/>`.
+  `engine` is `candle` (the default) or `burn`; `device` is `cpu`, `cuda`, `metal`, `vulkan` (Burn only) or `auto`.
 
 ### 2.2 Local models are endpoints
 
@@ -499,10 +509,12 @@ is made in one screen.
   - the CPU's model, physical and logical cores, and SIMD features (AVX2, AVX-512, NEON);
   - total and available memory;
   - each GPU by name with total and free memory, and whether this build uses it: a CUDA card on a CUDA build, Metal on
-    macOS (its memory is the system's);
-  - what this binary was built with (`cpu`, `cuda`, `metal`, `accelerate`);
-  - for an NVIDIA card on a CPU-only build, a line saying a CUDA build would use it; for an AMD or Intel GPU, that the
-    engine does not use it.
+    macOS (its memory is the system's); a GPU Burn's backends can use is named in the hints, not marked used;
+  - what this binary was built with (`cpu`, `metal`, `cuda`, `accelerate`, and Burn's `burn`, `burn-cuda`,
+    `burn-vulkan`, `burn-metal`);
+  - for an NVIDIA card on a build without CUDA, a line saying a CUDA build would use it (or, in a `burn-cuda` or
+    `burn-vulkan` build, that the burn engine can); for an AMD or Intel GPU, that only Burn's Vulkan uses it, in a
+    `burn-vulkan` build (a discrete one by `auto`, an integrated one by `ml@device vulkan`).
 - **Installed.** Each model's mode, size, quantization, device, whether it is loaded, the memory it holds, the features
   bound to it, and Load, Unload and Remove.
 - **Catalog.** Each model with its licence and attribution, shown before Download; progress while it fetches.
@@ -515,11 +527,14 @@ is made in one screen.
   what each model does here.
 - **Bind.** A model is bound to a feature from here; it writes the same `LlmFeatureBinding` the Models page edits.
 
-**Detection.** `moqui-core`'s `context/resources.rs` reads memory and cores on Linux only. M5a adds the CPU's model
-and features and memory on macOS and Windows, and the GPUs: through candle's own device calls in a GPU build, and by
-asking the system otherwise (to settle in M5a: a crate such as `sysinfo` if `deny.toml` takes it, `nvidia-smi` when it
-is on the `PATH`, `/sys/class/drm` on Linux). `moqui models hardware` prints the same, and `ec.ml.devices()` gives it
-to a script.
+**Detection** (built in M5a, `crates/moqui-ml/src/hardware/`). `moqui-core`'s `context/resources.rs` still reads
+memory and cores on Linux only; moqui-ml's report adds the CPU's model and SIMD features (`std::arch`'s run-time
+detection), memory on macOS (`sysctl`, `vm_stat`) and on Linux held to a cgroup v2 limit, and the GPUs: the Metal
+device in a metal build, Apple's GPU otherwise on Apple silicon, NVIDIA cards by `nvidia-smi` when it is on the `PATH`,
+and the DRM cards of `/sys/class/drm` on Linux (amdgpu's VRAM). No `sysinfo`; Windows gives only the logical cores and
+SIMD features (no CPU model, physical cores, memory or GPUs). `moqui models hardware` prints the same, and
+`ec.ml.devices()` gives a script the session engine's devices as `{name, kind, default, accelerate, compiles}`
+(`vulkan` among them on Burn).
 
 ### 2.5 Embeddings and classification
 
@@ -635,7 +650,8 @@ a voice in a call, with or without the presenter's stage.
   - `moqui_llm::name::addressed(caption, name)` decides it and gives the request after the name, taking speech to
     text's spellings of the name; `name::wake_name(user_id)` is the name. Built with its tests ahead of M7.
   - With the presenter, the directors are the presenter's.
-  - Without it, they are the host and the people the host names.
+  - Without it, they are the host and the members the host switches on in the call's people list; a guest never
+    (D39).
   - Captions cut a chunk at five seconds even mid-sentence, so a request is the director's chunks joined until the
     pause that ends it.
 - **Speaking** goes through a `CltAgent` leg with `say` on the built-in worker, with `hear` `barge`: the worker does
@@ -659,8 +675,9 @@ a voice in a call, with or without the presenter's stage.
   speaker without diarization, and merges the turns by time. It is not live, so it uses the batch model
   (`transcribe`). It needs no media helper: the tracks are Ogg Opus.
 - **Made from a file.** "Transcribe" on an audio or video file in Files does the same for one track. WAV and Ogg Opus
-  are read in process; any other format goes through the media helper's `pcm`
-  ([Media §2.5](Media.md#25-general-business-media)) and so waits for it.
+  are read in process; any other format goes through the media helper
+  ([Media §2.5](Media.md#25-general-business-media), built), as phone audio's uploads do; without a helper only WAV
+  and Ogg Opus are taken.
 - **The document:**
   - the call, room, date and duration, and the people;
   - turns as `hh:mm:ss Name: text`;
@@ -682,8 +699,8 @@ a voice in a call, with or without the presenter's stage.
 - **Desktop with its own node:** everything above runs in process.
 - **Desktop as a client:** the binary already has the script engine, so it links `moqui-ml` and runs models on the
   device with no node started.
-- **The Android app:** `moqui-ml` in the app's Rust core, which brings the script engine with it. M0b measures the APK
-  for arm64-v8a and x86_64. It uses the small models, on the CPU, while the app is in front.
+- **The Android app:** `moqui-ml` in the app's Rust core, which brings the script engine with it. M9 measures the APK
+  for arm64-v8a and x86_64 (D33), judged before it ships (D40). It uses the small models, on the CPU, while the app is in front.
 - **Model scripts in the apps.** The framework's model scripts are staged into the app with the shell's files
   (versioned with the app; only the weights are downloaded), and the Rust core reads them from the app's assets.
 - **Host commands** (Tauri commands in `moqui-client-tauri`, for the shell's page only, as the others are):
@@ -709,17 +726,18 @@ a voice in a call, with or without the presenter's stage.
 ### 2.11 Chat models
 
 A chat model on the engine is a `model` on the local endpoint, bound to a feature like any other (§2.2). What is
-realistic is for M0b to say, and until it has, the plan claims little: small models now, large ones as far as the
-measurements justify (D26).
+realistic is for M11's measurements to say (D33 moved them there from M0b), and until they have, the plan claims
+little: small models in full (D41), large ones as far as the measurements justify (D26).
 
 - **What is expected.**
   - Small models (1B to 4B) for Assist's cheap features (`title`, `classify`, `summarize`) and for offline use on the
     desktop and the phone.
   - Most of Assist wants a model of the 30B class. On candle that is practical only on a GPU that holds it, and
     candle is expected to be slower than llama.cpp or vLLM on the same hardware. The external endpoint stays the way
-    for Assist's main model until M0b's numbers say otherwise.
-- **What M0b measures.** The same GGUF on candle and on llama.cpp, on a CPU and on a GPU (CUDA and Metal), at about
-  1B, 4B, 8B and 30B: tokens per second, time to first token, memory. The table goes here.
+    for Assist's main model until M11's numbers say otherwise.
+- **What M11 measures.** The same GGUF on candle and on llama.cpp, on a CPU and on a GPU (CUDA, and Metal on the
+  Mac), at about 1B, 4B and 8B (D41; 30B was the first pass's): tokens per second, time to first token, memory. The
+  table goes here.
 - **What a chat model needs beyond `generate`:**
   - **Its tokenizer and template from the file.** A GGUF carries its vocabulary and a Jinja chat template; `ec.ml`
     reads both, so a published GGUF needs no other file. A safetensors model brings `tokenizer.json` and its template.
@@ -736,22 +754,22 @@ measurements justify (D26).
 
 ## 3. Phases
 
-M0b first; M5 before M5a; M5a before M5b and M11; M5b before M6 to M9. The order of the engine's users is embeddings and
-classification, then speech, then chat (D24). The ids are those of the first pass, with M5a and M11 added; M0a, M0c and
+M0b first; M5 before M5a; M5a before M5b and M11; M5b before M6 to M9; after M6, M7, M8, M9 and M11 in that order
+(D37). The order of the engine's users is embeddings and classification, then speech, then chat (D24). The ids are those of the first pass, with M5a and M11 added; M0a, M0c and
 M1 to M4 are in [Media](Media.md#3-phases), and M10 in [Future-Plans](Future-Plans.md#media). Each phase's commit has
 its own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
 | --- | --- | --- |
 | M0b | **Done 2026-12-06**: the numbers are in §2.1.1 (the binary, the build, script overhead), §2.3 (Measured), §2.7 (the targets) and §6 (open points 1 and 2); `crates/moqui-ml/tests/m0b.rs` repeats them. Trimmed by D33: the Qwen3 defaults on the M1 Pro (CPU, Accelerate and Metal), the server binary's size, the build without candle-transformers and the script overhead. The Android APK goes to M9 and the llama.cpp table to M11. Measured on the engine as M5 to M5b build it (as first written: spikes, measured and written here. **The engine:** a prototype of `ec.ml` with enough of the API for Whisper, and `ml/whisper.js` on it, against the spike's Rust Whisper on the same audio: speed, peak memory with and without `scope` and the collector's account, the native calls per decoded token; typed arrays crossing with one copy; the binary's size for the server and the Android APK per ABI; the build without candle-transformers; Accelerate on macOS. **Speech:** the text to speech and speech to text candidates on candle, on a server CPU, a desktop and a mid-range Android phone (real-time factor, first audio, memory, a listening test); the live candidates against §2.7's targets, Whisper with a shortened audio context among them; the native calls per 80 ms frame of a first cut of Pocket TTS; a first cut of Parakeet; the level gate for turn ends and barge-in, against a VAD model added by hand; SentencePiece's `.model` read in Rust; the third-party candle ports read for quality and licence. **Embeddings:** the candidates for speed and for Semantic Find's results. **Classification:** which open typed decision models load as published, their licences, and their accuracy and speed on the `classify` feature against a small chat model. **Chat:** §2.11's table against llama.cpp. **Formats:** each default loaded from its publisher's files as they are, with its size and memory; one that does not load leaves the catalog.) | Numbers for each Qwen3 default in §2.1, §2.3 and §6, for the user's next steps |
-| M5 | The engine (§2.1): `moqui-ml`, `ec.ml` with `docs/dev/JS-ML.md`, its typings and the typegen golden, typed arrays across the edge, the runtime for model scripts, sessions with their threads, memory account (with the fork's count of host data), admission and interrupts, the shared audio crate, the `ml` feature and the build profile | Each operation against values PyTorch computed (fixtures made once, outside the tests); a transformer script on tiny random weights, with no growth in memory per step; the size of the release binary recorded |
-| M5a | Built-in models in System, and the first one (§2.2 to §2.5): the `local` protocol, the catalog, the model store and `moqui models`, hardware detection, the Built-in page with the catalog, a model added from disk and its confirmed script, the embedding script, the `classify` mode and its script, Semantic Find's guide | Semantic Find ranks with a built-in embedder and no other service; the `classify` feature answers from a built-in classifier; a model added from disk runs only after its script is confirmed, and not after the file changes; the fake engine serves the regression tests |
-| M5b | Speech on the engine (§2.6): `ml/whisper.js`, `ml/pocket_tts.js`, the live model's script, `ml/lib/`, the `speak` and `transcribe-live` bindings, `speak#Text`, the gateway's audio routes, prompts from text; `calls/captions@provider` and the stub removed | Each script on tiny random weights in the regression suite; one opt-in test per real model; captions, voicemail, dictation and voice notes run on a local model through their bindings |
-| M6 | **Done 2026-12-06, the targets met on Metal, not all on a CPU**: the transport (`rtc/transport.rs`: the WebSocket and a channel pair), `calls/agent@url` `local:` with options (`local:?hear=barge`), the worker (`rtc/worker/`: a session, a hearing and a speaking thread per leg; turns by captions' level gate, now shared in `rtc/voice.rs`; streaming `transcribe-live`; sentence-by-sentence `speak`; visemes from energy; barge-in; `hear` `turns` or `barge`; each sentence and turn an `LlmCall` against the leg's principal, its quota checked; `calls/agent@local-legs`, 1 by default; a say paced to 10 s ahead of the play), its events in [Call-Agent](../docs/interfaces/Call-Agent.md#the-built-in-worker), regression tests on the fake engine, and the acceptance test `rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models` (ignored; real Qwen3 models, a 5.5 s turn, a 70-character answer). Measured on the M1 Pro: first audio after `say` 283 ms on the CPU with Accelerate, 136 ms on Metal (met); `turn.final` 1,013 ms after the speech ended on the CPU (600 ms of it the gate's pause), 722 ms on Metal; the speech's RTF 1.56 on the CPU (19 stalls, 3.2 s waiting in 5.8 s of audio) and 0.98 on Metal (one 0.25 s stall). Open: a lead buffer before a say plays on a slow device, more than one leg measured. The built-in speech worker (§2.7), with the transport abstracted and the `hear` option | An agent leg on `local:` answers `say` and `turn.final` in a call, meeting §2.7's targets in an acceptance spec |
-| M7 | Assist in calls (§2.8); the wake-word matcher `name::addressed` is built (2026-12-07) | A director's spoken request to their assistant by its name runs and is answered aloud; a non-director's is ignored, and one to another name; Assist's own words are not sent to speech to text |
-| M8 | Transcripts (§2.9): live, from a recording and from a file, notice and consent, the document, saving to Knowledge or Files | A transcript of a two-person call lands in the host's Files and in a Knowledge space, private |
-| M9 | Desktop and Android (§2.10) | Dictation and read-aloud work offline on both, with models downloaded as the user allowed |
-| M11 | Chat models (§2.11), as far as M0b's numbers justify: the template and tokenizer from a GGUF, tool calls, the grammar, the cache between turns, the reported context | `title` and `summarize` run on a built-in model; a GGUF added from disk answers in Try it with its speed shown |
+| M5 | **Done 2026-12-06** (894216803, 27663a247, d1606fc72's sessions and engine, 3117bf3ba, a9891d799; on Burn too since ML-Burn-Engine B1 to B5). The engine (§2.1): `moqui-ml`, `ec.ml` with `docs/dev/JS-ML.md`, its typings and the typegen golden, typed arrays across the edge, the runtime for model scripts, sessions with their threads, memory account (with the fork's count of host data), admission and interrupts, the shared audio crate, the `ml` feature and the build profile | Each operation against values PyTorch computed (fixtures made once, outside the tests); a transformer script on tiny random weights, with no growth in memory per step; the size of the release binary recorded |
+| M5a | **Done 2026-12-06** (d1606fc72's catalog, store and hardware detection, 870357fd6, e0685418c, db6ebc776, ab22c344f; Windows gives only logical cores and SIMD features, §2.4). Built-in models in System, and the first one (§2.2 to §2.5): the `local` protocol, the catalog, the model store and `moqui models`, hardware detection, the Built-in page with the catalog, a model added from disk and its confirmed script, the embedding script, the `classify` mode and its script, Semantic Find's guide | Semantic Find ranks with a built-in embedder and no other service; the `classify` feature answers from a built-in classifier; a model added from disk runs only after its script is confirmed, and not after the file changes; the fake engine serves the regression tests |
+| M5b | **Done 2026-12-06** (15b83041d, 4937d57c2, 40838ba77, c004dc6cb, a2deb0520), with Qwen3-ASR for batch and live and Qwen3-TTS in place of Whisper, Pocket TTS and a separate live model (D32). Speech on the engine (§2.6), as first written: `ml/whisper.js`, `ml/pocket_tts.js`, the live model's script, `ml/lib/`, the `speak` and `transcribe-live` bindings, `speak#Text`, the gateway's audio routes, prompts from text; `calls/captions@provider` and the stub removed | Each script on tiny random weights in the regression suite; one opt-in test per real model; captions, voicemail, dictation and voice notes run on a local model through their bindings |
+| M6 | **Done 2026-12-06, the targets met on Metal, not all on a CPU**: the transport (`rtc/transport.rs`: the WebSocket and a channel pair), `calls/agent@url` `local:` with options (`local:?hear=barge`), the worker (`rtc/worker/`: a session, a hearing and a speaking thread per leg; turns by captions' level gate, now shared in `rtc/voice.rs`; streaming `transcribe-live`; sentence-by-sentence `speak`; visemes from energy; barge-in; `hear` `turns` or `barge`; each sentence and turn an `LlmCall` against the leg's principal, its quota checked; `calls/agent@local-legs`, 1 by default; a say paced to 10 s ahead of the play), its events in [Call-Agent](../docs/interfaces/Call-Agent.md#the-built-in-worker), regression tests on the fake engine, and the acceptance test `rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models` (ignored; real Qwen3 models, a 5.5 s turn, a 70-character answer). Measured on the M1 Pro: first audio after `say` 283 ms on the CPU with Accelerate, 136 ms on Metal (met); `turn.final` 1,013 ms after the speech ended on the CPU (600 ms of it the gate's pause), 722 ms on Metal; the speech's RTF 1.56 on the CPU (19 stalls, 3.2 s waiting in 5.8 s of audio) and 0.98 on Metal (one 0.25 s stall). Open, to close it (D38): an adaptive lead before a say plays on a slow device, and two and four legs measured on CUDA. The built-in speech worker (§2.7), with the transport abstracted and the `hear` option | An agent leg on `local:` answers `say` and `turn.final` in a call, meeting §2.7's targets in an acceptance spec |
+| M7 | Assist in calls (§2.8); the wake-word matcher `name::addressed` is built (2026-12-07). The directors without a presenter: the host, and the members the host switches on in the call's people list; guests never (D39). A request is a director's caption chunks joined until one ends on the captions' pause | A director's spoken request to their assistant by its name runs and is answered aloud; a non-director's is ignored, and one to another name; Assist's own words are not sent to speech to text |
+| M8 | Transcripts (§2.9): live, from a recording and from a file, notice and consent, the document, saving to Knowledge or Files. A file not WAV or Ogg Opus goes through the media helper (Media M2 to M4 are built); the summary is the host's choice in the save dialog, off by default; "keep a transcript" by default is the room's own setting | A transcript of a two-person call lands in the host's Files and in a Knowledge space, private |
+| M9 | Desktop and Android (§2.10): the desktop first, then Android, whose APK size is recorded and judged before it ships (D40) | Dictation and read-aloud work offline on both, with models downloaded as the user allowed |
+| M11 | Chat models (§2.11), small ones in full (D41): candle against llama.cpp at about 1B, 4B and 8B (D33 moved the comparison here), then the template and tokenizer from a GGUF, tool calls, the grammar, the cache between turns, the reported context | `title` and `summarize` run on a built-in model; a GGUF added from disk answers in Try it with its speed shown |
 
 ## 4. Tests
 
@@ -787,8 +805,8 @@ D28 are in [Media](Media.md#5-decisions).
 | D6 | A catalog's model weights are fetched with pinned revisions and hashes, never shipped in a binary or repository; `ask` by default | The user's, 2026-12-05 |
 | D7 | A kept transcript has the recording's notice and consent | The user's, 2026-12-05 |
 | D8 | A saved transcript is private to the host until they share it | The user's, 2026-12-05 |
-| D9 | candle is the only inference runtime: no ONNX Runtime, burn or tract | The user's, 2026-12-05 |
-| D10 | `moqui-ml` holds candle and the native operations; each model is a model script on `ec.ml`, an API with PyTorch's names and meaning, so a model changes without a new binary; a catalog model's script is component code, and no download brings a script | The user's, 2026-12-05 |
+| D9 | candle is the only inference runtime: no ONNX Runtime, burn or tract. **Revised 2026-12-08** ([ML-Burn-Engine](ML-Burn-Engine.md) BE1, BE5): candle the default engine, Burn's backends build options (`ml@engine burn`); still no ONNX Runtime or tract | The user's, 2026-12-05; revised 2026-12-08 |
+| D10 | `moqui-ml` holds candle (and Burn as a build option, BE5) and the native operations; each model is a model script on `ec.ml`, an API with PyTorch's names and meaning, so a model changes without a new binary; a catalog model's script is component code, and no download brings a script | The user's, 2026-12-05 |
 | D11 | `ec.ml` uses PyTorch's own names, snake_case included, not camelCase versions | The user's, 2026-12-05 |
 | D12 | The built-in engine is a protocol `local` of the LLM facade: a built-in model is a model on that endpoint, bound to features as any other; `calls/captions@provider` and the stub go | The user's, 2026-12-05 |
 | D13 | A model an admin adds by hand may bring its script in its own directory; the admin selects it and confirms it once, by its hash, and again when it changes | The user's, 2026-12-05 |
@@ -797,7 +815,7 @@ D28 are in [Media](Media.md#5-decisions).
 | D16 | The built-in engine is an alternative to an external ML environment for embeddings, classification, speech and chat, set up in the same System area as endpoint models: a model file or directory, its script, and the hardware found | The user's, 2026-12-05 |
 | D17 | `ec.ml` is for model scripts in their own runtimes only, at first; services and screens reach a model through the bindings, which queue and share | The user's, 2026-12-05 |
 | D18 | The `ml` feature is in Enterprise, Maximal and Debug, not in Lite | The user's, 2026-12-05 |
-| D19 | A CUDA server is the operator's own build, documented; the packages CI builds are CPU only | The user's, 2026-12-05 |
+| D19 | A CUDA server is the operator's own build, documented; the packages CI builds are CPU only (Metal in macOS's, D34). Since BE5 so is every Burn backend (`burn`, `burn-vulkan`, `burn-cuda`, `burn-metal`), `burn-vulkan` the one recommended, for AMD and Intel GPUs | The user's, 2026-12-05; 2026-12-08 |
 | D20 | Transcript rows from live captions expire by `calls/captions@retention-days`; rows made from a recording go with the recording; the saved document is the host's and outlives both | The user's, 2026-12-05 |
 | D24 | After the engine, its users are built in the order embeddings, speech, chat | The user's, 2026-12-05 |
 | D25 | quickjs-oxide gains an account of host data's size, so tensors count toward its collector | The user's, 2026-12-05 |
@@ -808,12 +826,21 @@ D28 are in [Media](Media.md#5-decisions).
 | D32 | Text to speech defaults to Qwen3-TTS-12Hz-0.6B-CustomVoice (preset speakers, no cloning); Qwen3-ASR-0.6B serves both `transcribe` and `transcribe-live` | The user's, 2026-12-06 |
 | D33 | M0b is trimmed to the Qwen3 defaults on a Mac and the server binary; the Android APK goes to M9 and the llama.cpp comparison to M11 | The user's, 2026-12-06 |
 | D34 | macOS builds always have Accelerate and Metal, and `ml@device` defaults to `auto` (Metal on a Mac, the CPU in the Linux packages); reduced precision on the CPU is left for later, M0b's numbers being the record | The user's, 2026-12-06 |
+| D35 | Speech on a CPU (open point 2): text to speech is the bottleneck, so TTS and ASR are measured on candle's CPU with bf16 and f16 weights and with 8-bit weights quantized in memory at load (nothing converted or hosted, D15); what keeps the quality and gains speed is adopted, after the user's listening | The user's, 2026-12-09 |
+| D36 | Diarization (open point 3) is later (§7): M7 and M8 attribute speech by leg | The user's, 2026-12-09 |
+| D37 | After M6 the phases go M7, M8, M9, M11 (D24's order) | The user's, 2026-12-09 |
+| D38 | M6's stall on a slow device: the worker measures its speech's speed per leg and holds just enough lead for a sentence to play without a stall (none when it keeps up), dropped on barge and `clear`; two and four legs measured on CUDA | The user's, 2026-12-09 |
+| D39 | Assist in calls without a presenter: the host's assistant always, a member's when the host switches it on in the call's people list, a guest's never | The user's, 2026-12-09 |
+| D40 | M9: the desktop first, then Android; the APK's size recorded and judged before Android's ships | The user's, 2026-12-09 |
+| D41 | M11: small chat models in full (the chat mode, tool calls, the grammar, the cache between turns), measured at about 1B, 4B and 8B against llama.cpp; large models stay on endpoints unless the numbers say otherwise | The user's, 2026-12-09 |
 
 ## 6. Open points
 
-1. **Scripts to keep.** The project keeps a small number of scripts up with their upstreams (D15): the embedder,
-   Whisper, Pocket TTS and the live model. Qwen3-TTS and Qwen3-ASR join only if M0b shows them worth keeping. Two
-   things to decide with M0b's numbers:
+1. **Scripts to keep.** The project keeps a small number of scripts up with their upstreams (D15). As first written:
+   the embedder, Whisper, Pocket TTS and the live model, Qwen3-TTS and Qwen3-ASR joining only if M0b showed them worth
+   keeping. **Since D30 to D32 the kept scripts are the four Qwen3 ones** (`ml/qwen3_embed.js`, `qwen3_rerank.js`,
+   `qwen3_asr.js`, `qwen3_tts.js`, with `ml/lib/`); Whisper and Pocket TTS were never written. Two things to decide
+   with M0b's numbers:
    - Is the script overhead in a hot path small enough with the fused blocks of §2.1.1?
    - Which further operations go native?
 
@@ -826,7 +853,8 @@ D28 are in [Media](Media.md#5-decisions).
    predictor's 15 small steps a frame (the largest share of a TTS frame), which a native loop would not speed up
    unless it also changes how the weights are read.
 2. **The model defaults** (§2.3): Qwen3 first (D30 to D33). After M0b's numbers and the user's listening, the next
-   steps: larger Qwen3 variants, a GPU for the live path, or the other candidates.
+   steps: larger Qwen3 variants, a GPU for the live path, or the other candidates. **Decided 2026-12-09 (D35):** half
+   precision and 8-bit weights on the CPU measured next, adopted where the quality holds.
 
    What M0b's numbers suggest (for the user's decision):
    - **Embeddings and classification** are fine on a CPU for background work (1.7 documents of 253 tokens a second, a
@@ -842,8 +870,9 @@ D28 are in [Media](Media.md#5-decisions).
    - **Fixed:** the weight cache's sharing across sessions (§2.3, Measured), which doubled memory per extra session
      once the collector ran.
 3. **One microphone, several people.** Diarization for a room of people around one device; each leg is one speaker
-   today.
-4. **Hardware detection without a GPU build** (§2.4): which of the ways named there, by licence and by platform.
+   today. **Decided 2026-12-09 (D36):** later, in §7.
+4. **Hardware detection without a GPU build** (§2.4). **Closed: built in M5a** with `nvidia-smi`, `/sys/class/drm` and
+   Metal, no `sysinfo` (§2.4, Detection); a CPU build names the GPUs it does not use. Windows gives only logical cores and SIMD features.
 5. **Linux.** M0b to M6 were measured on macOS (the M1 Pro: CPU, Accelerate and Metal). The first Linux run, 2026-12-07
    on x86_64 (Ryzen 9 9900X, 12 cores, AVX-512; the CPU build, `ml@device` auto as cpu):
    - `moqui models fetch` of Qwen3-ASR and Qwen3-TTS, the hardware report (it names the two NVIDIA cards as not used
@@ -860,10 +889,13 @@ D28 are in [Media](Media.md#5-decisions).
      and both speech tests pass; M6 meets every §2.7 target but one 29 ms stall (the turn's text 482 ms after the speech
      ended, first audio 80 ms, RTF 0.25). The device now runs a kernel when it opens: `cuda` refuses with what to do,
      and `auto` falls back to the CPU.
-   - candle 0.11.1, the latest, has no Vulkan or wgpu backend, so the machine's AMD GPU is not used (as §2.1.1 says).
+   - candle 0.11.1, the latest, has no Vulkan or wgpu backend, so candle does not use the machine's AMD GPU. Burn's
+     Vulkan does, in a `burn-vulkan` build (2026-12-08): the Ryzen's integrated Radeon passes the tests but is slower
+     than the CPU, so `auto` keeps to a discrete GPU ([ML-Burn-Engine](ML-Burn-Engine.md) §7, BE5).
 
 ## 7. Later and not in scope
 
+- Diarization: one microphone, several people (D36, open point 3).
 - Captions in an end-to-end encrypted call made on each device from its own microphone and shared in the encrypted
   room.
 - The iOS app.

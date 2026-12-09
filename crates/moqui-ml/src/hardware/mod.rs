@@ -22,7 +22,9 @@
 //! - GPUs: the Metal device in a metal build (through candle), Apple's GPU otherwise on Apple silicon, NVIDIA cards by
 //!   `nvidia-smi` when it is on the `PATH`, and the DRM cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
 //! - What this binary was built with, and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA
-//!   build; an AMD or Intel GPU is not used, as candle has no backend for them.
+//!   build (or is usable by the burn engine in a burn-cuda or burn-vulkan build); an AMD or Intel GPU is used only by
+//!   Burn's Vulkan in a burn-vulkan build, a discrete one by `auto` and an integrated one by `ml@device vulkan`, as
+//!   candle has no backend for them.
 //!
 //! Nothing here fails: a reading the platform does not give is `None` or left out.
 
@@ -50,7 +52,8 @@ pub struct Hardware {
     pub cpu: Cpu,
     pub memory: Memory,
     pub gpus: Vec<Gpu>,
-    /// What this binary was built with: `cpu`, `metal`, `cuda`, `accelerate`.
+    /// What this binary was built with: `cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`, `burn-vulkan`,
+    /// `burn-metal`.
     pub built_with: Vec<String>,
     /// Lines for the page: a GPU a build of another kind would use, one the engine never uses.
     pub hints: Vec<String>,
@@ -302,7 +305,8 @@ pub(crate) fn hints(gpus: &[Gpu], built: &device::BuiltWith) -> Vec<String> {
                 gpu.name
             )),
             GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other if built.burn_vulkan => hints.push(format!(
-                "{}: usable by the burn engine's Vulkan when it is a discrete GPU (ml@engine burn, ml@device vulkan)",
+                "{}: usable by the burn engine's Vulkan (ml@engine burn; ml@device auto takes a discrete GPU, vulkan \
+                 an integrated one where there is none)",
                 gpu.name
             )),
             GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Other => hints.push(format!(

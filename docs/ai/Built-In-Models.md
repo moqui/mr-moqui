@@ -525,5 +525,7 @@ System's Built-in page shows what the server found: the CPU's model, physical an
 `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` held to a cgroup v2 limit on Linux); each GPU with its memory
 and whether this build uses it (the Metal device in a metal build, Apple's GPU on Apple silicon otherwise, NVIDIA cards by
 `nvidia-smi`, the DRM cards of `/sys/class/drm` on Linux); what the binary was built with (`cpu`, `metal`, `cuda`,
-`accelerate`); and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA build, an Apple GPU by a
-metal build, and an AMD or Intel GPU is not used (candle has no backend for them).
+`accelerate`, and Burn's `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and the hints: an NVIDIA card on a build
+without CUDA would be used by a CUDA build (or by the burn engine in a `burn-cuda` or `burn-vulkan` build), an Apple
+GPU by a metal build, and an AMD or Intel GPU only by Burn's Vulkan in a `burn-vulkan` build, a discrete one by `auto`
+and an integrated one by `ml@device vulkan` (candle has no backend for them).
