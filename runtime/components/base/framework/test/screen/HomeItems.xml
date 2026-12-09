@@ -2,7 +2,7 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- The HomeWidgets spec's list: test rows found by their text, which a saved find narrows. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        require-authentication="false" default-menu-title="Items">
+        default-menu-title="Items">
     <widgets>
         <form-list name="ItemList" list="itemList" skip-form="true">
             <entity-find entity-name="moqui.test.TestEntity" list="itemList"><search-form-inputs/></entity-find>

@@ -21,9 +21,12 @@ along with this software (see the LICENSE.md file). If not, see
             whose form location starts with under, by their descriptions, at most limit (12): each {formListFindId, label,
             path (under screenRoot), formName, count}. The count is the list's: the screen's implicit actions/&lt;form&gt;
             request with the find, rendered as the user from screenRoot, so the list's authorization, entity
-            filters and always-actions apply; a refusal, an error or no count leaves it null, and counts false asks none. Kept
-            60 s per user, active organization and find; the paths under a root 10 minutes. A find whose screen is not under
-            screenRoot is left out. Adds no error.</description>
+            filters and always-actions apply; a refusal, an error or no count leaves it null, and counts false asks none. The
+            first 12 pins are counted, within 3 s for the ask; the others show no count. Each count renders in a transaction
+            of its own that is rolled back, so a refusal marks no caller's transaction and its authorization failure row is not
+            kept. Kept 60 s per user, active organization and find; the paths under a root 10 minutes (the caches
+            moqui.home.pin.counts and moqui.home.pin.paths, MoquiDefaultConf.xml). A find whose screen is not under
+            screenRoot, or whose form name in its location is not a plain name, is left out. Adds no error.</description>
         <in-parameters>
             <parameter name="screenRoot" required="true"/>
             <parameter name="under"/>
@@ -39,7 +42,8 @@ along with this software (see the LICENSE.md file). If not, see
             the browser and the terminal post): kept in moqui.screen.UserRecentRecord as the user's latest, written again only
             once a minute has passed or its title or screen changed, the latest 50 per user kept. screenPath is the screen's
             path under the apps root (its first name the app), screenParameters its parameters (JSON or a map; the client's own
-            state left out). An entity that is not defined, or a path that is not of screen names, writes nothing.</description>
+            state and any credential-like name left out: the terminal model's list and names such as token, password,
+            resetCode). An entity that is not defined, or a path that is not of screen names, writes nothing.</description>
         <in-parameters>
             <parameter name="recordEntity" required="true"/>
             <parameter name="recordId" required="true"/>
@@ -53,11 +57,15 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="RecentRecords" allow-remote="false">
         <description>The records the current user last opened in app, newest first, at most limit (10), each one the user may
-            still read: its entity read by its one primary key field as the user, with their authorization and entity filters,
-            now (a record of a key of several fields, or of an entity no longer defined, is left out). Each {recordEntity,
-            recordId, title, path (under the app's root), parameters, lastViewedDate}. Adds no error.</description>
+            still see: its screen, at its path under screenRoot (the app's root) with its parameters, is rendered as the user
+            in the terminal's mode (the screen's own authorization, its always-actions, its actions read under the user's
+            entity filters) in a transaction rolled back, and its model must have the context of that record. No entity the
+            client named is read, and a refusal's authorization failure row is not kept. Kept 60 s per user and record
+            (moqui.home.recent.visible); the checks of one listing take at most 3 s, after which fewer are listed. Each
+            {recordEntity, recordId, title, path (under the app's root), parameters, lastViewedDate}. Adds no error.</description>
         <in-parameters>
             <parameter name="app" required="true"/>
+            <parameter name="screenRoot" required="true"/>
             <parameter name="limit" type="Integer" default="10"/>
         </in-parameters>
         <out-parameters><parameter name="records" type="List"/></out-parameters>

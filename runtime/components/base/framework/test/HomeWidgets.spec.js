@@ -1,7 +1,9 @@
 // An app home's pins and recent records (plans/MR-Upgrade-Framework.md, Round 2; org.moqui.ui.HomeServices): a saved find's pin
 // has the count its list gives as the user, none when the list's always-actions refuse it, and the counts are kept a minute; a
-// recent record is kept once a minute, the latest 50, and listed only while the user may still read it and only for them; the
-// home's widgets draw as links in the terminal's render.
+// recent record is kept once a minute without its credential-like parameters, the latest 50, and listed only while its screen
+// still shows it to the user (a user whose entity access comes from a screen grant, under an entity filter: not another
+// organization's record, nor one deleted, nor one behind a denied screen, whose refusal keeps no failure row) and only for them;
+// the home's widgets draw as links in the terminal's render.
 // Run: ./moq test framework --spec HomeWidgets
 const ROOT = "component://framework/test/screen/HomeRoot.xml"
 const ITEMS = "component://framework/test/screen/HomeItems.xml.form_list$ItemList"
@@ -28,6 +30,44 @@ function savedFind(id, location, description, medium) {
         fieldOperator: "contains"}).create()
     ec.entity.makeValue("moqui.screen.form.FormListFindUser").setAll({formListFindId: id, userId: ec.user.userId}).create()
 }
+const SPEC_USER = "HW_SPEC_USER"
+const PRIVATE = "component://framework/test/screen/HomePrivate.xml"
+function make(entity, fields) { ec.entity.makeValue(entity).setAll(fields).create() }
+// a user whose only grant is the home's screens (inherited: no entity grant of their own), under an entity filter on the test
+// rows (value A, their organization), and denied the private screen
+function securityData() {
+    const now = ec.user.nowTimestamp
+    make("moqui.security.UserAccount", {userId: SPEC_USER, username: "hw.spec", userFullName: "Home widgets spec"})
+    make("moqui.security.UserGroup", {userGroupId: "HW_SPEC_GROUP", description: "Home widgets spec"})
+    make("moqui.security.UserGroupMember", {userGroupId: "HW_SPEC_GROUP", userId: SPEC_USER, fromDate: now})
+    make("moqui.security.ArtifactGroup", {artifactGroupId: "HW_SPEC_SCREENS", description: "Home widgets spec screens"})
+    make("moqui.security.ArtifactGroupMember", {artifactGroupId: "HW_SPEC_SCREENS", artifactName: ROOT, artifactTypeEnumId: "AT_XML_SCREEN",
+        inheritAuthz: "Y", nameIsPattern: "N"})
+    make("moqui.security.ArtifactAuthz", {artifactAuthzId: "HW_SPEC_AUTHZ", userGroupId: "HW_SPEC_GROUP", artifactGroupId: "HW_SPEC_SCREENS",
+        authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
+    make("moqui.security.EntityFilterSet", {entityFilterSetId: "HW_SPEC_SET", description: "Home widgets spec organization"})
+    make("moqui.security.EntityFilter", {entityFilterId: "HW_SPEC_F1", entityFilterSetId: "HW_SPEC_SET", entityName: "spec.home.FilteredRecord",
+        filterMap: "({ organizationId: 'HW_ORG_A' })"})
+    make("moqui.security.ArtifactAuthzFilter", {artifactAuthzId: "HW_SPEC_AUTHZ", entityFilterSetId: "HW_SPEC_SET"})
+    make("moqui.security.ArtifactGroup", {artifactGroupId: "HW_SPEC_PRIVATE", description: "Home widgets spec private screen"})
+    make("moqui.security.ArtifactGroupMember", {artifactGroupId: "HW_SPEC_PRIVATE", artifactName: PRIVATE, artifactTypeEnumId: "AT_XML_SCREEN",
+        inheritAuthz: "Y", nameIsPattern: "N"})
+    make("moqui.security.ArtifactAuthz", {artifactAuthzId: "HW_SPEC_DENY", userGroupId: "HW_SPEC_GROUP", artifactGroupId: "HW_SPEC_PRIVATE",
+        authzTypeEnumId: "AUTHZT_DENY", authzActionEnumId: "AUTHZA_ALL"})
+}
+function clearSecurity() {
+    ec.entity.find("moqui.security.ArtifactAuthzFilter").condition("artifactAuthzId", "HW_SPEC_AUTHZ").deleteAll()
+    ec.entity.find("moqui.security.EntityFilter").condition("entityFilterId", "HW_SPEC_F1").deleteAll()
+    ec.entity.find("moqui.security.EntityFilterSet").condition("entityFilterSetId", "HW_SPEC_SET").deleteAll()
+    ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", ["HW_SPEC_AUTHZ", "HW_SPEC_DENY"]).deleteAll()
+    ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", "in", ["HW_SPEC_SCREENS", "HW_SPEC_PRIVATE"]).deleteAll()
+    ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", "in", ["HW_SPEC_SCREENS", "HW_SPEC_PRIVATE"]).deleteAll()
+    ec.entity.find("moqui.security.UserGroupMember").condition("userId", SPEC_USER).deleteAll()
+    ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "HW_SPEC_GROUP").deleteAll()
+    ec.entity.find("moqui.security.ArtifactAuthzFailure").condition("userId", SPEC_USER).deleteAll()
+    ec.entity.find(RECENT).condition("userId", SPEC_USER).deleteAll()
+    ec.entity.find("moqui.security.UserAccount").condition("userId", SPEC_USER).deleteAll()
+}
 function clear() {
     for (const id of ["HW_APPLES", "HW_PEARS", "HW_GUARD", "HW_GONE"]) {
         ec.entity.find("moqui.screen.form.FormListFindUser").condition("formListFindId", id).deleteAll()
@@ -35,8 +75,11 @@ function clear() {
         ec.entity.find("moqui.screen.form.FormListFind").condition("formListFindId", id).deleteAll()
     }
     ec.entity.find("moqui.test.TestEntity").condition("testId", "like", "HW%").deleteAll()
+    ec.entity.find("spec.home.FilteredRecord").condition("recordId", "like", "HW%").deleteAll()
     ec.entity.find(RECENT).condition("appName", "homeSpec").deleteAll()
     ec.cache.getCache("moqui.home.pin.counts").clear()
+    ec.cache.getCache("moqui.home.recent.visible").clear()
+    clearSecurity()
 }
 const pinsOf = () => Array.from(call("get#SavedFindPins", {screenRoot: ROOT, under: "component://framework/test/screen/Home"}).pins || [])
 
@@ -48,6 +91,11 @@ spec({
             for (const [testId, testMedium] of [["HW1", "home apple one"], ["HW2", "home apple two"], ["HW3", "home pear"]]) {
                 ec.entity.makeValue("moqui.test.TestEntity").setAll({testId, testMedium}).create()
             }
+            // the records of the recent list: two of the user's organization, one of another, one behind the denied screen
+            for (const [recordId, organizationId] of [["HW1", "HW_ORG_A"], ["HW2", "HW_ORG_A"], ["HW3", "HW_ORG_B"], ["HW5", "HW_ORG_A"]]) {
+                make("spec.home.FilteredRecord", {recordId, organizationId, title: "Record " + recordId})
+            }
+            securityData()
             savedFind("HW_APPLES", ITEMS, "Apples", "apple")
             savedFind("HW_PEARS", ITEMS, "Pears", "pear")
             savedFind("HW_GUARD", GUARDED, "Guarded", "apple")
@@ -90,33 +138,52 @@ feature("the counts are kept a minute; a list whose always-actions refuse the us
     }
 })
 
-feature("a recent record is kept once a minute; one the user can no longer read, and another user's, are not", {
+feature("a recent record is listed while its screen shows it to the user: not another organization's, one deleted, one behind a denied screen or another user's; a refusal keeps no failure row", {
     when() {
-        const first = call("note#RecentRecord", {recordEntity: "moqui.test.TestEntity", recordId: "HW1", recordTitle: "Apple one",
-            screenPath: "homeSpec/Items/Detail", screenParameters: JSON.stringify({testId: "HW1", peekId: "x"})}).written
-        const again = call("note#RecentRecord", {recordEntity: "moqui.test.TestEntity", recordId: "HW1", recordTitle: "Apple one",
-            screenPath: "homeSpec/Items/Detail", screenParameters: JSON.stringify({testId: "HW1"})}).written
-        call("note#RecentRecord", {recordEntity: "moqui.test.TestEntity", recordId: "HW2", recordTitle: "Apple two",
-            screenPath: "homeSpec/Items/Detail", screenParameters: {testId: "HW2"}})
-        // not kept: an entity not defined, a path that is not of screen names
-        const undefinedEntity = call("note#RecentRecord", {recordEntity: "no.such.Entity", recordId: "X", screenPath: "homeSpec/Items"}).written
-        const badPath = call("note#RecentRecord", {recordEntity: "moqui.test.TestEntity", recordId: "HW3", screenPath: "homeSpec/../x"}).written
-        // another user's row of the app
-        asAdmin(() => ec.entity.makeValue(RECENT).setAll({userId: "EX_JOHN_DOE_NOT", recordEntity: "moqui.test.TestEntity", recordId: "HW3",
-            appName: "homeSpec", screenPath: "Items", title: "Theirs", lastViewedDate: ec.user.nowTimestamp, viewCount: 1}).create())
-        const before = Array.from(call("get#RecentRecords", {app: "homeSpec"}).records || [])
-        asAdmin(() => ec.entity.find("moqui.test.TestEntity").condition("testId", "HW2").deleteAll())
-        const after = Array.from(call("get#RecentRecords", {app: "homeSpec"}).records || [])
-        return {first, again, undefinedEntity, badPath, before, after}
+        ec.user.internalLoginUser("hw.spec")
+        try {
+            // as the user, authorization on: the services by ALL_USERS, the screens and their entity reads by the group's screen grant
+            const note = (recordId, screenPath, more) => ec.service.sync().name(HOME + ".note#RecentRecord").parameters(Object.assign({
+                recordEntity: "spec.home.FilteredRecord", recordId, recordTitle: "Item " + recordId, screenPath,
+                screenParameters: JSON.stringify({recordId, peekId: "x", password: "p", resetCode: "r", apiToken: "t"})}, more)).call() || {}
+            const listed = () => Array.from(ec.service.sync().name(HOME + ".get#RecentRecords").parameters({app: "homeSpec", screenRoot: ROOT})
+                .call()?.records || []).map(record => record.recordId).sort().join(",")
+            const first = note("HW1", "homeSpec/Item/Detail").written
+            const again = note("HW1", "homeSpec/Item/Detail").written
+            note("HW2", "homeSpec/Item/Detail")
+            note("HW3", "homeSpec/Item/Detail")
+            note("HW5", "homeSpec/Private")
+            const undefinedEntity = note("X", "homeSpec/Item", {recordEntity: "no.such.Entity"}).written
+            const badPath = note("HW2", "homeSpec/../x").written
+            // another user's row of the app
+            asAdmin(() => make(RECENT, {userId: "EX_JOHN_DOE_NOT", recordEntity: "spec.home.FilteredRecord", recordId: "HW2",
+                appName: "homeSpec", screenPath: "Item/Detail", screenParameters: JSON.stringify({recordId: "HW2"}), title: "Theirs",
+                lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
+            const failures = () => asAdmin(() => Number(ec.entity.find("moqui.security.ArtifactAuthzFailure").condition("userId", SPEC_USER).count()))
+            const failuresBefore = failures()
+            const before = listed()
+            const failuresAfter = failures()
+            asAdmin(() => ec.entity.find("spec.home.FilteredRecord").condition("recordId", "HW2").deleteAll())
+            ec.cache.getCache("moqui.home.recent.visible").clear()
+            const after = listed()
+            const kept = asAdmin(() => ec.entity.find(RECENT).condition({userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1"}).one())
+            const errors = ec.message.getErrorsString()
+            return {first, again, undefinedEntity, badPath, before, after, failuresBefore, failuresAfter,
+                parameters: kept?.screenParameters, viewCount: Number(kept?.viewCount), errors}
+        } finally {
+            ec.message.clearErrors()
+            ec.user.internalLoginUser("john.doe")
+        }
     },
-    then({first, again, undefinedEntity, badPath, before, after}) {
+    then({first, again, undefinedEntity, badPath, before, after, failuresBefore, failuresAfter, parameters, viewCount, errors}) {
         first === true && again === false
         undefinedEntity === false && badPath === false
-        before.map(record => record.recordId).sort().join(",") === "HW1,HW2"
-        before.find(record => record.recordId === "HW1").path === "Items/Detail"
-        before.find(record => record.recordId === "HW1").title === "Apple one"
-        JSON.stringify(before.find(record => record.recordId === "HW1").parameters) === JSON.stringify({testId: "HW1"})
-        after.map(record => record.recordId).join(",") === "HW1"
+        before === "HW1,HW2"
+        after === "HW1"
+        failuresAfter === failuresBefore
+        parameters === JSON.stringify({recordId: "HW1"})
+        viewCount === 1
+        !errors
     }
 })
 
@@ -135,7 +202,8 @@ feature("a user keeps the latest 50 records", {
 feature("the home's widgets draw as the user's pins and recent records in the terminal's render", {
     when() {
         asAdmin(() => ec.entity.find(RECENT).condition("userId", ec.user.userId).deleteAll())
-        call("note#RecentRecord", {recordEntity: "moqui.test.TestEntity", recordId: "HW1", recordTitle: "Apple one", screenPath: "homeSpec/Items"})
+        call("note#RecentRecord", {recordEntity: "spec.home.FilteredRecord", recordId: "HW1", recordTitle: "Apple one", screenPath: "homeSpec/Item/Detail",
+            screenParameters: {recordId: "HW1"}})
         const wasDisabled = ec.artifactExecution.disableAuthz()
         try {
             return ec.screen.makeTest().rootScreen(ROOT).renderMode("tui").render("Home", {}, "get")

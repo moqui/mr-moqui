@@ -20,7 +20,8 @@
 //!   finds under `under` (a location prefix) that a screen under `screen-root` shows, with the count of each, and whose
 //!   widgets are a link per pin to its screen (`link-base` and the pin's path) with its `formListFindId`.
 //! - `recent-records` is a section whose actions ask `get#RecentRecords` for the records the user last opened in `app`
-//!   that they may still see, and whose widgets are a link per record (`link-base` and its path, with its parameters).
+//!   whose screens under `screen-root` still show them to the user, and whose widgets are a link per record (`link-base`
+//!   and its path, with its parameters).
 //!
 //! The attributes are checked here: an id is a name, a link base a relative path of names and `..`, a limit a number;
 //! the text attributes go into the actions as string literals, never as code.
@@ -38,7 +39,7 @@ pub const HOME_WIDGETS: [&str; 2] = ["saved-find-pins", "recent-records"];
 /// # Errors
 ///
 /// An element with an attribute that is not of its form (an id that is no name, a link base with `${`, a limit that
-/// is no number, a `saved-find-pins` with no `screen-root` or a `recent-records` with no `app`).
+/// is no number, a `saved-find-pins` with no `screen-root` or a `recent-records` with no `app` or `screen-root`).
 pub fn expand(node: &MNode, location: &str) -> Result<(), Error> {
     let children = node.children();
     for (index, child) in children.iter().enumerate() {
@@ -211,9 +212,17 @@ fn recent_records(element: &MNode, location: &str) -> Result<MNode, Error> {
             "app (the name of the app under the apps root) is required, a name",
         )
     })?;
+    if element.attribute("screen-root").is_none_or(|root| root.trim().is_empty()) {
+        return Err(problem(
+            element,
+            location,
+            "screen-root (the location of the app's root, whose screens show the records) is required",
+        ));
+    }
     let call = format!(
-        "ec.service.sync().name('org.moqui.ui.HomeServices.get#RecentRecords').parameters({{app: {}, limit: {limit}}}).call()?.records ?? []",
-        serde_json::Value::String(app)
+        "ec.service.sync().name('org.moqui.ui.HomeServices.get#RecentRecords').parameters({{app: {}, screenRoot: {}, limit: {limit}}}).call()?.records ?? []",
+        serde_json::Value::String(app),
+        literal(element, "screen-root"),
     );
     let link = MNode::new("link");
     link.set_attribute("url", format!("{base}/${{record.path}}"));

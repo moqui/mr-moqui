@@ -1768,7 +1768,8 @@ along with this software (see the LICENSE.md file). If not, see
         gives. The count is the list's own: the screen's implicit actions/&lt;form&gt; request with the find,
         rendered as the user from screen-root, so the list's authorization, entity filters and always-actions apply; a
         refusal, an error or a screen not under screen-root leaves the pin without a count (the screen not mounted: no pin).
-        Counts are kept 60 seconds per user (and active organization). Read when the screen loads as a section of links,
+        The first 12 pins are counted, within 3 seconds; counts are kept 60 seconds per user (and active organization).
+        Read when the screen loads as a section of links,
         so every render mode draws it, the terminal as a line of links (org.moqui.ui.HomeServices.get#SavedFindPins;
         docs/ui/Qvt-Client.md, Home pins and recent records).</xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="id" type="xs:string" default="SavedFindPins"><xs:annotation><xs:documentation>The section's
@@ -1789,14 +1790,16 @@ along with this software (see the LICENSE.md file). If not, see
         The records the current user last opened in an app, newest first, each a link to its screen with its parameters:
         the server's list (moqui.screen.UserRecentRecord) that the browser and the terminal write when a screen with a
         context element (record-entity and record-id) is shown, once a minute per record, the latest 50 per user. A record
-        is listed only while the user may still read it: its entity is read by its one primary key field as the user,
-        with their authorization and entity filters, when the list is drawn (a record of a key of several fields, of an
-        entity no longer defined or that the user may no longer read is left out). Read when the screen loads as a
+        is listed only while its screen still shows it to the user: the screen at its path under screen-root, with its
+        parameters, is rendered as the user (its authorization, always-actions, and actions under the user's entity
+        filters) and must have that record's context; no entity the client named is read. Read when the screen loads as a
         section of links, so every render mode draws it (org.moqui.ui.HomeServices.get#RecentRecords; docs/ui/Qvt-Client.md,
         Home pins and recent records).</xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="id" type="xs:string" default="RecentRecords"/>
         <xs:attribute name="app" type="xs:string" use="required"><xs:annotation><xs:documentation>The app's name, the first
             name of its screens' paths under the apps root (marble for /qapps/marble/...).</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="screen-root" type="xs:string" use="required"><xs:annotation><xs:documentation>The location of the
+            app's root screen, under which a record's screen is rendered to see whether it still shows the record.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="link-base" type="xs:string" default=".."><xs:annotation><xs:documentation>The path from the
             screen that holds the list to the app's root: names and .., no expression.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="limit" type="xs:string" default="10"/>

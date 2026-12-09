@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- The HomeWidgets spec's app root (test only, never mounted): a home with saved-find-pins and recent-records, a list of
-    test rows, and a list whose always-actions refuse it when refuseList is set. -->
+    test rows, a list whose always-actions refuse it, a record screen with its context, and a screen the spec's group is denied. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        require-authentication="false" default-menu-title="Home root">
+        default-menu-title="Home root">
     <subscreens default-item="Home">
         <subscreens-item name="Home" location="component://framework/test/screen/HomeDash.xml"/>
         <subscreens-item name="Items" location="component://framework/test/screen/HomeItems.xml"/>
         <subscreens-item name="Guarded" location="component://framework/test/screen/HomeGuarded.xml"/>
+        <subscreens-item name="Item" location="component://framework/test/screen/HomeItem.xml"/>
+        <subscreens-item name="Private" location="component://framework/test/screen/HomePrivate.xml"/>
     </subscreens>
     <widgets><subscreens-active/></widgets>
 </screen>

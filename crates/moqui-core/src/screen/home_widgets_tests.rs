@@ -27,7 +27,7 @@ fn the_home_widgets_are_sections_of_links_with_their_attributes_as_literals() {
     let node = screen(
         r#"<label text="before"/><container id="Side"><saved-find-pins id="Pins" screen-root="component://app/screen/app.xml"
         under="component://app/screen/'); ec.x('" link-base="../.." limit="6" counts="false" title="My finds"/></container>
-        <recent-records app="app" limit="5"/>"#,
+        <recent-records app="app" screen-root="component://app/screen/app.xml" limit="5"/>"#,
     );
     assert!(has_home_widgets(&node));
     expand(&node, "Home.xml").unwrap();
@@ -84,7 +84,7 @@ fn the_home_widgets_are_sections_of_links_with_their_attributes_as_literals() {
         .attribute("from")
         .unwrap_or_default();
     assert!(
-        from.contains(r#"get#RecentRecords').parameters({app: "app", limit: 5})"#),
+        from.contains(r#"get#RecentRecords').parameters({app: "app", screenRoot: "component://app/screen/app.xml", limit: 5})"#),
         "{from}"
     );
 }
@@ -99,7 +99,8 @@ fn a_home_widget_with_a_bad_attribute_is_refused() {
         r#"<saved-find-pins screen-root="component://a/screen/a.xml" limit="500"/>"#,
         r#"<saved-find-pins/>"#,
         r#"<recent-records/>"#,
-        r#"<recent-records app="a b"/>"#,
+        r#"<recent-records app="a b" screen-root="component://a/screen/a.xml"/>"#,
+        r#"<recent-records app="a"/>"#,
     ] {
         let error = expand(&screen(widgets), "Home.xml").expect_err(widgets);
         assert!(error.to_string().contains("Home.xml"), "{error}");
