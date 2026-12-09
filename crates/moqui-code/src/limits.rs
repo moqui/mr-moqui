@@ -93,11 +93,28 @@ pub const BROKER_CALL: EntryPoint = EntryPoint {
 };
 
 /// Every registered entry point. A resource call in this crate names one of these ids in a `limit:` comment.
-pub const ENTRY_POINTS: &[EntryPoint] = &[HOST_SPAWN, HOST_OUTPUT, CHECKPOINT_GIT, ENVIRONMENT_ID, BROKER_CALL];
+/// The journal and event log of the process compute adapter ([`crate::compute::process`]). The journal is bounded by
+/// the sessions of [`HOST_SPAWN`]; each spawn's event log by `event-bytes`.
+pub const COMPUTE_JOURNAL: EntryPoint = EntryPoint {
+    id: "compute.journal",
+    resource: "execution",
+    dimensions: &["event-bytes"],
+    enforcer: "compute.ProcessAdapter",
+};
+
+pub const ENTRY_POINTS: &[EntryPoint] = &[
+    HOST_SPAWN,
+    HOST_OUTPUT,
+    CHECKPOINT_GIT,
+    ENVIRONMENT_ID,
+    BROKER_CALL,
+    COMPUTE_JOURNAL,
+];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
 pub const ENFORCERS: &[&str] = &[
     "host.ProcessHost",
+    "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",
     "limits.Ledger",

@@ -67,6 +67,22 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rotatedDate" type="date-time"/>
     </entity>
 
+    <entity entity-name="AgentComputePool" package="moqui.agent.code" use="configuration" cache="never">
+        <description>One place that runs agent work behind the compute adapter contract (plan 15 §1.2). The row keeps
+            the last probe. Placement refuses a pool whose probe is stale or whose facts changed.</description>
+        <field name="poolId" type="id" is-pk="true"/>
+        <field name="hostKindEnumId" type="id"><description>AgentHostKind: AgwhLocal, AgwhSsh, AgwhKube, AgwhPod,
+            AgwhVm, AgwhKubeSandbox, AgwhApi</description></field>
+        <field name="machineId" type="text-medium"/>
+        <field name="tierEnumId" type="id"><description>AgentIsolationTier: AgtiT0 to AgtiT4</description></field>
+        <field name="capabilitiesJson" type="text-very-long"/>
+        <field name="capacityJson" type="text-long"/>
+        <field name="state" type="text-short"><description>ready, withdrawn, gone</description></field>
+        <field name="lastProbeAt" type="date-time"/>
+        <field name="qualificationId" type="text-medium"/>
+        <field name="factsDigest" type="text-short"/>
+    </entity>
+
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
         <description>Effects after commit (T3 effect outbox). Done rows kept 7 days. Failed rows kept.</description>
         <field name="effectId" type="id" is-pk="true"/>
@@ -168,6 +184,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="removedDate" type="date-time"/>
         <field name="keepReason" type="text-medium"/>
         <field name="lastCheckedDate" type="date-time"/>
+        <field name="hostKindEnumId" type="id"><description>AgentHostKind of the pool that holds it (plan 15 §1.2)</description></field>
+        <field name="poolId" type="id"/>
     </entity>
 
     <entity entity-name="AgentCodeLaunch" package="moqui.agent.code" use="transactional" cache="never">

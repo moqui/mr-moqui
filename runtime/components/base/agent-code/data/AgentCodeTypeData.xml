@@ -37,6 +37,22 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AghdAcpRegistry" enumTypeId="AgentHarnessDriver" enumCode="acpRegistry" sequenceNum="12" description="ACP Registry"/>
     <moqui.basic.Enumeration enumId="AghdAcpLocal" enumTypeId="AgentHarnessDriver" enumCode="acp" sequenceNum="13" description="ACP (local)"/>
 
+    <moqui.basic.EnumerationType enumTypeId="AgentHostKind" description="Agent Compute Host Kind"/>
+    <moqui.basic.Enumeration enumId="AgwhLocal" enumTypeId="AgentHostKind" enumCode="local" sequenceNum="1" description="Process on this machine"/>
+    <moqui.basic.Enumeration enumId="AgwhSsh" enumTypeId="AgentHostKind" enumCode="ssh" sequenceNum="2" description="Linked host"/>
+    <moqui.basic.Enumeration enumId="AgwhKube" enumTypeId="AgentHostKind" enumCode="kube" sequenceNum="3" description="Kubernetes session pod"/>
+    <moqui.basic.Enumeration enumId="AgwhPod" enumTypeId="AgentHostKind" enumCode="pod" sequenceNum="4" description="Podman or Docker"/>
+    <moqui.basic.Enumeration enumId="AgwhVm" enumTypeId="AgentHostKind" enumCode="vm" sequenceNum="5" description="Desktop VM"/>
+    <moqui.basic.Enumeration enumId="AgwhKubeSandbox" enumTypeId="AgentHostKind" enumCode="kube-sandbox" sequenceNum="6" description="Kubernetes SandboxClaim"/>
+    <moqui.basic.Enumeration enumId="AgwhApi" enumTypeId="AgentHostKind" enumCode="api" sequenceNum="7" description="Hosted sandbox API"/>
+
+    <moqui.basic.EnumerationType enumTypeId="AgentIsolationTier" description="Agent Isolation Tier"/>
+    <moqui.basic.Enumeration enumId="AgtiT0" enumTypeId="AgentIsolationTier" enumCode="T0" sequenceNum="0" description="No sandbox: fixtures only, never placed"/>
+    <moqui.basic.Enumeration enumId="AgtiT1" enumTypeId="AgentIsolationTier" enumCode="T1" sequenceNum="1" description="Per-process OS sandbox"/>
+    <moqui.basic.Enumeration enumId="AgtiT2" enumTypeId="AgentIsolationTier" enumCode="T2" sequenceNum="2" description="Containers with user namespaces"/>
+    <moqui.basic.Enumeration enumId="AgtiT3" enumTypeId="AgentIsolationTier" enumCode="T3" sequenceNum="3" description="User-space kernel"/>
+    <moqui.basic.Enumeration enumId="AgtiT4" enumTypeId="AgentIsolationTier" enumCode="T4" sequenceNum="4" description="Hardware VM per session"/>
+
     <moqui.basic.EnumerationType enumTypeId="AgentRuntimeMode" description="Agent Runtime Mode"/>
     <moqui.basic.Enumeration enumId="AgrmReadOnly" enumTypeId="AgentRuntimeMode" enumCode="read-only" sequenceNum="1" description="Read only"/>
     <moqui.basic.Enumeration enumId="AgrmApproval" enumTypeId="AgentRuntimeMode" enumCode="approval-required" sequenceNum="2" description="Approval required"/>

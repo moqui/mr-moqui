@@ -25,6 +25,7 @@
 pub mod change;
 pub mod checkpoint;
 pub mod command;
+pub mod compute;
 pub mod driver;
 pub mod effect;
 pub mod egress;

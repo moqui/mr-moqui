@@ -417,7 +417,7 @@ impl HarnessProcess {
         self.exit
     }
 
-    fn wait_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
+    pub(crate) fn wait_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
         if self.exit.is_none() {
             self.exit = self.exited.recv_timeout(timeout).ok();
         }
