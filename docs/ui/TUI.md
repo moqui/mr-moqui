@@ -167,10 +167,10 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 | `do <element>` | focus and press Enter: a button, link, dialog button, menu (a submit button by its text); a subscreen tab by its title (one past the ninth too, which has no number key); with a confirm open, `do Yes` answers it |
 | `do Find [list]` | open a list's find fields (as `f` on the list), and with the find open, find: the list again with the fields set, each with its own operator, and none of an empty field's flags |
 | `find <text>` | move to the text on the screen, a list or tree row's included (it becomes the current row), and a button menu by its items; then `key Right` follows the row's link (an agent's keys are Classic unless `--keys modern`). A subscreen tab is no stop: `find` names it and how it opens |
-| `elements` | the focusable elements: number, kind, id, label, value, and required, changed or error marks |
+| `elements` | the focusable elements: number, kind, id, label, value, and required, changed or error marks, and the screen's key that presses one (`[key h]`, `"key"` in JSON) |
 | `size <cols>x<rows>` | the drawing size; a tall one shows a long list whole (the page size follows the rows) |
 | `format text\|json` | the answers' form; `--json` on one command for that one |
-| `help`, `close` | the commands and the screen's keys; end the session |
+| `help`, `close` | the commands, the keys of the scheme on this screen, and the screen's own keys (its links', dialogs' and submits' `shortcut`), with `[ ]` and where the record is (`2 of 5`) on a record opened from a list; end the session. `key [` and `key ]` step through that list, its other pages included |
 
 An element is its id, its number from `elements` (`#3`), or its label: the same label first, then the one label that
 holds the text as whole words, ignoring case (`No` does not name `Notify`; words held by two labels name neither, and
@@ -273,7 +273,7 @@ The keys that differ:
 | The palette | Ctrl+K, Ctrl+P, `:` | Ctrl+K, `:` |
 | Go to a path (`/apps/...`) or a menu title; with the apps' go-to chords, `g` then the chord's key (`g /` the path) | `g`, Ctrl+G | `g` |
 | Find text on the screen, then the next and previous match | Ctrl+F, `/`; F3, `n`; Shift+F3, `N` | `/`; `n`; `N` |
-| Quick create | `+` | F6, `+` |
+| Quick create (with the screen's record, as the browser's +: `recordEntity`, `recordId`, `recordTitle` from its `context`; a kind that needs a record only on a screen with one) | `+` | F6, `+` |
 | Select all rows | Ctrl+A, `*` | `*` |
 
 **Screen keys** (plans/MR-Upgrade-Framework.md F2). A `link`, `container-dialog`, `dynamic-dialog` or `submit` with a
@@ -285,10 +285,16 @@ the right, where the key picks it. They come after every other layer: a key of t
 `s`, `v`, `o`, `n`, the digits, `g`, `?` and the rest), a list's, a field's or a component's keeps what it does, so a
 shortcut on one never acts, and neither does one typed in a text field. `moqui lint --screens` reports a shortcut that never
 acts: not one character, on a key a client keeps (`moqui_lib::shortcut::RESERVED`), in a form-list row (left out), or the
-second of a key in its scope. The same in both schemes. A key is the character the terminal sends: Shift+b and Caps Lock
-with b are `B` (a terminal that reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same
-way). The browser differs under Caps Lock, where it reads the letter and the Shift key, so Caps Lock changes no key there
-(Qvt-Client, Keys); what Shift does with Caps Lock to the character a terminal sends is the system's. A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
+second of a key in its scope, or a key a screen above it on the same page has (its parent by directory or by
+`subscreens-item`; in the browser the first on the page acts). The same in both schemes. A key is the character the
+terminal sends: Shift+b and Caps Lock with b are both `B`, and a terminal does not say which (a plain byte; a terminal that
+reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same way). So that Caps Lock changes no
+key, as in the browser, a capital letter typed alone that nothing takes (no layer, no key of the scheme or a theme, no
+screen key; after `g`, no chord) acts as its small letter for the layers and the scheme's keys: with Caps Lock on, `j`, the
+row keys and a `g o` chord act. It never acts as a screen action's key, since it may be Shift (Shift+d is no `d` Delete), so
+under Caps Lock the screen's small-letter keys do not act; a capital that something takes (a screen's `R`, the scheme's `N`,
+a `g O` chord) keeps its own, and a text field types the capital. With Caps Lock on, a letter whose capital is bound acts as
+the capital (the terminal cannot tell it from Shift). A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
 to that key.
 
 **Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`
@@ -306,9 +312,11 @@ browser's alone. Both schemes.
 page: each row's link that Enter would follow, the ones to the same screen as the row opened, in the list's order, with
 the page's place in the whole list. While the screen shown is one of them (that screen, or a tab under it, with the
 link's parameters), the title line says where it is (`5 of 212`), the key line offers `[ ]=Prev/Next`, and `[` and `]`
-open the record before and after it, on the same tab. Past the first or last row of the page the list showed a message
-says so; the list's other pages are not asked for. When fewer rows than the page has open the same screen (rows that
-open an order or an invoice), `n of m` counts those rows. Another screen, or the list found, sorted or paged again,
+open the record before and after it, on the same tab. Past the first or last row of the page the list showed, the list's
+page before or after is asked for (the list screen with its `pageIndex`, as a model) and its last or first record opens,
+the walk going on over that page; a page answered as another one, or with no record of that screen, leaves the walk and
+says so. When fewer rows than the page has open the same screen (rows that open an order or an invoice), `n of m` counts
+those rows and no other page is asked for. Another screen, or the list found, sorted or paged again,
 drops the walk, as a login does; on a screen not in one `[` and `]` only say what they do. They are keys of
 the scheme (`record-prev`, `record-next` for a theme), so, like the other single keys, they are typed in a text field.
 Both schemes; the browser has the same keys ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client)).
@@ -423,7 +431,11 @@ lists them, each under its own name. In the Columns dialog Space shows or hides 
 Enter saves and `r` puts back the list's own columns. An export saves a file to `XDG_DOWNLOAD_DIR` (else
 `~/Downloads`), with its path on the message line; the text export shows in a dialog.
 
-The title line shows the counters (`Today 3  Chat 1  Notif 2`) when the server has a count service. They change when a
+The title line shows the shell's indicators first on its right, as chips (`[ACME]`, Marble's active organization): what
+the `shell-indicator` providers answer the user (`/shellIndicators`, asked when the shell data comes and again on a push
+whose topic one of their `refreshOn` prefixes starts), each a link to its screen (a click opens it; the palette lists it
+under Actions by its title). They give way first, with the user, when the crumbs need the room. The title line shows the
+counters (`Today 3  Chat 1  Notif 2`) when the server has a count service. They change when a
 notification comes for the user (in process, and over `--server` through `/notws`), with its title on the message
 line, and are read again every ten minutes besides; a client that cannot be told reads them each minute. Below the md
 width, or when the long form would cut the breadcrumb, the middle form with three-letter words (`Tdy 3 Cht 1 Ntf 2`: a
@@ -473,8 +485,20 @@ A form whose submit is answered with the screen shown (the entry row: a transiti
 its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
 other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
 "Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does; its reloads,
-which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session
-(by the screen's path and the box's id), over its `initial`.
+which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session,
+over its `initial`: by the screen that holds it (the box node's `memory`, a hash of that screen's location, so a record
+header's box is remembered on each of the record's subscreens) and the box's id, else by the screen's path.
+
+A screen with a record (its `context`) is posted once for each record and screen to `/apps/recentRecord`, as the browser's
+shell posts it, so an app home's `recent-records` lists what the user opened in either client; `saved-find-pins` and
+`recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records).
+
+A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
+are forms after the list, their fields on one line under the columns' titles, posting to that transition with the row's
+map and hidden values (in the browser they are rows of the table). The list's `focus-field` takes the cursor as the screen
+comes in the first row that takes input in it: such an add row's field, else the list itself (its rows are edited in their
+own scope, `e`); after an add row's save is answered with the screen, the cursor goes back to that field, or to the row's
+first field when it has none of that name, so the next line is typed at once.
 
 A wizard's Next (and PgDn on a step with no list) posts the step's form, changed or not, so its validation runs, and
 the next step follows the answer; a step with no form goes on at once. The step's form is the first form inside the

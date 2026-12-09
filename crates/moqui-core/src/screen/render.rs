@@ -96,6 +96,8 @@ pub struct ScreenRender {
     /// served request is: a screen test's does, so a service reads the `login_key` header a client sends.
     as_request: bool,
     options: RenderOptions,
+    /// Answer 404 for a path whose target is a transition: a render that may only show a screen (a home widget's check).
+    screens_only: bool,
 }
 
 /// A render that needs no socket. Set the root screen and path, then call [`ScreenRender::render`].
@@ -114,6 +116,7 @@ pub fn make_render(factory: &Arc<ExecutionContextFactory>) -> ScreenRender {
         tarpit: true,
         as_request: false,
         options: RenderOptions::default(),
+        screens_only: false,
     }
 }
 
@@ -222,6 +225,13 @@ impl ScreenRender {
         self
     }
 
+    /// Refuse (404, nothing run) a path whose target is a transition: the render may only show a screen.
+    #[must_use]
+    pub fn screens_only(mut self, only: bool) -> Self {
+        self.screens_only = only;
+        self
+    }
+
     /// The origin, gate and fence at once, as the in-process transport passes them on.
     #[must_use]
     pub fn options(mut self, options: RenderOptions) -> Self {
@@ -298,6 +308,7 @@ impl ScreenRender {
             new_session: false,
             started: Instant::now(),
             options: &self.options,
+            screens_only: self.screens_only,
         };
         // A gate means an agent's render: what the gate does not let through (the screens, read-only transitions, the
         // path of a held one) runs fenced too, and an approved transition is lifted out of it.
@@ -351,6 +362,8 @@ pub(crate) struct Job<'a> {
     pub started: Instant,
     /// The origin, the transition gate and the fence: in-process options an HTTP request cannot set.
     pub options: &'a RenderOptions,
+    /// A path whose target is a transition is refused (404) and runs nothing.
+    pub screens_only: bool,
 }
 
 /// A map of this render's own keys, hashed fast (nothing outside the process chooses them).
@@ -987,6 +1000,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
 
     if info.target_transition_name.is_some() {
+        if job.screens_only {
+            web::send_json_error(404, "A screen was asked for, and this path is a transition");
+            return Ok(());
+        }
         return run_transition(factory, job, info);
     }
 

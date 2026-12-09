@@ -770,6 +770,13 @@
         return childrenNamed(form, "field").filter((field) => !listFieldHiddenWidget(field)).map((field) => [field]);
     };
 
+    // Whether a field's row widgets (default-field, conditional-field; or the sub-node named) take input: a form-list's focus-field
+    // goes to the first row that draws it so (plans/MR-Upgrade-Framework.md, Round 2).
+    const INPUT_WIDGETS = ["text-line", "lookup", "scan-input", "text-area", "drop-down", "check", "radio", "date-time", "date-find", "date-period",
+        "time-range", "range-find", "text-find", "password", "file"];
+    const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))
+        .some((sub) => !!sub && sub.children.some((widget) => INPUT_WIDGETS.includes(widget.name)));
+
     // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     const headerSub = (field) => child(field, "header-field") || child(field, "default-field") || childrenNamed(field, "conditional-field")[0];
 
@@ -884,6 +891,6 @@ return $out;
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

@@ -6449,7 +6449,7 @@
               }, 8, ["class"]))
             }
         } },
-        "m-container-dialog": { hash: "99b96184", make: function (Vue) {
+        "m-container-dialog": { hash: "b6b35192", make: function (Vue) {
             const { renderSlot: _renderSlot, toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -6502,13 +6502,14 @@
                   id: _ctx.id,
                   title: _ctx.title,
                   color: _ctx.color,
-                  width: _ctx.width
+                  width: _ctx.width,
+                  instant: _ctx.reopened
                 }, {
                   default: _withCtx(() => [
                     _renderSlot(_ctx.$slots, "default")
                   ]),
                   _: 3
-                }, 8, ["modelValue", "onUpdate:modelValue", "id", "title", "color", "width"])
+                }, 8, ["modelValue", "onUpdate:modelValue", "id", "title", "color", "width", "instant"])
               ]))
             }
         } },
@@ -7059,7 +7060,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "onShow", "onHide", "maximized"]))
             }
         } },
-        "m-dialog": { hash: "930a80f0", make: function (Vue) {
+        "m-dialog": { hash: "83b47cd", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeStyle: _normalizeStyle, withCtx: _withCtx, renderSlot: _renderSlot, mergeProps: _mergeProps, openBlock: _openBlock, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -7078,6 +7079,7 @@
                 onShow: _ctx.onShow,
                 onHide: _ctx.onHide,
                 maximized: _ctx.$q.screen.lt.sm,
+                "transition-duration": _ctx.instant ? 0 : undefined,
                 "allow-focus-outside": !!_ctx.assistBeside
               }, _ctx.besideAttrs), {
                 default: _withCtx(() => [
@@ -7125,7 +7127,7 @@
                   }, 8, ["style"])
                 ]),
                 _: 3
-              }, 16, ["model-value", "onUpdate:modelValue", "id", "onShow", "onHide", "maximized", "allow-focus-outside"]))
+              }, 16, ["model-value", "onUpdate:modelValue", "id", "onShow", "onHide", "maximized", "transition-duration", "allow-focus-outside"]))
             }
         } },
         "m-display": { hash: "91b71304", make: function (Vue) {
@@ -7294,7 +7296,7 @@
               return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.curComponent), { ref: "screen" }, null, 512))
             }
         } },
-        "m-dynamic-dialog": { hash: "3c64a436", make: function (Vue) {
+        "m-dynamic-dialog": { hash: "7f4473b0", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, resolveDynamicComponent: _resolveDynamicComponent, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -7332,13 +7334,14 @@
                   id: _ctx.id,
                   title: _ctx.title,
                   color: _ctx.color,
-                  width: _ctx.width
+                  width: _ctx.width,
+                  instant: _ctx.reopened
                 }, {
                   default: _withCtx(() => [
                     (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.curComponent)))
                   ]),
                   _: 1
-                }, 8, ["modelValue", "onUpdate:modelValue", "id", "title", "color", "width"])
+                }, 8, ["modelValue", "onUpdate:modelValue", "id", "title", "color", "width", "instant"])
               ]))
             }
         } },

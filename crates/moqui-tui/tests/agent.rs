@@ -886,3 +886,47 @@ fn a_name_both_a_closed_dialog_and_a_list_find_have_names_both() {
         set.text
     );
 }
+
+const ORDERS_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Orders", "title": "Orders" },
+  "c": [ { "t": "formList", "id": "Orders", "name": "Orders", "columns": [{ "title": "Order" }],
+    "paging": { "index": 0, "size": 2, "count": 2 },
+    "rows": [ { "id": "O1", "cells": [ { "t": "link", "id": "o1", "text": "O1", "url": "/apps/app/Order?orderId=O1" } ] },
+              { "id": "O2", "cells": [ { "t": "link", "id": "o2", "text": "O2", "url": "/apps/app/Order?orderId=O2" } ] } ] } ]
+}"#;
+
+const ORDER_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Order", "title": "Order" },
+  "c": [ { "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Order/Hold", "shortcut": "h" } ]
+}"#;
+
+/// Round 2 (plans/MR-Upgrade-Framework.md): `help` lists the screen's own keys and, on a record opened from a list, `[ ]`
+/// with where it is; `elements` gives an element's key; `key ]` opens the next record of the list.
+#[test]
+fn help_and_elements_give_the_screens_keys_and_brackets_walk_the_list() {
+    let link = FakeLink::from_json(&[ORDERS_JSON, ORDER_JSON]).unwrap();
+    let mut agent = Agent::open(link, "/apps/app/Orders", 100, 30);
+    assert!(agent.run("do O1").ok);
+    let help = agent.run("help").text;
+    assert!(help.contains("This screen's own keys:"), "{help}");
+    assert!(
+        help.lines()
+            .any(|line| line.contains("Hold") && line.trim_end().ends_with('h')),
+        "{help}"
+    );
+    assert!(help.contains("[ ]  (1 of 2)"), "{help}");
+    let elements = agent.run("elements").text;
+    assert!(
+        elements
+            .lines()
+            .any(|line| line.contains("hold") && line.contains("[key h]")),
+        "{elements}"
+    );
+    let json = agent.run("elements --json").text;
+    assert!(json.contains(r#""key":"h""#), "{json}");
+    assert!(agent.run("key ]").ok);
+    let help = agent.run("help").text;
+    assert!(help.contains("[ ]  (2 of 2)"), "{help}");
+}

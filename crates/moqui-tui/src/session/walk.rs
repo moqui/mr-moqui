@@ -16,10 +16,11 @@
 //! docs/ui/TUI.md, Keys). A row opened from a list (Enter, Right, a click) keeps the open links of the list's page: each
 //! row's [`row_link_target`] to the same screen as the row opened, in the list's order, with the page's place in the
 //! whole list. While the screen shown is one of them (its path, or a subscreen of it, with the link's parameters), the
-//! title line says where (`3 of 212`) and `[` and `]` open the one before and after it, on the same subscreen. The walk
-//! is the page the list showed: past its first or last row the list's next page is not asked for. When it keeps fewer
-//! links than the page has rows (a column whose rows open different screens), `n of m` counts the links kept, not the
-//! list. A screen that is neither in the walk nor its list as it was (another screen, or the list found, sorted or
+//! title line says where (`3 of 212`) and `[` and `]` open the one before and after it, on the same subscreen. Past the
+//! page's first or last row the list's page before or after is asked for (the list screen at that `pageIndex`, as a
+//! model) and the walk goes on over it, the list's url its page's (round 2). When it keeps fewer links than the page has
+//! rows (a column whose rows open different screens), `n of m` counts the links kept, not the list, and no other page is
+//! asked for. A screen that is neither in the walk nor its list as it was (another screen, or the list found, sorted or
 //! paged again) drops it.
 
 use crate::link::row_link_target;
@@ -45,6 +46,21 @@ pub struct RecordWalk {
     pub offset: usize,
     /// The rows of the whole list.
     pub total: usize,
+    /// The page's index and size, when every row of it is kept (then the pages before and after are asked for at its
+    /// ends); a size of 0 for a walk of fewer links than rows.
+    pub page: usize,
+    pub size: usize,
+}
+
+/// A `[` or `]` past the page's end, while the list's page before or after is asked for: the step, the link it steps
+/// from, and the screen's path (its subscreen of the record).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WalkTurn {
+    pub delta: isize,
+    pub from: String,
+    pub here: String,
+    /// The walk's list when the page was asked for: an answer for another walk (one kept since) is not applied.
+    pub list: Location,
 }
 
 impl RecordWalk {
@@ -76,25 +92,69 @@ impl RecordWalk {
             return None;
         }
         // every row of the page kept: its place in the whole list; else in the links kept
+        Some(Self::over(rows, list, paging, links, at))
+    }
+
+    /// The walk of a page of the list, of the rows' links in `links`, at `at`.
+    fn over(rows: &[ListRow], list: &Location, paging: &Paging, links: Vec<String>, at: usize) -> Self {
+        // every row of the page kept: its place in the whole list; else in the links kept
         let rows = rows.iter().filter(|row| !row.total).count();
-        let (offset, total) = if links.len() < rows {
-            (0, links.len())
+        let (offset, total, page, size) = if links.len() < rows {
+            (0, links.len(), 0, 0)
         } else {
-            let offset = usize::try_from(paging.index)
-                .unwrap_or(0)
-                .saturating_mul(usize::try_from(paging.size).unwrap_or(0));
+            let size = usize::try_from(paging.size).unwrap_or(0);
+            let page = usize::try_from(paging.index).unwrap_or(0);
+            let offset = page.saturating_mul(size);
             (
                 offset,
                 usize::try_from(paging.count).unwrap_or(0).max(offset + links.len()),
+                page,
+                size,
             )
         };
-        Some(Self {
+        Self {
             list: list.clone(),
             links,
             at,
             offset,
             total,
-        })
+            page,
+            size,
+        }
+    }
+
+    /// The walk of another page of the list (the page before for a negative `delta`), its rows' open links to the
+    /// screen at `target`, at its last or first. None when no row of it opens that screen.
+    pub fn of_other_page(
+        rows: &[ListRow],
+        list: &Location,
+        paging: &Paging,
+        target: &str,
+        delta: isize,
+    ) -> Option<Self> {
+        let here = list.path.as_str();
+        let links: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row_link_target(row, here).map(|(_, url)| url.to_string()))
+            .filter(|url| trimmed(url) == trimmed(target))
+            .collect();
+        if links.is_empty() {
+            return None;
+        }
+        let at = if delta < 0 { links.len() - 1 } else { 0 };
+        Some(Self::over(rows, list, paging, links, at))
+    }
+
+    /// The list at the page `delta` from this one, when there is one to ask for: the walk keeps every row of its page
+    /// and the whole list goes on past it.
+    pub fn other_page(&self, delta: isize) -> Option<Location> {
+        if self.size == 0 || self.whole_list_ends(delta) {
+            return None;
+        }
+        let page = self.page.checked_add_signed(delta.signum())?;
+        let mut list = self.list.clone();
+        list.parameters.insert("pageIndex".to_string(), page.to_string());
+        Some(list)
     }
 
     /// Whether the walk no longer holds at `location`: neither in it nor its list as it was, the list's client-state
@@ -186,6 +246,7 @@ impl Session {
         };
         if let Some(walk) = RecordWalk::of_page(&form_list.rows, at, &here, &form_list.paging) {
             self.walk = Some(walk);
+            self.walk_turn = None;
         }
     }
 
@@ -194,6 +255,7 @@ impl Session {
         let here = self.nav.location();
         if self.walk.as_ref().is_some_and(|walk| walk.stale(&here)) {
             self.walk = None;
+            self.walk_turn = None;
         }
     }
 
@@ -221,6 +283,23 @@ impl Session {
             return;
         };
         let Some(url) = walk.target(at, delta, &here.path) else {
+            // past the page: the list's page before or after, asked for as a model, goes on (walk_page_reply)
+            if let Some(list) = walk.other_page(delta) {
+                self.walk_turn = Some(WalkTurn {
+                    delta,
+                    from: walk.links.get(at).cloned().unwrap_or_default(),
+                    here: here.path.clone(),
+                    list: walk.list.clone(),
+                });
+                self.lanes.push(
+                    crate::state::Purpose::WalkPage,
+                    crate::link::LinkCall::Level {
+                        path: list.path.clone(),
+                        parameters: list.parameters.clone(),
+                    },
+                );
+                return;
+            }
             let text = match (delta < 0, walk.whole_list_ends(delta)) {
                 (true, true) => "This is the list's first record.",
                 (false, true) => "This is the list's last record.",
@@ -233,6 +312,59 @@ impl Session {
         if let Some(walk) = self.walk.as_mut() {
             walk.at = at.saturating_add_signed(delta);
         }
+        self.follow_url(&url);
+    }
+
+    /// The list's page before or after came: the walk goes on over it, at its last or first record, on the subscreen
+    /// shown. A page that does not come, or that opens no such record, leaves the walk and says so.
+    pub(super) fn walk_page_reply(&mut self, result: Result<crate::model::ScreenModel, crate::link::LinkError>) {
+        let Some(turn) = self.walk_turn.take() else {
+            return;
+        };
+        // the walk the page was asked for, still: another one kept since (a row opened from another list) is left as it is
+        let Some(walk) = self.walk.as_ref().filter(|walk| walk.list == turn.list) else {
+            return;
+        };
+        let target = path_of(&turn.from).to_string();
+        let found = result.ok().and_then(|model| {
+            let mut lists = Vec::new();
+            crate::model::walk(&model.c, &mut |node| {
+                if let crate::model::Node::FormList { list } = node {
+                    lists.push(list.clone());
+                }
+            });
+            let page = walk.page.saturating_add_signed(turn.delta.signum());
+            let mut list = walk.list.clone();
+            list.parameters.insert("pageIndex".to_string(), page.to_string());
+            // the page asked for: one the server answers as another (past the last) is not the walk's
+            lists
+                .iter()
+                .filter(|form| usize::try_from(form.paging.index).ok() == Some(page))
+                .find_map(|form| RecordWalk::of_other_page(&form.rows, &list, &form.paging, &target, turn.delta))
+        });
+        let Some(next) = found else {
+            let which = if turn.delta < 0 { "page before" } else { "next page" };
+            self.set_message(
+                format!("The list's {which} could not be read; it is on the list."),
+                true,
+            );
+            return;
+        };
+        let from = trimmed(&target).to_string();
+        let here = trimmed(&turn.here);
+        let rest = here
+            .strip_prefix(from.as_str())
+            .filter(|rest| rest.starts_with('/'))
+            .unwrap_or("")
+            .to_string();
+        let to = next.links[next.at].clone();
+        let (path, query) = to.split_once('?').unwrap_or((to.as_str(), ""));
+        let url = if query.is_empty() {
+            format!("{}{rest}", trimmed(path))
+        } else {
+            format!("{}{rest}?{query}", trimmed(path))
+        };
+        self.walk = Some(next);
         self.follow_url(&url);
     }
 }
@@ -256,6 +388,8 @@ mod tests {
             at: 1,
             offset: 20,
             total: 212,
+            page: 0,
+            size: 0,
         }
     }
 
@@ -347,5 +481,117 @@ mod tests {
                 .as_deref(),
             Some("8 of 212")
         );
+    }
+
+    /// Round 2: a walk that keeps every row of its page asks for the page after at its last record and the page before
+    /// at its first, not past the whole list's ends, and a partial walk asks for none; the other page's walk is its
+    /// rows' links to the same screen, at its first (after) or last (before), counted in the whole list.
+    #[test]
+    fn a_whole_page_walk_goes_on_to_the_page_before_or_after() {
+        let link = |id: &str, url: &str| {
+            format!(r#"{{"cells": [{{"t": "link", "id": "{id}", "text": "{id}", "url": "{url}"}}]}}"#)
+        };
+        let list = Location::of_url("/apps/app/Orders?statusId=Open");
+        let page = rows(&format!(
+            "[{}, {}]",
+            link("a", "/apps/app/Order?orderId=O3"),
+            link("b", "/apps/app/Order?orderId=O4")
+        ));
+        let paging = |index: u32| Paging {
+            index,
+            size: 2,
+            count: 5,
+            ..Paging::default()
+        };
+        let walk = RecordWalk::of_page(&page, 1, &list, &paging(1)).unwrap();
+        assert_eq!((walk.page, walk.size, walk.offset, walk.total), (1, 2, 2, 5));
+        let after = walk.other_page(1).unwrap();
+        assert_eq!(after.path, "/apps/app/Orders");
+        assert_eq!(
+            (
+                after.parameters.get("pageIndex").map(String::as_str),
+                after.parameters.get("statusId").map(String::as_str)
+            ),
+            (Some("2"), Some("Open"))
+        );
+        assert_eq!(
+            walk.other_page(-1)
+                .unwrap()
+                .parameters
+                .get("pageIndex")
+                .map(String::as_str),
+            Some("0")
+        );
+        // the last page: none after it
+        let last = rows(&format!("[{}]", link("e", "/apps/app/Order?orderId=O5")));
+        let next = RecordWalk::of_other_page(&last, &after, &paging(2), "/apps/app/Order?orderId=O4", 1).unwrap();
+        assert_eq!(
+            (next.at, next.offset, next.total, next.text(0).as_str()),
+            (0, 4, 5, "5 of 5")
+        );
+        assert_eq!(next.links, ["/apps/app/Order?orderId=O5"]);
+        assert_eq!(next.other_page(1), None);
+        // the page before, at its last record
+        let first = rows(&format!(
+            "[{}, {}]",
+            link("x", "/apps/app/Order?orderId=O1"),
+            link("y", "/apps/app/Order?orderId=O2")
+        ));
+        let before = RecordWalk::of_other_page(&first, &list, &paging(0), "/apps/app/Order", -1).unwrap();
+        assert_eq!((before.at, before.text(before.at).as_str()), (1, "2 of 5"));
+        assert_eq!(before.other_page(-1), None);
+        // a walk of fewer links than rows asks for no other page
+        let mixed = rows(&format!(
+            "[{}, {}, {}]",
+            link("a", "/apps/app/Order?orderId=O3"),
+            link("b", "/apps/app/Invoice?invoiceId=I1"),
+            link("c", "/apps/app/Order?orderId=O4")
+        ));
+        let partial = RecordWalk::of_page(&mixed, 0, &list, &paging(1)).unwrap();
+        assert_eq!(partial.size, 0);
+        assert_eq!(partial.other_page(1), None);
+    }
+
+    /// A page that comes for a walk no longer current (another list's row opened since) is not applied, and one that does
+    /// not come says which page it was, the one before for `[`.
+    #[test]
+    fn a_page_reply_for_another_walk_is_left_and_a_failure_names_its_page() {
+        let model = crate::model::ScreenModel::from_json(
+            r#"{ "v": 1, "screen": { "path": "/apps/app/Order", "title": "Order" }, "c": [] }"#,
+        )
+        .unwrap();
+        let mut session = Session::new(model);
+        let current = walk();
+        session.walk = Some(current.clone());
+        // a reply asked for another walk's list
+        session.walk_turn = Some(WalkTurn {
+            delta: 1,
+            from: "/apps/app/Order?orderId=O3".to_string(),
+            here: "/apps/app/Order".to_string(),
+            list: Location::of_url("/apps/app/Orders?statusId=Held"),
+        });
+        let page = crate::model::ScreenModel::from_json(
+            r#"{ "v": 1, "screen": { "path": "/apps/app/Orders" }, "c": [ { "t": "formList", "id": "L", "name": "L",
+              "columns": [{ "title": "Order" }], "paging": { "index": 1, "size": 3, "count": 212 },
+              "rows": [ { "cells": [{ "t": "link", "id": "o9", "text": "O9", "url": "/apps/app/Order?orderId=O9" }] } ] } ] }"#,
+        )
+        .unwrap();
+        session.walk_page_reply(Ok(page));
+        assert_eq!(session.walk, Some(current.clone()));
+        assert!(session.walk_turn.is_none());
+        // the page before, not read
+        session.walk_turn = Some(WalkTurn {
+            delta: -1,
+            from: "/apps/app/Order?orderId=O1".to_string(),
+            here: "/apps/app/Order".to_string(),
+            list: current.list.clone(),
+        });
+        session.walk_page_reply(Err(crate::link::LinkError::Missing("/apps/app/Orders".to_string())));
+        assert!(
+            session.message().contains("page before could not be read"),
+            "{}",
+            session.message()
+        );
+        assert_eq!(session.walk, Some(current));
     }
 }

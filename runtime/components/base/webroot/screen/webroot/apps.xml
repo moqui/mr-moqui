@@ -27,6 +27,28 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- A record the user is shown (a screen with a context element; docs/ui/Qvt-Client.md, Home pins and recent records): the
+        browser's shell and the terminal post it, and org.moqui.ui.HomeServices.note#RecentRecord keeps it as the user's latest for
+        the recent-records widget. screenPath is the screen's path under the apps root, screenParameters a JSON object. Answers
+        {written}; 401 without a user; a record it does not keep is no error. -->
+    <transition name="recentRecord" begin-transaction="false">
+        <parameter name="recordEntity"/><parameter name="recordId"/><parameter name="recordTitle"/><parameter name="screenPath"/>
+        <parameter name="screenParameters"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) { ec.web.sendJsonError(401, ec.l10n.localize('Authentication required')) } else {
+                let written = false
+                ec.message.pushErrors()
+                try {
+                    written = !!(ec.service.sync().name('org.moqui.ui.HomeServices.note#RecentRecord').parameters({recordEntity,
+                        recordId, recordTitle, screenPath, screenParameters}).requireNewTransaction(true).call() || {}).written
+                } catch (err) {
+                    ec.logger.info('A recent record was not kept: ' + (err?.message ?? err))
+                } finally { ec.message.clearErrors(); ec.message.popErrors() }
+                ec.web.sendJsonResponse({written})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- The account menu's Theme (docs/ui/Qvt-Client.md, Themes): the user's Quasar theme, one the appearance of their theme
         offers; refused (403) when the theme's policy locks the choice. The page reloads to show it. -->
     <transition name="setScreenTheme">

@@ -1213,6 +1213,19 @@ body.m-density-compact :is(fieldset, .form-single-field-group):has(> .m-field-ro
 /* the header's place of a record in the list it was opened from ("3 of 212", [ and ]; moqui.recordWalk) */
 .m-record-walk-text { white-space:nowrap; font-variant-numeric:tabular-nums; font-size:calc(13px * var(--m-fs-small-scale)); opacity:0.85; }
 
+/* A record screen's header band and its action rows (MR-Upgrade §5.4; style names a screen gives a label and a container):
+   the band is one line of what the record is (kind, id, status, parties, totals), a heading's weight at little more than body
+   size, inset as a box's content is; an action row is a line of the record's buttons that wraps, with small gaps, and rows one
+   under the other close together. The buttons keep their own look (dense, tonal) and their key hints. */
+.m-record-band { margin:4px 8px 2px; font-size:calc(1.125rem * var(--m-fs-large-scale)); line-height:1.4; font-weight:500; letter-spacing:normal;
+    overflow-wrap:anywhere; }
+.m-action-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; margin:4px 8px; }
+.m-action-row:empty { display:none; }
+.m-action-row + .m-action-row { margin-top:0; }
+.m-action-row > :is(.q-btn, a, span) { margin:0; }
+body.m-density-compact .m-record-band { margin:2px 4px 0; font-size:calc(15px * var(--m-fs-large-scale)); }
+body.m-density-compact .m-action-row { gap:2px 4px; margin:2px 4px; }
+
 /* density="handheld" on a screen of the path (moqui.setScreenDensity puts m-density-handheld on the body, and m-density-compact never
    with it): 48 px controls and 18 px text for a warehouse handheld or a phone in one hand; the shell leaves out the drawer and all of
    the header but the title and the account (style-guide 8.2) */

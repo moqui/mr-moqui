@@ -30,6 +30,7 @@ pub mod form;
 mod frame;
 pub mod gate;
 pub mod generate;
+pub mod home_widgets;
 pub(crate) mod html_text;
 pub mod index;
 pub mod info;
@@ -781,6 +782,7 @@ fn dispatch_request(
         new_session,
         started: Instant::now(),
         options: &BROWSER,
+        screens_only: false,
     };
     if let Err(err) = render::run_job(factory, &job) {
         // An authorization refusal of a request with no user is a sign-in to ask for, a 401 (a client's outbox holds it
@@ -1004,6 +1006,7 @@ fn error_page(
         new_session: false,
         started: Instant::now(),
         options: &BROWSER,
+        screens_only: false,
     };
     if let Err(failure) = render::run_job(factory, &job) {
         tracing::warn!("could not render the error page {page}: {failure}");

@@ -326,7 +326,7 @@ test("the column picker lays out the user's columns from the package, and its di
     // a row is a td for each column: the name's text-line comes before the id's display in the first, and the save button is not shown
     const text = html(container);
     const row = text.slice(text.indexOf("<m-form name='ItemList_0'"));
-    const firstTd = row.slice(row.indexOf("<div class='td'>"), row.indexOf("</div></div>"));
+    const firstTd = row.slice(row.indexOf("<div role='gridcell' class='td'>"), row.indexOf("</div></div>"));
     assert.ok(firstTd.indexOf("<m-text-line") >= 0 && firstTd.indexOf("<m-text-line") < firstTd.indexOf("<m-display"), firstTd);
     assert.ok(!/ItemList_go/.test(row.slice(0, row.indexOf("<m-form name='ItemList_1'"))), "the go field is not in a shown column");
     // the row form starts from the row's values, with the form name
@@ -338,7 +338,7 @@ test("the show-total row of the form request is drawn after the rows, in bold", 
     assert.ok(formPkg.itemListTotal, "the form request answers the total row");
     const { container } = await mountStatic("");
     const text = html(container);
-    assert.match(text, /<div class='tr text-weight-bold m-total-row'><m-form name='ItemList_2' fields='[^']*"price_display":"15.50"/);
+    assert.match(text, /<div role='row' class='tr text-weight-bold m-total-row'><m-form name='ItemList_2' fields='[^']*"price_display":"15.50"/);
     // the data rows stay two: the total is not a row of the list
     assert.equal(formPkg.itemList.length, 2);
 });
@@ -391,7 +391,7 @@ test("Parity: an aggregated list writes the sub-list titles once in the head and
     await setup();
     const { container } = await mountStatic("", "Parity");
     const text = html(container);
-    const table = text.slice(text.indexOf("<div class='table q-table' id='OrderList_table'>"));
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' id='OrderList_table'>"));
     assert.equal((table.match(/class='tr sub-header'/g) || []).length, 1, table);
     assert.match(table, /class='tr sub-header'.*Item.*Qty/);
     assert.equal((table.match(/class='tr sub-rows'/g) || []).length, 2);
@@ -406,7 +406,7 @@ test("Parity: the first row is a form of its own over map-first-row, and the las
     await setup();
     const { container } = await mountStatic("", "Parity");
     const text = html(container);
-    const table = text.slice(text.indexOf("<div class='table q-table' id='EditList_table'>"));
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' id='EditList_table'>"));
     const firstForm = table.match(/<m-form name='EditList_first' fields='([^']*)'/);
     assert.ok(firstForm, table);
     const fields = JSON.parse(firstForm[1]);
@@ -430,7 +430,7 @@ test("Parity: row selection is a checkbox set over the rows' ids, a checkbox for
     assert.deepEqual(set.checkboxValues, ["E1", "E2"]);
     assert.equal(set.checkboxParameter, "itemId");
     assert.equal(set.checkboxCount, 2);
-    const table = text.slice(text.indexOf("<div class='table q-table' id='PickList_table'>"));
+    const table = text.slice(text.indexOf("<div role='grid' class='table q-table' id='PickList_table'>"));
     assert.equal((table.match(/<q-checkbox dense='' size='sm'/g) || []).length, 2, table);
     // the menu of the head holds the action: its dialog and the form-single that posts the selected rows
     assert.match(table, /<m-container-dialog[^>]*button-text='Archive'/);

@@ -290,14 +290,22 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
         Some(clock) => format!("{clock} "),
         None => format!("{} ", jiff::ZonedDateTime::now().strftime("%a %H:%M")),
     };
+    // the chips of the shell's indicators (Marble's organization: `[ACME]`), first on the right, each a link to its screen;
+    // dropped, with the user, before the counters when the crumbs need the room
+    let chips: String = session
+        .indicators()
+        .iter()
+        .map(|chip| format!("[{}]  ", chip.label))
+        .collect();
     let mut choices = Vec::new();
     if framed.class >= WidthClass::Md {
-        choices.push(format!("{spin}{long}{user}{clock}"));
+        choices.push(format!("{chips}{spin}{long}{user}{clock}"));
     }
     if !middle.is_empty() {
         middle.push(' ');
-        choices.push(format!("{spin}{middle}{user}{clock}"));
+        choices.push(format!("{chips}{spin}{middle}{user}{clock}"));
     }
+    choices.push(format!("{chips}{spin}{short}{user}{clock}"));
     choices.push(format!("{spin}{short}{user}{clock}"));
     choices.push(format!("{spin}{short}{clock}"));
     choices.push(format!("{spin}{short}"));
@@ -315,6 +323,26 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     }
     let x = u16::try_from(width.saturating_sub(display_width(&right))).unwrap_or(0);
     paint.fixed(x, 0, &right, Look::role(Role::Muted), display_width(&right));
+    if !chips.is_empty() && right.starts_with(&chips) {
+        let mut at = x;
+        for chip in session.indicators() {
+            let shown = u16::try_from(display_width(&chip.label) + 2).unwrap_or(0);
+            paint.fixed(
+                at,
+                0,
+                &format!("[{}]", chip.label),
+                Look::role(Role::Primary),
+                usize::from(shown),
+            );
+            if !chip.url.is_empty() {
+                paint.area(
+                    Rect::new(at, 0, shown, 1),
+                    Target::Tab(crate::session::terminal_url(&chip.url)),
+                );
+            }
+            at = at.saturating_add(shown + 2);
+        }
+    }
 }
 
 /// A counter's word in three letters: its first and the consonants after it (`Today` is `Tdy`, `Notif` is `Ntf`), or

@@ -107,4 +107,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="intId" type="number-integer" is-pk="true"/>
         <field name="testMedium" type="text-medium"/>
     </entity>
+
+    <!-- A record outside the moqui.* packages, which entity filters never narrow: the HomeWidgets spec's record under an
+        organization filter (EntityFilter on organizationId), test only -->
+    <entity entity-name="FilteredRecord" package="spec.home">
+        <field name="recordId" type="id" is-pk="true"/>
+        <field name="organizationId" type="id"/>
+        <field name="title" type="text-medium"/>
+    </entity>
 </entities>

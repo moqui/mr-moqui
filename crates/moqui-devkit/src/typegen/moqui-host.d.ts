@@ -1188,6 +1188,10 @@ interface MoquiScreenRenderOptions {
     baseLinkUrl?: string;
     lastStandalone?: string;
     parameters?: MoquiMap;
+    /** Under the read fence, every writing transition held: nothing the render runs may write or reach outside. */
+    fenced?: boolean;
+    /** A path whose target is a transition answers 404 and runs nothing. */
+    screensOnly?: boolean;
 }
 
 interface MoquiScreenRenderBuilder {
@@ -1262,6 +1266,8 @@ interface MoquiScreenFacade {
         marked: boolean; eligible: boolean; fullCheck: boolean; reasons: string[];
         violations: { kind: string; element: string; detail: string }[] };
     render(options: MoquiScreenRenderOptions): { status: number; contentType: string; text: string; bytes: Uint8Array };
+    /** What a path of screen names reaches under the root screen (the webroot's when empty, ""), or null when it does not resolve. */
+    pathTarget(rootScreen: string, path: string): "screen" | "transition" | "file" | null;
     makeRender(): MoquiScreenRenderBuilder;
     /** Java's ScreenTest: renders whose errors are collected instead of thrown. */
     makeTest(): MoquiScreenTest;
