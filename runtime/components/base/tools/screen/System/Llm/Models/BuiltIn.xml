@@ -234,7 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
                             <field name="device" from="device"><default-field title="Device" tooltip="Empty is ml@device"><drop-down allow-empty="true">
-                                <option key="cpu" text="CPU"/><option key="metal" text="Metal"/><option key="cuda" text="CUDA"/><option key="auto" text="The best this build has"/>
+                                <option key="cpu" text="CPU"/><option key="metal" text="Metal"/><option key="cuda" text="CUDA"/><option key="vulkan" text="Vulkan (the burn engine)"/><option key="auto" text="The best this build has"/>
                             </drop-down></default-field></field>
                             <field name="dtype" from="dtype"><default-field title="Dtype" tooltip="Empty is the catalog's, or the file's own"><drop-down allow-empty="true">
                                 <option key="f32"/><option key="f16"/><option key="bf16"/>

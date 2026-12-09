@@ -119,7 +119,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings">
         <description>The settings of a built-in model, on its LlmLocalModel row (made with no location for a catalog
-            model): contextLength (the script's max_tokens), device (cpu, metal, cuda or auto), dtype (f32, f16 or bf16),
+            model): contextLength (the script's max_tokens), device (cpu, metal, cuda, vulkan or auto, as ml@device takes
+            them), dtype (f32, f16 or bf16),
             idleUnloadMinutes (unloads it sooner than ml@idle-unload-minutes) and settingsJson (a JSON object merged over
             the catalog entry's settings). An empty value clears it. Refuses a model that is neither in a catalog nor
             added from disk, and a value that does not read.</description>

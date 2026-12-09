@@ -780,3 +780,16 @@ fn remove_takes_only_files_no_other_model_uses_and_nothing_still_referred_to() {
     assert!(refused.contains("gateway alias my-alias"), "{refused}");
     assert!(local_model(&bed.facade, "ref-a").is_some() && local_model(&bed.facade, "ref-b").is_some());
 }
+
+/// A model's device is any name `ml@device` takes, Burn's Vulkan with its ordinal included.
+#[test]
+fn a_models_device_is_any_name_ml_device_takes() {
+    for device in [
+        "cpu", "metal", "metal:1", "cuda", "cuda:1", "vulkan", "vulkan:1", "auto",
+    ] {
+        assert!(valid_device(device), "{device}");
+    }
+    for device in ["", "opencl", "vulkan:x", "cuda:-1", "rocm:0"] {
+        assert!(!valid_device(device), "{device}");
+    }
+}

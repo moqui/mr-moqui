@@ -185,13 +185,16 @@ impl Scratch {
     }
 
     fn engine(&self, download: &str, fetch: Arc<dyn Fetch + Send + Sync>) -> BuiltIn {
-        self.engine_with(download, "3", move |_| fetch)
+        self.engine_with(download, "3", "", move |_| fetch)
     }
 
+    /// An engine of these settings; an empty `device` is `ml@device`'s default (auto: a GPU when the build and the
+    /// machine have one).
     fn engine_with(
         &self,
         download: &str,
         max_concurrent: &str,
+        device: &str,
         fetch: impl FnOnce(Arc<std::sync::atomic::AtomicBool>) -> Arc<dyn Fetch + Send + Sync>,
     ) -> BuiltIn {
         let dir = self.0.clone();
@@ -199,6 +202,7 @@ impl Scratch {
             match name {
                 "download" => download,
                 "max-concurrent" => max_concurrent,
+                "device" => device,
                 "threads" => "2",
                 "idle-unload-minutes" => "1",
                 _ => "",
@@ -609,7 +613,7 @@ fn a_call_waiting_for_a_session_thread_ends_at_its_deadline_or_cancel() {
     scratch.downloaded("tiny-embed");
     scratch.downloaded("tiny-stt");
     // one session thread, held by an open transcription stream
-    let engine = scratch.engine_with("ask", "1", |_| Arc::new(MemoryFetch::default()));
+    let engine = scratch.engine_with("ask", "1", "", |_| Arc::new(MemoryFetch::default()));
     let stream = engine
         .open_transcribe(
             &model("stt-model", "tiny-stt"),
@@ -723,7 +727,7 @@ impl Fetch for StallFetch {
 #[test]
 fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
     let scratch = Scratch::new("stall");
-    let engine = scratch.engine_with("auto", "3", |stop| Arc::new(StallFetch(stop)));
+    let engine = scratch.engine_with("auto", "3", "", |stop| Arc::new(StallFetch(stop)));
     let embedder = model("embed-model", "tiny-embed");
     let started = engine
         .embed(&embedder, &["ab".to_string()], EmbedKind::Query, &within())
@@ -798,4 +802,82 @@ fn a_rows_settings_go_over_the_catalogs_and_its_context_length_and_dtype_over_bo
     );
     // a row with no settings of its own leaves the catalog's as they are
     assert_eq!(merged_settings(&base, &LocalModelRow::default()), base);
+}
+
+/// A safetensors file of one bf16 matrix, 4 rows of 64: 512 bytes on disk, 1024 at f32, 272 at q8_0.
+fn one_matrix() -> Vec<u8> {
+    let header =
+        br#"{"model.layers.0.mlp.up_proj.weight": {"dtype": "BF16", "shape": [4, 64], "data_offsets": [0, 512]}}"#;
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header);
+    bytes.extend_from_slice(&[0u8; 512]);
+    bytes
+}
+
+/// A row that names a device or a dtype measures the need again as the store measures the catalog's own: the
+/// entry's `quantize` holds a linear weight at q8_0 on candle's CPU, not dense at f32.
+#[test]
+fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
+    let scratch = Scratch::new("row-quantize");
+    let weights = one_matrix();
+    let sha: String = Sha256::digest(&weights)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let catalog = format!(
+        r#"{{"format": 1, "models": [{{"id": "tiny-q", "mode": "embed", "script": "component://framework/ml/tiny_embed.js",
+        "settings": {{"dims": 4, "quantize": "q8_0"}}, "embedding": {{"dims": 4}},
+        "files": [{{"path": "model.safetensors", "url": "https://models.example/tiny-q/model.safetensors",
+        "sha256": "{sha}", "size": {size}}}], "licence": {{"code": "Apache-2.0", "weights": "Apache-2.0"}},
+        "attribution": "Tiny test models", "working_memory_mb": 1}}]}}"#,
+        size = weights.len()
+    );
+    scratch.write("fw/ml/catalog.json", catalog.as_bytes());
+    scratch.write("models/tiny-q/model.safetensors", &weights);
+    let q8 = 256 / 32 * 34;
+    for (device, dtype) in [(Some("cpu"), None), (None, Some("f16")), (Some("cpu"), Some("bf16"))] {
+        let row = LocalModelRow {
+            id: "tiny-q".to_string(),
+            device: device.map(str::to_string),
+            dtype: dtype.map(str::to_string),
+            ..LocalModelRow::default()
+        };
+        let given = row.clone();
+        // the engine's own device is the CPU (ml@device cpu, whatever GPU the build and the machine have): candle's,
+        // which quantizes
+        let engine = scratch
+            .engine_with("ask", "3", "cpu", |_| Arc::new(MemoryFetch::default()))
+            .with_rows(Arc::new(move |name| (name == "tiny-q").then(|| given.clone())));
+        assert_eq!(engine.on, HeldOn::CandleCpu);
+        let spec = engine.spec(&model("q", "tiny-q"), Mode::Embed).expect("a spec");
+        assert_eq!(spec.need.weights_bytes, q8, "{device:?} {dtype:?}");
+        assert_eq!(spec.need.working_bytes, 1 << 20);
+        let need = need_for(
+            &engine.store,
+            &engine.catalog,
+            "tiny-q",
+            Some(&row),
+            TensorEngine::Candle,
+            engine.on,
+        )
+        .expect("a need");
+        assert_eq!(need.weights_bytes, q8, "{device:?} {dtype:?}");
+        // a row whose own settings turn quantize off holds it dense: at f32 on the CPU, or the row's dtype
+        let dense_bytes = if dtype.is_some() { 256 * 2 } else { 256 * 4 };
+        let dense = LocalModelRow {
+            settings: Some(serde_json::json!({"quantize": false})),
+            ..row
+        };
+        let need = need_for(
+            &engine.store,
+            &engine.catalog,
+            "tiny-q",
+            Some(&dense),
+            TensorEngine::Candle,
+            engine.on,
+        )
+        .expect("a need");
+        assert_eq!(need.weights_bytes, dense_bytes, "{device:?} {dtype:?}");
+        engine.shutdown();
+    }
 }

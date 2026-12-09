@@ -6,13 +6,14 @@ format that lists a component's models, the store that keeps their files, the se
 settings. The design is [plans/archive/Machine-Learning.md](../../plans/archive/Machine-Learning.md) (§2.1.3, §2.1.4,
 §2.3, §2.4).
 
-The code: `crates/moqui-ml/src/catalog` (the catalog), `src/store` (the store, a model added by hand, the memory
-estimate), `src/session` (sessions, the engine, the compute pool) and `src/hardware` (detection); the facade's side is
+The code: `crates/moqui-ml-meta/src/catalog` (the catalog), `src/store` (the store, a model added by hand, the memory
+estimate) and `src/hardware` (detection), without candle and re-exported by `crates/moqui-ml` at `moqui_ml::catalog`,
+`store` and `hardware`; `crates/moqui-ml/src/session` (sessions, the engine, the compute pool); the facade's side is
 `crates/moqui-llm/src/local` (`engine.rs`, `models.rs`, `readiness.rs`, and the Built-in page's `admin.rs`,
 `admin_engine.rs` and `rows.rs`) and `moqui models` is
-`crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml`; `cargo test -p moqui-llm --features ml --lib
+`crates/moqui-host/src/models_cmd.rs`. Tests: `cargo test -p moqui-ml-meta`; `cargo test -p moqui-ml`; `cargo test -p moqui-llm --features ml --lib
 local::` (the engine through the facade's contract on tiny scripts); the host's `ml_engine` test (a booted server with
-a binding to a catalog model); `./moq test tools --spec LlmBuiltInModels` (the Built-in page); the opt-in `cargo test -p moqui-ml -- --ignored the_hf_layout` verifies a model
+a binding to a catalog model); `./moq test tools --spec LlmBuiltInModels` (the Built-in page); the opt-in `cargo test -p moqui-ml-meta -- --ignored the_hf_layout` verifies a model
 downloaded with `hf` against a catalog entry.
 
 ## The catalog

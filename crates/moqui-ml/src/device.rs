@@ -27,76 +27,8 @@ use crate::tensor::{self, DType, Device, Tensor};
 
 use crate::error::{Error, Result};
 
-/// Which device a caller asks for, as `ml@device` and `ec.ml`'s `{device}` name it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DeviceKind {
-    Cpu,
-    Metal(usize),
-    Cuda(usize),
-    /// A Vulkan GPU (Burn's), by its index among the discrete GPUs.
-    Vulkan(usize),
-    /// The best device the engine has: on candle CUDA if built and present, then Metal, then the CPU; on Burn CUDA,
-    /// then Vulkan's discrete GPU, then Flex.
-    Auto,
-}
-
-impl DeviceKind {
-    /// Parses `cpu`, `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1` or `auto`.
-    pub fn parse(text: &str) -> Result<Self> {
-        let text = text.trim();
-        let (name, ordinal) = match text.split_once(':') {
-            Some((name, n)) => {
-                let Ok(n) = n.parse::<usize>() else {
-                    return Err(Error::Device(format!("bad device ordinal in '{text}'")));
-                };
-                (name, n)
-            }
-            None => (text, 0),
-        };
-        match name.to_ascii_lowercase().as_str() {
-            "cpu" => Ok(DeviceKind::Cpu),
-            "metal" | "mps" => Ok(DeviceKind::Metal(ordinal)),
-            "cuda" | "gpu" => Ok(DeviceKind::Cuda(ordinal)),
-            "vulkan" => Ok(DeviceKind::Vulkan(ordinal)),
-            "auto" | "" => Ok(DeviceKind::Auto),
-            _ => Err(Error::Device(format!(
-                "unknown device '{text}': cpu, metal, cuda, vulkan or auto"
-            ))),
-        }
-    }
-}
-
-/// What this binary was built with: the CPU always, and each optional backend of each engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuiltWith {
-    pub cpu: bool,
-    pub metal: bool,
-    pub cuda: bool,
-    pub accelerate: bool,
-    /// Burn, on Flex.
-    pub burn: bool,
-    pub burn_cuda: bool,
-    pub burn_vulkan: bool,
-    pub burn_metal: bool,
-}
-
-impl BuiltWith {
-    /// The names of what is built in, in a fixed order (`cpu`, `metal`, `cuda`, `accelerate`, `burn`, `burn-cuda`,
-    /// `burn-vulkan`, `burn-metal`).
-    pub fn names(&self) -> Vec<&'static str> {
-        let all = [
-            ("cpu", self.cpu),
-            ("metal", self.metal),
-            ("cuda", self.cuda),
-            ("accelerate", self.accelerate),
-            ("burn", self.burn),
-            ("burn-cuda", self.burn_cuda),
-            ("burn-vulkan", self.burn_vulkan),
-            ("burn-metal", self.burn_metal),
-        ];
-        all.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
-    }
-}
+/// The device names and the build flags are moqui-ml-meta's, which has no candle (plans/ML-Helper.md §2.1).
+pub use moqui_ml_meta::device::{BuiltWith, DeviceError, DeviceKind};
 
 /// What this binary was built with.
 pub fn built_with() -> BuiltWith {
@@ -354,13 +286,7 @@ pub fn device_key(device: &Device) -> String {
 }
 
 fn kind_name(kind: DeviceKind) -> String {
-    match kind {
-        DeviceKind::Cpu => "cpu".to_string(),
-        DeviceKind::Metal(n) => format!("metal:{n}"),
-        DeviceKind::Cuda(n) => format!("cuda:{n}"),
-        DeviceKind::Vulkan(n) => format!("vulkan:{n}"),
-        DeviceKind::Auto => "auto".to_string(),
-    }
+    kind.name()
 }
 
 /// The GPU devices opened so far, by engine, kind and ordinal, and why each one that could not be used could not.

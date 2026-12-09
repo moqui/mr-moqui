@@ -115,6 +115,13 @@ impl std::error::Error for Error {
     }
 }
 
+/// A device name that does not parse (moqui-ml-meta's `DeviceKind::parse`) is a device error, shown as before.
+impl From<moqui_ml_meta::device::DeviceError> for Error {
+    fn from(error: moqui_ml_meta::device::DeviceError) -> Self {
+        Error::Device(error.0)
+    }
+}
+
 /// Maps a tensor operation's result to an [`Error::Op`] naming the operation and its operands.
 pub(crate) trait OpContext<T> {
     fn op(self, op: &str, operands: &[(&str, &Tensor)]) -> Result<T>;

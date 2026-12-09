@@ -47,7 +47,7 @@ use crate::catalog::{extension, CatalogEntry, FileLoad};
 use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
-use crate::store::need::{need_of_files_with, HeldOn, Need};
+use crate::store::need::{held_on, need_of_files_with, HeldOn, Need};
 use crate::store::{mib, Store, StoreError};
 
 const MIB: u64 = 1024 * 1024;
@@ -966,7 +966,7 @@ impl Inner {
         if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
             return spec.need;
         }
-        let on = HeldOn::on(self.config.engine, self.device_kind(spec));
+        let on = held_on(self.config.engine, self.device_kind(spec));
         let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
         need_of_files_with(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).unwrap_or(spec.need)
     }

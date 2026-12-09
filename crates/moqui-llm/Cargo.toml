@@ -31,6 +31,9 @@ moqui-core = { workspace = true, features = ["http"] }
 moqui-audio = { workspace = true }
 # The built-in engine under the ml feature: its catalog, store, sessions and hardware report (src/local/engine.rs).
 moqui-ml = { workspace = true, optional = true }
+# The device names a model's settings may give, read as ml@device reads them, in every build (src/local/admin.rs);
+# no candle (plans/ML-Helper.md §2.1).
+moqui-ml-meta = { workspace = true }
 # The spec runner (agent specs on moqui test) and the screen checks of the screen drafts (plans/archive/Crate-Split.md).
 moqui-devkit = { workspace = true }
 moqui-db = { workspace = true }

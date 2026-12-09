@@ -16,9 +16,47 @@ use super::linux::{parse_cpuinfo, parse_meminfo};
 use super::macos::{parse_sysctl, parse_vm_stat};
 use super::*;
 
+fn cpu_only() -> BuiltWith {
+    BuiltWith {
+        cpu: true,
+        metal: false,
+        cuda: false,
+        accelerate: false,
+        burn: false,
+        burn_cuda: false,
+        burn_vulkan: false,
+        burn_metal: false,
+    }
+}
+
+/// A Metal device a metal build opened is the first GPU, used; without one Apple silicon's GPU is named, not used.
+#[test]
+fn a_metal_device_passed_in_is_the_apple_gpu() {
+    let metal = Gpu {
+        name: "Apple M9".to_string(),
+        vendor: GpuVendor::Apple,
+        total_bytes: Some(1 << 30),
+        free_bytes: Some(1 << 29),
+        used: true,
+        source: "metal".to_string(),
+    };
+    let built = BuiltWith {
+        metal: true,
+        ..cpu_only()
+    };
+    let hardware = detect_with(&built, || Some(metal.clone()));
+    assert_eq!(hardware.gpus.first(), Some(&metal));
+    assert_eq!(hardware.built_with, ["cpu", "metal"]);
+    assert!(
+        !hardware.hints.iter().any(|h| h.starts_with("Apple M9")),
+        "{:?}",
+        hardware.hints
+    );
+}
+
 #[test]
 fn detection_reports_this_machine() {
-    let hardware = detect();
+    let hardware = detect_with(&cpu_only(), || None);
     assert!(hardware.cpu.logical_cores >= 1);
     if let Some(physical) = hardware.cpu.physical_cores {
         assert!(physical >= 1 && physical <= hardware.cpu.logical_cores, "{hardware:?}");
@@ -44,7 +82,7 @@ fn detection_reports_this_machine() {
             .iter()
             .find(|g| g.vendor == GpuVendor::Apple)
             .expect("Apple's GPU");
-        assert_eq!(gpu.used, cfg!(feature = "metal"), "{gpu:?}");
+        assert!(!gpu.used, "{gpu:?}");
         assert!(gpu.name.starts_with("Apple"), "{gpu:?}");
     }
     let json = serde_json::to_value(&hardware).expect("serialisable");
@@ -62,16 +100,7 @@ fn nvidia_smi_rows_and_the_hints() {
     assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4090");
     assert_eq!(gpus[0].total_bytes, Some(24564 * 1024 * 1024));
     assert_eq!(gpus[1].free_bytes, Some(15000 * 1024 * 1024));
-    let cpu_only = device::BuiltWith {
-        cpu: true,
-        metal: false,
-        cuda: false,
-        accelerate: false,
-        burn: false,
-        burn_cuda: false,
-        burn_vulkan: false,
-        burn_metal: false,
-    };
+    let cpu_only = cpu_only();
     let mut all = gpus.clone();
     all.push(Gpu {
         name: "AMD GPU (card1)".to_string(),
@@ -85,10 +114,10 @@ fn nvidia_smi_rows_and_the_hints() {
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].contains("a CUDA build would use it"), "{lines:?}");
     assert!(lines[2].starts_with("AMD GPU (card1): not used"), "{lines:?}");
-    let cuda = device::BuiltWith { cuda: true, ..cpu_only };
+    let cuda = BuiltWith { cuda: true, ..cpu_only };
     assert_eq!(hints(&gpus, &cuda), Vec::<String>::new());
     // a burn-vulkan build names what its engine could open, and marks nothing used: that is ml@engine's
-    let vulkan = device::BuiltWith {
+    let vulkan = BuiltWith {
         burn: true,
         burn_vulkan: true,
         ..cpu_only
