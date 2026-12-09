@@ -290,8 +290,9 @@ What the Marble record passes ran into (batch `fw4`, Dec 9, 2026), each reproduc
 - **`_openDialog`.** The browser opened a dialog named by `_openDialog` only from the server-merged macros (`open-dialog`);
   a server-static screen's template holds no request data, so Edit Supplier's `?_openDialog=BuyingProfileDialog` opened
   nothing. `m-container-dialog` and `m-dynamic-dialog` now open when the screen's query (`mScreen`, else the page's
-  `currentParameters`) names their id (`moqui.openDialogAsked`); once open, the parameter leaves the page's URL
-  (`moqui.openDialogDone`, `replaceState`), so a reload does not open it again. The terminal opens the named
+  `currentParameters`) names their id (`moqui.openDialogAsked`); it opens once for the page's URL (`moqui.openedDialogs`,
+  until the next `setUrl`; fw7 replaced fw4's taking the parameter out of the URL, which made the screen load again and
+  closed the dialog it had opened: BOSS's MarketingSendWalk). The terminal opens the named
   dialog when a screen is gone to with it (a transition's answer, a link), not on its reloads (`level_reply`), and then
   leaves the cursor in the dialog rather than an entry row's field.
 - **Keep-open reset.** The form started again after a keep-open save showed Required on its emptied fields: the rules ran
