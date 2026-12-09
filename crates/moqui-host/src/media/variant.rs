@@ -44,6 +44,60 @@ pub(crate) trait VariantStore: Send + Sync {
     fn exists(&self, location: &str) -> Result<bool, JobError>;
     /// Stores `file` at `location`, whole: under a temporary name in its folder, then renamed into place.
     fn put(&self, location: &str, file: &Path) -> Result<(), JobError>;
+    /// The bytes of the variant at `location` (a waveform's peaks), none when it is not there.
+    fn read(&self, location: &str) -> Result<Option<Vec<u8>>, JobError>;
+}
+
+/// A waveform's peaks as kept: `{"durationMs": n, "peaks": [..]}`.
+pub(crate) fn peaks_json(peaks: &[u8], duration_ms: u64) -> Vec<u8> {
+    serde_json::json!({ "durationMs": duration_ms, "peaks": peaks })
+        .to_string()
+        .into_bytes()
+}
+
+/// The peaks and duration of kept `bytes`; none for bytes that are not peaks.
+pub(crate) fn parse_peaks(bytes: &[u8]) -> Option<(Vec<u8>, u64)> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let peaks = value
+        .get("peaks")?
+        .as_array()?
+        .iter()
+        .map(|peak| peak.as_u64().and_then(|peak| u8::try_from(peak).ok()))
+        .collect::<Option<Vec<u8>>>()?;
+    Some((
+        peaks,
+        value.get("durationMs").and_then(serde_json::Value::as_u64).unwrap_or(0),
+    ))
+}
+
+/// A waveform's peaks of a source, kept at `<base>.json`: read when kept, else made by `make` (the peaks and the
+/// duration), written to `scratch` (a local file removed after) and stored; requests for peaks being made share the
+/// job. The peaks, the duration, and whether this call made them.
+pub(crate) fn peaks_cached(
+    variants: &Variants,
+    base: &str,
+    store: &dyn VariantStore,
+    scratch: &Path,
+    make: impl FnOnce() -> Result<(Vec<u8>, u64), JobError>,
+) -> Result<(Vec<u8>, u64, bool), JobError> {
+    let mut made = None;
+    let (got, location) = variants.get_or_make(base, &["json"], store, || {
+        let (peaks, duration_ms) = make()?;
+        let written = std::fs::write(scratch, peaks_json(&peaks, duration_ms))
+            .map_err(|error| JobError::Failed(format!("the media peaks were not written: {error}")))
+            .and_then(|()| store.put(&format!("{base}.json"), scratch));
+        let _ = std::fs::remove_file(scratch);
+        written?;
+        made = Some((peaks, duration_ms));
+        Ok("json".to_string())
+    })?;
+    if let (Got::Made, Some((peaks, duration_ms))) = (got, made) {
+        return Ok((peaks, duration_ms, true));
+    }
+    let bytes = store.read(&location)?.ok_or(JobError::NotFound)?;
+    let (peaks, duration_ms) =
+        parse_peaks(&bytes).ok_or_else(|| JobError::Failed("the kept media peaks could not be read".to_string()))?;
+    Ok((peaks, duration_ms, false))
 }
 
 /// Stores a variant at `location` whole or not at all: `write` writes it under a temporary name in its folder

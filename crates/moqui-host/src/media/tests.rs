@@ -780,6 +780,80 @@ impl VariantStore for DirStore {
         self.puts.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+
+    fn read(&self, location: &str) -> Result<Option<Vec<u8>>, JobError> {
+        Ok(std::fs::read(self.path(location)).ok())
+    }
+}
+
+#[test]
+fn peaks_are_made_once_for_a_version_and_its_count_then_kept() {
+    let scratch = Scratch::new("peaks");
+    let fake = fake(|_| {});
+    let pool = start(&fake, config());
+    ready(&pool);
+    let store = DirStore {
+        dir: scratch.path().join("variants"),
+        puts: AtomicU32::new(0),
+    };
+    let variants = Variants::default();
+    let source = scratch.source("voicemail.ogg");
+    let version = SourceVersion {
+        location: "dbresource://voicemail/1.ogg".to_string(),
+        version: Some("1".to_string()),
+        size: Some(16),
+        modified: Some(1),
+    };
+    let waveforms = || {
+        fake.requests()
+            .iter()
+            .filter(|request| matches!(request.command, Command::Waveform(_)))
+            .count()
+    };
+    let peaks = |count: u32| {
+        let base = variant_base(
+            "test://variants/",
+            &variant_key(b"key", &version, &format!("peaks\n{count}")),
+        );
+        let local = scratch.path().join(format!("peaks-{count}.json"));
+        super::variant::peaks_cached(&variants, &base, &store, &local, || {
+            jobs(&pool, &self::base(&scratch)).waveform(SourceInput::File(source.clone()), count)
+        })
+        .unwrap()
+    };
+    // the fake's six peaks repeated to the count, its 12-second duration
+    let (first, duration, made) = peaks(16);
+    assert!(made);
+    assert_eq!((first.len(), duration), (16, 12_000));
+    assert_eq!(&first[..6], &[0, 64, 128, 255, 128, 64]);
+    let (again, duration, made) = peaks(16);
+    assert!(!made, "kept");
+    assert_eq!((again, duration), (first, 12_000));
+    assert_eq!(waveforms(), 1, "made once");
+    let Command::Waveform(asked) = &fake
+        .requests()
+        .into_iter()
+        .find(|request| matches!(request.command, Command::Waveform(_)))
+        .unwrap()
+        .command
+    else {
+        unreachable!()
+    };
+    assert_eq!(asked.peaks, 16);
+    // another count is another set of peaks
+    let (more, _, made) = peaks(32);
+    assert!(made && more.len() == 32);
+    assert_eq!(waveforms(), 2);
+    assert_eq!(scratch.jobs_left(), 0);
+    assert!(
+        !scratch.path().join("peaks-16.json").exists(),
+        "the local copy is removed"
+    );
+    assert_eq!(
+        super::variant::parse_peaks(b"{\"peaks\":[1,300]}"),
+        None,
+        "a peak is 0 to 255"
+    );
 }
 
 #[test]

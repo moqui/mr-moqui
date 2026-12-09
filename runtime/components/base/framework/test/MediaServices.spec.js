@@ -11,7 +11,7 @@ const otherId = P + "OTHER"
 const driveId = P + "DRIVE"
 const root = "dbresource://drive/spec/" + driveId
 const M = "org.moqui.media.MediaServices."
-const SERVICES = ["probe#Media", "make#Thumbnail", "get#MediaVariant"]
+const SERVICES = ["probe#Media", "make#Thumbnail", "get#MediaVariant", "get#MediaPeaks"]
 const GRANTED = [...SERVICES, "transcode#Media"]
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)

@@ -164,6 +164,13 @@ impl ResourceStore<'_> {
 }
 
 impl VariantStore for ResourceStore<'_> {
+    fn read(&self, location: &str) -> Result<Option<Vec<u8>>, JobError> {
+        self.factory
+            .resource()
+            .location_bytes(location)
+            .map_err(|error| JobError::Failed(format!("the media variant could not be read: {error}")))
+    }
+
     fn exists(&self, location: &str) -> Result<bool, JobError> {
         self.factory
             .resource()

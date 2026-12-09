@@ -49,6 +49,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, make_thumbnail)?;
     moqui_core::rust_service!(map, transcode_media)?;
     moqui_core::rust_service!(map, get_media_variant)?;
+    moqui_core::rust_service!(map, get_media_peaks)?;
     moqui_core::rust_service!(map, get_media_status)?;
     moqui_core::rust_service!(map, check_media_readiness)?;
     moqui_core::rust_service!(map, expire_media_variants)?;
@@ -317,6 +318,29 @@ fn transcode_media(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 "audioCodec".to_string(),
                 made.audio_codec.as_deref().map_or(Value::Null, Value::string),
             ),
+        ])),
+        Err(error) => outcome(&error),
+    }
+}
+
+/// `get#MediaPeaks`.
+fn get_media_peaks(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    let count = match small(parameters, "count") {
+        Ok(count) => count.unwrap_or(super::PEAKS_DEFAULT),
+        Err(why) => return refuse("badRequest", &why),
+    };
+    match super::peaks(&*factory()?, &source, count) {
+        Ok(made) => Ok(BTreeMap::from([
+            (
+                "peaks".to_string(),
+                Value::List(made.peaks.iter().map(|peak| Value::I64(i64::from(*peak))).collect()),
+            ),
+            ("durationMs".to_string(), big(made.duration_ms)),
+            ("made".to_string(), Value::Bool(made.made)),
         ])),
         Err(error) => outcome(&error),
     }

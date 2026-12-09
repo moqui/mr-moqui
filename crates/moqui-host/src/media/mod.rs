@@ -51,8 +51,8 @@ use pool::{Availability, Pool, PoolConfig, PoolStatus};
 use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
-    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PoolStatusView, ProbeResult, StoredMedia,
-    Transcoded, QUEUE_WAIT_SECONDS,
+    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    StoredMedia, Transcoded, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 
@@ -676,6 +676,48 @@ pub fn transcode(
         container: encoded.container,
         video_codec: encoded.video_codec,
         audio_codec: encoded.audio_codec,
+    })
+}
+
+/// A waveform's `count` peaks of `source` (held to 16 to 2,000) and its duration, made once for the source's version
+/// and kept under `media@variant-location` like a variant (its keyed name with the count, `.json`), expired by the
+/// same sweep; requests for peaks being made share the job.
+///
+/// # Errors
+///
+/// As [`probe`], and peaks not stored.
+pub fn peaks(factory: &ExecutionContextFactory, source: &MediaSource, count: u32) -> Result<PeaksResult, JobError> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let settings = MediaSettings::current();
+    let count = count.clamp(PEAKS_MIN, PEAKS_MAX);
+    let version = resources::source_version(factory, source)?;
+    let base = variant_base(
+        &settings.variant_location,
+        &variant_key(&name_key(), &version, &format!("peaks\n{count}")),
+    );
+    let store = ResourceStore { factory };
+    let scratch_dir = job_base(factory);
+    if let Err(error) = std::fs::create_dir_all(&scratch_dir) {
+        tracing::error!(
+            "The media job directory {} was not made: {error}",
+            scratch_dir.display()
+        );
+    }
+    let scratch = scratch_dir.join(format!(
+        "peaks-{}-{}.json",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    let (peaks, duration_ms, made) = variant::peaks_cached(&media().variants, &base, &store, &scratch, || {
+        let pool = ready_pool(factory, &settings)?;
+        let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+        let job_base = job_base(factory);
+        jobs_of(&pool, &job_base, &settings, source).waveform(input, count)
+    })?;
+    Ok(PeaksResult {
+        peaks,
+        duration_ms,
+        made,
     })
 }
 

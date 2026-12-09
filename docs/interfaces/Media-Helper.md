@@ -190,19 +190,22 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   variant is written under a temporary name (`.part-`) in its folder and renamed into place, so a reader never takes a
   half-written one. A WebP thumbnail is refused (`unsupported`) before any job when the helper's encoders have no
   WebP, as the shipped builds have none.
+- **Peaks** (`get#MediaPeaks`, `moqui_host::media::peaks`): a waveform for a player, `count` peaks (16 to 2,000, 200
+  by default) each 0 to 255 and the duration, from the helper's `waveform`, kept like a variant (its keyed name with
+  the count, `.json` holding `durationMs` and `peaks`) and expired by the same sweep; `made` is false when kept.
 - **The sweep**, `expire#MediaVariants` (daily, in Rust, `expire.rs`): variants made more than `media@variant-days`
   ago, and temporary names and job directories a crash left (a day old). The helpers may write under their roots, so
   the sweep reads every entry without following it, passes over links, and removes only the names it makes (`w<N>`
   roots' `job-*` directories; `<2 hex>` folders' variants by their key).
 - **The services**, `org.moqui.media.MediaServices` (`MediaServices.xml`, `services.rs`; internal): `probe#Media`,
   `make#Thumbnail`, `transcode#Media` (to an `outputLocation` an internal caller names), `get#MediaVariant`,
-  `get#MediaStatus` (System › Monitor › Media), `check#MediaReadiness` (the readiness provider `media.helper`) and
+  `get#MediaPeaks`, `get#MediaStatus` (System › Monitor › Media), `check#MediaReadiness` (the readiness provider `media.helper`) and
   `expire#MediaVariants`. Each names its source by `driveId` and `path`, the caller's view access checked first as
   `get#Preview` checks it, or by `location` from a caller with authorization disabled. A refusal of the request adds an
   error; a job that could not run or failed answers `reasonCode` and a fixed message with no error. The detail (which
   may name a path or carry the helper's words) is in the log and the Monitor's failures only. Without the feature the
   same services (`media_off.rs`) check access and answer `notAvailable`.
-- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, status,
+- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks, status,
   available}`, which check no access.
 
 ## Code and tests
