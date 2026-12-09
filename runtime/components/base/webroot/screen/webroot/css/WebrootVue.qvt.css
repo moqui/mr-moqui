@@ -1191,6 +1191,21 @@ body.m-density-compact .q-field--dense.q-field--labeled .q-field__native { paddi
 body.m-density-compact .q-item { min-height:32px; padding:4px 12px; }
 body.m-density-compact .q-list--dense > .q-item, body.m-density-compact .q-item--dense { min-height:28px; padding:2px 12px; }
 body.m-density-compact .q-mb-md { margin-bottom:8px; }
+/* compact: a form-single field that only shows a value (the box m-field-ro; m-display, and m-field read-only) is label and value text
+   rather than a field box (plans/MR-Upgrade-Framework.md F1), and a run of them in a form or a field group flows into columns of at
+   least 22rem, two or three on a desktop; a field with an input takes a whole row */
+body.m-density-compact .m-field-ro { margin:1px 8px; min-width:0; }
+body.m-density-compact :is(fieldset, .form-single-field-group):has(> .m-field-ro) { display:grid; grid-template-columns:repeat(auto-fill, minmax(22rem, 1fr));
+    column-gap:16px; align-items:start; }
+body.m-density-compact :is(fieldset, .form-single-field-group):has(> .m-field-ro) > :not(.m-field-ro) { grid-column:1 / -1; }
+.m-field-text { display:grid; grid-template-columns:minmax(6rem, 38%) minmax(0, 1fr); column-gap:8px; margin:0; line-height:1.5; }
+.m-field-text-label { color:var(--m-text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.m-field-text-value { margin:0; min-width:0; white-space:pre-line; overflow-wrap:anywhere; }
+.m-field-text.m-id .m-field-text-value { font-family:var(--m-font-mono); }
+.m-field-text:is(.Integer, .Long, .Double, .BigDecimal, .currency) .m-field-text-value { text-align:right; font-variant-numeric:tabular-nums; }
+
+/* the header's place of a record in the list it was opened from ("3 of 212", [ and ]; moqui.recordWalk) */
+.m-record-walk-text { white-space:nowrap; font-variant-numeric:tabular-nums; font-size:calc(13px * var(--m-fs-small-scale)); opacity:0.85; }
 
 /* density="handheld" on a screen of the path (moqui.setScreenDensity puts m-density-handheld on the body, and m-density-compact never
    with it): 48 px controls and 18 px text for a warehouse handheld or a phone in one hand; the shell leaves out the drawer and all of

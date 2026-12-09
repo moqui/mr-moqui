@@ -43,6 +43,9 @@ mod shell;
 mod shortcuts;
 mod structure;
 mod submit;
+mod walk;
+
+use walk::RecordWalk;
 
 pub use lists::page_count_of;
 use overlays::filtered;
@@ -308,6 +311,8 @@ pub struct Session {
     numbering: bool,
     /// `g` was pressed with go-to chords for the app, and the next key is the chord's (F4).
     go_wait: Option<shortcuts::GoWait>,
+    /// The list the record shown was opened from, for `[` and `]` (F5).
+    walk: Option<RecordWalk>,
     /// The link pushes notifications, so the counters are read on a push rather than each minute.
     pushed: bool,
     /// The loop sends the components' frames on the push channel ([`Self::take_frames`]), so they push rather than
@@ -422,6 +427,7 @@ impl Session {
             shell: ShellInfo::default(),
             numbering: false,
             go_wait: None,
+            walk: None,
             pushed: false,
             frames: false,
             joined: BTreeMap::new(),
@@ -1622,6 +1628,8 @@ impl Session {
             Action::Back => self.back(),
             Action::Cancel => self.cancel(),
             Action::Help => self.overlays.push(Overlay::Help),
+            Action::RecordPrev => self.step_record(-1),
+            Action::RecordNext => self.step_record(1),
             Action::Palette => self.open_palette(false),
             Action::GoTo => self.open_palette(true),
             Action::QuickCreate => self.open_quick_create(),
@@ -1983,6 +1991,7 @@ impl Session {
         else {
             return false;
         };
+        self.keep_walk(list, at);
         if self.index.links.contains_key(&id) {
             self.follow_link(&id);
         } else {
@@ -2142,6 +2151,7 @@ impl Session {
             Vec::new()
         };
         let missing = self.nav.set_leaf(model, parameters.clone());
+        self.check_walk();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame
         let page = self.path().to_string();
         for path in missing {

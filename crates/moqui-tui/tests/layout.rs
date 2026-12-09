@@ -51,7 +51,10 @@ inline openDetail
     );
     let narrow = outline(&model(GALLERY_LIST_JSON), 72);
     assert!(narrow.starts_with("class=xs canvas=72\n"), "{narrow}");
-    assert!(narrow.contains("field Type above label=0"), "{narrow}");
+    // A form of 40 columns or more keeps label and value on one line on a narrow terminal too (MR-Upgrade 5.6).
+    assert!(narrow.contains("field Type beside label=11"), "{narrow}");
+    let narrower = outline(&model(GALLERY_LIST_JSON), 39);
+    assert!(narrower.contains("field Type above label=0"), "{narrower}");
     assert!(narrow.contains("list EnumList scroll=true"), "{narrow}");
     for width in [120, 153, 180, 240] {
         let wide = outline(&model(GALLERY_LIST_JSON), width);
