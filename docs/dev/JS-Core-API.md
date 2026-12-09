@@ -541,16 +541,17 @@ A find builder. Each chain method changes the builder and returns it. A run (`on
 the find as it was, so it can run again. Every condition is ANDed with the others as written, so a field equal to two
 values finds nothing; only `condition(field, value)` called again for a field replaces its earlier value (or a map's),
 as Java's does. A security condition is best a condition object or `condition(field, operator, value)`, which no later
-call replaces. `one()` with the whole primary key applies every condition written beside the key (an owner, a parent:
-a scope check refuses the row), except the entries of `condition(context)` (`ec.context` itself, which an
-`entity-find-one` with no field-map uses): those on other fields are left out, as Java's simple map, since the context
-holds whatever it does.
+call replaces. `one()` with the whole primary key applies the equalities set on their own beside the key
+(`condition(field, value)`, an `entity-find-one`'s `field-map`): a scope check written so (an owner, a parent) refuses
+the row. The entries of a map (`condition({...})`, the context of an `entity-find-one` with no field-map) on fields other
+than the key are left out, as Java's simple map: code passes a key map with more in it. Write a scope check beside a
+full key as `condition(field, value)`, never in the key's map.
 
 | Member | |
 |---|---|
 | `condition(field, value)` | The field equals the value; a null value is `IS NULL`. Replaces an earlier `condition(field, value)` or map entry for the field |
 | `condition(field, operator, value)` | A comparison; the operators are [below](#conditions). An unknown one is an error |
-| `condition(map)` | Each entry as an equals condition, ANDed (a later `condition(field, value)` replaces it). `condition(context)` (the whole context): its entries for the entity's fields, which a find one with the whole primary key leaves out on other fields |
+| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it); beside the whole primary key, `one()` leaves out the entries on other fields |
 | `condition(condition)` | A condition of the factory; null is skipped |
 | `conditionToField(field, operator, toField)` | One field against another |
 | `conditionDate(fromField, thruField, moment)` | Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it |
