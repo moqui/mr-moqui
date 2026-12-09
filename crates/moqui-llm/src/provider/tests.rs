@@ -129,6 +129,16 @@ const FIXTURES: [(&str, ProtocolId); 12] = [
     ("anthropic-overloaded", ProtocolId::AnthropicMessages),
 ];
 
+/// Clears the installed HTTP sender when it is dropped, so no other test of the process goes through it once its test
+/// ended, passed or not.
+struct ClearSender;
+
+impl Drop for ClearSender {
+    fn drop(&mut self) {
+        outbound::clear_http_sender();
+    }
+}
+
 #[test]
 fn every_fixture_decodes_to_its_golden_events_through_an_installed_sender() {
     let _turn = moqui_core::user::session::cookie_property_lock();
@@ -136,6 +146,7 @@ fn every_fixture_decodes_to_its_golden_events_through_an_installed_sender() {
         seen: Mutex::new(Vec::new()),
     });
     outbound::install_http_sender(server.clone());
+    let _installed = ClearSender;
     // every fixture is listed
     let mut files: Vec<String> = std::fs::read_dir(testdata())
         .unwrap()

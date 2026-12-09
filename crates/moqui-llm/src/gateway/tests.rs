@@ -805,6 +805,9 @@ fn audio_endpoint_of(
 /// no audio API (Anthropic Messages) is `unsupported_model`; the token quota counts the audio.
 #[test]
 fn the_audio_routes_answer_through_the_gateway() {
+    // an HTTP sender installed for the process (the provider's fixture test) sends a whole request and reads a whole
+    // answer: the form's audio would go as text and a cut answer would fail its open, so not while one is installed
+    let _sender = moqui_core::user::session::cookie_property_lock();
     let (stt_url, stt_seen) = audio_endpoint(
         200,
         "application/json",
@@ -1209,8 +1212,17 @@ fn the_audio_routes_answer_through_the_gateway() {
         "application/json",
         json!({"model": "tts-cut", "input": "Hello"}).to_string().into_bytes(),
     );
-    assert!(kept.failed && kept.reply.is_none(), "the cut body is aborted");
-    assert_eq!(text(calls().last().unwrap(), "finishReason"), "error");
+    let row = calls().last().cloned().unwrap();
+    assert!(
+        kept.failed && kept.reply.is_none(),
+        "the cut body is aborted: failed {}, reply {:?}, logged {} {} {:?}",
+        kept.failed,
+        kept.reply,
+        text(&row, "httpStatus"),
+        text(&row, "finishReason"),
+        text(&row, "errorText")
+    );
+    assert_eq!(text(&row, "finishReason"), "error");
     assert!(!kept.bytes.is_empty() && kept.bytes.len() <= upstream_wav.len());
 
     // the user's token quota counts the audio: 5 tokens do not take a second of WAV
