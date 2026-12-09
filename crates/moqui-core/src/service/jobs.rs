@@ -1439,6 +1439,9 @@ pub(crate) fn run_job(job: JobRun) {
     // earlier of the two.
     let _deadline = crate::script::DeadlineGuard::new(job.script_limit);
     let _job_run = JobRunScope::enter(&job.job_run_id, &job.job_name);
+    // the run's own heap peak, whatever the worker thread ran before
+    let heap_peak = crate::script::HeapPeak::begin();
+    let started = std::time::Instant::now();
     let called = match &job.rules {
         _ if refused_user.is_some() => Err(Error::new(refused_user.clone().unwrap_or_default())),
         Some(rules) => {
@@ -1454,6 +1457,8 @@ pub(crate) fn run_job(job: JobRun) {
         }
         None => super::call::sync_with(&job.service_name, &parameters, &options),
     };
+    let heap_peak = heap_peak.finish();
+    let elapsed = started.elapsed();
     let results = match called {
         Ok(results) => results,
         Err(err) => {
@@ -1481,7 +1486,9 @@ pub(crate) fn run_job(job: JobRun) {
         messages,
         errors,
     });
-    count_job_run(&telemetry, if has_error { "error" } else { "success" });
+    let outcome = if has_error { "error" } else { "success" };
+    count_job_run(&telemetry, outcome);
+    record_heap_peak(&telemetry, &mut span, &job, outcome, elapsed, heap_peak);
     // The job's first error, so its error group is the failure's, not one group for every failed job.
     if let Some(error) = first_error {
         span.set_error(&error);
@@ -1494,6 +1501,84 @@ fn count_job_run(telemetry: &crate::telemetry::Telemetry, outcome: &str) {
     let mut attributes = crate::entity::document::Document::default();
     attributes.insert("outcome".into(), Value::string(outcome));
     telemetry.add_counter("moqui.job.runs", 1, attributes);
+}
+
+/// The setting naming a file that gets a JSON line per job run with its script heap peak ([`record_heap_peak`]).
+const SCRIPT_STATS_FILE: &str = "MOQUI_SCRIPT_STATS_FILE";
+
+/// A job run's script heap peak (`peak`, the reserved bytes of the thread's script runtime from the call's start to its
+/// end; None when no script ran): `moqui.script.heap_peak_bytes` on its span, `moqui.script.heap_peak` by job name
+/// (a queued call as its prefix, so each call is not a series), and a JSON line in `MOQUI_SCRIPT_STATS_FILE` when set.
+fn record_heap_peak(
+    telemetry: &crate::telemetry::Telemetry,
+    span: &mut crate::telemetry::Span,
+    job: &JobRun,
+    outcome: &str,
+    elapsed: std::time::Duration,
+    peak: Option<usize>,
+) {
+    let bytes = peak.map(|bytes| u64::try_from(bytes).unwrap_or(u64::MAX));
+    if let Some(bytes) = bytes {
+        span.set_attribute(
+            "moqui.script.heap_peak_bytes",
+            Value::I64(i64::try_from(bytes).unwrap_or(i64::MAX)),
+        );
+        let mut attributes = crate::entity::document::Document::default();
+        attributes.insert(
+            "moqui.job.name".into(),
+            Value::string(heap_peak_job_label(&job.job_name)),
+        );
+        telemetry.record_bytes("moqui.script.heap_peak", bytes, attributes);
+    }
+    let path = moqui_lib::env::get_prop_or_env(SCRIPT_STATS_FILE);
+    if !path.is_empty() {
+        let line = heap_peak_line(&job.job_name, &job.job_run_id, outcome, elapsed, bytes);
+        append_stats_line(std::path::Path::new(&path), &line);
+    }
+}
+
+/// The `moqui.job.name` of a job's heap peak: its name, or [`QUEUE_PREFIX`] alone for a queued call.
+fn heap_peak_job_label(job_name: &str) -> &str {
+    if job_name.starts_with(QUEUE_PREFIX) {
+        QUEUE_PREFIX.trim_end_matches('_')
+    } else {
+        job_name
+    }
+}
+
+/// A job run's line in `MOQUI_SCRIPT_STATS_FILE`: `{"job","runId","outcome","ms","heapPeak"}`, the peak null when no
+/// script ran.
+fn heap_peak_line(
+    job_name: &str,
+    run_id: &str,
+    outcome: &str,
+    elapsed: std::time::Duration,
+    heap_peak: Option<u64>,
+) -> String {
+    serde_json::json!({
+        "job": job_name,
+        "runId": run_id,
+        "outcome": outcome,
+        "ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        "heapPeak": heap_peak,
+    })
+    .to_string()
+}
+
+/// Append `line` and a newline to `path` in one write, so the lines of runs on other workers do not mix; a failure is
+/// logged and the run goes on.
+fn append_stats_line(path: &std::path::Path, line: &str) {
+    use std::io::Write as _;
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = moqui_lib::sync::lock(&WRITE);
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    if let Err(err) = written {
+        tracing::warn!(file = %path.display(), error = %err, "could not append a job run's script stats");
+    }
 }
 
 /// What a job run produced, for [`finish_run`].
