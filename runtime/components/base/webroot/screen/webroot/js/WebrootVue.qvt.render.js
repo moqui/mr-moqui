@@ -3393,7 +3393,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "a871e389", make: function (Vue) {
+        "m-assist-thread": { hash: "aae11e34", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -3596,6 +3596,29 @@
                                       "aria-label": _ctx.labels.copy,
                                       onClick: $event => (_ctx.copy(row.text))
                                     }, null, 8, ["aria-label", "onClick"]),
+                                    (_ctx.canRead)
+                                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 0,
+                                          flat: "",
+                                          round: "",
+                                          dense: "",
+                                          size: "xs",
+                                          icon: _ctx.reading && _ctx.reading.key === row.key ? 'sym_o_stop_circle' : 'sym_o_volume_up',
+                                          "data-assist-action": "read-aloud",
+                                          "aria-label": _ctx.reading && _ctx.reading.key === row.key ? _ctx.labels.stopReading : _ctx.labels.readAloud,
+                                          onClick: $event => (_ctx.readAloud(row))
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_tooltip, null, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(_ctx.reading && _ctx.reading.key === row.key ? _ctx.labels.stopReading : _ctx.labels.readAloud), 1)
+                                              ]),
+                                              _: 2
+                                            }, 1024)
+                                          ]),
+                                          _: 2
+                                        }, 1032, ["icon", "aria-label", "onClick"]))
+                                      : _createCommentVNode("", true),
                                     _createVNode(_component_q_btn, {
                                       flat: "",
                                       round: "",
@@ -3640,7 +3663,7 @@
                                       }, 1032, ["icon", "aria-label", "data-assist-response-action", "onClick"]))
                                     }), 128)),
                                     (_ctx.codeOf(row))
-                                      ? (_openBlock(true), _createElementBlock(_Fragment, { key: 0 }, _renderList(_ctx.codeActions, (action) => {
+                                      ? (_openBlock(true), _createElementBlock(_Fragment, { key: 1 }, _renderList(_ctx.codeActions, (action) => {
                                           return (_openBlock(), _createBlock(_component_q_btn, {
                                             key: action.key,
                                             flat: "",

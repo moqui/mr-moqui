@@ -494,6 +494,8 @@ pub static CATALOG: &[Unit] = &[
         single("queue", Class::Live),
         single("recording", Class::Live),
         single("captions", Class::Live),
+        // a transcript a host keeps of a call: its notice and consent (plans/Machine-Learning.md §2.9)
+        single("transcript", Class::Live),
         // the agent bridge of voice agents in calls (docs/interfaces/Call-Agent.md)
         single("agent", Class::Live).secrets(&[("token", Secret::Kept)]),
         // the Assist presenter's browser workers (plans/archive/Assist-Presenter.md §2.2)

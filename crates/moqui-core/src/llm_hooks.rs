@@ -43,6 +43,8 @@ pub struct LlmHooks {
     pub script_paths: &'static [crate::script::host::Path],
     /// Speech to text through the model bound to the request's feature ([`transcribe`]).
     pub transcribe: fn(&ExecutionContextFactory, &SpeechRequest<'_>) -> Result<String, SpeechError>,
+    /// Speech to text of a whole recording, stretch by stretch, each with its time ([`transcribe_turns`]).
+    pub transcribe_turns: fn(&ExecutionContextFactory, &SpeechRequest<'_>) -> Result<Turns, SpeechError>,
     /// The provider [`transcribe`] would use now for a feature ([`speech_provider`]); `speak` names the text to speech
     /// binding.
     pub speech_provider: fn(&ExecutionContextFactory, &str) -> Result<SpeechProvider, SpeechError>,
@@ -224,6 +226,41 @@ pub struct Spoken {
 pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<String, SpeechError> {
     match get() {
         Some(hooks) => (hooks.transcribe)(factory, request),
+        None => Err(not_built_in()),
+    }
+}
+
+/// A recording's turns ([`transcribe_turns`]): each stretch of speech with its words and when it was said, in
+/// milliseconds from the start of the audio on its own timeline (a recorder's gaps counted).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpokenTurn {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// What [`transcribe_turns`] made: the turns with words, in order; the stretches the provider failed on (each logged,
+/// the others kept); and the audio's length.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Turns {
+    pub turns: Vec<SpokenTurn>,
+    pub failed: usize,
+    pub duration_ms: u64,
+}
+
+/// Speech to text of a whole recording (a call recording's track, an audio file; plans/Machine-Learning.md §2.9): the
+/// audio (WAV or Ogg Opus only) decoded on its own timeline, cut into stretches of speech by level, and each stretch
+/// sent to [`transcribe`] on its own, so its words keep the time they were said and the turns of several tracks merge
+/// by time. `request.max_seconds` bounds the whole audio here (two hours when `None`).
+///
+/// # Errors
+///
+/// `notBuiltIn` without the agent runtime; `invalid` for audio that is not WAV or Ogg Opus or does not decode; a
+/// refusal that holds for every stretch (`notConfigured`, `notBuiltIn`, `quota`) at once; and the last error when no
+/// stretch was transcribed.
+pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<Turns, SpeechError> {
+    match get() {
+        Some(hooks) => (hooks.transcribe_turns)(factory, request),
         None => Err(not_built_in()),
     }
 }

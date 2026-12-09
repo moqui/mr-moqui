@@ -1847,14 +1847,22 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
             Some("5 of 212".to_string()),
             "{scheme:?}"
         );
+        // drawn by the ui feature; the session alone checks the walk below
+        #[cfg(feature = "ui")]
         let mut view = moqui_tui::AppView::with_session(session, link.clone());
-        let text = view.screen_text(132, 20);
-        assert!(
-            text.lines().next().is_some_and(|line| line.contains("5 of 212")),
-            "{text}"
-        );
-        assert!(text.contains("[ ]=Prev/Next"), "{text}");
+        #[cfg(feature = "ui")]
+        {
+            let text = view.screen_text(132, 20);
+            assert!(
+                text.lines().next().is_some_and(|line| line.contains("5 of 212")),
+                "{text}"
+            );
+            assert!(text.contains("[ ]=Prev/Next"), "{text}");
+        }
+        #[cfg(feature = "ui")]
         let session = view.session_mut();
+        #[cfg(not(feature = "ui"))]
+        let session = &mut session;
         press(session, &link, Key::Char(']'));
         assert_eq!(
             last_level(&link).unwrap().1.get("orderId").map(String::as_str),

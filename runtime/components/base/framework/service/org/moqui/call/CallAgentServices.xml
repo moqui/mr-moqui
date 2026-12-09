@@ -32,6 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
                 session.error, turn.final, barge, ignored, say.first_audio, say.done, say.error; and agent.ended always).</description></parameter>
             <parameter name="roomEventList" type="List"><description>The event types every leg gets as rtc agent frames
                 (default: say.visemes, clear, barge, vad.start, vad.end).</description></parameter>
+            <parameter name="principalUserId"><description>Whom the built-in worker's speech counts against (quotas, LlmCall
+                rows); by default the agent user, else the call's starter. Assist in calls names the host who turned it on.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>

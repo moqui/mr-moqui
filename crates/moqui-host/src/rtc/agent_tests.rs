@@ -91,6 +91,36 @@ fn a_clear_moves_the_worker_clock_to_what_was_played() {
     assert_eq!(clock.played_ms(2000.0), 1200.0);
 }
 
+/// A say's text is its leg's caption when its first audio plays on the leg's played clock; one cleared before it
+/// plays has none (plans/Machine-Learning.md §2.8).
+#[test]
+fn a_says_text_is_its_caption_when_its_audio_plays() {
+    let mut lines = SaidLines::default();
+    let mut clock = Clock::default();
+    lines.sent(&json!({"type": "say", "id": "s1", "text": " It is ten. "}));
+    lines.sent(&json!({"type": "say", "id": 2, "text": "Your stand-up is at noon."}));
+    lines.sent(&json!({"type": "clear"}));
+    lines.event(&json!({"type": "say.first_audio", "id": "s1", "from_ms": 100}), &clock);
+    assert!(lines.due(4).is_empty(), "not yet played");
+    assert_eq!(lines.due(5), vec!["It is ten.".to_string()]);
+    assert!(lines.due(50).is_empty(), "said once");
+    // the second plays from 400 ms on the worker's clock; two frames held here are dropped first, so later
+    clock.shift = 2;
+    lines.event(&json!({"type": "say.first_audio", "id": 2, "from_ms": 400}), &clock);
+    assert!(lines.due(21).is_empty());
+    assert_eq!(lines.due(22), vec!["Your stand-up is at noon.".to_string()]);
+    // a say cleared before its audio plays is not said
+    lines.sent(&json!({"type": "say", "id": "s3", "text": "Never heard."}));
+    lines.event(&json!({"type": "say.first_audio", "id": "s3", "from_ms": 1000}), &clock);
+    lines.cleared(30);
+    assert!(lines.due(1_000).is_empty());
+    // a say that ends with no audio lets its text go
+    lines.sent(&json!({"type": "say", "id": "s4", "text": "Failed."}));
+    lines.event(&json!({"type": "say.error", "id": "s4"}), &clock);
+    lines.event(&json!({"type": "say.first_audio", "id": "s4", "from_ms": 0}), &clock);
+    assert!(lines.due(1_000).is_empty());
+}
+
 #[test]
 fn mouth_shapes_move_to_the_played_clock() {
     let clock = Clock {
@@ -796,7 +826,7 @@ fn acceptance_the_name_wakes_through_the_local_speech_models() {
         chunks.extend(chunker.finish());
         chunks
             .iter()
-            .map(|chunk| transcribed(chunk))
+            .map(|chunk| transcribed(&chunk.samples))
             .collect::<Vec<_>>()
             .join(" ")
     };
@@ -817,4 +847,381 @@ fn acceptance_the_name_wakes_through_the_local_speech_models() {
     }
     let _ = std::fs::remove_dir_all(&scratch);
     assert!(wrong.is_empty(), "the name was not told right: {wrong:?}");
+}
+
+// ---------- acceptance: Assist in a call ----------
+
+/// The speech models' directory: `moqui_conf__ml__models_location` when set, else the nearest `runtime/models` of this
+/// checkout or a directory above it (a worktree under the main checkout finds the main checkout's models).
+#[cfg(feature = "ml")]
+fn models_dir(ids: &[&str]) -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Some(location) = std::env::var("moqui_conf__ml__models_location")
+        .ok()
+        .filter(|location| !location.trim().is_empty())
+    {
+        return PathBuf::from(location);
+    }
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    repo.ancestors()
+        .map(|dir| dir.join("runtime/models"))
+        .find(|models| ids.iter().all(|id| models.join(id).is_dir()))
+        .unwrap_or_else(|| repo.join("runtime/models"))
+}
+
+/// Acceptance (plans/Machine-Learning.md §3 M7 "Done when", §4 "Assist in a call"): a director's spoken request to
+/// their assistant by its name is heard and answered aloud, a sentence that does not begin with the name is not, and
+/// Assist's own words are never sent to speech to text. With the real Qwen3-ASR-0.6B (the captions' `transcribe-live`)
+/// and Qwen3-TTS-0.6B-CustomVoice (the person's voice, seeded, and Assist's), in a call on a stand-in driver: a
+/// person's leg says "Hey Assist, what is the capital of France?" and then "Pipeline review is done." in real time;
+/// the captions' loop cuts and transcribes each leg, joins its chunks up to a pause and hands what it said to the test,
+/// which decides it with `moqui_llm::name::addressed` (as `hear#CallAssist` does; the director's run on the fake
+/// model and its database side are `moqui_llm::call_assist` tests); the request's answer, a fixed text standing for the
+/// model's, is cut as its streamed text is (`moqui_llm::call_assist::Voice`) and said on an agent leg of the built-in
+/// worker with `hear` `barge`; each say comes back as that leg's caption when it plays, and the agent leg's audio is
+/// never transcribed. The times are printed. The models are the voice agent's test's (above; found above a worktree
+/// too); without them it prints SKIPPED. Run alone, once (the engine is registered once a process):
+/// `cargo test -p moqui-host --lib --release -- --ignored --nocapture --exact rtc::agent::tests::acceptance_assist_in_a_call`.
+#[cfg(feature = "ml")]
+#[test]
+#[ignore = "acceptance: needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice"]
+fn acceptance_assist_in_a_call() {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use moqui_core::llm_hooks::SpeechError;
+    use moqui_llm::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
+    use moqui_llm::local::engine::BuiltIn;
+    use moqui_llm::local::models::moqui_ml::session::EngineHooks;
+    use moqui_llm::local::models::moqui_ml::store::Fetch;
+    use moqui_llm::local::models::{HttpFetch, MlSettings, Sources};
+    use moqui_llm::local::Call;
+    use moqui_llm::registry::Target;
+
+    use super::super::captions::{self, Outside, Speaker, Transcriber};
+    use super::super::worker::speech::{Bound, Voices};
+
+    const ASR: &str = "qwen3-asr-0.6b";
+    const TTS: &str = "qwen3-tts-0.6b-customvoice";
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let models = models_dir(&[ASR, TTS]);
+    if let Some(missing) = [ASR, TTS].into_iter().find(|id| !models.join(id).is_dir()) {
+        let why = format!("{missing} is not in {}", models.display());
+        assert!(
+            std::env::var("MOQUI_ACCEPT_REQUIRE_MODELS").as_deref() != Ok("1"),
+            "Assist in a call's acceptance test needs its models: {why}"
+        );
+        println!("\n*** SKIPPED: Assist in a call was not tested: {why} ***\n");
+        return;
+    }
+    let _one = lock(&super::super::CHANNEL_TESTS);
+    let scratch = std::env::temp_dir().join(format!("moqui-assist-accept-{}", std::process::id()));
+    let location = models.display().to_string();
+    let settings = MlSettings::read(&repo.join("runtime"), |name| match name {
+        "models-location" => location.clone(),
+        "download" => "never".to_string(),
+        other => std::env::var(format!("moqui_conf__ml__{}", other.replace('-', "_"))).unwrap_or_default(),
+    });
+    let engine = BuiltIn::new(
+        &settings,
+        Sources::new(
+            &repo.join("runtime/components/base/framework"),
+            &[],
+            scratch.join("ml-scripts"),
+        ),
+        |stop| Arc::new(HttpFetch::stopped_by(stop)) as Arc<dyn Fetch + Send + Sync>,
+        EngineHooks::default(),
+    );
+    let target = |name: &str| {
+        let mut endpoint = EndpointConf::new("local", ProtocolId::Local, "local:");
+        endpoint.local = true;
+        Target {
+            endpoint,
+            model: ModelConf::new(name, "local", name),
+            reasoning: ReasoningLevel::None,
+            feature: None,
+            fell_back_from: None,
+        }
+    };
+    let (asr, mut tts) = (target(ASR), target(TTS));
+    // text to speech samples: a seed makes the person's phrases the same each run
+    tts.model.api_config = Some(json!({"seed": 7}));
+    for model in [&asr, &tts] {
+        let loading = Instant::now();
+        engine
+            .warm(&model.model, &Call::within(Duration::from_secs(300)))
+            .unwrap_or_else(|error| panic!("{} did not load: {error}", model.model.name));
+        println!("{} loaded in {} ms", model.model.name, loading.elapsed().as_millis());
+    }
+    assert!(
+        moqui_llm::local::set_engine(Box::new(engine)).is_ok(),
+        "another engine is registered in this process: run this test alone"
+    );
+    let voices: Arc<dyn Voices> = Arc::new(Bound::new(Some(asr), tts));
+
+    // the person's phrases, spoken at 24 kHz, at 48 kHz for the call
+    let spoken = |phrase: &str| -> Vec<i16> {
+        let mut pcm: Vec<i16> = Vec::new();
+        voices
+            .speak(
+                &moqui_llm::speak::Speech {
+                    text: phrase,
+                    language: Some("en"),
+                    ..Default::default()
+                },
+                &mut |frame| {
+                    pcm.extend(frame.iter().map(|sample| moqui_rtc::audio::to_i16(*sample)));
+                    true
+                },
+                &Call::within(Duration::from_secs(300)),
+            )
+            .unwrap_or_else(|error| panic!("{phrase:?} was not spoken: {error:?}"));
+        moqui_audio::resample::resample(&pcm, 24_000, 48_000)
+    };
+    let asked = "Hey Assist, what is the capital of France?";
+    let aside = "Pipeline review is done.";
+    let phrases = [spoken(asked), spoken(aside)];
+
+    /// The captions' transcriber on the local speech to text model, counting its calls.
+    struct Local {
+        voices: Arc<dyn Voices>,
+        calls: AtomicUsize,
+    }
+    impl Transcriber for Local {
+        fn transcribe(&self, wav: &[u8]) -> Result<String, SpeechError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let pcm = moqui_audio::wav::read_at(wav, 16_000, 60).map_err(|error| SpeechError::new("invalid", error))?;
+            let samples: Vec<f32> = pcm.iter().map(|sample| f32::from(*sample) / 32_768.0).collect();
+            let call = Call::within(Duration::from_secs(120));
+            let mut stream = self
+                .voices
+                .open_hearing(Some("en"), &call)
+                .map_err(|error| SpeechError::new("failed", format!("{error:?}")))?;
+            for piece in samples.chunks(1_600) {
+                stream
+                    .push(piece, &call)
+                    .map_err(|error| SpeechError::new("failed", format!("{error:?}")))?;
+            }
+            Ok(stream
+                .finish(&call)
+                .map_err(|error| SpeechError::new("failed", format!("{error:?}")))?
+                .text())
+        }
+    }
+    /// The node's side of the captions, recorded: the agent leg `AG` is a voice agent's, Assist listens.
+    struct Recorded {
+        frames: Arc<Mutex<Vec<(Instant, Json)>>>,
+        heard: Arc<Mutex<Vec<(Instant, String, String)>>>,
+        said: mpsc::Receiver<(Arc<str>, String)>,
+    }
+    impl Outside for Recorded {
+        fn send(&mut self, frame: Json) {
+            lock(&self.frames).push((Instant::now(), frame));
+        }
+        fn speaker(&mut self, leg: &str) -> Speaker {
+            Speaker {
+                participant: Some(format!("P-{leg}")),
+                name: Some(if leg == "AG" { "Assist" } else { "Ann" }.to_string()),
+            }
+        }
+        fn store(&mut self, _leg: &str, _seq: u64, _speaker: &Speaker, _text: &str) {}
+        fn spawn(&mut self, job: Box<dyn FnOnce() + Send>) {
+            std::thread::spawn(job);
+        }
+        fn agent(&mut self, leg: &str) -> bool {
+            leg == "AG"
+        }
+        fn said(&mut self) -> Vec<(Arc<str>, String)> {
+            self.said.try_iter().collect()
+        }
+        fn listening(&self) -> bool {
+            true
+        }
+        fn heard(&mut self, leg: &str, text: &str) {
+            lock(&self.heard).push((Instant::now(), leg.to_string(), text.to_string()));
+        }
+    }
+
+    let media = FakeMedia::start();
+    let room = "CS-ASSIST-ACCEPT";
+    // Assist's voice: the built-in worker hearing only for barge-in
+    let resolve_voices = Arc::clone(&voices);
+    let bridge = super::super::worker::spawn(
+        serde_json::Map::from_iter([
+            ("hear".to_string(), json!("barge")),
+            ("language".to_string(), json!("en")),
+        ]),
+        Box::new(move |_| Ok(resolve_voices)),
+        test_limits(),
+    )
+    .expect("the worker started");
+    let (commands, events, runner) = run_bridge(room, Box::new(bridge));
+    let ready = sink_event(&events, "session.ready", Duration::from_secs(10));
+    assert_eq!(ready["hear"], "barge", "the worker hears only for barge-in: {ready}");
+    // the captions' loop on the room's audio, as captions::start runs it on a node
+    let consumer = super::super::media::attach(room, super::super::media::Kinds::Audio, 1_000).expect("a consumer");
+    let local = Arc::new(Local {
+        voices: Arc::clone(&voices),
+        calls: AtomicUsize::new(0),
+    });
+    let transcriber: Arc<dyn Transcriber> = local.clone();
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let loop_thread = {
+        let mut outside = Recorded {
+            frames: Arc::clone(&frames),
+            heard: Arc::clone(&heard),
+            said: captions::said_in_test(room),
+        };
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let settings = captions::Settings {
+                timeout: Duration::from_secs(120),
+                ..captions::Settings::default()
+            };
+            captions::run(&consumer, &mut outside, &transcriber, &settings, &stop);
+        })
+    };
+
+    // the person speaks, a second and a half of quiet after each phrase
+    let mut person = super::super::media::add_pcm_source(room, "PH").expect("a person's leg");
+    let mut next = Instant::now();
+    let mut spoken_end = Vec::new();
+    let quiet = vec![0i16; 72_000];
+    for phrase in &phrases {
+        for (n, chunk) in phrase.chunks(FRAME).chain(quiet.chunks(FRAME)).enumerate() {
+            if n == phrase.len().div_ceil(FRAME) {
+                spoken_end.push(Instant::now());
+            }
+            let mut frame = chunk.to_vec();
+            frame.resize(FRAME, 0);
+            let _ = person.push(&frame);
+            next += Duration::from_millis(FRAME_MS);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    }
+    let until = Instant::now() + Duration::from_secs(120);
+    while lock(&heard).len() < 2 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let heard_now = lock(&heard).clone();
+    let requests: Vec<(Instant, String)> = heard_now
+        .iter()
+        .filter_map(|(at, _, text)| {
+            moqui_llm::name::addressed(text, "Assist").map(|request| (*at, request.to_string()))
+        })
+        .collect();
+
+    // the request's answer, cut as its streamed text is and said on the agent leg; each say is its leg's caption
+    let answer = "The capital of France is **Paris**. It sits on the Seine.";
+    let mut voice = moqui_llm::call_assist::Voice::new("R1");
+    let mut says = voice.event(
+        "text.delta",
+        &json!({"messageId": "M1", "part": 0, "offset": 0, "text": answer}),
+    );
+    says.extend(voice.event("part.done", &json!({"messageId": "M1", "part": 0})));
+    let answered = Instant::now();
+    for (id, text) in &says {
+        let say = json!({"type": "say", "id": id, "text": text});
+        commands.send(AgentCommand::Send(say.to_string())).expect("sent");
+    }
+    let mut done = Vec::new();
+    let mut first = None;
+    let until = Instant::now() + Duration::from_secs(300);
+    while done.len() < says.len() && Instant::now() < until {
+        if let Ok(event) = events.recv_timeout(Duration::from_millis(20)) {
+            match event["type"].as_str() {
+                Some("say.first_audio") => {
+                    first.get_or_insert(Instant::now());
+                }
+                Some("say.done") | Some("say.error") => done.push(event),
+                _ => {}
+            }
+        }
+    }
+    // the last caption comes when its audio plays
+    let until = Instant::now() + Duration::from_secs(60);
+    let agent_lines = || -> Vec<String> {
+        lock(&frames)
+            .iter()
+            .filter(|(_, frame)| frame["rtc"] == "caption" && frame["leg"] == "AG")
+            .map(|(_, frame)| frame["text"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    while agent_lines().len() < says.len() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let calls_after_answer = local.calls.load(Ordering::SeqCst);
+    // Assist's audio played through the room; a second more for any chunk of it the captions would have cut
+    std::thread::sleep(Duration::from_secs(2));
+    drop(person);
+    commands.send(AgentCommand::Stop).expect("sent");
+    assert_eq!(runner.join().expect("the bridge ended"), "stopped");
+    stop.store(true, Ordering::Release);
+    loop_thread.join().expect("the captions' loop ended");
+    captions::stop(room);
+    drop(media);
+    let _ = std::fs::remove_dir_all(&scratch);
+
+    let person_lines: Vec<String> = lock(&frames)
+        .iter()
+        .filter(|(_, frame)| frame["rtc"] == "caption" && frame["leg"] == "PH")
+        .map(|(_, frame)| frame["text"].as_str().unwrap_or_default().to_string())
+        .collect();
+    let device = moqui_llm::local::models::moqui_ml::device::device(settings.engine, settings.device).map_or_else(
+        |error| format!("? ({error})"),
+        |device| moqui_llm::local::models::moqui_ml::device::device_name(&device),
+    );
+    println!(
+        "M7 acceptance: Assist in a call, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
+        settings.engine, settings.device, settings.threads
+    );
+    println!("  said {asked:?} and {aside:?}; the person's captions: {person_lines:?}");
+    for (at, leg, text) in &heard_now {
+        let after = spoken_end
+            .iter()
+            .rfind(|end| **end <= *at)
+            .map_or(0, |end| at.duration_since(*end).as_millis());
+        println!(
+            "  heard from {leg} {after} ms after the phrase ended: {text:?} -> {:?}",
+            moqui_llm::name::addressed(text, "Assist")
+        );
+    }
+    println!(
+        "  the answer's says: {:?}",
+        says.iter().map(|(_, text)| text).collect::<Vec<_>>()
+    );
+    if let Some(first) = first {
+        println!(
+            "  first audio {} ms after the answer was said",
+            first.duration_since(answered).as_millis()
+        );
+    }
+    println!("  Assist's captions (its say text): {:?}", agent_lines());
+    println!(
+        "  speech to text calls: {} for the person's chunks, {} after Assist spoke",
+        calls_after_answer,
+        local.calls.load(Ordering::SeqCst) - calls_after_answer
+    );
+    assert_eq!(requests.len(), 1, "one request heard, the aside not: {heard_now:?}");
+    assert!(
+        requests[0].1.to_lowercase().contains("capital"),
+        "the request after the name: {requests:?}"
+    );
+    assert!(
+        done.iter()
+            .all(|event| event["type"] == "say.done" && event["interrupted"] == false),
+        "the answer was said: {done:?}"
+    );
+    assert_eq!(
+        agent_lines(),
+        says.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>(),
+        "Assist's captions are its say text"
+    );
+    assert_eq!(
+        local.calls.load(Ordering::SeqCst),
+        calls_after_answer,
+        "Assist's own words were never sent to speech to text"
+    );
 }

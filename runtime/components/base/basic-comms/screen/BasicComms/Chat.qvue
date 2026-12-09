@@ -1651,6 +1651,11 @@ const composerTemplate = `
             </q-popup-proxy>
         </q-btn>
         <q-btn flat round dense size="sm" icon="sym_o_alternate_email" class="m-chat-mention-btn" :aria-label="room.t('Mention someone')" @click="insert('@')"><q-tooltip>{{room.t('Mention someone')}}</q-tooltip></q-btn>
+        <!-- dictation where the page has moqui.speech (the apps' shell, plans/Machine-Learning.md §2.10): the device's model,
+            the server's speech, or the browser's where the server allows it; the text goes in the composer, never sent by itself -->
+        <q-btn v-if="dictateWay" flat round dense size="sm" :icon="dictation ? 'sym_o_stop_circle' : 'sym_o_keyboard_voice'" class="m-chat-dictate"
+                :color="dictation ? 'negative' : undefined" :loading="dictationBusy" :data-dictation="dictateWay" :aria-label="dictation ? room.t('Stop dictation') : room.t('Dictate')"
+                @click="toggleDictation"><q-tooltip>{{dictation ? room.t('Stop dictation') : room.t('Dictate')}}</q-tooltip></q-btn>
         <q-btn v-if="!room.sealed" flat round dense size="sm" icon="sym_o_ballot" class="m-chat-poll-btn" :aria-label="room.t('Make a poll')" :disable="room.offline" @click="room.openPoll(threadRoot || null, '')">
             <q-tooltip>{{room.t('Make a poll')}}</q-tooltip></q-btn>
         <q-btn v-if="!room.sealed" flat round dense size="sm" icon="sym_o_view_agenda" class="m-chat-card-btn-open" :aria-label="room.t('Make a card')" :disable="room.offline"
@@ -1716,7 +1721,7 @@ const chatComposer = {
     data() {
         composerCount += 1;
         return { uid: composerCount, body: '', files: [], picked: null, sending: false, draftTimer: null, voice: null, voiceNow: 0, voiceStarting: false, viewOnce: false,
-            nextRcsOnly: null, stickersOpen: false };
+            nextRcsOnly: null, stickersOpen: false, dictateWay: null, dictation: null, dictationBusy: false };
     },
     computed: {
         draftKey() { return draftPrefix() + this.room.roomId + (this.threadRoot ? ':' + this.threadRoot : ''); },
@@ -2040,9 +2045,64 @@ const chatComposer = {
                 });
             }));
         },
-        removeFile(file) { this.files = this.files.filter((item) => item !== file); }
+        removeFile(file) { this.files = this.files.filter((item) => item !== file); },
+        // ---- dictation (moqui.speech): recorded until Stop, then its text inserted; the browser's recognizer inserts as it
+        // hears; a recording at most what transcribe takes (moqui.speech.maxDictationMs, under the device's 5 minutes; a
+        // voice note keeps VOICE_MAX_MS) ----
+        toggleDictation() {
+            if (this.dictation) { this.stopDictation(true); return; }
+            if (this.dictationBusy || !moqui.speech) return;
+            const language = (moqui.config && moqui.config.locale) || undefined;
+            moqui.speech.how('transcribe').then((way) => {
+                this.dictateWay = way;
+                if (!way || this.gone) return;
+                if (way === 'browser') {
+                    const listening = moqui.speech.listen({ language, onText: (text) => this.insert(String(text || '').trim() + ' '),
+                        onError: () => moqui.notifyMessages([{ type: 'warning', message: t('The dictation did not work') }]),
+                        onEnd: () => { if (this.dictation && this.dictation.listening === listening) this.dictation = null; } });
+                    this.dictation = { listening };
+                    return;
+                }
+                return navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+                    if (this.gone) { stream.getTracks().forEach((track) => track.stop()); return; }
+                    const recorder = new window.MediaRecorder(stream);
+                    const longest = Math.min(VOICE_MAX_MS, moqui.speech.maxDictationMs || VOICE_MAX_MS);
+                    const dictation = { recorder, stream, chunks: [], keep: false, timer: setTimeout(() => this.stopDictation(true), longest) };
+                    recorder.ondataavailable = (event) => { if (event.data && event.data.size) dictation.chunks.push(event.data); };
+                    recorder.onstop = () => this.dictationStopped(dictation, language);
+                    this.dictation = dictation;
+                    recorder.start(1000);
+                });
+            }).catch(() => moqui.notifyMessages([{ type: 'warning', message: t('The microphone could not be opened: allow it to dictate') }]));
+        },
+        stopDictation(keep) {
+            const dictation = this.dictation;
+            if (!dictation) return;
+            this.dictation = null;
+            if (dictation.listening) { dictation.listening.stop(); return; }
+            clearTimeout(dictation.timer);
+            dictation.keep = !!keep;
+            if (dictation.recorder.state === 'inactive') this.dictationStopped(dictation);
+            else dictation.recorder.stop();
+        },
+        dictationStopped(dictation, language) {
+            dictation.stream.getTracks().forEach((track) => track.stop());
+            if (!dictation.keep || !dictation.chunks.length || this.gone) return;
+            this.dictationBusy = true;
+            moqui.speech.transcribe(new Blob(dictation.chunks, { type: dictation.chunks[0].type || 'audio/webm' }), { language }).then((heard) => {
+                this.dictationBusy = false;
+                if (heard.text && !this.gone) this.insert((isEmptyHtml(this.body) ? '' : ' ') + heard.text);
+            }, (err) => {
+                this.dictationBusy = false;
+                moqui.notifyMessages([{ type: 'warning', message: t('The dictation did not work') + (err && err.message ? ': ' + err.message : '') }]);
+                // the server may have refused: the next press may go another way
+                moqui.speech.how('transcribe').then((way) => { this.dictateWay = way; }, () => {});
+            });
+        }
     },
     mounted() {
+        // dictation only where the page has moqui.speech and a way to it (the device's model, the server's, the browser's)
+        if (moqui.speech) moqui.speech.how('transcribe').then((way) => { if (!this.gone) this.dictateWay = way; }, () => {});
         const saved = this.room.sealed ? sealedDrafts[this.draftKey] : storage.get(this.draftKey);
         if (saved) this.body = saved;
         // the desktop client's drafts, once read
@@ -2053,6 +2113,7 @@ const chatComposer = {
         clearTimeout(this.draftTimer);
         this.gone = true;
         this.stopVoice(false);
+        this.stopDictation(false);
         this.saveDraft();
         this.room.unregisterComposer(this, this.threadRoot);
     },
@@ -2788,6 +2849,9 @@ const roomTemplate = `
                 @update:model-value="(value) => { settings.callE2ee = value; }"></q-toggle>
         <div v-if="sealed" class="text-caption m-muted">{{t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')}}</div>
         <div v-else class="text-caption m-muted">{{t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')}}</div>
+        <!-- a transcript of each call from its start (plans/Machine-Learning.md §2.9): not where calls are end-to-end encrypted -->
+        <q-toggle v-if="!sealed && !settings.callE2ee" v-model="settings.keepTranscript" :label="t('Keep a transcript of each call')" class="q-mt-sm m-chat-room-call-transcript"></q-toggle>
+        <div v-if="!sealed && !settings.callE2ee" class="text-caption m-muted">{{t('The host keeps it from the start of the call; everyone in the call is told.')}}</div>
         <div class="row q-gutter-sm q-mt-md items-center">
             <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="settings.busy" @click="saveSettings"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -4669,6 +4733,8 @@ const chatRoom = {
                 add('thread', 'sym_o_forum', t('Reply in thread'), () => this.openThread(item.eventSeq));
             }
             add('copy', 'sym_o_content_copy', t('Copy text'), () => this.copyText(item));
+            // reading aloud where the page has moqui.speech (the apps' shell): also for accessibility
+            if (moqui.speech) add('read', 'sym_o_volume_up', t('Read aloud'), () => this.readAloud(item));
             add('link', 'sym_o_link', t('Copy link'), () => this.copyLink(item));
             if (this.isMember && !this.sealed) add('forward', 'sym_o_forward', t('Forward…'), () => this.openForward(item));
             if (this.canEdit(item)) add('edit', 'sym_o_edit', t('Edit'), () => this.startEdit(item));
@@ -5035,6 +5101,12 @@ const chatRoom = {
                 return;
             }
             this.confirm(t('Delete the message?'), message, t('Delete'), true).then(remove);
+        },
+        readAloud(item) {
+            const text = item.event.bodyText || plainOf(item.event.body);
+            if (!text || !moqui.speech) return;
+            moqui.speech.speak(text, { language: (moqui.config && moqui.config.locale) || undefined }).done
+                .catch((err) => moqui.notifyMessages([{ type: 'warning', message: t('The message could not be read aloud') + (err && err.message ? ': ' + err.message : '') }]));
         },
         copyText(item) {
             const text = item.event.bodyText || plainOf(item.event.body);
@@ -5870,7 +5942,8 @@ const chatRoom = {
         openSettings() {
             if (needsConnection()) return;
             this.settings = { open: true, roomName: this.room.roomName || '', topic: this.room.topic || '', visibility: this.room.visibilityEnumId || '',
-                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled, busy: false };
+                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled,
+                keepTranscript: !!this.room.keepCallTranscript, busy: false };
         },
         // ---- the room's bridges (C1, a bridge administrator) ----
         directionText(direction) {
@@ -5947,7 +6020,12 @@ const chatRoom = {
                     if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
                     if (moqui.crypto && moqui.crypto.settingsChanged) moqui.crypto.settingsChanged();
                 }) : () => null;
-            e2ee.then(verified).then(() => this.post('updateRoom', params)).then(() => {
+            // whether its calls keep a transcript (plans/Machine-Learning.md §2.9), after the encryption, which refuses it
+            const transcript = () => !this.sealed && !this.settings.callE2ee && !!this.settings.keepTranscript !== !!this.room.keepCallTranscript
+                ? this.post('setCallTranscript', { chatRoomId: this.roomId, keep: this.settings.keepTranscript ? 'true' : 'false' }).then((json) => {
+                    if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
+                }) : null;
+            e2ee.then(verified).then(transcript).then(() => this.post('updateRoom', params)).then(() => {
                 this.settings = Object.assign({}, this.settings, { open: false, busy: false });
                 this.reloadMeta();
                 this.$emit('changed');

@@ -17,7 +17,10 @@
 
 use std::io::Cursor;
 
-use super::{crc32, decode_opus, encode_opus, opus_packet_samples, packets, OggOpusWriter, OpusFile, MAX_PACKET};
+use super::{
+    crc32, decode_opus, decode_opus_timed, encode_opus, opus_packet_samples, packets, OggOpusWriter, OpusFile,
+    MAX_PACKET,
+};
 use crate::test_util::tone;
 use crate::FRAME;
 
@@ -181,4 +184,31 @@ fn an_opus_file_decodes_back_to_its_audio() {
     assert!(loud > back.len() / 4, "the tone is in it: {loud} loud samples");
     assert_eq!(decode_opus(&bytes, 1).unwrap().len(), 48_000, "cut at a second");
     assert_eq!(encode_opus(&pcm, 9).unwrap(), bytes, "encode_opus is the same file");
+}
+
+/// A recorder's gap comes back as silence on the file's own timeline (a recording's transcript, plans/Machine-Learning.md
+/// §2.9): half a second of tone, two seconds missing, half a second of tone, decoded at 16 kHz.
+#[test]
+fn a_timed_decode_keeps_a_gap_as_silence() {
+    let mut encoder = crate::opus::OpusEncoder::new(crate::opus::VOICE_BITRATE).unwrap();
+    let pcm = tone(440.0, 8_000.0, 48_000, FRAME);
+    let mut writer = OggOpusWriter::new(Cursor::new(Vec::new()), 5, 0).unwrap();
+    for n in (0..25u64).chain(125..150) {
+        let packet = encoder.encode(&pcm).unwrap().to_vec();
+        writer.write(n * FRAME as u64, FRAME as u32, &packet).unwrap();
+    }
+    let bytes = writer.finish().unwrap().0.into_inner();
+    let timed = decode_opus_timed(&bytes, 16_000, 60).unwrap();
+    assert_eq!(timed.len(), 150 * 320, "three seconds at 16 kHz, the gap included");
+    let loud = |from: usize, to: usize| timed[from..to].iter().filter(|s| s.unsigned_abs() > 1500).count();
+    assert!(loud(1_600, 8_000) > 3_000, "the first tone");
+    assert_eq!(loud(9_000, 39_000), 0, "the gap is silent");
+    assert!(loud(41_600, 48_000) > 3_000, "the second tone, at 2.5 s");
+    // the plain decode runs the two halves together
+    assert_eq!(decode_opus(&bytes, 60).unwrap().len(), 50 * FRAME);
+    assert_eq!(
+        decode_opus_timed(&bytes, 16_000, 1).unwrap().len(),
+        16_000,
+        "cut at a second"
+    );
 }

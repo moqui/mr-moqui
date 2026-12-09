@@ -53,15 +53,178 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="CaptionState">
         <description>A call's captions as the user in it sees them: captions {allowed (the CC button: the policy allows them
-            for this call), on, providerLabel, local, startedByUserId}, and reasonCode when not allowed.</description>
+            for this call), on, providerLabel, local, startedByUserId, assist, assistAllowed, transcriptAllowed (the Keep a
+            transcript switch: a host, where captions are allowed), transcript (while one is kept: keptBy, keptByUserId,
+            ackRequired, state kept or paused, pauseReason ack or withdrawn)}, myTranscriptConsent (this user's leg's
+            answer to it: acknowledged, withdrawn), and reasonCode when not allowed.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="captions" type="Map"/>
+            <parameter name="myTranscriptConsent" type="Map"/>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('getState', context))</script></actions>
+    </service>
+
+    <!-- Assist in calls (plans/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): Assist listens through the
+        captions and answers on a voice agent leg. More refusals: notAllowed (not a host; a guest or a host as a
+        director), noRoom (the call has no chat room, where the answers and approvals go), noVoice (calls/agent@url is
+        not set), noAssist (the agent assist is missing, disabled or has no chat user), and join#AgentLeg's. -->
+    <service verb="start" noun="CallAssist">
+        <description>A host turns Assist on in the call: captions on (if they were not), the Assist agent's chat user an
+            agent member of the call's room, its voice an agent leg (CltAgent, hear barge), and every leg told by the
+            captions' notice that Assist is listening. Then the host's, and the switched-on members', spoken requests to
+            their own assistant by name are answered aloud and in the chat. When it is on already, repeated.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('startAssist', context))</script></actions>
+    </service>
+    <service verb="stop" noun="CallAssist">
+        <description>A host turns Assist off: its leg leaves and the notice says it no longer listens; captions stay on.
+            Stopping the captions stops it too.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('stopAssist', context))</script></actions>
+    </service>
+    <service verb="set" noun="CallAssistDirector">
+        <description>A host switches a member of the call on or off as a director of Assist in it (D39): their spoken
+            requests to their own assistant are then heard. Only a signed-in member: a host always directs, a guest
+            never (notAllowed).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callParticipantId" required="true"/>
+            <parameter name="director" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="assistDirector" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistDirector', context))</script></actions>
+    </service>
+
+    <!-- A kept transcript (plans/Machine-Learning.md §2.9, D7, D20; docs/interfaces/Call-Recording.md, Transcripts): a host
+        keeps the captions as the call's transcript, with the recording's notice and consent. More refusals: notAllowed
+        (not a host), notKept (no transcript is kept, to ack or withdraw), notInCall. -->
+    <service verb="start" noun="CallTranscript">
+        <description>A host keeps a transcript of the call: captions on (if they were not), each caption kept as a
+            CallTranscript row while every current leg allows it, and every leg told who keeps it (the captions' notice
+            carries it; a phone hears the transcript tone). Under calls/transcript@ack-required nothing is kept until every
+            current leg has acknowledged; the host's own leg has. When it is kept already, repeated. Refused as captions
+            are (captionsOff, encrypted, noProvider and the rest).</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('startTranscript', context))</script></actions>
+    </service>
+    <service verb="stop" noun="CallTranscript">
+        <description>A host stops keeping the transcript; the captions stay on, and what was kept stays for the host to
+            save (save#Transcript) until calls/captions@retention-days. Stopping the captions stops it too.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('stopTranscript', context))</script></actions>
+    </service>
+    <service verb="ack" noun="TranscriptNotice" authenticate="anonymous-all">
+        <description>A leg acknowledges the notice that a transcript is kept (a click; a phone presses 1 instead,
+            ack#LegTranscriptNotice); after a withdrawal it consents again, the earlier answer kept as a
+            CallTranscriptConsentHistory row. The signed-in user's leg of callSessionId, or a guest's by its page's
+            credential. transcript: the notice as everyone has it; myConsent: this leg's answer.</description>
+        <in-parameters>
+            <parameter name="callSessionId"/>
+            <parameter name="credential"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="transcript" type="Map"/>
+            <parameter name="myConsent" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('ackTranscript', context))</script></actions>
+    </service>
+    <service verb="withdraw" noun="TranscriptConsent" authenticate="anonymous-all">
+        <description>A leg withdraws its consent to the transcript: nothing more is kept while it is in the call (what
+            was kept before stays). Acknowledging again takes it back. As ack#TranscriptNotice for who asks.</description>
+        <in-parameters>
+            <parameter name="callSessionId"/>
+            <parameter name="credential"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="transcript" type="Map"/>
+            <parameter name="myConsent" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('withdrawTranscript', context))</script></actions>
+    </service>
+    <service verb="ack" noun="LegTranscriptNotice" authenticate="false" allow-remote="false">
+        <description>Internal (Voice.js, a phone leg pressed 1): the leg acknowledges a kept transcript's notice, with the
+            method CamDtmf, when the transcript asks for acknowledgements and this leg has not given one; otherwise
+            nothing (the key is the call's own).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="acknowledged" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('legAckTranscript', context))</script></actions>
+    </service>
+    <service verb="note" noun="TranscriptChange" authenticate="false" allow-remote="false">
+        <description>Internal (Calls.js, in its transaction; never fails it): a leg bound (change legBound) or left
+            (legLeft). While a transcript is kept a leg that binds gets its notice, and the keeping waits for its
+            acknowledgement under the ack policy, or goes on when a leg that held it leaves. In a call of a room that
+            keeps transcripts (ChatRoom keepCallTranscript) where none was turned on yet, a host's leg that binds starts
+            one kept by that host.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="change" required="true"/>
+            <parameter name="callLegId"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('transcriptChange', context))</script></actions>
+    </service>
+    <service verb="set" noun="RoomCallTranscript">
+        <description>A room's owner or moderator has each call of the room keep a transcript from its start, kept by its
+            host with the same notice and consent, or not (keep). Refused for a direct room (notAllowed) and, to turn on,
+            for a room whose calls are end-to-end encrypted (encrypted).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="keep" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="keep" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setRoomTranscript', context))</script></actions>
+    </service>
+
+    <service verb="note" noun="AssistLeft" authenticate="false" allow-remote="false">
+        <description>Internal (Calls.js, in its transaction): a call's agent leg closed (its worker gone, a host's removal,
+            a leave, the call's end). When it was Assist's, Assist is off in the call: CallCaptions' Assist fields are
+            cleared, the room membership start#CallAssist added is taken back, everyone's view is told, and after the commit
+            the media node's notice says Assist no longer listens (tell#CaptionsNode). Nothing for another leg.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId" required="true"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('assistLeft', context))</script></actions>
+    </service>
+    <service verb="tell" noun="CaptionsNode" authenticate="false" allow-remote="false">
+        <description>Internal (after a commit, note#AssistLeft): the call's media node is told the captions' state again
+            (startCaptions: the notice, and whether Assist listens) when the call goes on with captions on.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('tellNode', context))</script></actions>
     </service>
 
     <service verb="note" noun="CaptionsLeg" authenticate="false" allow-remote="false">
@@ -89,35 +252,48 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="store" noun="CallTranscript" authenticate="false" allow-remote="false">
-        <description>Internal (the media node's captions, with calls/captions@store): a caption kept as a CallTranscript of
-            the call and leg; only for a leg of that call.</description>
+        <description>Internal (the media node's captions, with calls/captions@store or while a transcript is kept): a
+            caption kept as a CallTranscript of the call and leg; only for a leg of that call. It is the call's transcript's
+            (transcriptStartedDate) only while the transcript is kept and this leg allows it now: noticed, not withdrawn
+            (its party's withdrawal on another leg counts), acknowledged under calls/transcript@ack-required, which also
+            holds a media node that missed a keep:false. Otherwise it is kept as no transcript's only with captionsStore
+            (the node's calls/captions@store), else not at all (kept false). As the edge link's user, only for a call whose
+            media is on its edge node.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId" required="true"/>
             <parameter name="segment" type="Long"/>
             <parameter name="speaker"/>
             <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="captionsStore" type="Boolean" default="false"><description>The media node keeps every caption
+                (calls/captions@store)</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="callTranscriptId"/></out-parameters>
-        <actions>
-            <entity-find-one entity-name="moqui.call.CallLeg" value-field="leg" disable-authz="true"/>
-            <if condition="leg == null || leg.callSessionId != callSessionId">
-                <return error="true" message="Leg ${callLegId} is not a leg of call ${callSessionId}"/>
-            </if>
-            <!-- the edge link's delegate user only for a call whose media is on this node's edge node -->
-            <if condition="ec.user.username == '_edge_'">
-                <entity-find-one entity-name="moqui.call.CallSession" value-field="session" disable-authz="true"/>
-                <entity-find-one entity-name="moqui.call.CallMediaNode" value-field="mediaNode" disable-authz="true">
-                    <field-map field-name="instanceId" from="leg.mediaNodeId || session?.mediaNodeId"/></entity-find-one>
-                <if condition="mediaNode?.edgeLinked != 'Y'">
-                    <return error="true" message="The edge node keeps captions only of calls whose media is on it"/>
-                </if>
-            </if>
-            <service-call name="create#moqui.call.CallTranscript" disable-authz="true" out-map="created"
-                    in-map="{callSessionId, callLegId, segment, speaker, statusId: 'CtsDone', text,
-                        createdDate: ec.user.nowTimestamp}"/>
-            <set field="callTranscriptId" from="created.callTranscriptId"/>
-        </actions>
+        <out-parameters>
+            <parameter name="callTranscriptId"/>
+            <parameter name="kept" type="Boolean"/>
+            <parameter name="forTranscript" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('storeCaption', context))</script></actions>
+    </service>
+    <service verb="hear" noun="CallAssist" type="rust" location="moqui_llm::call_assist::hear_call_assist"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (the media node's captions, while Assist listens): what a leg said, its captions joined up
+            to a pause. A director's request to their own assistant by its name (the user's ASSIST_NAME, else Assist)
+            starts their Assist's run in the call's room, whose answer is said on the call's Assist leg and posted in the
+            chat; anything else is ignored. heard: request (runId), name (the name alone, answered Yes?), or ignored
+            (reasonCode notListening, notDirector, notAddressed, notAllowed). As the edge link's user, only for a call
+            whose media is on its edge node.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId" required="true"/>
+            <parameter name="text" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="heard"/>
+            <parameter name="reasonCode"/>
+            <parameter name="runId"/>
+        </out-parameters>
     </service>
     <service verb="transcribe" noun="CaptionAudio" type="rust" location="moqui_core::service::call_media::transcribe_caption_audio"
             authenticate="false" allow-remote="false" transaction="ignore">
