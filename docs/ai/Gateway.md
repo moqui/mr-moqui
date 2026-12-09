@@ -73,9 +73,10 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 - **What passes**: only the request fields of the API's allowlist (Chat Completions: `messages`, `stream`,
   `stream_options.include_usage`, `temperature`, `top_p`, `n`, `stop`, `max_tokens`, `max_completion_tokens`,
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`, `top_logprobs`, `seed`, `response_format`, `tools`,
-  `tool_choice`, `parallel_tool_calls`, `reasoning_effort`, `user`; Responses: `input`, `instructions`, `stream`,
-  `temperature`, `top_p`, `max_output_tokens`, `tools`, `tool_choice`, `parallel_tool_calls`, `text`, `reasoning`,
-  `truncation`, `include` (only `reasoning.encrypted_content`), `store` (only false), `user`; embeddings: `input`,
+  `tool_choice`, `parallel_tool_calls`, `reasoning_effort`, `prompt_cache_key`, `user`; Responses: `input`,
+  `instructions`, `stream`, `temperature`, `top_p`, `max_output_tokens`, `tools`, `tool_choice`, `parallel_tool_calls`,
+  `text`, `reasoning`, `truncation`, `include` (only `reasoning.encrypted_content`), `store` (only false),
+  `prompt_cache_key`, `user`; embeddings: `input`,
   `encoding_format`, `dimensions`, `user`). Any other field is 400 `unsupported_parameter` naming it, so a caller
   cannot change the base URL, reach another API, or use stored responses (`previous_response_id`). `n` must be 1 (more
   choices are more calls), and `max_tokens`, `max_completion_tokens` and `max_output_tokens` are clamped to the model's
@@ -118,20 +119,30 @@ through the protocol's own open, so the endpoint's slot, the engine's permits an
 | Chat Completions | Responses | To the engine |
 | --- | --- | --- |
 | `messages`: `system`, `developer`, `user`, `assistant` (its `tool_calls`), `tool` | `instructions`, then `input`: a text, or `message`, `function_call` and `function_call_output` items (`reasoning` items left out) | Hugging Face's messages, text only: a `developer` message is a system one, a call's arguments the object they hold, a tool result named by its call. A content part that is not text (an image, audio, a file) is 400 `unsupported_content` |
-| `tools`, `tool_choice` | the same, flat | the tools (names of 1 to 64 `A-Z a-z 0-9 _ -`); none for `none`; `required` or a named function holds the reply to `{"name", "arguments"}` of the tool(s) by the script's grammar, read back as the call |
-| `response_format` (`json_schema`, `json_object`) | `text.format` | `schema`: the whole reply is held to it (so with no required call no tool is called) |
+| `tools`, `tool_choice` | the same, flat | the tools (names of 1 to 64 `A-Z a-z 0-9 _ -`), offered to the template only for `auto` with no response format; none for `none`; `required` or a named function holds the reply to `{"name", "arguments"}` of the tool(s) by the script's grammar, read back as the call, and the template is not given the tools (their call format, such as `<tool_call>` tags, is not what the grammar holds to): the system message tells the function(s) and the JSON to answer instead |
+| `response_format` (`json_schema`, `json_object`) | `text.format` | `schema`: the whole reply is held to it (so with no required call no tool is offered) |
 | `max_tokens`, `max_completion_tokens` | `max_output_tokens` | `max_tokens`: the request's, else the model's `max-output`, else 1024; at most the model's context (the engine's once a call has asked it, else the model's `context-window`, else 32,768) |
 | `temperature`, `top_p`, `seed`, `stop` (at most 4) | `temperature`, `top_p` | the same |
 | `reasoning_effort` | `reasoning.effort` | `enable_thinking` (Qwen3): medium or more thinks; else the model's `api-config` `enable_thinking`, else the alias feature's level |
 | `parallel_tool_calls` false | the same | only the reply's first call is kept |
 
-`presence_penalty`, `frequency_penalty`, `logit_bias`, `user` and Responses' `truncation` are taken and not applied;
-`logprobs` and `top_logprobs` are 400 (the engine gives none). The conversation's `cache` key is the caller's user and
-client, so a client's next turn reuses the model's key/value cache.
+`presence_penalty`, `frequency_penalty`, `logit_bias` and Responses' `truncation` are taken and not applied;
+`logprobs` and `top_logprobs` are 400 (the engine gives none).
+
+**The key/value cache is kept per conversation.** The chat script keeps a conversation's computed prompt and reply by
+its `cache` key and reuses the part a next request shares with it, which shows in `cached_tokens` and in the time to
+the first token. So that one conversation never learns of another's, the key is the caller's user and client and a hash
+of the conversation: of the request's `prompt_cache_key` when it gives one (1 to 128 of `A-Z a-z 0-9 _ - . : @ / + =`,
+else 400), else of its stable start (the messages up to and with the first user message: the system message(s) and
+the first question), and of its `user`. A conversation's next turn reuses its own cache; another conversation of the
+same client (a proxy for many end users, an agent's other tasks) starts its own. Two conversations that start alike
+(the same system message and first question) share one, so a proxy that serves several end users sends each one's
+`prompt_cache_key` (or `user`), as it would to OpenAI; one `prompt_cache_key` for many end users shares their cache.
 
 **Bounds**: at most 2,048 messages and 1 MiB of prompt text, 128 tools, a tool or a schema at most 64 KiB of JSON and
-16 deep (as are a call's arguments sent back), 4 stop strings of at most 256 characters; a prompt over the model's
-context is 400 `context_length_exceeded`.
+16 deep (as are a call's arguments sent back) and with no object of more than 64 required properties (the most the
+grammar holds), 4 stop strings of at most 256 characters; each is a 400 `invalid_request_error` naming the parameter. A
+prompt over the model's context is 400 `context_length_exceeded`.
 
 **Special tokens.** The chat script makes an added token's text (`<|im_end|>`, Qwen's `<tool_call>`, `<think>`) in
 the messages ordinary text, so it is never read as the token: in system, user and tool messages, in the tools' names,
@@ -141,7 +152,8 @@ too (`neutral_assistant`), since its caller writes them.
 **The answer** is the facade's events in the API's shape: Chat Completions' `chat.completion` (`message.content`,
 `tool_calls` with JSON-text `arguments`, `finish_reason`, `usage`) or its `chat.completion.chunk` stream (the role
 first, `content` deltas, `tool_calls` deltas with the call's `index`, `id` and name first and its `arguments` after,
-the finish, the usage chunk when `stream_options.include_usage` asks for it, `[DONE]`); Responses' `response` (output
+the finish, the usage chunk when `stream_options.include_usage` asks for it, and then `"usage": null` on the other
+chunks, `[DONE]`); Responses' `response` (output
 items `reasoning`, `message`, `function_call`) or its events (`response.created` to `response.completed`, each with
 its `event:` name and `sequence_number`). `model` is the model's name on the engine.
 
@@ -153,10 +165,16 @@ its `event:` name and `sequence_number`). `model` is the model's name on the eng
 - **Errors**: a model the engine cannot run now (not built in, not downloaded) is 503 `model_not_available`; a model on
   the local endpoint that is not a chat model 400 `unsupported_model`; the engine's other refusals and failures as a
   model server's (400, 502, 504). A stream starts with its first piece, so a call refused first is an error with its
-  status; one that fails after ends with an error frame, not `[DONE]`.
+  status (the `LlmCall` row's `httpStatus` too); one that fails after ends with Chat Completions' error frame
+  (`data: {"error": ...}`, no `[DONE]`) or Responses' `error` event (`type`, `code`, `message`, `param`,
+  `sequence_number`) and `response.failed`.
 - **Use**: the reserve is the prompt's estimate and the call's `max_tokens`; the row's usage is the script's (the
   prompt, the cached part, the reply and its reasoning), estimated (`usageEstimated`) when the caller stopped the
-  reply and the script did not report it.
+  reply and the script did not report it. A context overflow ran nothing, so it is logged with no usage and counts
+  against no quota.
+- **Loading**: the model's info (its tool format and context) is asked by the call itself, within the endpoint's slot
+  and the engine's permit, so concurrent cold calls load the model within those bounds; a model whose session does not
+  open is not asked again for 30 seconds (its call answers why).
 
 ```sh
 curl https://erp.example.com/llm/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \

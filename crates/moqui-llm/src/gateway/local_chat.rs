@@ -20,26 +20,32 @@
 //! - **The request** ([`read_chat`], [`read_responses`]) is read into an [`Ask`]: the messages as a chat script takes
 //!   them (Hugging Face's, text only: a content part that is not text is refused), the function tools, the tool
 //!   choice, a response schema and the sampling settings the script has (`temperature`, `top_p`, `seed`, `stop`). The
-//!   penalties, `logit_bias`, `user` and Responses' `truncation` are taken and not applied; `logprobs` is refused.
-//!   Bounds: [`MAX_MESSAGES`], [`MAX_PROMPT_CHARS`], [`MAX_TOOLS`] tools of names `[A-Za-z0-9_-]{1,64}`, a tool and a
-//!   schema at most [`MAX_SCHEMA_BYTES`] and [`MAX_DEPTH`] deep (a chat script makes untrusted text ordinary only that
-//!   deep), [`MAX_STOPS`] stop strings.
+//!   penalties, `logit_bias` and Responses' `truncation` are taken and not applied; `prompt_cache_key` and `user` only
+//!   keep conversations apart ([`Ask::conversation`]); `logprobs` is refused. Bounds: [`MAX_MESSAGES`],
+//!   [`MAX_PROMPT_CHARS`], [`MAX_TOOLS`] tools of names `[A-Za-z0-9_-]{1,64}`, a tool and a schema at most
+//!   [`MAX_SCHEMA_BYTES`] and [`MAX_DEPTH`] deep (a chat script makes untrusted text ordinary only that deep) and one the
+//!   grammar can hold ([`MAX_REQUIRED`]), [`MAX_STOPS`] stop strings.
 //! - **The body** ([`body`]) is the local protocol's (`crate::local::chat::encode`'s shape), sent to the engine through
 //!   the protocol's own open, so the engine's permits, the endpoint's slot and the call's bounds apply as to any call:
 //!   `max_tokens` (the request's limit, else the model's `max-output`, else [`DEFAULT_OUTPUT`], at most the model's
-//!   context), `enable_thinking`, the tools (none for `tool_choice` `none`), a `schema`, the conversation's `cache` key
-//!   (the caller's user and client, so the next turn reuses the key/value cache) and `neutral_assistant`: the script
+//!   context), `enable_thinking`, the tools (only for `tool_choice` `auto` with no response schema), a `schema`, the
+//!   conversation's `cache` key (the caller's user and client and [`Ask::conversation`], so the conversation's next turn
+//!   reuses the key/value cache and no other conversation does) and `neutral_assistant`: the script
 //!   makes the added tokens in every message ordinary text, the assistant's too (the caller wrote it), as it does those
 //!   of tool results and tool definitions.
 //! - **A required tool call** (`tool_choice` `required` or a named function) is held by the script's grammar to a
-//!   schema of `{"name": <a tool's>, "arguments": <its parameters>}`, read back here as the call. With a response
-//!   schema and no required call, the reply is held to the schema, so no tool is called.
+//!   schema of `{"name": <a tool's>, "arguments": <its parameters>}`, read back here as the call; the template is not
+//!   given the tools (its call format is not what the grammar holds to), the system message tells the call instead
+//!   ([`forced_note`]). With a response schema and no required call, the reply is held to the schema, so no tool is
+//!   offered.
 //! - **The reply** ([`Shaper`]) is the facade's events (text, reasoning, tool calls, usage, finish) as the caller's API
 //!   gives them: Chat Completions' message or `chat.completion.chunk` deltas ([`ChatChunks`]), Responses' output items
 //!   or its events ([`ResponseEvents`]). Reasoning (Qwen3's `<think>`) is `reasoning_content` in Chat Completions (as
 //!   llama.cpp, vLLM and DeepSeek give it) and a `reasoning` item in Responses. Without `parallel_tool_calls` only the
 //!   first call is kept. The finish: `stop`, `length` (Responses: `incomplete`, `max_output_tokens`), `tool_calls`; a
-//!   prompt over the model's context (`context_overflow`) is the error 400 `context_length_exceeded`.
+//!   prompt over the model's context (`context_overflow`) is the error 400 `context_length_exceeded`, logged with that
+//!   status and no usage. A stream that fails after it started ends with Chat Completions' error frame, or Responses'
+//!   `error` and `response.failed` events.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -65,15 +71,21 @@ pub const MAX_DEPTH: usize = 16;
 /// The most stop strings, and the most characters of one.
 pub const MAX_STOPS: usize = 4;
 pub const MAX_STOP_CHARS: usize = 256;
+/// The most required properties of one object of a schema: the grammar's limit (moqui-ml's `grammar::schema`
+/// `MAX_REQUIRED`), checked here so a schema it cannot hold is the caller's 400, not the engine's failure.
+pub const MAX_REQUIRED: usize = 64;
+/// The most characters of a `prompt_cache_key`.
+pub const MAX_CACHE_KEY_CHARS: usize = 128;
 /// The output limit of a call that names none, to a model with no `max-output`.
 pub const DEFAULT_OUTPUT: u64 = 1024;
 /// The context assumed for the output limit while the engine has not said the model's.
 pub const UNKNOWN_CONTEXT: u64 = 32_768;
 
 /// How the reply may call the tools.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Choice {
     /// The model may call one (the tools are offered).
+    #[default]
     Auto,
     /// No call: the tools are not offered.
     None,
@@ -84,7 +96,7 @@ pub enum Choice {
 }
 
 /// A chat request for the built-in engine, read from a Chat Completions or Responses body.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ask {
     /// Hugging Face's chat messages: `role` (`system`, `user`, `assistant`, `tool`) and `content` text, an assistant's
     /// `tool_calls` with object `arguments`, a tool result's `tool_call_id` and `name`.
@@ -102,9 +114,39 @@ pub struct Ask {
     pub thinking: bool,
     /// The output limit sent ([`output_limit`]).
     pub max_tokens: u64,
+    /// OpenAI's `prompt_cache_key` ([`MAX_CACHE_KEY_CHARS`] of `A-Z a-z 0-9 _ - . : @ / + =`).
+    pub cache_key: Option<String>,
+    /// The request's `user`: the caller's own end user, taken only to keep conversations apart ([`Ask::conversation`]).
+    pub end_user: Option<String>,
 }
 
 impl Ask {
+    /// The conversation's part of the model's key/value cache key: a hash of the request's `prompt_cache_key` when it
+    /// gives one, else of the conversation's stable start (the messages up to and with the first user message), and of
+    /// its `user`. The gateway puts the caller's user and client before it, so a kept cache (and the `cached_tokens` and
+    /// time to first token it shows) is reused only by the same conversation, never by another one of the same client
+    /// (a proxy for many end users), which could otherwise probe what that one said and was told.
+    pub fn conversation(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let start = match self.messages.iter().position(|message| message["role"] == "user") {
+            Some(first_user) => &self.messages[..=first_user],
+            None => {
+                let systems = self
+                    .messages
+                    .iter()
+                    .take_while(|message| message["role"] == "system")
+                    .count();
+                &self.messages[..systems]
+            }
+        };
+        let identity = match &self.cache_key {
+            Some(key) => json!({"key": key, "user": self.end_user}),
+            None => json!({"start": start, "user": self.end_user}),
+        };
+        let digest = Sha256::digest(identity.to_string().as_bytes());
+        moqui_lib::codec::hex_encode(&digest[..16])
+    }
+
     /// Whether the reply is held to a call of a tool.
     pub fn forced(&self) -> bool {
         matches!(self.choice, Choice::Required | Choice::Named(_)) && !self.tools.is_empty()
@@ -183,12 +225,48 @@ pub fn thinking(asked: Option<ReasoningLevel>, bound: Option<ReasoningLevel>, ta
     configured.unwrap_or_else(|| bound.is_some_and(thinks))
 }
 
-/// The local protocol's chat body for `ask`: the messages, and the options the chat script takes.
+/// Whether the template offers the tools: only when the reply may call one by its own choice. A required call's grammar
+/// holds the reply to the call's JSON, which [`forced_note`] describes instead (the template's own call format, such as
+/// `<tool_call>` tags, would be refused by it), and a response schema holds the reply to the schema, so no call could be
+/// made.
+fn offers_tools(ask: &Ask) -> bool {
+    ask.choice == Choice::Auto && ask.schema.is_none() && !ask.tools.is_empty()
+}
+
+/// A required call's shape, told the model in the system message: the function(s) it is to call, with their
+/// descriptions and parameters, and the JSON its grammar holds the reply to.
+fn forced_note(ask: &Ask) -> Option<String> {
+    if !ask.forced() {
+        return None;
+    }
+    let functions: Vec<String> = ask
+        .tools
+        .iter()
+        .filter(|tool| match &ask.choice {
+            Choice::Named(name) => tool["function"]["name"].as_str() == Some(name),
+            _ => true,
+        })
+        .map(|tool| tool["function"].to_string())
+        .collect();
+    let what = if functions.len() == 1 {
+        "this function"
+    } else {
+        "one of these functions"
+    };
+    Some(format!(
+        "Answer only with a call of {what}, as the JSON object {{\"name\": <the function's name>, \"arguments\": <an \
+         object of its parameters>}} and nothing else.\n\n{}",
+        functions.join("\n")
+    ))
+}
+
+/// The local protocol's chat body for `ask`: the messages (with a required call's [`forced_note`] in the system
+/// message), and the options the chat script takes.
 pub fn body(ask: &Ask, target: &Target, caller: &str, conversation: &str) -> Json {
     let mut options = ask.sampling.clone();
     options.insert("max_tokens".to_string(), json!(ask.max_tokens));
     options.insert("enable_thinking".to_string(), json!(ask.thinking));
-    if !ask.tools.is_empty() && ask.choice != Choice::None {
+    if offers_tools(ask) {
         options.insert("tools".to_string(), Json::Array(ask.tools.clone()));
     }
     if let Some(schema) = ask.reply_schema() {
@@ -196,9 +274,19 @@ pub fn body(ask: &Ask, target: &Target, caller: &str, conversation: &str) -> Jso
     }
     options.insert("cache".to_string(), json!(format!("{caller}\n{conversation}")));
     options.insert("neutral_assistant".to_string(), json!(true));
+    let mut messages = ask.messages.clone();
+    if let Some(note) = forced_note(ask) {
+        match messages.first_mut() {
+            Some(first) if first["role"] == "system" => {
+                let content = first["content"].as_str().unwrap_or_default();
+                first["content"] = json!(format!("{content}\n\n{note}"));
+            }
+            _ => messages.insert(0, json!({"role": "system", "content": note})),
+        }
+    }
     json!({
         "model": target.model.name,
-        "messages": ask.messages,
+        "messages": messages,
         "options": options,
         "caller": caller,
         "stream": true,
@@ -222,7 +310,29 @@ fn depth(value: &Json) -> usize {
     }
 }
 
-/// A schema (a tool's parameters, a response schema) within the bounds.
+/// The required properties of the first object in `value` that has more than [`MAX_REQUIRED`] of them.
+fn too_many_required(value: &Json) -> Option<usize> {
+    match value {
+        Json::Object(map) => {
+            if let (Some(Json::Object(properties)), Some(Json::Array(required))) =
+                (map.get("properties"), map.get("required"))
+            {
+                let count = properties
+                    .keys()
+                    .filter(|name| required.iter().any(|entry| entry.as_str() == Some(name.as_str())))
+                    .count();
+                if count > MAX_REQUIRED {
+                    return Some(count);
+                }
+            }
+            map.values().find_map(too_many_required)
+        }
+        Json::Array(items) => items.iter().find_map(too_many_required),
+        _ => None,
+    }
+}
+
+/// A schema (a tool's parameters, a response schema) within the bounds, and one the grammar can hold.
 fn bounded(param: &str, value: &Json) -> Result<(), Reply> {
     if value.to_string().len() > MAX_SCHEMA_BYTES {
         return Err(bad(param, &format!("{param} is over {MAX_SCHEMA_BYTES} bytes of JSON")));
@@ -230,7 +340,41 @@ fn bounded(param: &str, value: &Json) -> Result<(), Reply> {
     if depth(value) > MAX_DEPTH {
         return Err(bad(param, &format!("{param} nests more than {MAX_DEPTH} deep")));
     }
+    if let Some(count) = too_many_required(value) {
+        return Err(bad(
+            param,
+            &format!("{param} has an object of {count} required properties; at most {MAX_REQUIRED} can be held"),
+        ));
+    }
     Ok(())
+}
+
+/// `prompt_cache_key`: 1 to [`MAX_CACHE_KEY_CHARS`] of `A-Z a-z 0-9 _ - . : @ / + =`.
+fn cache_key_of(fields: &Map<String, Json>) -> Result<Option<String>, Reply> {
+    match fields.get("prompt_cache_key") {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::String(key))
+            if (1..=MAX_CACHE_KEY_CHARS).contains(&key.len())
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-.:@/+=".contains(&byte)) =>
+        {
+            Ok(Some(key.clone()))
+        }
+        Some(_) => Err(bad(
+            "prompt_cache_key",
+            &format!("prompt_cache_key is 1 to {MAX_CACHE_KEY_CHARS} of A-Z a-z 0-9 _ - . : @ / + ="),
+        )),
+    }
+}
+
+/// The request's `user`, when it names one.
+fn end_user_of(fields: &Map<String, Json>) -> Option<String> {
+    fields
+        .get("user")
+        .and_then(Json::as_str)
+        .filter(|user| !user.is_empty())
+        .map(str::to_string)
 }
 
 /// A tool name as OpenAI takes one: 1 to 64 of `A-Z a-z 0-9 _ -`.
@@ -584,6 +728,8 @@ pub fn read_chat(fields: &Map<String, Json>, prompt_chars: usize) -> Result<Ask,
         tools,
         thinking: false,
         max_tokens: DEFAULT_OUTPUT,
+        cache_key: cache_key_of(fields)?,
+        end_user: end_user_of(fields),
     })
 }
 
@@ -674,6 +820,8 @@ pub fn read_responses(fields: &Map<String, Json>, prompt_chars: usize) -> Result
         tools,
         thinking: false,
         max_tokens: DEFAULT_OUTPUT,
+        cache_key: cache_key_of(fields)?,
+        end_user: end_user_of(fields),
     })
 }
 
@@ -912,15 +1060,18 @@ pub struct ChatChunks {
     created: i64,
     model: String,
     started: bool,
+    /// `stream_options.include_usage`: the usage chunk at the end, and `"usage": null` on the others (as OpenAI's).
+    include_usage: bool,
 }
 
 impl ChatChunks {
-    pub fn new(model: &str) -> Self {
+    pub fn new(model: &str, include_usage: bool) -> Self {
         Self {
             id: new_id("chatcmpl-"),
             created: now_seconds(),
             model: model.to_string(),
             started: false,
+            include_usage,
         }
     }
 
@@ -935,6 +1086,8 @@ impl ChatChunks {
         });
         if let Some(usage) = usage {
             chunk["usage"] = usage;
+        } else if self.include_usage {
+            chunk["usage"] = Json::Null;
         }
         format!("data: {chunk}\n\n")
     }
@@ -970,11 +1123,11 @@ impl ChatChunks {
     }
 
     /// The last frames: the finish, the usage when the caller asked for it, and `[DONE]`.
-    pub fn end(&mut self, finish: &Finish, usage: Option<&Usage>) -> Vec<String> {
+    pub fn end(&mut self, finish: &Finish, usage: &Usage) -> Vec<String> {
         let mut out = Vec::new();
         self.begin(&mut out);
         out.push(self.delta(json!({}), Some(chat_finish(finish))));
-        if let Some(usage) = usage {
+        if self.include_usage {
             out.push(self.chunk(json!([]), Some(chat_usage(usage))));
         }
         out.push("data: [DONE]\n\n".to_string());
@@ -1226,6 +1379,22 @@ impl ResponseEvents {
         out
     }
 
+    /// The last events of a stream that failed after it started, as OpenAI's: `error` (the error's `code`, `message`
+    /// and `param`), then `response.failed` with the items done and the error.
+    pub fn fail(&mut self, error: &Json) -> Vec<String> {
+        let mut out = Vec::new();
+        self.begin(&mut out);
+        let (code, message) = (&error["code"], &error["message"]);
+        out.push(self.event(
+            "error",
+            json!({"code": code, "message": message, "param": error["param"]}),
+        ));
+        let mut response = self.response("failed", None, None);
+        response["error"] = json!({"code": code, "message": message});
+        out.push(self.event("response.failed", json!({"response": response})));
+        out
+    }
+
     /// The whole response, its pieces given: as [`ResponseEvents::end`]'s, its events not sent.
     pub fn whole(mut self, pieces: &[Out], finish: &Finish, usage: &Usage) -> Json {
         for piece in pieces {
@@ -1328,30 +1497,19 @@ impl super::Upstream<'_> {
         let mut outcome = Outcome::default();
         let idle = Duration::from_secs(self.target.endpoint.idle_timeout.max(1));
         let call_deadline = started + self.timeout;
+        // the model's info (its tool format and context, which the next call's limit and `/models` use) is asked by the
+        // local protocol's chat, within the endpoint's slot and the engine's permit (`crate::local::chat`)
         let limits = pump::Limits::new(idle, Some(call_deadline));
-        // the model's info (its tool format and context) once, on the session the chat goes on to, so the next call's
-        // limit and `/models` know its context
-        if let Ok(engine) = crate::local::engine_for(&self.target.model) {
-            if engine.known_context(&self.target.model).is_none() {
-                let request = crate::local::ChatRequest {
-                    affinity: body
-                        .pointer("/options/cache")
-                        .and_then(Json::as_str)
-                        .map(str::to_string),
-                    caller: body.get("caller").and_then(Json::as_str).map(str::to_string),
-                    ..crate::local::ChatRequest::default()
-                };
-                let call = crate::local::Call::new(Some(call_deadline), Some(cancel));
-                let _ = engine.tool_format(&self.target.model, &request, &call);
-            }
-        }
         let call = HttpCall {
             url: format!("local://{}", self.target.endpoint.id),
             headers: Vec::new(),
             body: body.clone(),
         };
+        // a refusal before anything was written: its reply, and its status for the log
         let fail = |outcome: &mut Outcome, error: ProviderError| {
-            outcome.reply = Some(error_reply(&error, &self.prepared.alias, &self.target.model.id));
+            let reply = error_reply(&error, &self.prepared.alias, &self.target.model.id);
+            outcome.status = Some(reply.status);
+            outcome.reply = Some(reply);
             outcome.error = Some(error);
         };
         let (status, headers, stream) = match provider::open_in_process(self.target, &call, &limits, cancel) {
@@ -1378,7 +1536,7 @@ impl super::Upstream<'_> {
         let chat = self.prepared.kind == Kind::Chat;
         let streaming = self.prepared.stream;
         let model = self.target.model.name.clone();
-        let mut chunks = ChatChunks::new(&model);
+        let mut chunks = ChatChunks::new(&model, self.prepared.include_usage);
         let mut events = ResponseEvents::new(&model);
         let mut writer = Writer {
             idle,
@@ -1466,15 +1624,20 @@ impl super::Upstream<'_> {
                 ))
             }),
         };
-        // a refusal before anything was written is an error with its status; after, an error frame ends the stream
+        // a refusal before anything was written is an error with its status (the log's too); after, the stream ends with
+        // an error frame (Chat Completions' `data: {"error"}`, Responses' `error` and `response.failed` events)
         let mut refuse = |outcome: &mut Outcome, error: ProviderError, reply: Reply, respond: &mut dyn Respond| {
             if writer.started {
-                let _ = respond.send(
-                    &format!("data: {}\n\n", reply.body),
-                    (Instant::now() + idle).min(call_deadline),
-                );
+                let frames = if chat {
+                    vec![format!("data: {}\n\n", reply.body)]
+                } else {
+                    let body: Json = serde_json::from_str(&reply.body).unwrap_or_default();
+                    events.fail(&body["error"])
+                };
+                let _ = writer.send(respond, &frames);
                 outcome.response = Some(std::mem::take(&mut writer.logged));
             } else {
+                outcome.status = Some(reply.status);
                 outcome.reply = Some(reply);
             }
             outcome.error = Some(error);
@@ -1489,7 +1652,10 @@ impl super::Upstream<'_> {
                 refuse(&mut outcome, error, reply, respond);
             }
             Finish::ContextOverflow => {
+                // nothing ran: no usage is charged
                 outcome.finish = Some("context_overflow".to_string());
+                outcome.usage = Usage::default();
+                outcome.estimated = false;
                 let error = ProviderError::new(
                     ErrorClass::ContextOverflow,
                     "the prompt is over the model's context window",
@@ -1509,7 +1675,7 @@ impl super::Upstream<'_> {
                         .flat_map(|out| if chat { chunks.piece(out) } else { events.piece(out) })
                         .collect();
                     frames.extend(if chat {
-                        chunks.end(&finish, self.prepared.include_usage.then_some(&usage))
+                        chunks.end(&finish, &usage)
                     } else {
                         events.end(&finish, &usage)
                     });

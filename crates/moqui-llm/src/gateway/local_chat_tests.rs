@@ -117,7 +117,7 @@ fn a_chat_request_is_read_for_the_engine() {
 /// calls) and their outputs, reasoning items left out, flat tools and `text.format`.
 #[test]
 fn a_responses_request_is_read_for_the_engine() {
-    let body = json!({"model": "x", "instructions": "be brief", "input": [
+    let body = json!({"model": "x", "instructions": "be brief", "prompt_cache_key": "conv-1", "input": [
         {"role": "user", "content": "find them"},
         {"type": "reasoning", "id": "rs_1", "summary": []},
         {"type": "function_call", "call_id": "c1", "name": "find_orders", "arguments": "{}"},
@@ -136,14 +136,16 @@ fn a_responses_request_is_read_for_the_engine() {
     assert_eq!(ask.tools[0]["function"]["name"], "find_orders");
     assert_eq!(ask.choice, Choice::Required);
     assert_eq!(ask.schema, Some(json!({"type": "object"})));
+    assert_eq!(ask.cache_key.as_deref(), Some("conv-1"));
     let file = json!({"model": "x", "input": [{"type": "input_file", "file_id": "f"}]});
     let prepared = prepare(Kind::Responses, file.to_string().as_bytes()).unwrap();
     let (status, error) = refusal(read_responses(&prepared.fields, prepared.prompt_chars).unwrap_err());
     assert_eq!((status, error["error"]["param"].as_str()), (400, Some("input")));
 }
 
-/// The body the engine is sent: a required call's schema (one tool's, or any of them), no tools for `none`, the
-/// limit and thinking, the conversation's cache and the assistant's text made ordinary; the limit and thinking rules.
+/// The body the engine is sent: a required call's schema (one tool's, or any of them) with the call told in the system
+/// message and no tools for the template, no tools for `none` or beside a response schema, the limit and thinking, the
+/// conversation's cache and the assistant's text made ordinary; the limit and thinking rules.
 #[test]
 fn the_body_holds_a_required_call_and_the_options() {
     let target = local_target(None, None);
@@ -152,14 +154,23 @@ fn the_body_holds_a_required_call_and_the_options() {
         tools: vec![search_tool()],
         choice: Choice::Named("find_orders".to_string()),
         schema: Some(json!({"type": "string"})),
-        sampling: Map::new(),
         parallel: true,
         thinking: true,
         max_tokens: 100,
+        ..Ask::default()
     };
     let body = body(&ask, &target, "ANN", "gateway:C1");
     let options = &body["options"];
     assert_eq!(body["model"], "fake:chat");
+    // the forced call is told plainly, not offered in the template's own call format the grammar would refuse
+    assert!(options.get("tools").is_none(), "{options}");
+    let note = body["messages"][0]["content"].as_str().unwrap_or_default();
+    assert_eq!(body["messages"][0]["role"], "system", "{body}");
+    assert!(
+        note.contains("this function") && note.contains("\"find_orders\"") && note.contains("Finds orders"),
+        "{note}"
+    );
+    assert_eq!(body["messages"][1], json!({"role": "user", "content": "hi"}));
     assert_eq!(options["schema"]["properties"]["name"], json!({"const": "find_orders"}));
     assert_eq!(
         options["schema"]["properties"]["arguments"]["properties"]["status"],
@@ -175,11 +186,28 @@ fn the_body_holds_a_required_call_and_the_options() {
         (&json!(100), &json!(true), &json!("ANN\ngateway:C1"), &json!(true))
     );
     ask.choice = Choice::Required;
-    assert!(super::body(&ask, &target, "ANN", "g")["options"]["schema"]["anyOf"].is_array());
+    ask.messages.insert(0, json!({"role": "system", "content": "be brief"}));
+    let required = super::body(&ask, &target, "ANN", "g");
+    assert!(required["options"]["schema"]["anyOf"].is_array());
+    let system = required["messages"][0]["content"].as_str().unwrap_or_default();
+    assert!(
+        system.starts_with("be brief\n\nAnswer only with a call") && system.contains("find_orders"),
+        "the note joins the system message: {system}"
+    );
+    assert_eq!(required["messages"].as_array().map(Vec::len), Some(2));
     ask.choice = Choice::None;
     let none = super::body(&ask, &target, "ANN", "g");
     assert!(none["options"].get("tools").is_none());
     assert_eq!(none["options"]["schema"], json!({"type": "string"}));
+    assert_eq!(none["messages"][0]["content"], "be brief");
+    // auto beside a response schema: the reply is held to the schema, so no tool is offered; without one they are
+    ask.choice = Choice::Auto;
+    assert!(super::body(&ask, &target, "ANN", "g")["options"].get("tools").is_none());
+    ask.schema = None;
+    assert_eq!(
+        super::body(&ask, &target, "ANN", "g")["options"]["tools"],
+        json!([search_tool()])
+    );
 
     // the limit: the request's, at most the model's max-output and its context; else the model's, else the default
     assert_eq!(
@@ -201,15 +229,98 @@ fn the_body_holds_a_required_call_and_the_options() {
 
 fn ask_of(choice: Choice, parallel: bool) -> Ask {
     Ask {
-        messages: Vec::new(),
         tools: vec![search_tool()],
         choice,
-        schema: None,
-        sampling: Map::new(),
         parallel,
-        thinking: false,
         max_tokens: 10,
+        ..Ask::default()
     }
+}
+
+/// The conversation's cache key: the same for a conversation's turns, another for a conversation of another start, of
+/// another `prompt_cache_key` or of another `user`; a `prompt_cache_key` out of bounds is refused.
+#[test]
+fn the_cache_key_is_the_conversations() {
+    let turn = |messages: Json, extra: Json| {
+        let mut body = json!({"model": "x", "messages": messages});
+        if let (Json::Object(body), Json::Object(extra)) = (&mut body, extra) {
+            body.extend(extra);
+        }
+        let prepared = prepare(Kind::Chat, body.to_string().as_bytes()).unwrap();
+        read_chat(&prepared.fields, prepared.prompt_chars)
+            .unwrap()
+            .conversation()
+    };
+    let first = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"}]);
+    let next = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "hi"}, {"role": "user", "content": "more"}]);
+    let other = json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "goodbye"}]);
+    let key = turn(first.clone(), json!({}));
+    assert_eq!(key.len(), 32);
+    assert_eq!(key, turn(next.clone(), json!({})), "a conversation's next turn");
+    assert_ne!(key, turn(other.clone(), json!({})), "another conversation");
+    assert_ne!(
+        key,
+        turn(first.clone(), json!({"user": "end-user-2"})),
+        "another end user"
+    );
+    let keyed = turn(first, json!({"prompt_cache_key": "c-1"}));
+    assert_eq!(
+        keyed,
+        turn(other, json!({"prompt_cache_key": "c-1"})),
+        "the caller's key decides"
+    );
+    assert_ne!(keyed, turn(next, json!({"prompt_cache_key": "c-2"})));
+    for bad in [
+        json!(""),
+        json!("a\nb"),
+        json!("x".repeat(MAX_CACHE_KEY_CHARS + 1)),
+        json!(5),
+    ] {
+        let refused = chat_refused(json!({"model": "x", "messages": [{"role": "user", "content": "hi"}],
+            "prompt_cache_key": bad}));
+        assert_eq!(refused["error"]["param"], "prompt_cache_key", "{refused}");
+    }
+}
+
+/// A schema the grammar cannot hold (an object of more than 64 required properties), as a response format or a tool's
+/// parameters, is the caller's 400, not the engine's failure.
+#[test]
+fn a_schema_the_grammar_cannot_hold_is_refused() {
+    let names: Vec<String> = (0..=MAX_REQUIRED).map(|at| format!("p{at}")).collect();
+    let properties: Map<String, Json> = names
+        .iter()
+        .map(|name| (name.clone(), json!({"type": "string"})))
+        .collect();
+    let wide = json!({"type": "object", "properties": {"inner": {"type": "object", "properties": properties,
+        "required": names}}});
+    let user = json!([{"role": "user", "content": "hi"}]);
+    let schema = chat_refused(json!({"model": "x", "messages": user,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "r", "schema": wide}}}));
+    assert_eq!(
+        (schema["error"]["type"].as_str(), schema["error"]["param"].as_str()),
+        (Some("invalid_request_error"), Some("response_format")),
+        "{schema}"
+    );
+    assert!(schema["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("65 required"));
+    let tool = chat_refused(json!({"model": "x", "messages": user,
+        "tools": [{"type": "function", "function": {"name": "wide", "parameters": wide}}]}));
+    assert_eq!(tool["error"]["param"], "tools", "{tool}");
+    // 64 are held
+    let mut held = wide.clone();
+    held["properties"]["inner"]["required"] = json!(names[..MAX_REQUIRED]);
+    let prepared = prepare(
+        Kind::Chat,
+        json!({"model": "x", "messages": user, "response_format":
+            {"type": "json_schema", "json_schema": {"name": "r", "schema": held}}})
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    assert!(read_chat(&prepared.fields, prepared.prompt_chars).is_ok());
 }
 
 /// A required call's JSON reply is read as the call, and without parallel calls only the first call is passed on.
@@ -333,11 +444,12 @@ impl Kept {
 }
 
 /// Chat on the built-in engine end to end through [`serve`], on a test database and the fake engine's chat
-/// (`fake:chat`): whole and streamed Chat Completions (content, reasoning, a tool call and its arguments' deltas, a
-/// required call, a response schema, stop strings, the limit, the usage chunk), whole and streamed Responses, `/models`
-/// with the context, each call one `LlmCall` of source `gateway`; and the refusals in OpenAI's shape: an unknown alias,
-/// a model that is not a chat model, an image, a model the engine cannot run, a prompt over the context,
-/// `require-client` and the quota.
+/// (`fake:chat`): whole and streamed Chat Completions (content, reasoning, a tool call and its arguments' deltas, two
+/// calls and one without `parallel_tool_calls`, a required call, a response schema, stop strings, the limit, the usage
+/// chunk), the key/value cache kept per conversation, whole and streamed Responses, a stream that fails midway, `/models`
+/// with the context, each call one `LlmCall` of source `gateway`; and the refusals in OpenAI's shape (logged with their
+/// status, a context overflow with no usage): an unknown alias, a model that is not a chat model, an image, a model the
+/// engine cannot run, a prompt over the context, `require-client` and the quota.
 #[test]
 fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     moqui_core::script::clear_context_stack();
@@ -347,10 +459,11 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     <endpoint id="local" protocol="local" local="true"/>
     <model id="here-chat" endpoint="local" name="fake:chat"><api-config>{"think": true, "context": 2048}</api-config></model>
     <model id="tight-chat" endpoint="local" name="fake:chat"><api-config>{"context": 40}</api-config></model>
+    <model id="flaky-chat" endpoint="local" name="fake:chat"><api-config>{"fail_after": 6}</api-config></model>
     <model id="here-embed" endpoint="local" name="fake:embed"/>
     <model id="gone-chat" endpoint="local" name="qwen-not-here"/>
     <gateway enabled="true" require-client="true">
-        <alias name="chat" model="here-chat"/><alias name="tight" model="tight-chat"/>
+        <alias name="chat" model="here-chat"/><alias name="tight" model="tight-chat"/><alias name="flaky" model="flaky-chat"/>
         <alias name="embed" model="here-embed"/><alias name="gone" model="gone-chat"/>
     </gateway>
 </llm-facade></moqui-conf>"#,
@@ -563,8 +676,36 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     assert_eq!(frames[at - 2].1["choices"], json!([]));
     assert!(frames[at - 2].1["usage"]["total_tokens"].as_u64().unwrap() > 0);
     assert_eq!(frames[at - 1].1, json!("[DONE]"));
+    assert!(
+        frames[..at - 2]
+            .iter()
+            .all(|(_, chunk)| chunk.get("usage") == Some(&Json::Null)),
+        "the other chunks carry a null usage, as OpenAI's: {frames:?}"
+    );
     let kept = chat(&ann, json!({"model": "chat", "messages": hello, "stream": true}));
     assert!(kept.frames().iter().all(|(_, chunk)| chunk.get("usage").is_none()));
+
+    // the key/value cache is kept per conversation: another conversation of the same client (a proxy's other end user)
+    // gets no cached tokens from this one, while this one's next turn does
+    let cached = |messages: Json| {
+        let (status, body) = chat(&ann, json!({"model": "chat", "messages": messages})).json();
+        assert_eq!(status, 200, "{body}");
+        body["usage"]["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap()
+    };
+    let system = json!({"role": "system", "content": "You answer questions about the orders of this shop."});
+    let first = json!([system, {"role": "user", "content": "Where is order 1?"}]);
+    assert_eq!(cached(first.clone()), 0);
+    assert_eq!(
+        cached(json!([system, {"role": "user", "content": "What did I buy?"}])),
+        0,
+        "another conversation"
+    );
+    let mut next = first.as_array().unwrap().clone();
+    next.push(json!({"role": "assistant", "content": "Fake local reply to: Where is order 1?"}));
+    next.push(json!({"role": "user", "content": "And order 2?"}));
+    assert!(cached(Json::Array(next)) > 0, "the conversation's next turn");
 
     // a tool call, whole and streamed (its arguments in deltas of the call's index)
     let ask_tool = json!({"model": "chat", "tools": [search_tool()],
@@ -598,6 +739,37 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     assert!(frames
         .iter()
         .any(|(_, chunk)| chunk["choices"][0]["finish_reason"] == "tool_calls"));
+
+    // two calls in one reply, and only the first without parallel_tool_calls (whole and streamed)
+    let people = json!({"type": "function", "function": {"name": "find_people", "parameters": {"type": "object"}}});
+    let two = json!({"model": "chat", "tools": [search_tool(), people],
+        "messages": [{"role": "user", "content": "please find_orders and find_people"}]});
+    let names = |body: &Json| -> Vec<String> {
+        body["choices"][0]["message"]["tool_calls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|call| call["function"]["name"].as_str().map(str::to_string))
+            .collect()
+    };
+    let (_, body) = chat(&ann, two.clone()).json();
+    assert_eq!(names(&body), ["find_orders", "find_people"], "{body}");
+    let mut one = two.clone();
+    one["parallel_tool_calls"] = json!(false);
+    let (_, body) = chat(&ann, one.clone()).json();
+    assert_eq!(names(&body), ["find_orders"], "{body}");
+    assert_eq!(body["choices"][0]["finish_reason"], "tool_calls");
+    one["stream"] = json!(true);
+    let streamed: Vec<Json> = chat(&ann, one)
+        .frames()
+        .iter()
+        .filter_map(|(_, chunk)| chunk["choices"][0]["delta"]["tool_calls"].get(0).cloned())
+        .collect();
+    assert!(
+        !streamed.is_empty() && streamed.iter().all(|call| call["index"] == 0),
+        "{streamed:?}"
+    );
+    assert!(streamed.iter().all(|call| call["function"]["name"] != "find_people"));
 
     // a required call though the message names no tool, and a response schema
     let (_, body) = chat(
@@ -671,6 +843,38 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
         .collect();
     assert!(sequence.windows(2).all(|pair| pair[1] == pair[0] + 1), "{sequence:?}");
 
+    // a stream that fails midway: Responses' `error` event (its type, code and sequence number) and `response.failed`;
+    // Chat Completions' error frame, no [DONE]; logged as the error it was
+    let kept = send(
+        &ann,
+        "POST",
+        "/responses",
+        Some(json!({"model": "flaky", "stream": true, "input": "hello"})),
+    );
+    let frames = kept.frames();
+    let kinds: Vec<&str> = frames.iter().filter_map(|(event, _)| event.as_deref()).collect();
+    assert!(kinds.contains(&"response.output_text.delta"), "{kinds:?}");
+    assert_eq!(kinds[kinds.len() - 2..], ["error", "response.failed"], "{kinds:?}");
+    let (error, failed) = (&frames[frames.len() - 2].1, &frames[frames.len() - 1].1);
+    assert_eq!(error["type"], "error", "{error}");
+    assert!(error["code"].as_str().is_some_and(|code| !code.is_empty()), "{error}");
+    assert!(error["message"].is_string() && error.get("param").is_some(), "{error}");
+    assert_eq!(
+        error["sequence_number"].as_u64(),
+        failed["sequence_number"].as_u64().map(|at| at - 1)
+    );
+    assert_eq!(failed["response"]["status"], "failed", "{failed}");
+    assert_eq!(failed["response"]["error"]["code"], error["code"]);
+    let row = calls().last().cloned().unwrap();
+    assert_eq!(
+        (text(&row, "finishReason").as_str(), text(&row, "errorClass").is_empty()),
+        ("error", false)
+    );
+    let frames = chat(&ann, json!({"model": "flaky", "messages": hello, "stream": true})).frames();
+    let last = &frames.last().unwrap().1;
+    assert!(last["error"]["code"].is_string(), "{frames:?}");
+    assert!(frames.iter().all(|(_, chunk)| *chunk != json!("[DONE]")));
+
     // the refusals, each in OpenAI's error shape
     let shape = |body: &Json| {
         let error = body["error"].as_object().expect("an error");
@@ -700,13 +904,31 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
         status == 503 && body["error"]["code"] == "model_not_available" && shape(&body),
         "{body}"
     );
+    assert_eq!(text(calls().last().unwrap(), "httpStatus"), "503");
     let long = json!([{"role": "user", "content": "a long question ".repeat(20)}]);
     let (status, body) = chat(&ann, json!({"model": "tight", "messages": long, "stream": true})).json();
     assert!(
         status == 400 && body["error"]["code"] == "context_length_exceeded",
         "{body}"
     );
-    assert_eq!(text(calls().last().unwrap(), "finishReason"), "context_overflow");
+    // logged as the refusal it was, with no usage (nothing ran), so no quota counts it
+    let row = calls().last().cloned().unwrap();
+    assert_eq!(
+        (
+            text(&row, "finishReason").as_str(),
+            text(&row, "httpStatus").as_str(),
+            text(&row, "errorClass").is_empty()
+        ),
+        ("context_overflow", "400", false)
+    );
+    for field in ["inputTokens", "outputTokens"] {
+        assert!(
+            ["", "0"].contains(&text(&row, field).as_str()),
+            "{field}: {}",
+            text(&row, field)
+        );
+    }
+    assert_ne!(text(&row, "usageEstimated"), "Y");
     let (status, body) = chat(&bob, json!({"model": "chat", "messages": hello})).json();
     assert!(
         status == 403 && body["error"]["code"] == "client_required" && shape(&body),

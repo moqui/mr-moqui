@@ -89,6 +89,9 @@ const FETCH_RETRY_MAX: Duration = Duration::from_secs(6 * 3600);
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 /// How often the reaper looks for models idle past their own `idleUnloadMinutes`.
 const REAP_EVERY: Duration = Duration::from_secs(30);
+/// How long a chat model whose info could not be had (its session did not open or answer) is not asked again: its chat
+/// tries the model itself and answers why.
+const INFO_RETRY: Duration = Duration::from_secs(30);
 /// The working memory of a model added by hand whose settings name none (`working_memory_mb`), as a catalog entry's.
 const HAND_WORKING_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -384,6 +387,8 @@ pub struct BuiltIn {
     used: Mutex<HashMap<String, Instant>>,
     /// A chat model's tool format and context (its script's info) by what its session is made of ([`format_key`]).
     infos: Mutex<HashMap<String, ChatInfo>>,
+    /// When a chat model's info last could not be had, by [`format_key`] ([`INFO_RETRY`]).
+    info_failed: Mutex<HashMap<String, Instant>>,
     fetches: Arc<Mutex<HashMap<String, Fetching>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -426,6 +431,7 @@ impl BuiltIn {
             rows: RwLock::new(Arc::new(|_| None)),
             used: Mutex::new(HashMap::new()),
             infos: Mutex::new(HashMap::new()),
+            info_failed: Mutex::new(HashMap::new()),
             fetches: Arc::new(Mutex::new(HashMap::new())),
             stopping,
         }
@@ -1233,29 +1239,44 @@ fn format_key(spec: &ModelSpec) -> String {
 
 impl BuiltIn {
     /// The script's `info(model)` (its tool format and context), asked once of a session of the model (on the request's
-    /// affinity, so the call goes on to the same one) and kept while the model's spec is the same.
+    /// affinity, so the call goes on to the same one) and kept while the model's spec is the same. A session that did not
+    /// open (other than for the call's own cancel or deadline) or answer is not tried again for [`INFO_RETRY`].
     fn chat_info(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<ChatInfo> {
         let key = format_key(&self.spec(model, Mode::Chat).ok()?);
         if let Some(info) = lock(&self.infos).get(&key) {
             return Some(info.clone());
         }
-        let session = self
-            .session_for(
-                model,
-                Mode::Chat,
-                Json::Object(serde_json::Map::new()),
-                call,
-                request.caller.as_deref(),
-                request.affinity.as_deref(),
-            )
-            .ok()?;
+        if lock(&self.info_failed)
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < INFO_RETRY)
+        {
+            return None;
+        }
+        let opened = self.session_for(
+            model,
+            Mode::Chat,
+            Json::Object(serde_json::Map::new()),
+            call,
+            request.caller.as_deref(),
+            request.affinity.as_deref(),
+        );
+        let session = match opened {
+            Ok(session) => session,
+            Err(LocalError::Canceled(_) | LocalError::Timeout(_)) => return None,
+            Err(_) => {
+                lock(&self.info_failed).insert(key, Instant::now());
+                return None;
+            }
+        };
         let Ok(Response::Info(info)) = session.call(Request::Info) else {
+            lock(&self.info_failed).insert(key, Instant::now());
             return None;
         };
         let info = ChatInfo {
             tool_format: info.get("tool_format").and_then(Json::as_str).map(str::to_string),
             context: info.get("context").and_then(Json::as_u64).filter(|tokens| *tokens > 0),
         };
+        lock(&self.info_failed).remove(&key);
         lock(&self.infos).insert(key, info.clone());
         Some(info)
     }

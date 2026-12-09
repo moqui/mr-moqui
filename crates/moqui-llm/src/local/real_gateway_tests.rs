@@ -13,8 +13,9 @@
  */
 
 //! Opt-in (plans/Machine-Learning.md §2.11, docs/ai/Gateway.md "Chat on the built-in engine"): Qwen3-1.7B Q8_0 on the
-//! built-in engine answers the gateway's `/chat/completions` as an OpenAI client asks it, whole, streamed and with a
-//! tool call: the request bodies are the JSON a client sends, through the gateway's front door (`serve`, with a key),
+//! built-in engine answers the gateway's `/chat/completions` as an OpenAI client asks it, whole, streamed, with a tool
+//! call and with a required one (told in the system message, held by the grammar), and a conversation's next turn
+//! reuses its key/value cache while another conversation does not: the request bodies are the JSON a client sends, through the gateway's front door (`serve`, with a key),
 //! the model's GGUF in the main checkout's `runtime/models/qwen3-1.7b-q8_0`.
 //! `cargo test -p moqui-llm --features ml --lib local::engine::real_gateway -- --ignored --nocapture`.
 
@@ -233,4 +234,48 @@ fn qwen3_1_7b_answers_the_gateways_chat_completions() {
     assert_eq!(call["name"], "get_weather");
     let arguments: Json = serde_json::from_str(call["arguments"].as_str().unwrap()).unwrap();
     assert!(arguments["city"].as_str().unwrap().contains("Paris"), "{arguments}");
+
+    // a required call: the function told in the system message (no `<tool_call>` format in the template), the reply
+    // held to its JSON by the grammar
+    let started = Instant::now();
+    let kept = post(
+        r#"{"model": "qwen", "temperature": 0, "max_tokens": 128, "messages": [
+            {"role": "user", "content": "I am flying to Rome tomorrow."}],
+            "tool_choice": {"type": "function", "function": {"name": "get_weather"}},
+            "tools": [{"type": "function", "function": {"name": "get_weather",
+                "description": "The current weather of a city",
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}"#,
+    );
+    let reply = kept.reply.expect("a whole reply");
+    println!("required call in {:?}: {}", started.elapsed(), reply.body);
+    let body: Json = serde_json::from_str(&reply.body).unwrap();
+    let call = &body["choices"][0]["message"]["tool_calls"][0]["function"];
+    assert_eq!(call["name"], "get_weather", "{body}");
+    let arguments: Json = serde_json::from_str(call["arguments"].as_str().unwrap()).unwrap();
+    assert!(arguments["city"].as_str().unwrap().contains("Rome"), "{arguments}");
+
+    // the key/value cache per conversation: the first conversation's next turn reuses it, another conversation (the same
+    // system message, another question) does not
+    let cached = |body: &str| -> u64 {
+        let reply = post(body).reply.expect("a whole reply");
+        let body: Json = serde_json::from_str(&reply.body).unwrap();
+        println!("usage {}", body["usage"]);
+        body["usage"]["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap()
+    };
+    let next = cached(
+        r#"{"model": "qwen", "temperature": 0, "max_tokens": 32, "messages": [
+            {"role": "system", "content": "Answer in one short sentence."},
+            {"role": "user", "content": "What is the capital of France?"},
+            {"role": "assistant", "content": "The capital of France is Paris."},
+            {"role": "user", "content": "And of Italy?"}]}"#,
+    );
+    assert!(next > 0, "the conversation's next turn: {next}");
+    let other = cached(
+        r#"{"model": "qwen", "temperature": 0, "max_tokens": 32, "messages": [
+            {"role": "system", "content": "Answer in one short sentence."},
+            {"role": "user", "content": "What is the capital of Spain?"}]}"#,
+    );
+    assert_eq!(other, 0, "another conversation");
 }

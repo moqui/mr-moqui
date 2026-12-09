@@ -230,6 +230,7 @@ impl Kind {
                 "tool_choice",
                 "parallel_tool_calls",
                 "reasoning_effort",
+                "prompt_cache_key",
                 "user",
             ],
             Kind::Responses => &[
@@ -248,6 +249,7 @@ impl Kind {
                 "truncation",
                 "include",
                 "store",
+                "prompt_cache_key",
                 "user",
             ],
             Kind::Embeddings => &["model", "input", "encoding_format", "dimensions", "user"],
@@ -2035,11 +2037,14 @@ impl Upstream<'_> {
     fn run(&self, respond: &mut dyn Respond) {
         let body = match (self.local, self.prepared.kind) {
             (Some(ask), _) => {
-                // the conversation's key: the caller's client (or key), so its next turn reuses the kept cache
-                let conversation = match &self.caller.client {
-                    Some(client) => format!("gateway:{}", client.client_id),
-                    None => "gateway".to_string(),
-                };
+                // the conversation's key: the caller's client (or key) and the conversation itself, so its next turn
+                // reuses the kept cache and no other conversation does (`Ask::conversation`)
+                let client = self
+                    .caller
+                    .client
+                    .as_ref()
+                    .map_or("", |client| client.client_id.as_str());
+                let conversation = format!("gateway:{client}:{}", ask.conversation());
                 local_chat::body(ask, self.target, &self.caller.user_id, &conversation)
             }
             (None, Kind::Speech) => speech_body(self.prepared, self.target),

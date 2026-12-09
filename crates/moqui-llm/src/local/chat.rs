@@ -574,11 +574,14 @@ fn run(
             }
         });
         let result = super::with_permit(&call, || {
-            // the family's format, known before the reply streams (no tools: none needed)
+            // the model's info, asked once per spec within the permit (and the endpoint's slot, which the caller holds), so
+            // cold calls load the model inside the engine's bounds: the family's tool format, known before the reply
+            // streams (no tools: none needed), and its context, for the next call's limit and the gateway's `/models`
+            let format = engine.tool_format(model, request, &call);
             let format = if tools.is_empty() {
                 ToolFormat::Hermes
             } else {
-                ToolFormat::of(engine.tool_format(model, request, &call).as_deref())
+                ToolFormat::of(format.as_deref())
             };
             let parser = parser.insert(ToolText::new(format, tools.clone()));
             engine.chat(

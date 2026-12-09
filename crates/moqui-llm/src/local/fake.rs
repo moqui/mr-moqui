@@ -30,14 +30,15 @@
 //!   before each frame (a slow model, for the tests of timeouts), and `fail` true fails the call (`failed`).
 //! - **voices**: `fake-a` and `fake-b`; `status`: built in, downloaded and loaded.
 //! - **chat** (`fake:chat` on the local protocol, plans §2.11): with a `schema`, a sample of it as JSON; with tools,
-//!   when the newest user message names one, a call of it with a sample of its parameters, as Qwen's template family
-//!   writes one (`<tool_call>` and its JSON), or as Llama 3's (a JSON object with `parameters`) with `api-config`
-//!   `tool_format` `llama3`; else `Fake local reply to: <the newest user text>`. With `api-config` `think` true and the
+//!   when the newest user message names any, a call of each with a sample of its parameters, as Qwen's template family
+//!   writes them (`<tool_call>` and its JSON), or of the first as Llama 3's (a JSON object with `parameters`) with
+//!   `api-config` `tool_format` `llama3`; else `Fake local reply to: <the newest user text>`. With `api-config` `think` true and the
 //!   request's `enable_thinking`, a `<think>` block comes first. The request's `stop` strings end the reply where the
 //!   first begins, and its `max_tokens` cuts it (finish `length`). In pieces of 6 characters, stopping when the
 //!   callback refuses one. Its usage counts 4 characters a token, and a request with the `cache` of an earlier one
 //!   reports as cached the common prefix of their messages (the cache between turns); `context` is `api-config`
-//!   `context`, else 4096, and a prompt of that many tokens or more answers `context_overflow`.
+//!   `context`, else 4096, and a prompt of that many tokens or more answers `context_overflow`. `api-config`
+//!   `fail_after` fails the call (`failed`) once that many characters of the reply went out.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -353,23 +354,30 @@ impl LocalEngine for FakeEngine {
                 .and_then(Json::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let named = tools.iter().find_map(|tool| {
-                let function = tool.get("function").unwrap_or(tool);
-                let name = function.get("name")?.as_str()?;
-                newest
-                    .contains(name)
-                    .then(|| (name.to_string(), crate::provider::fake::sample(&function["parameters"])))
-            });
-            match named {
+            let named: Vec<(String, Json)> = tools
+                .iter()
+                .filter_map(|tool| {
+                    let function = tool.get("function").unwrap_or(tool);
+                    let name = function.get("name")?.as_str()?;
+                    newest
+                        .contains(name)
+                        .then(|| (name.to_string(), crate::provider::fake::sample(&function["parameters"])))
+                })
+                .collect();
+            match named.first() {
                 Some((name, args)) if config_text(model, "tool_format").as_deref() == Some("llama3") => {
                     json!({"name": name, "parameters": args}).to_string()
                 }
-                Some((name, args)) => {
-                    format!(
-                        "<tool_call>\n{}\n</tool_call>",
-                        json!({"name": name, "arguments": args})
-                    )
-                }
+                Some(_) => named
+                    .iter()
+                    .map(|(name, args)| {
+                        format!(
+                            "<tool_call>\n{}\n</tool_call>",
+                            json!({"name": name, "arguments": args})
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 None => format!("Fake local reply to: {newest}"),
             }
         };
@@ -426,9 +434,16 @@ impl LocalEngine for FakeEngine {
             None => 0,
         };
         let chars: Vec<char> = text.chars().collect();
+        let fail_after = config(model, "fail_after").and_then(Json::as_u64);
         let mut sent = String::new();
         for piece in chars.chunks(6) {
             call.check()?;
+            if fail_after.is_some_and(|after| sent.chars().count() as u64 >= after) {
+                return Err(LocalError::Failed(format!(
+                    "model {} failed midway (api-config fail_after)",
+                    model.id
+                )));
+            }
             let piece: String = piece.iter().collect();
             sent.push_str(&piece);
             if !on_text(&piece) {
