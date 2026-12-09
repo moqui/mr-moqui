@@ -519,13 +519,14 @@ fn a_message_across_lines_is_one_line() {
     clear_context_stack();
 }
 
-/// A find one with the whole primary key applies a condition its caller wrote beside the key: an `entity-find-one`'s
-/// field-map (on the generated fast path and with an expression option), `condition(field, value)` and a map written
-/// as `condition({...})`, so a scope check (an owner, a parent) refuses the row. Only the whole context (an
-/// `entity-find-one` with no field-map, `condition(context)`) is a map whose other fields are left out, as Java's
-/// simple map, since it holds whatever the context does (Parity-Diffs, Entity finds).
+/// A find one with the whole primary key applies the equalities its caller set on their own beside the key: an
+/// `entity-find-one`'s field-map (on the generated fast path and with an expression option) and `condition(field,
+/// value)`, so a scope check written so (an owner, a parent) refuses the row. A map's other fields (`condition({...})`,
+/// the context of an `entity-find-one` with no field-map) are left out, as Java's simple map: code passes a key map
+/// with more in it (ConfigurationConnections' `Object.assign(key, fields)` before its `one`), so a scope check is not
+/// written as a map (JS-Core-API, EntityFind).
 #[test]
-fn a_find_one_by_key_applies_the_conditions_written_beside_the_key() -> Result<(), Error> {
+fn a_find_one_by_key_applies_the_equalities_set_on_their_own() -> Result<(), Error> {
     clear_context_stack();
     let facade = open_facade();
     let ctx = ExecutionContextFactory::test_context();
@@ -558,13 +559,7 @@ fn a_find_one_by_key_applies_the_conditions_written_beside_the_key() -> Result<(
     <script>jsContext = ec.entity.find("moqui.test.TestEntity").condition(context).one()</script>
 </actions>"#,
     )?;
-    for refused in [
-        "fieldMapOther",
-        "slowOther",
-        "jsMapOther",
-        "jsFieldOther",
-        "jsCachedOther",
-    ] {
+    for refused in ["fieldMapOther", "slowOther", "jsFieldOther"] {
         assert!(
             eval_condition(&format!("{refused} == null"))?,
             "{refused} found the row of another"
@@ -573,6 +568,8 @@ fn a_find_one_by_key_applies_the_conditions_written_beside_the_key() -> Result<(
     for found in [
         "fieldMapMine",
         "jsMapMine",
+        "jsMapOther",
+        "jsCachedOther",
         "autoContext",
         "autoContextSlow",
         "jsContext",

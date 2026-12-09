@@ -410,18 +410,10 @@ a screen's own actions error, `scanResolve`; each allowed request still answers)
 
 ## Find one by the whole primary key
 
-Batch `fw5`, added (security). A find one whose equalities hold the whole primary key left out the other equalities of
-a map, as Java's `oneInternal` leaves out its simple map: `ec.entity.find(...).condition({contentId, workEffortId:
-parent}).one()` served the row of another parent. Equalities set on their own (`condition(field, value)`, an
-`entity-find-one`'s `field-map`) were already kept, with or without the cache (checked).
-
-- A map the caller wrote (`condition({...})`, a map variable, an `auto-field-map` naming a map) is now its conditions:
-  ANDed, replaced by a later `condition(field, value)` for its field as before, and kept beside the whole key
-  (`EntityFind::condition_from_written_map`).
-- `condition(context)` (`ec.context` itself, detected as the whole context: an `entity-find-one` with no field-map, on
-  the generated fast path and with an expression option) keeps Java's rule: its entries on other fields are left out, as
-  the context holds whatever the request and the actions put there.
-- Docs: [JS-Core-API](../docs/dev/JS-Core-API.md#entityfind), [Parity-Diffs](Parity-Diffs.md) (Find one by the whole
-  primary key). Test `script::actions::tests::a_find_one_by_key_applies_the_conditions_written_beside_the_key` (field-map
-  fast and slow paths, `condition(field, value)`, a written map with and without the cache refuse; the context, both
-  paths, finds). Code that relied on the map being left out now finds nothing when the map's other fields do not match.
+Batch `fw5` applied a map's other fields beside the whole primary key (`condition({...})` was to be a scope check);
+batch `fw6` took that back to Java's rule after the final gate: framework code passes a key map with more in it
+(`ConfigurationConnections.js` `writeCheck`: `write(CHECK, Object.assign(key, fields), !one(CHECK, key))`, where the
+assign runs first, so `one` found nothing and the create failed as a duplicate; AdminConnectionServices, the Maps
+connection specs, Mantle's GatewayConnections and SmsSends, BOSS's AdminRelays). An equality set on its own
+(`condition(field, value)`, a `field-map`) has always been kept beside the key, with or without the cache: a scope check
+is written so (JS-Core-API, EntityFind). Test `script::actions::tests::a_find_one_by_key_applies_the_equalities_set_on_their_own`.
