@@ -143,6 +143,15 @@ pub const WORKSPACE_CLONE: EntryPoint = EntryPoint {
     enforcer: "reflink.Clone",
 };
 
+/// One `podman` call of the Podman adapter ([`crate::compute::podman`]): output bytes, and the PID limit of a role
+/// container when the session asks for none.
+pub const PODMAN_CALL: EntryPoint = EntryPoint {
+    id: "podman.call",
+    resource: "compute",
+    dimensions: &["podman-output-bytes", "role-pids"],
+    enforcer: "compute.PodmanAdapter",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -155,6 +164,7 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     INTAKE_SCAN,
     LABNOTES_INDEX,
     WORKSPACE_CLONE,
+    PODMAN_CALL,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
@@ -165,6 +175,7 @@ pub const ENFORCERS: &[&str] = &[
     "egress.Intake",
     "labnotes.Index",
     "reflink.Clone",
+    "compute.PodmanAdapter",
     "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",

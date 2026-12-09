@@ -102,12 +102,18 @@ struct Inner {
     truncated: HashSet<String>,
 }
 
+/// Builds the launch of a spawn in place of the plain process launch: `(allocation root, session, spec)`. A
+/// container adapter uses it to run each spawn through its runtime (for example `podman exec`). The launcher checks
+/// the cwd itself, and the caller of [`ProcessAdapter::with_launcher`] enforces the session limits.
+pub type Launcher = Box<dyn Fn(&Path, &SessionHandle, &ExecSpec) -> Result<LaunchSpec, AdapterError> + Send + Sync>;
+
 /// The `PoC` process adapter.
 pub struct ProcessAdapter {
     root: PathBuf,
     host: ProcessHost,
     max_sessions: u32,
     event_bytes: u64,
+    launcher: Option<Launcher>,
     inner: Mutex<Inner>,
 }
 
@@ -274,6 +280,7 @@ impl ProcessAdapter {
             host,
             max_sessions,
             event_bytes: MAX_EVENT_BYTES,
+            launcher: None,
             inner: Mutex::new(Inner {
                 journal,
                 live: HashMap::new(),
@@ -296,6 +303,14 @@ impl ProcessAdapter {
     #[must_use]
     pub fn with_event_bytes(mut self, bytes: u64) -> Self {
         self.event_bytes = bytes;
+        self
+    }
+
+    /// Run each spawn through `launcher`. The caller enforces the session limits, so a session with limits is no
+    /// longer refused here.
+    #[must_use]
+    pub fn with_launcher(mut self, launcher: Launcher) -> Self {
+        self.launcher = Some(launcher);
         self
     }
 
@@ -596,10 +611,11 @@ impl ComputeAdapter for ProcessAdapter {
         }
         // this adapter enforces no limit and no egress: a session that needs one is refused (plan 15 §1.1)
         let limits = &spec.limits;
-        if limits.memory_bytes.is_some()
-            || limits.cpu_millis.is_some()
-            || limits.pids.is_some()
-            || limits.disk_bytes.is_some()
+        if self.launcher.is_none()
+            && (limits.memory_bytes.is_some()
+                || limits.cpu_millis.is_some()
+                || limits.pids.is_some()
+                || limits.disk_bytes.is_some())
         {
             return Err(AdapterError::Refused(
                 "the process adapter cannot enforce limits".into(),
@@ -691,13 +707,15 @@ impl ComputeAdapter for ProcessAdapter {
             .get(&record.allocation_id)
             .map(|a| a.root.clone())
             .ok_or_else(|| AdapterError::Unknown(record.allocation_id.clone()))?;
-        let cwd = inside(&root, &spec.cwd)?;
-        let launch = LaunchSpec {
-            program: PathBuf::from(program),
-            args: args.to_vec(),
-            cwd,
-            env: spec.env.clone(),
-            pass_env: vec![],
+        let launch = match &self.launcher {
+            Some(launcher) => launcher(&root, session, spec)?,
+            None => LaunchSpec {
+                program: PathBuf::from(program),
+                args: args.to_vec(),
+                cwd: inside(&root, &spec.cwd)?,
+                env: spec.env.clone(),
+                pass_env: vec![],
+            },
         };
         let process = self.host.spawn(&launch, &spec.spawn_id).map_err(host_err)?;
         let pid = process.pid();

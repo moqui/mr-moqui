@@ -29,8 +29,11 @@
 //! [`process::ProcessAdapter`], the `PoC` process host. It reports tier `T0`, so [`place`] never admits it for
 //! live work; it runs the fixtures and `EN-CONF`.
 
+pub mod podman;
 pub mod process;
 
+#[cfg(test)]
+mod podman_tests;
 #[cfg(test)]
 mod tests;
 
