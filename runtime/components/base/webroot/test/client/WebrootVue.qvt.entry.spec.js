@@ -23,6 +23,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             </div></q-tab-panel></q-tab-panels>
             <m-container-dialog v-if="asked" id="ReviewDialog" button-text="Review"><div id="review-body">review</div></m-container-dialog>
             <m-container-box v-if="boxes" id="MoreBox" title="More" :initial-open="false"><div id="more-body">more</div></m-container-box>
+            <m-container-box v-if="boxes" id="KeyBox" memory-key="s1abc" title="Key" :initial-open="false"><div id="key-body">key</div></m-container-box>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
@@ -100,6 +101,14 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         page.evaluate(() => { vm.boxes = true; return true })
         page.waitFor(() => !!document.getElementById('more-body') && document.getElementById('more-body').offsetParent !== null)
         assert.equal(page.evaluate(() => moqui.boxMemory.get('/qapps/app/Supplier', 'MoreBox')), true)
+        // a box with a memory-key (the screen that holds it) is remembered by it, not by the page's path
+        page.evaluate(() => { moqui.boxMemory.set('s1abc', 'KeyBox', true); vm.boxes = false; return true })
+        page.waitFor(() => !document.getElementById('KeyBox'))
+        page.evaluate(() => { vm.boxes = true; return true })
+        page.waitFor(() => !!document.getElementById('key-body') && document.getElementById('key-body').offsetParent !== null)
+        page.evaluate(() => { document.querySelector('#KeyBox .m-box-toggle').click(); return true })
+        assert.equal(page.evaluate(() => moqui.boxMemory.get('s1abc', 'KeyBox')), false)
+        assert.equal(page.evaluate(() => moqui.boxMemory.get('/qapps/app/Supplier', 'KeyBox')), null)
     },
 })
 
@@ -176,9 +185,14 @@ feature("an add row comes back to its field after its save, and the screen's key
               <m-form id="Counts_last" action="/addLine" refocus-field="*" :fields-initial="{lineId:'NEW',quantity:''}" v-slot="form">
                 <m-text-line id="Counts_last_quantity" name="quantity" label="Qty" v-model="form.fields.quantity"></m-text-line></m-form>
             </div>
+            <div v-if="listShown" :key="'l' + round" class="table"><div class="tbody">
+              <q-btn id="hold2" data-shortcut="h" label="Hold" @click="held++"></q-btn>
+              <m-form id="Entry_last" action="/addLine" focus-field="productId" :fields-initial="{productId:''}" v-slot="form">
+                <m-text-line id="Entry_last_productId" name="productId" label="Product" v-model="form.fields.productId"></m-text-line></m-form>
+            </div></div>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,round:0,held:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,listShown:false,round:0,held:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
                 methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line'].forEach(name=>app.component(name,moqui.qvt.components[name]));
@@ -218,5 +232,13 @@ feature("an add row comes back to its field after its save, and the screen's key
         page.evaluate(() => { moqui.formFocus.submit({ $refs: { qForm: { $el: document.getElementById('Counts_last') } } }); moqui.formFocus.reload(); vm.round++; return true })
         page.waitFor(() => document.activeElement && document.activeElement.id === 'Counts_last_quantity')
         assert.equal(active(), 'Counts_last_quantity')
+        // an entry list's add row with the list's focus-field has the cursor as the page is drawn, and types its first letter
+        // (a screen key there would take the "a" of "apple")
+        page.evaluate(() => { moqui.formFocus.navigate(); vm.shown = false; vm.listShown = true; vm.round++; return true })
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'Entry_last_productId')
+        const before = page.evaluate(() => vm.held)
+        page.keyboard.press("h")
+        assert.equal(page.evaluate(() => document.getElementById('Entry_last_productId').value), 'h')
+        assert.equal(page.evaluate(() => vm.held), before)
     },
 })

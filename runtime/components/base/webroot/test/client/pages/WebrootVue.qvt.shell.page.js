@@ -1569,3 +1569,38 @@ test("Back layers: what is in front goes first; with the tray open only its laye
     assert.equal(during, true);
     assert.equal(back.closing, false);
 });
+
+// Round 2 (plans/MR-Upgrade-Framework.md): peek's Open full starts a walk of the page's rows by their peek key, of the list with
+// its in-place query (data-list-query) and the table's count and page; a page with a row of no key walks nothing. A keep-open
+// dialog made again by the page's reload opens with no transition until it closes (reopened, m-dialog's instant).
+test("peek's Open full walks the page's rows, and a reopened keep-open dialog shows with no transition", () => {
+    const walk = moqui.recordWalk;
+    const host = document.createElement("div");
+    host.innerHTML = '<div class="m-list-views-list"><div role="grid" class="table q-table" data-count="40" data-page-index="1" data-page-size="2"' +
+        ' data-list-query="orderByField=-orderId"></div></div>';
+    document.body.appendChild(host);
+    const root_ = { currentLinkUrl: "/qapps/app/Orders?statusId=Open", recordWalk: null, urls: [],
+        getLinkPath: (url) => url.replace(/^\/apps/, "/qapps"), setUrl(url) { this.urls.push(url); } };
+    const views = (rows, key) => ({ peek: { url: "/apps/app/Order", keyField: "orderId", parameters: { tab: "x" } }, peekKey: key, rows,
+        peekKeyOf: (row) => row.orderId, $el: host, $root: root_ });
+    try {
+        qvt.components["m-list-views"].methods.openFull.call(views([{ orderId: "O3" }, { orderId: "O4" }, { _moquiRowType: "total" }], "O4"));
+        assert.deepEqual(root_.urls, ["/qapps/app/Order?tab=x&orderId=O4"]);
+        assert.deepEqual([root_.recordWalk.list, root_.recordWalk.links, root_.recordWalk.at, root_.recordWalk.offset, root_.recordWalk.total],
+            ["/qapps/app/Orders?statusId=Open&orderByField=-orderId", ["/qapps/app/Order?tab=x&orderId=O3", "/qapps/app/Order?tab=x&orderId=O4"], 1, 2, 40]);
+        root_.recordWalk = null;
+        qvt.components["m-list-views"].methods.openFull.call(views([{ orderId: "O3" }, { orderId: "" }, { orderId: "O5" }], "O5"));
+        assert.equal(root_.recordWalk, null, "a row with no key: no walk of the whole page");
+        // keep-open: the entry taken makes the dialog open with no transition, and closing it ends that
+        const dialog = { id: "AddLineDialog", isShown: false, $root: { currentLinkUrl: "/qapps/app/Order" } };
+        moqui.keepOpen.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Order");
+        assert.equal(moqui.keepOpen.reopen(dialog), true);
+        assert.deepEqual([dialog.isShown, dialog.reopened, dialog.keptValues], [true, true, { partyId: "P1" }]);
+        moqui.keepOpen.close(dialog);
+        assert.equal(dialog.reopened, false);
+        assert.ok(qvt.components["m-dialog"].props.instant, "m-dialog takes instant");
+    } finally {
+        walk.save(null);
+        host.remove();
+    }
+});

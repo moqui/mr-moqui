@@ -250,7 +250,8 @@ same URL again, a keep-open dialog's save, the phone width) draws its forms anew
 the form whose submit the screen answered (the entry row:
 a `form-single` posting to a transition that answers `url="."`), whose field takes the cursor again, so the next line is
 typed at once. The element is the shown control of that name (a drop-down's name is on a hidden select, so its search
-input). A text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a dialog) lets
+input). A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
+dialog, not a list's row or add row, where the first letter is the entry's) lets
 the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
 
 **A form-list's `focus-field`** (plans/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
@@ -592,9 +593,10 @@ first or last row of the page the list's page before or after is asked for (roun
 with `pageIndex` in the terminal's render, `renderMode=tui`, whose rows are JSON the shell reads without drawing the screen;
 `recordWalk.fromModel` keeps each row's first link to the same screen) and its last or first record opens, the walk going on
 over that page (its `list` that page's url); a page the server answers as another one, or one with no such record, is a
-message. When the links kept are fewer than the page's rows (a column whose rows link different screens), "n of m" counts
+message. The list's url is the page's with the list's own query of an in-place sort or find over it (`m-static-form-list`
+writes it on its table as `data-list-query`; `recordWalk.listOf`), so the other pages come in the order shown. When the links kept are fewer than the page's rows (a column whose rows link different screens), "n of m" counts
 the links kept, not the list, and no other page is asked for; fewer than two keep nothing. A walk also starts from the peek
-pane's Open full (the page's rows by their peek key) and from a row of a palette group the server answered (a find, as
+pane's Open full (the page's rows by their peek key, when every row has one) and from a row of a palette group the server answered (a find, as
 Marble's record codes: the group's rows to the same screen, `moqui.shellPalette.walkOf`). A screen neither in the walk nor the list as it was (another screen, or the list
 filtered, sorted or paged; the list's `peekId` and `treeLevel`, which it writes into its own URL, do not count) drops the walk,
 and so do a sign-out (`moqui.beforeLogoutHooks`) and a session the server ended or that expired (a 401: `moqui.handleAjaxError`

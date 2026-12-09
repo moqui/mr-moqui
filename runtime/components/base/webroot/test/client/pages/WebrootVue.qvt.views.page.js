@@ -570,3 +570,38 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         host.remove();
     }
 });
+
+// Round 2 (plans/MR-Upgrade-Framework.md): in a grid (role="grid", as the macros write the lists) the row the keys act on is
+// aria-selected and the others are not, as the focus moves and after a list draws its rows again; Enter on a row with nothing to
+// open or edit says so.
+test("a grid's current row is aria-selected as the focus moves, and Enter on a row with nothing to open says so", () => {
+    const keymap = moqui.keymap;
+    const lk = moqui.listKeys;
+    const host = document.createElement("div");
+    const row = (i, cells) => '<div role="row" class="tr" tabindex="' + (i ? "-1" : "0") + '" aria-selected="' + (i ? "false" : "true") + '">' + cells + "</div>";
+    host.innerHTML = '<div role="grid" class="table q-table"><div role="rowgroup" class="tbody">' +
+        row(0, '<div role="gridcell" class="td"><a href="/qapps/app/Order?orderId=O1">O1</a></div>') +
+        row(1, '<div role="gridcell" class="td">nothing here</div>') + "</div></div>";
+    document.body.appendChild(host);
+    const rows = Array.from(host.querySelectorAll(".tbody .tr"));
+    const notes = [];
+    const saved = moqui.webrootVue;
+    moqui.webrootVue = { currentLinkPath: "/qapps/app/Orders", labels: { listNothingToOpen: "Nothing to open on this row" },
+        addNotify(message) { notes.push(message); } };
+    const press = (key, target) => ({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, target, preventDefault() {} });
+    keymap.scopes.length = 0;
+    try {
+        rows[0].focus();
+        assert.equal(keymap.handle(press("j", rows[0]), 1000), true);
+        assert.deepEqual(rows.map((el) => el.getAttribute("aria-selected")), ["false", "true"]);
+        // a list drawn again with two rows at 0: the focused one keeps it, and its aria-selected
+        rows[0].setAttribute("tabindex", "0");
+        lk.settle(host);
+        assert.deepEqual(rows.map((el) => [el.getAttribute("tabindex"), el.getAttribute("aria-selected")]), [["-1", "false"], ["0", "true"]]);
+        assert.equal(keymap.handle(press("Enter", rows[1]), 2000), true);
+        assert.deepEqual(notes, ["Nothing to open on this row"]);
+    } finally {
+        moqui.webrootVue = saved;
+        host.remove();
+    }
+});

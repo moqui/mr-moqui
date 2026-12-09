@@ -1733,7 +1733,12 @@
                 [h("div", { class: "row no-wrap q-col-gutter-sm text-weight-bold" }, subHead)])])]) : null;
             // the count and page, as ScreenQvt.js writes them, for a record opened from a row (moqui.recordWalk)
             const page = this.paginate || {};
-            const table = h("div", { role: "grid", class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize }, [
+            // data-list-query: the list's own query of an in-place sort or find (searchObj; its page aside), which the page's URL does
+            // not have, so a walk of its rows asks for its other pages in that order (recordWalk.listOf)
+            const ownQuery = Object.assign({}, this.searchObj);
+            delete ownQuery.pageIndex;
+            const table = h("div", { role: "grid", class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
+                "data-list-query": Object.keys(ownQuery).length ? moqui.objToSearch(ownQuery) : undefined }, [
                 this.skipHeader ? null : h("div", { role: "rowgroup", class: "thead" }, [h("div", { role: "row", class: "tr" }, header), subHeader]),
                 h("div", { role: "rowgroup", class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))
             ]);
@@ -2929,7 +2934,8 @@
                 if (formFocus.drawn(this) && target.focus) {
                     target.focus();
                     // put there as the page was drawn: the screen's keys act in it while it is empty and untouched
-                    if (!after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog")) && keymap.isText(target)) formFocus.place(target);
+                    // a form-single's field only: not a list's row or add row (an entry list's add row types its first letter)
+                    if (!after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog, .table, .tbody")) && keymap.isText(target)) formFocus.place(target);
                 }
             } else if (this.refocusField && formFocus.again(this, undefined, true)) {
                 const again = formFocus.target(el, this.refocusField) || formFocus.firstControl(el);
@@ -7928,14 +7934,16 @@
                 const keys = this.rows.filter((row) => row && !row._moquiRowType).map((row) => this.peekKeyOf(row)).filter((key) => key !== null && key !== undefined && key !== "");
                 const at = keys.indexOf(this.peekKey);
                 const root_ = this.$root;
-                if (at >= 0 && keys.length > 1 && root_ && "recordWalk" in root_) {
+                const rowCount = this.rows.filter((row) => row && !row._moquiRowType).length;
+                // as fromLink: every row of the page has a key, else no walk of the whole list
+                if (at >= 0 && keys.length > 1 && keys.length === rowCount && root_ && "recordWalk" in root_) {
                     const table = this.$el && this.$el.querySelector ? this.$el.querySelector(".m-list-views-list .table") : null;
                     const number = (name) => {
                         const text = table ? table.getAttribute(name) : null;
                         const value = text === null || text === "" ? NaN : Number(text);
                         return Number.isFinite(value) && value >= 0 ? value : null;
                     };
-                    const walk = recordWalk.ofLinks(keys.map(linkOf), at, root_.currentLinkUrl, number("data-count"), number("data-page-index"), number("data-page-size"));
+                    const walk = recordWalk.ofLinks(keys.map(linkOf), at, recordWalk.listOf(table, root_.currentLinkUrl), number("data-count"), number("data-page-index"), number("data-page-size"));
                     root_.recordWalk = walk;
                     recordWalk.save(walk);
                 }
@@ -10463,7 +10471,17 @@
                 const value = text === null || text === "" ? NaN : Number(text);
                 return Number.isFinite(value) && value >= 0 ? value : null;
             };
-            return recordWalk.ofLinks(links, at, here, number("data-count"), number("data-page-index"), number("data-page-size"));
+            return recordWalk.ofLinks(links, at, recordWalk.listOf(table, here), number("data-count"), number("data-page-index"), number("data-page-size"));
+        },
+        // The url of the list a table shows: here, the page's url, with the list's own query of an in-place sort or find over it
+        // (data-list-query, which m-static-form-list writes)
+        listOf(table, here) {
+            const own = table && table.getAttribute ? table.getAttribute("data-list-query") : null;
+            if (!own) return String(here || "");
+            const at = moqui.parseHref(String(here || ""));
+            const query = Object.assign({}, at.query, moqui.parseHref("?" + own).query);
+            delete query.pageIndex;
+            return at.path + (Object.keys(query).length ? "?" + moqui.objToSearch(query) : "");
         },
         // The walk of every row's link of a page of a list (here the list's url, with the list's count, page index and size when
         // it has them), at the link at: its place in the whole list, and the page and size by which the pages before and after
