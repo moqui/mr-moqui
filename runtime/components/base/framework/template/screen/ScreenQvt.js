@@ -949,6 +949,8 @@
                     text: at(n, "text"), encode: at(n, "encode") !== "false", style: at(n, "style"), tooltip: at(sub, "tooltip"),
                     label: titled ? null : label(n), fieldName: fname(n), formName: formName(n)
                 };
+                // the field's own value (no text, no currency) of an id field: m-id, drawn in the mono font as text
+                d.id = !d.text && !d.unit && /I[dD]$/.test(d.fieldName);
                 displays.set(n, d);
             }
             return d;
@@ -970,8 +972,8 @@
             // The value's type, currency and the alignment are class names that need no escaping.
             const style = d.style ? xn(d.style) : "";
             let attrs = a1("name", name) + a1("id", id + "_display") + a1("label", d.label === null ? label(n) : d.label) +
-                a1("label-wrapper", labelWrapper || null) + (d.tooltip ? a1("tooltip", xc(d.tooltip)) : "") +
-                ' class="' + texts[2] + (d.unit ? " currency" : "") + (d.alignClass ? " " + d.alignClass : "") + (style ? " " + e(style) : "") + '"';
+                a1("label-wrapper", labelWrapper || null) + (labelWrapper && st.textBox ? " compact-text" : "") + (d.tooltip ? a1("tooltip", xc(d.tooltip)) : "") +
+                ' class="' + texts[2] + (d.unit ? " currency" : "") + (d.id ? " m-id" : "") + (d.alignClass ? " " + d.alignClass : "") + (style ? " " + e(style) : "") + '"';
             if (dyn) {
                 const remoteInfo = remote(n, at(n, "dynamic-transition"));
                 attrs += A({
@@ -999,7 +1001,8 @@
             const align = at(field, "align");
             const formKind = field.parent ? field.parent.name : "";
             const attrs = {
-                name, id: id + "_display", label: formKind === "form-single" ? label(n) : null, "label-wrapper": formKind === "form-single" || null, tooltip: tip(n),
+                name, id: id + "_display", label: formKind === "form-single" ? label(n) : null, "label-wrapper": formKind === "form-single" || null,
+                "compact-text": (formKind === "form-single" && st.textBox) || null, tooltip: tip(n),
                 class: cls(align === "center" ? "text-center" : align === "right" ? "text-right" : null, xn(at(n, "style")) || null)
             };
             if (st.inForm) {
@@ -1221,7 +1224,7 @@
                 return;
             }
             const labelWrapper = at(n, "link-type") === "anchor" && inField && n.parent && n.parent.parent && n.parent.parent.parent && n.parent.parent.parent.name === "form-single";
-            const open = labelWrapper ? "<m-field" + A({ label: label(n) }) + ">" : "";
+            const open = labelWrapper ? "<m-field" + A({ label: label(n), "compact-text": st.textBox || null }) + ">" : "";
             const close = labelWrapper ? "</m-field>" : "";
             if (inField) {
                 const id = linkFieldId(n);
@@ -1418,6 +1421,7 @@
             const formId = xn(at(n, "name")) + sec();
             st.fieldForm = formId;
             st.inForm = true;
+            st.textBox = false;
             st.disabled = url.getDisableLink();
             const isForm = !url.isScreenUrl() || url.isTransition();
             const tag = isForm ? "m-form" : "m-form-link";
@@ -1447,9 +1451,12 @@
 
         // aiOff: the name of an ai-opt-out field, so the page's Assist leaves it alone (m-rich-text's text actions, the page state)
         const aiOffAttrs = (aiOff) => (aiOff ? { "data-ai-opt-out": "field", "data-ai-field": String(aiOff) } : {});
-        const fieldBox = (when, containerStyle, big, aiOff) => {
+        // shows: the field only shows a value (S.showsOnly), m-field-ro, which compact density flows into columns of label and value text
+        const fieldBox = (when, containerStyle, big, aiOff, shows) => {
+            // the widgets of an m-field-ro box draw as text under compact (compact-text); a field-row-big's box never does
+            st.textBox = !!shows && !big;
             const style = visibleStyle(when);
-            const box = big ? "big-row-item" : cls("q-ma-sm", containerStyle || null);
+            const box = big ? "big-row-item" : cls("q-ma-sm", shows ? "m-field-ro" : null, containerStyle || null);
             w("<div" + A(Object.assign({ class: box, ":style": style }, aiOffAttrs(aiOff))) + ">");
         };
 
@@ -1871,7 +1878,15 @@
                 }
                 w('<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat" :class="{\'q-table--dark\':$q.dark.isActive, \'q-table__card--dark\':$q.dark.isActive, \'q-dark\':$q.dark.isActive}">');
                 if (!skipHeader) nav(n, shown, cfg);
-                w(' <div class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table">');
+                // the list's count and page, by which a record opened from a row shows where it is in the whole list ("3 of 212", F5)
+                // (none for a list that is not paginated: its count and page are not in the context)
+                const pageOf = (suffix) => {
+                    const raw = ctx(at(n, "list") + suffix);
+                    const value = raw === "" || raw === null || raw === undefined ? NaN : Number(raw);
+                    return Number.isFinite(value) && value >= 0 ? String(value) : null;
+                };
+                w(' <div class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
+                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize") }) + ">");
                 if (!skipHeader) {
                     w('<div class="thead"><div class="tr">');
                     if (rowSel) {
@@ -1950,7 +1965,7 @@
                 try {
                     st.entry = String(i);
                     // in a list with a peek-url the row's index, by which the peek pane finds its key
-                    w('<div class="tr' + (ctx("_moquiRowType") === "total" ? " text-weight-bold" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") + ">");
+                    w('<div class="tr' + (ctx("_moquiRowType") === "total" ? " text-weight-bold m-total-row" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") + ">");
                     if (rowSel) {
                         w('<div class="td">' + (ids[i] ? '<q-checkbox dense size="sm" :model-value="formProps.checkboxStates[' + i + ']" @update:model-value="(value, event) => { formProps.clickCheckbox(event || {}, ' + i + '); formProps.checkboxStates[' + i + '] = value; }"></q-checkbox>' : "") + "</div>");
                     }
@@ -2567,8 +2582,9 @@
             if (child(sub, "hidden")) return subWidgets(sub);
             const style = attr(sub, "container-style");
             const when = child(sub, "visible-when");
+            const shows = S.showsOnly(sub) ? (aiOff(field) ? "" : ", null") + ", true" : "";
             return stampCode(field) + js`
-                $v.fieldBox(${when ? bareLit(when) : "null"}, ${style ? noL10n(style) : '""'}, ${!!bigRow}${aiOffArg(field)});
+                $v.fieldBox(${when ? bareLit(when) : "null"}, ${style ? noL10n(style) : '""'}, ${!!bigRow}${aiOffArg(field)}${shows});
                 sri.pushContext();
                 try {
                     ${setCode(sub)}

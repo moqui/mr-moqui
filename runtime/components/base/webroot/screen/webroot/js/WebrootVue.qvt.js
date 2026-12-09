@@ -356,10 +356,15 @@
     // comfortable, empty or anything else is the default.
     // A screen's density (the density attribute, in the menu data of the path) wins over the preference: on a handheld screen the
     // body has m-density-handheld and never m-density-compact; leaving it puts the preference back.
+    // moqui.densityState.compact is the same, for a component that draws otherwise under compact (m-display and m-field: a field that only
+    // shows a value is label and value text, plans/MR-Upgrade-Framework.md F1).
+    moqui.densityState = root.Vue && root.Vue.reactive ? root.Vue.reactive({ compact: false }) : { compact: false };
     moqui.applyDensity = (value) => {
         moqui.densityPreference = value || "";
+        const compact = value === "compact" && moqui.currentScreenDensity !== "handheld";
         const body = root.document && root.document.body;
-        if (body && body.classList) body.classList.toggle("m-density-compact", value === "compact" && moqui.currentScreenDensity !== "handheld");
+        if (body && body.classList) body.classList.toggle("m-density-compact", compact);
+        moqui.densityState.compact = compact;
     };
     moqui.densityPreference = "";
     moqui.currentScreenDensity = "";
@@ -1638,7 +1643,7 @@
             // In columns mode a row is a tr of a td for each column, each holding the rc_ slot of its fields, in a row form the component makes.
             const cellsOf = (scope) => columns.map((column) => h("div", { class: "td" }, column.map((field) => (slots["rc_" + field] ? slots["rc_" + field](scope) : null))));
             const columnsRow = (rowIndex, multiProps) => {
-                const rowClass = this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total" ? "tr text-weight-bold" : "tr";
+                const rowClass = this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total" ? "tr text-weight-bold m-total-row" : "tr";
                 if (multiProps || this.skipForm) return h("div", { class: rowClass, key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
                 const initial = Object.assign({}, this.rowInitial ? this.rowInitial(this.rowScope(rowIndex, formScope, null, null)) : {},
                     { moquiFormName: this.name, pageIndex: String((this.pkg && this.pkg.pageIndex) || 0) });
@@ -1692,7 +1697,9 @@
                 : (slots.subhead ? slots.subhead() : null);
             const subHeader = subHead ? h("div", { class: "tr sub-header" }, [h("div", { class: "th" }, [h("div", { class: "q-pl-lg" },
                 [h("div", { class: "row no-wrap q-col-gutter-sm text-weight-bold" }, subHead)])])]) : null;
-            const table = h("div", { class: "table q-table", id: this.idVal + "_table" }, [
+            // the count and page, as ScreenQvt.js writes them, for a record opened from a row (moqui.recordWalk)
+            const page = this.paginate || {};
+            const table = h("div", { class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize }, [
                 this.skipHeader ? null : h("div", { class: "thead" }, [h("div", { class: "tr" }, header), subHeader]),
                 h("div", { class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))
             ]);
@@ -2860,7 +2867,7 @@
                         '<q-btn v-if="csvButton" dense flat no-caps icon="download" type="a" download :href="csvUrl" label="CSV"></q-btn>' +
                         '<slot name="nav"></slot>' +
                     '</div>' +
-                    '<div class="table q-table" :id="idVal+\'_table\'">' +
+                    '<div class="table q-table" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
                         '<div v-if="!skipHeader" class="thead">' +
                             '<m-form-link v-if="headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
                                 '<slot name="headerForm" :search="formProps.fields"></slot>' +
@@ -3019,8 +3026,12 @@
     component("m-field", {
         name: "mField",
         inheritAttrs: false,
-        props: { label: String, bgColor: String, disable: Boolean, borderless: Boolean },
-        template: '<q-field dense :outlined="!borderless" :borderless="borderless" stack-label hide-bottom-space :label="label" :bg-color="bgColor" :disable="disable" v-bind="$attrs" :model-value="1"><template v-slot:control><slot></slot></template></q-field>'
+        // compactText: it only shows a value (an anchor link in a form-single field box the macros mark m-field-ro), so under compact
+        // density it is label and value text, as m-display's
+        props: { label: String, bgColor: String, disable: Boolean, borderless: Boolean, compactText: Boolean },
+        computed: { textForm() { return this.compactText && moqui.densityState.compact; } },
+        template: '<dl v-if="textForm" class="m-field-text"><dt class="m-field-text-label" :title="label">{{label}}</dt><dd class="m-field-text-value"><slot></slot></dd></dl>' +
+            '<q-field v-else dense :outlined="!borderless" :borderless="borderless" stack-label hide-bottom-space :label="label" :bg-color="bgColor" :disable="disable" v-bind="$attrs" :model-value="1"><template v-slot:control><slot></slot></template></q-field>'
     });
 
     component("m-date-time", {
@@ -3375,18 +3386,27 @@
     component("m-display", {
         name: "mDisplay",
         props: { modelValue: [String, Number], display: String, valueUrl: String, valueParameters: Object, dependsOn: Object, dependsOptional: Boolean, valueLoadInit: Boolean,
-            fields: Object, tooltip: String, label: String, labelWrapper: Boolean, name: String, id: String },
+            fields: Object, tooltip: String, label: String, labelWrapper: Boolean, compactText: Boolean, name: String, id: String },
         emits: ["update:modelValue"],
         data() { return { curDisplay: this.display, loading: false }; },
+        // Under compact density (moqui.densityState) a label-wrapper display with compact-text (the macros give it to a display in a
+        // form-single field box that only shows values, m-field-ro) is label and value text, not a read-only field box: a
+        // description list of its one term and value (the label muted, an m-id value in the mono font, a number right aligned).
         template:
-            '<q-input v-if="labelWrapper" dense outlined readonly stack-label autogrow :model-value="displayValue" :label="label" :for="id" :name="name" :loading="loading">' +
+            '<dl v-if="labelWrapper && textForm" class="m-field-text"><dt class="m-field-text-label" :id="id ? id + \'_label\' : undefined" :title="label">{{label}}</dt>' +
+                '<dd class="m-field-text-value" :id="id">{{displayValue}}<q-spinner v-if="loading" size="1em" class="q-ml-xs"></q-spinner>' +
+                '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip></dd></dl>' +
+            '<q-input v-else-if="labelWrapper" dense outlined readonly stack-label autogrow :model-value="displayValue" :label="label" :for="id" :name="name" :loading="loading">' +
                 '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip>' +
             '</q-input>' +
             '<span v-else :id="id">' +
                 '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip><slot></slot>' +
                 '{{displayValue}}' +
             '</span>',
-        computed: { displayValue() { return this.curDisplay && this.curDisplay.length ? this.curDisplay : this.modelValue; } },
+        computed: {
+            displayValue() { return this.curDisplay && this.curDisplay.length ? this.curDisplay : this.modelValue; },
+            textForm() { return this.compactText && moqui.densityState.compact; }
+        },
         watch: { display(value) { this.curDisplay = value; } },
         methods: {
             populateFromUrl() {
@@ -9974,6 +9994,121 @@
     };
     moqui.keymap = keymap;
 
+    // Next and previous record over the list a record was opened from, on [ and ] (plans/MR-Upgrade-Framework.md F5; docs/ui/Qvt-Client.md,
+    // Keys). A click on a link in a list row (a div table's .tbody .tr) keeps, for this tab (sessionStorage), the walk of that list: the
+    // links at the same place (column and link) in every row of the page shown, the ones to the same screen as the link clicked, in the
+    // list's order, with the list's count and page (the table's data-count, data-page-index and data-page-size) for "3 of 212". While the
+    // screen shown is one of those links (its path, or a subscreen of it, with the link's parameters), the shell shows where it is and [
+    // and ] open the one before and after it, on the same subscreen. The walk is the page the list showed: past its first or last row the
+    // list's next page is not asked for. When it keeps fewer links than the page has rows (a column whose rows link different screens),
+    // "n of m" counts the links kept, not the list. Going to a screen that is neither in the walk nor the list as it was (another screen,
+    // or the list filtered, sorted or paged) drops it, and so does a sign-out.
+    const recordWalk = {
+        KEY: "moqui.recordWalk",
+        rowsOf(table) {
+            return Array.from(table.querySelectorAll(".tbody .tr")).filter((row) => row.closest(".table") === table &&
+                !(row.matches && row.matches(".first, .second, .last, .sub-rows, .sub-header, .form-list-sub-row, .m-total-row")));
+        },
+        cellsOf(row) { return Array.from(row.querySelectorAll(".td")).filter((cell) => cell.closest(".tr") === row); },
+        linksOf(cell) { return Array.from(cell.querySelectorAll("a[href]")).filter((link) => link.closest(".td") === cell); },
+        pathOf(href) { return moqui.parseHref(String(href || "")).path.replace(/\/+$/, ""); },
+        // The walk of the list a link of a row is in, here the list screen's url (path and parameters): null when the link is not in a
+        // list row, goes outside the app (another host) or to the list's own screen (a filter), or is the only one kept.
+        fromLink(link, here) {
+            if (!link || !link.closest || !link.getAttribute) return null;
+            const href = link.getAttribute("href") || "";
+            if (!href || href.charAt(0) !== "/" || href.charAt(1) === "/") return null;
+            const row = link.closest(".tr");
+            const table = row && row.closest(".table");
+            const cell = link.closest(".td");
+            if (!table || !cell || recordWalk.rowsOf(table).indexOf(row) < 0) return null;
+            const column = recordWalk.cellsOf(row).indexOf(cell);
+            const place = recordWalk.linksOf(cell).indexOf(link);
+            const target = recordWalk.pathOf(href);
+            if (column < 0 || place < 0 || target === recordWalk.pathOf(here)) return null;
+            const links = [];
+            let at = -1;
+            recordWalk.rowsOf(table).forEach((other) => {
+                const otherCell = recordWalk.cellsOf(other)[column];
+                const otherLink = otherCell ? recordWalk.linksOf(otherCell)[place] : null;
+                const otherHref = otherLink ? otherLink.getAttribute("href") : "";
+                if (!otherHref || recordWalk.pathOf(otherHref) !== target) return;
+                if (otherLink === link) at = links.length;
+                links.push(otherHref);
+            });
+            if (at < 0 || links.length < 2) return null;
+            // every row of the page kept: its place in the whole list; else in the links kept
+            if (links.length < recordWalk.rowsOf(table).length) return { list: String(here || ""), links, at, offset: 0, total: links.length };
+            const number = (name) => {
+                const text = table.getAttribute(name);
+                const value = text === null || text === "" ? NaN : Number(text);
+                return Number.isFinite(value) && value >= 0 ? value : null;
+            };
+            const count = number("data-count");
+            const pageIndex = number("data-page-index");
+            const pageSize = number("data-page-size");
+            const offset = pageIndex !== null && pageSize ? pageIndex * pageSize : 0;
+            const total = count !== null && count >= offset + links.length ? count : offset + links.length;
+            return { list: String(here || ""), links, at, offset, total };
+        },
+        // Where the screen at path with parameters is in the walk: the index of its link, the one the walk is at first; -1 for none.
+        where(walk, path, parameters) {
+            if (!walk || !Array.isArray(walk.links) || !walk.links.length) return -1;
+            const here = recordWalk.pathOf(path);
+            const params = parameters || {};
+            const matches = (href) => {
+                const info = moqui.parseHref(href);
+                const target = recordWalk.pathOf(info.path);
+                if (here !== target && here.indexOf(target + "/") !== 0) return false;
+                return Object.keys(info.query).every((name) => String(params[name] === undefined ? "" : params[name]) === String(info.query[name]));
+            };
+            const at = Number(walk.at);
+            if (at >= 0 && at < walk.links.length && matches(walk.links[at])) return at;
+            return walk.links.findIndex(matches);
+        },
+        // Whether the walk no longer holds for the screen at path with parameters: neither in it nor its list as it was.
+        stale(walk, path, parameters) {
+            if (!walk) return false;
+            if (recordWalk.where(walk, path, parameters) >= 0) return false;
+            const list = moqui.parseHref(String(walk.list || ""));
+            const search = (obj) => moqui.objToSearch(Object.keys(obj || {}).sort().reduce((out, name) => { out[name] = obj[name]; return out; }, {}));
+            return !(recordWalk.pathOf(list.path) === recordWalk.pathOf(path) && search(list.query) === search(parameters));
+        },
+        // The url of the record delta from the one at index, on the same subscreen as path; null past the walk's ends.
+        target(walk, index, delta, path) {
+            const next = index + delta;
+            if (!walk || index < 0 || next < 0 || next >= walk.links.length) return null;
+            const from = recordWalk.pathOf(walk.links[index]);
+            const to = moqui.parseHref(walk.links[next]);
+            const here = recordWalk.pathOf(path);
+            const rest = here.indexOf(from + "/") === 0 ? here.slice(from.length) : "";
+            return recordWalk.pathOf(to.path) + rest + (to.search ? "?" + to.search : "");
+        },
+        // "3 of 212": the record's place in the whole list, and the list's count.
+        text(walk, index, pattern) {
+            return String(pattern || "{n} of {total}").replace("{n}", String((Number(walk.offset) || 0) + index + 1)).replace("{total}", String(walk.total));
+        },
+        load(storage) {
+            try {
+                const walk = JSON.parse((storage || root.sessionStorage).getItem(recordWalk.KEY) || "null");
+                return walk && Array.isArray(walk.links) ? walk : null;
+            } catch (err) { return null; }
+        },
+        save(walk, storage) {
+            try {
+                const store = storage || root.sessionStorage;
+                if (walk) store.setItem(recordWalk.KEY, JSON.stringify(walk));
+                else store.removeItem(recordWalk.KEY);
+            } catch (err) { /* no storage: the walk lasts until the page goes */ }
+        }
+    };
+    moqui.recordWalk = recordWalk;
+    // a sign-out forgets the list the tab walked (sessionStorage outlives it); the next page load starts with none
+    moqui.beforeLogoutHooks.add(() => {
+        recordWalk.save(null);
+        if (rootVm() && "recordWalk" in rootVm()) rootVm().recordWalk = null;
+    });
+
     // The palette (design §1.5): a dialog at the top with one input and grouped results. The groups are palette.groups over
     // the root's shell data and the shellSearch answer, which is asked 250 ms after the text stops changing; the arrow keys
     // move, Enter opens the selected row (the first by default) and Ctrl+Enter or Cmd+Enter opens it in a new tab.
@@ -10476,6 +10611,12 @@
         "                <q-breadcrumbs-el v-else :label=\"navMenuItem.title\" :to=\"getNavHref(menuIndex)\"></q-breadcrumbs-el>\n" +
         "            </template></template>\n" +
         "        </q-breadcrumbs>\n" +
+        // where the record shown is in the list it was opened from, with the one before and after it ([ and ], moqui.recordWalk)
+        "        <span v-if=\"recordWalkText\" id=\"m-record-walk\" class=\"m-record-walk row no-wrap items-center q-ml-sm\">\n" +
+        "            <q-btn flat dense round size=\"sm\" icon=\"chevron_left\" :aria-label=\"labels.recordPrevious\" aria-keyshortcuts=\"[\" @click=\"stepRecord(-1)\"><q-tooltip>{{labels.recordPrevious}} [</q-tooltip></q-btn>\n" +
+        "            <span class=\"m-record-walk-text\" aria-live=\"polite\">{{recordWalkText}}</span>\n" +
+        "            <q-btn flat dense round size=\"sm\" icon=\"chevron_right\" :aria-label=\"labels.recordNext\" aria-keyshortcuts=\"]\" @click=\"stepRecord(1)\"><q-tooltip>{{labels.recordNext}} ]</q-tooltip></q-btn>\n" +
+        "        </span>\n" +
         "\n" +
         "        <q-space></q-space>\n" +
         "\n" +
@@ -10683,6 +10824,9 @@
     qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create",
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
+        recordPrevious: "Previous record", recordNext: "Next record", recordOf: "{n} of {total}", recordFirst: "This is the list's first record",
+        recordLast: "This is the list's last record", recordFirstOfPage: "This is the first record of the list's page; the page before is on the list",
+        recordLastOfPage: "This is the last record of the list's page; the next page is on the list",
         screens: "Screens", savedFinds: "Saved finds", actions: "Actions", more: "More", noResults: "Nothing found",
         paletteHint: "Search screens, records and actions", paletteEmpty: "Type to search screens, records, people and actions",
         paletteKeys: "↑ ↓ to move, Enter to open, Ctrl+Enter in a new tab", assist: "Assist", askAssist: "Ask {name}",
@@ -10718,6 +10862,8 @@
                 shellData: null, shellCounts: {}, paletteOpen: false,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
+                // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
+                recordWalk: recordWalk.load(),
                 shell: Object.assign({ logoUrl: "", title: "", logoutUrl: "/Login/logout", footerHtml: "" }, config.shell), labels: Object.assign({}, qvt.shellLabels, config.labels)
             };
         },
@@ -11171,8 +11317,38 @@
                         if (!item) return false;
                         this.openQuickCreate(item);
                         return true;
-                    } }
+                    } },
+                    // only on a record opened from a list (moqui.recordWalk), so a screen key never takes them (they are reserved)
+                    { keys: "[", action: "recordPrevious", label: labels.recordPrevious, when: () => this.recordWalkAt >= 0, run: () => this.stepRecord(-1) },
+                    { keys: "]", action: "recordNext", label: labels.recordNext, when: () => this.recordWalkAt >= 0, run: () => this.stepRecord(1) }
                 ];
+            },
+            // [ and ]: the record before or after this one in the list it was opened from, on the same subscreen; past the page the list
+            // showed, a message
+            stepRecord(delta) {
+                const at = this.recordWalkAt;
+                if (at < 0) return false;
+                const url = recordWalk.target(this.recordWalk, at, delta, this.currentLinkPath);
+                if (!url) {
+                    const walk = this.recordWalk;
+                    const whole = delta < 0 ? walk.offset === 0 : walk.offset + walk.links.length >= walk.total;
+                    this.addNotify(delta < 0 ? (whole ? this.labels.recordFirst : this.labels.recordFirstOfPage) : (whole ? this.labels.recordLast : this.labels.recordLastOfPage), "info");
+                    return true;
+                }
+                this.recordWalk = Object.assign({}, this.recordWalk, { at: at + delta });
+                recordWalk.save(this.recordWalk);
+                this.setUrl(url);
+                return true;
+            },
+            // a click on a link in a list row (not with a modifier, which opens another tab) keeps that list's walk for [ and ]
+            onListLinkClick(event) {
+                if (!event || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                const link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+                if (!link || !link.closest(".tbody")) return;
+                const walk = recordWalk.fromLink(link, this.currentLinkUrl);
+                if (!walk) return;
+                this.recordWalk = walk;
+                recordWalk.save(walk);
             },
             // Esc: a Quasar dialog or menu closes itself; else the top back layer (moqui.back), else the tray closes
             closeTopmost() {
@@ -11404,6 +11580,12 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
+            // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
+            currentLinkUrl() {
+                if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;
+                this.recordWalk = null;
+                recordWalk.save(null);
+            },
             // the bar at the top of the page while anything loads
             loading(count, before) {
                 if (!this.$q || !this.$q.loadingBar) return;
@@ -11498,6 +11680,9 @@
                 return item;
             },
             ScreenTitle() { return this.navMenuList.length > 0 ? this.navMenuList[this.navMenuList.length - 1].title : ""; },
+            // where the screen shown is in the list it was opened from (moqui.recordWalk): its index, -1 when it is not there; and "3 of 212"
+            recordWalkAt() { return recordWalk.where(this.recordWalk, this.currentLinkPath, this.currentParameters); },
+            recordWalkText() { return this.recordWalkAt < 0 ? "" : recordWalk.text(this.recordWalk, this.recordWalkAt, this.labels.recordOf); },
             // the density of the screen shown (handheld, from the density attribute of a screen on the path), over the preference
             screenDensity() { return moqui.screenDensity(this.navMenuList); },
             handheld() { return this.screenDensity === "handheld"; },
@@ -11764,6 +11949,7 @@
             this.loadShellData();
             this.shellKeysOff = keymap.registerScope("global", this.shellKeyBindings());
             root.document.addEventListener("keydown", this.onShellKeydown);
+            root.document.addEventListener("click", this.onListLinkClick, true);
             // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this page is a column, where
             // the tray opens (on a count's tab when one was picked, else its last); the whole window again, a tray it
             // opened closes
@@ -11808,6 +11994,7 @@
             if (this.shellKeysOff) this.shellKeysOff();
             (this.providerKeysOff || []).forEach((off) => off());
             root.document.removeEventListener("keydown", this.onShellKeydown);
+            root.document.removeEventListener("click", this.onListLinkClick, true);
             root.removeEventListener("moqui-browse", this.onBrowse);
             root.removeEventListener("moqui-page-context", this.onPageContext);
             root.removeEventListener("moqui-assist-context", this.onAssistContext);

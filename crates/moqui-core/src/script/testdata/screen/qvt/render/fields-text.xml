@@ -1,0 +1,20 @@
+<screen require-authentication="false">
+    <transition name="update"><default-response type="none"/></transition>
+    <transition name="party"><default-response type="none"/></transition>
+    <actions><set field="order" from="({orderId: 'SO100', grandTotal: 56.5, placedBy: 'Joe', statusId: 'Approved', note: 'Leave at the door'})"/></actions>
+    <widgets>
+        <form-single name="OrderHeader" map="order" transition="update">
+            <field name="orderId"><default-field title="Order"><display/></default-field></field>
+            <field name="grandTotal"><default-field title="Total"><display/></default-field></field>
+            <field name="placedBy"><default-field title="Placed by"><link url="party" text="${placedBy}" link-type="anchor"/></default-field></field>
+            <field name="statusId"><default-field title="Status"><display/><link url="update" text="Change"/></default-field></field>
+            <field name="note"><default-field title="Note"><text-line/></default-field></field>
+            <field name="customerNote"><default-field title="Customer note"><display text="from the customer"/></default-field></field>
+            <field-layout>
+                <field-ref name="orderId"/><field-ref name="grandTotal"/><field-ref name="placedBy"/><field-ref name="statusId"/>
+                <field-ref name="note"/>
+                <field-row-big><field-ref name="customerNote"/></field-row-big>
+            </field-layout>
+        </form-single>
+    </widgets>
+</screen>
