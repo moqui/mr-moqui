@@ -1726,6 +1726,11 @@ fn finish_records(
     let tx = facade.transactions_for(JOB_RUN)?;
     tx.run(TransactionAttribute::ForceCache, None, || {
         if job.delete_when_done {
+            // The lock row refers to this run and to the job: it goes first, or the foreign keys refuse the deletes.
+            facade
+                .find(JOB_LOCK)?
+                .eq("jobName", Value::string(&job.job_name))
+                .delete_all()?;
             // A queued call is one call: its runs go with it, this one too (as `delete_queued`). A run row left behind
             // refers to the job and, where the foreign key holds, keeps it from being removed.
             facade
@@ -1787,6 +1792,12 @@ pub(crate) fn delete_queued(facade: &EntityFacade, job_name: &str) {
             for row in params.values() {
                 row.delete(facade)?;
             }
+            // The lock row refers to a run and to the job: with it neither can be removed (the foreign keys refuse
+            // the delete), so the call ran again on every pass. It goes first.
+            facade
+                .find(JOB_LOCK)?
+                .eq("jobName", Value::string(job_name))
+                .delete_all()?;
             // A run row kept from an earlier run (its error history) refers to the job: with it the job cannot be
             // removed, so the call ran again on every pass and held a slot ahead of every call queued after it. A
             // queued call is one call: its runs go with it.
