@@ -29,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: the audio at audioLocation (a resource location), or in audio (bytes, or base64 text), as
             text. A transcription that does not work is an answer, not a failed service: reasonCode (notBuiltIn: no agent
             runtime, or a model on the built-in engine with no engine in this binary; notConfigured, invalid, quota,
-            timeout, failed) and errorText, so the caller keeps the audio and records the
-            state. The quota and the LlmCall are userId's (the current user by default); purpose is kept as the call's
+            timeout, failed; canceled: stopped by its progressService) and errorText, so the caller keeps the audio and
+            records the state. The quota and the LlmCall are userId's (the current user by default); purpose is kept as the call's
             client (captions:&lt;callSessionId&gt;, voicemail:&lt;voicemailId&gt;).</description>
         <in-parameters>
             <parameter name="audioLocation"/>
@@ -51,6 +51,10 @@ along with this software (see the LICENSE.md file). If not, see
                 recorder's gaps as silence), cut into stretches of speech by level, and each stretch transcribed on its own
                 with its time: turnList, failedCount (stretches the provider failed on, each logged) and durationMs; text is
                 the turns joined</description></parameter>
+            <parameter name="progressService"><description>With turns: an internal service told the fraction done now and
+                then, as {progressId, fraction}, with authorization disabled; it answers cancel true to stop the
+                transcription, which then ends canceled (a file's transcript job discarded meanwhile)</description></parameter>
+            <parameter name="progressId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="text"/>

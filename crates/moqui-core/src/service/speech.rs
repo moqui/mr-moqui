@@ -141,6 +141,14 @@ fn transcribe_audio(
         .map(to_plain_string)
         .and_then(|seconds| seconds.trim().parse::<u32>().ok())
         .filter(|seconds| *seconds > 0);
+    // a whole recording's progress: progressService told {progressId, fraction}, which stops it by answering cancel
+    let progress_service = text(parameters, "progressService");
+    let progress_id = text(parameters, "progressId").unwrap_or_default();
+    let tell = |fraction: f64| {
+        progress_service
+            .as_deref()
+            .is_none_or(|service| tell_progress(service, &progress_id, fraction))
+    };
     let request = SpeechRequest {
         audio: &audio,
         media_type: &media_type,
@@ -151,6 +159,7 @@ fn transcribe_audio(
         feature: &feature,
         timeout,
         max_seconds,
+        progress: (turns && progress_service.is_some()).then_some(crate::llm_hooks::SpeechProgress(&tell)),
     };
     // a whole recording, stretch by stretch with the time of each (plans/Machine-Learning.md §2.9)
     if turns {
@@ -199,6 +208,27 @@ fn transcribe_audio(
         Ok(text) => BTreeMap::from([("text".to_string(), Value::string(text))]),
         Err(error) => refused(&error),
     })
+}
+
+/// A whole recording's progress told to `service` (transcribe#Audio's `progressService`, an internal one) as
+/// `{progressId, fraction}`: false when it answers `cancel` true. One that fails is logged, and the transcription goes on.
+fn tell_progress(service: &str, progress_id: &str, fraction: f64) -> bool {
+    let parameters = BTreeMap::from([
+        ("progressId".to_string(), Value::string(progress_id)),
+        ("fraction".to_string(), Value::F64(fraction.clamp(0.0, 1.0))),
+    ]);
+    let options = crate::service::call::CallOptions {
+        disable_authz: true,
+        ignore_previous_error: true,
+        ..crate::service::call::CallOptions::default()
+    };
+    match crate::service::call::sync_with_owned(service, parameters, &options) {
+        Ok(answer) => !matches!(answer.get("cancel"), Some(Value::Bool(true))),
+        Err(error) => {
+            tracing::warn!("{service} was not told the progress of {progress_id}: {error}");
+            true
+        }
+    }
 }
 
 /// `get#SpeechProvider`: whether speech to text works now for `feature` (`transcribe` by default; captions ask about

@@ -23,7 +23,8 @@ and only the host and the one who recorded it can play or download the files. Th
 | `calls/transcript@ack-required` | `false` | Each leg must acknowledge that a transcript is kept; nothing is kept until every current leg has |
 | `calls/transcript@prompt-audio`, `calls/transcript@prompt-text` | empty | What a phone leg hears after the transcript tone |
 | `calls/transcript@max-file-mb` | `256` | The most of a file or a recording's segment speech to text reads into memory at once |
-| `calls/transcript@workers` | `1` | The recordings transcribed at once by the transcripts' drain |
+| `calls/transcript@workers` | `1` | The recordings transcribed at once by the transcripts' drain, and as many files |
+| `calls/transcript@file-job-days` | `7` | How long a file's transcript, made and not saved, is kept for its requester |
 
 ## Turning it on
 
@@ -218,7 +219,7 @@ logged.
 A call's transcript goes to Knowledge or Files, private to the one who saves it
 ([Machine-Learning](../../plans/Machine-Learning.md) §2.9, D7, D8, D20, D36). The policy is
 `org.moqui.call.CallCaptionServices` (the live transcript, `CallCaptions.js`) and `org.moqui.call.CallTranscriptServices`
-(the document, the recording's job and the saves, `CallTranscripts.js`).
+(the document, the recording's and the file's jobs and the saves, `CallTranscripts.js`).
 
 - **Kept live, for the hosts.** A host turns on Keep a transcript in the call (`start#CallTranscript`, the Transcript
   button's menu), or the call's room keeps one from its start (`ChatRoom.keepCallTranscript`, `set#RoomCallTranscript`
@@ -260,13 +261,27 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   it is done; the hourly `expire#Recordings` fails a job that waited a day or ran past three times the recording's
   length and half an hour (`stale`) and wakes the drain for the jobs still waiting.
 - **Made from a file.** Transcribe on an audio or video file in Files (`transcribe#File`, whoever may view it) does the
-  same for one voice, in the request: a WAV or Ogg Opus file is read in process; any other goes through the media
-  helper (`SpeechServices.prepare#SpeechAudio`: `phone-wav` at 16 kHz into `runtime/tmp/speech-audio`, removed after);
-  with no helper it is refused `notAvailable`. A file's type is told from its first bytes and its size from its stat:
-  what speech to text reads into memory is at most `calls/transcript@max-file-mb`, so a larger WAV or Ogg Opus goes
-  through the helper too, its WAV cut at the length that fits, and with no helper it is refused `tooLarge` (as
-  `transcribe#Audio` with `turns` refuses any audio over it). Nothing is stored: the document comes back for the save
-  dialog.
+  same for one voice, as a job too: a `CallFileTranscript` row (its requester, `driveId`, `path`, status, progress)
+  that the files' transcripts' drain (`drain#FileTranscripts`, woken after the commit; `claim#FileTranscript`,
+  `run#FileTranscript` as the requester, at most `calls/transcript@workers` at once) makes, so no request waits on the
+  model and leaving the page loses nothing. A user has one waiting or running at a time: a second is refused
+  `transcribeRunning` (counted under a lock on their account row), and one is refused at once when no speech to text
+  model is set up. The job reads a WAV or Ogg Opus file in process; any other goes through the media helper
+  (`SpeechServices.prepare#SpeechAudio`: `phone-wav` at 16 kHz into `runtime/tmp/speech-audio`, removed after; the
+  helper busy puts the job back to wait); with no helper it fails `notAvailable`. A file's type is told from its first
+  bytes and its size from its stat: what speech to text reads into memory is at most `calls/transcript@max-file-mb`, so
+  a larger WAV or Ogg Opus goes through the helper too, its WAV cut at the length that fits, and with no helper it fails
+  `tooLarge` (as `transcribe#Audio` with `turns` refuses any audio over it). Its progress is the part of the sound
+  transcribed: `transcribe#Audio` tells its `progressService` (`note#FileTranscriptProgress`) before the first stretch
+  and then every two seconds, and stops (`canceled`) when that answers the job is gone. A job that fails keeps its
+  `reasonCode` (and the raw `errorText` for the log); one done keeps its document, title and counts until its requester
+  saves it (`save#Transcript` with `fileTranscriptId` takes the document and deletes the job) or discards it
+  (`discard#FileTranscript`, which also stops a running one), or `calls/transcript@file-job-days` after it ended, when
+  the hourly `expire#Recordings` (`expire#FileTranscripts`) deletes it; that also fails a job that waited or ran past a
+  day (`stale`) and wakes the drain for those waiting. `get#FileTranscript` shows a job to its requester only (by id,
+  or their latest), without the document; anyone else gets `notFound`. The Files screen (mr-boss `Commons/Files`)
+  starts it, polls it with its progress, opens the save dialog when it is done, and shows the job again when the page
+  is opened later.
 - **The document** (Markdown): its title, the call (or file), room, date, duration and people, optionally a summary,
   decisions and action items, then the turns as `hh:mm:ss Name: text`, each its own paragraph
   (`get#TranscriptDocument`). The summary is the host's choice in the save dialog, off by default, by the `summarize`
@@ -289,8 +304,6 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   the save dialog says so.
 - **Refused** in an end-to-end encrypted call (`encrypted`), as captions are; a room whose calls are encrypted cannot
   keep transcripts.
-- **Not yet:** Transcribe in the Files screen (mr-boss `Commons/Files`, which needs `transcribeFile`,
-  `transcriptOptions` and `saveTranscript` transitions and the shared `m-transcript-save` dialog of `WebrootCall.js`).
 
 ## Tests
 
@@ -319,9 +332,10 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   document of the transcript's captions only and its access; a recording's two legs merged by a job, one job at a time,
   a recording with no speech saved, the rows going with the recording; the saves to Knowledge and Files, private, the
   options a read, a drive the host may not write refused; the summary off by default and refused until told when not
-  local; an ended call's transcript saved from its history; a file's WAV and Ogg Opus in process, another format
-  refused without a helper, and one over `calls/transcript@max-file-mb` refused; a voice note's transcript past the
-  captions' retention. `cargo test -p moqui-audio` (`stretches`, `ogg` timed decode), `cargo test -p moqui-host --lib
+  local; an ended call's transcript saved from its history; a file's transcript as its requester's job, WAV and Ogg Opus
+  in process, another format failed without a helper, one over `calls/transcript@max-file-mb` failed, one at a time for
+  a user, saved from the job (the job then gone), another user's job not found, its progress told by speech to text and
+  a discarded one stopped, stale and expired jobs; a voice note's transcript past the captions' retention. `cargo test -p moqui-audio` (`stretches`, `ogg` timed decode), `cargo test -p moqui-host --lib
   speech_audio` (the helper's route and the byte cap, on a fake helper) and `rtc::captions` (the media node keeping
   rows while a transcript is kept).
 - `./moq accept framework --spec CallTranscriptSaved` (acceptance, the real Qwen3 models at `ml@models-location`, which

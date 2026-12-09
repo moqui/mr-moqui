@@ -777,6 +777,44 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- ========== end W6 ========== -->
 
+    <entity entity-name="CallFileTranscript" package="moqui.call" use="transactional" cache="never">
+        <description>A transcript of an audio or video file in Files being made, or made and not yet saved
+            (CallTranscriptServices transcribe#File, plans/Machine-Learning.md §2.9): a job of the files' transcripts' drain,
+            run as its requester (userId), at most one waiting or running for a user. statusId uses the recording's
+            transcript states: CrxPending (waiting for the drain), CrxRunning (progress 0 to 1, the part of its sound
+            transcribed), CrxDone (document, the Markdown, with title, baseName, turnCount, failedCount and durationMs) or
+            CrxFailed (reasonCode, errorText; stale for one that waited or ran past a day). Only its requester sees it
+            (get#FileTranscript). save#Transcript takes its document and deletes it; discard#FileTranscript deletes it (a
+            running one stops at its next progress); an ended one is deleted at expireDate (calls/transcript@file-job-days
+            after it ended) by the hourly expire#Recordings.</description>
+        <field name="fileTranscriptId" type="id" is-pk="true"/>
+        <field name="userId" type="id"><description>Who asked: the job runs as them, against their speech quota, and
+            only they see or save it</description></field>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-medium"/>
+        <field name="fileName" type="text-medium"/>
+        <field name="statusId" type="id"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="runDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="progress" type="number-float"/>
+        <field name="durationMs" type="number-integer"/>
+        <field name="turnCount" type="number-integer"/>
+        <field name="failedCount" type="number-integer"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="errorText" type="text-long"/>
+        <field name="title" type="text-medium"/>
+        <field name="baseName" type="text-medium"/>
+        <field name="document" type="text-very-long"/>
+        <relationship type="one-nofk" title="Requester" related="moqui.security.UserAccount" short-alias="requester">
+            <key-map field-name="userId"/></relationship>
+        <relationship type="one" title="CallRecordingTranscript" related="moqui.basic.StatusItem" short-alias="status">
+            <key-map field-name="statusId"/></relationship>
+        <index name="CALL_FILE_TX_USER"><index-field name="userId"/><index-field name="statusId"/></index>
+        <index name="CALL_FILE_TX_STATUS"><index-field name="statusId"/><index-field name="requestedDate"/></index>
+    </entity>
+
     <!-- ========== Encrypted calls (W8; plans/archive/Comms-Framework.md §6.4, D-W3; docs/interfaces/WebRTC.md "Encrypted calls") ==========
         A call whose encryptionMode is e2ee-sframe: each leg in a browser names the crypto device (C7 core, ChatDevice) its
         page holds, and the server publishes the roster of those legs and devices; each sender sends its own SFrame key to

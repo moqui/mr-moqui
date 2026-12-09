@@ -60,6 +60,8 @@ const LONGEST_TURN: Duration = Duration::from_secs(30);
 const DEFAULT_TURNS_SECONDS: u32 = 7_200;
 /// The longest a caller may ask for: four hours.
 const MAX_TURNS_SECONDS: u32 = 14_400;
+/// How often a whole recording's progress is told ([`transcribe_turns`]).
+const PROGRESS_EVERY: Duration = Duration::from_secs(2);
 
 /// Whether `language` is a plain language tag (`en`, `pt-BR`); anything else is not sent.
 #[must_use]
@@ -274,12 +276,13 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
 /// by level ([`moqui_audio::stretches`], at most [`LONGEST_TURN`] each), and each stretch sent to [`transcribe`] as a
 /// WAV of its own, so its words keep their time and each is an `LlmCall` as a caption is. A stretch the provider
 /// fails on is logged and left out (counted in `failed`); a refusal that holds for all (`notConfigured`,
-/// `notBuiltIn`, `quota`) ends it.
+/// `notBuiltIn`, `quota`) ends it. The request's `progress` is told the fraction of the audio done before the first
+/// stretch and then at most every [`PROGRESS_EVERY`], and ends it when it answers false.
 ///
 /// # Errors
 ///
-/// `invalid` for audio that is not WAV or Ogg Opus or does not decode; the refusal that holds for all; and the last
-/// error when every stretch failed.
+/// `invalid` for audio that is not WAV or Ogg Opus or does not decode; the refusal that holds for all; `canceled` when
+/// its progress stopped it; and the last error when every stretch failed.
 pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<Turns, SpeechError> {
     speech_feature(request.feature)?;
     if !(request.audio.starts_with(b"RIFF") || request.audio.starts_with(b"OggS")) {
@@ -299,12 +302,22 @@ pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechReque
         ..Turns::default()
     };
     let mut last_error = None;
+    let mut told: Option<Instant> = None;
     for stretch in moqui_audio::stretches::speech_stretches(&pcm, TURN_RATE, LONGEST_TURN) {
+        if let Some(progress) = request.progress {
+            if told.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
+                told = Some(Instant::now());
+                if !(progress.0)(stretch.start as f64 / pcm.len().max(1) as f64) {
+                    return Err(SpeechError::new("canceled", "the transcription was stopped"));
+                }
+            }
+        }
         let wav = moqui_audio::wav::write(&pcm[stretch.start..stretch.end], TURN_RATE);
         let one = SpeechRequest {
             audio: &wav,
             media_type: "audio/wav",
             max_seconds: Some(u32::try_from(LONGEST_TURN.as_secs()).unwrap_or(30) + 1),
+            progress: None,
             ..request.clone()
         };
         match transcribe(factory, &one) {

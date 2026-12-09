@@ -355,8 +355,9 @@ along with this software (see the LICENSE.md file). If not, see
             calls/captions@retention-days; recovery: a recording still going whose call ended or whose media node stopped
             fails ("the recorder stopped"), an export or a transcript job that will not end fails (stale), a
             segment that was not stored is removed with any partial file, and files under the recordings' root that no
-            recording row names (an upload whose rows rolled back) are deleted. Each item is on its own: one that fails is
-            logged and the rest go on.</description>
+            recording row names (an upload whose rows rolled back) are deleted; the files' transcript jobs are expired
+            (CallTranscriptServices expire#FileTranscripts). Each item is on its own: one that fails is logged and the rest
+            go on.</description>
         <out-parameters>
             <parameter name="deletedCount" type="Integer"/>
             <parameter name="recoveredCount" type="Integer"/>

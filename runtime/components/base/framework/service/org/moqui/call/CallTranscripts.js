@@ -10,10 +10,12 @@
 //   state and progress on the recording) runs speech to text on each leg's own Ogg Opus track
 //   (SpeechServices.transcribe#Audio with turns, the batch binding), stretch by stretch with the time of each, and merges
 //   the legs' turns by time; the speaker is the track's leg, no diarization (D36); the rows carry callRecordingId, so
-//   they go with the recording (CallRecordings.js deleteRecording). One made from a file in Files: transcribeFile, WAV
-//   and Ogg Opus read in process and any other audio or video through the media helper
-//   (SpeechServices.prepare#SpeechAudio, refused notAvailable without one), within calls/transcript@max-file-mb; nothing
-//   is stored, the document comes back.
+//   they go with the recording (CallRecordings.js deleteRecording). One made from a file in Files: a job of the files'
+//   transcripts' drain too (transcribeFile asks, one at a time for a user; claimFile and runFile make it as the
+//   requester, its progress told by speech to text through noteFileProgress), WAV and Ogg Opus read in process and any
+//   other audio or video through the media helper (SpeechServices.prepare#SpeechAudio, refused notAvailable without
+//   one), within calls/transcript@max-file-mb; its document is kept on the job (CallFileTranscript) until the requester
+//   saves it (save takes it and deletes the job) or discards it, or calls/transcript@file-job-days pass (expireFiles).
 // - The document (documentOf): a title, the call, room, date and duration, and the people; turns as
 //   `hh:mm:ss Name: text`; optionally a summary, decisions and action items by Assist (the summarize binding), the host's
 //   choice in the save dialog, off by default, and refused until the host has been told when that model is not local.
@@ -35,8 +37,12 @@ const RECORDING = 'moqui.call.CallRecording'
 const TRACK = 'moqui.call.CallRecordingTrack'
 const SEGMENT = 'moqui.call.CallRecordingSegment'
 const TRANSCRIPT = 'moqui.call.CallTranscript'
+const FILE_JOB = 'moqui.call.CallFileTranscript'
 const ACTIVE = ['CrsRecording', 'CrsPaused']
-/** A recording's transcript job (CallRecording.transcriptStatusId): waiting for the drain, or being made. */
+/**
+ * A recording's or a file's transcript job (CallRecording.transcriptStatusId, CallFileTranscript.statusId): waiting for
+ * the drain, or being made.
+ */
 const JOB_ACTIVE = ['CrxPending', 'CrxRunning']
 const JOB_CODES = { CrxPending: 'pending', CrxRunning: 'running', CrxDone: 'done', CrxFailed: 'failed' }
 /** The longest file transcribed (transcribe#File): four hours. */
@@ -119,7 +125,7 @@ function fileSource(driveId, path) {
   const location = `${String(access.drive.rootLocation).replace(/\/+$/, '')}/${clean}`
   const ref = ec.resource.getLocationReference(location)
   if (!ref.getExists() || ref.isDirectory()) return { refusal: refuse('notFound', 'File not found') }
-  return { location, name: clean.split('/').pop() }
+  return { location, path: clean, name: clean.split('/').pop() }
 }
 
 // ---------- names, dates and the document ----------
@@ -287,7 +293,7 @@ function transcribeRecording({ callRecordingId }) {
   if (ACTIVE.includes(got.recording.statusId)) return refuse('notAllowed', 'Stop the recording before transcribing it')
   const provider = ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').parameter('feature', 'transcribe')
     .disableAuthz().call() || {}
-  if (!provider.available) return refuse(provider.reasonCode || 'noProvider', 'Transcribing needs a speech to text model: ' + (provider.errorText || 'none is set up'))
+  if (!provider.available) return refuse(provider.reasonCode || 'notConfigured', 'Transcribing needs a speech to text model: ' + (provider.errorText || 'none is set up'))
   const recording = find(RECORDING).condition('callRecordingId', callRecordingId).forUpdate(true).one()
   if (JOB_ACTIVE.includes(recording.transcriptStatusId)) return refuse('transcribeRunning', 'The recording is being transcribed already')
   recording.setFields({ transcriptStatusId: 'CrxPending', transcriptUserId: ec.user.userId, transcriptRequestedDate: ec.user.nowTimestamp,
@@ -440,22 +446,178 @@ function storeRecording({ callRecordingId, callSessionId, turnList }) {
   return {}
 }
 
+// ---------- a file's transcript: a job ----------
+
+/** What a file's transcript job shows its requester: its state, progress and what it made, or why not. */
+function fileJobView(row) {
+  if (!row) return { state: null }
+  return {
+    fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
+    driveId: row.driveId, path: row.path, fileName: row.fileName, title: row.title || null, baseName: row.baseName || null,
+    turnCount: row.turnCount == null ? null : Number(row.turnCount), failedCount: Number(row.failedCount || 0),
+    durationMs: row.durationMs == null ? null : Number(row.durationMs), reasonCode: row.reasonCode || null,
+    errorText: row.errorText || null, requestedDate: ms(row.requestedDate), endedDate: ms(row.endedDate),
+    expireDate: ms(row.expireDate),
+  }
+}
+
+/** The user's own file transcript job by its id, or a refusal: another user's is not found. */
+function ownFileJob(fileTranscriptId, forUpdate) {
+  const me = ec.user.userId
+  if (!me) return { refusal: refuse('notSignedIn', 'Sign in first') }
+  const row = fileTranscriptId ? find(FILE_JOB).condition('fileTranscriptId', fileTranscriptId).forUpdate(!!forUpdate).one() : null
+  if (!row || row.userId !== me) return { refusal: refuse('notFound', 'Transcript not found') }
+  return { row }
+}
+
+/** The days a file's transcript, made and not saved, is kept (calls/transcript@file-job-days). */
+function fileJobDays() {
+  const days = Number(ec.factory.getConfValue('calls/transcript@file-job-days'))
+  return Number.isFinite(days) && days > 0 ? days : 7
+}
+
 /**
- * transcribe#File: an audio or video file in Files to text, as one voice (no diarization, D36): its document, not
- * stored. WAV and Ogg Opus are read here; any other file goes through the media helper (prepare#SpeechAudio), and
- * without one it is refused notAvailable.
+ * transcribe#File: asks for an audio or video file's transcript, by whoever may view it: a job the files' transcripts'
+ * drain makes later as the requester (runFile). One waiting or running at a time for a user (transcribeRunning), held
+ * on the user's account row so two requests at once cannot both start one.
  */
 function transcribeFile({ driveId, path }) {
   const got = fileSource(driveId, path)
   if (got.refusal) return got.refusal
+  const provider = ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').parameter('feature', 'transcribe')
+    .disableAuthz().call() || {}
+  ec.message.clearErrors()
+  if (!provider.available) return refuse(provider.reasonCode || 'notConfigured', 'Transcribing needs a speech to text model: ' + (provider.errorText || 'none is set up'))
+  const me = ec.user.userId
+  // one at a time for a user: the account row is locked while the jobs are counted and the new one made
+  find('moqui.security.UserAccount').condition('userId', me).forUpdate(true).one()
+  if (find(FILE_JOB).condition('userId', me).condition('statusId', 'in', JOB_ACTIVE).count() > 0) {
+    return refuse('transcribeRunning', 'A file is being transcribed for you already: wait until it is done')
+  }
+  const row = ec.entity.makeValue(FILE_JOB)
+  row.setSequencedIdPrimary()
+  row.setFields({ userId: me, driveId, path: got.path, fileName: got.name, statusId: 'CrxPending', requestedDate: ec.user.nowTimestamp,
+    progress: 0 }, true, null, null)
+  row.create()
+  ec.service.special().name('org.moqui.call.CallTranscriptServices.drain#FileTranscripts').registerOnCommit()
+  return { fileTranscript: fileJobView(row) }
+}
+
+/** get#FileTranscript: a job by its id, or the user's latest not yet saved or discarded. */
+function fileJob({ fileTranscriptId }) {
+  if (fileTranscriptId) {
+    const got = ownFileJob(fileTranscriptId)
+    if (got.refusal) return got.refusal
+    return { fileTranscript: fileJobView(got.row) }
+  }
+  if (!ec.user.userId) return refuse('notSignedIn', 'Sign in first')
+  const latest = find(FILE_JOB).condition('userId', ec.user.userId).orderBy('-requestedDate').orderBy('-fileTranscriptId').limit(1).list()
+  return { fileTranscript: fileJobView(latest.length ? latest[0] : null) }
+}
+
+/** discard#FileTranscript: the user's own job deleted; one running stops at its next progress. */
+function discardFile({ fileTranscriptId }) {
+  const got = ownFileJob(fileTranscriptId, true)
+  if (got.refusal) return got.refusal
+  got.row.delete()
+  return { discarded: true }
+}
+
+/** claim#FileTranscript: the oldest waiting file transcript job, marked running for the drain, with its requester. */
+function claimFile() {
+  return ec.transaction.runUseOrBegin(null, 'A file transcript was not claimed', () => {
+    for (const waiting of Array.from(find(FILE_JOB).condition('statusId', 'CrxPending').orderBy('requestedDate')
+      .selectField('fileTranscriptId').limit(100).list())) {
+      const row = find(FILE_JOB).condition('fileTranscriptId', waiting.fileTranscriptId).forUpdate(true).one()
+      if (!row || row.statusId !== 'CrxPending') continue
+      row.setFields({ statusId: 'CrxRunning', runDate: ec.user.nowTimestamp, progress: 0 }, true, null, null)
+      row.update()
+      const account = row.userId ? one('moqui.security.UserAccount', { userId: row.userId }) : null
+      return { fileTranscriptId: row.fileTranscriptId, username: account ? account.username : null }
+    }
+    return {}
+  })
+}
+
+/**
+ * A running file job's fields set, in a transaction of its own (runFile holds none while the model works): null when
+ * the job is gone or no longer running (discarded, or failed as stale), so the run stops.
+ */
+function fileJobUpdate(fileTranscriptId, fields) {
+  return ec.transaction.runUseOrBegin(null, 'The file transcript was not updated', () => {
+    const row = find(FILE_JOB).condition('fileTranscriptId', fileTranscriptId).forUpdate(true).one()
+    if (!row || row.statusId !== 'CrxRunning') return null
+    row.setFields(fields, true, null, null)
+    row.update()
+    return row
+  })
+}
+
+/** An ended job's expiry: calls/transcript@file-job-days from now. */
+const fileExpiry = () => new Date(nowMs() + fileJobDays() * 86400000)
+
+function fileJobFailed(fileTranscriptId, reasonCode, text) {
+  ec.logger.warn(`File transcript ${fileTranscriptId} failed (${reasonCode}): ${text}`)
+  fileJobUpdate(fileTranscriptId, { statusId: 'CrxFailed', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(),
+    reasonCode, errorText: String(text || '').slice(0, 4000) })
+  return {}
+}
+
+/** note#FileTranscriptProgress: a running job's progress; cancel when it is gone or no longer running. */
+function noteFileProgress({ progressId, fraction }) {
+  try {
+    const row = progressId ? find(FILE_JOB).condition('fileTranscriptId', progressId).forUpdate(true).one() : null
+    if (!row || row.statusId !== 'CrxRunning') return { cancel: true }
+    const value = Math.min(Math.max(parseFloat(String(fraction ?? 0)) || 0, 0), 1)
+    // the last stretch's text is still to come: done is said by the run, not by its progress
+    row.setFields({ progress: Math.min(value, 0.99) }, true, null, null)
+    row.update()
+  } catch (err) {
+    ec.logger.warn(`File transcript ${progressId}: its progress was not noted: ${err && err.message ? err.message : err}`)
+  }
+  return { cancel: false }
+}
+
+/**
+ * run#FileTranscript (the drain, as the requester): the file's sound to text, as one voice (no diarization, D36), and
+ * its document kept on the job for the save. WAV and Ogg Opus are read in place; any other file goes through the media
+ * helper (prepare#SpeechAudio) to a temporary WAV, removed after; without one it fails notAvailable.
+ */
+function runFile({ fileTranscriptId }) {
+  const row = fileTranscriptId ? one(FILE_JOB, { fileTranscriptId }) : null
+  if (!row || row.statusId !== 'CrxRunning') return {}
+  try {
+    const got = fileSource(row.driveId, row.path)
+    ec.message.clearErrors()
+    if (got.refusal) return fileJobFailed(fileTranscriptId, 'notFound', 'The one who asked may no longer view the file')
+    return makeFileTranscript(fileTranscriptId, got)
+  } catch (err) {
+    return fileJobFailed(fileTranscriptId, 'failed', 'The transcript failed: ' + (err && err.message ? err.message : err))
+  }
+}
+
+function makeFileTranscript(fileTranscriptId, got) {
   // only the first bytes are read to tell its type; one over calls/transcript@max-file-mb is cut to fit by the helper
   const prepared = ec.service.sync().name('org.moqui.call.SpeechServices.prepare#SpeechAudio')
     .parameters({ location: got.location, fileName: got.name, maxSeconds: FILE_MAX_SECONDS }).disableAuthz().call() || {}
-  if (prepared.reasonCode) return refuse(prepared.reasonCode, prepared.errorText || 'The file could not be read')
+  ec.message.clearErrors()
+  if (prepared.reasonCode === 'busy') {
+    // every helper is busy: back to waiting, and the drain tries again a little later
+    const back = fileJobUpdate(fileTranscriptId, { statusId: 'CrxPending', runDate: null, progress: 0 })
+    return back ? { requeue: true } : {}
+  }
+  if (prepared.reasonCode) return fileJobFailed(fileTranscriptId, prepared.reasonCode, prepared.errorText || 'The file could not be read')
   let made
   try {
-    made = turnsOf(prepared.audioLocation, prepared.mediaType, `transcript:file:${driveId}`, FILE_MAX_SECONDS)
+    const out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({
+      audioLocation: prepared.audioLocation, mediaType: prepared.mediaType, turns: true, userId: ec.user.userId,
+      purpose: `transcript:file:${fileTranscriptId}`, maxSeconds: FILE_MAX_SECONDS, timeoutSeconds: 120,
+      progressService: 'org.moqui.call.CallTranscriptServices.note#FileTranscriptProgress', progressId: fileTranscriptId,
+    }).disableAuthz().call() || {}
+    made = out.reasonCode ? { reasonCode: out.reasonCode, errorText: out.errorText || out.reasonCode }
+      : { turns: Array.from(out.turnList || []), failedCount: Number(out.failedCount || 0), durationMs: Number(out.durationMs || 0) }
   } finally {
+    ec.message.clearErrors()
     if (prepared.temporary) {
       try {
         ec.resource.getLocationReference(prepared.audioLocation).delete()
@@ -464,13 +626,67 @@ function transcribeFile({ driveId, path }) {
       }
     }
   }
-  if (made.reasonCode) return refuse(made.reasonCode, made.errorText)
+  // discarded while it was made: nothing to keep
+  if (made.reasonCode === 'canceled') return {}
+  if (made.reasonCode) return fileJobFailed(fileTranscriptId, made.reasonCode, made.errorText)
   const speaker = ec.l10n.localize('Speaker')
-  const base = cleanName(got.name.replace(/\.[^.]+$/, ''))
   const source = { title: `${ec.l10n.localize('Transcript')}: ${got.name}`, fileName: got.name, durationMs: made.durationMs, people: [] }
   const turns = made.turns.map((turn) => ({ offsetMs: Number(turn.startMs || 0), speaker, text: String(turn.text || '') }))
-  return { document: documentOf(source, turns, null), title: source.title, baseName: base, turnCount: turns.length,
-    failedCount: made.failedCount, durationMs: made.durationMs }
+  // done, though nothing was said: the document then says so, and saves
+  fileJobUpdate(fileTranscriptId, { statusId: 'CrxDone', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(), progress: 1,
+    document: documentOf(source, turns, null), title: source.title, baseName: cleanName(got.name.replace(/\.[^.]+$/, '')),
+    turnCount: turns.length, failedCount: made.failedCount, durationMs: made.durationMs })
+  return {}
+}
+
+/**
+ * expire#FileTranscripts (hourly, from expire#Recordings): jobs that waited or ran past a day failed (stale), ended
+ * ones past their expiry deleted, and the drain woken for those still waiting. Each job on its own.
+ */
+function expireFiles() {
+  const now = nowMs()
+  let staleCount = 0
+  let deletedCount = 0
+  const each = (label, rowsOf, act) => {
+    for (const id of rowsOf) {
+      try {
+        if (!ec.transaction.runUseOrBegin(null, `The file transcript ${id} was not ${label}`, () => act(id))) continue
+        if (label === 'deleted') deletedCount++
+        else staleCount++
+      } catch (err) {
+        ec.logger.error(`File transcript ${id} was not ${label}: ${err && err.message ? err.message : err}`)
+      } finally {
+        ec.message.clearErrors()
+      }
+    }
+  }
+  const active = Array.from(find(FILE_JOB).condition('statusId', 'in', JOB_ACTIVE).limit(500).list())
+    .filter((r) => (ms(r.statusId === 'CrxRunning' ? r.runDate : r.requestedDate) || 0) + 86400000 < now).map((r) => r.fileTranscriptId)
+  each('failed as stale', active, (id) => {
+    const row = find(FILE_JOB).condition('fileTranscriptId', id).forUpdate(true).one()
+    if (!row || !JOB_ACTIVE.includes(row.statusId)) return false
+    row.setFields({ statusId: 'CrxFailed', reasonCode: 'stale', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(),
+      errorText: ec.l10n.localize('The transcript did not end: it waited too long, or its server stopped while it was made') }, true, null, null)
+    row.update()
+    return true
+  })
+  const ended = Array.from(find(FILE_JOB).condition('statusId', 'in', ['CrxDone', 'CrxFailed']).condition('expireDate', '<', new Date(now))
+    .selectField('fileTranscriptId').limit(1000).list()).map((r) => r.fileTranscriptId)
+  each('deleted', ended, (id) => {
+    const row = find(FILE_JOB).condition('fileTranscriptId', id).forUpdate(true).one()
+    if (!row || JOB_ACTIVE.includes(row.statusId)) return false
+    row.delete()
+    return true
+  })
+  // jobs waiting since a restart: their drain is woken, and takes them
+  if (find(FILE_JOB).condition('statusId', 'CrxPending').count() > 0) {
+    try {
+      ec.service.sync().name('org.moqui.call.CallTranscriptServices.drain#FileTranscripts').disableAuthz().call()
+    } catch (err) {
+      ec.logger.warn(`File transcripts' drain not woken: ${err && err.message ? err.message : err}`)
+    }
+  }
+  return { deletedCount, staleCount }
 }
 
 // ---------- the summary ----------
@@ -529,7 +745,12 @@ function options(p) {
   let base = null
   let kind = 'file'
   let turnCount = null
-  if (p.driveId) {
+  if (p.fileTranscriptId) {
+    const got = ownFileJob(p.fileTranscriptId)
+    if (got.refusal) return got.refusal
+    base = got.row.baseName || cleanName(String(got.row.fileName || '').replace(/\.[^.]+$/, ''))
+    turnCount = got.row.turnCount == null ? null : Number(got.row.turnCount)
+  } else if (p.driveId) {
     const got = fileSource(p.driveId, p.path)
     if (got.refusal) return got.refusal
     base = cleanName(got.name.replace(/\.[^.]+$/, ''))
@@ -581,25 +802,30 @@ function freeFilePath(rootLocation, path) {
 
 /**
  * save#Transcript: the document saved where the host picks, private to them by default. Its source: a call's live
- * transcript (callSessionId), a recording's (callRecordingId, transcribed first), or a file's document as
- * transcribe#File gave it (document, title). With summary the summarize binding adds a summary, decisions and action
+ * transcript (callSessionId), a recording's (callRecordingId, transcribed first), or a file's (fileTranscriptId: the
+ * user's own job once done, deleted once its document is saved). With summary the summarize binding adds a summary, decisions and action
  * items; refused (summaryNotLocal) until the host was told (summaryNoticeSeen) when that model is not local.
  */
 function save(p) {
   const target = p.target === 'files' ? 'files' : 'knowledge'
   const wantSummary = p.summary === true || p.summary === 'true'
   let doc
+  let fileJobId = null
   if (p.callSessionId || p.callRecordingId) {
     const got = sourceDocument(p)
     if (got.refusal) return got.refusal
     if (got.doc.kind === 'recording' && !got.doc.made) return refuse('notTranscribed', 'Transcribe the recording first')
     doc = got.doc
+  } else if (p.fileTranscriptId) {
+    const got = ownFileJob(p.fileTranscriptId)
+    if (got.refusal) return got.refusal
+    if (got.row.statusId !== 'CrxDone' || !got.row.document) return refuse('notTranscribed', 'The file is not transcribed yet')
+    fileJobId = got.row.fileTranscriptId
+    doc = { title: oneLine(got.row.title) || ec.l10n.localize('Transcript'), baseName: got.row.baseName || cleanName(got.row.title),
+      text: String(got.row.document) }
   } else {
     if (!ec.user.userId) return refuse('notSignedIn', 'Sign in first')
-    const text = String(p.document || '')
-    if (!text.trim()) return refuse('noSource', 'Nothing to save: no call, recording or document')
-    if (text.length > 4 * 1024 * 1024) return refuse('tooLong', 'A transcript is at most 4 MiB of text')
-    doc = { title: oneLine(p.title) || ec.l10n.localize('Transcript'), baseName: cleanName(p.title), text }
+    return refuse('noSource', 'Nothing to save: no call, recording or file transcript')
   }
   let summary = null
   let summaryError = null
@@ -635,6 +861,7 @@ function save(p) {
     const out = ec.service.sync().name('org.moqui.resource.WikiServices.update#WikiPage').parameters({ wikiSpaceId, pageName,
       pageText: text, wikiType: 'md', versionNote }).call() || {}
     if (ec.message.hasError()) return {}
+    savedFileJob(fileJobId)
     return { saved: { target, wikiSpaceId, wikiPageId: out.wikiPageId || null, pagePath: out.pagePath || pageName,
       summaryMade: !!summary, summaryError } }
   }
@@ -656,11 +883,24 @@ function save(p) {
   const path = freeFilePath(drive.rootLocation, asked || `${FILE_FOLDER}/${doc.baseName}.md`)
   ec.service.sync().name('org.moqui.resource.FileServices.save#Text').parameters({ driveId, path, text, versionNote }).call()
   if (ec.message.hasError()) return {}
+  savedFileJob(fileJobId)
   return { saved: { target, driveId, path, summaryMade: !!summary, summaryError } }
 }
 
+/** A file's transcript job, its document saved: deleted (a failure is logged; it expires all the same). */
+function savedFileJob(fileTranscriptId) {
+  if (!fileTranscriptId) return
+  try {
+    ec.transaction.runUseOrBegin(null, 'The saved file transcript was not removed', () => {
+      find(FILE_JOB).condition('fileTranscriptId', fileTranscriptId).deleteAll()
+    })
+  } catch (err) {
+    ec.logger.warn(`File transcript ${fileTranscriptId} saved but not removed: ${err && err.message ? err.message : err}`)
+  }
+}
+
 const operations = { options, getDocument, transcribeRecording, recordingJob, claimTranscript, runTranscript, storeRecording,
-  transcribeFile, save }
+  transcribeFile, fileJob, discardFile, claimFile, runFile, noteFileProgress, expireFiles, save }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown call transcript operation ' + op)

@@ -8,9 +8,10 @@
 // job at a time, a recording with no speech saved all the same, their rows going with the recording while a saved copy
 // stays; the saves to Knowledge and to Files, private to the host, the options a read, a drive the host may not write
 // refused, the summary off by default and refused until the host is told when its model is not local; an ended call's
-// transcript saved from its history; a file's transcript, WAV and Ogg Opus in process, any other refused without a
-// media helper, and one over calls/transcript@max-file-mb refused; a voice note's transcript kept past the captions'
-// retention. The media node's keeping of rows is crates/moqui-host rtc/captions_tests.rs; the helper's route and caps
+// transcript saved from its history; a file's transcript as a job of its requester's, WAV and Ogg Opus in process, any
+// other failed without a media helper, one over calls/transcript@max-file-mb failed, one at a time for a user, its
+// document saved from the job and the job then gone, another user's job not found, its progress told by speech to text
+// (and a discarded one stopped), stale and expired jobs; a voice note's transcript kept past the captions' retention. The media node's keeping of rows is crates/moqui-host rtc/captions_tests.rs; the helper's route and caps
 // speech_audio_tests.rs; the stretches and the timed decode crates/moqui-audio. No model is downloaded.
 // Run: ./moq test framework --spec CallTranscript
 const P = "TRANSCRIPT_SPEC_"
@@ -30,6 +31,8 @@ const REC_SESSION = P + "REC_SESSION"
 const REC = P + "REC"
 const REC_ROOT = "dbresource://moqui/call/recording/" + REC
 const REC2 = P + "REC2"
+const FILE_JOB = "moqui.call.CallFileTranscript"
+const cleanFileJobs = () => sys(() => ec.entity.find(FILE_JOB).condition("userId", "in", [A, B, C, D]).deleteAll())
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -128,6 +131,22 @@ function silentWav(seconds) {
     view.setUint32(40, length, true)
     return bytes
 }
+/**
+ * A file's transcript job, waited for until it ended (done or failed): each waiting job the drain has not taken is claimed
+ * and run here, as its requester.
+ */
+function fileTranscribed(fileTranscriptId) {
+    const job = () => sys(() => ec.entity.find(FILE_JOB).condition("fileTranscriptId", fileTranscriptId).one())
+    const until = Date.now() + 10000
+    while (["CrxPending", "CrxRunning"].includes(job()?.statusId) && Date.now() < until) {
+        const claimed = sys(() => call("org.moqui.call.CallTranscriptServices.claim#FileTranscript", {}))
+        if (claimed?.fileTranscriptId) {
+            ec.user.internalLoginUser(claimed.username)
+            sys(() => call("org.moqui.call.CallTranscriptServices.run#FileTranscript", {fileTranscriptId: claimed.fileTranscriptId}))
+        } else sleep(20)
+    }
+    return job()
+}
 /** A recording's transcript job, waited for until it ended (done or failed): run here when the drain has not taken it. */
 function transcribed(userId, callRecordingId) {
     const job = () => sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
@@ -190,6 +209,7 @@ spec({
         endAll()
         unbind()
         cleanRecording()
+        cleanFileJobs()
         sys(() => call("org.moqui.call.CallServices.register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
         const started = as(A, "org.moqui.call.CallServices.start#Call", {calleeUserIdList: [B], idempotencyKey: "transcript-spec-1"})
         as(B, "org.moqui.call.CallServices.answer#Call", {callSessionId: started.callSessionId})
@@ -199,6 +219,7 @@ spec({
         unbind()
         endAll()
         cleanRecording()
+        cleanFileJobs()
         sys(() => ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll())
         ec.user.internalLoginUser("john.doe")
     }
@@ -634,7 +655,7 @@ feature("deleting the recording deletes its transcript; the saved page and file 
     }
 })
 
-feature("a file's transcript: WAV and Ogg Opus in process, any other refused without a media helper", {
+feature("a file's transcript is its requester's job: WAV and Ogg Opus in process, any other failed without a media helper; one at a time", {
     requires: ["llm"],
     when() {
         bind("transcribe", STT, "fake:stt")
@@ -648,31 +669,142 @@ feature("a file's transcript: WAV and Ogg Opus in process, any other refused wit
             .parameters({text: "A short thing to say.", format: "ogg-opus", allowInTransaction: true}).call()) || {}
         put("Spec/note.ogg", spoken.audio)
         put("Spec/talk.mp3", StringUtilities.base64Decode("SUQzBAAAAAAAAP/7kGQAAAAAAAAAAAAAAAAAAAAA"))
-        const wav = transcripts(A, "transcribe#File", {driveId, path: "Spec/talk.wav"})
-        const ogg = transcripts(A, "transcribe#File", {driveId, path: "Spec/note.ogg"})
-        const mp3 = withConf("media@enabled", "false", () => transcripts(A, "transcribe#File", {driveId, path: "Spec/talk.mp3"}))
         const stranger = transcripts(B, "transcribe#File", {driveId, path: "Spec/talk.wav"})
-        const saved = transcripts(A, "save#Transcript", {document: wav.document, title: wav.title, target: "files", filePath: "Spec/talk transcript.md"})
+        // one waiting or running at a time for a user
+        make(FILE_JOB, {fileTranscriptId: P + "BUSY", userId: A, driveId, path: "Spec/other.wav", fileName: "other.wav", statusId: "CrxRunning",
+            requestedDate: new Date(), runDate: new Date(), progress: 0})
+        const second = transcripts(A, "transcribe#File", {driveId, path: "Spec/talk.wav"})
+        sys(() => ec.entity.find(FILE_JOB).condition("fileTranscriptId", P + "BUSY").deleteAll())
+        const asked = transcripts(A, "transcribe#File", {driveId, path: "Spec/talk.wav"})
+        const wav = fileTranscribed(asked.fileTranscript.fileTranscriptId)
+        const seen = transcripts(A, "get#FileTranscript", {})
+        const options = transcripts(A, "get#TranscriptOptions", {fileTranscriptId: wav.fileTranscriptId})
+        const saved = transcripts(A, "save#Transcript", {fileTranscriptId: wav.fileTranscriptId, target: "files", filePath: "Spec/talk transcript.md"})
+        const savedText = sys(() => ec.resource.getLocationReference(root + "/Spec/talk transcript.md").getText())
+        const left = rows(FILE_JOB, {fileTranscriptId: wav.fileTranscriptId}).length
+        const ogg = fileTranscribed(transcripts(A, "transcribe#File", {driveId, path: "Spec/note.ogg"}).fileTranscript.fileTranscriptId)
+        const mp3 = withConf("media@enabled", "false", () =>
+            fileTranscribed(transcripts(A, "transcribe#File", {driveId, path: "Spec/talk.mp3"}).fileTranscript.fileTranscriptId))
         sys(() => {
             for (const name of ["talk.wav", "note.ogg", "talk.mp3", "talk transcript.md"]) ec.resource.getLocationReference(root + "/Spec/" + name).delete()
             ec.resource.getLocationReference(root + "/Spec").delete()
         })
-        return {spoken, wav, ogg, mp3, stranger, saved}
+        cleanFileJobs()
+        return {spoken, stranger, second, asked, wav, seen, options, saved, savedText, left, ogg, mp3}
     },
-    then({spoken, wav, ogg, mp3, stranger, saved}) {
+    then({spoken, stranger, second, asked, wav, seen, options, saved, savedText, left, ogg, mp3}) {
         spoken.mediaType == "audio/ogg"
-        wav.errors == ""
+        stranger.reasonCode == "notFound"
+        stranger.fileTranscript == null
+        second.reasonCode == "transcribeRunning"
+        asked.errors == ""
+        asked.fileTranscript.state == "pending"
+        asked.fileTranscript.fileName == "talk.wav"
+        wav.statusId == "CrxDone"
+        wav.userId == A
+        wav.progress == 1
         wav.turnCount == 2
+        wav.title == "Transcript: talk.wav"
         wav.document.startsWith("# Transcript: talk.wav")
         wav.document.includes("\n- File: talk.wav\n")
         wav.document.includes("\n00:00:00 Speaker: Fake transcript of")
         wav.document.includes("\n00:00:02 Speaker: Fake transcript of")
-        ogg.errors == ""
-        ogg.turnCount == 1
-        mp3.reasonCode == "notAvailable"
-        mp3.errors.includes("WAV and Ogg Opus")
-        stranger.reasonCode == "notFound"
+        wav.expireDate != null
+        seen.fileTranscript.fileTranscriptId == wav.fileTranscriptId
+        seen.fileTranscript.state == "done"
+        seen.fileTranscript.document == null
+        options.options.kind == "file"
+        options.options.pageName == "talk"
+        saved.errors == ""
         saved.saved.path == "Spec/talk transcript.md"
+        savedText.includes("Speaker: Fake transcript of")
+        // saved: the job and its document are gone
+        left == 0
+        ogg.statusId == "CrxDone"
+        ogg.turnCount == 1
+        mp3.statusId == "CrxFailed"
+        mp3.reasonCode == "notAvailable"
+        mp3.errorText.includes("WAV and Ogg Opus")
+    }
+})
+
+feature("a file's transcript job is its requester's alone; its progress is told by speech to text, and a discarded one stops", {
+    requires: ["llm"],
+    when() {
+        bind("transcribe", STT, "fake:stt")
+        const driveId = personalDrive(A)
+        const location = driveRoot(driveId) + "/progress.wav"
+        sys(() => ec.resource.getLocationReference(location).putBytes(toneWav([[1, 1]])))
+        const now = new Date()
+        make(FILE_JOB, {fileTranscriptId: P + "DONE", userId: A, driveId, path: "talk.wav", fileName: "talk.wav", statusId: "CrxDone",
+            requestedDate: now, endedDate: now, progress: 1, turnCount: 1, title: "Transcript: talk.wav", baseName: "talk", document: "# Transcript: talk.wav\n"})
+        make(FILE_JOB, {fileTranscriptId: P + "WAIT", userId: A, driveId, path: "talk.wav", fileName: "talk.wav", statusId: "CrxPending",
+            requestedDate: new Date(now.getTime() - 1000), progress: 0})
+        make(FILE_JOB, {fileTranscriptId: P + "RUN", userId: A, driveId, path: "progress.wav", fileName: "progress.wav", statusId: "CrxRunning",
+            requestedDate: new Date(now.getTime() - 2000), runDate: now, progress: 0})
+        const byB = {
+            get: transcripts(B, "get#FileTranscript", {fileTranscriptId: P + "DONE"}),
+            options: transcripts(B, "get#TranscriptOptions", {fileTranscriptId: P + "DONE"}),
+            save: transcripts(B, "save#Transcript", {fileTranscriptId: P + "DONE", target: "files"}),
+            discard: transcripts(B, "discard#FileTranscript", {fileTranscriptId: P + "DONE"}),
+            latest: transcripts(B, "get#FileTranscript", {}),
+        }
+        const early = transcripts(A, "save#Transcript", {fileTranscriptId: P + "WAIT", target: "files"})
+        ec.user.internalLoginUser(username(A))
+        const audio = (progressId) => sys(() => call("org.moqui.call.SpeechServices.transcribe#Audio", {audioLocation: location, mediaType: "audio/wav",
+            turns: true, progressService: "org.moqui.call.CallTranscriptServices.note#FileTranscriptProgress", progressId}))
+        const told = audio(P + "RUN")
+        const progress = rows(FILE_JOB, {fileTranscriptId: P + "RUN"})[0].progress
+        const discarded = transcripts(A, "discard#FileTranscript", {fileTranscriptId: P + "RUN"})
+        const stopped = audio(P + "RUN")
+        sys(() => ec.resource.getLocationReference(location).delete())
+        const kept = rows(FILE_JOB, {fileTranscriptId: P + "DONE"}).length
+        cleanFileJobs()
+        return {byB, early, told, progress, discarded, stopped, kept}
+    },
+    then({byB, early, told, progress, discarded, stopped, kept}) {
+        byB.get.reasonCode == "notFound"
+        byB.options.reasonCode == "notFound"
+        byB.save.reasonCode == "notFound"
+        byB.discard.reasonCode == "notFound"
+        byB.latest.fileTranscript.state == null
+        early.reasonCode == "notTranscribed"
+        told.reasonCode == null
+        told.turnList.length == 1
+        progress > 0 && progress < 1
+        discarded.discarded == true
+        stopped.reasonCode == "canceled"
+        kept == 1
+    }
+})
+
+feature("a file's transcript job that waited or ran past a day fails stale; an ended one is deleted at its expiry", {
+    when() {
+        const day = 86400000
+        const now = Date.now()
+        const job = (id, statusId, fields) => make(FILE_JOB, Object.assign({fileTranscriptId: P + id, userId: C, driveId: "none", path: "x.wav",
+            fileName: "x.wav", statusId, progress: 0}, fields))
+        job("OLD_WAIT", "CrxPending", {requestedDate: new Date(now - 2 * day)})
+        job("OLD_RUN", "CrxRunning", {requestedDate: new Date(now - 2 * day), runDate: new Date(now - 2 * day)})
+        job("NEW_RUN", "CrxRunning", {requestedDate: new Date(now - 60000), runDate: new Date(now - 60000)})
+        job("EXPIRED", "CrxDone", {requestedDate: new Date(now - 9 * day), endedDate: new Date(now - 8 * day), expireDate: new Date(now - day), document: "x"})
+        job("KEPT", "CrxDone", {requestedDate: new Date(now - day), endedDate: new Date(now - day), expireDate: new Date(now + 6 * day), document: "x"})
+        const out = sys(() => call("org.moqui.call.CallTranscriptServices.expire#FileTranscripts", {}))
+        const state = id => rows(FILE_JOB, {fileTranscriptId: P + id})[0] || null
+        const after = {oldWait: state("OLD_WAIT"), oldRun: state("OLD_RUN"), newRun: state("NEW_RUN"), expired: state("EXPIRED"), kept: state("KEPT")}
+        cleanFileJobs()
+        return {out, after}
+    },
+    then({out, after}) {
+        out.staleCount >= 2
+        out.deletedCount >= 1
+        after.oldWait.statusId == "CrxFailed"
+        after.oldWait.reasonCode == "stale"
+        after.oldWait.expireDate != null
+        after.oldRun.statusId == "CrxFailed"
+        after.newRun.statusId == "CrxRunning"
+        after.expired == null
+        after.kept.statusId == "CrxDone"
     }
 })
 
@@ -733,7 +865,7 @@ feature("the save dialog's options are a read: the notes space is named, not mad
     }
 })
 
-feature("a file whose sound is over calls/transcript@max-file-mb is refused before it is read", {
+feature("a file whose sound is over calls/transcript@max-file-mb fails its job before it is read", {
     requires: ["llm"],
     when() {
         bind("transcribe", STT, "fake:stt")
@@ -741,16 +873,22 @@ feature("a file whose sound is over calls/transcript@max-file-mb is refused befo
         const location = driveRoot(driveId) + "/long.wav"
         // 40 s of 16 kHz WAV: 1.28 MB
         sys(() => ec.resource.getLocationReference(location).putBytes(silentWav(40)))
-        const out = withConf("calls/transcript@max-file-mb", "1", () => ({
-            file: withConf("media@enabled", "false", () => transcripts(A, "transcribe#File", {driveId, path: "long.wav"})),
-            audio: sys(() => call("org.moqui.call.SpeechServices.transcribe#Audio", {audioLocation: location, mediaType: "audio/wav", turns: true})),
+        const out = withConf("calls/transcript@max-file-mb", "1", () => withConf("media@enabled", "false", () => {
+            const asked = transcripts(A, "transcribe#File", {driveId, path: "long.wav"})
+            return {
+                file: fileTranscribed(asked.fileTranscript.fileTranscriptId),
+                audio: sys(() => call("org.moqui.call.SpeechServices.transcribe#Audio", {audioLocation: location, mediaType: "audio/wav", turns: true})),
+            }
         }))
         sys(() => ec.resource.getLocationReference(location).delete())
+        cleanFileJobs()
         return out
     },
     then({file, audio}) {
+        file.statusId == "CrxFailed"
         file.reasonCode == "tooLarge"
-        file.errors.includes("1 MB")
+        file.errorText.includes("1 MB")
+        file.document == null
         audio.reasonCode == "tooLarge"
     }
 })

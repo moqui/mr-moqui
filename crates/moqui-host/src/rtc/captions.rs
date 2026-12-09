@@ -1262,6 +1262,7 @@ impl Transcriber for LlmTranscriber {
                 feature: LIVE_FEATURE,
                 timeout: Some(self.timeout),
                 max_seconds: Some(self.max_seconds),
+                progress: None,
             },
         )
     }
