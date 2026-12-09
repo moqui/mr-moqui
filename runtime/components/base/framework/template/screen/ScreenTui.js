@@ -102,7 +102,7 @@ const $closeChildren = () => {
 };
 // The nodes the statements of body write, as values: a container-dialog of a list row. A failure is an error node in
 // their place, and the document stays whole.
-const $captured = (body) => {
+const $captured = (body, failure) => {
     const $was = {sink: $sink, comma: $comma, depth: $stack.length};
     $sink = [];
     $comma = false;
@@ -113,13 +113,23 @@ const $captured = (body) => {
         $w("]");
         $nodes = JSON.parse($sink.join(""));
     } catch ($err) {
-        $nodes = [{t: "error", text: "A dialog of a list row did not render: " + String($err && $err.message || $err)}];
+        $nodes = [{t: "error", text: (failure || "A dialog of a list row did not render") + ": " + String($err && $err.message || $err)}];
     } finally {
         $sink = $was.sink;
         $comma = $was.comma;
         $stack.length = $was.depth;
     }
     return $nodes;
+};
+// A field-row-big with a title: the title labels its row, so it is drawn only when a field of the row is (a row of
+// ignored or hidden fields, an address's in a form showing only a phone, draws no title of nothing).
+const $titledRow = (row, title, titleId, body) => {
+    const $nodes = $captured(body, "A field row did not render");
+    $openChildren(row);
+    const $shown = $nodes.some(($node) => !($node && $node.t === "field" && $node.w && $node.w.kind === "hidden"));
+    if ($shown && title.trim()) $emit({t: "text", id: $uid(titleId), text: title + ":"});
+    $nodes.forEach(($node) => $emit($node));
+    $closeChildren();
 };
 const $whole = (value) => {
     const n = Number(value);
@@ -793,11 +803,13 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                     const id = formNameOf(form) + ".l" + seq++;
                     // a field-row-big's title is the label of its row (Edit Payment Method's card, address and phone rows,
                     // whose fields have no titles of their own), as the browser's title column
-                    const title = kid.name === "field-row-big" && (attr(kid, "title") || "").trim()
-                        ? `{\n    const $rowTitle = String(${titleOf(attr(kid, "title"))} || "");\n    if ($rowTitle.trim()) $emit({t:"text",id:$uid(${jsString(id + ".title")}),text:$rowTitle + ":"});\n}\n`
-                        : "";
                     const inner = walk(kid);
-                    code += `$openChildren({t:"row",id:$uid(${jsString(id)})});\n${title}${inner}$closeChildren();\n`;
+                    if (kid.name === "field-row-big" && (attr(kid, "title") || "").trim()) {
+                        // its title only when a field of the row shows ($titledRow)
+                        code += `$titledRow({t:"row",id:$uid(${jsString(id)})}, String(${titleOf(attr(kid, "title"))} || ""), ${jsString(id + ".title")}, () => {\n${inner}});\n`;
+                    } else {
+                        code += `$openChildren({t:"row",id:$uid(${jsString(id)})});\n${inner}$closeChildren();\n`;
+                    }
                 } else if (kid.name === "field-col") {
                     const inner = walk(kid);
                     code += `$openChildren({t:"col",id:$uid(${jsString(formNameOf(form) + ".l" + seq++)}),xs:${jsString(attr(kid, "xs"))},sm:${jsString(attr(kid, "sm"))},md:${jsString(attr(kid, "md"))},lg:${jsString(attr(kid, "lg"))}});\n${inner}$closeChildren();\n`;

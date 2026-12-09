@@ -3198,7 +3198,7 @@ fn a_shortcut_reaches_the_terminal_with_its_scope() {
 
 /// The terminal pass (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a `display text=" "` between a list
 /// cell's links adds no line of its own (the cell is its two links on one line); a `field-row-big`'s title is drawn as
-/// its row's label, for fields with no titles of their own.
+/// its row's label, for fields with no titles of their own, and only when a field of the row shows.
 #[test]
 fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
     let context = ExecutionContextFactory::test_context();
@@ -3224,6 +3224,14 @@ fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
         .unwrap_or_else(|| panic!("no row in {doc}"));
     assert_eq!(row["c"][0]["t"], json!("text"), "{row:?}");
     assert_eq!(row["c"][0]["text"], json!("Card:"), "{row:?}");
+    // a row whose fields are all ignored or hidden has no title (round 2 terminal fixes), and keeps its hidden value
+    assert!(!body.contains("Phone:"), "{body}");
+    let rows: Vec<_> = nodes(&doc)
+        .into_iter()
+        .filter(|node| node.get("t").and_then(Json::as_str) == Some("row"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{body}");
+    assert_eq!(rows[1]["c"][0]["name"], json!("contactNumber"), "{body}");
     client_model(&body);
 }
 

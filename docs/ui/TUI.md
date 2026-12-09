@@ -570,7 +570,7 @@ The client measures the canvas: the terminal less a docked drawer. The width cla
 | Class | Canvas columns | What changes |
 | --- | --- | --- |
 | xs | under 80 | A form narrower than 40 columns puts its labels above the values (one of 40 or more keeps label and value on a line); dialogs are full screen; the mobile column set is asked for |
-| sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns |
+| sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns; a row of short parts (a `field-row-big`'s title, label widgets, untitled inputs: a phone's `+ [1] - [702] - [555-1234]`) is one line, the title in the label column, wrapping where it does not fit |
 | md | 120–179 | Two columns: `row-col md` and `lg` sizes apply; panels and splits show their sides |
 | lg | 180–239 | As md, three columns where `row-col lg="4"` asks |
 | xl | 240 and up | As lg |
@@ -583,7 +583,9 @@ menu data, `menuData`), so Payroll's runs and settings are there though Payroll 
 subscreen on the path has its own title gives way to it. The arrows walk every row. Where rows share a screen, as a saved find (`?formListFindId=`) does its Find
 screen, the one whose parameters the screen shown holds is marked, and the plain row only when none is. A box narrower
 than 40 columns goes on a line of its own rather than squeeze, where it stands among the others (a label column stays
-above its value). A word too long for its line, a URL, is broken across lines rather than cut. A list's page size
+above its value). A box's toolbar wraps inside the box, as a row of buttons does. A `field-row-big`'s title is drawn only
+when a field of its row is (a row of ignored or hidden fields draws nothing). Going back up to the first thing to focus
+scrolls the lines above it into view too, as far as it stays shown. A word too long for its line, a URL, is broken across lines rather than cut. A list's page size
 follows the rows of the terminal (10 to 100).
 
 ## Themes

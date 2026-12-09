@@ -381,7 +381,8 @@ pub struct LaidBox {
     /// The box `type`: a heavy left edge in its color.
     pub kind: String,
     pub w: u16,
-    pub toolbar: Vec<Inline>,
+    /// The toolbar's buttons, in the lines they wrap to inside the box.
+    pub toolbar: Vec<Vec<Inline>>,
     pub body: Vec<Piece>,
     /// The box has an `initial`, so Enter on its title opens or closes it.
     pub collapsible: bool,
@@ -426,6 +427,35 @@ pub enum FormLine {
     Text(LaidText),
     /// A form field whose widget is a link: its label as a field's, the link as the value.
     Link(LaidLink),
+    /// A field row of short parts on one line (a row's title, label widgets, untitled inputs), each at its column.
+    Parts(Vec<(u16, Part)>),
+}
+
+/// A part of a [`FormLine::Parts`] line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The row's title in the form's label column, drawn as a field's label is.
+    Label {
+        text: String,
+        label_width: usize,
+    },
+    Text(String),
+    /// A field with its own label (as wide as its title) or none.
+    Field(LaidField),
+}
+
+impl Part {
+    fn height(&self) -> usize {
+        match self {
+            Self::Field(field) => field.height(),
+            Self::Label { .. } | Self::Text(_) => 1,
+        }
+    }
+}
+
+/// The rows of a [`FormLine::Parts`] line: its tallest part's.
+pub fn parts_height(parts: &[(u16, Part)]) -> usize {
+    parts.iter().map(|(_, part)| part.height()).max().unwrap_or(1)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -689,7 +719,7 @@ impl Piece {
                 if laid.collapsed {
                     2
                 } else {
-                    2 + usize::from(!laid.toolbar.is_empty()) + laid.body.iter().map(Self::height).sum::<usize>()
+                    2 + laid.toolbar.len() + laid.body.iter().map(Self::height).sum::<usize>()
                 }
             }
             Self::Form(form) => form.lines.iter().map(form_line_height).sum(),
@@ -710,6 +740,7 @@ fn form_line_height(line: &FormLine) -> usize {
         FormLine::Buttons(_) | FormLine::Group(_) => 1,
         FormLine::Text(text) => text.lines.len(),
         FormLine::Link(link) => link.height(),
+        FormLine::Parts(parts) => parts_height(parts),
     }
 }
 
@@ -1308,7 +1339,12 @@ fn place_boxes(nodes: &[Node], ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
                     title: title.clone(),
                     kind: kind.clone(),
                     w,
-                    toolbar,
+                    // a toolbar wider than the box wraps inside it, as a row of buttons does
+                    toolbar: if toolbar.is_empty() {
+                        Vec::new()
+                    } else {
+                        wrap_inline(toolbar, ctx, inner)
+                    },
                     body: if collapsed {
                         Vec::new()
                     } else {
@@ -1647,6 +1683,10 @@ fn collect_form(
                 _ => lines.push(FormLine::Field(lay_field(id, title, w, ctx.mode, label_width, width))),
             },
             Node::Row { c, .. } => {
+                if let Some(flow) = flow_row(c, ctx, width, label_width) {
+                    lines.extend(flow);
+                    continue;
+                }
                 let fields: Vec<&Node> = c
                     .iter()
                     .filter(|n| matches!(n, Node::Field { w, .. } if !matches!(w, Widget::Hidden { .. })))
@@ -1701,6 +1741,108 @@ fn collect_form(
             other => collect_form(other.children(), ctx, width, label_width, lines, buttons),
         }
     }
+}
+
+/// A field row of short parts (a `field-row-big`'s title, label widgets, untitled inputs: Marble's phone row, `Phone: +
+/// [1] - [702] - [234-5678] x [ ]`) on one line where they fit, each field with a label as wide as its own title, and
+/// wrapped under the first part after the label column where they do not; a text or label widget stays with the part
+/// after it. The row's title (a leading text ending in `:`) goes in the form's label column, as a field's label does.
+/// None for a row of titled inputs only (laid out as cells), one with a button or a part taller than a line, or with
+/// labels above.
+fn flow_row(nodes: &[Node], ctx: &Ctx<'_>, width: u16, label_width: usize) -> Option<Vec<FormLine>> {
+    if ctx.mode != LabelMode::Beside {
+        return None;
+    }
+    let shown: Vec<&Node> = nodes
+        .iter()
+        .filter(|node| {
+            !matches!(
+                node,
+                Node::Field {
+                    w: Widget::Hidden { .. },
+                    ..
+                }
+            )
+        })
+        .collect();
+    let short = shown.iter().any(|node| match node {
+        Node::Text { .. } => true,
+        Node::Field { title, w, .. } => title.is_empty() || matches!(w, Widget::Label { .. }),
+        _ => false,
+    });
+    if !short || shown.len() < 2 {
+        return None;
+    }
+    let mut label = None;
+    let mut rest = shown.as_slice();
+    if let [Node::Text { text, .. }, tail @ ..] = shown.as_slice() {
+        if label_width > 0 && text.ends_with(':') && !text.contains('\n') {
+            label = Some(text.trim_end_matches(':').to_string());
+            rest = tail;
+        }
+    }
+    // (columns, part, whether it goes with the part after it)
+    let mut parts: Vec<(usize, Part, bool)> = Vec::new();
+    for node in rest {
+        match node {
+            Node::Text { text, .. } if !text.contains('\n') => {
+                parts.push((display_width(text), Part::Text(text.clone()), true));
+            }
+            Node::Field {
+                id, title, w, required, ..
+            } if !matches!(w, Widget::Submit { .. } | Widget::Reset { .. }) => {
+                let own = if title.is_empty() {
+                    0
+                } else {
+                    // the label as wide as `* Title`, then ` : `
+                    (display_width(title) + if *required { 2 } else { 0 }).saturating_sub(1)
+                };
+                let laid = lay_field(id, title, w, LabelMode::Beside, own, width);
+                if laid.rows != 1 || !laid.hint.is_empty() {
+                    return None;
+                }
+                let used = if title.is_empty() {
+                    laid.value_width
+                } else {
+                    own + 4 + laid.value_width
+                };
+                parts.push((used, Part::Field(laid), matches!(w, Widget::Label { .. })));
+            }
+            _ => return None,
+        }
+    }
+    // the parts in groups that wrap whole: a text or label widget with the part after it
+    let mut groups: Vec<Vec<(usize, Part)>> = Vec::new();
+    let mut joined = false;
+    for (used, part, with_next) in parts {
+        match groups.last_mut() {
+            Some(group) if joined => group.push((used, part)),
+            _ => groups.push(vec![(used, part)]),
+        }
+        joined = with_next;
+    }
+    let start = if label.is_some() { label_width + 4 } else { 0 };
+    let room = usize::from(width);
+    let mut lines = Vec::new();
+    let mut line: Vec<(u16, Part)> = label
+        .map(|text| vec![(0, Part::Label { text, label_width })])
+        .unwrap_or_default();
+    let mut x = start;
+    for group in groups {
+        let used = group.iter().map(|(used, _)| used + 1).sum::<usize>().saturating_sub(1);
+        if x > start && x + used > room {
+            lines.push(FormLine::Parts(std::mem::take(&mut line)));
+            x = start;
+        }
+        for (used, part) in group {
+            line.push((u16::try_from(x).unwrap_or(u16::MAX), part));
+            x += used + 1;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(FormLine::Parts(line));
+    }
+    Some(lines)
 }
 
 fn lay_field(id: &str, title: &str, widget: &Widget, mode: LabelMode, label_width: usize, width: u16) -> LaidField {
@@ -2106,8 +2248,8 @@ fn write_piece(out: &mut String, piece: &Piece, indent: &str) {
         Piece::Box(laid) => {
             let closed = if laid.collapsed { " closed" } else { "" };
             out.push_str(&format!("{indent}box {} w={}{closed}\n", laid.title, laid.w));
-            if !laid.toolbar.is_empty() {
-                let ids: Vec<&str> = laid.toolbar.iter().map(Inline::id).collect();
+            for line in &laid.toolbar {
+                let ids: Vec<&str> = line.iter().map(Inline::id).collect();
                 out.push_str(&format!("{nested}toolbar {}\n", ids.join(" ")));
             }
             for piece in &laid.body {
@@ -2142,6 +2284,17 @@ fn write_piece(out: &mut String, piece: &Piece, indent: &str) {
                         link.label_width,
                         link.link.id()
                     )),
+                    FormLine::Parts(parts) => {
+                        let parts: Vec<String> = parts
+                            .iter()
+                            .map(|(x, part)| match part {
+                                Part::Label { text, .. } => format!("label:{text}@{x}"),
+                                Part::Text(text) => format!("text:{text}@{x}"),
+                                Part::Field(field) => format!("field:{}@{x}", field.id),
+                            })
+                            .collect();
+                        out.push_str(&format!("{nested}parts {}\n", parts.join(" ")));
+                    }
                 }
             }
         }
