@@ -14,11 +14,12 @@
 
 //! The engine seam (plans/agent-code/03-Providers.md section 2): a harness driver opens a session on a harness process,
 //! starts, steers and interrupts turns, answers its approvals, and turns what the harness says into
-//! [`HarnessEvent`]s, which the mirror writes (section 2.1). One module per driver: [`claude`], [`codex`].
+//! [`HarnessEvent`]s, which the mirror writes (section 2.1). One module per driver: [`claude`], [`codex`], [`acp`].
 //!
 //! The seam is synchronous: a session runs on its own thread and reads events with a timeout, as the process host
 //! reads lines. The plan's `async` trait waits for the run loop of the orchestration; this crate has no async runtime.
 
+pub mod acp;
 pub mod claude;
 pub mod codex;
 #[cfg(test)]
@@ -36,6 +37,8 @@ use crate::host::{HostError, ProcessHost};
 pub enum DriverKind {
     Codex,
     Claude,
+    /// An Agent Client Protocol flavor.
+    Acp(acp::Flavor),
 }
 
 impl DriverKind {
@@ -45,6 +48,9 @@ impl DriverKind {
         match self {
             Self::Codex => "AghdCodex",
             Self::Claude => "AghdClaude",
+            Self::Acp(acp::Flavor::Grok) => "AghdGrok",
+            Self::Acp(acp::Flavor::Local) => "AghdAcpLocal",
+            Self::Acp(acp::Flavor::Registry) => "AghdAcpRegistry",
         }
     }
 
@@ -54,6 +60,9 @@ impl DriverKind {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
+            Self::Acp(acp::Flavor::Grok) => "grok",
+            // the instance names the command
+            Self::Acp(_) => "",
         }
     }
 }

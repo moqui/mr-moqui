@@ -36,7 +36,8 @@ use moqui_lib::object::Value;
 use serde_json::json;
 
 use super::{
-    effects, supervisor, ACTIVE, APPROVAL, ATTEMPT, HARNESS_THREAD, INTERRUPTED, MAX_ATTEMPTS, RUN, SESSION, SUBMITTED,
+    effects, supervisor, ACTIVE, APPROVAL, ATTEMPT, HARNESS_THREAD, INTERRUPTED, MAX_ATTEMPTS, QUEUED, RUN, SESSION,
+    SUBMITTED,
 };
 use crate::change::{self, ChangeSpec};
 use crate::effect::{self, EffectSpec};
@@ -62,6 +63,8 @@ pub struct Report {
     pub restarted: usize,
     pub interrupted: usize,
     pub not_resumable: usize,
+    /// Threads whose queue waited with no active top-level run; each got a queue-next effect (plan NC-1).
+    pub queues: usize,
 }
 
 /// The action for an active run that lost its session. `turn_ref` is whether its last attempt has a harness turn
@@ -150,7 +153,53 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
         }
         recover_run(facade, run, continue_after, now, &mut report)?;
     }
+    for conversation_id in stalled_queues(facade)? {
+        effect::enqueue(
+            facade,
+            &EffectSpec {
+                effect_type: effects::QUEUE_NEXT.to_string(),
+                conversation_id: Some(conversation_id.clone()),
+                payload: json!({"threadId": conversation_id}),
+            },
+        )?;
+        report.queues += 1;
+    }
     Ok(report)
+}
+
+/// The threads whose queue waits with nothing to start it: a queued top-level run, no held queue, and no active
+/// top-level run. A child run (`parentRunId`) neither holds a queue nor waits in one (plan NC-1).
+///
+/// # Errors
+///
+/// A database error.
+pub fn stalled_queues(facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let mut statuses: Vec<Value> = ACTIVE.iter().map(|s| Value::string(*s)).collect();
+    statuses.push(Value::string(QUEUED));
+    let rows = facade
+        .find(RUN)?
+        .condition(Condition::is_in("statusId", statuses))
+        .condition(Condition::is_null("parentRunId"))
+        .order_by("conversationId", false)
+        .disable_authz()
+        .list()?;
+    let mut threads: std::collections::BTreeMap<String, (bool, bool, bool)> = std::collections::BTreeMap::new();
+    for row in rows.iter() {
+        let entry = threads
+            .entry(text_of(row, "conversationId").unwrap_or_default())
+            .or_default();
+        if text_of(row, "statusId").as_deref() == Some(QUEUED) {
+            entry.0 = true;
+            entry.2 |= text_of(row, "queueHeld").as_deref() == Some("Y");
+        } else {
+            entry.1 = true;
+        }
+    }
+    Ok(threads
+        .into_iter()
+        .filter(|(_, (queued, active, held))| *queued && !*active && !*held)
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// Whether a submitted run already waits on an open start effect: a pass before this one started it again.

@@ -127,7 +127,8 @@ fn a_dead_session_is_stopped_and_its_run_starts_again() {
             sessions: 1,
             restarted: 1,
             interrupted: 0,
-            not_resumable: 1
+            not_resumable: 1,
+            queues: 0
         }
     );
     assert_eq!(
@@ -187,4 +188,63 @@ fn another_members_session_is_left_alone() {
         text_of(&one(&facade, SESSION, "harnessSessionId", "S1"), "statusId").as_deref(),
         Some("AghsRunning")
     );
+}
+
+/// Plan NC-1 `queued_after_subagent`: a child run never holds the thread queue, so a queued run never waits with no
+/// active top-level run, whichever of the parent and the child ends first.
+#[test]
+fn queued_after_subagent() {
+    let facade = facade();
+    create(
+        &facade,
+        crate::shell::CONVERSATION,
+        &[("conversationId", "C2"), ("statusId", "AgcActive")],
+    );
+    let run = |id: &str, status: &str, parent: Option<&str>| {
+        let mut fields = vec![("runId", id), ("conversationId", "C2"), ("statusId", status)];
+        if let Some(parent) = parent {
+            fields.push(("parentRunId", parent));
+        }
+        create(&facade, RUN, &fields);
+    };
+    let set = |id: &str, status: &str| {
+        let mut row = one(&facade, RUN, "runId", id);
+        row.set("statusId", Value::string(status));
+        row.update(&facade).unwrap();
+    };
+    // the parent turn starts a subagent, and a message is queued at once
+    run("P", WORKING, None);
+    run("K", WORKING, Some("P"));
+    run("Q", QUEUED, None);
+    assert_eq!(stalled_queues(&facade).unwrap(), Vec::<String>::new());
+    // the parent ends while the child runs: the queue must start
+    set("P", "AgrCompleted");
+    assert_eq!(stalled_queues(&facade).unwrap(), vec!["C2".to_string()]);
+    let report = recover(&facade, "node-a", true).unwrap();
+    assert_eq!(report.queues, 1);
+    let effects = facade
+        .find("moqui.agent.code.AgentCodeEffect")
+        .unwrap()
+        .eq("effectType", Value::string(effects::QUEUE_NEXT))
+        .disable_authz()
+        .list()
+        .unwrap();
+    assert_eq!(effects.iter().count(), 1);
+    // the child ends last: nothing changes for the queue
+    set("K", "AgrCompleted");
+    assert_eq!(stalled_queues(&facade).unwrap(), vec!["C2".to_string()]);
+    // the child ends first, then the parent
+    set("Q", "AgrCompleted");
+    run("P2", WORKING, None);
+    run("K2", WORKING, Some("P2"));
+    run("Q2", QUEUED, None);
+    set("K2", "AgrCompleted");
+    assert_eq!(stalled_queues(&facade).unwrap(), Vec::<String>::new());
+    set("P2", "AgrCompleted");
+    assert_eq!(stalled_queues(&facade).unwrap(), vec!["C2".to_string()]);
+    // a held queue waits on purpose
+    let mut row = one(&facade, RUN, "runId", "Q2");
+    row.set("queueHeld", Value::string("Y"));
+    row.update(&facade).unwrap();
+    assert_eq!(stalled_queues(&facade).unwrap(), Vec::<String>::new());
 }

@@ -157,6 +157,7 @@ fn runs(call: &Call<'_>, statuses: &[&str]) -> Result<Vec<EntityValue>, CommandE
         .find(RUN)
         .and_then(|find| {
             find.eq("conversationId", Value::string(call.thread_id()))
+                .condition(Condition::is_null("parentRunId"))
                 .condition(Condition::is_in(
                     "statusId",
                     statuses.iter().map(|status| Value::string(*status)).collect(),
@@ -245,7 +246,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             }
         }
     };
-    // only this thread's own runs hold the queue: a subagent's run is in its own thread and never does (plan NC-1)
+    // only this thread's own top-level runs hold the queue; a child run (parentRunId) never does (plan NC-1)
     let active = runs(call, ACTIVE)?;
     let active_id = active.first().and_then(|row| text_of(row, "runId"));
     let queued = runs(call, &[QUEUED])?;

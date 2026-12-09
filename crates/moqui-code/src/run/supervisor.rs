@@ -33,6 +33,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::json;
@@ -152,6 +153,10 @@ pub fn driver_of(enum_id: &str) -> Option<&'static dyn HarnessDriver> {
     match enum_id {
         "AghdClaude" => Some(&ClaudeDriver),
         "AghdCodex" => Some(&CodexDriver),
+        "AghdGrok" => Some(&crate::driver::acp::GROK),
+        "AghdAcpLocal" => Some(&crate::driver::acp::LOCAL),
+        "AghdAcpRegistry" => Some(&crate::driver::acp::REGISTRY),
+        // Kiro is dropped on purpose (plan 21b-3 §1); the other flavors wait for their qualification
         _ => None,
     }
 }
@@ -257,6 +262,7 @@ fn requeue(facade: &EntityFacade, run_id: &str, conversation_id: &str) -> Result
             .find(RUN)?
             .eq("conversationId", Value::string(conversation_id))
             .eq("statusId", Value::string(QUEUED))
+            .condition(Condition::is_null("parentRunId"))
             .order_by("queueOrderKey", false)
             .limit(1)
             .disable_authz()
@@ -277,6 +283,7 @@ fn take_next(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Stri
             .find(RUN)?
             .eq("conversationId", Value::string(conversation_id))
             .eq("statusId", Value::string(QUEUED))
+            .condition(Condition::is_null("parentRunId"))
             .order_by("queueOrderKey", false)
             .for_update(true)
             .disable_authz()
