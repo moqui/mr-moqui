@@ -30,6 +30,7 @@ pub mod effect;
 pub mod egress;
 pub mod environment;
 pub mod host;
+pub mod limits;
 pub mod order_key;
 pub mod run;
 pub mod scopes;
@@ -113,5 +114,7 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
     }
 }
 
+#[cfg(test)]
+mod limits_tests;
 #[cfg(test)]
 mod parity_tests;

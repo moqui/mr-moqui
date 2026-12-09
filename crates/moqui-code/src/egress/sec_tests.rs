@@ -159,8 +159,12 @@ struct Fixture {
 }
 
 fn fixture_with(issuer: FakeIssuer) -> Fixture {
+    fixture_on(issuer, ledger())
+}
+
+fn fixture_on(issuer: FakeIssuer, limits: Arc<crate::limits::Ledger>) -> Fixture {
     let cli = FakeCli::default();
-    let broker = Broker::new(KEY.to_vec(), Box::new(issuer), Box::new(cli.clone()));
+    let broker = Broker::new(KEY.to_vec(), Box::new(issuer), Box::new(cli.clone()), limits);
     let grant = broker.seal(Grant {
         run_id: "run-1".into(),
         attempt: 1,
@@ -182,6 +186,10 @@ fn fixture_with(issuer: FakeIssuer) -> Fixture {
         grant,
         caller,
     }
+}
+
+fn ledger() -> Arc<crate::limits::Ledger> {
+    Arc::new(crate::limits::Ledger::seed().unwrap())
 }
 
 fn fixture() -> Fixture {
@@ -627,6 +635,7 @@ fn sec10_an_altered_grant_runs_nothing() {
         b"other key".to_vec(),
         Box::new(FakeIssuer::default()),
         Box::new(FakeCli::default()),
+        ledger(),
     );
     f.grant = other.seal(f.grant.clone());
     refused(&f, "gh.pr.view", &sample("gh.pr.view"), None, &Refusal::BadGrant);
@@ -761,4 +770,57 @@ fn sec10_no_registered_operation_reads_or_mints_a_credential() {
             op.id
         );
     }
+}
+
+/// CAP-01 on the broker: a removed limit row blocks the call before any command runs.
+#[test]
+fn cap01_a_broker_call_with_no_limit_row_is_refused_before_it_runs() {
+    use crate::limits::{Actor, LimitKey};
+    let limits = ledger();
+    let f = fixture_on(FakeIssuer::default(), Arc::clone(&limits));
+    assert!(f
+        .broker
+        .call(&f.caller, &f.grant, "gh.pr.view", &sample("gh.pr.view"), None)
+        .is_ok());
+    let admin = Actor::Person {
+        user_id: "ops".into(),
+        may_raise: false,
+    };
+    let key = LimitKey::new("broker", "cell", "*", "in-flight");
+    limits.change(&key, None, &admin, "CAP-01 probe").unwrap();
+    let ran = f.cli.ran().len();
+    let got = f
+        .broker
+        .call(&f.caller, &f.grant, "gh.pr.view", &sample("gh.pr.view"), None);
+    assert!(matches!(got, Err(Refusal::Limit(_))), "{got:?}");
+    assert_eq!(f.cli.ran().len(), ran, "a command ran with no limit row");
+}
+
+/// CAP-02 on the broker: a flood from one run stops at the run's window bound, and each call releases its in-flight
+/// slot.
+#[test]
+fn cap02_a_broker_flood_stops_at_the_run_window_and_frees_each_slot() {
+    use crate::limits::LimitKey;
+    let limits = ledger();
+    let f = fixture_on(FakeIssuer::default(), Arc::clone(&limits));
+    let per_run = limits
+        .catalog()
+        .row(&LimitKey::new("broker", "run", "*", "calls"))
+        .unwrap()
+        .value;
+    let mut admitted = 0;
+    for _ in 0..per_run + 5 {
+        match f
+            .broker
+            .call(&f.caller, &f.grant, "gh.pr.view", &sample("gh.pr.view"), None)
+        {
+            Ok(_) => admitted += 1,
+            Err(Refusal::Limit(_)) => {}
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(admitted, per_run);
+    assert_eq!(f.cli.ran().len() as u64, per_run);
+    assert_eq!(limits.held(&LimitKey::new("broker", "cell", "*", "in-flight")), 0);
+    assert_eq!(limits.open(), 0);
 }

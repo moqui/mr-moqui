@@ -26,6 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use moqui_lib::error::Error;
 
@@ -50,7 +51,37 @@ pub fn ref_name(conversation_id: &str, ordinal: i64) -> String {
     format!("refs/moqui/checkpoints/{conversation_id}/{ordinal}")
 }
 
+/// The most `git` processes checkpoints run at once on this server (catalog row `execution/git-processes`). A
+/// caller over the limit waits for a slot on a condition variable.
+pub const MAX_GIT: usize = 8;
+
+static GIT_OPEN: Mutex<usize> = Mutex::new(0);
+static GIT_FREE: Condvar = Condvar::new();
+
+struct GitSlot;
+
+impl GitSlot {
+    fn take() -> Self {
+        let mut open = GIT_OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        while *open >= MAX_GIT {
+            open = GIT_FREE.wait(open).unwrap_or_else(PoisonError::into_inner);
+        }
+        *open += 1;
+        Self
+    }
+}
+
+impl Drop for GitSlot {
+    fn drop(&mut self) {
+        let mut open = GIT_OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        *open = open.saturating_sub(1);
+        GIT_FREE.notify_one();
+    }
+}
+
 pub(crate) fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, Error> {
+    let _slot = GitSlot::take();
+    // limit: checkpoint.git (MAX_GIT)
     let mut command = Command::new("git");
     command
         .current_dir(root)

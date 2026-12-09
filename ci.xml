@@ -33,6 +33,11 @@ along with this software (see the LICENSE.md file). If not, see
             <step run="cargo deny --log-level error check bans licenses sources"/>
             <step run="scripts/check-versions.py --self-test"/>
             <step run="scripts/check-versions.py"/>
+            <!-- Agent Code: the resource limit catalog against the code (CAP-01) and the D80 coverage manifest -->
+            <step run="scripts/check-limits.py --self-test"/>
+            <step run="scripts/check-limits.py"/>
+            <step run="scripts/check-coverage.py --self-test"/>
+            <step run="scripts/check-coverage.py"/>
         </job>
         <job name="framework" image="moqui-build" pool="linux" timeout-minutes="180">
             <cache key="cargo-test-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>

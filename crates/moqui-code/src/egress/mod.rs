@@ -37,7 +37,7 @@ pub mod scan;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use moqui_lib::sigv4::{hex, hmac, sha256_hex};
 use moqui_lib::sync::lock;
@@ -299,6 +299,7 @@ pub struct Spawn;
 impl Exec for Spawn {
     fn run(&self, program: &str, args: &[String], env: &[(String, String)]) -> Result<Output, String> {
         use std::process::{Command, Stdio};
+        // limit: broker.call (reserved in Broker::call before this runs)
         let out = Command::new(program)
             .args(args)
             .env_clear()
@@ -352,6 +353,8 @@ pub enum Refusal {
     Upstream,
     /// A result or an argument holds a credential value.
     Withheld,
+    /// The limit catalog refused the call (plan 34 section 1): no row, or the run or cell is at its bound.
+    Limit(String),
 }
 
 impl fmt::Display for Refusal {
@@ -370,6 +373,7 @@ impl fmt::Display for Refusal {
             Self::NoCredential => f.write_str("the broker has no credential for this tool"),
             Self::Upstream => f.write_str("the operation failed"),
             Self::Withheld => f.write_str("the result was withheld: it holds a credential value"),
+            Self::Limit(text) => write!(f, "over a resource limit: {text}"),
         }
     }
 }
@@ -381,6 +385,7 @@ pub struct Broker {
     key: Vec<u8>,
     issuer: Box<dyn Issuer>,
     exec: Box<dyn Exec>,
+    limits: Arc<crate::limits::Ledger>,
     used: Mutex<HashSet<String>>,
     audit: Mutex<Vec<String>>,
 }
@@ -392,13 +397,15 @@ impl fmt::Debug for Broker {
 }
 
 impl Broker {
-    /// A broker with its sealing key, issuer and command runner.
+    /// A broker with its sealing key, issuer, command runner and the ledger that admits each call
+    /// ([`crate::limits::BROKER_CALL`]).
     #[must_use]
-    pub fn new(key: Vec<u8>, issuer: Box<dyn Issuer>, exec: Box<dyn Exec>) -> Self {
+    pub fn new(key: Vec<u8>, issuer: Box<dyn Issuer>, exec: Box<dyn Exec>, limits: Arc<crate::limits::Ledger>) -> Self {
         Self {
             key,
             issuer,
             exec,
+            limits,
             used: Mutex::default(),
             audit: Mutex::default(),
         }
@@ -513,6 +520,22 @@ impl Broker {
             Run::Json(argv) => (argv(&checked), None),
             Run::Url(argv, prefix) => (argv(&checked), Some(prefix)),
         };
+        // One in-flight slot and one call in the window, for the cell and the run. A write's retry under the same
+        // approval reuses its booking.
+        let effect_key = approval.map(|a| format!("broker:{}", a.nonce)).unwrap_or_default();
+        let chain = [
+            crate::limits::Scope::cell(),
+            crate::limits::Scope::new("run", &caller.run_id),
+        ];
+        let asks = [
+            crate::limits::Ask::work("in-flight", 1),
+            crate::limits::Ask::work("calls", 1),
+        ];
+        let booking = self
+            .limits
+            .reserve(&crate::limits::BROKER_CALL, &chain, &asks, &effect_key, caller.now)
+            .map_err(|refusal| Refusal::Limit(refusal.to_string()))?;
+        let _held = Held(&self.limits, booking.id);
         let credential = self.issuer.issue(op.tool).map_err(|_| Refusal::NoCredential)?;
         let mut held = held;
         held.extend(credential.env.iter().map(|(_, v)| v.clone()));
@@ -564,6 +587,15 @@ impl Broker {
             return Err(Refusal::ApprovalUsed);
         }
         Ok(())
+    }
+}
+
+/// Releases a broker booking when the call ends.
+struct Held<'a>(&'a crate::limits::Ledger, String);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.release(&self.1);
     }
 }
 

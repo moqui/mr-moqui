@@ -63,6 +63,8 @@ pub struct LaunchSpec {
 pub enum HostError {
     /// `max_sessions` processes run already.
     Full(usize),
+    /// The limit catalog refused the session (plan 34 section 1): no row, a zero row or a full one.
+    Limit(String),
     /// The program could not be started.
     Spawn(String),
 }
@@ -71,6 +73,7 @@ impl std::fmt::Display for HostError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Full(max) => write!(f, "{max} harness sessions run already on this server"),
+            Self::Limit(text) => write!(f, "the harness did not start: {text}"),
             Self::Spawn(text) => write!(f, "the harness did not start: {text}"),
         }
     }
@@ -96,6 +99,7 @@ pub struct ProcessHost {
     stop_grace: Duration,
     open: Arc<AtomicUsize>,
     launcher: Option<Launcher>,
+    limits: Option<Arc<crate::limits::Ledger>>,
 }
 
 impl std::fmt::Debug for ProcessHost {
@@ -104,6 +108,7 @@ impl std::fmt::Debug for ProcessHost {
             .field("log_dir", &self.log_dir)
             .field("max_sessions", &self.max_sessions)
             .field("launcher", &self.launcher.is_some())
+            .field("limits", &self.limits.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -138,11 +143,14 @@ pub enum Recv {
     Closed,
 }
 
-struct Slot(Arc<AtomicUsize>);
+struct Slot(Arc<AtomicUsize>, Option<(Arc<crate::limits::Ledger>, String)>);
 
 impl Drop for Slot {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+        if let Some((ledger, booking)) = &self.1 {
+            ledger.release(booking);
+        }
     }
 }
 
@@ -155,7 +163,16 @@ impl ProcessHost {
             stop_grace: STOP_GRACE,
             open: Arc::new(AtomicUsize::new(0)),
             launcher: None,
+            limits: None,
         }
+    }
+
+    /// The same host, but each spawn also reserves a session in `ledger` ([`crate::limits::HOST_SPAWN`]). With no
+    /// catalog row the spawn is refused.
+    #[must_use]
+    pub fn with_limits(mut self, ledger: Arc<crate::limits::Ledger>) -> Self {
+        self.limits = Some(ledger);
+        self
     }
 
     /// The same host, but each spawn calls `launcher` for the pipes and starts no process (pid 0, no log). The
@@ -191,7 +208,21 @@ impl ProcessHost {
         if taken.is_err() {
             return Err(HostError::Full(self.max_sessions));
         }
-        let slot = Slot(Arc::clone(&self.open));
+        let booking = match &self.limits {
+            None => None,
+            Some(ledger) => {
+                let ask = [crate::limits::Ask::work("sessions", 1)];
+                let chain = [crate::limits::Scope::cell()];
+                match ledger.reserve(&crate::limits::HOST_SPAWN, &chain, &ask, "", 0) {
+                    Ok(booking) => Some((Arc::clone(ledger), booking.id)),
+                    Err(refusal) => {
+                        self.open.fetch_sub(1, Ordering::SeqCst);
+                        return Err(HostError::Limit(refusal.to_string()));
+                    }
+                }
+            }
+        };
+        let slot = Slot(Arc::clone(&self.open), booking);
         if let Some(launcher) = &self.launcher {
             let pipes = launcher(spec)?;
             // a closed channel: there is no stderr copy to wait for
@@ -207,6 +238,7 @@ impl ProcessHost {
                 _slot: slot,
             });
         }
+        // limit: host.spawn
         let mut command = Command::new(&spec.program);
         command.args(&spec.args).current_dir(&spec.cwd);
         moqui_lib::env::limit_child_env(&mut command, &spec.pass_env);
@@ -272,6 +304,7 @@ pub fn log_path(log_dir: &Path, session_id: &str) -> PathBuf {
 fn read_lines(stdout: Option<std::process::ChildStdout>) -> Receiver<Line> {
     let (send, lines) = mpsc::channel();
     if let Some(stdout) = stdout {
+        // limit: host.spawn, host.output (MAX_LINE)
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
@@ -308,6 +341,7 @@ fn copy_log(stderr: Option<std::process::ChildStderr>, path: &Path) -> Receiver<
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // limit: host.spawn, host.output (MAX_LOG)
     let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
     std::thread::spawn(move || {
         // dropped on return, which closes the channel
@@ -335,6 +369,7 @@ fn copy_log(stderr: Option<std::process::ChildStderr>, path: &Path) -> Receiver<
 
 fn wait_for(mut child: Child) -> Receiver<ExitStatus> {
     let (send, exited) = mpsc::channel();
+    // limit: host.spawn
     std::thread::spawn(move || {
         if let Ok(status) = child.wait() {
             let _ = send.send(status);

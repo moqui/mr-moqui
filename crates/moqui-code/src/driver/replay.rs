@@ -287,6 +287,7 @@ impl Replay {
         }
         let (reader, writer) = std::io::pipe().map_err(|err| HostError::Spawn(err.to_string()))?;
         let (input_send, input) = mpsc::channel();
+        // limit: host.spawn (the fixture launcher runs inside ProcessHost::spawn, which counts the session)
         std::thread::spawn(move || {
             for line in BufReader::new(reader).lines() {
                 let Ok(line) = line else { return };
@@ -299,6 +300,7 @@ impl Replay {
         let (exit, exited) = mpsc::channel();
         self.update(|state| state.launches += 1);
         let replay = Arc::clone(self);
+        // limit: host.spawn
         std::thread::spawn(move || replay.play(part, &input, &out, &exit));
         Ok(Pipes {
             stdin: Box::new(writer),

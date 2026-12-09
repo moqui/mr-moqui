@@ -756,4 +756,36 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="clientIp" type="text-medium"/>
         <field name="logDate" type="date-time"/>
     </entity>
+
+    <!-- The resource limit catalog (plans/agent-code/34-Bottlenecks-Limits-Value.md sections 1 and 7, D74). Seed rows:
+        data/AgentCodeLimitData.xml. Checks: crates/moqui-code/src/limits.rs and scripts/check-limits.py. Writes stay on
+        operator identities: an agent cannot change a row. -->
+    <entity entity-name="ResourceLimit" package="moqui.agent.code" use="configuration" cache="never">
+        <description>One finite bound: a resource, a scope and a dimension. Zero is a hard zero. No row, no use.</description>
+        <field name="resourceType" type="id" is-pk="true"/>
+        <field name="scopeType" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"><description>A scope id, or * for every scope of the type.</description></field>
+        <field name="dimension" type="id" is-pk="true"/>
+        <field name="revision" type="number-integer"/>
+        <field name="settingKey" type="text-medium"/>
+        <field name="unit" type="id"/>
+        <field name="windowMs" type="number-integer"><description>0 for a concurrency bound; else the rate window.</description></field>
+        <field name="ownerRole" type="text-medium"/>
+        <field name="enforcementId" type="text-medium"/>
+        <field name="limitValue" type="number-integer"/>
+    </entity>
+    <entity entity-name="ResourceLimitChange" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The audit of each catalog change: who, why, the old and new value. Kept.</description>
+        <field name="changeId" type="id" is-pk="true"/>
+        <field name="resourceType" type="id"/>
+        <field name="scopeType" type="id"/>
+        <field name="scopeId" type="id"/>
+        <field name="dimension" type="id"/>
+        <field name="revision" type="number-integer"/>
+        <field name="oldValue" type="number-integer"/>
+        <field name="newValue" type="number-integer"/>
+        <field name="changedByUserId" type="id"/>
+        <field name="reason" type="text-long"/>
+        <field name="changeDate" type="date-time"/>
+    </entity>
 </entities>
