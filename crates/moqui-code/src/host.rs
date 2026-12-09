@@ -275,7 +275,7 @@ impl ProcessHost {
 
 /// Spawn, and spawn again a few times while exec fails with `ETXTBSY`: the binary is open for writing, by a CLI
 /// self-update or by another thread's fork that still holds a just-written file before its own exec.
-fn spawn_retrying(command: &mut Command) -> std::io::Result<Child> {
+pub(crate) fn spawn_retrying(command: &mut Command) -> std::io::Result<Child> {
     let busy = Some(rustix::io::Errno::TXTBSY.raw_os_error());
     let mut tries = 0;
     loop {

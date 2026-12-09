@@ -34,6 +34,7 @@ pub mod driver;
 pub mod effect;
 pub mod egress;
 pub mod environment;
+pub mod exec;
 pub mod host;
 pub mod limits;
 pub mod link;

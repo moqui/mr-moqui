@@ -102,6 +102,15 @@ pub const COMPUTE_JOURNAL: EntryPoint = EntryPoint {
     enforcer: "compute.ProcessAdapter",
 };
 
+/// One task command in the `work` container through `code-exec` ([`crate::exec`]): concurrent spawns per pod and the
+/// output bytes of one spawn.
+pub const EXEC_SPAWN: EntryPoint = EntryPoint {
+    id: "exec.spawn",
+    resource: "execution",
+    dimensions: &["spawns", "spawn-output-bytes"],
+    enforcer: "exec.CodeExec",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -109,11 +118,13 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     ENVIRONMENT_ID,
     BROKER_CALL,
     COMPUTE_JOURNAL,
+    EXEC_SPAWN,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
 pub const ENFORCERS: &[&str] = &[
     "host.ProcessHost",
+    "exec.CodeExec",
     "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",

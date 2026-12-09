@@ -10,6 +10,16 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The H4 pair (plan 02 §5.2): the command server of the `work` container and the shell shim of the `agent` container.
+# The sources are in src/exec, because the repository ignores every `bin` directory.
+[[bin]]
+name = "code-exec"
+path = "src/exec/code_exec_main.rs"
+
+[[bin]]
+name = "moqui-sh"
+path = "src/exec/moqui_sh_main.rs"
+
 [dependencies]
 moqui-core = { workspace = true }
 moqui-lib = { workspace = true, features = ["sigv4"] }
@@ -17,7 +27,7 @@ moqui-db = { workspace = true }
 getrandom = { workspace = true }
 inventory = { workspace = true }
 jiff = { workspace = true }
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "net", "event"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rust_decimal = { workspace = true }
