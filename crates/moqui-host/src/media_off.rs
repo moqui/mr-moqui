@@ -17,6 +17,8 @@
 //! source as it does with the feature, then answers `notAvailable`; the status says not built and the readiness check
 //! is ready. Everything else works as it does without media processing.
 
+#[path = "media/drain.rs"]
+pub(crate) mod drain;
 #[path = "media/expire.rs"]
 pub(crate) mod expire;
 #[path = "media/probe_cache.rs"]
@@ -160,6 +162,7 @@ pub fn compose(
     _output_location: &str,
     _progress: Option<ProgressHook>,
     _cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    _max_bytes: Option<u64>,
 ) -> Result<Transcoded, JobError> {
     Err(not_built())
 }

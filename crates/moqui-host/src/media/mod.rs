@@ -29,6 +29,7 @@
 
 pub(crate) mod cards;
 pub(crate) mod compose;
+pub(crate) mod drain;
 pub(crate) mod expire;
 pub(crate) mod jobdir;
 pub(crate) mod jobs;
@@ -60,6 +61,7 @@ pub use types::{
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 // a call recording composed into one video or its sound (plans/Media.md §2.4), and its playback variants removed
 pub use compose::compose;
+pub use cards::FONT_LICENSE;
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 pub use variant::remove_variants;
 

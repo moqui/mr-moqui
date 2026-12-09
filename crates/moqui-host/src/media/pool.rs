@@ -189,6 +189,8 @@ struct Running {
     /// Set by the caller to cancel the job: a `cancel` is sent at the job's next progress line, once.
     cancel: Option<Arc<AtomicBool>>,
     cancel_sent: bool,
+    /// Its time limit: the pool's, or the caller's (a long compose).
+    limit: Duration,
 }
 
 #[derive(Default)]
@@ -229,6 +231,7 @@ impl Worker {
         command: Command,
         progress: Option<ProgressFn>,
         cancel: Option<Arc<AtomicBool>>,
+        limit: Duration,
     ) -> Result<FromHelper, JobError> {
         let line = Request::new(job, command)
             .encode()
@@ -242,6 +245,7 @@ impl Worker {
             kill: None,
             cancel,
             cancel_sent: false,
+            limit,
         });
         // armed before the write: the answer may come before the write returns
         self.watch.job_started(job);
@@ -252,15 +256,12 @@ impl Worker {
                 "the media helper is not reading its input".to_string(),
             ));
         }
-        match answer.recv_timeout(self.config.job_timeout + self.config.answer_slack) {
+        match answer.recv_timeout(limit + self.config.answer_slack) {
             Ok(outcome) => outcome,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                 // the watchdog should have ended it: end it now. Not ready until the run ends (lost) and a new helper
                 // says hello, so no caller is given this one, still running the job marked to be killed.
-                let why = JobError::Timeout(format!(
-                    "the job passed its time limit ({} seconds)",
-                    self.config.job_timeout.as_secs()
-                ));
+                let why = JobError::Timeout(format!("the job passed its time limit ({} seconds)", limit.as_secs()));
                 let mut state = lock(&self.state);
                 state.ready = false;
                 if let Some(running) = state.running.as_mut() {
@@ -452,10 +453,10 @@ impl Layer for Worker {
         }
         let why = if let Some(stuck) = self.watch.hung() {
             JobError::Stuck(stuck)
-        } else if running.started.elapsed() >= self.config.job_timeout {
+        } else if running.started.elapsed() >= running.limit {
             JobError::Timeout(format!(
                 "the job passed its time limit ({} seconds)",
-                self.config.job_timeout.as_secs()
+                running.limit.as_secs()
             ))
         } else {
             return None;
@@ -641,11 +642,12 @@ impl Pool {
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
     ) -> Result<(T, FromHelper), JobError> {
-        self.run_cancellable(wait, base, prepare, progress, None)
+        self.run_cancellable(wait, base, prepare, progress, None, None)
     }
 
-    /// [`Pool::run`], and the job cancelled once `cancel` is set: the helper is told at the job's next progress line
-    /// and answers `cancelled` (a job not yet given its helper is not started).
+    /// [`Pool::run`], and the job cancelled once `cancel` is set: in the queue, by `prepare` between its steps, or by
+    /// the helper at the job's next progress line (it answers `cancelled`); with `time_limit` in place of the pool's
+    /// `job_timeout` (a long compose).
     pub(crate) fn run_cancellable<T>(
         &self,
         wait: Duration,
@@ -653,8 +655,10 @@ impl Pool {
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
         cancel: Option<Arc<AtomicBool>>,
+        time_limit: Option<Duration>,
     ) -> Result<(T, FromHelper), JobError> {
-        let worker = self.take_worker(wait.min(self.config.job_timeout))?;
+        let limit = time_limit.unwrap_or(self.config.job_timeout);
+        let worker = self.take_worker(wait.min(limit), cancel.as_deref())?;
         let outcome = prepare(worker.root.as_deref().unwrap_or(base)).and_then(|(made, command)| {
             if cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
                 return Err(JobError::Helper {
@@ -664,7 +668,7 @@ impl Pool {
             }
             let job = self.shared.job_id();
             worker
-                .execute(job, command, progress, cancel)
+                .execute(job, command, progress, cancel, limit)
                 .map(|answer| (made, answer))
         });
         lock(&worker.state).busy = false;
@@ -682,8 +686,9 @@ impl Pool {
         outcome
     }
 
-    /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`.
-    fn take_worker(&self, wait: Duration) -> Result<Arc<Worker>, JobError> {
+    /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`, and leaves
+    /// the queue once `cancel` is set.
+    fn take_worker(&self, wait: Duration, cancel: Option<&AtomicBool>) -> Result<Arc<Worker>, JobError> {
         let until = Instant::now() + wait;
         let mut queue = lock(&self.shared.queue);
         if queue.closed {
@@ -712,6 +717,15 @@ impl Pool {
             if queue.closed {
                 leave(&mut queue);
                 return Err(JobError::NotAvailable("media processing is stopping".to_string()));
+            }
+            if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+                leave(&mut queue);
+                drop(queue);
+                self.shared.notify();
+                return Err(JobError::Helper {
+                    code: "cancelled".to_string(),
+                    message: "the job was cancelled while it waited for a helper".to_string(),
+                });
             }
             if let Availability::Unavailable(why) = self.availability() {
                 leave(&mut queue);

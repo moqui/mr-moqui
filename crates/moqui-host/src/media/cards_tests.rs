@@ -98,4 +98,14 @@ fn initials_are_the_first_and_last_words_letters() {
     assert_eq!(initials("Bob · screen"), "BS");
     assert_eq!(initials("  "), "?");
     assert_eq!(initials("łukasz żak"), "ŁŻ");
+    // a script neither subset of the font holds: no glyphs, so a question mark rather than an empty circle
+    assert_eq!(initials("山田 太郎"), "?");
+    assert_eq!(initials("Ann 山田"), "?");
+}
+
+#[test]
+fn the_fonts_licence_travels_with_it() {
+    assert!(FONT_LICENSE.contains("SIL OPEN FONT LICENSE Version 1.1"));
+    assert!(FONT_LICENSE.contains("Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors"));
+    assert!(!FONT_LICENSE.contains("Italic"));
 }

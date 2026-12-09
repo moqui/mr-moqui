@@ -46,6 +46,8 @@ const WEIGHT: f32 = 600.0;
 
 static LATIN: &[u8] = include_bytes!("fonts/AtkinsonHyperlegibleNext-latin.ttf");
 static LATIN_EXT: &[u8] = include_bytes!("fonts/AtkinsonHyperlegibleNext-latin-ext.ttf");
+/// The font's copyright and licence (SIL OFL-1.1), which travel with every copy of it: the binary carries them here.
+pub const FONT_LICENSE: &str = include_str!("fonts/OFL.txt");
 
 /// The two subsets, at the text's weight; none when a font does not parse (a build fault, logged once).
 fn fonts() -> &'static [FontRef<'static>] {
@@ -179,7 +181,8 @@ pub(crate) fn label_png(name: &str) -> Vec<u8> {
     png(image)
 }
 
-/// A name's initials: the first letter of its first and last words, upper case; `?` for none.
+/// A name's initials: the first letter of its first and last words, upper case; `?` for none, or when the font has
+/// no glyph for them (a name in a script neither subset holds), so a card never shows an empty circle.
 pub(crate) fn initials(name: &str) -> String {
     let words: Vec<&str> = name
         .split(|c: char| c.is_whitespace() || c == '·')
@@ -191,7 +194,12 @@ pub(crate) fn initials(name: &str) -> String {
         [one] => first(one).into_iter().collect(),
         [one, .., last] => first(one).into_iter().chain(first(last)).collect(),
     };
-    letters.to_uppercase()
+    let letters = letters.to_uppercase();
+    if letters.chars().all(|c| glyph_of(c).is_some()) {
+        letters
+    } else {
+        "?".to_string()
+    }
 }
 
 /// A card's colour from the name: one of a few muted colours white text reads on, the same for the same name.

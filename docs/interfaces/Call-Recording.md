@@ -104,24 +104,32 @@ Recordings screen offers the files to download.
   the cameras in a grid, or with `layout` `screenLarge` (the screen's default) a screen share large and the cameras in a
   strip; each segment at its `startOffsetMs` plus the time inside its file; the name under each picture, and a person's
   card (their published avatar, else their initials on a colour, with the name) wherever they have no picture, never
-  made-up frames; the mixed audio as the sound. WebM (VP9, Opus) at 1280 x 720; MP4 (H.264, AAC) with `format` `mp4`
+  made-up frames; the mixed audio as the sound. Only people with a camera or a screen share have a tile: someone who
+  only spoke is heard in the mix. More than 16 tiles at once is refused (`tooManyPeople`; export the sound instead),
+  and so is a recording over 7 h 58 min (`tooLong`: a compose's time limit is three times its length and five minutes,
+  at most a day). WebM (VP9, Opus) at 1280 x 720; MP4 (H.264, AAC) with `format` `mp4`
   only where the helper has them (`formatNotAvailable` otherwise). The server draws the names and cards as PNGs
   (moqui-host `src/media/cards.rs`, Atkinson Hyperlegible Next): the helper's FFmpeg has no text drawing.
 - **Export audio** (`exportKind` `audio`): the mixed audio of the periods, one after another, as MP3 (M4A with `mp4`
   where the helper has AAC).
 - **Who:** whoever may play the recording (its owner and the call's hosts); anyone else gets "not found". A recording
   still going is refused (`notAllowed`).
-- **Where it goes:** the requester's personal drive (My files), folder `Call recordings`, as a file of their own
-  (`upload#Resource`, keeping both on a name already there), counted against its quota. An export that would not fit
-  is refused before it starts (`quotaFull`, from what it is expected to take: 1.5 Mbit/s of video, 160 kbit/s of
-  audio), and checked again with its real size before it is saved.
-- **Asynchronous:** `export#Recording` writes a `CallRecordingExport` row and runs `run#RecordingExport` on a service
-  worker after its commit, as the requester; the helper's job waits in its queue up to `media@job-timeout-seconds`
-  and runs on a thread of its own while `compose#Recording` reports its progress to the row (`note#ExportProgress`)
-  every two seconds. `get#RecordingExports` lists the user's exports with their state (pending, running, done,
-  failed), progress and saved file; the Recordings screen polls it while one is being made and offers the saved
-  file's download (`get#ExportFile`, its requester only). One export of a kind of a recording runs at a time for a
-  user (`exportRunning`).
+- **Where it goes:** the requester's personal drive (My files), folder `Call recordings`, as a file of their own (a
+  name no file there has), streamed into the drive from the helper's job directory, counted against its quota, and
+  indexed. An export that would not fit is refused before it starts (`quotaFull`, from what it is expected to take:
+  1.5 Mbit/s of video, 160 kbit/s of audio), and its real size is checked against the room left before it is
+  written.
+- **Asynchronous:** `export#Recording` writes a waiting `CallRecordingExport` row and wakes the exports' drain after
+  its commit (MediaServices `drain#RecordingExports`): one thread of the server that claims the waiting exports oldest
+  first (`claim#RecordingExport`) and runs each (`run#RecordingExport`) on a framework thread of its own as its
+  requester, at most `media@workers` at once, never on a service worker. An export waits at most a minute for a
+  helper; when every helper is busy it waits again and the drain tries later. `compose#Recording` reports its
+  progress to the row (`note#ExportProgress`) every two seconds. `get#RecordingExports` lists the user's exports with
+  their state (pending, running, done, failed), progress and saved file; the Recordings screen polls it while one is
+  being made and offers the saved file's download (`get#ExportFile`, its requester only). A user has one export
+  waiting or running at a time, of any recording (`exportRunning`). Any failure marks the export failed with its
+  reason and removes what it wrote; the hourly `expire#Recordings` fails an export that waited a day or ran past its
+  time limit (a server stopped under it, `stale`) and wakes the drain for the exports still waiting.
 - **Playback where Ogg Opus or VP8 does not play** (older Safari): the screen asks for each segment's `web-audio`
   (MP3) or `web-video` variant (`get#RecordingVariant`, the same access, made on demand by `get#MediaVariant` and
   kept); where that fails too (no helper, or a browser that plays neither VP9 nor the helper's MP4) the page says so

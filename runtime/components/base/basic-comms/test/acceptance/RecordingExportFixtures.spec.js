@@ -1,7 +1,8 @@
 // The recording export walk's fixtures (test/acceptance/client/RecordingExportWalk, plans/Media.md §2.4, M4): a stopped
 // call recording john.doe made of three people, two periods, from the tiny files of fixtures/recording (VP8 WebM cameras
 // and a screen share of flat greys, Ogg Opus; made with FFmpeg for this walk). Period 1 (6 s): Ann's camera (a white
-// flash at 2.0 s), Bob's camera from 0.5 s with a gap from 1.5 s to 5.0 s, Cy's microphone and no camera; the mix has a
+// flash at 2.0 s), Bob's camera from 0.5 s with a gap from 1.5 s to 5.0 s, Cy's microphone and no camera (heard in the
+// mix, no tile); the mix has a
 // tone at 2.0 s. Period 2 (4 s): Cy shares a screen, Ann's camera (a flash at 1.5 s), Bob's camera; the mix a tone at
 // 1.5 s. Each file's own timestamps start at 0, as the recorder writes them. Made again on each run.
 const SESSION = "REC_WALK_SESSION"

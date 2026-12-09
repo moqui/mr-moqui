@@ -2,7 +2,7 @@ AtkinsonHyperlegibleNext-latin.ttf and AtkinsonHyperlegibleNext-latin-ext.ttf ar
 latin and latin-ext WOFF2 files of the npm package @fontsource-variable/atkinson-hyperlegible-next 5.3.0 decoded
 to TrueType, unchanged otherwise. The font reserves no font name. Its licence follows.
 
-Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next) AtkinsonHyperlegibleNext-Italic[wght].ttf: Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next)
+Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

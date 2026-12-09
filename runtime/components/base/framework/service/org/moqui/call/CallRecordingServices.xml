@@ -36,7 +36,8 @@ along with this software (see the LICENSE.md file). If not, see
     (get#RecordingVariant).
 
     Refusals carry reasonCode: recordingOff, notFound, notAllowed, callEnded, notRecording, notSignedIn, notInCall,
-    mediaUnavailable; and for an export noSound, noVideo, notAvailable, formatNotAvailable, exportRunning, quotaFull. -->
+    mediaUnavailable; and for an export noSound, noVideo, notAvailable, formatNotAvailable, exportRunning, tooManyPeople,
+    tooLong, quotaFull. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- ========== The recording of a call ========== -->
@@ -245,10 +246,13 @@ along with this software (see the LICENSE.md file). If not, see
             pictures, a person's card where they have no picture, the mixed sound; WebM with VP9 and Opus, or MP4 with
             format mp4 where the helper has H.264 and AAC) or audio (the mixed sound as MP3, or M4A with mp4); period
             for one period, else all. Refused up front: noSound or noVideo, notAvailable (no media helper),
-            formatNotAvailable, exportRunning (one of the same kind is being made for this user), quotaFull (the
-            requester's personal drive has too little room for what the export is expected to take). Runs
-            asynchronously after the commit (run#RecordingExport): get#RecordingExports has its progress, and the file
-            is saved under "Call recordings" in the requester's personal drive, counted against its quota.</description>
+            formatNotAvailable, exportRunning (one of this user's exports is waiting or being made: one at a time),
+            tooManyPeople (a video with more than 16 people with a camera or a screen share at once; the audio export
+            still works), tooLong (over the 7 h 58 min a compose's day-long time limit allows), quotaFull (the
+            requester's personal drive has too little room for what the export is expected to take). Waits for the
+            exports' drain (MediaServices drain#RecordingExports, woken after the commit), which runs at most
+            media@workers at once, never on a service worker: get#RecordingExports has its progress, and the file is
+            written under "Call recordings" in the requester's personal drive, counted against its quota.</description>
         <in-parameters>
             <parameter name="callRecordingId" required="true"/>
             <parameter name="exportKind" default-value="video"><description>video or audio</description></parameter>
@@ -305,15 +309,30 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('recordingVariant', context))</script></actions>
     </service>
 
+    <service verb="claim" noun="RecordingExport" authenticate="false" allow-remote="false">
+        <description>Internal (the exports' drain, moqui-host src/media/drain.rs): the oldest waiting export whose
+            requester has none running, locked and marked running: callRecordingExportId and the requester's username,
+            or nothing.</description>
+        <out-parameters>
+            <parameter name="callRecordingExportId"/>
+            <parameter name="username"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('claimExport', context))</script></actions>
+    </service>
+
     <service verb="run" noun="RecordingExport" authenticate="false" allow-remote="false" transaction="ignore">
-        <description>Internal (export#Recording, after its commit, on a service worker as the requester): the export made
-            by MediaServices compose#Recording from the recording's stored segments (each segment's location, kind,
-            name, participant and offset, the people's names and their avatars where they published one), to a
-            temporary file, then saved to the requester's personal drive (upload#Resource, keeping both on a name already
-            there) when it fits its quota. No transaction, so none is held while the helper works. A recording deleted
-            meanwhile cancels it and nothing is saved.</description>
+        <description>Internal (the exports' drain, on a framework thread of its own as the requester): a claimed export
+            made by MediaServices compose#Recording from the recording's stored segments (the cameras, screen shares and
+            mix, each segment's location, kind, name, participant and offset; the names and small avatars of the people
+            with a tile) straight into the requester's personal drive under "Call recordings" (a name no file has),
+            streamed there and held to the room left in the drive, then indexed. No transaction, so none is held while
+            the helper works. Any failure marks the export failed with a reason and removes what it wrote; a recording
+            deleted meanwhile cancels it; requeue when every helper was busy (the export waits again).</description>
         <in-parameters><parameter name="callRecordingExportId" required="true"/></in-parameters>
-        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+            <parameter name="requeue" type="Boolean"/>
+        </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('runExport', context))</script></actions>
     </service>
 
@@ -343,12 +362,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="expire" noun="RecordingItem" authenticate="false" allow-remote="false">
-        <description>Internal: one item of expire#Recordings (itemKind retention, captions, stale, failedSegment or
-            orphanFiles).</description>
+        <description>Internal: one item of expire#Recordings (itemKind retention, captions, stale, failedSegment,
+            orphanFiles, or staleExport: an export waiting more than a day or running past its time limit, marked failed
+            and what it wrote removed).</description>
         <in-parameters>
             <parameter name="itemKind" required="true"/>
             <parameter name="callRecordingId"/>
             <parameter name="callRecordingSegmentId"/>
+            <parameter name="callRecordingExportId"/>
             <parameter name="location"/>
         </in-parameters>
         <out-parameters>

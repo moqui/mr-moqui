@@ -123,7 +123,8 @@ fn a_recording_is_laid_out_by_its_manifest() {
         .all(|period| period.layout == Layout::ScreenLarge));
     // the size even
     assert_eq!((compose.width, compose.height), (1280, 720));
-    // each segment at its offset, its kind and its person's tile; the mix with no pictures
+    // each segment at its offset, its kind and its person's tile; the mix with no pictures; the microphones not sent
+    // (ann is heard in the mix, bob, with no camera, has no tile)
     let first = &compose.periods[0].segments;
     let placed: Vec<(SegmentKind, u64, Option<&str>)> = first
         .iter()
@@ -134,19 +135,17 @@ fn a_recording_is_laid_out_by_its_manifest() {
         vec![
             (SegmentKind::Camera, 0, Some("p1")),
             (SegmentKind::Camera, 31_000, Some("p1")),
-            (SegmentKind::Audio, 0, Some("p1")),
-            (SegmentKind::Audio, 12_500, Some("p2")),
             (SegmentKind::Camera, 250, Some("p3")),
             (SegmentKind::Screen, 5_000, Some("p3")),
             (SegmentKind::Mix, 0, Some("mix")),
         ]
     );
-    assert!(first[6].label.is_none() && first[6].avatar.is_none());
-    // a label per name (ann, bob, cy, cy's screen) and a card per person, each drawn once and shared
+    assert!(first[4].label.is_none() && first[4].avatar.is_none());
+    // a label per name (ann, cy, cy's screen) and a card per person with a tile, each drawn once and shared
     assert_eq!(first[0].label, first[1].label);
-    assert_eq!(first[0].avatar, first[2].avatar);
-    assert_eq!(first[4].avatar, first[5].avatar);
-    assert_ne!(first[4].label, first[5].label);
+    assert_eq!(first[0].avatar, first[1].avatar);
+    assert_eq!(first[2].avatar, first[3].avatar);
+    assert_ne!(first[2].label, first[3].label);
     assert_eq!(compose.periods[1].segments[0].avatar, first[0].avatar);
     let labels = put
         .pictures
@@ -158,9 +157,9 @@ fn a_recording_is_laid_out_by_its_manifest() {
         .iter()
         .filter(|(name, _)| name.starts_with("card-"))
         .count();
-    assert_eq!((labels, cards), (4, 3));
-    // every source copied once
-    assert_eq!(put.sources.len(), 9);
+    assert_eq!((labels, cards), (3, 2));
+    // every source sent copied once
+    assert_eq!(put.sources.len(), 7);
     // the request passes the protocol's checks (tiles, names, offsets)
     let line = moqui_media::proto::Request::new(1, moqui_media::proto::Command::Compose(compose.clone()))
         .encode()
@@ -224,4 +223,84 @@ fn a_long_name_is_cut_to_the_protocols_most() {
     .unwrap();
     let name = &compose.periods[0].segments[0].name;
     assert!(name.len() <= MAX_NAME && name.chars().all(|c| c == 'é'));
+}
+
+#[test]
+fn more_people_with_a_camera_than_a_video_lays_out_are_refused_and_names_lose_control_characters() {
+    let mut crowded = export();
+    crowded.periods[0].parts = (0..=MAX_TILES)
+        .map(|n| {
+            part(
+                &format!("db://r/c{n}.webm"),
+                PartKind::Camera,
+                "Someone",
+                &format!("q{n}"),
+                0,
+                1000,
+            )
+        })
+        .chain(std::iter::once(part(
+            "db://r/m.ogg",
+            PartKind::Mix,
+            "Everyone",
+            "mix",
+            0,
+            1000,
+        )))
+        .collect();
+    let refused = request(
+        &crowded,
+        &mut Put::default(),
+        dirs(),
+        "/job/work/recording.webm".to_string(),
+        Preset::WebVideo,
+        TranscodeParams::default(),
+    );
+    assert!(matches!(refused, Err(JobError::Refused(_))));
+    // their sound alone is made
+    crowded.audio_only = true;
+    assert!(request(
+        &crowded,
+        &mut Put::default(),
+        dirs(),
+        "/job/work/recording.mp3".to_string(),
+        Preset::WebAudio,
+        TranscodeParams::default(),
+    )
+    .is_ok());
+    // a display name's control characters go before the name reaches the helper
+    let mut named = export();
+    named.periods[0].parts[0].name = "\u{7}Ann\nLee\u{1b}[31m ".to_string();
+    named.periods[0].parts[0].participant = Some("p1\r".to_string());
+    let compose = request(
+        &named,
+        &mut Put::default(),
+        dirs(),
+        "/job/work/recording.webm".to_string(),
+        Preset::WebVideo,
+        TranscodeParams::default(),
+    )
+    .unwrap();
+    let segment = &compose.periods[0].segments[0];
+    assert_eq!(segment.name, "Ann Lee [31m");
+    assert_eq!(segment.participant.as_deref(), Some("p1"));
+    assert_eq!(clean("\t\u{0}", MAX_NAME), "");
+}
+
+#[test]
+fn a_composes_time_limit_scales_with_the_recording() {
+    let half_hour = std::time::Duration::from_secs(1800);
+    // a short recording: the job time limit
+    assert_eq!(compose_time_limit(60_000, half_hour), half_hour);
+    // an hour: three hours and five minutes
+    assert_eq!(
+        compose_time_limit(3_600_000, half_hour),
+        std::time::Duration::from_secs(3 * 3600 + 300)
+    );
+    // never over a day; the longest allowed fits it
+    assert_eq!(
+        compose_time_limit(u64::MAX, half_hour),
+        std::time::Duration::from_secs(24 * 3600)
+    );
+    assert!(compose_time_limit(MAX_COMPOSE_MS, half_hour) <= std::time::Duration::from_secs(24 * 3600));
 }

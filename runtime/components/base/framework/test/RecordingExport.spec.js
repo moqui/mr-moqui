@@ -3,7 +3,9 @@
 // export, anyone else gets "not found"); a full personal drive refuses an export up front (quotaFull); with no media
 // helper an export is refused notAvailable and a playback variant answers notAvailable, so the page offers the files;
 // compose#Recording is only for a caller that checked access; and deleting the recording removes its exports, a file
-// already saved to the owner's Files staying there. The recording's rows are made here; the composing itself is the
+// already saved to the owner's Files staying there; an export that fails is marked failed, one that will not end is
+// failed by the hourly job, a user has one export at a time, and a video of more people with a camera than a video
+// lays out is refused (tooManyPeople). The recording's rows are made here; the composing itself is the
 // helper's (mr-gpl-helper tests/media.rs) and the Compose request moqui-host's (src/media/compose_tests.rs).
 // Run: ./moq test framework --spec RecordingExport
 const P = "REC_EXP_"
@@ -15,6 +17,7 @@ const SESSION = P + "SESSION"
 const REC = P + "REC"
 const ROOT = "dbresource://moqui/call/recording/" + REC
 const EXPORT = "moqui.call.CallRecordingExport"
+const CROWD = P + "CROWD"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -57,8 +60,9 @@ function setQuota(userId, quotaBytes) {
 function cleanup() {
     sys(() => {
         for (const entity of [EXPORT, "moqui.call.CallRecordingSegment", "moqui.call.CallRecordingTrack"])
-            ec.entity.find(entity).condition("callRecordingId", REC).deleteAll()
-        ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).deleteAll()
+            ec.entity.find(entity).condition("callRecordingId", "in", [REC, CROWD]).deleteAll()
+        ec.entity.find(EXPORT).condition("userId", OWNER).deleteAll()
+        ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", "in", [REC, CROWD]).deleteAll()
         ec.entity.find("moqui.call.CallParticipant").condition("callSessionId", SESSION).deleteAll()
         ec.entity.find("moqui.call.CallSession").condition("callSessionId", SESSION).deleteAll()
         ec.resource.getLocationReference(ROOT).delete()
@@ -178,6 +182,90 @@ feature("compose#Recording is only for a caller that checked the recording's acc
     then({enabled, internal}) {
         enabled.reasonCode == "notAllowed" || !!enabled.thrown
         internal.reasonCode == "notAvailable"
+    }
+})
+
+feature("a user has one export at a time, and a video of more people with a camera than it lays out is refused", {
+    when() {
+        // seventeen people with a camera at once, and the mix
+        make("moqui.call.CallRecording", {callRecordingId: CROWD, callSessionId: SESSION, ownerUserId: OWNER, kindEnumId: "CrkPerTrack",
+            statusId: "CrsStopped", segmentPeriod: 1, startedDate: ec.user.nowTimestamp})
+        for (let n = 0; n <= 17; n++) {
+            const mix = n === 17
+            make("moqui.call.CallRecordingTrack", {callRecordingTrackId: `${CROWD}_${n}`, callRecordingId: CROWD,
+                trackKindEnumId: mix ? "CrtMix" : "CrtVideo", source: mix ? null : "camera", callParticipantId: mix ? null : `${CROWD}_P${n}`})
+            make("moqui.call.CallRecordingSegment", {callRecordingSegmentId: `${CROWD}_${n}`, callRecordingId: CROWD,
+                callRecordingTrackId: `${CROWD}_${n}`, segmentPeriod: 1, segmentSeq: 1, startOffsetMs: 0, durationMs: 1000,
+                contentLocation: `${ROOT}/CAM.webm`, contentType: mix ? "audio/ogg" : "video/webm", byteSize: 34, processingStatusId: "CrgStored"})
+        }
+        const crowdVideo = as(OWNER, "export#Recording", {callRecordingId: CROWD})
+        const crowdAudio = as(OWNER, "export#Recording", {callRecordingId: CROWD, exportKind: "audio"})
+        // one of the owner's exports waiting: another, of any recording, is refused
+        make(EXPORT, {callRecordingExportId: P + "WAITING", callRecordingId: CROWD, userId: OWNER, exportKind: "audio",
+            statusId: "CrePending", progress: 0, durationMs: 1000, createdDate: ec.user.nowTimestamp})
+        const second = as(OWNER, "export#Recording", {callRecordingId: REC})
+        const host = as(HOST, "export#Recording", {callRecordingId: REC})
+        sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", P + "WAITING").deleteAll())
+        return {crowdVideo, crowdAudio, second, host}
+    },
+    then({crowdVideo, crowdAudio, second, host}) {
+        crowdVideo.reasonCode == "tooManyPeople"
+        crowdAudio.reasonCode == "notAvailable"
+        second.reasonCode == "exportRunning"
+        // another user's export is theirs to ask for
+        host.reasonCode == "notAvailable"
+    }
+})
+
+feature("an export that fails is marked failed with its reason and what it wrote removed", {
+    when() {
+        // as the drain hands it over: claimed, running
+        make(EXPORT, {callRecordingExportId: P + "CLAIMED", callRecordingId: REC, userId: OWNER, exportKind: "video", layout: "grid",
+            format: "webm", statusId: "CreRunning", progress: 0, durationMs: 60000, createdDate: ec.user.nowTimestamp,
+            startedDate: ec.user.nowTimestamp})
+        const ran = as(OWNER, "run#RecordingExport", {callRecordingExportId: P + "CLAIMED"})
+        const row = sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", P + "CLAIMED").one())
+        const drive = sys(() => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", personalDrive(OWNER)).one())
+        const written = row.path ? sys(() => ec.resource.getLocationReference(`${drive.rootLocation}/${row.path}`).getExists()) : false
+        // not run twice
+        const again = as(OWNER, "run#RecordingExport", {callRecordingExportId: P + "CLAIMED"})
+        sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", P + "CLAIMED").deleteAll())
+        return {ran, statusId: row.statusId, reasonCode: row.reasonCode, ended: !!row.endedDate, written, again}
+    },
+    then({ran, statusId, reasonCode, ended, written, again}) {
+        ran.reasonCode == "notAvailable"
+        statusId == "CreFailed"
+        reasonCode == "notAvailable"
+        ended
+        written == false
+        !again.reasonCode
+    }
+})
+
+feature("the hourly job fails the exports that will not end", {
+    when() {
+        const twoDaysAgo = new Date(Date.now() - 2 * 86400000)
+        const minuteAgo = new Date(Date.now() - 60000)
+        make(EXPORT, {callRecordingExportId: P + "STUCK", callRecordingId: REC, userId: OWNER, exportKind: "video", statusId: "CreRunning",
+            progress: 0.3, durationMs: 60000, createdDate: twoDaysAgo, startedDate: twoDaysAgo})
+        make(EXPORT, {callRecordingExportId: P + "FORGOTTEN", callRecordingId: REC, userId: OWNER, exportKind: "audio", statusId: "CrePending",
+            progress: 0, durationMs: 60000, createdDate: twoDaysAgo})
+        make(EXPORT, {callRecordingExportId: P + "FRESH", callRecordingId: REC, userId: HOST, exportKind: "audio", statusId: "CreRunning",
+            progress: 0.1, durationMs: 60000, createdDate: minuteAgo, startedDate: minuteAgo})
+        sys(() => ec.service.sync().name("org.moqui.call.CallRecordingServices.expire#Recordings").call())
+        ec.message.clearErrors()
+        const state = id => sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", P + id).one())
+        const result = {stuck: state("STUCK"), forgotten: state("FORGOTTEN"), fresh: state("FRESH")}
+        sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", "in", [P + "STUCK", P + "FORGOTTEN", P + "FRESH"]).deleteAll())
+        return {stuck: [result.stuck.statusId, result.stuck.reasonCode], forgotten: [result.forgotten.statusId, result.forgotten.reasonCode],
+            fresh: result.fresh.statusId}
+    },
+    then({stuck, forgotten, fresh}) {
+        stuck[0] == "CreFailed"
+        stuck[1] == "stale"
+        forgotten[0] == "CreFailed"
+        forgotten[1] == "stale"
+        fresh == "CreRunning"
     }
 })
 

@@ -98,6 +98,7 @@ fn compose() -> Compose {
         width: 1280,
         height: 720,
         frame_rate: Some(30),
+        periods_file: None,
         preset: Preset::WebVideo,
         params: TranscodeParams::default(),
         output: abs("tmp/media/7/recording.webm"),
@@ -483,10 +484,11 @@ fn every_message_is_bounded() {
     let mut body = compose();
     body.periods.clear();
     assert!(check(Request::new(5, Command::Compose(body))).is_err());
+    // too many segments for the line itself (the most segments is checked of a periods file, below)
     let mut body = compose();
     let many = body.periods[0].segments[0].clone();
     body.periods[0].segments = vec![many; MAX_SEGMENTS + 1];
-    assert!(check(Request::new(5, Command::Compose(body))).is_err());
+    assert!(Request::new(5, Command::Compose(body)).encode().is_err());
     let mut body = compose();
     body.periods[0].segments[0].start_offset_ms = 200_000;
     assert!(check(Request::new(5, Command::Compose(body))).is_err());
@@ -702,4 +704,47 @@ fn the_agreed_version_must_be_ours() {
     with.encoders = vec!["libvpx-vp9".to_string()];
     assert!(with.encodes("libvpx-vp9"));
     assert!(!with.encodes("libx264"));
+}
+
+#[test]
+fn a_composes_periods_come_from_a_file_and_are_checked_as_a_lines_are() {
+    let check = |request: Request| Request::decode(&request.encode().unwrap()).map(|_| ());
+    let full = compose();
+    let periods = serde_json::to_vec(&full.periods).unwrap();
+    let mut body = full.clone();
+    body.periods = Vec::new();
+    body.periods_file = Some(abs("tmp/media/7/periods.json"));
+    // the line holds no periods, only the file inside the job's directories
+    assert!(check(Request::new(5, Command::Compose(body.clone()))).is_ok());
+    let mut outside = body.clone();
+    outside.periods_file = Some("/etc/periods.json".to_string());
+    assert!(check(Request::new(5, Command::Compose(outside))).is_err());
+    let mut both = body.clone();
+    both.periods = full.periods.clone();
+    assert!(check(Request::new(5, Command::Compose(both))).is_err());
+    // loaded, the request is the whole one
+    let mut loaded = body.clone();
+    loaded.load_periods(&periods).unwrap();
+    let mut expected = full.clone();
+    expected.periods_file = None;
+    assert_eq!(loaded, expected);
+    // a file that is not periods, breaks a rule, or is too large is refused
+    assert!(body.clone().load_periods(b"{}").is_err());
+    let mut bad = full.periods.clone();
+    bad[0].segments[0].input = "/etc/passwd".to_string();
+    assert!(body.clone().load_periods(&serde_json::to_vec(&bad).unwrap()).is_err());
+    let many = vec![full.periods[0].segments[0].clone(); MAX_SEGMENTS + 1];
+    let crowded = vec![Period {
+        duration_ms: 120_000,
+        layout: Layout::Grid,
+        segments: many,
+    }];
+    assert!(body
+        .clone()
+        .load_periods(&serde_json::to_vec(&crowded).unwrap())
+        .is_err());
+    assert!(body
+        .clone()
+        .load_periods(&vec![b' '; MAX_PERIODS_FILE as usize + 1])
+        .is_err());
 }

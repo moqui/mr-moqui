@@ -55,6 +55,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, expire_media_variants)?;
     moqui_core::rust_service!(map, compose_recording)?;
     moqui_core::rust_service!(map, remove_media_variants)?;
+    moqui_core::rust_service!(map, drain_recording_exports)?;
     Ok(())
 }
 
@@ -756,6 +757,10 @@ fn compose_recording(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         width,
         height,
     };
+    let max_bytes = match number(parameters, "maxBytes") {
+        Ok(most) => most,
+        Err(why) => return refuse("badRequest", &why),
+    };
     let progress_service = param(parameters, "progressService");
     let progress_parameters: BTreeMap<String, Value> = match parameters.get("progressParameters") {
         Some(Value::Map(map)) => map.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
@@ -774,10 +779,17 @@ fn compose_recording(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let job_output = output_location.clone();
     let spawned = std::thread::Builder::new()
         .name("moqui-media-compose".to_string())
-        .spawn(move || {
-            let made = super::compose(&job_factory, &export, &job_output, Some(hook), Some(job_cancel));
+        .spawn(moqui_core::context::framework_thread(move || {
+            let made = super::compose(
+                &job_factory,
+                &export,
+                &job_output,
+                Some(hook),
+                Some(job_cancel),
+                max_bytes,
+            );
             let _ = sender.send(made);
-        });
+        }));
     if let Err(error) = spawned {
         return outcome(&JobError::Failed(format!(
             "the compose job's thread did not start: {error}"
@@ -843,6 +855,12 @@ fn flag_of(value: &Value) -> bool {
 /// `remove#MediaVariants`: the playback variants (`presetList`, by default `web-audio` and `web-video`) made of a
 /// source, removed (a call recording's, when it is deleted).
 fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        return refuse(
+            "notAllowed",
+            "Variants are removed only for a caller that checked its access (authorization disabled)",
+        );
+    }
     let source = match source(parameters) {
         Ok(source) => source,
         Err(refused) => return refused,
@@ -867,4 +885,18 @@ fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out
         )])),
         Err(error) => outcome(&error),
     }
+}
+
+/// `drain#RecordingExports`: wakes the drain that runs the call recordings' exports ([`super::drain`]), started on a
+/// thread of its own when it is not running; answers at once. Only for a caller with authorization disabled
+/// (CallRecordingServices, after an export is asked for, and its hourly job).
+fn drain_recording_exports(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        return refuse(
+            "notAllowed",
+            "The exports' drain is woken only by the recording services (authorization disabled)",
+        );
+    }
+    super::drain::wake(&factory()?);
+    Ok(BTreeMap::new())
 }

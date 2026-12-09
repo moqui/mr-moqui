@@ -227,7 +227,11 @@ along with this software (see the LICENSE.md file). If not, see
             person's card (the avatar, else initials on a colour) where they have no picture, with the mix as the sound:
             WebM (VP9, Opus) at width x height (1280 x 720), or MP4 (H.264, AAC) with format mp4 from a helper that has
             them (else notAvailable). kind audio makes the mix alone: MP3, or M4A with mp4. The labels and cards are drawn
-            here (moqui-host src/media/cards.rs). The job runs on a thread of its own while this service calls
+            here (moqui-host src/media/cards.rs). Only people with a camera or a screen share have a tile (at most 16 a
+            period), microphones are heard in the mix; the periods go to the helper in a file of the job. The job waits
+            a minute at most for a helper (busy past it), and its time limit is three times the recording's length and
+            five minutes, at least media@job-timeout-seconds, at most a day; a longer recording is refused. The file is
+            streamed to outputLocation. The job runs on a thread of its own while this service calls
             progressService with progressParameters and fraction every two seconds; its answer cancel true cancels the
             job (reasonCode cancelled). No transaction. Answers as transcode#Media does.</description>
         <in-parameters>
@@ -238,6 +242,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="width" type="Integer" default="1280"/>
             <parameter name="height" type="Integer" default="720"/>
             <parameter name="outputLocation" required="true"/>
+            <parameter name="maxBytes" type="Long"><description>The room left where the file goes: a larger one is refused
+                (reasonCode refused) before it is stored</description></parameter>
             <parameter name="progressService"/>
             <parameter name="progressParameters" type="Map"/>
         </in-parameters>
@@ -260,7 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Remove the variants get#MediaVariant made of a source's current version with the presets of
             presetList (web-audio and web-video by default) and their default parameters, in either web format: a call
             recording's playback variants, removed before its files are deleted. removedCount. Nothing to remove in a
-            build without the media feature.</description>
+            build without the media feature. Only for a caller with authorization disabled (the recordings' delete).</description>
         <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
         <in-parameters><parameter name="presetList" type="List"/></in-parameters>
         <out-parameters>
@@ -268,6 +274,15 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
             <parameter name="message"/>
         </out-parameters>
+    </service>
+
+    <service verb="drain" noun="RecordingExports" type="rust" location="moqui_host::media::services::drain_recording_exports">
+        <description>Wake the call recordings' exports drain (moqui-host src/media/drain.rs), started on a thread of its
+            own when it is not running: it claims the waiting exports oldest first (CallRecordingServices
+            claim#RecordingExport, one running for each user) and runs each on a framework thread as its requester
+            (run#RecordingExport), at most media@workers at once, never on a service worker, and ends when none waits.
+            Answers at once. Only for a caller with authorization disabled (export#Recording after its commit,
+            expire#Recordings hourly).</description>
     </service>
 
     <service verb="get" noun="CachedProbes" type="rust" location="moqui_host::media::probe_cache::get_cached_probes" transaction="ignore">

@@ -1194,6 +1194,7 @@ fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_r
                 width: 640,
                 height: 360,
                 frame_rate: None,
+                periods_file: None,
                 preset: Preset::WebVideo,
                 params: TranscodeParams::default(),
                 output: dir.output("recording", "webm"),
@@ -1202,6 +1203,7 @@ fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_r
         },
         Some(progress),
         Some(Arc::clone(&cancel)),
+        None,
     );
     assert!(
         matches!(&outcome, Err(JobError::Helper { code, .. }) if code == "cancelled"),
@@ -1224,6 +1226,7 @@ fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_r
         |root| Ok((JobDir::new(root, 1024)?, Command::Shutdown)),
         None,
         Some(Arc::new(std::sync::atomic::AtomicBool::new(true))),
+        None,
     );
     assert!(matches!(early, Err(JobError::Helper { code, .. }) if code == "cancelled"));
     assert_eq!(fake.requests().len(), sent);
@@ -1251,4 +1254,75 @@ fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_r
         r#"{"periods": [{"segments": [{"location": "x", "kind": "hologram"}]}]}"#
     )
     .is_err());
+}
+
+#[test]
+fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time_limit_holds() {
+    let scratch = Scratch::new("queue-cancel");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    // the one helper held by a job that hangs
+    let first = {
+        let (pool, base) = (Arc::clone(&pool), base(&scratch));
+        let source = scratch.source("one.webm");
+        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+    };
+    wait_for("the first job runs", || pool.status().running == 1);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waiting = {
+        let (pool, base, cancel) = (Arc::clone(&pool), base(&scratch), Arc::clone(&cancel));
+        std::thread::spawn(move || {
+            pool.run_cancellable(
+                Duration::from_secs(5),
+                &base,
+                |root| Ok((JobDir::new(root, 1024)?, Command::Shutdown)),
+                None,
+                Some(cancel),
+                None,
+            )
+            .map(|_| ())
+        })
+    };
+    wait_for("the second waits", || pool.status().queued == 1);
+    let started = Instant::now();
+    cancel.store(true, Ordering::SeqCst);
+    let outcome = waiting.join().unwrap();
+    assert!(
+        matches!(&outcome, Err(JobError::Helper { code, .. }) if code == "cancelled"),
+        "{outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "left the queue at once, not at its wait's end"
+    );
+    pool.close();
+    assert!(first.join().unwrap().is_err());
+
+    // a caller's time limit in place of the pool's (10 s here)
+    let pool = start(&fake, config());
+    ready(&pool);
+    let started = Instant::now();
+    let outcome = pool.run_cancellable(
+        Duration::from_secs(5),
+        &base(&scratch),
+        |root| {
+            let dir = JobDir::new(root, 1024)?;
+            let probe = moqui_media::proto::Probe {
+                dirs: dir.dirs(),
+                input: dir.output("input", "webm"),
+            };
+            Ok((dir, Command::Probe(probe)))
+        },
+        None,
+        None,
+        Some(Duration::from_millis(300)),
+    );
+    assert!(
+        matches!(&outcome, Err(JobError::Timeout(_))),
+        "{:?}",
+        outcome.map(|_| ())
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    pool.close();
 }

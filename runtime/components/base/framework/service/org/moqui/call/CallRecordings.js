@@ -805,9 +805,19 @@ function expire() {
   if (root.getExists() && root.isDirectory()) {
     for (const dir of root.getDirectoryEntries().slice(0, 500)) orphans.push({ location: dir.getLocation() })
   }
+  const recovered = eachSafely('stale', stale) + eachSafely('failedSegment', failed) + eachSafely('orphanFiles', orphans) +
+    eachSafely('staleExport', staleExports())
+  // exports waiting since a restart: the drain is woken, and takes them
+  if (find(EXPORT).condition('statusId', 'CrePending').count() > 0) {
+    try {
+      ec.service.sync().name('org.moqui.media.MediaServices.drain#RecordingExports').disableAuthz().call()
+    } catch (err) {
+      ec.logger.warn(`Call recording exports' drain not woken: ${err && err.message ? err.message : err}`)
+    }
+  }
   return {
     deletedCount: eachSafely('retention', retention) + eachSafely('captions', [{}]),
-    recoveredCount: eachSafely('stale', stale) + eachSafely('failedSegment', failed) + eachSafely('orphanFiles', orphans),
+    recoveredCount: recovered,
   }
 }
 
@@ -831,6 +841,18 @@ function expireItem(p) {
     const recording = find(RECORDING).condition('callRecordingId', p.callRecordingId).forUpdate(true).one()
     if (!recording || !ACTIVE.includes(recording.statusId)) return { done: false }
     stopRecording(recording, ec.l10n.localize('The recorder stopped: the call ended or its media server stopped or restarted'), true)
+    return { done: true }
+  }
+  if (p.itemKind === 'staleExport') {
+    const row = find(EXPORT).condition('callRecordingExportId', p.callRecordingExportId).forUpdate(true).one()
+    if (!row || !EXPORT_ACTIVE.includes(row.statusId)) return { done: false }
+    if (row.driveId && row.path) {
+      const drive = one('moqui.resource.ResourceDrive', { driveId: row.driveId })
+      if (drive) dropFile(`${String(drive.rootLocation).replace(/\/+$/, '')}/${row.path}`)
+    }
+    row.setFields({ statusId: 'CreFailed', reasonCode: 'stale', endedDate: ec.user.nowTimestamp,
+      errorText: ec.l10n.localize('The export did not end: it waited too long, or its server stopped while it was made') }, true, null, null)
+    row.update()
     return { done: true }
   }
   if (p.itemKind === 'failedSegment') {
@@ -872,6 +894,13 @@ const EXPORT_FOLDER = 'Call recordings'
 const EXPORT_BYTES_PER_SECOND = { video: 1500000 / 8, audio: 160000 / 8 }
 /** The preset of a segment's playback variant, by its track's kind. */
 const VARIANT_PRESETS = ['web-audio', 'web-video']
+/** The most tiles of a composed period (moqui-media MAX_TILES): more people with a camera are refused tooManyPeople. */
+const MAX_TILES = 16
+const DAY_MS = 86400000
+/** The longest recording exported: its compose's time limit, 3 times it and 5 minutes, within a day (media::compose). */
+const MAX_EXPORT_MS = Math.floor((DAY_MS - 5 * 60000) / 3)
+/** The most of an avatar sent to a card, as base64: 256 KB of image. */
+const AVATAR_MAX_BASE64 = Math.ceil(256 * 1024 / 3) * 4
 
 function exportView(row) {
   if (!row) return null
@@ -918,7 +947,7 @@ function mediaStatus() {
   }
 }
 
-/** The avatar of a user, when they published one (XMPP's avatar node, XEP-0084): base64, else null. */
+/** The avatar of a user, when they published one (XMPP's avatar node, XEP-0084): base64 of at most 256 KB, else null. */
 function avatarOf(userId) {
   if (!userId) return null
   try {
@@ -926,14 +955,45 @@ function avatarOf(userId) {
       .orderBy('-publishedDate').limit(1).list())[0]
     const match = item && /<data[^>]*>([^<]*)<\/data>/.exec(String(item.payloadXml || ''))
     const data = match ? match[1].replace(/\s+/g, '') : ''
-    return data && data.length <= 2800000 ? data : null
+    return data && data.length <= AVATAR_MAX_BASE64 ? data : null
   } catch (err) {
     ec.logger.debug(`Recording export: the avatar of ${userId} was not read: ${err && err.message ? err.message : err}`)
     return null
   }
 }
 
-/** export#Recording: ask for a recording's export, run later on a service worker as the requester. */
+/** A display name with its control characters made spaces, trimmed. */
+const plainName = (name) => String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim()
+
+/**
+ * What an export of these stored segments takes: each period's length (the end of its last segment), their sum, and
+ * the most tiles a period has (a person with a camera, a screen share: microphones are heard in the mix).
+ */
+function exportShape(stored) {
+  const ends = new Map()
+  const tiles = new Map()
+  for (const { segment, track } of stored) {
+    const at = Number(segment.segmentPeriod || 0)
+    ends.set(at, Math.max(ends.get(at) || 0, Number(segment.startOffsetMs || 0) + Number(segment.durationMs || 0)))
+    const kind = composeKind(track)
+    if (kind === 'camera' || kind === 'screen') {
+      if (!tiles.has(at)) tiles.set(at, new Set())
+      tiles.get(at).add(`${track.callParticipantId || track.callRecordingTrackId}:${kind}`)
+    }
+  }
+  return {
+    durationMs: Array.from(ends.values()).reduce((a, b) => a + b, 0),
+    mostTiles: Math.max(0, ...Array.from(tiles.values()).map((set) => set.size)),
+  }
+}
+
+/** The time limit of an export of durationMs (moqui-host media::compose): 3 times it and 5 minutes, within the job limit and a day. */
+function exportLimitMs(durationMs) {
+  const jobMs = Math.max(Number(ec.factory.getConfValue('media@job-timeout-seconds') || 1800), 1) * 1000
+  return Math.min(DAY_MS, Math.max(jobMs, 3 * Number(durationMs || 0) + 5 * 60000))
+}
+
+/** export#Recording: ask for a recording's export; the exports' drain runs it later, as the requester. */
 function exportRecording(p) {
   const me = ec.user.userId
   const recording = p.callRecordingId ? one(RECORDING, { callRecordingId: p.callRecordingId }) : null
@@ -949,17 +1009,18 @@ function exportRecording(p) {
   if (kind === 'video' && !stored.some((x) => ['camera', 'screen'].includes(composeKind(x.track)))) {
     return refuse('noVideo', 'The recording has no video; export its sound')
   }
-  const running = Array.from(find(EXPORT).condition({ callRecordingId: recording.callRecordingId, userId: me, exportKind: kind })
-    .condition('statusId', 'in', EXPORT_ACTIVE).limit(1).list())[0]
-  if (running) return refuse('exportRunning', 'An export of this recording is being made')
-  // room for the file it is expected to make, as a recording's start checks its owner's drive
-  const ends = new Map()
-  for (const x of stored) {
-    const at = Number(x.segment.segmentPeriod || 0)
-    ends.set(at, Math.max(ends.get(at) || 0, Number(x.segment.startOffsetMs || 0) + Number(x.segment.durationMs || 0)))
+  const shape = exportShape(stored)
+  if (kind === 'video' && shape.mostTiles > MAX_TILES) {
+    return refuse('tooManyPeople', `More than ${MAX_TILES} people had a camera or a screen share at once; export the sound instead`)
   }
-  const durationMs = Array.from(ends.values()).reduce((a, b) => a + b, 0)
-  const expected = Math.ceil(durationMs / 1000 * EXPORT_BYTES_PER_SECOND[kind])
+  if (shape.durationMs > MAX_EXPORT_MS) {
+    return refuse('tooLong', 'The recording is too long to export in one file')
+  }
+  // one export at a time for a user, of any recording
+  const running = find(EXPORT).condition('userId', me).condition('statusId', 'in', EXPORT_ACTIVE).count()
+  if (running > 0) return refuse('exportRunning', 'One of your exports is being made; ask again when it is done')
+  // room for the file it is expected to make, as a recording's start checks its owner's drive
+  const expected = Math.ceil(shape.durationMs / 1000 * EXPORT_BYTES_PER_SECOND[kind])
   const left = quotaLeft(me)
   if (left != null && left < expected) {
     return refuse('quotaFull', 'There is not enough room left in your files for the export')
@@ -974,12 +1035,27 @@ function exportRecording(p) {
   row.setSequencedIdPrimary()
   row.setFields({
     callRecordingId: recording.callRecordingId, userId: me, exportKind: kind, layout: kind === 'video' ? layout : null,
-    format, segmentPeriod: period, statusId: 'CrePending', progress: 0, createdDate: ec.user.nowTimestamp,
+    format, segmentPeriod: period, statusId: 'CrePending', progress: 0, durationMs: shape.durationMs, createdDate: ec.user.nowTimestamp,
   }, true, null, null)
   row.create()
-  ec.service.special().name('org.moqui.call.CallRecordingServices.run#RecordingExport')
-    .parameter('callRecordingExportId', row.callRecordingExportId).registerOnCommit()
+  ec.service.special().name('org.moqui.media.MediaServices.drain#RecordingExports').registerOnCommit()
   return { callRecordingExportId: row.callRecordingExportId, export: exportView(row) }
+}
+
+/** claim#RecordingExport: the oldest waiting export whose requester has none running, marked running for the drain. */
+function claimExport() {
+  return ec.transaction.runUseOrBegin(null, 'A recording export was not claimed', () => {
+    for (const waiting of Array.from(find(EXPORT).condition('statusId', 'CrePending').orderBy('createdDate').limit(100).list())) {
+      if (find(EXPORT).condition({ userId: waiting.userId, statusId: 'CreRunning' }).count() > 0) continue
+      const row = find(EXPORT).condition('callRecordingExportId', waiting.callRecordingExportId).forUpdate(true).one()
+      if (!row || row.statusId !== 'CrePending') continue
+      row.setFields({ statusId: 'CreRunning', startedDate: ec.user.nowTimestamp, progress: 0 }, true, null, null)
+      row.update()
+      const account = one('moqui.security.UserAccount', { userId: row.userId })
+      return { callRecordingExportId: row.callRecordingExportId, username: account ? account.username : null }
+    }
+    return {}
+  })
 }
 
 /** An export's row changed in a transaction of its own: run#RecordingExport holds none while the helper works. */
@@ -1012,53 +1088,102 @@ function exportName(recording, people, kind, format) {
   return `${base.slice(0, 120)}.${extension}`
 }
 
-/** run#RecordingExport: an export made by the media helper, then saved to the requester's personal drive. */
+/** A file removed if it is there; a failure is logged. */
+function dropFile(location) {
+  if (!location) return
+  try {
+    const ref = ec.resource.getLocationReference(location)
+    if (ref.getExists()) ref.delete()
+  } catch (err) {
+    ec.logger.warn(`Call recording export file ${location} not removed: ${err && err.message ? err.message : err}`)
+  }
+}
+
+/** The folder of a drive an export goes in, made when missing, and a name in it no file has. */
+function exportPlace(rootLocation, fileName) {
+  const root = String(rootLocation).replace(/\/+$/, '')
+  const folder = ec.resource.getLocationReference(`${root}/${EXPORT_FOLDER}`)
+  if (!folder.getExists()) {
+    const made = ec.resource.makeChangeSet(root).mkdir(EXPORT_FOLDER).commit(null)
+    if (made.failures.length) throw new Error(`the folder ${EXPORT_FOLDER} was not made: ${made.failures[0].error}`)
+  }
+  const dot = fileName.lastIndexOf('.')
+  const base = fileName.slice(0, dot)
+  const extension = fileName.slice(dot)
+  let name = fileName
+  for (let n = 2; ec.resource.getLocationReference(`${root}/${EXPORT_FOLDER}/${name}`).getExists() && n < 10000; n++) {
+    name = `${base} (${n})${extension}`
+  }
+  return { path: `${EXPORT_FOLDER}/${name}`, location: `${root}/${EXPORT_FOLDER}/${name}` }
+}
+
+/**
+ * run#RecordingExport: an export the drain claimed, made by the media helper straight into the requester's personal
+ * drive (streamed there by the media module), held to the room left in it. Any failure marks the export failed and
+ * removes what was written; one the helpers were too busy for goes back to waiting (requeue).
+ */
 function runExport(p) {
   const id = p.callRecordingExportId
   const row = id ? one(EXPORT, { callRecordingExportId: id }) : null
-  if (!row || row.statusId !== 'CrePending') return {}
-  exportUpdate(id, { statusId: 'CreRunning', startedDate: ec.user.nowTimestamp, progress: 0 })
+  if (!row || row.statusId !== 'CreRunning') return {}
+  let planned = null
+  try {
+    return makeExport(id, row, (location) => { planned = location })
+  } catch (err) {
+    if (one(EXPORT, { callRecordingExportId: id })?.statusId !== 'CreDone') dropFile(planned)
+    return exportFailed(id, 'failed', 'The export failed: ' + (err && err.message ? err.message : err))
+  }
+}
+
+function makeExport(id, row, plan) {
   const recording = one(RECORDING, { callRecordingId: row.callRecordingId })
   if (!recording) return exportFailed(id, 'notFound', 'The recording is gone')
   const stored = storedSegments(recording.callRecordingId, row.segmentPeriod)
   const participants = rows(PARTICIPANT, { callSessionId: recording.callSessionId })
   const userNamesById = userNames(participants.map((x) => x.userId))
   const names = {}
-  for (const x of participants) names[x.callParticipantId] = x.displayName || userNamesById[x.userId] || x.userId
+  for (const x of participants) names[x.callParticipantId] = plainName(x.displayName || userNamesById[x.userId] || x.userId)
+  const video = row.exportKind === 'video'
   const periods = new Map()
+  const withTiles = new Set()
   for (const { segment, track } of stored) {
+    const kind = composeKind(track)
+    // the sound alone: the mix; a video: the cameras, the screen shares and the mix (microphones are in the mix)
+    if (kind === 'audio' || (!video && kind !== 'mix')) continue
     const at = Number(segment.segmentPeriod || 0)
     if (!periods.has(at)) periods.set(at, [])
+    const participant = kind === 'mix' ? null : (track.callParticipantId || null)
+    if (participant) withTiles.add(participant)
     periods.get(at).push({
-      location: segment.contentLocation, kind: composeKind(track), name: segmentName(segment, track, names),
-      participant: track && track.trackKindEnumId !== 'CrtMix' ? (track.callParticipantId || null) : null,
+      location: segment.contentLocation, kind, name: plainName(segmentName(segment, track, names)), participant,
       startOffsetMs: Number(segment.startOffsetMs || 0), durationMs: Number(segment.durationMs || 0),
     })
   }
+  // only the people with a tile, their avatars small
   const people = {}
   for (const x of participants) {
-    people[x.callParticipantId] = { name: names[x.callParticipantId] || '', avatar: row.exportKind === 'video' ? avatarOf(x.userId) : null }
+    if (withTiles.has(x.callParticipantId)) people[x.callParticipantId] = { name: names[x.callParticipantId] || '', avatar: avatarOf(x.userId) }
   }
   // the tiles in a stable order: by person (the mix last), a camera before a screen share, then by time
-  const KIND_ORDER = { camera: 0, screen: 1, audio: 2, mix: 3 }
-  const order = (a, b) => String(a.participant || '\uffff').localeCompare(String(b.participant || '\uffff')) ||
+  const KIND_ORDER = { camera: 0, screen: 1, mix: 2 }
+  const order = (a, b) => String(a.participant || '￿').localeCompare(String(b.participant || '￿')) ||
     KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.startOffsetMs - b.startOffsetMs
   const manifest = { periods: Array.from(periods.keys()).sort((a, b) => a - b).map((at) => ({ segments: periods.get(at).sort(order) })), people }
+  const drive = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').parameter('userId', row.userId)
+    .disableAuthz().call() || {}
+  const driveRow = drive.driveId ? one('moqui.resource.ResourceDrive', { driveId: drive.driveId }) : null
+  if (!driveRow) return exportFailed(id, 'failed', 'The requester has no personal drive')
   const fileName = exportName(recording, participants.map((x) => names[x.callParticipantId]).filter((n) => n), row.exportKind, row.format)
-  const temp = `runtime://tmp/media-export/${id}.${fileName.split('.').pop()}`
-  const dropOutput = () => {
-    try {
-      ec.resource.getLocationReference(temp).delete()
-    } catch (err) {
-      ec.logger.warn(`Call recording export file ${temp} not removed: ${err && err.message ? err.message : err}`)
-    }
-  }
+  const place = exportPlace(driveRow.rootLocation, fileName)
+  plan(place.location)
+  exportUpdate(id, { driveId: drive.driveId, path: place.path })
+  const left = quotaLeft(row.userId)
   ec.message.pushErrors()
   let out
   try {
     out = ec.service.sync().name('org.moqui.media.MediaServices.compose#Recording').parameters({
       manifest: JSON.stringify(manifest), kind: row.exportKind, layout: row.layout || 'screenLarge', format: row.format || 'webm',
-      width: 1280, height: 720, outputLocation: temp,
+      width: 1280, height: 720, outputLocation: place.location, maxBytes: left == null ? null : Math.max(left, 0),
       progressService: 'org.moqui.call.CallRecordingServices.note#ExportProgress',
       progressParameters: { callRecordingExportId: id },
     }).disableAuthz().call() || {}
@@ -1069,41 +1194,51 @@ function runExport(p) {
   }
   if (!one(EXPORT, { callRecordingExportId: id })) {
     // the recording was deleted while it was made
-    dropOutput()
+    dropFile(place.location)
     return {}
   }
+  if (out.reasonCode === 'busy') {
+    // every helper busy: back to waiting, the drain tries again later
+    exportUpdate(id, { statusId: 'CrePending', startedDate: null, progress: 0, driveId: null, path: null })
+    return { requeue: true }
+  }
   if (out.reasonCode) {
-    dropOutput()
+    dropFile(place.location)
+    if (out.reasonCode === 'refused' && left != null) return exportFailed(id, 'quotaFull', 'Your files have no room left for the export')
     return exportFailed(id, out.reasonCode, out.message || 'The media job failed')
   }
-  const bytes = Number(out.bytes || 0)
-  const left = quotaLeft(row.userId)
-  if (left != null && bytes > left) {
-    dropOutput()
-    return exportFailed(id, 'quotaFull', 'Your files have no room left for the export')
-  }
-  const drive = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').parameter('userId', row.userId)
-    .disableAuthz().call() || {}
-  const stream = ec.resource.getLocationReference(temp).openStream()
+  exportDone(id, { statusId: 'CreDone', progress: 1, byteSize: Number(out.bytes || 0) })
   ec.message.pushErrors()
-  let uploaded
   try {
-    const result = drive.driveId && stream ? ec.service.sync().name('org.moqui.resource.FileServices.upload#Resource').parameters({
-      driveId: drive.driveId, path: EXPORT_FOLDER, fileList: [stream], relativePathList: [fileName], conflictPolicy: 'keepBoth',
-      asInternal: true, versionNote: ec.l10n.localize('A call recording exported'),
-    }).disableAuthz().call() || {} : {}
-    const first = Array.from(result.uploadedList || [])[0]
-    uploaded = ec.message.hasError() || !first || first.outcome === 'failed'
-      ? { error: ec.message.hasError() ? ec.message.errorsString : (first && first.error) || 'not saved' } : first
+    if (ec.user.userId) {
+      const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
+      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path, lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
+      ec.transaction.runUseOrBegin(null, 'The export was not listed as recent', () => recent.createOrUpdate())
+    }
+    ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({ driveId: drive.driveId, pathList: [place.path] })
+      .disableAuthz().call()
+  } catch (err) {
+    ec.logger.warn(`Call recording export ${id} saved but not indexed: ${err && err.message ? err.message : err}`)
   } finally {
     ec.message.clearErrors()
     ec.message.popErrors()
-    try { if (stream && typeof stream.close === 'function') stream.close() } catch (err) { /* closed already */ }
   }
-  dropOutput()
-  if (uploaded.error) return exportFailed(id, 'failed', 'The export was not saved to Files: ' + uploaded.error)
-  exportDone(id, { statusId: 'CreDone', progress: 1, driveId: drive.driveId, path: uploaded.path, byteSize: bytes })
   return {}
+}
+
+/**
+ * Exports that will not end: waiting longer than a day, or running past their time limit (a server stopped under
+ * them). Marked failed, what they wrote removed.
+ */
+function staleExports() {
+  const now = nowMs()
+  const stale = []
+  for (const row of find(EXPORT).condition('statusId', 'in', EXPORT_ACTIVE).limit(500).list()) {
+    const since = ms(row.statusId === 'CreRunning' ? row.startedDate : row.createdDate) || 0
+    const limit = row.statusId === 'CreRunning' ? exportLimitMs(row.durationMs) + 10 * 60000 : DAY_MS
+    if (since + limit < now) stale.push({ callRecordingExportId: row.callRecordingExportId })
+  }
+  return stale
 }
 
 /** note#ExportProgress: the media job's progress; cancel when the export is gone (its recording deleted). */
@@ -1171,7 +1306,7 @@ function removeVariants(segment) {
 const operations = {
   state, start, stop, pause, resume, ack, withdraw, notifyLeg, legAck, callChange, storeSegment, recorderEnd, receiveEdge, find: find_, file, remove,
   expire, expireItem, recordingBytes: (p) => ({ recordingBytes: recordingBytes(p.userId) }),
-  exportRecording, runExport, noteExportProgress, exports: exports_, exportFile, recordingVariant,
+  exportRecording, claimExport, runExport, noteExportProgress, exports: exports_, exportFile, recordingVariant,
 }
 
 function execute(op, parameters) {

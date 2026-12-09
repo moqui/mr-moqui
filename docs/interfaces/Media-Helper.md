@@ -88,7 +88,7 @@ mr-moqui to the helper, each with its `job`:
 | `probe` | `dirs`, `input` | `probed` |
 | `thumbnail` | `dirs`, `input`, `at` (`{"time_ms": n}` or `{"best_of_ms": n}`), `max_width`, `max_height`, `format` (`jpeg`, the default, `png` or `webp`; the shipped build has no WebP encoder and answers `not_available`), `output` | `thumbnailed` |
 | `transcode` | `dirs`, `input`, `preset`, `params`, `output` | `encoded` |
-| `compose` | `dirs`, `periods`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
+| `compose` | `dirs`, `periods` or `periods_file`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
 | `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
 | `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
@@ -112,7 +112,10 @@ mr-moqui to the helper, each with its `job`:
   (`MAX_TILES`), a day long); `frame_rate` 1 to 60, 30 when left out. `preset` is `web-video` (WebM, VP9 and Opus; MP4,
   H.264 and AAC with `web_format` `mp4` in the `h264` build) or an admin's video preset; `web-audio` makes the sound
   alone (MP3, or M4A) and the size is not used. An input that cannot be decoded is logged by its place and its tile
-  shows the card (its sound is silence); a path refused fails the job. Cancel is checked before every frame.
+  shows the card (its sound is silence); a path refused fails the job. Cancel is checked before every frame. A long
+  recording's periods do not fit a line (64 KiB): `periods_file` names a JSON array of them in the job's inputs, at
+  most 4 MiB (`MAX_PERIODS_FILE`), with `periods` empty; the helper reads it through its own handle and checks the
+  whole request as a line's is checked (`Compose::load_periods`). The server always sends them so.
 
 ## Answers and progress
 
@@ -150,7 +153,7 @@ The helper to mr-moqui:
 - **Bounds**, each checked when a line is read: a name (a helper, a container, a tag's key, a person's name, a language)
   at most 64 bytes, a codec's name 32, a tag's value or a chapter's title 256, an error's message 1,024, a path 4,096,
   none with a control character; at most 16 input directories, 256 codecs of each kind, 64 presets or accelerations,
-  64 streams, 64 tags, 128 chapters, 64 periods, 256 segments and 16 tiles a period, 4,000 peaks; a picture's side at
+  64 streams, 64 tags, 128 chapters, 64 periods, 1,024 segments and 16 tiles a period, 4,000 peaks; a picture's side at
   most 7,680, a bitrate at most 100,000 kbps, a fraction 0 to 1, a frame rate above 0 and at most 1,000 (a composed
   video's 1 to 60).
 - **Times** are milliseconds of media time.
@@ -242,17 +245,26 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   error; a job that could not run or failed answers `reasonCode` and a fixed message with no error. The detail (which
   may name a path or carry the helper's words) is in the log and the Monitor's failures only. Without the feature the
   same services (`media_off.rs`) check access and answer `notAvailable`.
-- **A call recording** (`compose.rs`, `cards.rs`): `compose#Recording` (for a caller with authorization disabled:
-  CallRecordingServices' export) takes the recording's manifest (its periods' segments with their locations, kinds,
-  names, participants and offsets, and the people's names and avatars), draws a label PNG for each name (white on a
+- **A call recording** (`compose.rs`, `cards.rs`, `drain.rs`): `compose#Recording` (for a caller with authorization
+  disabled: CallRecordingServices' export) takes the recording's manifest (its periods' cameras, screen shares and
+  mix with their locations, names, participants and offsets, and the names and small avatars of the people with a
+  tile; microphones are heard in the mix, and a person has a tile only with a camera or a screen share; names lose
+  their control characters), draws a label PNG for each name (white on a
   translucent bar) and a card PNG for each person (their avatar in a circle, else their initials, on a colour of their
   name, the name under it) with ab_glyph and the Atkinson Hyperlegible Next TTF of `src/media/fonts` (SIL OFL-1.1),
-  copies every segment into the job's directory once a helper is free (the disk for them all checked first), runs
-  `compose` and stores the output at `outputLocation`. It waits in the queue up to the job time limit; the job runs on
-  a thread of its own while the service calls its caller's `progressService` with `fraction` every two seconds, and an
-  answer `cancel: true` sends the helper `cancel` at its next progress line (the pool's `run_cancellable`).
-  `remove#MediaVariants` removes the variants `get#MediaVariant` made of a source with given presets (a recording's
-  playback variants, when it is deleted).
+  copies every segment into the job's directory once a helper is free (the disk for them all checked first), writes
+  the periods to a file of the job, runs `compose` and streams the output to `outputLocation`, refused when it is
+  over `maxBytes`. It waits a minute at most for a helper (`busy` past it); its time limit is three times the
+  recording's length and five minutes, at least `media@job-timeout-seconds`, at most a day, and a longer recording
+  (over 7 h 58 min) is refused. The job runs on a framework thread of its own while the service calls its caller's
+  `progressService` with `fraction` every two seconds; an answer `cancel: true` cancels it in the queue, between the
+  files copied in, or at the helper's next progress line (the pool's `run_cancellable`, which also takes the job's own
+  time limit). `drain#RecordingExports` wakes the exports' drain: one thread of the process that claims the waiting
+  exports oldest first, one running for each user, and runs each on a framework thread as its requester, at most
+  `media@workers` at once, never on a service worker; an export the helpers were too busy for waits again.
+  `remove#MediaVariants` (authorization disabled) removes the variants `get#MediaVariant` made of a source with given
+  presets (a recording's playback variants, when it is deleted). The font's licence travels with the binary
+  (`media::FONT_LICENSE`).
 - **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks, compose,
   remove_variants, status, available}`, which check no access.
 

@@ -71,9 +71,12 @@ pub const MAX_FILTER: usize = 1024;
 pub const MAX_STREAMS: usize = 64;
 pub const MAX_TAGS: usize = 64;
 pub const MAX_CHAPTERS: usize = 128;
-/// The most periods of a composed recording, and segments in all its periods.
+/// The most periods of a composed recording, and segments in all its periods: eight cameras and a screen share for
+/// four hours, cut every five minutes (a 64 MiB segment of video), with the mix.
 pub const MAX_PERIODS: usize = 64;
-pub const MAX_SEGMENTS: usize = 256;
+pub const MAX_SEGMENTS: usize = 1024;
+/// The most bytes of a compose's `periods_file`.
+pub const MAX_PERIODS_FILE: u64 = 4 * 1024 * 1024;
 /// The most tiles of a composed period (a person's camera and microphone are one tile, a screen share another).
 pub const MAX_TILES: usize = 16;
 /// The highest frame rate of a composed video.
@@ -480,11 +483,35 @@ pub struct Compose {
     /// Frames a second, 1 to [`MAX_COMPOSE_FPS`]; left out, the helper's own (30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<u32>,
+    /// The periods as a JSON array in a file of the job's inputs, at most [`MAX_PERIODS_FILE`] bytes, for a recording
+    /// whose periods do not fit a line; `periods` is then empty and the helper reads them with
+    /// [`Compose::load_periods`], which checks them as a line's are checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub periods_file: Option<String>,
     /// What it is encoded as: `web-video` (its `web_format`), or an admin's.
     pub preset: Preset,
     #[serde(default)]
     pub params: TranscodeParams,
     pub output: String,
+}
+
+impl Compose {
+    /// The periods read from the bytes of its `periods_file` (a JSON array of periods), then the whole request checked
+    /// as a line's is: its paths inside the job's directories, its bounds, its tiles.
+    ///
+    /// # Errors
+    ///
+    /// The rule broken; never a value of the file.
+    pub fn load_periods(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+        if bytes.len() as u64 > MAX_PERIODS_FILE {
+            return Err("a compose's periods file is over the most");
+        }
+        let periods: Vec<Period> =
+            serde_json::from_slice(bytes).map_err(|_| "a compose's periods file is not a list of periods")?;
+        self.periods = periods;
+        self.periods_file = None;
+        self.check()
+    }
 }
 
 /// An audio file's peaks for a player: answered by `peaks`.
@@ -1149,6 +1176,13 @@ impl Check for Compose {
         side(Some(self.height))?;
         if !self.width.is_multiple_of(2) || !self.height.is_multiple_of(2) {
             return Err("a composed picture's size is not even");
+        }
+        if let Some(file) = &self.periods_file {
+            input(&self.dirs, file)?;
+            if !self.periods.is_empty() {
+                return Err("a compose names its periods both in the line and in a file");
+            }
+            return Ok(());
         }
         if self.periods.is_empty() || self.periods.len() > MAX_PERIODS {
             return Err("a recording has no periods or too many");
