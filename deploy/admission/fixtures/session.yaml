@@ -1,0 +1,53 @@
+# A session Pod that the moqui-runner-pods policy admits. check.sh derives each denied variant from it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: session-ok
+  namespace: moqui-runners
+  labels:
+    moqui.org/role: session
+    moqui.org/env: lab
+    moqui.org/work-root: w1
+    moqui.org/conversation: c1
+    moqui.org/generation: "1"
+spec:
+  serviceAccountName: code-runner
+  automountServiceAccountToken: false
+  runtimeClassName: mq-session-runc
+  hostUsers: false
+  nodeSelector: {moqui.org/agent-ready.lab: "true"}
+  tolerations: [{key: moqui.org/agent, operator: Exists, effect: NoSchedule}]
+  securityContext:
+    fsGroup: 1003
+    runAsNonRoot: true
+    seccompProfile: {type: Localhost, localhostProfile: moqui/session.json}
+  containers:
+    - name: agent
+      image: localhost/moqui-session@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      securityContext:
+        runAsUser: 1001
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts: [{name: workspace, mountPath: /work}, {name: home, mountPath: /home/agent}]
+    - name: work
+      image: localhost/moqui-session@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      securityContext:
+        runAsUser: 1002
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources: {limits: {memory: 1Gi}}
+      volumeMounts: [{name: workspace, mountPath: /work}, {name: tmp, mountPath: /tmp}]
+  volumes:
+    - name: workspace
+      persistentVolumeClaim: {claimName: ws-w1}
+    - name: home
+      emptyDir: {sizeLimit: 64Mi}
+    - name: tmp
+      ephemeral:
+        volumeClaimTemplate:
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources: {requests: {storage: 1Gi}}

@@ -1,0 +1,19 @@
+# M21: a Job with backoffLimit 0 and podReplacementPolicy Failed. check.sh deletes or evicts its first Pod.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: NAME, namespace: moqui-m21}
+spec:
+  backoffLimit: 0
+  podReplacementPolicy: Failed
+  template:
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: work
+          # The PoC session image (deploy/poc/poc.sh image). It exits 143 on SIGTERM, like a killed workload.
+          # pause exits 0 on SIGTERM, so the Job controller counts a deleted pause Pod as a success.
+          image: localhost/moqui-session:poc
+          imagePullPolicy: Never
+          command: [bash, -c, 'trap "exit 143" TERM; sleep infinity & wait']
+          resources: {limits: {memory: 16Mi, cpu: 50m}}

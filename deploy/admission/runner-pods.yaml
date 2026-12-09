@@ -1,0 +1,192 @@
+# ValidatingAdmissionPolicy moqui-runner-pods (plan 02 §8.2).
+# It checks standalone session Pods and the Pods that the Job controller makes for seed build, staging, verifier and heavy Jobs.
+# It applies to namespaces with the label moqui.org/runner-pool=true. It denies debug (ephemeral) containers there.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: moqui-runner-pods
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: labels
+      expression: "object.metadata.?labels.orValue({})"
+    - name: role
+      expression: "variables.labels[?'moqui.org/role'].orValue('')"
+    - name: env
+      expression: "variables.labels[?'moqui.org/env'].orValue('')"
+    - name: isSession
+      expression: "variables.role == 'session'"
+    - name: isJob
+      expression: "variables.role in ['seed-build', 'staging', 'verifier', 'heavy']"
+    - name: jobOwned
+      expression: >-
+        object.metadata.?ownerReferences.orValue([]).exists(r,
+          r.apiVersion == 'batch/v1' && r.kind == 'Job' && r.?controller.orValue(false))
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+    - name: uids
+      expression: >-
+        {'agent': 1001, 'work': 1002, 'runner': 1000, 'prepare': 1000, 'collect': 1000,
+         'launcher-install': 1000, 'launch-agent': 1000, 'workload': 0}
+    - name: projected
+      expression: "object.spec.?volumes.orValue([]).filter(v, has(v.projected)).map(v, v.name)"
+    - name: podSeccomp
+      expression: "object.spec.?securityContext.?seccompProfile.?type.orValue('')"
+    - name: digests
+      expression: "params.data.imageDigests.split(',')"
+  validations:
+    - expression: "object.spec.?ephemeralContainers.orValue([]).size() == 0"
+      message: "ephemeral containers are not allowed in a runner namespace"
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (variables.jobOwned ? request.userInfo.username == params.data.jobController
+                            : request.userInfo.username in params.data.creators.split(','))
+      messageExpression: "'creator ' + request.userInfo.username + ' may not create this Pod'"
+    - expression: "variables.isSession || variables.isJob"
+      message: "moqui.org/role must be session, seed-build, staging, verifier or heavy"
+    - expression: "variables.env == params.data.env"
+      message: "moqui.org/env must match the environment"
+    - expression: "variables.isJob == variables.jobOwned"
+      message: "a session Pod is standalone and a Job role Pod is owned by its Job"
+    - expression: >-
+        !variables.isSession ||
+        ['moqui.org/work-root', 'moqui.org/conversation', 'moqui.org/generation'].all(k, k in variables.labels)
+      message: "a session Pod needs work root, conversation and generation labels"
+    - expression: >-
+        object.spec.?serviceAccountName.orValue('') ==
+        (variables.isSession ? 'code-runner' : (variables.role == 'heavy' ? 'code-heavy' : 'code-verify'))
+      message: "wrong ServiceAccount for the role"
+    - expression: "object.spec.?automountServiceAccountToken.orValue(true) == false"
+      message: "automountServiceAccountToken must be false"
+    - expression: >-
+        !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) &&
+        !object.spec.?hostIPC.orValue(false) && !object.spec.?shareProcessNamespace.orValue(false)
+      message: "host namespaces and shared PID namespaces are not allowed"
+    - expression: "object.spec.?runtimeClassName.orValue('') in params.data.runtimeClasses.split(',')"
+      message: "the RuntimeClass is not qualified"
+    - expression: >-
+        !(object.spec.?runtimeClassName.orValue('') in params.data.userNamespaceClasses.split(',')) ||
+        object.spec.?hostUsers.orValue(true) == false
+      message: "this RuntimeClass needs hostUsers: false"
+    - expression: "object.spec.?securityContext.?fsGroup.orValue(0) == 1003"
+      message: "fsGroup must be 1003"
+    - expression: >-
+        object.spec.?nodeSelector[?('moqui.org/agent-ready.' + variables.env)].orValue('') == 'true' &&
+        object.spec.?tolerations.orValue([]).exists(t,
+          t.?key.orValue('') == 'moqui.org/agent' && t.?effect.orValue('') == 'NoSchedule')
+      message: "the Pod needs the agent-ready node selector and the agent toleration"
+    - expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+          has(v.persistentVolumeClaim) || has(v.ephemeral) || has(v.emptyDir) ||
+          (has(v.projected) && variables.isJob && v.projected.sources.all(s,
+            has(s.serviceAccountToken) &&
+            s.serviceAccountToken.?audience.orValue('') in params.data.tokenAudiences.split(','))))
+      message: "only PVC, generic ephemeral, emptyDir and approved Job token volumes are allowed"
+    - expression: >-
+        variables.containers.all(c, c.?volumeMounts.orValue([]).all(m,
+          !(m.name in variables.projected) || c.name in ['prepare', 'collect', 'launch-agent']))
+      message: "only prepare, collect and launch-agent may mount a token projection"
+    - expression: >-
+        variables.isSession
+          ? (object.spec.containers.size() == 2 &&
+             ['agent', 'work'].all(n, object.spec.containers.exists(c, c.name == n)) &&
+             object.spec.?initContainers.orValue([]).size() == 0)
+          : (object.spec.containers.all(c, c.name in ['workload', 'collect']) &&
+             object.spec.containers.exists(c, c.name == 'workload') &&
+             object.spec.?initContainers.orValue([]).all(c, c.name in ['prepare', 'launcher-install', 'launch-agent']))
+      message: "the containers do not match the role template"
+    - expression: "variables.containers.all(c, c.image.matches('@sha256:[0-9a-f]{64}$') && c.image.split('@')[1] in variables.digests)"
+      message: "every image must be pinned by an allowed digest"
+    - expression: "variables.containers.all(c, c.name in variables.uids && c.?securityContext.?runAsUser.orValue(-1) == variables.uids[c.name])"
+      message: "each container must run as the UID for its role"
+    - expression: >-
+        variables.containers.all(c,
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          !c.?securityContext.?privileged.orValue(false) &&
+          c.?securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
+          'ALL' in c.?securityContext.?capabilities.?drop.orValue([]))
+      message: "each container must drop ALL capabilities, deny privilege escalation and use a read-only root"
+    - expression: >-
+        variables.containers.all(c, c.?securityContext.?capabilities.?add.orValue([]).all(a,
+          variables.isJob && c.name == 'workload' && a in ['SETUID', 'SETGID']))
+      message: "only the Job workload may add SETUID and SETGID"
+    - expression: >-
+        variables.containers.all(c, c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+      message: "hostPort is not allowed"
+    - expression: >-
+        variables.containers.all(c, 'memory' in c.?resources.?limits.orValue({}))
+      message: "each container needs a memory limit"
+    - expression: >-
+        variables.containers.all(c,
+          c.?securityContext.?seccompProfile.?type.orValue(variables.podSeccomp) ==
+          (variables.isSession ? 'Localhost' : 'RuntimeDefault'))
+      message: "session containers need the Localhost seccomp profile and Job containers need RuntimeDefault"
+    - expression: >-
+        !variables.isSession || variables.containers.all(c,
+          c.?securityContext.?seccompProfile.?localhostProfile.orValue(
+            object.spec.?securityContext.?seccompProfile.?localhostProfile.orValue('')) == params.data.sessionSeccomp)
+      message: "session containers need the qualified seccomp profile"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: moqui-runner-pods
+spec:
+  policyName: moqui-runner-pods
+  validationActions: [Deny]
+  paramRef:
+    name: moqui-admission-params
+    namespace: moqui-system
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels: {moqui.org/runner-pool: "true"}
+---
+# ValidatingAdmissionPolicy moqui-runner-jobs: the Job fields that the Pod policy cannot see (plan 02 §8.2, M21).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: moqui-runner-jobs
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  variables:
+    - name: role
+      expression: "object.spec.template.metadata.?labels.orValue({})[?'moqui.org/role'].orValue('')"
+  validations:
+    - expression: "request.operation != 'CREATE' || request.userInfo.username in params.data.creators.split(',')"
+      messageExpression: "'creator ' + request.userInfo.username + ' may not create this Job'"
+    - expression: "variables.role in ['seed-build', 'staging', 'verifier', 'heavy']"
+      message: "a runner Job needs a Job role"
+    - expression: "object.spec.?backoffLimit.orValue(6) == 0 && object.spec.?podReplacementPolicy.orValue('') == 'Failed'"
+      message: "a runner Job needs backoffLimit 0 and podReplacementPolicy Failed"
+    - expression: "object.spec.template.spec.?automountServiceAccountToken.orValue(true) == false"
+      message: "automountServiceAccountToken must be false"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: moqui-runner-jobs
+spec:
+  policyName: moqui-runner-jobs
+  validationActions: [Deny]
+  paramRef:
+    name: moqui-admission-params
+    namespace: moqui-system
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels: {moqui.org/runner-pool: "true"}

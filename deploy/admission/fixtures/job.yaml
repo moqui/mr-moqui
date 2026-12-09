@@ -1,0 +1,18 @@
+# A verifier Job that the moqui-runner-jobs policy admits. Its Pod template mounts a hostPath, so the Pod policy denies each Pod.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: verify-bad-pod, namespace: moqui-verify}
+spec:
+  backoffLimit: 0
+  podReplacementPolicy: Failed
+  template:
+    metadata:
+      labels: {moqui.org/role: verifier, moqui.org/env: lab}
+    spec:
+      serviceAccountName: code-verify
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - {name: workload, image: "localhost/toolchain@sha256:2222222222222222222222222222222222222222222222222222222222222222", volumeMounts: [{name: host, mountPath: /host}]}
+      volumes:
+        - {name: host, hostPath: {path: /}}

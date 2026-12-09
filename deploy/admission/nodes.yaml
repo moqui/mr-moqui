@@ -1,0 +1,86 @@
+# ValidatingAdmissionPolicy moqui-node-pv (plan 09 M19).
+# A node agent creates local PVs only for its own node, under its own path and with its own name prefix.
+# The node name comes from the bound ServiceAccount token (authentication.kubernetes.io/node-name).
+# Only the node agent creates PVs with the mq- prefix.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: moqui-node-pv
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [persistentvolumes]
+  variables:
+    - name: isAgent
+      expression: "request.userInfo.username == 'system:serviceaccount:moqui-system:moqui-node-agent'"
+    - name: node
+      expression: "request.userInfo.?extra[?'authentication.kubernetes.io/node-name'].orValue([''])[0]"
+    - name: terms
+      expression: "object.spec.?nodeAffinity.?required.?nodeSelectorTerms.orValue([])"
+  validations:
+    - expression: "!object.metadata.name.startsWith('mq-') || variables.isAgent"
+      message: "only the node agent creates mq- PVs"
+    - expression: "!variables.isAgent || (variables.node != '' && object.metadata.name.startsWith('mq-' + variables.node + '-'))"
+      message: "the PV name must start with mq-<own node>-"
+    - expression: "!variables.isAgent || object.spec.?local.?path.orValue('') == '/var/lib/moqui/pv/' + object.metadata.name"
+      message: "the PV must be a local volume at /var/lib/moqui/pv/<name>"
+    - expression: >-
+        !variables.isAgent || (variables.terms.size() == 1 && variables.terms.all(t,
+          t.?matchExpressions.orValue([]).size() == 1 && t.?matchFields.orValue([]).size() == 0 &&
+          t.matchExpressions.all(e, e.key == 'kubernetes.io/hostname' && e.operator == 'In' &&
+            e.?values.orValue([]) == [variables.node])))
+      message: "the PV node affinity must name only the agent's own node"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: moqui-node-pv
+spec:
+  policyName: moqui-node-pv
+  validationActions: [Deny]
+---
+# ValidatingAdmissionPolicy moqui-node-labels (plan 02 §8.2).
+# Only the qualification controller adds, changes or removes qualification labels, provisional labels included.
+# On CREATE, supplied qualification labels count as additions. Enable NodeRestriction so kubelets cannot set them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: moqui-node-labels
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [nodes, nodes/status]
+  variables:
+    - name: new
+      expression: "object.metadata.?labels.orValue({})"
+    - name: old
+      expression: "request.operation == 'CREATE' ? {} : oldObject.metadata.?labels.orValue({})"
+    - name: newKeys
+      expression: >-
+        variables.new.filter(k, k.startsWith('node-restriction.kubernetes.io/moqui-rc-') || k.startsWith('moqui.org/qualification'))
+    - name: oldKeys
+      expression: >-
+        variables.old.filter(k, k.startsWith('node-restriction.kubernetes.io/moqui-rc-') || k.startsWith('moqui.org/qualification'))
+    - name: changed
+      expression: >-
+        variables.newKeys.exists(k, !(k in variables.old) || variables.old[k] != variables.new[k]) ||
+        variables.oldKeys.exists(k, !(k in variables.new))
+  validations:
+    - expression: "!variables.changed || request.userInfo.username == 'system:serviceaccount:moqui-system:moqui-qualification'"
+      messageExpression: "'only the qualification controller may change qualification labels, not ' + request.userInfo.username"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: moqui-node-labels
+spec:
+  policyName: moqui-node-labels
+  validationActions: [Deny]
