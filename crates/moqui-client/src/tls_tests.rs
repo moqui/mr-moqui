@@ -42,9 +42,9 @@ enum Answer {
 }
 
 /// A certificate and its key, as a TLS server presents them.
-struct Identity {
-    chain: Vec<CertificateDer<'static>>,
-    key: PrivateKeyDer<'static>,
+pub(crate) struct Identity {
+    pub(crate) chain: Vec<CertificateDer<'static>>,
+    pub(crate) key: PrivateKeyDer<'static>,
 }
 
 /// A certificate for `localhost` that signs itself, which no trusted authority signed.
@@ -61,8 +61,8 @@ fn self_signed() -> Identity {
 }
 
 /// A test authority, and a server certificate for `localhost` it issued: a month long and for TLS servers, as Apple's
-/// verifier wants of a certificate issued today.
-fn issued() -> (CertificateDer<'static>, Identity) {
+/// verifier wants of a certificate issued today. The device speech's download tests serve their files with it too.
+pub(crate) fn issued() -> (CertificateDer<'static>, Identity) {
     let authority_key = rcgen::KeyPair::generate().unwrap();
     let mut authority = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
     authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);

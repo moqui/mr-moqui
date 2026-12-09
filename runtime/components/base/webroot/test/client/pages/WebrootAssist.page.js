@@ -748,7 +748,7 @@ test("attachments: checked against the limits (count, size, type patterns) befor
     assert.deepEqual([row.key, row.files[0].attachmentId, row.files[0].ref], ["U1", "100123", "F100123"]);
 });
 
-test("dictation: the server's transcription first, the browser's speech API only when the admin allows it and there is none", () => {
+test("dictation: this device's model first, then the server's transcription, the browser's speech API only when the admin allows it and there is none", () => {
     const both = { mediaRecorder: true, speech: true };
     assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, both), "transcribe");
     assert.equal(assist.dictationMode({ transcribe: false, browserDictation: true }, both), "browser");
@@ -756,10 +756,47 @@ test("dictation: the server's transcription first, the browser's speech API only
     assert.equal(assist.dictationMode({ transcribe: true }, { mediaRecorder: false, speech: true }), null, "with a model, never the browser's API");
     assert.equal(assist.dictationMode({ browserDictation: true }, { speech: false }), null);
     assert.equal(assist.dictationMode(null, both), null);
+    // plans/Machine-Learning.md §2.10: the device's own model first, then the server's, then the browser's where allowed
+    assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, Object.assign({ device: true }, both)), "device");
+    assert.equal(assist.dictationMode({}, { device: true, mediaRecorder: true }), "device", "no model on the server");
+    assert.equal(assist.dictationMode({ transcribe: true }, { device: true, mediaRecorder: false }), null, "no recorder, no device dictation");
     assert.equal(assist.insertDictation("", " open orders "), "open orders");
     assert.equal(assist.insertDictation("Show", "open orders"), "Show open orders");
     assert.equal(assist.insertDictation("Show ", "open orders"), "Show open orders");
     assert.equal(assist.insertDictation("Show", ""), "Show");
+});
+
+// plans/Machine-Learning.md §2.10: a model downloaded in the shell's Speech dialog serves the drawer's next dictation, and a
+// failure there does not turn the device off for good
+test("dictation: the drawer asks the device again for its model, at most every few seconds", async () => {
+    const saved = { state: assist.state, at: assist.deviceCheckedAt, speech: moqui.speech };
+    let present = false;
+    let asked = 0;
+    try {
+        assist.state = Object.assign({}, saved.state, { deviceDictation: undefined });
+        assist.deviceCheckedAt = 0;
+        moqui.speech = { onDevice: () => true, models: () => { asked++; return Promise.resolve({ built: true, models: [] }); },
+            how: () => Promise.resolve(present ? "device" : "server") };
+        assert.equal(await assist.checkDeviceDictation(), false);
+        present = true;
+        assert.equal(await assist.checkDeviceDictation(), false, "not asked again so soon");
+        assist.deviceCheckedAt -= 60000;
+        assert.equal(await assist.checkDeviceDictation(), true, "the download is seen");
+        assert.equal(assist.state.deviceDictation, true);
+        assert.equal(asked, 2);
+        moqui.speech = { onDevice: () => false };
+        assert.equal(await assist.checkDeviceDictation(), false, "no speech on this device: never asked");
+    } finally {
+        assist.state = saved.state;
+        assist.deviceCheckedAt = saved.at;
+        moqui.speech = saved.speech;
+    }
+});
+
+test("reading an answer aloud: its markdown as sentences, without code, images, links' targets or marks", () => {
+    assert.equal(assist.speakableText("## Orders\n\nYou have **3 open** orders, see [the list](/apps/x).\n\n```js\nconst a = 1;\n```\n" +
+        "- First _one_\n- snake_case_name\n\n---\n![chart](/x.png)\n1. Done"), "Orders. You have 3 open orders, see the list. First one. snake_case_name. Done.");
+    assert.equal(assist.speakableText(null), "");
 });
 
 test("queued messages: Edit and Cancel post queued; the answer changes the row's text or removes it", () => {

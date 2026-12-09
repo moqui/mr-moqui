@@ -1,0 +1,289 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/*
+ * moqui.speech: dictation and reading aloud for the apps' shell (plans/Machine-Learning.md §2.10, M9;
+ * docs/ui/Desktop-Client.md "Speech"). Each call picks, in order:
+ *   1. the device's model: the desktop app's speech on this computer (window.moquiDesktop.speech, the host's
+ *      speech_transcribe, speech_speak and speech_models), when a model of the kind is downloaded;
+ *   2. the server's speech: its gateway's /llm/v1/audio/transcriptions and /llm/v1/audio/speech (the aliases transcribe
+ *      and speak; the app's host adds the account's key as the bearer), when the server's client config says its
+ *      gateway is on and takes this account's key, and the server has not refused it this session;
+ *   3. the browser's or the platform's speech API (SpeechRecognition, speechSynthesis), only where the server's conf
+ *      allows it (llm-facade/assist@browser-dictation, off by default: the audio may go to the vendor).
+ *
+ * The shell sets what the server offers with configure(clientConfig.server.features.speech). A recording is decoded
+ * and resampled here to 16 kHz mono (16-bit samples in base64 for the device, a WAV for the server), so no format the
+ * engine does not read leaves the page. A long text is spoken a sentence or so at a time, the next made while one plays.
+ * Nothing here touches the page until it is called (test/client/WebrootSpeech.spec.js).
+ */
+(function () {
+    "use strict";
+    const root = window;
+    const moqui = root.moqui = root.moqui || {};
+
+    // the catalog modes of the kinds
+    const MODE = { transcribe: "stt", speak: "tts" };
+    // the gateway's aliases an admin names for the client devices' speech (docs/ai/Gateway.md)
+    const ALIAS = { transcribe: "transcribe", speak: "speak" };
+    const PATH = { transcribe: "/llm/v1/audio/transcriptions", speak: "/llm/v1/audio/speech" };
+    // the longest piece one speak sends: a sentence or a few, so the first audio comes soon
+    const PIECE_CHARS = 280;
+    // the longest dictation a page records: under the device's 5 minutes (moqui_client::speech::MAX_TRANSCRIBE_SECONDS),
+    // with room for the recorder's stop; its WAV (9.4 MB) is also under the gateway's default max-audio-bytes
+    const MAX_DICTATION_MS = 295 * 1000;
+
+    // what the server offers (configure): its gateway's speech, and whether the browser's API may stand in
+    const settings = { server: false, browserDictation: false };
+    // a kind the server refused this session (not bound, no alias, no permission): not asked again until configure
+    const refused = {};
+
+    // The order of choice, given what is there: {device, server, browser, browserAllowed} (each a boolean); "device",
+    // "server", "browser" or null.
+    const choose = (have) => {
+        if (!have) return null;
+        if (have.device) return "device";
+        if (have.server) return "server";
+        if (have.browserAllowed && have.browser) return "browser";
+        return null;
+    };
+
+    // the host's speech on this device, where the app has it
+    const host = () => (root.moquiDesktop && root.moquiDesktop.speech) || null;
+
+    // the device's models ({built, models}), asked of the host once and again after a change (refresh)
+    let asked = null;
+    const models = (refresh) => {
+        const device = host();
+        if (!device) return Promise.resolve({ built: false, models: [] });
+        if (!asked || refresh) {
+            asked = Promise.resolve(device.models()).then((answer) => (answer && Array.isArray(answer.models) ? answer : { built: false, models: [] }),
+                () => ({ built: false, models: [] }));
+        }
+        return asked;
+    };
+    // whether the device has a downloaded model of kind (transcribe or speak)
+    const deviceHas = (kind) => models().then((list) => !!list.built && list.models.some((model) => model.mode === MODE[kind] && model.state === "present"));
+    // whether this browser has the kind's speech API
+    const browserHas = (kind) => (kind === "transcribe" ? !!(root.SpeechRecognition || root.webkitSpeechRecognition)
+        : !!(root.speechSynthesis && root.SpeechSynthesisUtterance));
+    // how a kind would be done now: "device", "server", "browser" or null
+    const how = (kind) => deviceHas(kind).then((device) => choose({
+        device, server: settings.server && !refused[kind], browser: browserHas(kind), browserAllowed: settings.browserDictation
+    }));
+
+    // ---- audio ----
+    const base64Of = (bytes) => {
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return root.btoa(text);
+    };
+    const bytesOf = (base64) => {
+        const text = root.atob(String(base64 || ""));
+        const bytes = new Uint8Array(text.length);
+        for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+        return bytes;
+    };
+    // samples in [-1, 1] as 16-bit little-endian bytes
+    const pcm16 = (samples) => {
+        const out = new DataView(new ArrayBuffer(samples.length * 2));
+        for (let i = 0; i < samples.length; i++) {
+            const s = Math.max(-1, Math.min(1, samples[i]));
+            out.setInt16(i * 2, Math.round(s * 32767), true);
+        }
+        return new Uint8Array(out.buffer);
+    };
+    // samples as a 16-bit mono WAV at rate
+    const wav16 = (samples, rate) => {
+        const data = pcm16(samples);
+        const out = new Uint8Array(44 + data.length);
+        const view = new DataView(out.buffer);
+        const ascii = (at, text) => { for (let i = 0; i < text.length; i++) out[at + i] = text.charCodeAt(i); };
+        ascii(0, "RIFF"); view.setUint32(4, 36 + data.length, true); ascii(8, "WAVEfmt ");
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+        view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+        ascii(36, "data"); view.setUint32(40, data.length, true);
+        out.set(data, 44);
+        return out;
+    };
+    // a recording (a Blob of any type the browser decodes) as 16 kHz mono samples
+    const toPcm16k = (blob) => blob.arrayBuffer().then((buffer) => {
+        const Context = root.AudioContext || root.webkitAudioContext;
+        const context = new Context();
+        return context.decodeAudioData(buffer).finally(() => context.close());
+    }).then((decoded) => {
+        const frames = Math.max(1, Math.ceil(decoded.duration * 16000));
+        const offline = new root.OfflineAudioContext(1, frames, 16000);
+        const source = offline.createBufferSource();
+        source.buffer = decoded;
+        source.connect(offline.destination);
+        source.start();
+        return offline.startRendering();
+    }).then((rendered) => rendered.getChannelData(0));
+
+    // a text in pieces of at most max characters, at sentence ends where it can, else at spaces
+    const pieces = (text, max) => {
+        const limit = max || PIECE_CHARS;
+        const sentences = String(text || "").replace(/\s+/g, " ").trim().match(/[^.!?。！？]+[.!?。！？]*["')\]]*\s*/g) || [];
+        const out = [];
+        let current = "";
+        const flush = () => { if (current.trim()) out.push(current.trim()); current = ""; };
+        for (const sentence of sentences) {
+            if ((current + sentence).length <= limit) { current += sentence; continue; }
+            flush();
+            let rest = sentence;
+            while (rest.length > limit) {
+                const cut = rest.lastIndexOf(" ", limit);
+                const at = cut > limit / 2 ? cut : limit;
+                out.push(rest.slice(0, at).trim());
+                rest = rest.slice(at);
+            }
+            current = rest;
+        }
+        flush();
+        return out;
+    };
+
+    // ---- the server's speech, through the gateway ----
+    const serverRefused = (kind, status) => {
+        // not bound, no alias, the gateway off or not this user's: the next call goes past it
+        if ([401, 403, 404, 501, 503].indexOf(status) >= 0) refused[kind] = true;
+    };
+    const serverError = (kind, response) => response.text().then((text) => {
+        serverRefused(kind, response.status);
+        let message = "";
+        try { message = (JSON.parse(text).error || {}).message || ""; } catch (err) { /* not JSON */ }
+        throw Object.assign(new Error(message || ("The server's speech answered " + response.status)), { status: response.status });
+    });
+    const serverTranscribe = (samples, language) => {
+        const form = new root.FormData();
+        form.append("model", ALIAS.transcribe);
+        form.append("file", new root.Blob([wav16(samples, 16000)], { type: "audio/wav" }), "dictation.wav");
+        if (language) form.append("language", language);
+        return root.fetch(PATH.transcribe, { method: "POST", body: form, credentials: "same-origin" })
+            .then((response) => (response.ok ? response.json() : serverError("transcribe", response)))
+            .then((json) => String((json && json.text) || "").trim());
+    };
+    const serverSpeak = (text, voice) => root.fetch(PATH.speak, {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ model: ALIAS.speak, input: text, response_format: "wav" }, voice ? { voice } : {}))
+    }).then((response) => (response.ok ? response.arrayBuffer() : serverError("speak", response)));
+
+    // ---- dictation ----
+    // A recording's text: {text, via}. The browser's API takes no recording (listen is its way); with neither a model
+    // nor the server it rejects.
+    const transcribe = (blob, options) => {
+        const language = (options && options.language) || null;
+        return how("transcribe").then((via) => {
+            if (via !== "device" && via !== "server") throw Object.assign(new Error("No speech to text is set up here"), { via });
+            return toPcm16k(blob).then((samples) => (via === "device"
+                ? Promise.resolve(host().transcribe(base64Of(pcm16(samples)), language)).then((answer) => String((answer && answer.text) || ""))
+                : serverTranscribe(samples, language)).then((text) => ({ text, via })));
+        });
+    };
+    // The browser's recognizer, where allowed: {stop}. onText gets each final piece of text.
+    const listen = (options) => {
+        const opts = options || {};
+        const Recognition = root.SpeechRecognition || root.webkitSpeechRecognition;
+        if (!settings.browserDictation || !Recognition) throw new Error("The browser's speech is not allowed here");
+        const recognition = new Recognition();
+        recognition.continuous = true;
+        recognition.interimResults = false;
+        if (opts.language) recognition.lang = opts.language;
+        recognition.onresult = (event) => {
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                if (event.results[i].isFinal && opts.onText) opts.onText(event.results[i][0].transcript);
+            }
+        };
+        recognition.onerror = (event) => { if (opts.onError) opts.onError(event && event.error); };
+        recognition.onend = () => { if (opts.onEnd) opts.onEnd(); };
+        recognition.start();
+        return { stop: () => { try { recognition.stop(); } catch (err) { /* ended */ } } };
+    };
+
+    // ---- reading aloud ----
+    let speaking = null;
+    // Stop what is being read.
+    const stop = () => { if (speaking) speaking.stop(); };
+    // Read text aloud ({voice, language}): {via, done (resolves when it ends or stops), stop}. One reading at a time: a new
+    // one stops the last.
+    const speak = (text, options) => {
+        stop();
+        const opts = options || {};
+        const list = pieces(text);
+        let stopped = false;
+        let context = null;
+        let source = null;
+        const handle = { via: null, stop: () => {
+            stopped = true;
+            if (source) { try { source.stop(); } catch (err) { /* ended */ } }
+            if (handle.via === "browser" && root.speechSynthesis) root.speechSynthesis.cancel();
+        } };
+        speaking = handle;
+        // the audio of piece i as a WAV's bytes
+        const make = (via, piece) => (via === "device"
+            ? Promise.resolve(host().speak(piece, opts.voice || null)).then((answer) => bytesOf(answer && answer.audio).buffer)
+            : serverSpeak(piece, opts.voice || null));
+        const play = (buffer) => new Promise((resolve, reject) => {
+            if (stopped) { resolve(); return; }
+            if (!context) context = new (root.AudioContext || root.webkitAudioContext)();
+            context.decodeAudioData(buffer).then((decoded) => {
+                if (stopped) { resolve(); return; }
+                source = context.createBufferSource();
+                source.buffer = decoded;
+                source.connect(context.destination);
+                source.onended = () => resolve();
+                source.start();
+            }, reject);
+        });
+        const browser = () => new Promise((resolve) => {
+            const utterance = new root.SpeechSynthesisUtterance(list.join(" "));
+            if (opts.language) utterance.lang = opts.language;
+            utterance.onend = () => resolve();
+            utterance.onerror = () => resolve();
+            root.speechSynthesis.speak(utterance);
+        });
+        handle.done = how("speak").then((via) => {
+            handle.via = via;
+            if (!via) throw new Error("No reading aloud is set up here");
+            if (via === "browser") return browser();
+            // each piece made while the one before plays; one made ahead and never played (a piece before it failed, or
+            // the reading stopped) is not an unhandled rejection
+            const ahead = (promise) => { promise.catch(() => {}); return promise; };
+            let next = ahead(list.length ? make(via, list[0]) : Promise.resolve(null));
+            const step = (i) => {
+                if (stopped || i >= list.length) return Promise.resolve();
+                const made = next;
+                next = i + 1 < list.length ? ahead(made.then(() => make(via, list[i + 1]))) : null;
+                return made.then(play).then(() => step(i + 1));
+            };
+            return step(0);
+        }).finally(() => {
+            if (speaking === handle) speaking = null;
+            if (context) context.close().catch(() => {});
+        });
+        return handle;
+    };
+
+    // What the server offers ({gateway, browserDictation} of clientConfig.server.features.speech: gateway is true only
+    // when the gateway is on and takes this account's key, so a server whose require-client refuses the key is skipped
+    // without a refused call); a new account's config clears the refusals.
+    const configure = (features) => {
+        const given = features || {};
+        settings.server = given.gateway === true;
+        settings.browserDictation = given.browserDictation === true;
+        Object.keys(refused).forEach((kind) => delete refused[kind]);
+    };
+
+    moqui.speech = Object.freeze({
+        choose, how, configure, transcribe, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k,
+        // the longest recording transcribe takes: a page's dictation stops there
+        maxDictationMs: MAX_DICTATION_MS,
+        // the device's models and their changes (the shell's Speech dialog): a download is the person's choice
+        models: (refresh) => models(refresh !== false),
+        download: (id) => (host() ? Promise.resolve(host().download(id)).finally(() => models(true)) : Promise.reject(new Error("No speech on this device"))),
+        cancel: (id) => (host() ? Promise.resolve(host().cancel(id)).finally(() => models(true)) : Promise.resolve(null)),
+        remove: (id) => (host() ? Promise.resolve(host().remove(id)).finally(() => models(true)) : Promise.resolve(null)),
+        // the device has speech in this build
+        onDevice: () => !!host()
+    });
+})();

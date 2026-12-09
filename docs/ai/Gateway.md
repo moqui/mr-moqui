@@ -111,6 +111,16 @@ The two audio routes serve endpoint models and models on the built-in engine ali
 client and quotas. The code is `prepare_transcription`, `check_audio` and the audio half of `Upstream` in
 `crates/moqui-llm/src/gateway.rs`.
 
+The apps' shell (`moqui.speech`, [Desktop-Client](../ui/Desktop-Client.md#speech-on-this-computer)) asks these routes
+for the aliases `transcribe` and `speak` when the device has no model of its own, with the account's device key as the
+bearer: a server that offers its speech to the apps names them, for example `<alias name="transcribe"
+feature="transcribe"/>` and `<alias name="speak" feature="speak"/>`. With `require-client` on (the default) a device's
+key is refused unless an `LlmApiClient` with the gateway scope names it. The apps' client config says so beforehand
+(`/qapps/clientConfig` `server.features.speech`: `gateway` is true only when the gateway is on, the user has
+`LlmGatewayUse` and the key passes `require-client`, which it carries as `requireClient`), so the shell goes past a
+server that would refuse the key without asking it; a refusal it meets anyway (no such alias) sends it to the next way
+(the browser's, where allowed) for the rest of the session.
+
 **`POST /audio/transcriptions`** takes a `multipart/form-data` body: `file` (the audio), `model` (an alias), and
 optionally `language` (a tag such as `en` or `pt-BR`), `prompt`, `response_format` (`json`, the default, `text` or
 `verbose_json`), `temperature` (0 to 1) and `timestamp_granularities[]` (`segment`, `word`). Any other part is 400

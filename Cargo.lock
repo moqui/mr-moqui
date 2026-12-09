@@ -7828,6 +7828,7 @@ dependencies = [
  "moqui-client",
  "moqui-lib",
  "moqui-mesh",
+ "moqui-ml",
  "moqui-vault",
  "rcgen",
  "reqwest",

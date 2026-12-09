@@ -217,7 +217,33 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     moqui_client::sync::flush::start(&core, &host);
     // each account's mesh radio, a path to its server when IP cannot reach it (plans/archive/Chat-Mesh.md §4.7)
     moqui_client::mesh::start(&core, &host);
+    // dictation and reading aloud on this computer (plans/Machine-Learning.md §2.10): the framework's model scripts the
+    // app carries, the models in the node's own store (shared with the node's mode); nothing loads or downloads until
+    // the shell asks
+    moqui_client_tauri::speech::install(
+        app,
+        &speech_scripts(tauri::is_dev(), &resources),
+        &conf::models_dir(app)?,
+    );
     Ok(())
+}
+
+/// The framework's model scripts and their catalog (its `ml/`): the repository's in a development run, else the
+/// bundle's, staged with the shell's files (`shell-assets/ml/`), so they are the app's version.
+fn speech_scripts(dev: bool, resources: &Path) -> PathBuf {
+    if dev {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(moqui_core::context::layout::REPO_FRAMEWORK)
+            .join("ml")
+    } else {
+        resources.join("shell-assets").join("ml")
+    }
+}
+
+/// The client stops with the app: speech on the device ends its downloads and its engine.
+pub(crate) fn stop(app: &AppHandle) {
+    moqui_client_tauri::speech::shutdown(app);
 }
 
 /// Whether the app runs as a client.
