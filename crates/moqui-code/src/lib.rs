@@ -34,6 +34,7 @@ pub mod cost;
 pub mod cost_compute;
 pub mod delegate;
 pub mod device;
+pub mod device_host;
 pub mod driver;
 pub mod effect;
 pub mod egress;
@@ -153,6 +154,8 @@ mod backup_tests;
 mod budget_tests;
 #[cfg(test)]
 mod cost_compute_tests;
+#[cfg(test)]
+mod device_host_tests;
 #[cfg(test)]
 mod device_tests;
 #[cfg(test)]

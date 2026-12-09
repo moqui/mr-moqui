@@ -686,6 +686,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="scopesJson" type="text-long"/>
         <field name="generation" type="number-integer"/>
         <field name="statusId" type="id"><description>active, revoked</description></field>
+        <field name="inventoryJson" type="text-very-long"><description>The last inventory the enrolled host key signed (plan 08 §6): pins and devices.</description></field>
+        <field name="inventoryDate" type="date-time"/>
+        <field name="inventoryKeyId" type="id"/>
     </entity>
 
     <entity entity-name="AgentDeviceSession" package="moqui.agent.code" use="transactional" cache="never">
@@ -716,6 +719,22 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fenceToken" type="number-integer"/>
         <field name="quarantined" type="text-indicator"/>
         <field name="lastChangeDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentDeviceRecording" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One screen recording of a device session (plan 08 §6): one running per session, 5 min and 100 MiB.</description>
+        <field name="recordingId" type="id" is-pk="true"/>
+        <field name="deviceSessionId" type="id"/>
+        <field name="fenceToken" type="number-integer"/>
+        <field name="ownerUserId" type="id"/>
+        <field name="requestId" type="text-medium"/>
+        <field name="statusId" type="id"><description>running, succeeded, limited, interrupted</description></field>
+        <field name="endReason" type="text-short"><description>stop, time, size, closed</description></field>
+        <field name="byteCount" type="number-integer"/>
+        <field name="artifactId" type="id"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <index name="AGDR_SESSION"><index-field name="deviceSessionId"/></index>
     </entity>
 
     <entity entity-name="AgentMcpAppContext" package="moqui.agent.code" use="transactional" cache="never">

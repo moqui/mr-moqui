@@ -270,6 +270,7 @@ fn revoke(facade: &EntityFacade, mut row: EntityValue, slot: &mut EntityValue, n
     row.set("fenceToken", Value::I64(fence));
     row.set("leaseExpireDate", stamp(now));
     row.update(facade)?;
+    crate::device_host::interrupt_recordings(facade, &text_of(&row, "deviceSessionId").unwrap_or_default(), now)?;
     slot.set("fenceToken", Value::I64(fence));
     slot.set("lastChangeDate", stamp(now));
     slot.update(facade)?;

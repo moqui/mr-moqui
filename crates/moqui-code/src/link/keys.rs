@@ -21,8 +21,8 @@ use moqui_lib::object::Value;
 use serde_json::json;
 
 use super::{
-    b64, generation_of, host_live, host_row, key_of, scopes_of, verify_with, HostKind, Refusal, ACTIVE, DEVICE_SESSION,
-    KEY, KEY_VALID_MS, NEXT, NONCE, NONCE_TTL_MS, PROMOTE_MS, REVOKED, ROTATE_AT_MS, SKEW_MS,
+    b64, generation_of, host_live, host_row, key_of, scopes_of, verify_with, HostKind, Refusal, ACTIVE, KEY,
+    KEY_VALID_MS, NEXT, NONCE, NONCE_TTL_MS, PROMOTE_MS, REVOKED, ROTATE_AT_MS, SKEW_MS,
 };
 use crate::automation::{random_hex, sha256_hex};
 use crate::change::{append, ChangeSpec};
@@ -379,19 +379,7 @@ pub fn revoke(
                 )?;
             }
             HostKind::DeviceHost => {
-                let open = facade
-                    .find(DEVICE_SESSION)?
-                    .eq("deviceHostId", Value::string(host_id))
-                    .condition(moqui_db::sql::Condition::is_null("closedDate"))
-                    .disable_authz()
-                    .list()?
-                    .into_values();
-                for mut session in open {
-                    session.set("statusId", Value::string("closed"));
-                    session.set("closedDate", stamp(now));
-                    session.update(facade)?;
-                    done.sessions += 1;
-                }
+                done.sessions += crate::device_host::lose_host(facade, host_id, now)?;
             }
         }
         Ok(Ok(done))

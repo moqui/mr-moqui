@@ -42,7 +42,6 @@ pub(crate) const NONCE: &str = "moqui.agent.code.AgentHostNonce";
 pub(crate) const RECEIPT: &str = "moqui.agent.code.AgentForwardReceipt";
 pub(crate) const LINK: &str = "moqui.agent.code.AgentEnvironmentLink";
 pub(crate) const DEVICE_HOST: &str = "moqui.agent.code.AgentDeviceHost";
-pub(crate) const DEVICE_SESSION: &str = "moqui.agent.code.AgentDeviceSession";
 pub(crate) const CODE: &str = "moqui.security.ClientPairingCode";
 pub(crate) const SSH_HOST: &str = "moqui.agent.code.AgentSshHost";
 

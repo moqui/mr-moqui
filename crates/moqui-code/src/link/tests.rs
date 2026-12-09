@@ -492,7 +492,7 @@ fn p6s_forwarding_is_scoped_starts_once_and_unlink_fences_everything() {
     // device host revoke closes its sessions
     let dkey = signer(9);
     let dh = enroll(&facade, HostKind::DeviceHost, &dkey, &["device"]);
-    let mut s = facade.make_value(super::DEVICE_SESSION).unwrap();
+    let mut s = facade.make_value(crate::device::SESSION).unwrap();
     s.set("deviceSessionId", Value::string("s1"));
     s.set("deviceHostId", Value::string(&dh.host_id));
     s.set("statusId", Value::string("open"));
