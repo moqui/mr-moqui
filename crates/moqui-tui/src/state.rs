@@ -207,6 +207,16 @@ impl Edits {
         self.marks.remove(key);
     }
 
+    /// A value the screen starts with that the client chose (a drop-down's first choice): the buffer and its original,
+    /// so it is not an edit. A dirty key keeps its edit.
+    pub fn set_start(&mut self, key: &str, value: String) {
+        if self.dirty.contains(key) {
+            return;
+        }
+        self.originals.insert(key.to_string(), value.clone());
+        self.buffers.insert(key.to_string(), value);
+    }
+
     pub fn is_dirty(&self, key: &str) -> bool {
         self.dirty.contains(key)
     }

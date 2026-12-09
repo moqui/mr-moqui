@@ -2459,6 +2459,7 @@ impl Session {
         self.apply_views();
         self.index = Index::with_extras(self.nav.models(), &self.extras);
         self.edits.load(self.index.initial_values(), keep);
+        self.load_start_choices();
         let lists: Vec<(String, usize)> = self
             .index
             .lists

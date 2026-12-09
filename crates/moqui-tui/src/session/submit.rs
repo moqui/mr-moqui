@@ -468,7 +468,23 @@ impl Session {
         } else if !value.is_empty() && !combo && !multiple && !known {
             self.edits.set(field, String::new());
         }
+        // A drop-down left with no value takes the first choice where the browser's does (forms::takes_first): a value
+        // the screen starts with when the user has not touched it, else an edit as the choice that emptied it was.
+        let first = (!search && self.buffer(field).is_empty())
+            .then(|| {
+                self.field_widget(field)
+                    .and_then(|widget| forms::takes_first(widget, &choices))
+            })
+            .flatten();
         self.index.set_choices(field, choices);
+        if let Some(first) = first {
+            if self.edits.is_dirty(field) {
+                self.edits.set(field, first);
+            } else {
+                self.edits.set_start(field, first);
+            }
+            self.after_edit(field);
+        }
         if let Some(Overlay::DropDown(drop)) = self.overlays.last_mut() {
             if drop.field == field {
                 drop.at = drop.at.min(self.index.choices(field).len().saturating_sub(1));

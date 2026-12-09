@@ -1163,6 +1163,10 @@ pub enum Widget {
         combo: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         allow_empty: bool,
+        /// With more than one option (or `submit_on_select`), an empty value is not given the first option: the user
+        /// chooses ([`crate::forms::takes_first`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        required_manual_select: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         submit_on_select: bool,
         /// A find drop-down that also posts `name_not`.

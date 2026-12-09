@@ -605,7 +605,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 if (value === "true") return stmt;
                 return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) === "true") { ${stmt} }` : "";
             };
-            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"]]
+            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"], ["required-manual-select", "requiredManualSelect"]]
                 .map(([name, key]) => flagStmt(name, `$w.${key} = true;`))
                 .concat(flagStmt("show-not", `$w.showNot = true; $w.not = ${findValue(field, "_not", '"N"')} === "Y";`))
                 .filter((stmt) => stmt);

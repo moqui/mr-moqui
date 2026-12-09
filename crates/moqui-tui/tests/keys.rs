@@ -1035,8 +1035,10 @@ fn an_unsaved_leave_stays_until_discard() {
     assert!(!session.is_dirty("description"));
 }
 
+/// A value the new options do not hold goes; the drop-down may not be empty, so it takes the first choice, as the
+/// browser's does (round 2 terminal fixes).
 #[test]
-fn one_country_change_fetches_states_once_and_clears_a_missing_value() {
+fn one_country_change_fetches_states_once_and_a_missing_value_becomes_the_first_choice() {
     let model = ScreenModel::from_json(GEO_JSON).unwrap();
     let link = FakeLink::from_json(&[GEO_JSON]).unwrap();
     let canada = BTreeMap::from([("countryGeoId".to_string(), "CAN".to_string())]);
@@ -1065,7 +1067,7 @@ fn one_country_change_fetches_states_once_and_clears_a_missing_value() {
         .collect();
     assert_eq!(options.len(), 2);
     assert_eq!(options[1], ("/states".to_string(), canada));
-    assert_eq!(session.buffer("state"), "");
+    assert_eq!(session.buffer("state"), "ON");
     let Some(Widget::DropDown { options, .. }) = session.field_widget("state") else {
         panic!("drop-down");
     };

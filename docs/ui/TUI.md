@@ -404,6 +404,13 @@ search drop-down over its screen's `scanResolve` transition: the code typed or s
 and the form posts the id with a scan id the screen made when it rendered ([Qvt-Client](Qvt-Client.md#scan-input)). In the date
 picker the arrows move a day or a week, PgUp and PgDn a month, Home is today and Enter picks.
 
+A drop-down with no value takes its first choice as the browser's does: one that may not be empty (no `allow-empty`), is
+not multiple and whose first choice has a value, from its own options as the screen comes, and a dynamic one from the
+options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). The
+value is where the screen starts, not an edit. A dynamic drop-down that depends on another field loads its options as the
+screen comes, as the browser's `options-load-init` does: one with no value, so it takes its first, and one whose value the
+render could not label (a search asking for the value as its term), so the label shows before anything is searched.
+
 A `date-period` field is a period choice, then from and thru. The choice lists the common periods by the range each
 names ("Today", "Last 30 Days", "Last Month", "Last 90 Days"; `ec.user.getPeriodLabel`), and the field's own when it is
 another; with one chosen the form posts `_period`, `_poffset` and `_pdate`, and the from and thru are not drawn. The first
