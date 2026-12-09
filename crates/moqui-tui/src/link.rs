@@ -172,6 +172,8 @@ pub struct ShellInfo {
     pub quick_create: Vec<ShellAction>,
     /// The palette's actions.
     pub actions: Vec<ShellAction>,
+    /// The apps' `keymap` keys the terminal takes: the go-to chords (`g o`), in the order of the shell data.
+    pub keymap: Vec<ShellKey>,
     /// The tray's screens, each a label and a url: Today, Chat, Notifications.
     pub tray: Vec<(String, String)>,
     /// The badge counts: `today`, `chat`, `notifications`.
@@ -191,6 +193,63 @@ pub struct ShellAction {
     pub url: String,
     /// The app it comes from.
     pub app: String,
+}
+
+/// A go-to chord of an app's `keymap` (`<key keys="g o" label="Orders" screen="..."/>`): the key after `g`, and the
+/// screen it opens or the shell action it runs (docs/ui/TUI.md, Keys).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShellKey {
+    /// The key after `g`.
+    pub key: char,
+    pub label: String,
+    /// The screen's link (`/qapps/...`), or empty for an action.
+    pub url: String,
+    /// `palette` or `quickCreate` when there is no url.
+    pub action: String,
+    /// The app's name (`/qapps/<name>`) and its keymap's scope: a key of a scope other than `global` (or empty) acts
+    /// only while its app, or the app of the scope's name, is the current one.
+    pub app: String,
+    pub scope: String,
+}
+
+impl ShellKey {
+    /// The chord's key after `g`: a keymap's `keys` of two steps, `g` and one character, read as the browser's keymap
+    /// reads it (a letter in either case is the letter, `shift+p` is `P`). Any other keys (`ctrl+k`, a single letter, a
+    /// chord of another prefix) are the browser's alone.
+    pub fn chord_key(keys: &str) -> Option<char> {
+        let mut steps = keys.split_whitespace();
+        let (Some(first), Some(second), None) = (steps.next(), steps.next(), steps.next()) else {
+            return None;
+        };
+        if !first.eq_ignore_ascii_case("g") {
+            return None;
+        }
+        let (shift, second) = match second.split_once('+') {
+            Some((modifier, key)) if modifier.eq_ignore_ascii_case("shift") && !key.is_empty() => (true, key),
+            Some(_) if second != "+" => return None,
+            _ => (false, second),
+        };
+        let mut chars = second.chars();
+        let key = chars.next()?;
+        if chars.next().is_some() || key.is_whitespace() || key.is_control() {
+            return None;
+        }
+        Some(if shift {
+            key.to_ascii_uppercase()
+        } else {
+            key.to_ascii_lowercase()
+        })
+    }
+
+    /// Whether it acts while `app` (the first name under `/apps`) is the current app.
+    pub fn applies_in(&self, app: &str) -> bool {
+        self.is_global() || (!app.is_empty() && (self.app == app || self.scope == app))
+    }
+
+    /// A global key, which acts in every app: an app's own key of the same chord comes first.
+    pub fn is_global(&self) -> bool {
+        self.scope.is_empty() || self.scope == "global"
+    }
 }
 
 /// The counts of a `shellCounts` answer, or of the shell data's `counts`: each number by its name.

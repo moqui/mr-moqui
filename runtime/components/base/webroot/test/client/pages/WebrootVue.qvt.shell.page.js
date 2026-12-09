@@ -217,6 +217,141 @@ test("the key map runs a binding, a chord within its time, a screen's scope befo
     assert.deepEqual(keymap.scopes, []);
 });
 
+// F2 (plans/MR-Upgrade-Framework.md): the screen's keys are the elements with data-shortcut that are shown and enabled, in the
+// open dialog or else outside dialogs; a key is clicked only when no registered binding used it or started a chord with it, and
+// never in a text field.
+test("a screen's key clicks its element, last of all the keys, and only in the open dialog while one is open", () => {
+    keymap.scopes.length = 0;
+    keymap.setOverrides(null);
+    const host = document.createElement("div");
+    host.innerHTML = '<button id="k-hold" data-shortcut="h"><i class="q-icon">pause</i>Hold<span class="m-kbd m-shortcut">h</span></button>' +
+        '<button id="k-again" data-shortcut="h">Again</button><button id="k-close" data-shortcut="c">Close</button>' +
+        '<button id="k-release" data-shortcut="R">Release</button><button id="k-off" data-shortcut="z" disabled>Off</button>' +
+        '<button id="k-hidden" data-shortcut="q" style="display:none">Hidden</button><input id="k-text" type="text">';
+    document.body.appendChild(host);
+    const clicked = [];
+    host.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => clicked.push(button.id)));
+    const ran = [];
+    const off = keymap.registerScope("global", [{ keys: "c", action: "quickCreate", label: "Create", run: () => { ran.push("create"); } },
+        { keys: "g o", label: "Orders", run: () => { ran.push("orders"); } }]);
+    keymap.screenDoc = document;
+    try {
+        assert.deepEqual(keymap.screenBindings().map((binding) => [binding.keys, binding.label]),
+            [["h", "Hold"], ["c", "Close"], ["Shift+r", "Release"]]);
+        // the ? list has the screen's keys a registered key does not take
+        assert.deepEqual(keymap.describe().filter((entry) => entry.scope === "screen").map((entry) => entry.label), ["Hold", "Release"]);
+        assert.equal(keymap.handle(key("h"), 1000), true);
+        assert.equal(keymap.handle(key("R", { shiftKey: true }), 1000), true);
+        assert.equal(keymap.handle(key("r"), 1000), false);
+        // c is the shell's, g starts its chord, a disabled or hidden element has no key, and a text field keeps its typing
+        keymap.handle(key("c"), 2000);
+        keymap.handle(key("g"), 3000);
+        keymap.handle(key("o"), 3100);
+        assert.equal(keymap.handle(key("z"), 4000), false);
+        assert.equal(keymap.handle(key("q"), 4000), false);
+        assert.equal(keymap.handle(key("h", { target: document.getElementById("k-text") }), 5000), false);
+        assert.deepEqual(clicked, ["k-hold", "k-release"]);
+        assert.deepEqual(ran, ["create", "orders"]);
+        // while a dialog is open, its keys and none of the page's
+        const dialog = document.createElement("div");
+        dialog.className = "q-dialog";
+        dialog.innerHTML = '<button id="k-save" data-shortcut="w">Save</button>';
+        document.body.appendChild(dialog);
+        dialog.querySelector("button").addEventListener("click", () => clicked.push("k-save"));
+        assert.equal(keymap.handle(key("h"), 6000), false);
+        assert.equal(keymap.handle(key("w"), 6000), true);
+        assert.deepEqual(clicked, ["k-hold", "k-release", "k-save"]);
+        dialog.remove();
+    } finally {
+        keymap.screenDoc = null;
+        off();
+        host.remove();
+    }
+});
+
+// F5 (plans/MR-Upgrade-Framework.md): a link clicked in a list row keeps the links at its place in every row of the page, those to the
+// same screen, with the list's count and page; the record shown is found among them (or a subscreen of one), and the shell's own [ and ]
+// go to the one before and after it on the same subscreen, never past the page. A column whose rows link different screens counts the
+// links kept; a screen neither in the walk nor its list as it was drops it.
+test("a record opened from a list row walks that list's page: where it is of the whole list, and the one before and after it", () => {
+    const walk = moqui.recordWalk;
+    const options = qvt.rootOptions({});
+    const host = document.createElement("div");
+    const row = (id, customer, extra) => '<div class="tr"><div class="td"><form><fieldset><a href="/qapps/app/Order?orderId=' + id + '">' + id + "</a>" +
+        "</fieldset></form></div>" + '<div class="td">' + (customer ? '<a href="/qapps/app/Party?partyId=' + customer + '">' + customer + "</a>" : "none") + "</div>" +
+        '<div class="td">' + (extra || "") + "</div></div>";
+    host.innerHTML = '<div class="table q-table" data-count="212" data-page-index="1" data-page-size="3"><div class="thead"><div class="tr"><div class="th">Order</div></div></div>' +
+        '<div class="tbody"><div class="tr first"><div class="td"><a href="/qapps/app/Order?orderId=F">F</a></div></div>' +
+        row("O4", "P1", '<a href="/qapps/app/Orders?statusId=X">filter</a>') + row("O5") + row("O6", "P2") +
+        '<div class="tr text-weight-bold m-total-row"><div class="td"><a href="/qapps/app/Order?orderId=T">total</a></div></div></div></div>';
+    document.body.appendChild(host);
+    const links = Array.from(host.querySelectorAll(".tbody a"));
+    const at = (text) => links.find((link) => link.textContent === text);
+    // the shell, as far as [ and ] use it
+    const vm = { labels: Object.assign({}, qvt.shellLabels), recordWalk: null, currentLinkPath: "/qapps/app/Orders", currentParameters: { statusId: "Open" },
+        currentLinkUrl: "/qapps/app/Orders?statusId=Open", currentAppQuickCreate: [], notes: [], urls: [],
+        addNotify(message) { this.notes.push(message); }, setUrl(url) { this.urls.push(url); } };
+    Object.defineProperty(vm, "recordWalkAt", { get: () => options.computed.recordWalkAt.call(vm) });
+    Object.defineProperty(vm, "recordWalkText", { get: () => options.computed.recordWalkText.call(vm) });
+    vm.stepRecord = (delta) => options.methods.stepRecord.call(vm, delta);
+    const go = (path, parameters) => {
+        vm.currentLinkPath = path;
+        vm.currentParameters = parameters;
+        options.watch.currentLinkUrl.call(vm);
+    };
+    keymap.scopes.length = 0;
+    const off = keymap.registerScope("global", options.methods.shellKeyBindings.call(vm));
+    const input = document.createElement("input");
+    host.appendChild(input);
+    try {
+        // a click on the second row's order: the whole list's place
+        options.methods.onListLinkClick.call(vm, { button: 0, target: at("O5") });
+        assert.deepEqual(vm.recordWalk, { list: "/qapps/app/Orders?statusId=Open", links: ["/qapps/app/Order?orderId=O4", "/qapps/app/Order?orderId=O5",
+            "/qapps/app/Order?orderId=O6"], at: 1, offset: 3, total: 212 });
+        assert.deepEqual(walk.load(), vm.recordWalk, "kept for the tab");
+        go("/qapps/app/Order", { orderId: "O5" });
+        assert.equal(vm.recordWalkText, "5 of 212");
+        assert.equal(keymap.handle(key("]"), 1000), true);
+        assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6"]);
+        go("/qapps/app/Order/Items", { orderId: "O6", tab: "x" });
+        assert.equal(vm.recordWalkText, "6 of 212");
+        // past the page's last row: a message; typed into a field: nothing
+        assert.equal(keymap.handle(key("]"), 2000), true);
+        assert.deepEqual([vm.urls.length, vm.notes], [1, [vm.labels.recordLastOfPage]]);
+        assert.equal(keymap.handle(key("[", { target: input }), 3000), false);
+        assert.equal(keymap.handle(key("["), 4000), true);
+        assert.deepEqual(vm.urls, ["/qapps/app/Order?orderId=O6", "/qapps/app/Order/Items?orderId=O5"]);
+        // back on the list as it was: kept; the list found again: dropped, and a record of it then has no place and no keys
+        go("/qapps/app/Orders", { statusId: "Open" });
+        assert.ok(vm.recordWalk);
+        go("/qapps/app/Orders", { statusId: "Held" });
+        assert.equal(vm.recordWalk, null);
+        assert.equal(walk.load(), null);
+        go("/qapps/app/Order", { orderId: "O5" });
+        assert.equal(vm.recordWalkText, "");
+        assert.equal(keymap.handle(key("]"), 5000), false);
+        // the customer column links two of the three rows: counted among themselves; a filter link and a special row walk nothing
+        go("/qapps/app/Orders", { statusId: "Open" });
+        vm.currentLinkUrl = "/qapps/app/Orders?statusId=Open";
+        const customers = walk.fromLink(at("P2"), vm.currentLinkUrl);
+        assert.deepEqual([customers.links, customers.at, customers.offset, customers.total],
+            [["/qapps/app/Party?partyId=P1", "/qapps/app/Party?partyId=P2"], 1, 0, 2]);
+        assert.equal(walk.text(customers, 1, vm.labels.recordOf), "2 of 2");
+        assert.equal(walk.fromLink(at("filter"), vm.currentLinkUrl), null);
+        assert.equal(walk.fromLink(at("F"), vm.currentLinkUrl), null);
+        assert.equal(walk.fromLink(at("total"), vm.currentLinkUrl), null);
+        assert.equal(walk.target(customers, 1, 1, "/qapps/app/Party"), null);
+        // where: another record, or a path that only starts the same, is not in the walk
+        const orders = walk.fromLink(at("O4"), vm.currentLinkUrl);
+        assert.equal(walk.where(orders, "/qapps/app/Order", { orderId: "O9" }), -1);
+        assert.equal(walk.where(orders, "/qapps/app/OrderItems", { orderId: "O4" }), -1);
+    } finally {
+        off();
+        walk.save(null);
+        host.remove();
+    }
+});
+
 test("the KEYMAP preference changes a binding's keys by scope and action, else by its keys", () => {
     keymap.scopes.length = 0;
     const ran = [];

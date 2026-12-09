@@ -279,7 +279,7 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
         }, [
           _createVNode(_component_m_form, {
             name: 'EditList_'+_ctx.rowIndex,
@@ -293,6 +293,7 @@ return function render(_ctx, _cache) {
                 _createElementVNode("div", { class: "form-group" }, [
                   _createVNode(_component_m_display, {
                     name: "itemId",
+                    class: "m-id",
                     id: 'EditList_itemId'+'_'+_ctx.rowIndex+'_display',
                     modelValue: formProps.fields.itemId,
                     "onUpdate:modelValue": $event => ((formProps.fields.itemId) = $event),
@@ -457,7 +458,7 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
         }, [
           _createElementVNode("div", { class: "td" }, [
             (_ctx.$mq.str(_ctx.$scope['itemId']))
@@ -474,6 +475,7 @@ return function render(_ctx, _cache) {
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "itemId",
+                class: "m-id",
                 id: 'PickList_itemId'+'_'+_ctx.rowIndex+'_display'
               }, {
                 default: _withCtx(() => [
@@ -628,12 +630,13 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
         }, [
           _createElementVNode("div", { class: "td" }, [
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "orderId",
+                class: "m-id",
                 id: 'OrderList_orderId'+'_'+_ctx.rowIndex+'_display'
               }, {
                 default: _withCtx(() => [

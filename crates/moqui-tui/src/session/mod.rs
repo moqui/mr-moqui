@@ -18,7 +18,8 @@
 //!
 //! Keys go through the layers of section 3.3, the first that takes one stops it: the confirmation, the login, the help
 //! and info boxes, an open drop-down or date picker, the drawer, link numbering, the focused field's editing keys, a
-//! list's rows, and last the keymap.
+//! list's rows, the keymap, and last a screen action's key (`shortcut`). The go-to chord's second key (`g` then a key)
+//! comes before them all.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -39,8 +40,12 @@ mod lists;
 mod mouse;
 mod overlays;
 mod shell;
+mod shortcuts;
 mod structure;
 mod submit;
+mod walk;
+
+use walk::RecordWalk;
 
 pub use lists::page_count_of;
 use overlays::filtered;
@@ -304,6 +309,10 @@ pub struct Session {
     scheme_override: Option<KeyScheme>,
     shell: ShellInfo,
     numbering: bool,
+    /// `g` was pressed with go-to chords for the app, and the next key is the chord's (F4).
+    go_wait: Option<shortcuts::GoWait>,
+    /// The list the record shown was opened from, for `[` and `]` (F5).
+    walk: Option<RecordWalk>,
     /// The link pushes notifications, so the counters are read on a push rather than each minute.
     pushed: bool,
     /// The loop sends the components' frames on the push channel ([`Self::take_frames`]), so they push rather than
@@ -417,6 +426,8 @@ impl Session {
             scheme_override: None,
             shell: ShellInfo::default(),
             numbering: false,
+            go_wait: None,
+            walk: None,
             pushed: false,
             frames: false,
             joined: BTreeMap::new(),
@@ -788,6 +799,10 @@ impl Session {
     /// The time is `now`: run the timers that are due. Returns true when the screen changed.
     pub fn on_time(&mut self, now: Instant) -> bool {
         let mut changed = false;
+        if self.go_wait_over(now) {
+            self.drop_go_wait();
+            changed = true;
+        }
         if self.message.until.is_some_and(|until| now >= until) && !self.message.text.is_empty() {
             self.clear_message();
             changed = true;
@@ -1306,7 +1321,8 @@ impl Session {
                 self.focus_key(&id);
             }
         }
-        let handled = self.overlay_key(press)
+        let handled = self.go_key(press)
+            || self.overlay_key(press)
             || self.assist_key(press)
             || self.number_key(press)
             || self.field_key(press)
@@ -1314,8 +1330,13 @@ impl Session {
             || self.tree_key(press)
             || self.component_key(press);
         if !handled {
-            if let Some(action) = self.keys.action(press) {
-                self.act(action);
+            match self.keys.action(press) {
+                Some(Action::GoTo) => self.start_go(press),
+                Some(action) => self.act(action),
+                // a screen action's key, which no layer and no key of the scheme took
+                None => {
+                    self.shortcut_key(press);
+                }
             }
         }
         self.quit
@@ -1607,6 +1628,8 @@ impl Session {
             Action::Back => self.back(),
             Action::Cancel => self.cancel(),
             Action::Help => self.overlays.push(Overlay::Help),
+            Action::RecordPrev => self.step_record(-1),
+            Action::RecordNext => self.step_record(1),
             Action::Palette => self.open_palette(false),
             Action::GoTo => self.open_palette(true),
             Action::QuickCreate => self.open_quick_create(),
@@ -1968,6 +1991,7 @@ impl Session {
         else {
             return false;
         };
+        self.keep_walk(list, at);
         if self.index.links.contains_key(&id) {
             self.follow_link(&id);
         } else {
@@ -2089,6 +2113,7 @@ impl Session {
 
     /// A screen came. `back`: what it held when it was left, when this is the reply to Back.
     fn level_reply(&mut self, id: u64, result: Result<ScreenModel, LinkError>, back: Option<(Location, Kept)>) {
+        self.drop_go_wait();
         let (intent, parameters) = self
             .intents
             .remove(&id)
@@ -2126,6 +2151,7 @@ impl Session {
             Vec::new()
         };
         let missing = self.nav.set_leaf(model, parameters.clone());
+        self.check_walk();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame
         let page = self.path().to_string();
         for path in missing {

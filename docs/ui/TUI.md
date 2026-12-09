@@ -271,10 +271,43 @@ The keys that differ:
 | Previous / next page | PgUp / PgDn | F7 / F8, PgUp / PgDn |
 | Prompt: a drop-down's list, a date's picker, a text find's operator | F4, Alt+Down | F4 |
 | The palette | Ctrl+K, Ctrl+P, `:` | Ctrl+K, `:` |
-| Go to a path (`/apps/...`) or a menu title | `g`, Ctrl+G | `g` |
+| Go to a path (`/apps/...`) or a menu title; with the apps' go-to chords, `g` then the chord's key (`g /` the path) | `g`, Ctrl+G | `g` |
 | Find text on the screen, then the next and previous match | Ctrl+F, `/`; F3, `n`; Shift+F3, `N` | `/`; `n`; `N` |
 | Quick create | `+` | F6, `+` |
 | Select all rows | Ctrl+A, `*` | `*` |
+
+**Screen keys** (plans/MR-Upgrade-Framework.md F2). A `link`, `container-dialog`, `dynamic-dialog` or `submit` with a
+`shortcut` (one character; a capital is the letter with Shift) is pressed by that key, as Enter on it would: the link
+followed, the dialog opened, the form submitted, with its confirmation. The keys of the screen act on the screen; those in a
+dialog act while that dialog is open; an item of a button menu is picked by its key while the menu (or F10) is open. The
+screen's keys show on the key line after Back (`h=Hold`), in F1 under "This screen", and in F10 first, each with its key at
+the right, where the key picks it. They come after every other layer: a key of the scheme or a theme (`j`, `k`, `e`, `f`,
+`s`, `v`, `o`, `n`, the digits, `g`, `?` and the rest), a list's, a field's or a component's keeps what it does, so a
+shortcut on one never acts, and neither does one typed in a text field. `moqui lint --screens` reports a shortcut that never
+acts: not one character, on a key a client keeps (`moqui_lib::shortcut::RESERVED`), in a form-list row (left out), or the
+second of a key in its scope. The same in both schemes.
+
+**Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`
+in `shell-providers`) are read from the shell data, as the browser reads them: a global one (no scope, or `global`) in
+every app, another while its app is the current one (the first name of the path under `/apps`), the app's own before a
+global one of the same key. With chords for the current app, `g` waits for the next key and lists them on the message line
+(`Go to:  o=Orders  i=Invoices  /=Path`) for 3 seconds, or until a click or another screen: a chord's key goes to its
+screen (or runs its `palette` or `quickCreate` action); `/`, `g` again or Enter opens the path prompt; another character
+opens the prompt with it typed; Esc leaves it;
+a key with Ctrl or Alt, or a function key, does what it always does. With no chords `g` opens the prompt as before, and
+Modern's Ctrl+G always opens it. F1 lists the chords. Other keys of a keymap (`ctrl+k`, a single letter) are the
+browser's alone. Both schemes.
+
+**Next and previous record** (F5). A row opened from a list (Enter, Right, a click) keeps the open links of the list's
+page: each row's link that Enter would follow, the ones to the same screen as the row opened, in the list's order, with
+the page's place in the whole list. While the screen shown is one of them (that screen, or a tab under it, with the
+link's parameters), the title line says where it is (`5 of 212`), the key line offers `[ ]=Prev/Next`, and `[` and `]`
+open the record before and after it, on the same tab. Past the first or last row of the page the list showed a message
+says so; the list's other pages are not asked for. When fewer rows than the page has open the same screen (rows that
+open an order or an invoice), `n of m` counts those rows. Another screen, or the list found, sorted or paged again,
+drops the walk, as a login does; on a screen not in one `[` and `]` only say what they do. They are keys of
+the scheme (`record-prev`, `record-next` for a theme), so, like the other single keys, they are typed in a text field.
+Both schemes; the browser has the same keys ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client)).
 
 **Enter.** In a field it submits the field's form (a find form finds). On a link it follows the link, and on a button it
 presses it. On a menu button it opens the items, and on a box title it opens or closes the box. In a text area it is a
@@ -314,7 +347,7 @@ The keys both schemes share:
 | F5, Ctrl+R | Refresh the screen |
 | Shift+Left / Shift+Right | Scroll a list wider than the screen; its first column stays |
 | F9 | Show the drawer and focus it; again to hide it. The choice is kept for the user (`TUI_DRAWER_OPEN`) |
-| F10 | Actions: the screen's button menus, then the focused list's row actions, the row's links as `column ▸ text`, Edit row, Find, Saved finds, Columns and exports |
+| F10 | Actions: the screen's keyed actions (`shortcut`), its button menus, then the focused list's row actions, the row's links as `column ▸ text`, Edit row, Find, Saved finds, Columns and exports |
 | Space | On a list: select the row. On a check box: toggle |
 | `f`, `s`, `e` | On a list: the find dialog of its header fields, cycle the sort, edit the row |
 | `v` | On a list with `views`, or its board or calendar: the next view (list, board, calendar), kept for the user |
@@ -485,7 +518,7 @@ The client measures the canvas: the terminal less a docked drawer. The width cla
 
 | Class | Canvas columns | What changes |
 | --- | --- | --- |
-| xs | under 80 | Labels sit above values; dialogs are full screen; the mobile column set is asked for |
+| xs | under 80 | A form narrower than 40 columns puts its labels above the values (one of 40 or more keeps label and value on a line); dialogs are full screen; the mobile column set is asked for |
 | sm | 80–119 | One column of boxes; a `field-row` keeps its cells side by side while each has its label and 24 columns |
 | md | 120–179 | Two columns: `row-col md` and `lg` sizes apply; panels and splits show their sides |
 | lg | 180–239 | As md, three columns where `row-col lg="4"` asks |

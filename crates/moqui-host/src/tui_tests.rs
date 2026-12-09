@@ -113,6 +113,45 @@ fn context_free_quick_create_leaves_out_record_required_actions() {
     );
 }
 
+/// F4: the go-to chords of the apps' keymaps (`g o`) with their app and scope; a key of another form, or with no screen
+/// and no action, is the browser's alone.
+#[test]
+fn the_shell_data_brings_the_apps_go_to_chords() {
+    let data = serde_json::json!({"apps": [{"name": "marble", "title": "Marble", "path": "/qapps/marble", "providers": {
+        "keymaps": [
+            {"scope": "", "keys": [
+                {"keys": "g o", "label": "Orders", "url": "/qapps/marble/Order/FindOrder"},
+                {"keys": "ctrl+k", "label": "Search", "action": "palette"},
+                {"keys": "c", "label": "Create", "action": "quickCreate"},
+                {"keys": "g x", "label": "Nothing"}
+            ]},
+            {"scope": "marble", "keys": [{"keys": "G P", "label": "Search", "action": "palette"}]}
+        ]
+    }}]});
+    let mut shell = ShellInfo::default();
+    shell_values(&data, &mut shell);
+    let keys: Vec<(char, &str, &str, &str, &str)> = shell
+        .keymap
+        .iter()
+        .map(|key| {
+            (
+                key.key,
+                key.label.as_str(),
+                key.url.as_str(),
+                key.app.as_str(),
+                key.scope.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ('o', "Orders", "/qapps/marble/Order/FindOrder", "marble", ""),
+            ('p', "Search", "", "marble", "marble")
+        ]
+    );
+}
+
 #[test]
 fn a_redirect_location_keeps_what_follows_its_host() {
     assert_eq!(

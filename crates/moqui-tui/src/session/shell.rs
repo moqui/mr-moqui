@@ -88,6 +88,20 @@ pub enum MenuAct {
     Assist(crate::assist::Act),
     /// Use this key scheme, and keep it as the user's `TUI_KEYS`.
     KeyScheme(KeyScheme),
+    /// Submit the form of a submit button, by its field id.
+    Submit(String),
+    /// A screen action with its key (`shortcut`): the menu shows the key beside the label, and the key picks it.
+    Key(char, Box<MenuAct>),
+}
+
+impl MenuAct {
+    /// The key a menu shows beside the entry, and picks it with.
+    pub fn key(&self) -> Option<char> {
+        match self {
+            Self::Key(key, _) => Some(*key),
+            _ => None,
+        }
+    }
 }
 
 /// The palette: what is typed, the highlighted row, and whether it is `g`'s go to.
@@ -465,14 +479,17 @@ impl Session {
                 }
                 return;
             }
-            // The first letter of an entry picks it.
+            // An entry's key (`shortcut`) picks it; else the first letter of an entry.
             Key::Char(ch) if press.is_plain() => {
-                let found = menu.items.iter().position(|entry| {
-                    entry
-                        .label
-                        .chars()
-                        .next()
-                        .is_some_and(|first| first.eq_ignore_ascii_case(ch))
+                let keyed = menu.items.iter().position(|entry| entry.act.key() == Some(*ch));
+                let found = keyed.or_else(|| {
+                    menu.items.iter().position(|entry| {
+                        entry
+                            .label
+                            .chars()
+                            .next()
+                            .is_some_and(|first| first.eq_ignore_ascii_case(ch))
+                    })
                 });
                 if let Some(at) = found {
                     let act = menu.items[at].act.clone();
@@ -488,6 +505,8 @@ impl Session {
     pub(super) fn run_menu(&mut self, act: MenuAct) {
         match act {
             MenuAct::Link(id) => self.follow_link(&id),
+            MenuAct::Submit(id) => self.submit_form_of(&id, None, false),
+            MenuAct::Key(_, act) => self.run_menu(*act),
             MenuAct::Url(url) => self.follow_url(&terminal_url(&url)),
             MenuAct::Dialog(id) => self.open_dialog(&id),
             MenuAct::Load { title, url } => self.open_extra(QUICK, &title, &url),
@@ -545,19 +564,26 @@ impl Session {
             .filter(|link| !link.disabled)
             .map(|link| MenuEntry {
                 label: link.text.clone(),
-                act: MenuAct::Link(link.id.clone()),
+                act: self.keyed(MenuAct::Link(link.id.clone()), &link.id),
             })
-            .chain(menu.dialogs.iter().map(|(id, label)| MenuEntry {
+            .chain(menu.dialogs.iter().map(|(dialog, label)| MenuEntry {
                 label: label.clone(),
-                act: MenuAct::Dialog(id.clone()),
+                act: self.keyed(MenuAct::Dialog(dialog.clone()), dialog),
             }))
             .collect();
         self.open_menu_at(if menu.text.is_empty() { "More" } else { &menu.text }, items, id);
     }
 
-    /// F10: the screen's button menus, then the focused list's row actions and tools.
+    /// F10: the screen's actions with a key, its button menus, then the focused list's row actions and tools.
     pub(super) fn open_actions(&mut self) {
-        let mut items = Vec::new();
+        let mut items: Vec<MenuEntry> = self
+            .shortcuts()
+            .into_iter()
+            .map(|shortcut| MenuEntry {
+                label: shortcut.label.clone(),
+                act: Self::shortcut_act(shortcut),
+            })
+            .collect();
         for menu in self.index.menus.values() {
             for link in menu.links.iter().filter_map(|link| self.index.links.get(link)) {
                 if !link.disabled {
@@ -567,7 +593,7 @@ impl Session {
                         } else {
                             format!("{} ▸ {}", menu.text, link.text)
                         },
-                        act: MenuAct::Link(link.id.clone()),
+                        act: self.keyed(MenuAct::Link(link.id.clone()), &link.id),
                     });
                 }
             }
@@ -578,7 +604,7 @@ impl Session {
                     } else {
                         format!("{} ▸ {}", menu.text, label)
                     },
-                    act: MenuAct::Dialog(id.clone()),
+                    act: self.keyed(MenuAct::Dialog(id.clone()), id),
                 });
             }
         }

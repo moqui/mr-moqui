@@ -29,8 +29,8 @@ use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use moqui_tui::{
     counts_of, query_parameters, AdminAccount, AdminSetup, Choice, CodeAsk, LinkError, MenuItem, Messages, Push,
-    PushSink, Pushes, RawBody, Reply, ScreenLink, ScreenModel, Sendable, ShellAction, ShellInfo, Subscription,
-    TransitionOutcome, ValidationError,
+    PushSink, Pushes, RawBody, Reply, ScreenLink, ScreenModel, Sendable, ShellAction, ShellInfo, ShellKey,
+    Subscription, TransitionOutcome, ValidationError,
 };
 
 /// Redirects a level or a fragment follows before it gives up: a transition answers its screen with one.
@@ -1424,6 +1424,10 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
     for app in list(data.get("apps")) {
         let title = json_field(&app, "title");
         let path = json_field(&app, "path");
+        // the app's name, as the browser matches it to the current app; else the last name of its path (`/qapps/<name>`)
+        let name = Some(json_field(&app, "name"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
         if !path.is_empty() {
             shell.apps.push(MenuItem {
                 title: if title.is_empty() {
@@ -1436,6 +1440,28 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             });
         }
         let providers = app.get("providers");
+        // the go-to chords of the app's keymaps (`g o`); its other keys are the browser's alone
+        for keymap in list(providers.and_then(|providers| providers.get("keymaps"))) {
+            let scope = json_field(&keymap, "scope");
+            for key in list(keymap.get("keys")) {
+                let Some(chord) = ShellKey::chord_key(&json_field(&key, "keys")) else {
+                    continue;
+                };
+                let url = json_field(&key, "url");
+                let action = json_field(&key, "action");
+                if url.is_empty() && action.is_empty() {
+                    continue;
+                }
+                shell.keymap.push(ShellKey {
+                    key: chord,
+                    label: json_field(&key, "label"),
+                    url,
+                    action,
+                    app: name.clone(),
+                    scope: scope.clone(),
+                });
+            }
+        }
         for (key, out) in [
             ("quickCreate", &mut shell.quick_create),
             ("paletteActions", &mut shell.actions),

@@ -108,7 +108,12 @@ function build(ec, sri, options) {
             quickCreate: ec.l10n.localize('Create'), quickCreateFirst: ec.l10n.localize('Create in this app'), today: ec.l10n.localize('Today'),
             chat: ec.l10n.localize('Chat'), mail: ec.l10n.localize('Mail'), messages: ec.l10n.localize('Messages'), notifications: ec.l10n.localize('Notifications'), close: ec.l10n.localize('Close'),
             closeTopmost: ec.l10n.localize('Close the dialog, menu or panel'), keyboardShortcuts: ec.l10n.localize('Keyboard shortcuts'),
-            keysEverywhere: ec.l10n.localize('Everywhere'), recent: ec.l10n.localize('Recent'), screens: ec.l10n.localize('Screens'),
+            keysEverywhere: ec.l10n.localize('Everywhere'), keysScreen: ec.l10n.localize('This screen'), recent: ec.l10n.localize('Recent'), screens: ec.l10n.localize('Screens'),
+            // a record opened from a list: [ and ] (plans/MR-Upgrade-Framework.md F5)
+            recordPrevious: ec.l10n.localize('Previous record'), recordNext: ec.l10n.localize('Next record'), recordOf: ec.l10n.localize('{n} of {total}'),
+            recordFirst: ec.l10n.localize("This is the list's first record"), recordLast: ec.l10n.localize("This is the list's last record"),
+            recordFirstOfPage: ec.l10n.localize("This is the first record of the list's page; the page before is on the list"),
+            recordLastOfPage: ec.l10n.localize("This is the last record of the list's page; the next page is on the list"),
             savedFinds: ec.l10n.localize('Saved finds'), actions: ec.l10n.localize('Actions'), more: ec.l10n.localize('More'),
             noResults: ec.l10n.localize('Nothing found'), paletteHint: ec.l10n.localize('Search screens, records and actions'),
             paletteEmpty: ec.l10n.localize('Type to search screens, records, people and actions'),

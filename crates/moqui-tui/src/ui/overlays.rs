@@ -581,6 +581,27 @@ fn help(paint: &mut Painter, session: &Session, canvas: Rect) {
         }
         lines.push(String::new());
     }
+    let shortcuts = session.shortcuts();
+    if !shortcuts.is_empty() {
+        lines.push("This screen:".to_string());
+        for shortcut in shortcuts {
+            lines.push(format!("  {:<14} {}", shortcut.key, shortcut.label));
+        }
+        lines.push(String::new());
+    }
+    let go_keys = session.go_keys();
+    if !go_keys.is_empty() {
+        let go = keys
+            .chords(Action::GoTo)
+            .iter()
+            .find(|press| press.is_plain())
+            .map_or_else(|| "g".to_string(), |press| press.label());
+        lines.push(format!("Go to ({go}, then the key; {go} / for a path):"));
+        for key in go_keys {
+            lines.push(format!("  {:<14} {}", format!("{go} {}", key.key), key.label));
+        }
+        lines.push(String::new());
+    }
     for action in ACTIONS {
         let chords: Vec<String> = keys.chords(action).iter().map(|press| press.label()).collect();
         if chords.is_empty() {
@@ -610,10 +631,11 @@ fn help(paint: &mut Painter, session: &Session, canvas: Rect) {
 /// A menu over the canvas: its title, its entries, the highlighted one reversed. A button's menu opens under its
 /// button (above it when there is no room below), as a drop-down's list does; any other in the middle.
 fn menu_box(paint: &mut Painter, menu: &Menu, canvas: Rect) {
+    // an entry with a key (`shortcut`) shows it at the right, after two spaces
     let widest = menu
         .items
         .iter()
-        .map(|item| display_width(&item.label))
+        .map(|item| display_width(&item.label) + item.act.key().map_or(0, |_| 3))
         .chain(std::iter::once(display_width(&menu.title) + 4))
         .max()
         .unwrap_or(10)
@@ -650,7 +672,16 @@ fn menu_box(paint: &mut Painter, menu: &Menu, canvas: Rect) {
         let y = rect.y + 1 + u16::try_from(row).unwrap_or(0);
         let look = Look::role(Role::Text).focused(at == menu.at);
         paint.fill_row(rect.x + 1, y, usize::from(width - 2), look);
-        paint.fixed(rect.x + 2, y, &item.label, look, usize::from(width - 4));
+        match item.act.key() {
+            Some(key) => {
+                paint.fixed(rect.x + 2, y, &item.label, look, usize::from(width.saturating_sub(7)));
+                let key_look = if at == menu.at { look } else { Look::role(Role::Muted) };
+                paint.fixed(rect.x + width - 3, y, &key.to_string(), key_look, 1);
+            }
+            None => {
+                paint.fixed(rect.x + 2, y, &item.label, look, usize::from(width - 4));
+            }
+        }
         paint.area(Rect::new(rect.x + 1, y, width - 2, 1), Target::MenuItem(at));
     }
 }

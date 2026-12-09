@@ -33,6 +33,9 @@ const LABEL_CAP_SM: usize = 18;
 const LABEL_CAP_WIDE: usize = 40;
 /// A `field-row` keeps its cells side by side while each gets its label plus this many columns.
 const CELL_VALUE_MIN: usize = 24;
+/// A form at least this wide puts each label beside its value, whatever the canvas (MR-Upgrade 5.6); a narrower one on
+/// an `xs` canvas puts it above.
+const LABEL_BESIDE_MIN: u16 = 40;
 /// The width of a text field with no size or maxlength.
 const VALUE_DEFAULT: usize = 30;
 
@@ -187,12 +190,12 @@ pub fn label_column_width(titles: &[&str], class: WidthClass) -> usize {
 }
 
 /// [`label_column_width`] for a form `width` wide: past `sm`, a long label may take up to a third of it (at most
-/// 40), so a wide dialog does not cut a label it has room for.
+/// 40), so a wide dialog does not cut a label it has room for. On `xs` a form of 40 or more has a beside column as `sm`.
 fn label_column_in(titles: &[&str], class: WidthClass, width: u16) -> usize {
-    if class == WidthClass::Xs {
+    if label_mode(class, width) == LabelMode::Above {
         return 0;
     }
-    let cap = if class == WidthClass::Sm {
+    let cap = if class <= WidthClass::Sm {
         LABEL_CAP_SM
     } else {
         LABEL_CAP.max((usize::from(width) / 3).min(LABEL_CAP_WIDE))
@@ -203,6 +206,16 @@ fn label_column_in(titles: &[&str], class: WidthClass, width: u16) -> usize {
         .map(|title| display_width(title).min(cap))
         .max()
         .unwrap_or(0)
+}
+
+/// Where a form `width` wide on a `class` canvas puts its labels: above only on `xs` in a form under 40 columns. A
+/// width of 0 (no form, [`label_column_width`]) is the canvas class alone.
+fn label_mode(class: WidthClass, width: u16) -> LabelMode {
+    if class == WidthClass::Xs && width < LABEL_BESIDE_MIN {
+        LabelMode::Above
+    } else {
+        LabelMode::Beside
+    }
 }
 
 /// Title padded with spaced dot leaders out to `width` columns, as `Order date . . . .` in the mockups; the view puts
@@ -750,11 +763,7 @@ impl<'a> Ctx<'a> {
     fn new(class: WidthClass, shown: &'a dyn Shown) -> Self {
         Self {
             class,
-            mode: if class == WidthClass::Xs {
-                LabelMode::Above
-            } else {
-                LabelMode::Beside
-            },
+            mode: label_mode(class, 0),
             shown,
             in_dialog: false,
         }
@@ -1577,6 +1586,11 @@ fn place_dashboard(children: &[Node], ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
 // ---- forms ----
 
 fn form_lines(nodes: &[Node], ctx: &Ctx<'_>, width: u16) -> Vec<FormLine> {
+    // The form's own width decides its labels: 40 columns on a narrow terminal keep label and value on a line.
+    let ctx = &Ctx {
+        mode: label_mode(ctx.class, width),
+        ..*ctx
+    };
     let mut titles = Vec::new();
     crate::model::walk(nodes, &mut |node| {
         if let Node::Field { title, w, required, .. } = node {
