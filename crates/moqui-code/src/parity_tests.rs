@@ -93,7 +93,13 @@ struct Case {
 
 impl Case {
     fn new(scenario: &str, protocol: Protocol) -> Self {
-        let name = format!("{scenario}-{protocol:?}").to_lowercase();
+        Self::with_workspace(scenario, protocol, None)
+    }
+
+    /// A case whose thread has the `workspaceStrategy` `strategy`; a worktree strategy makes the root a Git
+    /// repository with one commit first, and the replay answers in the worktree too.
+    fn with_workspace(scenario: &str, protocol: Protocol, strategy: Option<Json>) -> Self {
+        let name = format!("{scenario}-{protocol:?}{}", if strategy.is_some() { "-wt" } else { "" }).to_lowercase();
         let replay = Replay::load(&fixture(scenario, protocol)).unwrap();
         let root = std::env::temp_dir().join(format!("moqui-code-parity-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -131,13 +137,41 @@ impl Case {
             commands: 0,
         };
         let project = case.name.clone();
-        case.send(json!({
+        let mut create = json!({
             "type": "thread.create",
             "title": scenario,
             "projectId": project,
             "modelSelection": {"instanceId": instance, "model": "default"},
-        }));
+        });
+        if let Some(strategy) = strategy {
+            for args in [
+                &["init", "-q"][..],
+                &["commit", "-q", "--allow-empty", "-m", "base"][..],
+            ] {
+                crate::checkpoint::git(&root, None, args).unwrap();
+            }
+            create["workspaceStrategy"] = strategy;
+        }
+        case.send(create);
+        if let Some(location) = case.work_root().and_then(|row| text_of(&row, "location")) {
+            ROUTES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(PathBuf::from(location), Arc::clone(&case.replay));
+        }
         case
+    }
+
+    /// The thread's work root row, when it has one.
+    fn work_root(&self) -> Option<moqui_core::entity::EntityValue> {
+        self.rows(
+            "moqui.agent.code.AgentWorkRoot",
+            "conversationId",
+            &self.thread,
+            "workRootId",
+        )
+        .into_iter()
+        .next()
     }
 
     /// Dispatch one client command and run the effects it made.
@@ -646,5 +680,37 @@ fn thread_rollback() {
             .count();
         assert!(hidden >= 2, "{}: {view:#}", case.name);
         case.finish_with(&["completed", "rolled_back", "completed"], &[], &[], &expected);
+    }
+}
+
+#[test]
+fn worktree_thread() {
+    for protocol in PROTOCOLS {
+        let mut case = Case::with_workspace("simple", protocol, Some(json!({"type": "worktree", "baseRef": "HEAD"})));
+        let work_root = case.work_root().expect("the worktree thread has a work root");
+        assert_eq!(text_of(&work_root, "kindEnumId").as_deref(), Some("AgwkWorktree"));
+        let branch = text_of(&work_root, "branch").unwrap_or_default();
+        assert!(branch.starts_with("agent/"), "{}: {branch}", case.name);
+        let location = PathBuf::from(text_of(&work_root, "location").unwrap_or_default());
+        assert!(
+            !location.exists(),
+            "{}: the command must not make the worktree",
+            case.name
+        );
+        case.message(None);
+        case.until_runs(&["completed"]);
+        assert!(
+            crate::checkpoint::is_repo(&location),
+            "{}: the first run makes the worktree",
+            case.name
+        );
+        // the checkpoint refs are in the worktree's repository
+        let runs = case.runs();
+        assert!(
+            text_of(&runs[0], "checkpointId").is_some(),
+            "{}: the worktree turn has a checkpoint",
+            case.name
+        );
+        let _ = std::fs::remove_dir_all(&location);
     }
 }

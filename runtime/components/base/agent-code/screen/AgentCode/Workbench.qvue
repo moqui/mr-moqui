@@ -115,6 +115,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-select v-model="newThread.instanceId" dense outlined emit-value map-options :label="t('Agent')"
                     :options="[{label: 'Codex', value: 'codex'}, {label: 'Claude', value: 'claudeAgent'}]"></q-select>
                 <q-input v-model="newThread.model" dense outlined :label="t('Model')"></q-input>
+                <q-toggle v-model="newThread.worktree" :disable="!newThread.projectId" :label="t('New worktree')"
+                    id="CodeNewWorktree"></q-toggle>
             </q-card-section>
             <q-card-actions align="right">
                 <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -141,7 +143,7 @@ module.exports = {
         return {
             socket: null, socketState: 'closed', retries: 0, nextId: 10, pending: {},
             threads: [], threadId: null, view: null, draft: '', error: '',
-            newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default' },
+            newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default', worktree: false },
             shellTimer: null, closing: false
         };
     },
@@ -284,6 +286,7 @@ module.exports = {
                 modelSelection: { instanceId: this.newThread.instanceId, model: this.newThread.model || 'default' }
             };
             if (this.newThread.projectId) fields.projectId = this.newThread.projectId;
+            if (this.newThread.projectId && this.newThread.worktree) fields.workspaceStrategy = { type: 'worktree', baseRef: 'HEAD' };
             this.command('thread.create', fields).then(() => { this.newOpen = false; this.open(threadId); }).catch(() => {});
         },
         send(mode) {

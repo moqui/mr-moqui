@@ -27,7 +27,7 @@
 //! long to reach the session.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -752,6 +752,8 @@ impl Supervisor {
         let cwd = work_dir(facade, conversation)
             .map_err(Opened::Failed)?
             .ok_or_else(|| Opened::Refused("the thread has no work root".into()))?;
+        prepare_worktree(facade, conversation)
+            .map_err(|err| Opened::Refused(format!("workspace_preparation_failed: {err}")))?;
         let mut env = Vec::new();
         let account = facade
             .find(ACCOUNT)
@@ -1126,6 +1128,27 @@ fn checkpoint_after(facade: &EntityFacade, target: &RunTarget) -> Result<(), Err
         run.set("checkpointId", Value::string(id));
         run.update(facade)
     })
+}
+
+/// Make the thread's worktree when its work root is one and the worktree is not there yet.
+fn prepare_worktree(facade: &EntityFacade, conversation: &EntityValue) -> Result<(), Error> {
+    let Some(id) = text_of(conversation, "workRootId") else {
+        return Ok(());
+    };
+    let Some(work_root) = one(facade, WORK_ROOT, "workRootId", &id)? else {
+        return Ok(());
+    };
+    if text_of(&work_root, "kindEnumId").as_deref() != Some("AgwkWorktree") {
+        return Ok(());
+    }
+    let project_id = text_of(&work_root, "projectId").unwrap_or_default();
+    let root = one(facade, PROJECT, "projectId", &project_id)?
+        .and_then(|project| text_of(&project, "rootLocation"))
+        .ok_or_else(|| Error::new(format!("project {project_id} has no root")))?;
+    let location = text_of(&work_root, "location").unwrap_or_default();
+    let branch = text_of(&work_root, "branch").unwrap_or_default();
+    let base_ref = text_of(&work_root, "baseRef").unwrap_or_else(|| "HEAD".into());
+    crate::worktree::ensure(Path::new(&root), Path::new(&location), &branch, &base_ref)
 }
 
 fn work_dir(facade: &EntityFacade, conversation: &EntityValue) -> Result<Option<PathBuf>, Error> {

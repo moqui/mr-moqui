@@ -37,6 +37,7 @@ pub mod settings;
 pub mod shell;
 pub(crate) mod support;
 pub mod thread;
+pub mod worktree;
 pub mod ws;
 
 /// The `/agentws` protocol version (T3 `orchestrationProtocol`). A client sends it as `protocol=<n>`.

@@ -50,7 +50,7 @@ pub fn ref_name(conversation_id: &str, ordinal: i64) -> String {
     format!("refs/moqui/checkpoints/{conversation_id}/{ordinal}")
 }
 
-fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, Error> {
+pub(crate) fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, Error> {
     let mut command = Command::new("git");
     command
         .current_dir(root)
