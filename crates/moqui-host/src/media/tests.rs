@@ -575,9 +575,9 @@ fn an_output_outside_the_work_directory_is_refused() {
     let outside = outside.to_string_lossy();
     assert!(dir.take_output(&outside, &asked).is_err());
     assert!(dir.take_output(&outside, &outside).is_err());
-    let link = dir.output("link", "webp");
     #[cfg(unix)]
     {
+        let link = dir.output("link", "webp");
         std::os::unix::fs::symlink(outside.as_ref(), &link).unwrap();
         assert!(matches!(dir.take_output(&link, &link), Err(JobError::Refused(why)) if why.contains("plain file")));
     }

@@ -137,6 +137,7 @@ pub(crate) fn sweep_variants(root: &Path, before: SystemTime, parts_before: Syst
     removed
 }
 
-#[cfg(test)]
+// Every test of the sweep plants a symlink, so the module is unix only (on Windows its imports and helpers go unused).
+#[cfg(all(test, unix))]
 #[path = "expire_tests.rs"]
 mod tests;
