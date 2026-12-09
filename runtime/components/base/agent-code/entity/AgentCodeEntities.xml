@@ -1263,6 +1263,46 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="pinDate" type="date-time"/>
         <index name="AGT_ROLLOUT_PIN"><index-field name="rolloutId"/></index>
     </entity>
+    <entity entity-name="AgentArtifactVersion" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One version of a data artifact the system may change (plan 16 §6.1): skill text, a prompt part,
+            a memory entry, a tool description or a routing row. Never code or policy.</description>
+        <field name="artifactId" type="text-medium" is-pk="true"/>
+        <field name="digest" type="text-medium" is-pk="true"/>
+        <field name="kind" type="text-short"/>
+        <field name="scope" type="text-medium"/>
+        <field name="body" type="text-very-long"/>
+        <field name="parentDigest" type="text-medium"/>
+        <field name="statusId" type="text-short"><description>candidate, active, rollback or retired.</description></field>
+        <field name="createdBy" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentImprovementProposal" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A proposed artifact version (plan 16 §6.2). A person approves the exact candidate digest. Only the
+            fenced rollout job activates it.</description>
+        <field name="proposalId" type="id" is-pk="true"/>
+        <field name="artifactId" type="text-medium"/>
+        <field name="scope" type="text-medium"/>
+        <field name="candidateDigest" type="text-medium"/>
+        <field name="baseDigest" type="text-medium"/>
+        <field name="reason" type="text-short"/>
+        <field name="statusId" type="text-short"><description>proposed, approved or activated.</description></field>
+        <field name="approvedBy" type="text-medium"/>
+        <field name="approvedDigest" type="text-medium"/>
+        <field name="approvedDate" type="date-time"/>
+        <field name="activatedDate" type="date-time"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_PROPOSAL_SCOPE"><index-field name="scope"/></index>
+    </entity>
+    <entity entity-name="AgentEvalRun" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The immutable receipt of one eval comparison (plan 16 §6.3 rule 9), signed by the eval worker.
+            One per proposal.</description>
+        <field name="evalRunId" type="id" is-pk="true"/>
+        <field name="proposalId" type="id"/>
+        <field name="receiptJson" type="text-very-long"/>
+        <field name="signature" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_EVAL_PROPOSAL" unique="true"><index-field name="proposalId"/></index>
+    </entity>
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>

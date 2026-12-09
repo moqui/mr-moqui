@@ -37,6 +37,7 @@ pub mod egress;
 pub mod environment;
 pub mod exec;
 pub mod host;
+pub mod improve;
 pub mod kube;
 pub mod labnotes;
 pub mod limits;
@@ -142,6 +143,8 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
 
 #[cfg(test)]
 mod cost_compute_tests;
+#[cfg(test)]
+mod improve_tests;
 #[cfg(test)]
 mod limits_tests;
 #[cfg(test)]
