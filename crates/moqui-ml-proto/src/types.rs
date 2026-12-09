@@ -20,12 +20,19 @@
 //! Enums are serde's externally tagged form (`{"embed": {...}}`), which reads without buffering: serde's internally
 //! tagged and untagged forms buffer numbers in a way serde_json's `arbitrary_precision` (on in mr-moqui's workspace)
 //! does not read back. An `Option` of a JSON value crosses `null` as `None`.
+//!
+//! Numbers cross finite ([`finite`]): serde_json writes a NaN or an infinity as `null`, which does not read back as an
+//! `f64`, so a NaN timing, score or rate crosses as 0 and an infinity as the largest finite number of its sign.
+//!
+//! What a helper reports of itself (its engine and its devices, in its hello and status) is open
+//! ([`EngineName`], [`DeviceName`]): a name this side does not know, a newer helper's backend, is kept as it came, so the
+//! hello still reads and the server passes over what it does not know.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 pub use moqui_ml_meta::catalog::{FileLoad, Mode};
@@ -89,6 +96,7 @@ pub enum Request {
     Speak {
         text: String,
         voice: Option<String>,
+        #[serde(serialize_with = "finite::option")]
         rate: Option<f64>,
     },
     Info,
@@ -143,6 +151,7 @@ pub enum Response {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Classification {
     pub label: Value,
+    #[serde(serialize_with = "finite::map")]
     pub scores: BTreeMap<String, f64>,
 }
 
@@ -155,7 +164,9 @@ pub struct Transcript {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Segment {
+    #[serde(serialize_with = "finite::number")]
     pub start: f64,
+    #[serde(serialize_with = "finite::number")]
     pub end: f64,
     pub text: String,
     pub words: Vec<Word>,
@@ -163,7 +174,9 @@ pub struct Segment {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Word {
+    #[serde(serialize_with = "finite::number")]
     pub start: f64,
+    #[serde(serialize_with = "finite::number")]
     pub end: f64,
     pub text: String,
 }
@@ -171,7 +184,9 @@ pub struct Word {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpeechEvent {
     pub speech: bool,
+    #[serde(serialize_with = "finite::number")]
     pub start: f64,
+    #[serde(serialize_with = "finite::number")]
     pub end: f64,
 }
 
@@ -216,6 +231,83 @@ pub enum TensorEngine {
     #[default]
     Candle,
     Burn,
+}
+
+moqui_helper::open_enum! {
+    /// A tensor engine as a helper names it in its hello: one this side does not know is kept as `Other`.
+    EngineName {
+        Candle = "candle",
+        Burn = "burn",
+    }
+}
+
+impl EngineName {
+    /// The engine, when it is one this side runs.
+    pub fn known(&self) -> Option<TensorEngine> {
+        match self {
+            EngineName::Candle => Some(TensorEngine::Candle),
+            EngineName::Burn => Some(TensorEngine::Burn),
+            EngineName::Other(_) => None,
+        }
+    }
+}
+
+impl From<TensorEngine> for EngineName {
+    fn from(engine: TensorEngine) -> Self {
+        match engine {
+            TensorEngine::Candle => EngineName::Candle,
+            TensorEngine::Burn => EngineName::Burn,
+        }
+    }
+}
+
+/// A device's kind as a helper reports it (its hello and status), written and read as its name (`cuda:0`): one this
+/// side does not know (`rocm:0`) is kept as `Other`, so the message still reads and the server passes over the
+/// device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceName {
+    Known(DeviceKind),
+    /// A name [`DeviceKind::parse`] does not read.
+    Other(String),
+}
+
+impl DeviceName {
+    pub fn parse(text: &str) -> DeviceName {
+        DeviceKind::parse(text).map_or_else(|_| DeviceName::Other(text.to_string()), DeviceName::Known)
+    }
+
+    /// The device, when it is one this side knows.
+    pub fn known(&self) -> Option<DeviceKind> {
+        match self {
+            DeviceName::Known(kind) => Some(*kind),
+            DeviceName::Other(_) => None,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            DeviceName::Known(kind) => kind.name(),
+            DeviceName::Other(text) => text.clone(),
+        }
+    }
+}
+
+impl From<DeviceKind> for DeviceName {
+    fn from(kind: DeviceKind) -> Self {
+        DeviceName::Known(kind)
+    }
+}
+
+impl Serialize for DeviceName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for DeviceName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| DeviceName::parse(&text))
+    }
 }
 
 /// `ml@download`.
@@ -303,4 +395,36 @@ pub struct LoadedModel {
     pub busy: usize,
     pub idle: usize,
     pub bytes: u64,
+}
+
+/// Numbers as they cross: finite, as JSON holds them (serde_json writes a NaN or an infinity as `null`, which does not
+/// read back as an `f64`). A NaN crosses as 0 and an infinity as the largest finite number of its sign.
+pub mod finite {
+    use std::collections::BTreeMap;
+
+    use serde::Serializer;
+
+    /// `number` as it crosses.
+    pub fn of(number: f64) -> f64 {
+        if number.is_nan() {
+            0.0
+        } else {
+            number.clamp(f64::MIN, f64::MAX)
+        }
+    }
+
+    pub fn number<S: Serializer>(number: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(of(*number))
+    }
+
+    pub fn option<S: Serializer>(number: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+        match number {
+            Some(number) => serializer.serialize_some(&of(*number)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn map<S: Serializer>(numbers: &BTreeMap<String, f64>, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(numbers.iter().map(|(key, number)| (key, of(*number))))
+    }
 }

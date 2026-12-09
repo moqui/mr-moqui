@@ -15,9 +15,14 @@
 //! The messages (plans/ML-Helper.md §2.1): an [`Envelope`] of a [`Body`], a call id and a session id, as one frame.
 //!
 //! - **The handshake.** The helper's first message is its [`Hello`] (its protocol versions, version, engine, build,
-//!   devices and host memory). The server answers [`Body::Welcome`] with the version both speak ([`agree`]), then
-//!   [`Body::Configure`] with the engine's settings; or [`Body::Refused`] and ends the link, and the helper exits with
-//!   [`crate::EXIT_VERSION`]. A helper takes only a welcome within its own versions ([`check_welcome`]).
+//!   devices and host memory). The server reads it with [`read_hello`], which agrees on the version both speak
+//!   before it reads the rest of the hello, and answers [`Body::Welcome`] with that version, then [`Body::Configure`]
+//!   with the engine's settings; or [`Body::Refused`] ([`refusal`]) and ends the link, and the helper exits with
+//!   [`crate::EXIT_VERSION`]. The hello's `protocol` and its place (`{"body": {"hello": {"protocol": [1, 1], ...}}}`)
+//!   are the same in every version, so a helper of another version is refused for its versions however the rest of
+//!   its hello has changed. At the version agreed, the helper's engine and devices are open names ([`EngineName`],
+//!   [`DeviceName`]): one the server does not know reads, and the server passes over it. A helper takes only a
+//!   welcome within its own versions ([`check_welcome`]).
 //! - **Calls.** The server numbers each request it sends (`call`); the answer, the chunks streamed before it and a
 //!   [`Body::Cancel`] of it carry that number. [`Body::Open`] answers [`Body::Opened`] with the new session's id
 //!   (`session`), which each [`Body::Call`] on it and its [`Body::Close`] carry; a call answers its chunks, then
@@ -26,8 +31,11 @@
 //!   could not read or serve (with the call, when the header named one).
 //! - **Samples.** A body's samples (a request's PCM, a speech frame, embeddings) are the frame's payload, described in
 //!   the header (`blob`: f32 or i16, how many, the vectors' lengths). Samples past [`MAX_PAYLOAD`] cross as a file in
-//!   a directory under the runtime that the sender writes and the receiver reads, held to that directory, and removes.
+//!   a directory under the runtime that the sender writes (a new file, never through a link) and the receiver reads,
+//!   held to that directory, and removes, whether it reads the message or refuses it; a sender that does not get the
+//!   frame written removes it too.
 
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,8 +46,8 @@ use serde_json::Value;
 
 use crate::frame::{read_frame, write_frame, Frame, MAX_PAYLOAD};
 use crate::types::{
-    Chunk, DeviceKind, EngineConfig, Fit, LoadedModel, Memory, Mode, ModelSpec, Need, OpenBounds, Pcm, Request,
-    Response, SessionError, TensorEngine,
+    Chunk, DeviceName, EngineConfig, EngineName, Fit, LoadedModel, Memory, Mode, ModelSpec, Need, OpenBounds, Pcm,
+    Request, Response, SessionError, TensorEngine,
 };
 use crate::{ProtoError, PROTOCOL};
 
@@ -122,7 +130,7 @@ pub struct Hello {
     /// The helper binary's version.
     pub version: String,
     /// The tensor engine its sessions run on.
-    pub engine: TensorEngine,
+    pub engine: EngineName,
     /// What it was built with (`moqui_ml_meta::device::BuiltWith::names`).
     pub built_with: Vec<String>,
     /// The devices it can compute on, the CPU first.
@@ -137,7 +145,7 @@ impl Hello {
         Hello {
             protocol: PROTOCOL,
             version: version.to_string(),
-            engine,
+            engine: engine.into(),
             built_with: Vec::new(),
             devices: Vec::new(),
             memory: Memory::default(),
@@ -148,7 +156,7 @@ impl Hello {
 /// A device a helper can compute on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
-    pub kind: DeviceKind,
+    pub kind: DeviceName,
     /// As the system names it (`NVIDIA GeForce RTX 4090`, `Apple M1 Pro`).
     pub name: String,
     pub total_bytes: Option<u64>,
@@ -192,10 +200,59 @@ pub struct LogRecord {
 
 /// The server's side of the handshake: the version both speak, or why the hello is refused.
 pub fn agree(hello: &Hello) -> Result<u32, ProtoError> {
-    moqui_helper::proto::negotiate(PROTOCOL, hello.protocol).ok_or(ProtoError::Version {
-        ours: PROTOCOL,
-        theirs: hello.protocol,
-    })
+    agree_range(hello.protocol)
+}
+
+fn agree_range(theirs: (u32, u32)) -> Result<u32, ProtoError> {
+    moqui_helper::proto::negotiate(PROTOCOL, theirs).ok_or(ProtoError::Version { ours: PROTOCOL, theirs })
+}
+
+/// The server's side of the handshake, from the helper's first frame: its hello and the version both speak. The
+/// hello's versions are read and agreed on before the rest of it, so a helper of another version is a
+/// [`ProtoError::Version`] however the rest of its hello has changed. On an error the server answers [`refusal`] and
+/// ends the link.
+pub fn read_hello(frame: &Frame) -> Result<(Hello, u32), ProtoError> {
+    if let Some(theirs) = hello_range(&frame.header) {
+        agree_range(theirs)?;
+    }
+    match Envelope::from_frame(frame, None)? {
+        Envelope {
+            body: Body::Hello(hello),
+            ..
+        } => {
+            let agreed = agree(&hello)?;
+            Ok((hello, agreed))
+        }
+        message => Err(ProtoError::Message {
+            call: message.call,
+            message: "the helper's first message is not its hello".to_string(),
+        }),
+    }
+}
+
+/// The server's answer to a hello it does not take (`error` from [`read_hello`]), before it ends the link.
+pub fn refusal(error: &ProtoError) -> Body {
+    Body::Refused {
+        reason: error.to_string(),
+    }
+}
+
+/// A hello's protocol versions, the one part of it every version keeps where it is.
+#[derive(Deserialize)]
+struct HelloRange {
+    body: HelloOnly,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum HelloOnly {
+    Hello { protocol: (u32, u32) },
+}
+
+/// The protocol versions of `header` when it is a hello.
+fn hello_range(header: &[u8]) -> Option<(u32, u32)> {
+    let HelloOnly::Hello { protocol } = serde_json::from_slice::<HelloRange>(header).ok()?.body;
+    Some(protocol)
 }
 
 /// The helper's side: the welcome's version when it is one of this side's.
@@ -423,14 +480,16 @@ impl Envelope {
     }
 
     /// This message as a frame: its header, and its samples as the payload. Samples past [`MAX_PAYLOAD`] are written
-    /// to a file in `spill` (a directory under the runtime the other side reads) and named in the header; without
-    /// `spill` they are refused.
+    /// to a new file in `spill` (a directory under the runtime the other side reads) and named in the header; without
+    /// `spill` they are refused. A caller that writes the frame itself and does not get it written removes the file
+    /// with [`discard`] ([`write_message`] does).
     pub fn to_frame(&self, spill: Option<&Path>) -> Result<Frame, ProtoError> {
-        self.to_frame_within(spill, MAX_PAYLOAD)
+        self.to_frame_within(spill, MAX_PAYLOAD).map(|(frame, _)| frame)
     }
 
-    /// [`Envelope::to_frame`] with samples spilled past `limit` bytes (the tests' smaller limit).
-    fn to_frame_within(&self, spill: Option<&Path>, limit: usize) -> Result<Frame, ProtoError> {
+    /// [`Envelope::to_frame`] with samples spilled past `limit` bytes (the tests' smaller limit), and the file spilled
+    /// to.
+    fn to_frame_within(&self, spill: Option<&Path>, limit: usize) -> Result<(Frame, Option<PathBuf>), ProtoError> {
         let refused = |message: String| ProtoError::Message {
             call: self.call,
             message,
@@ -461,11 +520,7 @@ impl Envelope {
                             bytes.len()
                         )));
                     }
-                    let path = spill_path(dir);
-                    std::fs::write(&path, &bytes).map_err(|e| ProtoError::File {
-                        path: path.clone(),
-                        message: e.to_string(),
-                    })?;
+                    let path = spill_into(&bytes, std::iter::repeat_with(|| spill_path(dir)).take(SPILL_TRIES))?;
                     let blob = Blob {
                         kind,
                         len,
@@ -476,25 +531,45 @@ impl Envelope {
                 }
             }
         };
+        let file = blob.as_ref().and_then(|blob| blob.file.clone());
         let header = HeaderOut {
             call: self.call,
             session: self.session,
             body: &self.body,
             blob,
         };
-        let header = serde_json::to_vec(&header).map_err(|e| refused(e.to_string()))?;
-        Ok(Frame { header, payload })
+        let header = match serde_json::to_vec(&header) {
+            Ok(header) => header,
+            Err(e) => {
+                remove_unsent(file.as_deref());
+                return Err(refused(e.to_string()));
+            }
+        };
+        Ok((Frame { header, payload }, file))
     }
 
     /// The message of `frame`. Samples in a file are read from `files`, the directory the other side spills to (a
-    /// file outside it is refused), and the file removed; without `files` they are refused.
+    /// file outside it is refused and left alone), and the file removed, whether the message reads or is refused;
+    /// without `files` they are refused. A hello whose versions do not meet this side's is a [`ProtoError::Version`]
+    /// however the rest of it reads.
     pub fn from_frame(frame: &Frame, files: Option<&Path>) -> Result<Envelope, ProtoError> {
-        let header: HeaderIn = serde_json::from_slice(&frame.header).map_err(|e| ProtoError::Message {
-            call: serde_json::from_slice::<Ids>(&frame.header)
-                .ok()
-                .and_then(|ids| ids.call),
-            message: e.to_string(),
-        })?;
+        let header: HeaderIn = match serde_json::from_slice(&frame.header) {
+            Ok(header) => header,
+            Err(e) => {
+                if let Some(files) = files {
+                    discard(frame, files);
+                }
+                if let Some(theirs) = hello_range(&frame.header) {
+                    agree_range(theirs)?;
+                }
+                return Err(ProtoError::Message {
+                    call: serde_json::from_slice::<Ids>(&frame.header)
+                        .ok()
+                        .and_then(|ids| ids.call),
+                    message: e.to_string(),
+                });
+            }
+        };
         let call = header.call;
         let refused = |message: String| ProtoError::Message { call, message };
         let mut body = header.body;
@@ -504,11 +579,17 @@ impl Envelope {
             None if carries => return Err(refused("a body with samples has no blob".to_string())),
             None => return Err(refused("a payload with no blob".to_string())),
             Some(blob) => {
+                // a file in the directory was written for this message alone: removed when this drops, read or not
+                let spilled = blob
+                    .file
+                    .as_deref()
+                    .map(|path| Spilled::take(path, files))
+                    .transpose()?;
                 let expected = blob
                     .len
                     .checked_mul(blob.kind.size())
                     .ok_or_else(|| refused("a blob too large".into()))?;
-                let bytes = match &blob.file {
+                let bytes = match &spilled {
                     None => {
                         if frame.payload.len() as u64 != expected {
                             return Err(refused(format!(
@@ -520,12 +601,11 @@ impl Envelope {
                         }
                         decode_samples(blob.kind, &frame.payload)
                     }
-                    Some(path) => {
+                    Some(spilled) => {
                         if !frame.payload.is_empty() {
                             return Err(refused("samples in a file and a payload too".to_string()));
                         }
-                        let bytes = read_spilled(path, files, expected)?;
-                        decode_samples(blob.kind, &bytes)
+                        decode_samples(blob.kind, &spilled.read(expected)?)
                     }
                 };
                 body.put_samples(blob.kind, bytes, blob.rows.as_deref())
@@ -540,6 +620,9 @@ impl Envelope {
     }
 }
 
+/// How many names a spill tries before it gives up (each taken by a file already there).
+const SPILL_TRIES: usize = 16;
+
 /// A new file in `dir` for samples past the payload's limit.
 fn spill_path(dir: &Path) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -547,50 +630,150 @@ fn spill_path(dir: &Path) -> PathBuf {
     dir.join(format!("ml-samples-{}-{n}.bin", std::process::id()))
 }
 
-/// The bytes of a spilled file at `path`, held to `files`, of exactly `expected` bytes; the file is removed.
-fn read_spilled(path: &Path, files: Option<&Path>, expected: u64) -> Result<Vec<u8>, ProtoError> {
-    let fail = |message: String| ProtoError::File {
+/// `bytes` in a new file at the first of `names` not taken: never through a link or over a file already there (a
+/// stale one, or one planted). A file not written whole is removed.
+fn spill_into(bytes: &[u8], names: impl Iterator<Item = PathBuf>) -> Result<PathBuf, ProtoError> {
+    let fail = |path: &Path, message: String| ProtoError::File {
         path: path.to_path_buf(),
         message,
     };
-    let Some(files) = files else {
-        return Err(fail(
-            "samples in a file, and no directory to read them from".to_string(),
-        ));
-    };
-    let root = files
-        .canonicalize()
-        .map_err(|e| fail(format!("{}: {e}", files.display())))?;
-    let real = path.canonicalize().map_err(|e| fail(e.to_string()))?;
-    if !real.starts_with(&root) || real == root {
-        return Err(fail(format!("not in {}", root.display())));
+    let mut taken = None;
+    for path in names {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(fail(&path, e.to_string()));
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(path),
+            Err(e) => return Err(fail(&path, e.to_string())),
+        }
     }
-    if expected > MAX_FILE_PAYLOAD {
-        return Err(fail(format!("{expected} bytes of samples are over {MAX_FILE_PAYLOAD}")));
-    }
-    let len = std::fs::metadata(&real).map_err(|e| fail(e.to_string()))?.len();
-    if len != expected {
-        return Err(fail(format!("{len} bytes, not the {expected} its header says")));
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(&real)
-        .and_then(|mut file| file.read_to_end(&mut bytes))
-        .map_err(|e| fail(e.to_string()))?;
-    // it was written for this one message: a removal that fails leaves it to the runtime's tmp cleanup
-    let _ = std::fs::remove_file(&real);
-    if bytes.len() as u64 != expected {
-        return Err(fail(format!(
-            "{} bytes, not the {expected} its header says",
-            bytes.len()
-        )));
-    }
-    Ok(bytes)
+    let path = taken.unwrap_or_default();
+    Err(fail(
+        &path,
+        format!("no new file to spill to after {SPILL_TRIES} names taken"),
+    ))
 }
 
-/// Writes `message` as a frame (its samples spilled to `spill` past the payload's limit).
+/// Removes a file this side spilled for a frame it did not get written; one that will not go is left to the
+/// runtime's tmp cleanup.
+fn remove_unsent(file: Option<&Path>) {
+    if let Some(file) = file {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Removes the file a frame's header names, when it is in `dir`: a sender's frame it did not get written, or a
+/// receiver's it refused.
+pub fn discard(frame: &Frame, dir: &Path) {
+    #[derive(Deserialize)]
+    struct BlobFile {
+        blob: Option<FileOnly>,
+    }
+    #[derive(Deserialize)]
+    struct FileOnly {
+        file: Option<PathBuf>,
+    }
+    let Ok(BlobFile {
+        blob: Some(FileOnly { file: Some(path) }),
+    }) = serde_json::from_slice(&frame.header)
+    else {
+        return;
+    };
+    // the guard removes it as it drops
+    let _ = Spilled::take(&path, Some(dir));
+}
+
+/// A spilled file in the directory it crosses through, removed when this drops: it was written for one message,
+/// which takes it whether it reads or is refused.
+struct Spilled {
+    /// Its real path, within the directory.
+    real: PathBuf,
+    path: PathBuf,
+}
+
+impl Spilled {
+    /// The file at `path`, held to `files`: one outside it (or with no directory to read from) is refused and left
+    /// alone.
+    fn take(path: &Path, files: Option<&Path>) -> Result<Spilled, ProtoError> {
+        let fail = |message: String| ProtoError::File {
+            path: path.to_path_buf(),
+            message,
+        };
+        let Some(files) = files else {
+            return Err(fail(
+                "samples in a file, and no directory to read them from".to_string(),
+            ));
+        };
+        let root = files
+            .canonicalize()
+            .map_err(|e| fail(format!("{}: {e}", files.display())))?;
+        let real = path.canonicalize().map_err(|e| fail(e.to_string()))?;
+        if !real.starts_with(&root) || real == root {
+            return Err(fail(format!("not in {}", root.display())));
+        }
+        Ok(Spilled {
+            real,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// Its bytes, exactly `expected` of them.
+    fn read(&self, expected: u64) -> Result<Vec<u8>, ProtoError> {
+        let fail = |message: String| ProtoError::File {
+            path: self.path.clone(),
+            message,
+        };
+        if expected > MAX_FILE_PAYLOAD {
+            return Err(fail(format!("{expected} bytes of samples are over {MAX_FILE_PAYLOAD}")));
+        }
+        let len = std::fs::metadata(&self.real).map_err(|e| fail(e.to_string()))?.len();
+        if len != expected {
+            return Err(fail(format!("{len} bytes, not the {expected} its header says")));
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(&self.real)
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+            .map_err(|e| fail(e.to_string()))?;
+        if bytes.len() as u64 != expected {
+            return Err(fail(format!(
+                "{} bytes, not the {expected} its header says",
+                bytes.len()
+            )));
+        }
+        Ok(bytes)
+    }
+}
+
+impl Drop for Spilled {
+    fn drop(&mut self) {
+        // a removal that fails leaves it to the runtime's tmp cleanup
+        let _ = std::fs::remove_file(&self.real);
+    }
+}
+
+/// Writes `message` as a frame (its samples spilled to `spill` past the payload's limit); a file spilled for a frame
+/// that is not written is removed.
 pub fn write_message<W: Write>(out: &mut W, message: &Envelope, spill: Option<&Path>) -> Result<(), ProtoError> {
-    let frame = message.to_frame(spill)?;
-    write_frame(out, &frame.header, &frame.payload)
+    write_message_within(out, message, spill, MAX_PAYLOAD)
+}
+
+fn write_message_within<W: Write>(
+    out: &mut W,
+    message: &Envelope,
+    spill: Option<&Path>,
+    limit: usize,
+) -> Result<(), ProtoError> {
+    let (frame, file) = message.to_frame_within(spill, limit)?;
+    write_frame(out, &frame.header, &frame.payload).inspect_err(|_| remove_unsent(file.as_deref()))
 }
 
 /// The next message, or `None` when the stream ends between frames (samples in a file read from `files`).

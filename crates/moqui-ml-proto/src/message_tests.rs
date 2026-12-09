@@ -19,8 +19,8 @@ use serde_json::json;
 
 use super::*;
 use crate::types::{
-    Classification, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, Refusal, Segment, SpeechEvent,
-    Transcript, Word,
+    Classification, DeviceKind, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, Refusal, Segment,
+    SpeechEvent, Transcript, Word,
 };
 
 /// A directory of its own for a test, removed when it drops.
@@ -239,7 +239,7 @@ fn calls() -> Vec<Body> {
 #[test]
 fn every_message_round_trips() {
     let device = DeviceInfo {
-        kind: DeviceKind::Cuda(0),
+        kind: DeviceKind::Cuda(0).into(),
         name: "NVIDIA GeForce RTX 4090".to_string(),
         total_bytes: Some(24_564 << 20),
         free_bytes: Some(23_000 << 20),
@@ -252,7 +252,7 @@ fn every_message_round_trips() {
         Body::Hello(Hello {
             protocol: (1, 3),
             version: "0.0.1".to_string(),
-            engine: TensorEngine::Candle,
+            engine: EngineName::Candle,
             built_with: vec!["cpu".to_string(), "cuda".to_string()],
             devices: vec![device.clone()],
             memory,
@@ -429,7 +429,7 @@ fn large_samples_cross_as_a_file_under_the_spill_directory() {
         message.to_frame_within(None, 1000),
         Err(ProtoError::TooLarge { part: "payload", .. })
     ));
-    let frame = message.to_frame_within(Some(&spill.0), 1000).expect("spills");
+    let (frame, _) = message.to_frame_within(Some(&spill.0), 1000).expect("spills");
     assert!(frame.payload.is_empty());
     let header: Value = serde_json::from_slice(&frame.header).expect("JSON");
     let file = PathBuf::from(header["blob"]["file"].as_str().expect("a file"));
@@ -486,4 +486,252 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
     assert_eq!(agree(&wider), Ok(PROTOCOL.1));
     assert_eq!(check_welcome(PROTOCOL.0), Ok(PROTOCOL.0));
     assert!(check_welcome(PROTOCOL.1 + 1).is_err());
+}
+
+/// A hello of another protocol is refused for its versions however the rest of it has changed: a device kind, an
+/// engine and fields this side does not know, a field gone, a field of another kind. At this side's version, a device
+/// or an engine it does not know reads as an open name (the server passes over it), and a hello whose fields do not
+/// read is refused for them.
+#[test]
+fn a_hello_is_agreed_on_its_versions_before_the_rest_of_it_reads() {
+    let frame_of = |header: Value| Frame {
+        header: serde_json::to_vec(&header).expect("JSON"),
+        payload: Vec::new(),
+    };
+    let theirs = (PROTOCOL.1 + 1, PROTOCOL.1 + 2);
+    let newer = frame_of(
+        json!({"body": {"hello": {"protocol": [theirs.0, theirs.1], "version": "0.2.0",
+        "engine": "onnx", "devices": [{"kind": "rocm:0", "name": "AMD Radeon", "vram": 1}], "memory": "lots"}}}),
+    );
+    let error = read_hello(&newer).unwrap_err();
+    assert_eq!(error, ProtoError::Version { ours: PROTOCOL, theirs });
+    assert_eq!(Envelope::from_frame(&newer, None).unwrap_err(), error);
+    let reason = format!(
+        "protocol versions {}..{} do not meet this side's {}..{}",
+        theirs.0, theirs.1, PROTOCOL.0, PROTOCOL.1
+    );
+    assert_eq!(refusal(&error), Body::Refused { reason: reason.clone() });
+    assert_eq!(
+        round_trip(&Envelope::new(refusal(&error))).body,
+        Body::Refused { reason }
+    );
+
+    // this side's version: the device and the engine it does not know are kept by name, and a field it does not know
+    // passed over
+    let current = json!({"body": {"hello": {"protocol": [PROTOCOL.0, PROTOCOL.1], "version": "0.1.0",
+        "engine": "onnx", "built_with": ["cpu", "rocm"],
+        "devices": [
+            {"kind": "cpu", "name": "x86_64", "total_bytes": null, "free_bytes": null},
+            {"kind": "rocm:0", "name": "AMD Radeon", "total_bytes": 17_179_869_184u64, "free_bytes": null}],
+        "memory": {"total_bytes": null, "available_bytes": null}, "later": true}}});
+    let (hello, agreed) = read_hello(&frame_of(current.clone())).expect("reads");
+    assert_eq!(agreed, PROTOCOL.1);
+    assert_eq!(hello.engine, EngineName::Other("onnx".to_string()));
+    assert_eq!(hello.engine.known(), None);
+    assert_eq!(EngineName::from(TensorEngine::Burn).known(), Some(TensorEngine::Burn));
+    assert_eq!(hello.devices[0].kind.known(), Some(DeviceKind::Cpu));
+    assert_eq!(hello.devices[1].kind, DeviceName::Other("rocm:0".to_string()));
+    assert_eq!(hello.devices[1].kind.known(), None);
+    // written back as it came
+    let back = round_trip(&Envelope::new(Body::Hello(hello.clone())));
+    assert_eq!(back.body, Body::Hello(hello));
+
+    // this side's version with a field that does not read: refused for it, not for the versions
+    let mut bad = current;
+    bad["body"]["hello"]["memory"] = json!("lots");
+    let error = read_hello(&frame_of(bad)).unwrap_err();
+    assert!(matches!(error, ProtoError::Message { .. }), "{error}");
+    let Body::Refused { reason } = refusal(&error) else {
+        panic!("a refusal");
+    };
+    assert!(reason.starts_with("not a message"), "{reason}");
+    // a first message that is not a hello
+    let shutdown = Envelope::new(Body::Shutdown).to_frame(None).expect("frames");
+    let error = read_hello(&shutdown).unwrap_err();
+    assert!(error.to_string().contains("not its hello"), "{error}");
+}
+
+/// serde_json writes a NaN or an infinity as `null`, which does not read back as an `f64`: they cross as 0 and the
+/// largest finite number of their sign, so the answer reads.
+#[test]
+fn numbers_that_are_not_finite_cross_as_finite_ones() {
+    let done = |response| Envelope::of_call(1, Body::Done(response));
+    let transcript = Transcript {
+        language: None,
+        segments: vec![Segment {
+            start: f64::NAN,
+            end: f64::INFINITY,
+            text: "a".to_string(),
+            words: vec![Word {
+                start: f64::NEG_INFINITY,
+                end: 0.5,
+                text: "a".to_string(),
+            }],
+        }],
+        text: None,
+    };
+    let Body::Done(Response::Transcript(back)) = round_trip(&done(Response::Transcript(transcript))).body else {
+        panic!("a transcript");
+    };
+    let segment = &back.segments[0];
+    assert_eq!((segment.start, segment.end), (0.0, f64::MAX));
+    assert_eq!((segment.words[0].start, segment.words[0].end), (f64::MIN, 0.5));
+    let scores = BTreeMap::from([("a".to_string(), f64::NAN), ("b".to_string(), f64::INFINITY)]);
+    let classification = Response::Classification(Classification {
+        label: json!("a"),
+        scores,
+    });
+    let Body::Done(Response::Classification(back)) = round_trip(&done(classification)).body else {
+        panic!("a classification");
+    };
+    assert_eq!(
+        back.scores,
+        BTreeMap::from([("a".to_string(), 0.0), ("b".to_string(), f64::MAX)])
+    );
+    let speech = Response::Speech(vec![SpeechEvent {
+        speech: true,
+        start: f64::NAN,
+        end: f64::NEG_INFINITY,
+    }]);
+    let Body::Done(Response::Speech(back)) = round_trip(&done(speech)).body else {
+        panic!("speech");
+    };
+    assert_eq!((back[0].start, back[0].end), (0.0, f64::MIN));
+    let speak = Envelope::of_call(
+        2,
+        Body::Call {
+            request: Request::Speak {
+                text: "a".to_string(),
+                voice: None,
+                rate: Some(f64::NAN),
+            },
+            timeout: None,
+        },
+    );
+    let Body::Call {
+        request: Request::Speak { rate, .. },
+        ..
+    } = round_trip(&speak).body
+    else {
+        panic!("a speak");
+    };
+    assert_eq!(rate, Some(0.0));
+}
+
+/// A writer whose link is gone.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .expect("a directory")
+        .map(|entry| entry.expect("an entry").path())
+        .collect()
+}
+
+/// A file spilled for a frame that is not written (the link gone, a header over its limit) is removed.
+#[test]
+fn a_spilled_file_of_a_frame_not_written_is_removed() {
+    let spill = Scratch::new("unsent");
+    let push = |language: Option<String>| {
+        Envelope::of_call(
+            1,
+            Body::Call {
+                request: Request::Transcribe {
+                    pcm: Pcm::F32(vec![0.25; 1000]),
+                    language,
+                    timestamps: false,
+                },
+                timeout: None,
+            },
+        )
+    };
+    let error = write_message_within(&mut Closed, &push(None), Some(&spill.0), 1000).unwrap_err();
+    assert!(matches!(error, ProtoError::Io { .. }), "{error}");
+    assert_eq!(files_in(&spill.0), Vec::<PathBuf>::new());
+    let long = "x".repeat(crate::frame::MAX_HEADER);
+    let error = write_message_within(&mut Vec::new(), &push(Some(long)), Some(&spill.0), 1000).unwrap_err();
+    assert!(matches!(error, ProtoError::TooLarge { part: "header", .. }), "{error}");
+    assert_eq!(files_in(&spill.0), Vec::<PathBuf>::new());
+    // a frame its caller made and could not write: discard removes its file
+    let (frame, file) = push(None).to_frame_within(Some(&spill.0), 1000).expect("spills");
+    assert!(file.expect("a file").is_file());
+    discard(&frame, &spill.0);
+    assert_eq!(files_in(&spill.0), Vec::<PathBuf>::new());
+}
+
+/// A file in the spill directory is removed when its message is refused: a size that is not the header's, a payload
+/// too, samples the body cannot take, a header that does not read.
+#[test]
+fn a_spilled_file_of_a_refused_message_is_removed() {
+    let spill = Scratch::new("refused");
+    let file = spill.0.join("x.bin");
+    let refused = |header: Value, payload: Vec<u8>| {
+        std::fs::write(&file, [0u8; 8]).expect("writes");
+        let frame = Frame {
+            header: serde_json::to_vec(&header).expect("JSON"),
+            payload,
+        };
+        let error = Envelope::from_frame(&frame, Some(&spill.0)).unwrap_err();
+        assert!(!file.exists(), "{error}: the file is removed");
+        error
+    };
+    let push = json!({"call": {"request": {"push": {}}, "timeout": null}});
+    let error = refused(
+        json!({"call": 1, "body": push, "blob": {"kind": "f32", "len": 1, "file": file}}),
+        Vec::new(),
+    );
+    assert!(error.to_string().contains("not the 4"), "{error}");
+    let error = refused(
+        json!({"call": 2, "body": push, "blob": {"kind": "f32", "len": 2, "file": file}}),
+        vec![0; 8],
+    );
+    assert!(error.to_string().contains("a payload too"), "{error}");
+    let error = refused(
+        json!({"call": 3, "body": "shutdown", "blob": {"kind": "f32", "len": 2, "file": file}}),
+        Vec::new(),
+    );
+    assert!(error.to_string().contains("no samples"), "{error}");
+    let error = refused(
+        json!({"call": 4, "body": push, "blob": {"kind": "f32", "len": u64::MAX, "file": file}}),
+        Vec::new(),
+    );
+    assert!(error.to_string().contains("too large"), "{error}");
+    let error = refused(
+        json!({"call": 5, "body": {"teleport": {}}, "blob": {"kind": "f32", "len": 2, "file": file}}),
+        Vec::new(),
+    );
+    assert_eq!(error.call(), Some(5), "{error}");
+}
+
+/// A spill opens a new file: never through a link at its name (a stale or a planted one), whose target is left as
+/// it was; it goes on to the next name.
+#[cfg(unix)]
+#[test]
+fn a_spill_does_not_follow_a_link_at_its_name() {
+    let spill = Scratch::new("link");
+    let target = spill.0.join("target");
+    std::fs::write(&target, b"keep").expect("writes");
+    let link = spill.0.join("link.bin");
+    std::os::unix::fs::symlink(&target, &link).expect("links");
+    let dangling = spill.0.join("dangling.bin");
+    std::os::unix::fs::symlink(spill.0.join("planted"), &dangling).expect("links");
+    let fresh = spill.0.join("fresh.bin");
+    let path = spill_into(b"samples", [link.clone(), dangling.clone(), fresh.clone()].into_iter()).expect("spills");
+    assert_eq!(path, fresh);
+    assert_eq!(std::fs::read(&fresh).expect("reads"), b"samples");
+    assert_eq!(std::fs::read(&target).expect("reads"), b"keep");
+    assert!(!spill.0.join("planted").exists());
+    let error = spill_into(b"samples", [link].into_iter()).unwrap_err();
+    assert!(matches!(error, ProtoError::File { .. }), "{error}");
+    assert_eq!(std::fs::read(&target).expect("reads"), b"keep");
 }
