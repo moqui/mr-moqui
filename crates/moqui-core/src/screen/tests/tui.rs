@@ -3061,6 +3061,66 @@ fn a_keep_open_dialog_reaches_the_terminal_with_the_fields_it_keeps() {
     );
 }
 
+/// A form-list's add row and its `focus-field` (plans/MR-Upgrade-Framework.md, Round 2): a last row with a transition of its
+/// own is a form after the list, its fields on one row under their column titles, its hidden values posted; the screen's
+/// focus is the add row's field when only it takes input in the focus-field (Lines), and the form comes back to that field,
+/// or to the field the list names, after its own save (`focusField`).
+#[test]
+fn a_list_add_row_is_a_form_after_the_list_and_takes_the_focus_field() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("entry-list.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: serde_json::Value = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    assert_eq!(doc["focus"], json!("Lines.productId.last"), "{body}");
+    // the box's memory: the screen that holds it (a hash of its location), as the browser's memory-key
+    let notes = doc["c"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|node| node["t"] == json!("box")))
+        .unwrap_or_else(|| panic!("{body}"));
+    assert!(
+        notes["memory"]
+            .as_str()
+            .is_some_and(|key| key.starts_with('s') && key.len() > 2),
+        "{body}"
+    );
+    let forms: Vec<&serde_json::Value> = doc["c"]
+        .as_array()
+        .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("form")).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = forms.iter().filter_map(|form| form["name"].as_str()).collect();
+    assert_eq!(names, ["Lines_last", "Counts_last"], "{body}");
+    assert_eq!(forms[0]["focusField"], json!("productId"), "{body}");
+    assert_eq!(forms[1]["focusField"], json!("quantity"), "{body}");
+    assert!(
+        forms[1]["transitionUrl"]
+            .as_str()
+            .is_some_and(|url| url.ends_with("/addLine")),
+        "{body}"
+    );
+    assert!(
+        forms[1]["hidden"]
+            .as_array()
+            .is_some_and(|hidden| hidden.contains(&json!({"name": "lineId", "value": "NEW"}))),
+        "{body}"
+    );
+    let row = &forms[0]["c"][0];
+    assert_eq!(row["t"], json!("row"), "{body}");
+    let titles: Vec<&str> = row["c"]
+        .as_array()
+        .map(|fields| fields.iter().filter_map(|field| field["title"].as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(titles, ["Product", "Qty", "Add"], "{body}");
+    let model = client_model(&body);
+    let index = moqui_tui::Index::of([&model]);
+    let form = index.forms.get("Counts.last").unwrap_or_else(|| panic!("{body}"));
+    assert_eq!(form.focus_field, "Counts.quantity.last", "{body}");
+}
+
 /// F2: the `shortcut` of a link, a container-dialog, a dynamic-dialog and a submit reaches the terminal's model, and its
 /// index keeps each key with its scope: the screen's, the dialog's submit, the button menu's item; a key that is not one
 /// character is dropped, and a list row's is not a key of the screen.

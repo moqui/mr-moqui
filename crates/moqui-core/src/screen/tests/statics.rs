@@ -2009,11 +2009,11 @@ fn a_row_selection_condition_and_a_move_condition_are_bound_in_a_static_template
         r#":selection-id-field="(() =&gt; { try { return !!(canBulk); } catch { return false; } })() ? 'taskId' : null""#,
         r#":selection-id-field="(() =&gt; { try { return !!(!canBulk); } catch { return false; } })() ? 'taskId' : null""#,
         r#":selection-id-field="(() =&gt; { try { return !!(noSuchThing.call()); } catch { return false; } })() ? 'taskId' : null""#,
-        r#"<div class="td" v-if="mqSel"><q-checkbox"#,
+        r#"<div role="gridcell" class="td" v-if="mqSel"><q-checkbox"#,
         r#"<template v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()"><span class="q-my-md">"#,
         r#"<template v-if="(() =&gt; { try { return !!(!canBulk); } catch { return false; } })()"><span class="q-my-md">"#,
         r#"<template v-if="(() =&gt; { try { return !!(noSuchAction.call()); } catch { return false; } })()"><span class="q-my-md">"#,
-        r#"<div class="tr first"><div class="td" v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()">&nbsp;</div>"#,
+        r#"<div role="row" class="tr first"><div role="gridcell" class="td" v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()">&nbsp;</div>"#,
         "'transition':((() =&gt; { try { return !!(!canBulk); } catch { return false; } })() ? '/moveTask' : null)",
         "'transition':((() =&gt; { try { return !!(canBulk); } catch { return false; } })() ? '/moveTask' : null)",
     ] {

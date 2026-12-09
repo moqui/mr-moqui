@@ -1458,11 +1458,20 @@
         props: { disable: Boolean, disableKey: String, name: { type: String, required: true }, id: String, action: String, listName: String, multi: Boolean, skipForm: Boolean, skipHeader: Boolean,
             rowInitial: Function, hiddenInitial: Function, formLocation: String, findAction: String, defaultColumns: Array, columnFields: Array, columnsAction: String,
             headerInitial: Function, subFields: Array, specialRows: Object, selectionIdField: String, selectionParameter: String, selectionListMode: Boolean,
-            views: [Array, String], board: Object, calendar: Object, tree: Object, peek: Object, viewsLocation: String },
+            views: [Array, String], board: Object, calendar: Object, tree: Object, peek: Object, viewsLocation: String,
+            // the list's focus-field, and the rows that draw it in order (first, second, r for the first data row, last): the first
+            // that is there takes the cursor as the page is drawn; an add row takes it back after its own save (refocus-field)
+            focusField: String, focusRows: Array },
         data() { return { pkg: null, searchObj: {}, loading: false, generation: 0 }; },
         computed: {
             idVal() { return this.id && this.id.length ? this.id : this.name; },
             listKey() { return this.listName || this.name; },
+            // the row of the focus-field (focusRows): a special row the package answers and the template gives, or the first data row
+            focusKind() {
+                if (!this.focusField || !this.pkg) return "";
+                return (this.focusRows || []).find((kind) => (kind === "r" ? this.rows.length > 0 && !this.skipForm
+                    : !!(this.specialRows && this.specialRows[kind] && this.specialRows[kind].action))) || "";
+            },
             // the rows drawn: the list, and the show-total row the form request answers as {list}Total after it
             rows() {
                 const list = this.pkg ? this.pkg[this.listKey] : null;
@@ -1571,7 +1580,8 @@
             },
             // The scope of a row. In a multi form, formProps reads and writes the row's fields under name_rowIndex in the one form.
             rowScope(rowIndex, formScope, multiProps, formProps) {
-                const extra = { rowIndex, _formMap: this.rows[rowIndex] };
+                // rowFocusField: the focus-field on the first data row's form (the template's m-form takes it)
+                const extra = { rowIndex, _formMap: this.rows[rowIndex], rowFocusField: rowIndex === 0 && this.focusKind === "r" && !multiProps ? this.focusField : null };
                 if (this.mqSelState) extra.mqSel = this.mqSelState;
                 if (formProps) extra.formProps = formProps;
                 if (multiProps) {
@@ -1636,11 +1646,11 @@
                 if (!sel) return null;
                 const row = rowIndex === null ? null : this.rows[rowIndex];
                 const id = row ? row[this.selectionIdField] : null;
-                if (id === null || id === undefined || id === "") return h("div", { class: "td m-sel" }, "\u00a0");
-                return h("div", { class: "td m-sel" }, [h(V.resolveComponent("q-checkbox"), { dense: true, size: "sm", modelValue: !!sel.checkboxStates[rowIndex],
+                if (id === null || id === undefined || id === "") return h("div", { role: "gridcell", class: "td m-sel" }, "\u00a0");
+                return h("div", { role: "gridcell", class: "td m-sel" }, [h(V.resolveComponent("q-checkbox"), { dense: true, size: "sm", modelValue: !!sel.checkboxStates[rowIndex],
                     "onUpdate:modelValue": (value, event) => { sel.clickCheckbox(event || {}, rowIndex); sel.checkboxStates[rowIndex] = value; } })]);
             };
-            const selHead = sel ? h("div", { class: "th m-sel" }, [h("span", { class: "q-my-auto" }, [
+            const selHead = sel ? h("div", { role: "columnheader", class: "th m-sel" }, [h("span", { class: "q-my-auto" }, [
                 h(V.resolveComponent("q-checkbox"), { dense: true, size: "sm", modelValue: sel.checkboxAllState, "onUpdate:modelValue": sel.setCheckboxAllState }),
                 h(V.resolveComponent("q-btn"), { dense: true, flat: true, round: true, size: "sm", icon: "more_vert", color: sel.checkboxStates && sel.checkboxStates.includes(true) ? "primary" : "grey-7" }, { default: () => [
                     h(V.resolveComponent("q-tooltip"), null, { default: () => moqui.l10n.localize("Row Actions") }),
@@ -1649,7 +1659,7 @@
             let header = slots.header ? slots.header(hs) : null;
             if (this.defaultColumns) {
                 // the head of each shown column: the hc_ slot of each of its fields, in the header find form when the template gives its starting values
-                const ths = (formProps) => this.shownColumns().map((column) => h("div", { class: "th text-left" }, column.map((field) => (slots["hc_" + field] ? slots["hc_" + field]({ hs, formProps }) : null))));
+                const ths = (formProps) => this.shownColumns().map((column) => h("div", { role: "columnheader", class: "th text-left" }, column.map((field) => (slots["hc_" + field] ? slots["hc_" + field]({ hs, formProps }) : null))));
                 header = this.headerInitial
                     ? [h(V.resolveComponent("m-form-link"), { name: this.idVal + "_header", id: this.idVal + "_header", action: hs.action, fieldsInitial: this.headerInitial(formScope, hs) },
                         { default: (formProps) => ths(formProps) })]
@@ -1659,16 +1669,17 @@
             const columnsMode = !!this.defaultColumns;
             const columns = columnsMode ? this.shownColumns() : null;
             // In columns mode a row is a tr of a td for each column, each holding the rc_ slot of its fields, in a row form the component makes.
-            const cellsOf = (scope) => columns.map((column) => h("div", { class: "td" }, column.map((field) => (slots["rc_" + field] ? slots["rc_" + field](scope) : null))));
+            const cellsOf = (scope) => columns.map((column) => h("div", { role: "gridcell", class: "td" }, column.map((field) => (slots["rc_" + field] ? slots["rc_" + field](scope) : null))));
             const columnsRow = (rowIndex, multiProps) => {
                 const total = !!this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total";
                 const rowClass = total ? "tr text-weight-bold m-total-row" : "tr";
                 // the roving tabindex of the row keys (moqui.listKeys)
                 const tabindex = total ? undefined : rowIndex === 0 ? 0 : -1;
-                if (multiProps || this.skipForm) return h("div", { class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
+                if (multiProps || this.skipForm) return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
                 const initial = Object.assign({}, this.rowInitial ? this.rowInitial(this.rowScope(rowIndex, formScope, null, null)) : {},
                     { moquiFormName: this.name, pageIndex: String((this.pkg && this.pkg.pageIndex) || 0) });
-                return h("div", { class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial },
+                return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
+                    focusField: rowIndex === 0 && this.focusKind === "r" ? this.focusField : undefined },
                     { default: (formProps) => cellsOf(this.rowScope(rowIndex, formScope, null, formProps)) })]);
             };
             // The sub-rows of an aggregated row, under it: each entry of its aggregateSubList as a row of the sub columns.
@@ -1680,7 +1691,7 @@
                 const cells = (scope) => (columnsMode
                     ? subColumns.map((column) => h("div", { class: "col" }, column.map((field) => (slots["rc_" + field] ? slots["rc_" + field](scope) : null))))
                     : slots.subrow(scope));
-                return h("div", { class: "tr sub-rows" }, [sel ? h("div", { class: "td m-sel" }, "\u00a0") : null, h("div", { class: "td" }, [h("div", { class: "q-pl-lg" },
+                return h("div", { role: "row", class: "tr sub-rows" }, [sel ? h("div", { role: "gridcell", class: "td m-sel" }, "\u00a0") : null, h("div", { role: "gridcell", class: "td" }, [h("div", { class: "q-pl-lg" },
                     entries.map((entry, subIndex) => h("div", { class: "row no-wrap q-col-gutter-sm" }, cells(this.subScope(entry, subIndex, entries.length, parent)))))])]);
             };
             const rowsOf = (multiProps) => this.rows.map((row, rowIndex) => h(V.Fragment, { key: this.generation + "_" + rowIndex },
@@ -1695,20 +1706,22 @@
                 const map = this.pkg[this.listKey + kind.charAt(0).toUpperCase() + kind.slice(1)] || {};
                 const scopeOf = (formProps) => qvt.makeScope(() => Object.assign({}, map, { _formMap: map }, formProps ? { formProps } : {}), formScope);
                 const content = (scope) => (columnsMode
-                    ? h("div", { class: "tr " + kind }, [sel ? h("div", { class: "td m-sel" }, "\u00a0") : null].concat(columns.map((column) => h("div", { class: "td" },
+                    ? h("div", { role: "row", class: "tr " + kind }, [sel ? h("div", { role: "gridcell", class: "td m-sel" }, "\u00a0") : null].concat(columns.map((column) => h("div", { role: "gridcell", class: "td" },
                         column.map((field) => (slots["rc" + kind.charAt(0) + "_" + field] ? slots["rc" + kind.charAt(0) + "_" + field](scope) : null))))))
                     : (slots["row_" + kind] ? slots["row_" + kind](scope) : null));
                 if (!spec.action) return h(V.Fragment, { key: kind + "_" + this.generation }, [content(scopeOf(null))]);
                 const initial = Object.assign({}, spec.initial ? spec.initial(scopeOf(null)) : {}, { moquiFormName: this.name, pageIndex: String(this.pkg.pageIndex || 0) });
                 const order = this.searchObj.orderByField || this.pkg.orderByField;
                 if (order) initial.orderByField = String(order);
-                return h(V.resolveComponent("m-form"), { key: kind + "_" + this.generation, name: this.idVal + "_" + kind, id: this.idVal + "_" + kind, action: spec.action, fieldsInitial: initial },
+                // the focus-field when this row is its row, else the field (or the row's first) the cursor comes back to after its save
+                const focus = this.focusKind === kind ? { focusField: this.focusField } : { refocusField: this.focusField || "*" };
+                return h(V.resolveComponent("m-form"), Object.assign({ key: kind + "_" + this.generation, name: this.idVal + "_" + kind, id: this.idVal + "_" + kind, action: spec.action, fieldsInitial: initial }, focus),
                     { default: (formProps) => content(scopeOf(formProps)) });
             };
-            const empty = [h("div", { class: "tr" }, [h("div", { class: "td" }, moqui.l10n.localize("No results found"))])];
+            const empty = [h("div", { role: "row", class: "tr" }, [h("div", { role: "gridcell", class: "td" }, moqui.l10n.localize("No results found"))])];
             const body = multiForm
                 ? h(V.resolveComponent("m-form"), { key: "multi_" + this.generation, name: this.idVal, id: this.idVal, action: this.action, disable: this.disable, fieldsInitial: this.multiFields(formScope),
-                    parentCheckboxSet: sel || undefined, checkboxOptional: true },
+                    parentCheckboxSet: sel || undefined, checkboxOptional: true, focusField: this.focusKind === "r" ? this.focusField + "_0" : undefined },
                     { default: (multiProps) => (this.rows.length || this.loading ? rowsOf(multiProps) : empty) })
                 : rowNodes.length || this.loading ? rowNodes : empty;
             // as Java: the titles of the sub-list columns once in the head
@@ -1716,13 +1729,13 @@
             const subHead = columnsMode
                 ? (subColumns.length ? subColumns.map((column) => h("div", { class: "col" }, column.map(labelOf).join(" "))) : null)
                 : (slots.subhead ? slots.subhead() : null);
-            const subHeader = subHead ? h("div", { class: "tr sub-header" }, [h("div", { class: "th" }, [h("div", { class: "q-pl-lg" },
+            const subHeader = subHead ? h("div", { role: "row", class: "tr sub-header" }, [h("div", { role: "columnheader", class: "th" }, [h("div", { class: "q-pl-lg" },
                 [h("div", { class: "row no-wrap q-col-gutter-sm text-weight-bold" }, subHead)])])]) : null;
             // the count and page, as ScreenQvt.js writes them, for a record opened from a row (moqui.recordWalk)
             const page = this.paginate || {};
-            const table = h("div", { class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize }, [
-                this.skipHeader ? null : h("div", { class: "thead" }, [h("div", { class: "tr" }, header), subHeader]),
-                h("div", { class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))
+            const table = h("div", { role: "grid", class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize }, [
+                this.skipHeader ? null : h("div", { role: "rowgroup", class: "thead" }, [h("div", { role: "row", class: "tr" }, header), subHeader]),
+                h("div", { role: "rowgroup", class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))
             ]);
             return table;
             };
@@ -2641,16 +2654,45 @@
         reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
         // another screen: forms focus their field as they are drawn
         navigate() { formFocus.submitted = null; formFocus.reloaded = 0; },
+        // Whether vm is the form just submitted, whose answer was this screen again; once (take) or only asked.
+        again(vm, now, take) {
+            const at = now === undefined ? Date.now() : now;
+            const done = formFocus.submitted && at - formFocus.submitted.at <= formFocus.MS ? formFocus.submitted : null;
+            const key = formFocus.key(vm);
+            if (!(done && key && done.form === key)) return false;
+            if (take) formFocus.submitted = null;
+            return true;
+        },
         // Whether a form drawn now focuses its focus-field: the one just submitted, once; one a dynamic container or dialog
         // loads (its own screen, drawn on the user's asking); else none for a while after a reload in place; else yes.
         drawn(vm, now) {
             const at = now === undefined ? Date.now() : now;
-            const done = formFocus.submitted && at - formFocus.submitted.at <= formFocus.MS ? formFocus.submitted : null;
-            const key = formFocus.key(vm);
-            if (done && key && done.form === key) { formFocus.submitted = null; return true; }
+            if (formFocus.again(vm, at, true)) return true;
             if (vm && vm.mScreen && vm.mScreen.containerId) return true;
             return !(formFocus.reloaded && at - formFocus.reloaded <= formFocus.MS);
         },
+        // The first control of a form element a user types in or picks from: an add row's field when its refocus-field names
+        // none it has.
+        firstControl(el) {
+            if (!el || !el.querySelectorAll) return null;
+            const found = Array.from(el.querySelectorAll('input:not([type="hidden"]):not([disabled]):not([type="checkbox"]):not([type="radio"]), textarea:not([disabled])'));
+            return found.find((one) => !one.readOnly && (!one.getClientRects || one.getClientRects().length)) || null;
+        },
+        // The text field a focus-field put the cursor in as the page was drawn (not in a dialog, not after its own submit),
+        // while it is untouched: no input, click or leaving it since. While it is also empty the screen's keys act in it
+        // (moqui.keymap.handle), since a record screen opens with the cursor there.
+        placedEl: null,
+        place(el) {
+            if (formFocus.placedEl === el) return;
+            formFocus.placedEl = el;
+            if (!el || !el.addEventListener) return;
+            const leave = () => {
+                if (formFocus.placedEl === el) formFocus.placedEl = null;
+                ["input", "mousedown", "blur"].forEach((name) => el.removeEventListener(name, leave));
+            };
+            ["input", "mousedown", "blur"].forEach((name) => el.addEventListener(name, leave));
+        },
+        placed(el) { return !!el && el === formFocus.placedEl && !String(el.value || "").length; },
         // The element to focus for a field name in a form element: a control of that name that is shown (a drop-down's name is
         // on a hidden select, so its search input or its own focus target), by the exact name before one that starts with it
         // (a date range's _from).
@@ -2681,7 +2723,10 @@
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
-            parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array },
+            parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
+            // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
+            // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
+            refocusField: String },
         // submitted: after a background submit whose answer has no errors, with the answer (the JSON, or the text), so a .qvue host can react
         emits: ["submitted"],
         data() {
@@ -2873,7 +2918,15 @@
             const target = this.focusField && this.focusField.length ? formFocus.target(el, this.focusField) : null;
             if (target) {
                 target.classList.add("default-focus");
-                if (formFocus.drawn(this) && target.focus) target.focus();
+                const after = formFocus.again(this);
+                if (formFocus.drawn(this) && target.focus) {
+                    target.focus();
+                    // put there as the page was drawn: the screen's keys act in it while it is empty and untouched
+                    if (!after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog")) && keymap.isText(target)) formFocus.place(target);
+                }
+            } else if (this.refocusField && formFocus.again(this, undefined, true)) {
+                const again = formFocus.target(el, this.refocusField) || formFocus.firstControl(el);
+                if (again && again.focus) again.focus();
             }
             el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');
@@ -10311,8 +10364,9 @@
             };
             if (pending.length && attempt(pending)) return used();
             if (attempt([])) return used();
-            // the screen's own keys, last: one key, never in a text field (a dialog's keys are its own, so typedBlocked does not apply)
-            if (inText || inEditor) return false;
+            // the screen's own keys, last: one key, never in a text field (a dialog's keys are its own, so typedBlocked does not apply),
+            // but the one a focus-field put the cursor in as the page was drawn, while it is empty and untouched (formFocus.placed)
+            if ((inText && !formFocus.placed(event.target)) || inEditor) return false;
             const screen = keymap.screenBindings().find((binding) => keymap.matches(keymap.parse(binding.keys)[0], event));
             if (screen && screen.run(event) !== false) return used();
             // a list's row keys, last: only on a focused list row (moqui.listKeys)
@@ -10467,11 +10521,19 @@
             const table = row && row.closest ? row.closest(".table") : null;
             return table ? recordWalk.rowsOf(table).filter((other) => other.hasAttribute("tabindex") && !other.matches(listKeys.SKIP)) : [];
         },
-        // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows; and its keys described to a screen reader
-        // (aria-describedby, the hidden hint).
+        // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows, and in a grid (role="grid", the macros')
+        // aria-selected true on it alone, the row the keys act on; and its keys described to a screen reader (aria-describedby,
+        // the hidden hint).
+        mark(rows, current) {
+            rows.forEach((other) => {
+                other.setAttribute("tabindex", other === current ? "0" : "-1");
+                const grid = other.closest && other.closest('[role="grid"]');
+                if (grid) other.setAttribute("aria-selected", other === current ? "true" : "false");
+            });
+        },
         rove(row) {
             if (!listKeys.rowOf(row)) return;
-            listKeys.rowsOf(row).forEach((other) => other.setAttribute("tabindex", other === row ? "0" : "-1"));
+            listKeys.mark(listKeys.rowsOf(row), row);
             const hint = listKeys.hint(row.ownerDocument);
             if (hint) row.setAttribute("aria-describedby", hint.id);
         },
@@ -10485,7 +10547,7 @@
                 const rows = recordWalk.rowsOf(table).filter((row) => row.hasAttribute("tabindex") && !row.matches(listKeys.SKIP));
                 if (!rows.length || rows.filter((row) => row.getAttribute("tabindex") === "0").length === 1) return;
                 const pick = rows.find((row) => doc && row === doc.activeElement) || rows.find((row) => row.getAttribute("tabindex") === "0") || rows[0];
-                rows.forEach((row) => row.setAttribute("tabindex", row === pick ? "0" : "-1"));
+                listKeys.mark(rows, pick);
             });
         },
         // The hidden text a focused row is described by: its keys, in the shell's words.
@@ -10557,10 +10619,14 @@
             if (opener) { opener.click(); return true; }
             return false;
         },
+        // Enter: the open link, else the edit; with neither a message says so (the terminal's "Nothing to open on this row")
         open(row, here) {
             const link = listKeys.openLink(row, here);
             if (link) { link.click(); return true; }
-            return listKeys.edit(row);
+            if (listKeys.edit(row)) return true;
+            const vm = rootVm();
+            addNotify((vm && vm.labels && vm.labels.listNothingToOpen) || "Nothing to open on this row", "info");
+            return true;
         },
         // Space: the row's selection check box (row-selection)
         select(row) {
@@ -11337,7 +11403,7 @@
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
-        listSelect: "Select the row", listFind: "Find in the list", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
+        listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
         recordPrevious: "Previous record", recordNext: "Next record", recordOf: "{n} of {total}", recordFirst: "This is the list's first record",
         recordLast: "This is the list's last record", recordFirstOfPage: "This is the first record of the list's page; the page before is on the list",
         recordLastOfPage: "This is the last record of the list's page; the next page is on the list",

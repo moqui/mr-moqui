@@ -1379,7 +1379,7 @@
 
         // The cells of one column header: the title and the links that sort by the field.
         const headerCell = (column, cfg) => {
-            w('<div class="th text-left">');
+            w('<div role="columnheader" class="th text-left">');
             column.forEach((f) => headerFieldCell(f, cfg));
             w("</div>");
         };
@@ -1453,6 +1453,8 @@
                 attrs["selection-parameter"] = cfg.selection.parameter || null;
                 attrs[":selection-list-mode"] = cfg.selection.listMode ? "true" : "false";
             }
+            // the focus-field and the rows that draw it (m-static-form-list picks the first that is there)
+            if (cfg.focus) { attrs["focus-field"] = cfg.focus.name; attrs[":focus-rows"] = js_(cfg.focus.rows); }
             const kinds = Object.keys(cfg.special || {});
             if (kinds.length) {
                 attrs[":special-rows"] = "{" + kinds.map((kind) => {
@@ -1481,7 +1483,8 @@
             // The rows of a multi form bind to the one m-form of the list; formProps in the row scope maps a name to name_rowIndex.
             if (st.multi) return false;
             const initial = layeredInitial([hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(name)], ["pageIndex", "$mq.str(" + scopeRef("pageIndex") + "||0)"]])]);
-            w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial, "v-slot:default": "formProps" }) + ">");
+            w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial,
+                ":focus-field": cfg.focus ? "rowFocusField" : null, "v-slot:default": "formProps" }) + ">");
             return true;
         };
 
@@ -1929,7 +1932,7 @@
         // The checkbox of a row of a form-list with row-selection, bound to the checkbox set (mqSel in the row's scope), written when the row has
         // an id, as Java's.
         // With a condition the cell is there only when the list has its checkbox set (mqSel, which the row's scope has only then).
-        const selectionCell = (selection) => '<div class="td"' + (selection.condition ? ' v-if="mqSel"' : "") + '><q-checkbox dense size="sm"' + A({ "v-if": "$mq.str(" + scopeRef(selection.idField) + ")" }) +
+        const selectionCell = (selection) => '<div role="gridcell" class="td"' + (selection.condition ? ' v-if="mqSel"' : "") + '><q-checkbox dense size="sm"' + A({ "v-if": "$mq.str(" + scopeRef(selection.idField) + ")" }) +
             ' :model-value="!!mqSel.checkboxStates[rowIndex]" @update:model-value="(value, event) => { mqSel.clickCheckbox(event || {}, rowIndex); mqSel.checkboxStates[rowIndex] = value; }"></q-checkbox></div>';
         // The actions of the selected rows, in the menu of the head: each action's form-single, in a dialog when it has one, posting the
         // selected ids through the checkbox set (Java's formListSelectedRowCard).
@@ -2136,7 +2139,7 @@
             if (multi) Object.assign(st, { inForm: false, multi: false, owner: "" });
             const formOpened = multi ? false : rowFormOpen(n, cfg, kids(n, "field"), opened);
             fieldLists.forEach((fields, index) => {
-                w('<div class="td">');
+                w('<div role="gridcell" class="td">');
                 if (index === 0) w('<div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">');
                 fields.forEach((field) => cellBody(field, (sub) => {
                     if (kids(sub, "ignored").length) return;
@@ -2192,6 +2195,19 @@
                 const tag = kind + "-row-field";
                 if (allFields.some((f) => { const sub = first(f, tag); return sub && sub.children.length; })) cfg.special[kind] = { tag, transition: at(n, "transition-" + kind + "-row") };
             });
+            // focus-field (docs/ui/Qvt-Client.md, Keys): the rows that draw it, in order, a special row only when it is a form of its own
+            const focusName = at(n, "focus-field");
+            if (focusName) {
+                // a sub-node with a widget that takes input (ScreenSupport takesInput; this file has no S)
+                const INPUTS = ["text-line", "lookup", "scan-input", "text-area", "drop-down", "check", "radio", "date-time", "date-find", "date-period",
+                    "time-range", "range-find", "text-find", "password", "file"];
+                const takesInput = (sub) => !!sub && sub.children.some((widget) => INPUTS.includes(widget.name));
+                const draws = (kind) => cfg.special[kind] && cfg.special[kind].transition &&
+                    allFields.some((f) => at(f, "name") === focusName && takesInput(first(f, kind + "-row-field")));
+                const inRows = columnFieldLists.some((fields) => fields.some((f) => at(f, "name") === focusName &&
+                    [first(f, "default-field")].concat(kids(f, "conditional-field")).some(takesInput)));
+                cfg.focus = { name: focusName, rows: ["first", "second"].filter(draws).concat(inRows ? ["r"] : [], draws("last") ? ["last"] : []) };
+            }
             const selection = first(n, "row-selection");
             // condition: evaluated by the template over the scope, as a section's; when it does not hold the list has no selection column,
             // checkbox set or actions (the component has no selection-id-field)
@@ -2246,12 +2262,13 @@
             // the show-total row, which the component draws after the rows, is bold as the server-merged one is
             // in a list with a peek-url the row's index, by which the peek pane finds its key
             // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none
-            w('<div class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") +
-                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1">');
+            w('<div role="row" class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") +
+                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1"' +
+                ' :aria-selected="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? \'true\' : \'false\'">');
             if (cfg.selection) w(selectionCell(cfg.selection));
             const formOpened = rowFormOpen(n, cfg, kids(n, "field"), opened);
             columnFieldLists.forEach((fields) => {
-                w('<div class="td">');
+                w('<div role="gridcell" class="td">');
                 fields.forEach((field) => {
                     cellBody(field, (sub) => {
                         if (kids(sub, "ignored").length) return;
@@ -2273,9 +2290,9 @@
                 w('<template v-slot:row_' + kind + '="_ctx">');
                 push();
                 Object.assign(st, { inRow: false, inForm: !!transition, fieldForm: name + "_" + kind, owner: "" });
-                w('<div class="tr ' + kind + '">' + (!cfg.selection ? "" : cfg.selection.condition ?
-                    '<div class="td" v-if="' + e(held(cfg.selection.condition, cfg.selection.node, "condition")) + '">&nbsp;</div>' : '<div class="td">&nbsp;</div>'));
-                columnFieldLists.forEach((fields) => { w('<div class="td">'); fields.forEach((field) => specialCell(field, tag)); w("</div>"); });
+                w('<div role="row" class="tr ' + kind + '">' + (!cfg.selection ? "" : cfg.selection.condition ?
+                    '<div role="gridcell" class="td" v-if="' + e(held(cfg.selection.condition, cfg.selection.node, "condition")) + '">&nbsp;</div>' : '<div role="gridcell" class="td">&nbsp;</div>'));
+                columnFieldLists.forEach((fields) => { w('<div role="gridcell" class="td">'); fields.forEach((field) => specialCell(field, tag)); w("</div>"); });
                 w("</div>");
                 pop();
                 w("</template>");

@@ -1164,6 +1164,76 @@ try {
         }
         return code;
     };
+    // A form-list's first, second and last row with a transition of its own (an add row): a form after the list, its fields
+    // on one row under their column titles, posting to that transition with the map-*-row values, as qvt's <list>_last form.
+    // focusRow names the row the list's focus-field is in (the cursor goes there as the screen is drawn); after its own save
+    // the cursor comes back to that field, else to the row's first field (focusField of the form node).
+    const specialRowCode = (node, kind, focusRow) => {
+        const tag = kind + "-row-field";
+        const transition = attr(node, "transition-" + kind + "-row");
+        const rowFields = childrenNamed(node, "field").filter((field) => attr(field, "hide") !== "true" &&
+            (child(field, tag) || { children: [] }).children.some((widget) => !notWidget(widget)));
+        if (!transition || !rowFields.length) return "";
+        const listName = formNameOf(node);
+        const formName = (attr(node, "name") || listName) + "_" + kind;
+        const focusName = attr(node, "focus-field") || "";
+        const firstInput = rowFields.find((field) => child(field, tag).children.some((widget) => !notWidget(widget) &&
+            !["hidden", "display", "display-entity", "label", "link", "image", "submit", "reset"].includes(widget.name)));
+        const backTo = focusName && rowFields.some((field) => attr(field, "name") === focusName) ? focusName : firstInput ? attr(firstInput, "name") : "";
+        let fieldsCode = "";
+        let hiddenCode = "";
+        rowFields.forEach((field) => {
+            const sub = child(field, tag);
+            const name = attr(field, "name") || "field";
+            let own = S.setCode(sub);
+            let hidden = "";
+            sub.children.forEach((widget) => {
+                if (notWidget(widget)) return;
+                if (widget.name === "hidden") {
+                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")});\n`;
+                    return;
+                }
+                const expr = fieldObject(field, sub, widget, { idExpr: `$uid(${jsString(fieldIdOf(field) + "." + kind)})` });
+                own += expr ? `{
+    const $f = ${expr};
+    if ($f) {
+        ${has(sub, "title") ? "" : `$f.title = ${fieldTitleExpr(field)};`}
+        $emit($f);
+        if (!$focusId && $f.name === ${jsString(focusName)}) $focusId = $f.id;
+    }
+}
+` : emitWidget(field, sub, widget);
+            });
+            fieldsCode += ownContext(fieldHasSet(field), own);
+            if (hidden) hiddenCode += ownContext(fieldHasSet(field), S.setCode(sub) + hidden);
+        });
+        return `{
+    sri.pushSingleFormMapContext(${jsString(attr(node, "map-" + kind + "-row") || "")});
+    try {
+        const $made = sri.makeUrlByType(${jsString(transition)}, "transition", null, "false");
+        if ($made && !$made.getDisableLink()) {
+            const $hidden = [];
+            const $hiddenMap = Object.assign({}, $made.getParameterMap() || {}, sri.getFormHiddenParameters(${listLit(node)}) || {});
+            $hiddenMap.moquiFormName = ${jsString(attr(node, "name") || "")};
+            $hiddenMap.pageIndex = String(ec.context.get("pageIndex") || "0");
+            for (const $key of Object.keys($hiddenMap)) {
+                const $value = $hiddenMap[$key];
+                if ($value == null || $value === "" || $secret.has(String($key).toLowerCase())) continue;
+                $hidden.push({name:String($key),value:String($value)});
+            }
+            ${hiddenCode}let $focusId = "";
+            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"single",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
+            $openChildren({t:"row",id:$uid(${jsString(listName + "." + kind + ".row")})});
+            ${fieldsCode}$closeChildren();
+            $closeChildren();
+            ${focusRow === kind ? "if ($focusId) sri.setFocusField($focusId);\n            " : ""}}
+    } finally {
+        sri.popContext();
+    }
+}
+`;
+    };
+
     const formList = stmt((node) => {
         const name = formNameOf(node);
         const formName = attr(node, "name");
@@ -1193,6 +1263,16 @@ try {
         const hasForm = !!attr(node, "transition") && attr(node, "skip-form") !== "true";
         const multi = hasForm && attr(node, "multi") === "true";
         const list = { hasForm, multi, openField: attr(node, "row-open-field") };
+        // the focus-field's row: a first or second add row that draws it, else the list (its rows are edited in their own
+        // scope, so the cursor goes to the list), else a last add row; the add rows are forms after the list
+        const focusName = attr(node, "focus-field") || "";
+        const drawsIn = (kind) => !!attr(node, "transition-" + kind + "-row") && fields.some((field) => attr(field, "name") === focusName && S.takesInput(field, kind + "-row-field"));
+        const inRows = fields.some((field) => attr(field, "name") === focusName && S.takesInput(field));
+        const focusRow = !focusName ? "" : drawsIn("first") ? "first" : drawsIn("second") ? "second" : inRows ? "r" : drawsIn("last") ? "last" : "";
+        const focusListCode = focusRow === "r" ? `        if ($info.count > 0) sri.setFocusField($list.id);
+` : "";
+        const specialRows = ["first", "second", "last"].map((kind) => specialRowCode(node, kind, focusRow)).filter((code) => code)
+            .map((code) => code.replace(/^/gm, "        ")).join("");
         const formCode = hasForm ? `let $listForm = false;
         let $transitionUrl = "";
         let $listWrites = false;
@@ -1523,7 +1603,7 @@ try {
         ${aiOffNames(fields).length ? `if ($isAgent()) $list.aiOff = ${JSON.stringify(aiOffNames(fields))};
         ` : ""}${selection ? `${selectCondition ? "if ($selOn) " : ""}$list.rowSelection = {idField:${jsString(selectIdField)},parameter:${jsString(attr(selection, "parameter") || selectIdField)}${attr(selection, "list-mode") ? `,listMode:${jsString(attr(selection, "list-mode"))}` : ""}};
         ` : ""}${listFormBlock}${savedFindsBlock}${selectColumnsBlock}${exportsBlock}${viewsBlock}$emit($list);
-${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
+${focusListCode}${specialRows}${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
         sri.safeCloseList($info);
     }
 }
