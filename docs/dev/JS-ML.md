@@ -207,11 +207,13 @@ A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes on
 weights).
 
 `quantize: 'q8_0'` multiplies linear weights at 8 bits on candle's CPU, where a decode step is bound by reading its
-weights, and holds them only so. A quantizing safetensors load reads no tensor up front: each is read from its file at
-its first use and kept. A matrix that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks of 32, is
-quantized straight from the file's bytes (one tensor in f32 at a time) and only the q8_0 copy is kept (1.0625 bytes a
-weight against f32's 4); `get` reads the dense tensor at the load's dtype and keeps it; `nn.Embedding`'s `hold:
-'file'` keeps a table at the file's bf16; a tensor nothing takes is never read. `is_quantized` answers true once a
+weights, and holds them only so. A quantizing safetensors load reads no tensor up front: each is read at its first use
+from the file the load opened (kept open: a file replaced or deleted since still reads as it was, one changed in place
+is refused) and kept. A matrix that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks of 32, is
+quantized straight from the file's bytes (a few rows at a time in f32) and only the q8_0 copy is kept (1.0625 bytes a
+weight against f32's 4); `get` reads the dense tensor at the load's dtype and keeps it, or for a weight a layer took
+quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
+output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
 layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
 does not share it. On a GPU, on Burn and for a GGUF the option changes nothing. Nothing is written: the publisher's
 files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of

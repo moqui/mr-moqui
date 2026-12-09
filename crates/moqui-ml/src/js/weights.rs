@@ -350,11 +350,10 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
     func(context, ml, &proto, "get", 1, |s, ml| {
         let d = this_dict(s, "get")?;
         let name = arg_string(s, 0, "StateDict.get")?;
-        let t = d.get(&name)?;
-        // a dense tensor of a loaded checkpoint is the shared cache's: it and its views declare 0
-        let shared = match &d {
-            Dict::Loaded(sd) => sd.gets_held(&name)?,
-            Dict::Made { .. } => false,
+        // a dense tensor a loaded checkpoint keeps is the shared cache's: it and its views declare 0
+        let (t, shared) = match &d {
+            Dict::Loaded(sd) => sd.get_kept(&name)?,
+            Dict::Made { .. } => (d.get(&name)?, false),
         };
         wrap_as(s, ml, t, if shared { Origin::Weight } else { Origin::Computed })
     })?;

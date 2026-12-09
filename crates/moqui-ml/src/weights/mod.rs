@@ -20,10 +20,11 @@
 //! - A GGUF's quantized tensors stay quantized, for [`StateDict::matmul`] (candle's `QMatMul`); its f32, f16 and bf16
 //!   tensors load as the others do.
 //! - With [`LoadOptions::quantize`] on candle's CPU, a safetensors load reads no tensor up front: each is read from its
-//!   file at its first use and kept. A linear weight [`StateDict::matmul`] takes is quantized (q8_0) straight from the
-//!   file's bytes, one tensor at a time in f32, and only the quantized copy is kept; `get` reads the dense tensor and
-//!   keeps it; what neither takes is never read. Such a load is its own in the cache, not shared with a dense one
-//!   (plans/Machine-Learning.md D35, D40).
+//!   file (kept open from the load) at its first use and kept. A linear weight [`StateDict::matmul`] takes is quantized
+//!   (q8_0) straight from the file's bytes, a few rows at a time in f32, and only the quantized copy is kept; `get`
+//!   reads the dense tensor and keeps it, or for a weight already quantized gives a copy it does not keep; what neither
+//!   takes is never read. Such a load is its own in the cache, not shared with a dense one (plans/Machine-Learning.md
+//!   D35, D40).
 //! - [`LoadOptions::only`] loads the tensors under one name prefix (a speech codec's decoder without its encoder).
 //! - Each load goes through a process-wide cache keyed by the files' canonical paths, their identity (size, modified
 //!   time and a hash of the header), the dtype, the device, the quantization and the prefix, so every session shares
@@ -353,12 +354,18 @@ impl StateDict {
 
     /// A tensor by name, dense. A quantized tensor is dequantized to the load's dtype, a copy made on each call: use
     /// [`StateDict::matmul`] for a quantized linear weight. A quantizing load reads the tensor from its file at the
-    /// first call and keeps it.
+    /// first call and keeps it, unless a layer took it quantized: then each call reads a copy it does not keep.
     pub fn get(&self, name: &str) -> Result<Tensor> {
+        self.get_kept(name).map(|(t, _)| t)
+    }
+
+    /// [`StateDict::get`], and whether the tensor given is the load's own (shared, held by the load) rather than a copy
+    /// made for the call (a quantized tensor dequantized, or a quantizing load's weight read again).
+    pub fn get_kept(&self, name: &str) -> Result<(Tensor, bool)> {
         match self.held_ref(name)? {
-            Held::Ready(Weight::Dense(t)) => Ok(t.clone()),
-            Held::Ready(Weight::Quantized(q)) => self.dequantize(name, q),
-            Held::Lazy(lazy) => lazy.dense(self.load_dtype(lazy.dtype()), &self.loaded.device),
+            Held::Ready(Weight::Dense(t)) => Ok((t.clone(), true)),
+            Held::Ready(Weight::Quantized(q)) => Ok((self.dequantize(name, q)?, false)),
+            Held::Lazy(lazy) => lazy.get(self.load_dtype(lazy.dtype()), &self.loaded.device),
         }
     }
 
@@ -393,11 +400,11 @@ impl StateDict {
     }
 
     /// A tensor by name as it is held, dense or quantized: a quantizing load's linear weight that `matmul` took is
-    /// quantized, its other tensors are read dense (and kept).
+    /// quantized (as `is_quantized` says), its other tensors are read dense (and kept).
     pub fn weight(&self, name: &str) -> Result<Weight> {
         match self.held_ref(name)? {
             Held::Ready(w) => Ok(w.clone()),
-            Held::Lazy(lazy) => match lazy.quantized_only() {
+            Held::Lazy(lazy) => match lazy.quantized_now() {
                 Some(q) => Ok(Weight::Quantized(q)),
                 None => self.get(name).map(Weight::Dense),
             },
@@ -421,12 +428,6 @@ impl StateDict {
         })
     }
 
-    /// Whether `get` gives the load's own tensor (shared, held by the load) rather than a copy made for the call (a
-    /// quantized tensor dequantized).
-    pub fn gets_held(&self, name: &str) -> Result<bool> {
-        Ok(!matches!(self.held_ref(name)?, Held::Ready(Weight::Quantized(_))))
-    }
-
     /// The dense tensors the load holds for `name` now, reading nothing.
     pub fn held_now(&self, name: &str) -> Vec<Tensor> {
         match self.held_ref(name) {
@@ -444,8 +445,8 @@ impl StateDict {
             Held::Ready(Weight::Dense(t)) => return Ok(LinearWeight::Dense(t.clone())),
             Held::Ready(Weight::Quantized(q)) => Arc::clone(q),
             Held::Lazy(lazy) => {
-                let ggml = self.loaded.quantize.map(Quantize::ggml);
-                match ggml.map(|g| lazy.quantized(g)).transpose()?.flatten() {
+                let quantized = self.loaded.quantize.map(|q| lazy.quantized(q));
+                match quantized.transpose()?.flatten() {
                     Some(q) => q,
                     None => return self.get(name).map(LinearWeight::Dense),
                 }

@@ -100,6 +100,17 @@ impl Linear {
         }
     }
 
+    /// The bytes of a weight that is not a dense tensor (a block-quantized one, candle's f16 form); 0 for a dense one.
+    pub fn quantized_bytes(&self) -> usize {
+        match &self.weight {
+            LinearWeight::Dense(_) => 0,
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t) | QMatMul::TensorF16(t))) => {
+                t.elem_count() * t.dtype().size_in_bytes()
+            }
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::QTensor(q))) => q.storage_size_in_bytes(),
+        }
+    }
+
     /// The dense weight, when it is one.
     pub fn dense_weight(&self) -> Option<&Tensor> {
         match &self.weight {
@@ -137,9 +148,18 @@ impl Linear {
         };
         let weight = match &self.weight {
             LinearWeight::Dense(w) => LinearWeight::Dense(select(w)?),
-            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t) | QMatMul::TensorF16(t))) => {
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t))) => {
                 let t = Tensor::from_candle(t.clone()).map_err(|e| Error::op(op, &[], e))?;
                 LinearWeight::Dense(select(&t)?)
+            }
+            // candle's f16 form stays one, so it takes an input of any float dtype and gives the input's, as before
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(t))) => {
+                let t = Tensor::from_candle(t.clone()).map_err(|e| Error::op(op, &[], e))?;
+                let rows = select(&t)?;
+                let Some(rows) = rows.as_candle() else {
+                    return Err(Error::invalid(op, "candle's f16 weight's rows are not candle's"));
+                };
+                LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(rows.clone())))
             }
             LinearWeight::Quantized(QuantizedWeight(QMatMul::QTensor(q))) => {
                 let q = quantized_rows(q, ids).map_err(|e| Error::op(op, &[], e))?;

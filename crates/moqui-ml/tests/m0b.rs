@@ -303,6 +303,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, settings: Value, working_mb: u64)
         dir: models(id),
         files: files(id).into_iter().map(String::from).collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,

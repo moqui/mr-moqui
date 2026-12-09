@@ -311,14 +311,27 @@ fn quantize_holds_linear_weights_only_at_q8_0_read_at_first_use() {
         1e-6,
         "a vector",
     );
-    // get reads the dense tensor exactly, and keeps it
-    let lin = sd.get("lin").unwrap();
+    // get reads the dense tensor exactly; of a weight held quantized, a copy for the call that the load does not keep
+    let (lin, kept) = sd.get_kept("lin").unwrap();
     assert_eq!(
         values(&lin),
         values(&dense.get("lin").unwrap()),
         "get is the file's, not a dequantized copy"
     );
-    assert_eq!(sd.held_now("lin").len(), 1);
+    assert!(!kept);
+    assert!(sd.held_now("lin").is_empty());
+    assert_eq!(
+        sd.size_in_bytes(),
+        8 * 64 / 32 * 34 + 4 * 33 * 4,
+        "still only the q8_0 copy, and odd's f32"
+    );
+    assert!(
+        matches!(sd.weight("lin").unwrap(), Weight::Quantized(_)),
+        "as is_quantized says"
+    );
+    // a tensor no layer took quantized is read once and kept
+    let (_, kept) = sd.get_kept("odd").unwrap();
+    assert!(kept && sd.held_now("odd").len() == 1);
     // a table held at the file's bf16; get at the load's f32
     assert_eq!(sd.held("emb", Hold::File).unwrap().dtype(), DType::BF16);
     assert_eq!(sd.get_dtype("emb").unwrap(), DType::F32);
@@ -351,8 +364,208 @@ fn quantize_holds_linear_weights_only_at_q8_0_read_at_first_use() {
     );
 }
 
-/// `only` keeps the tensors under a prefix (a codec's decoder); a quantizing load whose file changed under it refuses
-/// to read a tensor it had not read yet.
+/// The weights of the quantizing tests: a bf16 matrix with rows of whole blocks, values from a seed.
+fn bf16_matrix(rows: usize, cols: usize, seed: usize) -> Tensor {
+    let v: Vec<f32> = (0..rows * cols)
+        .map(|i| (((i * 7919 + seed * 104729) % 2003) as f32 - 1001.0) / 997.0)
+        .collect();
+    Tensor::from_vec(v, (rows, cols), &Device::Cpu)
+        .unwrap()
+        .to_dtype(DType::BF16)
+        .unwrap()
+}
+
+fn quantizing() -> LoadOptions {
+    LoadOptions {
+        device: Device::Cpu,
+        quantize: Some(Quantize::Q8_0),
+        ..Default::default()
+    }
+}
+
+fn q_tensor(w: LinearWeight) -> Arc<QTensor> {
+    let LinearWeight::Quantized(q) = w else {
+        panic!("quantized")
+    };
+    let QMatMul::QTensor(q) = q.as_qmatmul() else {
+        panic!("a QTensor")
+    };
+    Arc::clone(q)
+}
+
+/// A weight quantized a few rows at a time, from the file's bf16 bytes or from a dense copy already held, is the
+/// same q8_0 as the whole tensor quantized at once; and two threads asking at once share one.
+#[test]
+fn quantized_in_chunks_is_the_whole_tensors_quantization_made_once() {
+    let scratch = Scratch::new("chunks");
+    let path = scratch.0.join("model.safetensors");
+    // 21 rows of 64: 4 rows a chunk in the tests, the last chunk short
+    save_safetensors(
+        &HashMap::from([("a", bf16_matrix(21, 64, 1)), ("b", bf16_matrix(21, 64, 2))]),
+        &path,
+    )
+    .unwrap();
+    let files = [path.clone()];
+    let dense = load(
+        &files,
+        &LoadOptions {
+            device: Device::Cpu,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let whole = |name: &str| {
+        QTensor::quantize(candle(&dense.get(name).unwrap()), GgmlDType::Q8_0)
+            .unwrap()
+            .data()
+            .unwrap()
+            .into_owned()
+    };
+    let sd = load(&files, &quantizing()).unwrap();
+    // two threads at once: one quantization, one Arc
+    let start = std::sync::Barrier::new(2);
+    let (one, two) = std::thread::scope(|s| {
+        let take = || {
+            start.wait();
+            q_tensor(sd.matmul("a").unwrap())
+        };
+        let one = s.spawn(take);
+        let two = s.spawn(take);
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert!(Arc::ptr_eq(&one, &two), "one quantization, shared");
+    assert_eq!(
+        one.data().unwrap().as_ref(),
+        whole("a").as_slice(),
+        "from the file, in chunks"
+    );
+    assert_eq!(sd.size_in_bytes(), 21 * 64 / 32 * 34);
+    // from the bf16 copy a table holds (a tied head)
+    assert_eq!(sd.held("b", Hold::File).unwrap().dtype(), DType::BF16);
+    let b = q_tensor(sd.matmul("b").unwrap());
+    assert_eq!(
+        b.data().unwrap().as_ref(),
+        whole("b").as_slice(),
+        "from the dense copy, in chunks"
+    );
+    // a matrix not of whole blocks is refused by the chunked quantizer itself
+    assert!(safetensors::quantize_rows("odd", Quantize::Q8_0, 2, 33, |_, n| Ok(vec![0.0; n * 33])).is_err());
+}
+
+/// A tied output head under `quantize`: the table held at bf16 for its rows and the head made of it at q8_0, both kept;
+/// the logits agree with the dense head's.
+#[test]
+fn a_tied_head_keeps_the_bf16_table_and_the_q8_0_head() {
+    let scratch = Scratch::new("tied");
+    let path = scratch.0.join("model.safetensors");
+    save_safetensors(&HashMap::from([("embed_tokens.weight", bf16_matrix(16, 64, 3))]), &path).unwrap();
+    let files = [path.clone()];
+    let sd = load(&files, &quantizing()).unwrap();
+    let table = sd.held("embed_tokens.weight", Hold::File).unwrap();
+    assert_eq!(table.dtype(), DType::BF16);
+    let head = Linear::new(sd.matmul("embed_tokens.weight").unwrap(), None);
+    assert!(matches!(head.weight, LinearWeight::Quantized(_)));
+    assert_eq!(
+        sd.size_in_bytes(),
+        16 * 64 * 2 + 16 * 64 / 32 * 34,
+        "the bf16 table and the q8_0 head"
+    );
+    assert!(sd.is_quantized("embed_tokens.weight").unwrap());
+    assert_eq!(sd.held_now("embed_tokens.weight").len(), 1, "the table");
+    let x = Tensor::from_vec(
+        (0..2 * 64).map(|i| (i as f32 / 9.0).cos()).collect(),
+        (2, 64),
+        &Device::Cpu,
+    )
+    .unwrap();
+    let dense = Linear::dense(table.to_dtype(DType::F32).unwrap(), None)
+        .forward(&x)
+        .unwrap();
+    assert_close(
+        &head.forward(&x).unwrap(),
+        &dense,
+        5e-2,
+        1e-2,
+        "q8_0 head against the table",
+    );
+    // the table's rows as an embedding gives them at the load's f32 elsewhere (nn.Embedding); get is a copy
+    let (got, kept) = sd.get_kept("embed_tokens.weight").unwrap();
+    assert_eq!(got.dtype(), DType::F32);
+    assert!(!kept);
+    assert_eq!(sd.held_now("embed_tokens.weight").len(), 1, "get kept nothing more");
+}
+
+/// A quantizing load reads from the file it opened: a file deleted or replaced by a rename since still reads as it
+/// was, and a change in place at the same size (its modified time moved) refuses what was not read yet.
+#[test]
+fn a_lazy_load_reads_the_file_it_opened() {
+    let scratch = Scratch::new("pinned");
+    let path = scratch.0.join("model.safetensors");
+    let t = |v: f32| Tensor::new(&[v, v + 1.0], &Device::Cpu).unwrap();
+    let write = |path: &std::path::Path, base: f32| {
+        save_safetensors(
+            &HashMap::from([("a", t(base)), ("b", t(base + 2.0)), ("c", t(base + 4.0))]),
+            path,
+        )
+        .unwrap();
+    };
+    write(&path, 1.0);
+    let files = [path.clone()];
+    // deleted mid-session
+    let sd = load(&files, &quantizing()).unwrap();
+    assert_eq!(values(&sd.get("a").unwrap()), [1.0, 2.0]);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(values(&sd.get("b").unwrap()), [3.0, 4.0], "a deleted file still reads");
+    drop(sd);
+    // replaced by a rename: the load reads its own file, a new load the new one
+    write(&path, 1.0);
+    let sd = load(&files, &quantizing()).unwrap();
+    let other = scratch.0.join("other.safetensors");
+    write(&other, 11.0);
+    // a time of its own: written in the same clock tick, the cache would take it for the same file
+    let at = std::fs::metadata(&path).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    assert_eq!(
+        values(&sd.get("c").unwrap()),
+        [5.0, 6.0],
+        "the file opened, not the one renamed in"
+    );
+    assert_eq!(
+        values(&load(&files, &quantizing()).unwrap().get("c").unwrap()),
+        [15.0, 16.0]
+    );
+    // changed in place at the same size: refused by its modified time
+    let sd = load(&files, &quantizing()).unwrap();
+    assert_eq!(values(&sd.get("a").unwrap()), [11.0, 12.0]);
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let mut changed = bytes.clone();
+    let last = changed.len() - 1;
+    changed[last] ^= 0x40;
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.write_all(&changed).unwrap();
+        f.set_modified(before + std::time::Duration::from_secs(1)).unwrap();
+    }
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().len(),
+        bytes.len() as u64,
+        "the same size"
+    );
+    let err = sd.get("c").unwrap_err().to_string();
+    assert!(err.contains("changed since it was loaded"), "{err}");
+    assert_eq!(values(&sd.get("a").unwrap()), [11.0, 12.0], "what was read stays");
+}
+
+/// `only` keeps the tensors under a prefix (a codec's decoder); a quantizing load whose file was replaced reads the one
+/// it opened.
 #[test]
 fn only_a_prefix_and_a_changed_file_under_a_lazy_load() {
     let scratch = Scratch::new("only");
@@ -386,15 +599,18 @@ fn only_a_prefix_and_a_changed_file_under_a_lazy_load() {
     )
     .unwrap();
     assert_eq!(values(&lazy.get("decoder.a").unwrap()), [1.0, 2.0]);
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // the writer puts a new file in its place: the load reads the one it opened
     save_safetensors(&HashMap::from([("decoder.b", t(7.0))]), &path).unwrap();
     assert_eq!(
         values(&lazy.get("decoder.a").unwrap()),
         [1.0, 2.0],
         "what was read stays"
     );
-    let err = lazy.get("decoder.b").unwrap_err().to_string();
-    assert!(err.contains("changed since it was loaded"), "{err}");
+    assert_eq!(
+        values(&lazy.get("decoder.b").unwrap()),
+        [3.0, 4.0],
+        "the file it opened"
+    );
 }
 
 #[test]

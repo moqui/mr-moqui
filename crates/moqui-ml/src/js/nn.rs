@@ -503,12 +503,14 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef, ba
                 .collect::<Res<_>>()?;
             let l = ops::Linear::new(weight.clone(), bias.clone()).rows(&ids)?;
             let dense = l.dense_weight().cloned();
+            // the rows are the new layer's own, a quantized weight's too
+            let quantized = l.quantized_bytes();
             let module = Module::Linear {
                 weight: l.weight,
                 dense,
                 bias: l.bias,
             };
-            let bytes = storages_bytes(module.tensors().iter());
+            let bytes = storages_bytes(module.tensors().iter()) + quantized;
             let layer = Layer {
                 module,
                 from_dict: HashSet::new(),

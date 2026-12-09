@@ -319,6 +319,39 @@ fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
     assert!(js
         .error("ec.ml.nn.Embedding(ec.ml.load('m.safetensors'), 'emb', {hold: 'gpu'})")
         .contains("hold"));
+    // the rows of a quantized layer are the new layer's own: it declares their q8_0 blocks (2 rows of one block)
+    let rows = js
+        .eval("ec.ml.nn.Linear(ec.ml.load('m.safetensors', {quantize: 'q8_0'}), 'lin').rows([3, 0])")
+        .unwrap();
+    assert_eq!(
+        js.context.host_object_size(rows.as_object().unwrap()).unwrap(),
+        Some(2 * 34)
+    );
+    // get of a weight held quantized is a copy for the call, and declares its bytes
+    assert_eq!(
+        js.text(
+            "const q = ec.ml.load('m.safetensors', {quantize: 'q8_0'}); ec.ml.nn.Linear(q, 'lin');
+             const m0 = ec.ml.memory().bytes; const w = q.get('lin.weight');
+             JSON.stringify([q.is_quantized('lin.weight'), ec.ml.memory().bytes - m0])"
+        ),
+        "[true,512]"
+    );
+}
+
+/// `Linear.rows` on the test device (Burn's too): the rows selected where the weight is, with the bias's.
+#[test]
+fn linear_rows_select_on_the_test_device() {
+    let js = js();
+    let r = js.text(
+        "const lin = ec.ml.nn.Linear(ec.ml.state_dict({weight: ec.ml.tensor([[1, 2], [3, 4], [5, 6]]),
+                                                         bias: ec.ml.tensor([0.5, 1, 1.5])}));
+         const x = ec.ml.tensor([[1, 1]]);
+         const rows = lin.rows([2, 0]);
+         JSON.stringify([rows.weight.device === lin.weight.device, rows.forward(x).flatten().tolist(),
+             lin.forward(x).flatten().tolist()])",
+    );
+    let device = test_device_name();
+    assert_eq!(r, "[true,[12.5,3.5],[3.5,8,12.5]]", "on {device}");
 }
 
 #[test]

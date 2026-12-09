@@ -43,11 +43,11 @@ use serde::Serialize;
 
 use super::worker::{self, Control, Start, ToWorker};
 use super::{ErrorKind, Event, Mode, Request, Response, SessionError};
-use crate::catalog::{extension, CatalogEntry};
+use crate::catalog::{extension, CatalogEntry, FileLoad};
 use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
-use crate::store::need::{need_of_files_with, Need};
+use crate::store::need::{need_of_files_with, HeldOn, Need};
 use crate::store::{mib, Store, StoreError};
 
 const MIB: u64 = 1024 * 1024;
@@ -189,6 +189,9 @@ pub struct ModelSpec {
     /// The catalog's SHA-256 of its files (relative path, hash), checked before the first load of each file's
     /// identity: a file copied in by hand is checked before it is used.
     pub file_sha256: Vec<(String, String)>,
+    /// How the script loads the weight files the catalog says something of (`only`, `quantize: false`), for the need
+    /// measured again after a download; the others take the entry's settings.
+    pub file_loads: Vec<(String, FileLoad)>,
     pub need: Need,
     /// What the weights run at (`f32`, `f16`, `bf16`); part of what sessions share weights by.
     pub dtype: Option<String>,
@@ -199,12 +202,12 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
-    /// A catalog model in `store`, run by `script` (its `script` location resolved).
+    /// A catalog model in `store`, run by `script` (its `script` location resolved), its weights held `on`.
     pub fn from_catalog(
         entry: &CatalogEntry,
         store: &Store,
         script: PathBuf,
-        cpu: bool,
+        on: HeldOn,
     ) -> Result<ModelSpec, StoreError> {
         Ok(ModelSpec {
             id: entry.id.clone(),
@@ -215,7 +218,12 @@ impl ModelSpec {
             dir: store.model_dir(&entry.id)?,
             files: entry.files.iter().map(|f| f.path.clone()).collect(),
             file_sha256: entry.files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect(),
-            need: store.need(entry, cpu),
+            file_loads: entry
+                .weight_files()
+                .filter(|f| f.load != FileLoad::default())
+                .map(|f| (f.path.clone(), f.load.clone()))
+                .collect(),
+            need: store.need(entry, on),
             dtype: entry.dtype.clone(),
             device: None,
             lib_roots: Vec::new(),
@@ -876,18 +884,22 @@ impl Inner {
         if spec.need.exact {
             return spec.need;
         }
-        let files: Vec<PathBuf> = spec
+        let load = |f: &String| {
+            let found = spec.file_loads.iter().find(|(path, _)| path == f);
+            found.map(|(_, load)| load.clone()).unwrap_or_default()
+        };
+        let files: Vec<(PathBuf, FileLoad)> = spec
             .files
             .iter()
             .filter(|f| matches!(extension(f).as_str(), "safetensors" | "gguf"))
-            .map(|f| spec.dir.join(f))
+            .map(|f| (spec.dir.join(f), load(f)))
             .collect();
-        if files.is_empty() || !files.iter().all(|f| f.is_file()) {
+        if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
             return spec.need;
         }
-        let cpu = device::device(self.config.engine, self.device_kind(spec)).map_or(true, |d| d.is_cpu());
+        let on = HeldOn::on(self.config.engine, self.device_kind(spec));
         let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
-        need_of_files_with(&files, spec.dtype.as_deref(), cpu, quantize, spec.need.working_bytes).unwrap_or(spec.need)
+        need_of_files_with(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).unwrap_or(spec.need)
     }
 
     /// Waits in the mode's queue until a thread is granted, or refuses.

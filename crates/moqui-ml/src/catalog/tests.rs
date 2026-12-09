@@ -182,3 +182,41 @@ fn file_kinds_and_paths() {
     assert!(check_id("qwen3-tts-0.6b-customvoice").is_ok());
     assert!(check_id("-x").is_err() && check_id(&"a".repeat(65)).is_err() && check_id("a/b").is_err());
 }
+
+/// A weight file may say how its script loads it (`only`, `quantize: false`), for the memory need; another file may not.
+#[test]
+fn a_weight_file_says_how_its_script_loads_it() {
+    let files = serde_json::json!([
+        {"path": "model.safetensors", "sha256": SHA, "size": 10},
+        {"path": "codec/model.safetensors", "sha256": SHA, "size": 10, "only": "decoder.", "quantize": false}
+    ]);
+    let text = catalog(vec![entry("loads", serde_json::json!({"files": files}))]);
+    let parsed = Catalog::parse(&text, "test").expect("parses");
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let model = parsed.get("loads").expect("the entry");
+    assert_eq!(model.files[0].load, FileLoad::default());
+    assert_eq!(
+        model.files[1].load,
+        FileLoad {
+            only: Some("decoder.".to_string()),
+            quantize: false
+        }
+    );
+    let json = serde_json::to_value(&model.files[1]).expect("serializes");
+    assert_eq!(
+        (json["only"].as_str(), json["quantize"].as_bool()),
+        (Some("decoder."), Some(false))
+    );
+    assert!(serde_json::to_value(&model.files[0])
+        .expect("serializes")
+        .get("quantize")
+        .is_none());
+    let bad = serde_json::json!([{"path": "config.json", "sha256": SHA, "size": 10, "only": "x."}]);
+    let parsed =
+        Catalog::parse(&catalog(vec![entry("bad", serde_json::json!({"files": bad}))]), "test").expect("parses");
+    assert!(
+        parsed.problems[0].message.contains("weight file"),
+        "{:?}",
+        parsed.problems
+    );
+}

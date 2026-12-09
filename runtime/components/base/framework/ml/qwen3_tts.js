@@ -394,7 +394,8 @@
                 )
             )
             model.codec = Codec.load(
-                // the decoder alone: the encoder (speech to codes) is never run
+                // the decoder alone: the encoder (speech to codes) is never run (the catalog's file says so too, with
+                // quantize false, for the memory need)
                 ec.ml.load(file(weights, "speech_tokenizer/model.safetensors"), {
                     dtype: c.codec_dtype || "float32",
                     only: "decoder."

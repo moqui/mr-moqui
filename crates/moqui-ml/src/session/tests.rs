@@ -94,6 +94,7 @@ fn spec(scratch: &Scratch, id: &str, mode: Mode, script: &str, need_mb: u64) -> 
         files: vec!["config.json".to_string()],
         script_sha256: None,
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: need_mb * 1024 * 1024,
             working_bytes: 1024 * 1024,
