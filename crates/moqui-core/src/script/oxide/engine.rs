@@ -13,7 +13,7 @@
  */
 
 //! The thread's oxide runtime and a run on it: started on the thread's first oxide script with [`MoquiHost`] and the
-//! heap cap of [`super::heap::cap_bytes`] (64 MiB unless `MOQUI_SCRIPT_HEAP_CAP_MIB` sets it), counted in the thread's
+//! heap cap of [`super::heap::cap_bytes`] (64 MiB unless `resource-facade@script-heap-cap-mib` sets another), counted in the thread's
 //! shared depth, deadline and default limit ([`crate::script::run`]), dropped and started again after a host-function
 //! panic poisons it, and reported in the engine stats.
 //!

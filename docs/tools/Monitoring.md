@@ -32,7 +32,7 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   MiB to 1 GiB by `moqui.job.name`, a queued call as `ASYNC_QUEUE`: the script heap each ServiceJob run reached, against
   the cap of [Engine limits](../dev/JS-Service-Scripts.md#engine-limits)) and process gauges, written once a minute as
   one document per active series, then rolled up to hours and days. An alert rule on the `max` of
-  `moqui.script.heap_peak` near the cap (64 MiB unless `MOQUI_SCRIPT_HEAP_CAP_MIB` sets it) finds a job before it fails
+  `moqui.script.heap_peak` near the cap (64 MiB unless `resource-facade@script-heap-cap-mib` sets another) finds a job before it fails
   with `out of memory`.
 - **Resource gauges.** Each minute, from the resource readings ([Run-Deploy](../Run-Deploy.md#resource-watch)):
   `system.cpu.load_average.1m` and `.5m`, `moqui.system.cpu.load.utilization` (the 5-minute load over the processors),

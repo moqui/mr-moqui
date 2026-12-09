@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The script heap's cap, read once from `MOQUI_SCRIPT_HEAP_CAP_MIB`, and the heap peak of one piece of work on a
+//! The script heap's cap, read once from `resource-facade@script-heap-cap-mib`, and the heap peak of one piece of work on a
 //! thread, such as a ServiceJob run (docs/dev/JS-Service-Scripts.md, Engine limits).
 
 use std::cell::Cell;
 
-/// The setting that overrides the cap, in MiB.
-pub(crate) const CAP_SETTING: &str = "MOQUI_SCRIPT_HEAP_CAP_MIB";
+/// The conf setting of the cap, in MiB.
+pub(crate) const CAP_SETTING: &str = "resource-facade@script-heap-cap-mib";
 /// The cap with no setting.
 const DEFAULT_CAP_MIB: usize = 64;
 /// The highest cap the setting may give: 64 GiB.
@@ -51,11 +51,10 @@ pub(crate) fn cap_bytes_from(text: &str) -> usize {
     mib * 1024 * 1024
 }
 
-/// Each script runtime's heap cap in bytes: [`CAP_SETTING`] (a property or the environment) as read at the first
-/// runtime's start, else 64 MiB.
+/// Each script runtime's heap cap in bytes: the conf's [`CAP_SETTING`] as read at the first runtime's start, else 64 MiB.
 pub(crate) fn cap_bytes() -> usize {
     static CAP: std::sync::LazyLock<usize> =
-        std::sync::LazyLock::new(|| cap_bytes_from(&moqui_lib::env::get_prop_or_env(CAP_SETTING)));
+        std::sync::LazyLock::new(|| cap_bytes_from(&crate::context::conf_env::setting(CAP_SETTING)));
     *CAP
 }
 

@@ -960,7 +960,10 @@
         ec.resource.script loads whose top level only declares (functions, constants, other modules) gives the same value
         for the rest of the outermost script run, made once; false makes it again at each load. script-recheck: true
         has a production server check its script files' modified times as a development one does, so a deploy of script
-        files only needs no restart; false (the default) reads each file once. drive-root: the location
+        files only needs no restart; false (the default) reads each file once. script-heap-cap-mib: each thread's
+        script runtime's heap cap, a whole number of MiB from 1 to 65536 (a bad value is logged and the cap stays 64),
+        read once; a test run can set it lower to find a script that holds too much (moqui.script.heap_peak gives each
+        ServiceJob run's peak). drive-root: the location
         under which a new personal drive (personal/userId) and a new shared folder drive (shared/driveId) are made
         (FileServices ensure#PersonalDrive, create#Drive); a setting, not a user's preference, so a user does not choose
         where their drive is. sftp-max-read: the largest file the SFTP client (SftpClient getText and getBinary, the
@@ -973,7 +976,7 @@
         it until the trash is emptied. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"
-            image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false"
+            image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false" script-heap-cap-mib="64"
             drive-root="dbresource://drive"
             collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per

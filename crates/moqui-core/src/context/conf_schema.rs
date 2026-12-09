@@ -289,7 +289,10 @@ pub static CATALOG: &[Unit] = &[
         Class::Restart("the transaction managers are set up at boot"),
     ),
     single("resource-facade", Class::Live)
-        .attrs(&[("script-recheck", Class::Restart("read once"))])
+        .attrs(&[
+            ("script-recheck", Class::Restart("read once")),
+            ("script-heap-cap-mib", Class::Restart("read once")),
+        ])
         .children(&[
             keyed(
                 "resource-reference",
