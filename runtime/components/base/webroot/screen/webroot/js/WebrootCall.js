@@ -103,7 +103,7 @@
         capabilities: null,
         // live captions of the current call (W6): whether the CC button shows (allowed), whether they are on, who
         // transcribes (the notice), why they are unavailable, and the last lines {key, leg, name, text, gap, at}
-        captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [] },
+        captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false },
         // a voice agent's legs in the current call (docs/interfaces/Call-Agent.md), by legId: its played clock
         // {playedMs, queuedMs, at (performance.now() when it came)} and whether it speaks now
         agents: {},
@@ -2468,7 +2468,7 @@
             call.toldStatus = null;
             Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, myReaction: null, path: null, network: null });
-            state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [] };
+            state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false };
             call.trackSources = {};
             call.tracks = {};
             call.sentLayers = {};
@@ -2561,7 +2561,8 @@
             return call.request("captionState", { callSessionId }, "GET").then((json) => {
                 if (state.current !== callSessionId) return json;
                 const c = json.captions || {};
-                Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local });
+                Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local,
+                    assist: !!c.assist, assistAllowed: !!c.assistAllowed });
                 if (!c.on) Object.assign(state.captions, { unavailable: null, lines: [] });
                 return json;
             }, () => null);
@@ -2572,11 +2573,28 @@
             return call.request(state.captions.on ? "stopCaptions" : "startCaptions", { callSessionId: id }).then((json) => {
                 if (json.captions && state.current === id) {
                     state.captions.on = !!json.captions.on;
+                    state.captions.assist = !!json.captions.assist;
                     if (json.captions.providerLabel) state.captions.provider = json.captions.providerLabel;
                     if (!json.captions.on) Object.assign(state.captions, { unavailable: null, lines: [] });
                 }
                 return json;
             });
+        },
+        // ---- Assist in calls (plans/Machine-Learning.md §2.8): a host turns it on (captions with it) and chooses the
+        // members who may ask it; it answers aloud and in the call's chat ----
+        toggleAssist() {
+            const id = state.current;
+            if (!id) return Promise.resolve({});
+            return call.request(state.captions.assist ? "stopCallAssist" : "startCallAssist", { callSessionId: id }).then((json) => {
+                if (json.captions && state.current === id) {
+                    Object.assign(state.captions, { on: !!json.captions.on, assist: !!json.captions.assist });
+                    if (json.captions.providerLabel) state.captions.provider = json.captions.providerLabel;
+                }
+                return json;
+            });
+        },
+        setAssistDirector(callSessionId, callParticipantId, director) {
+            return call.request("setAssistDirector", { callSessionId, callParticipantId, director: !!director });
         },
         // ---- voice agents (docs/interfaces/Call-Agent.md) ----
         // A voice agent's frame: its played clock, or one of its worker's events (mouth shapes, clear, barge). An app
@@ -2624,8 +2642,8 @@
             const c = state.captions;
             if (frame.rtc === "captions") {
                 if (frame.state === "on") Object.assign(c, { on: true, unavailable: null, provider: frame.provider || c.provider, local: frame.local != null ? !!frame.local : c.local,
-                    stored: !!frame.stored, retentionDays: frame.retentionDays ?? null });
-                else if (frame.state === "off") Object.assign(c, { on: false, unavailable: null, lines: [] });
+                    stored: !!frame.stored, retentionDays: frame.retentionDays ?? null, assist: !!frame.assist });
+                else if (frame.state === "off") Object.assign(c, { on: false, unavailable: null, lines: [], assist: false });
                 else if (frame.state === "unavailable") c.unavailable = frame.message || frame.reason || t("Captions are unavailable");
                 return;
             }
@@ -4157,6 +4175,14 @@
                 moqui.call.request("removeParticipant", { callSessionId: this.callSessionId, callParticipantId: p.callParticipantId })
                     .then(() => this.load());
             },
+            // Assist in calls (D39): a host switches a signed-in member on or off as one who may ask Assist
+            canDirectAssist(p) {
+                return this.isHost && this.call.captions.assist && p.role === "member" && p.identity === "local" && !!p.userId &&
+                    !p.agent && p.admission === "admitted";
+            },
+            toggleDirector(p) {
+                moqui.call.setAssistDirector(this.callSessionId, p.callParticipantId, !p.assistDirector).then(() => this.load());
+            },
             // W8: a participant's key state on the roster: this page's own key, or whether their keys came and decrypt
             keyText(p) {
                 if (!this.e2ee || !p.inCall || !this.inThis || !moqui.callKeys) return "";
@@ -4258,6 +4284,7 @@
             '<q-btn round unelevated :color="hasVideo ? \'grey-8\' : \'negative\'" :icon="hasVideo ? \'sym_o_videocam\' : \'sym_o_videocam_off\'" class="m-call-video-toggle" :aria-label="hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')" @click="moquiCall().toggleVideo()"><q-tooltip>{{hasVideo ? t(\'Turn off video\') : t(\'Turn on video\')}}</q-tooltip></q-btn>' +
             '<q-btn round unelevated :color="call.hand ? \'warning\' : \'grey-8\'" icon="sym_o_back_hand" :aria-label="t(\'Raise your hand\')" @click="moquiCall().toggleHand()"><q-tooltip>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="call.captions.allowed || call.captions.on" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" round unelevated :color="call.captions.assist ? \'primary\' : \'grey-8\'" icon="sym_o_assistant" :aria-label="call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')" @click="moquiCall().toggleAssist()"><q-tooltip>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen: you, and the members you choose, ask it by name\')}}</q-tooltip></q-btn>' +
             '<q-btn round unelevated color="grey-8" icon="sym_o_add_reaction" :aria-label="t(\'React\')"><q-menu><div class="row q-pa-xs">' +
             '<q-btn v-for="emoji in reactions" :key="emoji" flat dense size="lg" v-close-popup @click="moquiCall().sendReaction(emoji)">{{emoji}}</q-btn></div></q-menu></q-btn>' +
             '<q-btn round unelevated color="grey-8" :icon="call.layout === \'speaker\' ? \'sym_o_grid_view\' : \'sym_o_person\'" :aria-label="call.layout === \'speaker\' ? t(\'Grid view\') : t(\'Speaker view\')" @click="moquiCall().setLayout(call.layout === \'speaker\' ? \'grid\' : \'speaker\')"><q-tooltip>{{call.layout === \'speaker\' ? t(\'Grid view\') : t(\'Speaker view\')}}</q-tooltip></q-btn>' +
@@ -4279,6 +4306,7 @@
             '<q-item-section><q-item-label>{{p.displayName}}<span v-if="p.role === \'host\'" class="text-caption m-muted"> · {{t(\'host\')}}</span></q-item-label>' +
             '<q-item-label caption>{{p.inCall ? t(\'In the call\') : p.ringing ? t(\'Ringing\') : t(\'Not in the call\')}}<span v-if="keyText(p)" class="m-call-key-state"> · <q-icon name="sym_o_key" size="14px"></q-icon> {{keyText(p)}}</span></q-item-label></q-item-section>' +
             '<q-item-section side class="row no-wrap items-center"><q-icon v-if="handOf(p)" name="sym_o_back_hand" color="warning"></q-icon>' +
+            '<q-btn v-if="canDirectAssist(p)" flat dense round size="sm" icon="sym_o_record_voice_over" :color="p.assistDirector ? \'primary\' : \'grey-6\'" :aria-pressed="p.assistDirector ? \'true\' : \'false\'" :aria-label="t(\'May ask Assist\')" @click="toggleDirector(p)"><q-tooltip>{{p.assistDirector ? t(\'May ask Assist: click to stop\') : t(\'Let them ask Assist\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="isHost && p.userId !== moquiCallMe() && p.admission === \'admitted\'" flat dense round size="sm" icon="sym_o_person_remove" :aria-label="t(\'Remove from the call\')" @click="remove(p)"><q-tooltip>{{t(\'Remove from the call\')}}</q-tooltip></q-btn>' +
             '</q-item-section></q-item></q-list>' +
             "</div>"
@@ -4527,9 +4555,11 @@
         const who = c.provider || t("the configured provider");
         const on = c.local ? t("Captions are on: speech is transcribed on this organization's own server") + " (" + who + ")"
             : t("Captions are on: what people say is sent to") + " " + who + " " + t("to be transcribed");
+        // Assist listens through the captions (plans/Machine-Learning.md §2.8)
+        const listening = c.assist ? ". " + t("Assist is listening: the hosts, and the members they choose, can ask it by name") : "";
         // the text kept, when the server keeps it (calls/captions@store, SEC-COM-85)
-        if (!c.stored) return on;
-        return on + ". " + (Number(c.retentionDays) > 0 ? t("The text is kept for {days} days").replace("{days}", String(c.retentionDays))
+        if (!c.stored) return on + listening;
+        return on + listening + ". " + (Number(c.retentionDays) > 0 ? t("The text is kept for {days} days").replace("{days}", String(c.retentionDays))
             : t("The text is kept"));
     }
     // The captions box: the notice while they are on, why they are unavailable, and each speaker's last lines

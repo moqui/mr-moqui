@@ -147,6 +147,25 @@ text is kept. A reader of the entity (the database, entity
 REST for `ADMIN`) reaches them. `stop#Captions` is refused with `captionsOff` once `calls/captions@enabled` is turned
 off, so captions already on then stop only with the call.
 
+**Assist in calls** ([Assist](../ai/Assist.md#assist-in-calls)) listens through captions. Only an admitted host turns
+it on or off (`start#CallAssist`, `stop#CallAssist`) and switches members on (`set#CallAssistDirector`: a
+signed-in, admitted member only, never a guest or an agent); turning it on adds Assist's chat user to the call's room as
+an agent member as the host (the room's rules decide), taken out again when Assist goes off if it was not a member
+before, and its voice as an agent leg, and the captions' notice to every leg says Assist is listening (a phone hears the
+captions' notice again). Assist goes off when that leg leaves the call, however it does. The media node hands what
+each leg said to the internal `hear#CallAssist`, which starts a run only for an answered, non-agent leg of a director (a
+host, a switched-on member, or with a presenter the presenter's directors) whose words begin with their own assistant's
+name, as that director, on the chat surface in the call's room: their permissions, `AgentUse`, quota and approvals hold
+(a write waits for an approval card in the chat, decided as chat cards are). **The answer's audience is policy, not an
+oversight:** it is spoken to every leg of the call, guests, phone parties and people who joined by a link included, as
+if the director read it out themselves, since they chose to ask in front of the call and the notice has told every leg
+that Assist listens. What the director's permissions let Assist read can therefore be heard by everyone in the call; a
+director who should not share something does not ask for it there. The chat post keeps chat's rule: in a room with an
+external member the answer is said but not posted, and the run's conversation stays the director's own (its approvals
+and questions in their Assist drawer). A leg's speech recognized as a director's (the captions attribute it by leg, not
+by voice) is taken as theirs: someone speaking on a director's device is heard as that director. Assist's own leg is
+never transcribed.
+
 ## Call media
 
 Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by default), and only in a binary with the `rtc` feature (Maximal, Enterprise, Debug). One UDP socket on `media-server@host` (127.0.0.1 by default); browsers are told `media-server@public-address` (the bound address by default; a wildcard bind without it does not start). It carries ICE (STUN) and DTLS-SRTP for every browser leg (`crates/moqui-rtc`, on str0m, ICE-lite). A datagram goes to the peer whose ICE session (its ufrag and password from the SDP exchange over the authenticated socket) accepts it; anything else is dropped. A peer exists only after its leg's `join` was bound by the call services and reached the media node; leaving, a newer generation of the leg, the call's end (`send#MediaControl`) and ICE consent loss remove it. At most 200 rooms and 50 legs a room on a node; SDP over 64 KiB is refused. Media is hop by hop: the SFU decrypts and re-encrypts each stream, except the frames of an end-to-end encrypted call (below), which it forwards as they come. The node registers itself (`CallMediaNode`) every 20 seconds; a call whose node stops registering ends. It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8, `listeners/media.rs`): turned off, or started again for a new port, address or public address, the node registers draining at once (no new call is placed on it), keeps its calls 5 seconds (none with "end connections now", and at the process stop), then closes its UDP and ICE-TCP sockets, removes its row and ends its calls (`expire#Calls`, `CerMediaNodeLost`). Its driver's command channel is one per process and cleared by the stop that owns it, so a frame for a stopped node is answered `noMedia`. `/callws` and the call frames on `/notws` stay mounted while it is off: a call's media may be on another member.

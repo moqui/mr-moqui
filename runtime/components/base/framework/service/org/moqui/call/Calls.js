@@ -332,6 +332,8 @@ function view(session, forUserId) {
       admission: ADMISSION_CODES[p.admissionStatusId] || null,
       inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg) && !isBrowserLeg(leg)),
       agent: own.some(isAgentLeg),
+      // Assist in calls (D39): a member the host switched on directs Assist; a host always does
+      assistDirector: p.assistDirector === 'Y',
       browser: own.some((leg) => isBrowserLeg(leg) && leg.statusId === 'ClsAnswered'),
       ringing: own.some((leg) => leg.statusId === 'ClsOffered'),
       legs: own.map((leg) => Object.assign({ callLegId: leg.callLegId, status: LEG_CODES[leg.statusId] || null,
@@ -592,6 +594,12 @@ function closeLeg(leg, status, reason) {
     }
     recordingChange(leg.callSessionId, 'legLeft', leg.callLegId)
   }
+  // Assist in calls: its leg gone, however (a leave, its worker gone, a host's removal, the call's end), turns it off
+  if (isAgentLeg(leg) && find('moqui.call.CallCaptions').condition({ callSessionId: leg.callSessionId, assistOn: 'Y',
+    assistLegId: leg.callLegId }).count() > 0) {
+    ec.service.sync().name('org.moqui.call.CallCaptionServices.note#AssistLeft')
+      .parameters({ callSessionId: leg.callSessionId, callLegId: leg.callLegId }).disableAuthz().call()
+  }
   if (!isScreenLeg(leg)) endScreenLegsOf(leg.callSessionId, leg.callLegId)
 }
 /**
@@ -804,7 +812,7 @@ function joinAgent(p) {
     action: 'startAgent', callLegId: leg.callLegId, eventService: p.eventService || null, session: p.sessionOptions || {},
     events: p.eventList || null, roomEvents: p.roomEventList || null,
     // whom the built-in worker's model calls count against (quotas, LlmCall rows): the agent, else the call's host
-    userId: p.agentUserId || session.startedByUserId || null,
+    userId: p.principalUserId || p.agentUserId || session.startedByUserId || null,
   })
   pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
   return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }

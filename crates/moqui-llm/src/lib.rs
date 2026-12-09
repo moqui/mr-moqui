@@ -31,6 +31,7 @@ pub mod ai_task;
 pub mod approval;
 pub mod assist;
 pub mod browser;
+pub mod call_assist;
 pub mod chat;
 pub mod chat_command;
 pub mod conf;
@@ -92,6 +93,7 @@ fn register_services(
     map: &mut std::collections::BTreeMap<&'static str, moqui_core::llm_hooks::RustServiceFn>,
 ) -> Result<(), String> {
     services::register(map)?;
+    call_assist::register(map)?;
     assist::register(map)
 }
 

@@ -264,6 +264,23 @@ How they work:
    `{rtc: 'captions', state: 'unavailable', reason, message}`; the call and its media go on, and the next caption that
    works brings them back.
 5. Anyone in the call turns them off (`stop#Captions`, `{rtc: 'captions', state: 'off'}`). They also end with the call.
+6. A voice agent's leg (`CltAgent`, [Call-Agent](Call-Agent.md)) is never sent to speech to text: the server has its
+   words. Each `say` it plays is that leg's caption, with its text, when its audio starts on the leg's played clock (a
+   say cleared before it plays has none), and is stored as the others are with `calls/captions@store`.
+
+**Assist in calls** ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls), plans/Machine-Learning.md §2.8) listens
+through the captions. A host turns it on (`start#CallAssist`, the Assist button beside CC), which turns the captions on
+too; the notice then carries `assist: true` and the browser adds that Assist is listening to the captions' notice,
+which names the provider that hears what people say. Turned on while captions are on, every leg is told again (a
+phone hears the captions' notice again). While it listens, each leg's captions are joined until a chunk that ended at a
+pause (a chunk cut at `chunk-seconds` goes on). After a cut, a pause with nothing more said, or too little for a chunk,
+still ends it (the chunker sends an end with no audio, which goes out in order with no caption), an empty caption ends
+it as its chunk did, a chunk the provider failed on lets it go as a gap does, and it ends by time 1.6 s (the pause and a
+second) after its last caption when the leg has nothing open or waiting. What the leg said goes to `hear#CallAssist`
+one at a time in order, on a thread of the call's own (16 may wait; past that one is dropped, logged as a warning),
+which decides whether it is a director's request. `stop#CallAssist` (a host) stops it and leaves the captions on;
+`stop#Captions` stops both; Assist's leg leaving the call stops Assist. It is refused in an end-to-end encrypted call, as captions are, and needs a
+chat room (`noRoom`) and a voice (`calls/agent@url`, `noVoice`).
 
 Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2) and
 a recording's transcript will use the same seam, and `CallTranscript` holds their text too; a recording's transcripts

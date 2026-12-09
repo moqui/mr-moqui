@@ -30,7 +30,10 @@
 //!   (mouth shapes for a talking avatar, `clear`, `barge`), their times moved to the leg's played clock; a
 //!   `{rtc: 'agent', leg, clock: {playedMs, queuedMs}}` frame goes out each [`CLOCK_EVERY`] while the agent speaks;
 //! - the worker's `clear` drops what is held here and queued in the source (barge-in);
-//! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`).
+//! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`);
+//! - a say's text is the leg's caption ([`super::captions::said`]) when its audio starts to play on the leg's played
+//!   clock (its `say.first_audio` there), so the call's captions never transcribe the agent (plans/Machine-Learning.md
+//!   §2.8); a say cleared before it plays has none.
 //!
 //! The thread ends with `stopAgent` (`leave#AgentLeg`), when the room closes, or when the worker goes; then the event
 //! service gets `{type: 'agent.ended', reason}` and, when the agent did not stop on its own, `leave#AgentLeg` closes
@@ -206,6 +209,11 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
     }
 }
 
+/// Whether an agent of `leg` runs on this node: a voice agent's leg, which the call's captions do not transcribe.
+pub(crate) fn is_running(leg: &str) -> bool {
+    lock(running()).contains_key(leg)
+}
+
 /// Sends a JSON message to a leg's worker. Err `notRunning` when no agent of the leg runs here.
 pub(crate) fn send(leg: &str, message: &Json) -> Result<(), &'static str> {
     let table = lock(running());
@@ -362,6 +370,67 @@ struct Agent {
     clock: Clock,
     events: Vec<String>,
     room_events: Vec<String>,
+    captions: SaidLines,
+}
+
+/// The text of the says sent to the worker, by id, and the lines whose audio has come, each waiting for the leg's
+/// played clock to reach its start: then it is the leg's caption.
+#[derive(Debug, Default)]
+pub(crate) struct SaidLines {
+    texts: HashMap<String, String>,
+    /// `(the played frame the line starts at, its text)`, in order.
+    waiting: VecDeque<(u64, String)>,
+}
+
+impl SaidLines {
+    /// The bridge sent the worker `message`: a say's text is kept by its id.
+    pub(crate) fn sent(&mut self, message: &Json) {
+        if message.get("type").and_then(Json::as_str) != Some("say") {
+            return;
+        }
+        let text = message.get("text").and_then(Json::as_str).unwrap_or_default().trim();
+        if !text.is_empty() {
+            self.texts.insert(say_id(message), text.to_string());
+        }
+    }
+
+    /// A worker event: a say's first audio sets when its line starts; its end lets its text go.
+    pub(crate) fn event(&mut self, event: &Json, clock: &Clock) {
+        match event.get("type").and_then(Json::as_str).unwrap_or_default() {
+            "say.first_audio" => {
+                if let Some(text) = self.texts.remove(&say_id(event)) {
+                    let from = event.get("from_ms").and_then(Json::as_f64).unwrap_or(0.0);
+                    let frame = (clock.played_ms(from).max(0.0) / FRAME_MS as f64) as u64;
+                    self.waiting.push_back((frame, text));
+                }
+            }
+            "say.done" | "say.error" => {
+                self.texts.remove(&say_id(event));
+            }
+            _ => {}
+        }
+    }
+
+    /// Everything not yet played was dropped (`clear`): its lines are not said.
+    pub(crate) fn cleared(&mut self, played: u64) {
+        self.waiting.retain(|(frame, _)| *frame <= played);
+    }
+
+    /// The lines whose start has played.
+    pub(crate) fn due(&mut self, played: u64) -> Vec<String> {
+        let mut due = Vec::new();
+        while self.waiting.front().is_some_and(|(frame, _)| *frame <= played) {
+            if let Some((_, text)) = self.waiting.pop_front() {
+                due.push(text);
+            }
+        }
+        due
+    }
+}
+
+/// A say's id as text (`null` and a number too).
+fn say_id(message: &Json) -> String {
+    message.get("id").map(Json::to_string).unwrap_or_default()
 }
 
 impl Agent {
@@ -396,6 +465,7 @@ impl Agent {
             clock: Clock::default(),
             events: names(options.events.as_ref(), DEFAULT_EVENTS),
             room_events: names(options.room_events.as_ref(), DEFAULT_ROOM_EVENTS),
+            captions: SaidLines::default(),
         })
     }
 
@@ -418,6 +488,9 @@ impl Agent {
                     return "stopped".to_string();
                 }
                 Ok(AgentCommand::Send(text)) => {
+                    if let Ok(message) = serde_json::from_str::<Json>(&text) {
+                        self.captions.sent(&message);
+                    }
                     if self.transport.send(Msg::Text(text)).is_err() {
                         return "workerClosed".to_string();
                     }
@@ -467,7 +540,9 @@ impl Agent {
                             self.held.clear();
                             let _ = self.source.clear();
                             self.clock.cleared(self.source.played_frames());
+                            self.captions.cleared(self.source.played_frames());
                         }
+                        self.captions.event(&event, &self.clock);
                         if self.events.contains(&kind) {
                             sink.send(event.clone());
                         }
@@ -503,6 +578,9 @@ impl Agent {
                     Err("closed") => return "roomClosed".to_string(),
                     Err(_) => {}
                 }
+            }
+            for line in self.captions.due(played) {
+                super::captions::said(room, &self.leg, &line);
             }
             let queued = self.clock.pushed.saturating_sub(played) + (self.held.len() / FRAME) as u64;
             let now_speaking = queued > 0;
