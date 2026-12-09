@@ -1926,11 +1926,13 @@
     component("m-container-dialog", {
         name: "mContainerDialog",
         props: { id: String, color: String, buttonText: String, buttonClass: String, title: String, width: String, openDialog: { type: Boolean, default: false },
-            buttonIcon: { type: String, default: "open_in_new" }, tooltip: String },
+            buttonIcon: { type: String, default: "open_in_new" }, tooltip: String, shortcut: String },
         data() { return { isShown: false }; },
+        // shortcut: the screen's key that opens it (moqui.keymap.screenBindings), shown in the button
         template:
             '<span>' +
-                '<span @click="show()"><slot name="button"><q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :aria-label="!buttonText ? (tooltip || title) : undefined" :class="moqui.tonalClass(color, buttonClass)"></q-btn></slot>' +
+                '<span @click="show()" :data-shortcut="shortcut || undefined"><slot name="button"><q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :aria-label="!buttonText ? (tooltip || title) : undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined" :class="moqui.tonalClass(color, buttonClass)">' +
+                    '<span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn></slot>' +
                     '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip></span>' +
                 '<m-dialog v-model="isShown" :id="id" :title="title" :color="color" :width="width"><slot></slot></m-dialog>' +
             '</span>',
@@ -1997,12 +1999,14 @@
     component("m-dynamic-dialog", {
         name: "mDynamicDialog",
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
-            openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" } },
+            openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
+            shortcut: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", isShown: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id) }; },
         template:
             '<span>' +
-                '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true"></q-btn>' +
+                '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true"' +
+                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn>' +
                 '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {
@@ -9755,6 +9759,11 @@
     // latest scope is tried first and "global" last. A text input, select or editable element keeps the single keys it
     // types (a key with no Ctrl, Alt or Cmd). The KEYMAP user preference changes a binding's keys: JSON {scope: {id: keys}},
     // where the id is the binding's action, else its keys as registered.
+    // The screen's own keys come last, in the scope "screen" (docs/ui/Qvt-Client.md, Keys): each element the screen macros
+    // gave a data-shortcut (a link, a dialog's button or a submit with a shortcut attribute) in the open dialog or menu, else
+    // in the page outside them, that is shown and enabled, the first of each key. A key is pressed as a click on its element.
+    // It is tried only when no registered binding used the key or started a chord with it, so a shell, app or component key
+    // always keeps what it does; and never while focus is in a text field.
     const KEY_NAMES = { esc: "escape", escape: "escape", enter: "enter", return: "enter", space: " ", spacebar: " ", tab: "tab", up: "arrowup",
         down: "arrowdown", left: "arrowleft", right: "arrowright", del: "delete", delete: "delete", backspace: "backspace", plus: "+" };
     const MODIFIER_KEYS = ["shift", "control", "alt", "meta", "os", "altgraph"];
@@ -9764,6 +9773,8 @@
         pending: null,
         CHORD_MS: 1500,
         isMac: false,
+        // The document whose data-shortcut elements are the screen's keys; none (as under Node) has none.
+        screenDoc: null,
         // A function that, when it answers true, keeps the single typed keys from running (the shell: while a dialog is open).
         typedBlocked: null,
         // The steps of a key text: each { key, ctrl, alt, shift, meta, mod }, key in lower case as KeyboardEvent.key has it.
@@ -9794,7 +9805,9 @@
             if (step.mod) { if (!(event.ctrlKey || event.metaKey)) return false; }
             else if (!!event.ctrlKey !== step.ctrl || !!event.metaKey !== step.meta) return false;
             if (!!event.altKey !== step.alt) return false;
-            if ((/^[a-z]$/.test(step.key) || step.key.length > 1) && !!event.shiftKey !== step.shift) return false;
+            // a letter of any script has a case, which Shift picks
+            const letter = step.key.length === 1 && step.key.toUpperCase() !== step.key.toLowerCase();
+            if ((letter || step.key.length > 1) && !!event.shiftKey !== step.shift) return false;
             return true;
         },
         sameStep(left, right) {
@@ -9863,15 +9876,54 @@
             }));
             return out;
         },
+        // Whether a character is a capital letter (A, É): one with a lower case of its own.
+        isCapital(key) { return key !== key.toLowerCase() && key === key.toUpperCase(); },
+        // The keys of a data-shortcut: a capital letter is the letter with Shift.
+        shortcutKeys(key) { return keymap.isCapital(key) ? "Shift+" + key.toLowerCase() : key; },
+        // The aria-keyshortcuts of a key, as ScreenQvt.js writes it: Shift+R for R.
+        shortcutAria(key) { return keymap.isCapital(key) ? "Shift+" + key : key; },
+        // The name of a data-shortcut element: its text without its icons and key hint, else its aria-label or title.
+        shortcutLabel(el) {
+            const copy = el.cloneNode(true);
+            if (copy.querySelectorAll) Array.from(copy.querySelectorAll(".q-icon, .material-icons, .m-shortcut, i, .q-tooltip")).forEach((part) => part.remove());
+            const text = String(copy.textContent || "").replace(/\s+/g, " ").trim();
+            return text || el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("data-shortcut");
+        },
+        // The screen's keys on now (see above), as bindings of the scope "screen". With menus false an open menu is not a
+        // layer (the ? list, which a menu still closing must not empty).
+        screenBindings(menus) {
+            const doc = keymap.screenDoc;
+            if (!doc || !doc.querySelectorAll) return [];
+            const layer = menus === false ? ".q-dialog" : ".q-dialog, .q-menu";
+            const layers = doc.querySelectorAll(layer);
+            const top = layers.length ? layers[layers.length - 1] : null;
+            const seen = {};
+            const out = [];
+            Array.from((top || doc).querySelectorAll("[data-shortcut]")).forEach((el) => {
+                if (el.closest && el.closest(".q-dialog, .q-menu") !== top) return;
+                if (el.disabled || el.getAttribute("aria-disabled") === "true" || (el.closest && el.closest("[disabled], .disabled"))) return;
+                if (el.getClientRects && !el.getClientRects().length) return;
+                const key = el.getAttribute("data-shortcut");
+                if (!key || Array.from(key).length !== 1 || seen[key]) return;
+                seen[key] = true;
+                out.push({ keys: keymap.shortcutKeys(key), label: keymap.shortcutLabel(el), run: () => { el.click(); return true; } });
+            });
+            return out;
+        },
         // The keys as the help overlay shows them: Mod as Ctrl, or ⌘ on a Mac.
         format(keys) {
             return String(keys || "").trim().split(/\s+/).map((part) => part.replace(/\bMod\b/g, keymap.isMac ? "⌘" : "Ctrl")
                 .replace(/\bEsc(ape)?\b/gi, "Esc")).join(" ");
         },
-        // What the ? overlay lists: each active binding with a label, the keys formatted, once per scope and keys.
+        // What the ? overlay lists: each active binding with a label, the keys formatted, once per scope and keys; then the screen's
+        // keys that no active binding takes or starts a chord with.
         describe() {
             const seen = {};
-            return keymap.active().filter((entry) => entry.binding.label).filter((entry) => {
+            const active = keymap.active();
+            const firsts = active.map((entry) => entry.steps[0]).filter(Boolean);
+            const screen = keymap.screenBindings(false).map((binding) => ({ scope: "screen", binding, keys: binding.keys, steps: keymap.parse(binding.keys) }))
+                .filter((entry) => !firsts.some((step) => keymap.sameStep(step, entry.steps[0])));
+            return active.concat(screen).filter((entry) => entry.binding.label).filter((entry) => {
                 const key = entry.scope + "\u0001" + entry.keys;
                 if (seen[key]) return false;
                 seen[key] = true;
@@ -9913,7 +9965,11 @@
                 return null;
             };
             if (pending.length && attempt(pending)) return used();
-            return attempt([]) ? used() : false;
+            if (attempt([])) return used();
+            // the screen's own keys, last: one key, never in a text field (a dialog's keys are its own, so typedBlocked does not apply)
+            if (inText || inEditor) return false;
+            const screen = keymap.screenBindings().find((binding) => keymap.matches(keymap.parse(binding.keys)[0], event));
+            return screen && screen.run(event) !== false ? used() : false;
         }
     };
     moqui.keymap = keymap;
@@ -10209,7 +10265,8 @@
                 this.entries.forEach((entry) => {
                     let group = out.find((item) => item.scope === entry.scope);
                     if (!group) {
-                        group = { scope: entry.scope, title: entry.scope === "global" ? this.$root.labels.keysEverywhere : entry.scope, entries: [] };
+                        group = { scope: entry.scope, title: entry.scope === "global" ? this.$root.labels.keysEverywhere
+                            : entry.scope === "screen" ? this.$root.labels.keysScreen : entry.scope, entries: [] };
                         out.push(group);
                     }
                     group.entries.push(entry);
@@ -10625,7 +10682,7 @@
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
     qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create",
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
-        closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", recent: "Recent",
+        closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         screens: "Screens", savedFinds: "Saved finds", actions: "Actions", more: "More", noResults: "Nothing found",
         paletteHint: "Search screens, records and actions", paletteEmpty: "Type to search screens, records, people and actions",
         paletteKeys: "↑ ↓ to move, Enter to open, Ctrl+Enter in a new tab", assist: "Assist", askAssist: "Ask {name}",
@@ -11666,6 +11723,7 @@
             const keymapPref = config.preferences ? config.preferences.KEYMAP : null;
             if (!keymap.setOverrides(keymapPref)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored");
             keymap.typedBlocked = () => !!(root.document && root.document.querySelector(".q-dialog"));
+            keymap.screenDoc = root.document;
         },
         mounted() {
             // the shell is hidden until Vue has compiled it

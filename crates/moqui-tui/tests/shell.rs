@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use moqui_tui::{
-    FakeLink, Key, KeyPress, KeyScheme, LinkCall, MenuItem, Overlay, RawBody, Session, ShellAction, ShellInfo, Timer,
+    FakeLink, Key, KeyPress, KeyScheme, LinkCall, MenuItem, Overlay, RawBody, Session, ShellAction, ShellInfo,
+    ShellKey, Timer,
 };
 
 const MAIN_JSON: &str = r#"{
@@ -133,10 +134,14 @@ fn shell() -> ShellInfo {
 }
 
 fn started() -> (Session, FakeLink) {
+    started_with(shell())
+}
+
+fn started_with(shell: ShellInfo) -> (Session, FakeLink) {
     let sales =
         r#"{ "v": 1, "screen": { "path": "/apps/sales", "pathList": ["apps", "sales"], "title": "Sales" }, "c": [] }"#;
     let link = FakeLink::from_json(&[MAIN_JSON, QUICK_JSON, TODAY_JSON, CHAT_JSON, sales]).unwrap();
-    link.answer_shell(shell());
+    link.answer_shell(shell);
     link.answer_json(
         "/menuData/apps/app/Main",
         BTreeMap::new(),
@@ -1097,4 +1102,90 @@ fn the_drawer_nests_the_deeper_levels_of_the_path() {
     assert_eq!(session.drawer_focus(), Some(4), "{:?}", session.overlays());
     press(&mut session, &link, Key::Enter);
     assert_eq!(session.path(), "/apps/people/Payroll/Runs/Closed");
+}
+
+fn chord(key: char, label: &str, url: &str, action: &str, app: &str, scope: &str) -> ShellKey {
+    ShellKey {
+        key,
+        label: label.to_string(),
+        url: url.to_string(),
+        action: action.to_string(),
+        app: app.to_string(),
+        scope: scope.to_string(),
+    }
+}
+
+fn chorded(scheme: KeyScheme) -> (Session, FakeLink) {
+    let mut with_keys = shell();
+    with_keys.keymap = vec![
+        chord('o', "Orders", "/qapps/app/Orders", "", "app", "app"),
+        chord('t', "Tools", "/qapps/tools", "", "hub", ""),
+        // another app's own key does not act here, and the app's own key wins over a global one of the same key
+        chord('x', "Elsewhere", "/qapps/sales/X", "", "sales", "sales"),
+        chord('o', "Global orders", "/qapps/sales/Orders", "", "sales", "global"),
+        chord('k', "Search", "", "palette", "hub", "global"),
+    ];
+    let (mut session, link) = started_with(with_keys);
+    session.set_key_scheme_override(Some(scheme));
+    (session, link)
+}
+
+/// F4: `g` then a chord's key goes to its screen, in either scheme; `g /` and `g g` open the path prompt, another key
+/// opens it with the key typed, Esc leaves it, and Ctrl+G opens the prompt at once.
+#[test]
+fn the_apps_go_to_chords_go_to_their_screens_and_the_path_prompt_stays() {
+    for scheme in [KeyScheme::Modern, KeyScheme::Classic] {
+        let (mut session, link) = chorded(scheme);
+        assert_eq!(session.current_app(), "app");
+        let keys: Vec<(char, &str)> = session
+            .go_keys()
+            .into_iter()
+            .map(|key| (key.key, key.label.as_str()))
+            .collect();
+        assert_eq!(keys, [('o', "Orders"), ('t', "Tools"), ('k', "Search")], "{scheme:?}");
+        press(&mut session, &link, Key::Char('g'));
+        assert!(session.go_pending());
+        assert!(session.message().contains("o=Orders"), "{}", session.message());
+        press(&mut session, &link, Key::Char('o'));
+        assert!(!session.go_pending());
+        assert!(
+            calls(&link)
+                .iter()
+                .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/apps/app/Orders")),
+            "{scheme:?}"
+        );
+    }
+    let (mut session, link) = chorded(KeyScheme::Modern);
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Char('k'));
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if !palette.go));
+    press(&mut session, &link, Key::Escape);
+    for second in ['/', 'g'] {
+        press(&mut session, &link, Key::Char('g'));
+        press(&mut session, &link, Key::Char(second));
+        assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go && palette.text == "/"));
+        press(&mut session, &link, Key::Escape);
+    }
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Char('a'));
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go && palette.text == "/a"));
+    press(&mut session, &link, Key::Escape);
+    press(&mut session, &link, Key::Char('g'));
+    press(&mut session, &link, Key::Escape);
+    assert!(session.top_overlay().is_none() && !session.go_pending());
+    // the hint is not kept in the history, and the wait ends with its time or a click
+    assert!(!session
+        .history()
+        .iter()
+        .any(|message| message.text.starts_with("Go to:")));
+    press(&mut session, &link, Key::Char('g'));
+    session.on_time(Instant::now() + Duration::from_secs(4));
+    assert!(!session.go_pending() && session.message().is_empty());
+    press(&mut session, &link, Key::Char('o'));
+    assert!(session.top_overlay().is_none());
+    press(&mut session, &link, Key::Char('g'));
+    session.click(&moqui_tui::Target::Block, 1);
+    assert!(!session.go_pending());
+    session.press(&KeyPress::with_ctrl(Key::Char('g')), &link);
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go));
 }

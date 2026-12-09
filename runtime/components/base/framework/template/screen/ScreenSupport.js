@@ -861,9 +861,17 @@ return $out;
 
     const noops = (names) => T.noops(names);
 
+    // The key of a screen action (shortcut on a link, a container-dialog, a dynamic-dialog or a submit; docs/ui/TUI.md,
+    // Keys): one character that is not a space, as moqui_lib::shortcut::parse reads it, else "". The text is fixed: a key
+    // that changed with the data could not be learned.
+    const shortcutOf = (node) => {
+        const chars = Array.from(String(attr(node, "shortcut") || "").trim());
+        return chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0]) ? chars[0] : "";
+    };
+
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf
     };
 })

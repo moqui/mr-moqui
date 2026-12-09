@@ -782,6 +782,8 @@ pub enum Target {
     Title,
     /// An entry of the key line: its action.
     KeyLine(Action),
+    /// An entry of the key line for a screen action's key (`shortcut`).
+    Shortcut(char),
     /// The choices of an open overlay, by their index there.
     Choice(usize),
     MenuItem(usize),

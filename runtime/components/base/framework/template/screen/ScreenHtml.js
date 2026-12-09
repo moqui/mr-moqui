@@ -224,6 +224,14 @@
             return secText;
         };
         const entry = () => (st.entry !== "" ? "_" + st.entry : "");
+        // A screen action's key (shortcut; docs/ui/Qvt-Client.md, Keys) as the browser's own accesskey, and none in a list row,
+        // where every row would have it: one character that is not a space, as ScreenSupport's shortcutOf reads it.
+        const KEY_BAD = /[\s\x00-\x1f\x7f-\x9f]/;
+        const accessKey = (n) => {
+            if (st.entry !== "") return null;
+            const chars = Array.from(String(at(n, "shortcut") || "").trim());
+            return chars.length === 1 && !KEY_BAD.test(chars[0]) ? chars[0] : null;
+        };
         const nodeId = (n) => {
             const id = xn(at(n, "id"));
             return id ? id + entry() + sec() : "";
@@ -404,7 +412,7 @@
             } else body += e(text);
             w("<button" + A({
                 type: "submit", name: fnm(n), value: fnm(n), id: fid(n), "data-confirm": confirmation || null, title: tip(n),
-                "data-btn": "primary", form: owner()
+                "data-btn": "primary", form: owner(), accesskey: accessKey(n)
             }) + ">" + body + "</button>");
         };
 
@@ -809,13 +817,14 @@
                 const load = l.load;
                 return "<a" + A({
                     href: load ? parts.url.getUrlWithParams() : href, id: formId || null, target: l.target || null,
-                    "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null
+                    "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null,
+                    accesskey: accessKey(n)
                 }) + ">" + body + "</a>";
             }
             if (!formId) return "";
             return "<button" + A({
                 type: "submit", form: formId, id: formId + "_button", "data-btn": xn(l.btnType) || "primary", class: style,
-                "data-confirm": confirmation || null, title: tooltip
+                "data-confirm": confirmation || null, title: tooltip, accesskey: accessKey(n)
             }) + ">" + body + "</button>";
         };
 
@@ -842,7 +851,7 @@
                 } else {
                     out += "<button" + A({
                         type: "submit", "data-btn": btnAttr(n) || "plain", class: xn(at(n, "style")) || null, "data-confirm": confirmation || null,
-                        title: at(n, "tooltip") ? x(at(n, "tooltip")) : null
+                        title: at(n, "tooltip") ? x(at(n, "tooltip")) : null, accesskey: accessKey(n)
                     }) + ">" + linkContent(n, parts.text, null) + "</button>";
                 }
             }

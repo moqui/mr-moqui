@@ -679,6 +679,16 @@
         const btnKind = (btnType, ...extra) => (btnType === "primary" ?
             { color: "primary", class: cls(...extra) } :
             { class: tonal(quasarColor(btnType || "primary") || null, ...extra) });
+        // A screen action's key (shortcut; docs/ui/Qvt-Client.md, Keys), as ScreenQvt.js writes it: data-shortcut on the element the
+        // shell's keymap clicks, and an m-kbd hint; none in a list cell.
+        const KEY_BAD = /[\s\x00-\x1f\x7f-\x9f]/;
+        const keyOf = (n) => {
+            if (st.inList) return "";
+            const chars = Array.from(String(at(n, "shortcut") || "").trim());
+            return chars.length === 1 && !KEY_BAD.test(chars[0]) ? chars[0] : "";
+        };
+        const keyAttrs = (key) => (key ? { "data-shortcut": key, "aria-keyshortcuts": key !== key.toLowerCase() ? "Shift+" + key : key } : {});
+        const keyHint = (key) => (key ? '<span class="m-kbd m-shortcut" aria-hidden="true">' + e(key) + "</span>" : "");
         // The same for the btn-type of an element, which may be a ${} expression: then the browser picks the kind ($mq.btnKind) in
         // each row or entry, as the server render does.
         const btnKindOf = (n, ...extra) => {
@@ -706,7 +716,7 @@
                 dense: true, ":outline": st.inForm ? "!formProps.hasFieldsChanged" : null, ":unelevated": st.inForm ? "formProps.hasFieldsChanged" : null,
                 unelevated: st.inForm ? null : true, "no-caps": true, type: "submit",
                 name: nameOf(n), value: nameOf(n), color: quasarColor(at(n, "type") || "primary") || null, form: owner()
-            }, idAttrs(n));
+            }, idAttrs(n), keyAttrs(keyOf(n)));
             if (at(n, "confirmation")) textAttr(out, "data-confirm", at(n, "confirmation"), n, true);
             const image = first(n, "image");
             const iconClass = at(n, "icon");
@@ -714,7 +724,7 @@
             if (image) {
                 body += "<img" + A({ ":src": exp(at(image, "url"), image, "url", false), ":alt": exp(at(image, "alt") || "image", image, "alt", true), width: at(image, "width") || null, height: at(image, "height") || null }) + ">";
             } else body += "<span v-text=\"" + e(at(n, "text") ? exp(at(n, "text"), n, "text", true) : titleExpr(n.parent)) + "\"></span>";
-            w("<q-btn" + A(out) + ">" + body + "</q-btn>");
+            w("<q-btn" + A(out) + ">" + body + keyHint(keyOf(n)) + "</q-btn>");
         };
 
         // ---- dates ----
@@ -1047,7 +1057,9 @@
                     attrs["@click"] = "(" + disable + ") && $event.preventDefault()";
                 }
                 plainAttr(attrs, "id", at(n, "id"), n);
-                out = "<" + tag + A(attrs) + ">" + (textLink ? tooltip + body : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, ":disable": disable, ":aria-label": accessibleLabel }, btnKindOf(n, "m-link", style))) + ">" + tooltip + body + "</q-btn>") + "</" + tag + ">";
+                const key = keyOf(n);
+                Object.assign(attrs, keyAttrs(key));
+                out = "<" + tag + A(attrs) + ">" + (textLink ? tooltip + body + keyHint(key) : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, ":disable": disable, ":aria-label": accessibleLabel }, btnKindOf(n, "m-link", style))) + ">" + tooltip + body + keyHint(key) + "</q-btn>") + "</" + tag + ">";
             } else {
                 const fieldsInitial = allParams(n, null, found && !noParam ? withInline(found, found.parameters) : null);
                 const isForm = found ? !found.isScreen : true;
@@ -1056,7 +1068,7 @@
                 const button = img ?
                     "<input" + A({ type: "image", ":disabled": disable, ":src": exp(at(img, "url"), img, "url", false), ":alt": exp(at(img, "alt") || "image", img, "alt", true) }) + ">" :
                     "<q-btn" + A(Object.assign({ dense: true, "no-caps": true, type: "submit", ":disable": disable, ":aria-label": accessibleLabel, flat: hiddenLink ? true : null, unelevated: hiddenLink ? null : true },
-                        hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr)) + ">" + tooltip + body + "</q-btn>";
+                        hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr, keyAttrs(keyOf(n)))) + ">" + tooltip + body + keyHint(keyOf(n)) + "</q-btn>";
                 const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null };
                 if (dynamic) {
                     delete attrs.action;
@@ -1137,7 +1149,8 @@
         // disable-condition the disabled button in its place while it holds.
         const containerDialog = (n) => {
             const inCell = st.inList;
-            const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null };
+            const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null,
+                shortcut: keyOf(n) || null };
             plainAttr(out, "id", at(n, "id"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
@@ -1167,7 +1180,7 @@
         const dynamicDialog = (n) => {
             const found = sri.staticUrl(at(n, "transition"), "transition");
             const out = { ":url": urlOf(n, found.screenPath || found.path, null, withInline(found, [], !!found.screenPath)), color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null,
-                "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null) };
+                "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null), shortcut: keyOf(n) || null };
             plainAttr(out, "id", at(n, "id"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);

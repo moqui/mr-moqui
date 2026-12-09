@@ -217,6 +217,58 @@ test("the key map runs a binding, a chord within its time, a screen's scope befo
     assert.deepEqual(keymap.scopes, []);
 });
 
+// F2 (plans/MR-Upgrade-Framework.md): the screen's keys are the elements with data-shortcut that are shown and enabled, in the
+// open dialog or else outside dialogs; a key is clicked only when no registered binding used it or started a chord with it, and
+// never in a text field.
+test("a screen's key clicks its element, last of all the keys, and only in the open dialog while one is open", () => {
+    keymap.scopes.length = 0;
+    keymap.setOverrides(null);
+    const host = document.createElement("div");
+    host.innerHTML = '<button id="k-hold" data-shortcut="h"><i class="q-icon">pause</i>Hold<span class="m-kbd m-shortcut">h</span></button>' +
+        '<button id="k-again" data-shortcut="h">Again</button><button id="k-close" data-shortcut="c">Close</button>' +
+        '<button id="k-release" data-shortcut="R">Release</button><button id="k-off" data-shortcut="z" disabled>Off</button>' +
+        '<button id="k-hidden" data-shortcut="q" style="display:none">Hidden</button><input id="k-text" type="text">';
+    document.body.appendChild(host);
+    const clicked = [];
+    host.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => clicked.push(button.id)));
+    const ran = [];
+    const off = keymap.registerScope("global", [{ keys: "c", action: "quickCreate", label: "Create", run: () => { ran.push("create"); } },
+        { keys: "g o", label: "Orders", run: () => { ran.push("orders"); } }]);
+    keymap.screenDoc = document;
+    try {
+        assert.deepEqual(keymap.screenBindings().map((binding) => [binding.keys, binding.label]),
+            [["h", "Hold"], ["c", "Close"], ["Shift+r", "Release"]]);
+        // the ? list has the screen's keys a registered key does not take
+        assert.deepEqual(keymap.describe().filter((entry) => entry.scope === "screen").map((entry) => entry.label), ["Hold", "Release"]);
+        assert.equal(keymap.handle(key("h"), 1000), true);
+        assert.equal(keymap.handle(key("R", { shiftKey: true }), 1000), true);
+        assert.equal(keymap.handle(key("r"), 1000), false);
+        // c is the shell's, g starts its chord, a disabled or hidden element has no key, and a text field keeps its typing
+        keymap.handle(key("c"), 2000);
+        keymap.handle(key("g"), 3000);
+        keymap.handle(key("o"), 3100);
+        assert.equal(keymap.handle(key("z"), 4000), false);
+        assert.equal(keymap.handle(key("q"), 4000), false);
+        assert.equal(keymap.handle(key("h", { target: document.getElementById("k-text") }), 5000), false);
+        assert.deepEqual(clicked, ["k-hold", "k-release"]);
+        assert.deepEqual(ran, ["create", "orders"]);
+        // while a dialog is open, its keys and none of the page's
+        const dialog = document.createElement("div");
+        dialog.className = "q-dialog";
+        dialog.innerHTML = '<button id="k-save" data-shortcut="w">Save</button>';
+        document.body.appendChild(dialog);
+        dialog.querySelector("button").addEventListener("click", () => clicked.push("k-save"));
+        assert.equal(keymap.handle(key("h"), 6000), false);
+        assert.equal(keymap.handle(key("w"), 6000), true);
+        assert.deepEqual(clicked, ["k-hold", "k-release", "k-save"]);
+        dialog.remove();
+    } finally {
+        keymap.screenDoc = null;
+        off();
+        host.remove();
+    }
+});
+
 test("the KEYMAP preference changes a binding's keys by scope and action, else by its keys", () => {
     keymap.scopes.length = 0;
     const ran = [];

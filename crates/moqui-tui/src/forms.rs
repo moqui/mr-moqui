@@ -174,6 +174,23 @@ impl LinkInfo {
     }
 }
 
+/// The key of a screen action (`shortcut` on a link, a dialog or a submit button; docs/ui/TUI.md, Keys): what it
+/// presses, and where it acts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub key: char,
+    /// The link, dialog or submit field it presses.
+    pub target: String,
+    /// [`FocusKind::Link`], [`FocusKind::Dialog`] or [`FocusKind::Button`].
+    pub kind: FocusKind,
+    /// What the key line and F10 call it.
+    pub label: String,
+    /// It acts while this scope is the current one: the screen, or the dialog it is in.
+    pub scope: Scope,
+    /// The button menu whose item it is: it acts while that menu is open, and on F10.
+    pub menu: Option<String>,
+}
+
 /// A subscreen tab, for Alt+1 to Alt+9.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabInfo {
@@ -253,6 +270,8 @@ pub struct Index {
     /// The dialogs of each list row, by list id and row.
     pub row_dialogs: BTreeMap<(String, usize), Vec<String>>,
     pub tabs: Vec<TabInfo>,
+    /// The screen actions' keys in reading order; the first of a key in a scope is the one it presses.
+    pub shortcuts: Vec<Shortcut>,
     pub wizard: Option<WizardInfo>,
     /// Every focusable item in reading order, in every scope.
     pub order: Vec<FocusItem>,
@@ -365,20 +384,38 @@ impl Index {
                 }
                 Node::Field { .. } => self.add_field(node, at),
                 Node::Link {
-                    id, disabled, reason, ..
+                    id,
+                    text,
+                    disabled,
+                    reason,
+                    shortcut,
+                    ..
                 } => {
                     if let Some(link) = LinkInfo::of_node(node) {
                         self.add_link(link, true);
                     }
-                    // a link disabled for a reason takes focus, to say why (section 1.2's hint line)
+                    // a link disabled for a reason takes focus, to say why (section 1.2's hint line); only one the user may
+                    // follow has its key
                     if !disabled || !reason.is_empty() {
                         self.push(id, FocusKind::Link, at);
                     }
+                    if !disabled {
+                        self.add_shortcut(shortcut, id, FocusKind::Link, text, at, None);
+                    }
                 }
                 Node::FormList { list } => self.add_list(list, at),
-                Node::Dialog { id, title, list, c, .. } => {
+                Node::Dialog {
+                    id,
+                    title,
+                    button,
+                    list,
+                    shortcut,
+                    c,
+                } => {
                     self.dialogs.insert(id.clone(), title.clone());
                     self.push(id, FocusKind::Dialog, at);
+                    let label = if button.trim().is_empty() { title } else { button };
+                    self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
                     let mut inner = At {
                         scope: Scope::Dialog(id.clone()),
                         ..at.clone()
@@ -394,6 +431,7 @@ impl Index {
                     url,
                     button,
                     title,
+                    shortcut,
                     c,
                 } => {
                     let shown = if title.is_empty() { button } else { title };
@@ -406,6 +444,8 @@ impl Index {
                         },
                     );
                     self.push(id, FocusKind::Dialog, at);
+                    let label = if button.trim().is_empty() { title } else { button };
+                    self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
                     let inner = At {
                         scope: Scope::Dialog(id.clone()),
                         ..at.clone()
@@ -424,8 +464,14 @@ impl Index {
                 }
                 Node::ButtonMenu { id, text, c } => {
                     let mut links = Vec::new();
+                    let mut keys = Vec::new();
                     walk(c, &mut |inner| {
                         if let Some(link) = LinkInfo::of_node(inner) {
+                            if let Node::Link { shortcut, .. } = inner {
+                                if !link.disabled {
+                                    keys.push((shortcut.clone(), link.id.clone(), FocusKind::Link, link.text.clone()));
+                                }
+                            }
                             links.push(link.id.clone());
                             self.add_link(link, false);
                         }
@@ -435,12 +481,24 @@ impl Index {
                     // ("New group of any kind"), its title only when it has no button text.
                     let mut dialogs = Vec::new();
                     for item in c {
-                        let (dialog_id, label) = match item {
-                            Node::Dialog { id, button, title, .. } | Node::DynamicDialog { id, button, title, .. } => {
-                                (id, if button.trim().is_empty() { title } else { button })
+                        let (dialog_id, label, shortcut) = match item {
+                            Node::Dialog {
+                                id,
+                                button,
+                                title,
+                                shortcut,
+                                ..
                             }
+                            | Node::DynamicDialog {
+                                id,
+                                button,
+                                title,
+                                shortcut,
+                                ..
+                            } => (id, if button.trim().is_empty() { title } else { button }, shortcut),
                             _ => continue,
                         };
+                        keys.push((shortcut.clone(), dialog_id.clone(), FocusKind::Dialog, label.clone()));
                         let before = self.order.len();
                         self.add(std::slice::from_ref(item), at);
                         // the dialog's own stop, not those of the fields in it
@@ -451,6 +509,12 @@ impl Index {
                             self.order.remove(before + stop);
                         }
                         dialogs.push((dialog_id.clone(), label.clone()));
+                    }
+                    // the menu's own stops (a dialog among its items) were indexed above; their keys are the menu's
+                    self.shortcuts
+                        .retain(|key| !keys.iter().any(|(_, target, ..)| *target == key.target));
+                    for (shortcut, target, kind, label) in &keys {
+                        self.add_shortcut(shortcut, target, *kind, label, at, Some(id));
                     }
                     self.menus.insert(
                         id.clone(),
@@ -601,6 +665,45 @@ impl Index {
                 boxes: at.boxes.clone(),
             });
         }
+        if let Widget::Submit { text, shortcut, .. } = w {
+            let label = if text.trim().is_empty() { title } else { text };
+            self.add_shortcut(shortcut, id, FocusKind::Button, label, at, None);
+        }
+    }
+
+    /// The key of a screen action, when its `shortcut` is one ([`moqui_lib::shortcut::parse`]).
+    fn add_shortcut(
+        &mut self,
+        shortcut: &str,
+        target: &str,
+        kind: FocusKind,
+        label: &str,
+        at: &At,
+        menu: Option<&str>,
+    ) {
+        let Some(key) = moqui_lib::shortcut::parse(shortcut) else {
+            return;
+        };
+        self.shortcuts.push(Shortcut {
+            key,
+            target: target.to_string(),
+            kind,
+            label: crate::model::clean_text(label).trim().to_string(),
+            scope: at.scope.clone(),
+            menu: menu.map(str::to_string),
+        });
+    }
+
+    /// The keys that act in `scope`, the first of each key: a button menu's items are left out, as they act in the
+    /// menu.
+    pub fn shortcuts_in(&self, scope: &Scope) -> Vec<&Shortcut> {
+        let mut out: Vec<&Shortcut> = Vec::new();
+        for shortcut in &self.shortcuts {
+            if shortcut.scope == *scope && shortcut.menu.is_none() && !out.iter().any(|seen| seen.key == shortcut.key) {
+                out.push(shortcut);
+            }
+        }
+        out
     }
 
     /// A list: its rows' links, and when it posts, the fields of each row with the form they go in (the row's own, or
@@ -647,6 +750,7 @@ impl Index {
                             button,
                             title,
                             c,
+                            ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());

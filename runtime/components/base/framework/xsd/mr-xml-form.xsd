@@ -786,6 +786,16 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="entity-name" type="xs:string"/>
         <xs:attribute name="entity-key-name" type="xs:string"/>
         <xs:attribute name="entity-use-cache" default="true" type="boolean"/>
+        <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
+            The key of this action (h, H for Shift+h): one character, typed with no Ctrl or Alt, that presses it from anywhere
+            on the screen, or in the dialog it is in, while focus is not in a text field. The browser client shows it in the
+            button and in its ? list, and clicks the element; the terminal shows it on the key line (h=Hold), in F1 and beside
+            the label in F10's list, and follows the link; plain html sets it as the accesskey. On an item of a button-menu it
+            picks the item while the menu is open. It never takes a key the client keeps (the terminal's single keys of either
+            scheme such as j k e f s v o n, the digits, ? and g, the browser's c, and [ and ]): such a key does nothing and
+            moqui lint --screens reports it. It is left out in a form-list row, where every row would have it. Fixed text, no
+            ${}. Use the same letter for the same action on every screen (docs/ui/TUI.md, Keys).
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <xs:element name="image" substitutionGroup="StandaloneFields"><xs:complexType>
@@ -1399,6 +1409,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
             An icon before the text: a Material Icons name (check, arrow_forward) or, with a space or an fa prefix (fa fa-check),
             CSS classes for an 'i' element.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
+            The key that presses this button, as on link: one character, from anywhere on the screen or in the dialog the form
+            is in, while focus is not in a text field. Left out in a form-list row.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="text-line" substitutionGroup="SubFields"><xs:complexType>
         <xs:sequence>

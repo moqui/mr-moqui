@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use moqui_tui::{
     gallery_link, merge_keys, scheme_keys, Action, AdminSetup, Choice, FakeLink, Key, KeyMap, KeyPress, KeyScheme,
     LinkCall, Login, Messages, Overlay, Reply, ScreenLink, ScreenModel, Sendable, Session, ShellInfo,
-    TransitionOutcome, ValidationError, Widget, GALLERY_DETAIL_PATH, GALLERY_LIST_JSON, GALLERY_LIST_PATH,
+    TransitionOutcome, ValidationError, Widget, GALLERY_DETAIL_PATH, GALLERY_LIST_JSON, GALLERY_LIST_PATH, KEY_SCHEMES,
 };
 
 const EDIT_JSON: &str = r#"{
@@ -1660,4 +1660,128 @@ fn an_action_disabled_for_a_reason_is_shown_and_says_why() {
         "{:?}",
         link.calls()
     );
+}
+
+const KEYED_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Order", "title": "Order" },
+  "c": [
+    { "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Order/Hold", "shortcut": "h" },
+    { "t": "link", "id": "again", "text": "Hold again", "url": "/apps/app/Order/Again", "shortcut": "h" },
+    { "t": "link", "id": "next", "text": "Next", "url": "/apps/app/Order/Next", "shortcut": "j" },
+    { "t": "link", "id": "unapprove", "text": "Un-approve", "url": "/apps/app/Order/Unapprove", "shortcut": "u",
+      "disabled": true, "reason": "Approvals are the manager's" },
+    { "t": "form", "id": "Note", "name": "Note", "transitionUrl": "/apps/app/Order/note",
+      "c": [ { "t": "field", "id": "Note.text", "name": "text", "title": "Text", "w": { "kind": "textLine", "value": "" } } ] },
+    { "t": "dialog", "id": "Edit", "title": "Edit order", "button": "Edit", "shortcut": "d",
+      "c": [ { "t": "form", "id": "EditForm", "name": "EditForm", "transitionUrl": "/apps/app/Order/update",
+        "c": [ { "t": "field", "id": "EditForm.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save", "shortcut": "w" } } ] } ] },
+    { "t": "buttonMenu", "id": "More", "text": "More",
+      "c": [ { "t": "link", "id": "clone", "text": "Clone", "url": "/apps/app/Order/Clone", "shortcut": "y" } ] }
+  ]
+}"#;
+
+fn keyed_session(scheme: KeyScheme) -> (Session, FakeLink) {
+    let model = ScreenModel::from_json(KEYED_JSON).unwrap();
+    let link = FakeLink::from_json(&[KEYED_JSON]).unwrap();
+    let mut session = Session::new(model);
+    session.set_key_scheme_override(Some(scheme));
+    (session, link)
+}
+
+/// F2: a screen action's key presses it; the first of a key wins, a key of the scheme keeps what it does, a text field
+/// keeps its typing, and a button menu's item acts only in the menu.
+#[test]
+fn a_shortcut_presses_its_action_and_never_a_key_of_the_scheme_or_a_field() {
+    let (mut session, link) = keyed_session(KeyScheme::Modern);
+    let keys: Vec<(char, String)> = session
+        .shortcuts()
+        .into_iter()
+        .map(|shortcut| (shortcut.key, shortcut.label.clone()))
+        .collect();
+    // j is Modern's next: it moves the focus, and is not the screen's; a disabled action has no key
+    assert_eq!(keys, [('h', "Hold".to_string()), ('d', "Edit".to_string())]);
+    press(&mut session, &link, Key::Char('u'));
+    assert!(
+        levels(&link).is_empty() && !session.message_is_error(),
+        "{}",
+        session.message()
+    );
+    press(&mut session, &link, Key::Char('j'));
+    assert!(levels(&link).is_empty(), "{:?}", link.calls());
+    press(&mut session, &link, Key::Char('h'));
+    assert_eq!(
+        levels(&link).last().map(|(path, _)| path.as_str()),
+        Some("/apps/app/Order/Hold")
+    );
+
+    // typed into a text field, h is text
+    let (mut session, link) = keyed_session(KeyScheme::Modern);
+    assert!(session.focus_key("Note.text"));
+    press(&mut session, &link, Key::Char('h'));
+    assert_eq!(session.buffer("Note.text"), "h");
+    assert!(levels(&link).is_empty());
+
+    // d opens the dialog, and in it the submit's key posts its form; the screen's h does not act there
+    let (mut session, link) = keyed_session(KeyScheme::Classic);
+    press(&mut session, &link, Key::Char('d'));
+    assert_eq!(session.dialogs_open(), ["Edit"]);
+    press(&mut session, &link, Key::Char('h'));
+    assert!(levels(&link).is_empty());
+    press(&mut session, &link, Key::Char('w'));
+    assert_eq!(
+        transitions(&link).first().map(|(url, _)| url.as_str()),
+        Some("/apps/app/Order/update")
+    );
+
+    // the menu item's key does nothing on the screen; F10 lists the keys beside the labels, and the key picks
+    let (mut session, link) = keyed_session(KeyScheme::Classic);
+    press(&mut session, &link, Key::Char('y'));
+    assert!(levels(&link).is_empty());
+    press(&mut session, &link, Key::F(10));
+    let Some(Overlay::Menu(menu)) = session.top_overlay() else {
+        panic!("{:?}", session.overlays());
+    };
+    let shown: Vec<(String, Option<char>)> = menu
+        .items
+        .iter()
+        .map(|item| (item.label.clone(), item.act.key()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Hold".to_string(), Some('h')),
+            ("Next".to_string(), Some('j')),
+            ("Edit".to_string(), Some('d')),
+            ("More ▸ Clone".to_string(), Some('y'))
+        ]
+    );
+    press(&mut session, &link, Key::Char('y'));
+    assert_eq!(
+        levels(&link).last().map(|(path, _)| path.as_str()),
+        Some("/apps/app/Order/Clone")
+    );
+}
+
+/// The keys a screen action may not take are those the terminal keeps: every single key of either scheme is in
+/// `moqui_lib::shortcut::RESERVED`, which `moqui lint --screens` reports a shortcut on.
+#[test]
+fn every_single_key_of_a_scheme_is_kept_from_the_screens() {
+    for scheme in KEY_SCHEMES {
+        let map = KeyMap::for_scheme(scheme);
+        for action in moqui_tui::ACTIONS.into_iter().chain((1..=9).map(Action::Tab)) {
+            for press in map.chords(action) {
+                if let (Key::Char(ch), true) = (&press.key, press.is_plain()) {
+                    if *ch != ' ' {
+                        assert!(
+                            moqui_lib::shortcut::reserved(*ch).is_some(),
+                            "{} {ch} ({})",
+                            scheme.name(),
+                            action.name()
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -29,9 +29,11 @@ impl Session {
         if self.message_expired() {
             self.clear_message();
         }
+        self.drop_go_wait();
         match target {
             Target::Block => {}
             Target::KeyLine(action) => self.act(*action),
+            Target::Shortcut(key) => self.click_shortcut(*key),
             Target::Choice(at) => {
                 if let Some(Overlay::DropDown(drop)) = self.overlays.last_mut() {
                     drop.at = *at;

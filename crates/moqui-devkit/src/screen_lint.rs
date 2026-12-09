@@ -294,6 +294,9 @@ pub struct FileReport {
     /// `//Name...` or an expression reading `sharedLinks`, `appLinks` or `linkBase` ([`scan_plain_screen_links`]). A
     /// plain url is written as it is, so the browser reads `//People/...` as a host. A warning.
     pub plain_screen_links: Vec<(u32, String)>,
+    /// Screen action keys (`shortcut`) that never act: not one character, a key the clients keep, in a form-list row,
+    /// or the second of a key in its scope ([`crate::shortcut_lint`]). A warning.
+    pub shortcut_findings: Vec<(u32, String)>,
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
@@ -588,6 +591,13 @@ impl ScreenLintReport {
                     let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
                 }
             }
+            let keys: usize = self.files.iter().map(|file| file.shortcut_findings.len()).sum();
+            let _ = writeln!(out, "\nScreen action keys (shortcut) that never act: {keys} (warning)");
+            for file in &self.files {
+                for (line, detail) in &file.shortcut_findings {
+                    let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
+                }
+            }
         }
         let _ = writeln!(out, "\nKnown exclusions (not scanned)");
         for (path, reason) in &self.excluded {
@@ -727,6 +737,7 @@ fn scan_screen_text(
     scan_client_context(&root, &mut file);
     scan_plain_screen_links(&root, &mut file);
     scan_form_field_names(&root, &mut file);
+    crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
     // a template's sections are included into screens: its own anchors and terminal parts are its includers'
     if root.has_name("screen") && !is_template(&file.path) {
         scan_tui(&root, &mut file);
