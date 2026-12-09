@@ -192,7 +192,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="Recordings">
         <description>The recordings the current user may read (theirs, and those of calls they host), newest first, of one
-            call or all: each with the call's people, its state, length, error, whether the user may delete it, and its
+            call or all: each with the call's people, its state, length, error, whether the user may delete it, its
+            transcript job (transcript: state null, pending, running, done or failed, progress, turnCount, failedCount,
+            errorText), and its
             segments by period ({period, segments: [{callRecordingSegmentId, trackKind, source, name, contentType,
             startOffsetMs, durationMs, segmentSeq, byteSize}]}) for a player that plays a period's tracks together.</description>
         <in-parameters>
@@ -349,8 +351,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="expire" noun="Recordings" authenticate="anonymous-all" transaction="ignore">
         <description>The recording job (hourly): recordings past their retentionUntilDate are deleted, files and rows, and
-            the live captions kept (calls/captions@store) past calls/captions@retention-days;
-            recovery: a recording still going whose call ended or whose media node stopped fails ("the recorder stopped"), a
+            the live captions kept (calls/captions@store, or for a transcript; not a voice note's) past
+            calls/captions@retention-days; recovery: a recording still going whose call ended or whose media node stopped
+            fails ("the recorder stopped"), an export or a transcript job that will not end fails (stale), a
             segment that was not stored is removed with any partial file, and files under the recordings' root that no
             recording row names (an upload whose rows rolled back) are deleted. Each item is on its own: one that fails is
             logged and the rest go on.</description>
@@ -363,8 +366,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="expire" noun="RecordingItem" authenticate="false" allow-remote="false">
         <description>Internal: one item of expire#Recordings (itemKind retention, captions, stale, failedSegment,
-            orphanFiles, or staleExport: an export waiting more than a day or running past its time limit, marked failed
-            and what it wrote removed).</description>
+            orphanFiles, staleExport: an export waiting more than a day or running past its time limit, marked failed
+            and what it wrote removed, or staleTranscript: a recording's transcript job waiting more than a day or running
+            past three times the recording's length and half an hour, marked failed).</description>
         <in-parameters>
             <parameter name="itemKind" required="true"/>
             <parameter name="callRecordingId"/>

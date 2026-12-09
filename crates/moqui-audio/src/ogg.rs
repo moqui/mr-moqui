@@ -20,7 +20,9 @@
 //!   the granule positions at a page boundary, so a player keeps the timing and no audio is made up.
 //! - [`packets`]: the packets of an Ogg file's first logical stream, whole across pages.
 //! - [`OpusFile`] and [`encode_opus`]: 48 kHz PCM encoded to an Ogg Opus file, a frame at a time (voicemail's messages
-//!   and greetings, plans/archive/Comms-Framework.md §5.3); [`decode_opus`]: an Ogg Opus file back to 48 kHz PCM.
+//!   and greetings, plans/archive/Comms-Framework.md §5.3); [`decode_opus`]: an Ogg Opus file back to 48 kHz PCM;
+//!   [`decode_opus_timed`]: one back on its own timeline, a recorder's gaps as silence (a recording's transcript,
+//!   plans/Machine-Learning.md §2.9).
 
 use std::io::{self, Write};
 
@@ -338,6 +340,102 @@ pub fn decode_opus(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String>
     }
     out.truncate(limit);
     Ok(out.split_off(pre_skip.min(out.len())))
+}
+
+/// A page's granule position and the packets that end on it.
+type GranulePage = (u64, Vec<Vec<u8>>);
+
+/// The pages of an Ogg file's first logical stream: each page's granule position with the packets that end on it,
+/// whole across pages (a packet continued onto the next page belongs to the page it ends on). Pages of other streams
+/// are skipped.
+fn granule_pages(bytes: &[u8]) -> Result<Vec<GranulePage>, String> {
+    let mut pages = Vec::new();
+    let mut partial: Vec<u8> = Vec::new();
+    let mut serial = None;
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let header = rest.get(..27).ok_or("a short Ogg page")?;
+        if &header[..4] != b"OggS" {
+            return Err("not an Ogg page".to_string());
+        }
+        let granule = u64::from_le_bytes(header[6..14].try_into().map_err(|_| "a short Ogg page")?);
+        let segments = usize::from(header[26]);
+        let lacing = rest.get(27..27 + segments).ok_or("a short Ogg page")?;
+        let body_len: usize = lacing.iter().map(|l| usize::from(*l)).sum();
+        let body = rest
+            .get(27 + segments..27 + segments + body_len)
+            .ok_or("a short Ogg page")?;
+        let page_serial = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
+        rest = &rest[27 + segments + body_len..];
+        if *serial.get_or_insert(page_serial) != page_serial {
+            continue;
+        }
+        let mut ended = Vec::new();
+        let mut at = 0;
+        for size in lacing {
+            let size = usize::from(*size);
+            partial.extend_from_slice(&body[at..at + size]);
+            at += size;
+            if size < 255 {
+                ended.push(std::mem::take(&mut partial));
+            }
+        }
+        pages.push((granule, ended));
+    }
+    Ok(pages)
+}
+
+/// An Ogg Opus file as mono at `rate` (8, 12, 16, 24 or 48 kHz) on its own timeline, at most `max_seconds`: a gap the
+/// recorder left (a jump in the granule positions between pages, [`OggOpusWriter::write`]: packets that never came, a
+/// muted track) comes out as that much silence, so a sample's place is its time in the file. A speech job uses it to
+/// put a recording's words at the time they were said (plans/Machine-Learning.md §2.9). The pre-skip is dropped, as
+/// [`decode_opus`] drops it.
+///
+/// # Errors
+///
+/// Not Ogg Opus, a rate Opus does not decode to, or a packet that does not decode.
+pub fn decode_opus_timed(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<i16>, String> {
+    let pages = granule_pages(bytes)?;
+    let mut packets = pages.iter().flat_map(|(_, packets)| packets.iter());
+    let head = packets.next().ok_or("an empty Ogg file")?;
+    if head.len() < 19 || &head[..8] != b"OpusHead" {
+        return Err("not Ogg Opus".to_string());
+    }
+    let to_rate = |samples48: u64| usize::try_from(samples48 * u64::from(rate) / u64::from(RATE)).unwrap_or(usize::MAX);
+    let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
+    let mut decoder = OpusDecoder::at_rate(rate).map_err(|e| e.to_string())?;
+    let limit = max_seconds
+        .saturating_mul(rate as usize)
+        .saturating_add(to_rate(pre_skip));
+    let mut out: Vec<i16> = Vec::new();
+    // the 48 kHz position of the end of what is out, the pre-skip counted as the granule positions count it
+    let mut position: u64 = 0;
+    // the headers' pages (OpusHead, OpusTags) carry granule 0 and no audio
+    'pages: for (granule, page_packets) in pages.iter().skip(2) {
+        let audio: Vec<&Vec<u8>> = page_packets.iter().filter(|p| !p.is_empty()).collect();
+        let page_samples: u64 = audio
+            .iter()
+            .map(|p| u64::from(opus_packet_samples(p).unwrap_or(0)))
+            .sum();
+        // -1: no packet ends on the page; otherwise a start past what is out is a gap, filled with silence
+        if *granule != u64::MAX && !audio.is_empty() {
+            let start = granule.saturating_sub(page_samples);
+            if start > position {
+                let gap = to_rate(start - position).min(limit.saturating_sub(out.len()));
+                out.resize(out.len() + gap, 0);
+                position = start;
+            }
+        }
+        for packet in audio {
+            decoder.decode(packet, &mut out).map_err(|e| e.to_string())?;
+            position += u64::from(opus_packet_samples(packet).unwrap_or(0));
+            if out.len() >= limit {
+                break 'pages;
+            }
+        }
+    }
+    out.truncate(limit);
+    Ok(out.split_off(to_rate(pre_skip).min(out.len())))
 }
 
 /// The encoder's delay in samples, which a player skips (RFC 7845 §4.2).

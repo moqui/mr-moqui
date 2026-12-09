@@ -44,10 +44,43 @@ along with this software (see the LICENSE.md file). If not, see
                 (live speech, falling back to transcribe when unbound)</description></parameter>
             <parameter name="timeoutSeconds" type="Integer"/>
             <parameter name="maxSeconds" type="Integer"><description>The longest the audio may be, for a model on the
-                built-in engine, which decodes it in this process (voicemail@max-seconds for voicemail); empty is 600</description></parameter>
+                built-in engine, which decodes it in this process (voicemail@max-seconds for voicemail); empty is 600. With
+                turns, the longest recording taken (two hours when empty, four at most)</description></parameter>
+            <parameter name="turns" type="Boolean" default="false"><description>A whole recording (a call recording's
+                track, a file; plans/Machine-Learning.md §2.9), WAV or Ogg Opus only: decoded on its own timeline (a
+                recorder's gaps as silence), cut into stretches of speech by level, and each stretch transcribed on its own
+                with its time: turnList, failedCount (stretches the provider failed on, each logged) and durationMs; text is
+                the turns joined</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="text"/>
+            <parameter name="turnList" type="List"><description>With turns: {startMs, endMs, text} in order, from the
+                start of the audio</description></parameter>
+            <parameter name="failedCount" type="Integer"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="prepare" noun="SpeechAudio" type="rust" location="moqui_host::speech_audio::prepare_speech_audio"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (a file's transcript, plans/Machine-Learning.md §2.9): the audio at location (from a caller with
+            authorization disabled, which checked who may read it) as transcribe#Audio reads a whole recording: a WAV or
+            an Ogg Opus file in place (audioLocation is location); any other audio or video through the media helper
+            (MediaServices transcode, phone-wav at 16 kHz, its loudness made even) to a WAV under runtime://tmp/speech-audio
+            that the caller removes (temporary). With no helper (none installed, media@enabled false, a build without the
+            media feature) reasonCode notAvailable: only WAV and Ogg Opus are taken. A file the helper cannot read is
+            badAudio; another failure of its job is the job's reason code (busy, timeout). fileName is the file's name, whose
+            extension says which to try first.</description>
+        <in-parameters>
+            <parameter name="location" required="true"/>
+            <parameter name="fileName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="audioLocation"/>
+            <parameter name="mediaType"/>
+            <parameter name="temporary" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="errorText"/>
         </out-parameters>

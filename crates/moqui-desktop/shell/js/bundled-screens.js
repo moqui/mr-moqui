@@ -8512,6 +8512,9 @@ const roomTemplate = `
                 @update:model-value="(value) => { settings.callE2ee = value; }"></q-toggle>
         <div v-if="sealed" class="text-caption m-muted">{{t('Every call in an encrypted room is end-to-end encrypted: no recording, captions, phones or guests.')}}</div>
         <div v-else class="text-caption m-muted">{{t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')}}</div>
+        <!-- a transcript of each call from its start (plans/Machine-Learning.md §2.9): not where calls are end-to-end encrypted -->
+        <q-toggle v-if="!sealed && !settings.callE2ee" v-model="settings.keepTranscript" :label="t('Keep a transcript of each call')" class="q-mt-sm m-chat-room-call-transcript"></q-toggle>
+        <div v-if="!sealed && !settings.callE2ee" class="text-caption m-muted">{{t('The host keeps it from the start of the call; everyone in the call is told.')}}</div>
         <div class="row q-gutter-sm q-mt-md items-center">
             <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="settings.busy" @click="saveSettings"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -11602,7 +11605,8 @@ const chatRoom = {
         openSettings() {
             if (needsConnection()) return;
             this.settings = { open: true, roomName: this.room.roomName || '', topic: this.room.topic || '', visibility: this.room.visibilityEnumId || '',
-                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled, busy: false };
+                callE2ee: !!this.room.callE2eeRequired, verifiedOnly: !!this.room.verifiedDevicesOnly, federated: !!this.room.federationEnabled,
+                keepTranscript: !!this.room.keepCallTranscript, busy: false };
         },
         // ---- the room's bridges (C1, a bridge administrator) ----
         directionText(direction) {
@@ -11679,7 +11683,12 @@ const chatRoom = {
                     if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
                     if (moqui.crypto && moqui.crypto.settingsChanged) moqui.crypto.settingsChanged();
                 }) : () => null;
-            e2ee.then(verified).then(() => this.post('updateRoom', params)).then(() => {
+            // whether its calls keep a transcript (plans/Machine-Learning.md §2.9), after the encryption, which refuses it
+            const transcript = () => !this.sealed && !this.settings.callE2ee && !!this.settings.keepTranscript !== !!this.room.keepCallTranscript
+                ? this.post('setCallTranscript', { chatRoomId: this.roomId, keep: this.settings.keepTranscript ? 'true' : 'false' }).then((json) => {
+                    if (json.errors) { moqui.notifyMessages([], json.errors); throw json; }
+                }) : null;
+            e2ee.then(verified).then(transcript).then(() => this.post('updateRoom', params)).then(() => {
                 this.settings = Object.assign({}, this.settings, { open: false, busy: false });
                 this.reloadMeta();
                 this.$emit('changed');
@@ -18645,6 +18654,21 @@ module.exports = {
                               key: 7,
                               class: "text-caption m-muted"
                             }, _toDisplayString(_ctx.t('Only the people in a call hear and see it: no recording, captions, phones or guests. This is apart from the encryption of the messages.')), 1)),
+                        (!_ctx.sealed && !_ctx.settings.callE2ee)
+                          ? (_openBlock(), _createBlock(_component_q_toggle, {
+                              key: 8,
+                              modelValue: _ctx.settings.keepTranscript,
+                              "onUpdate:modelValue": $event => ((_ctx.settings.keepTranscript) = $event),
+                              label: _ctx.t('Keep a transcript of each call'),
+                              class: "q-mt-sm m-chat-room-call-transcript"
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
+                          : _createCommentVNode("", true),
+                        (!_ctx.sealed && !_ctx.settings.callE2ee)
+                          ? (_openBlock(), _createElementBlock("div", {
+                              key: 9,
+                              class: "text-caption m-muted"
+                            }, _toDisplayString(_ctx.t('The host keeps it from the start of the call; everyone in the call is told.')), 1))
+                          : _createCommentVNode("", true),
                         _createElementVNode("div", { class: "row q-gutter-sm q-mt-md items-center" }, [
                           _createVNode(_component_q_btn, {
                             unelevated: "",

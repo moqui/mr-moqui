@@ -54,7 +54,12 @@
 //! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine, plans/Machine-Learning.md
 //! §2.2). With
 //! `moqui_conf__calls__captions__store=true` each caption is kept as a `CallTranscript` row (`store#CallTranscript`); by default
-//! nothing is stored. Speakers are named by `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
+//! nothing is stored; so they are while the call's hosts keep a transcript of it (`startCaptions` with `keep`,
+//! plans/Machine-Learning.md §2.9, whose notice says who turned it on, [`notice_of`]). The service decides again for
+//! each caption whether it is the transcript's (the leg allows it now) and keeps it otherwise only when this node keeps
+//! every caption (`captionsStore`), so neither a missed `keep: false` nor `calls/captions@store` puts the words of a leg
+//! that withdrew or has not acknowledged in a transcript. Speakers are named by
+//! `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
 //! run on its local node (delegated), and so does transcription (`transcribe#CaptionAudio`, [`DelegatedTranscriber`]),
 //! where the call's rows and the agent runtime's quota are.
 
@@ -600,6 +605,11 @@ pub(crate) trait Outside {
     fn listening(&self) -> bool {
         false
     }
+    /// Whether a host keeps a transcript of the call now (plans/Machine-Learning.md §2.9): each caption is stored as
+    /// with `calls/captions@store`; off while a leg has not acknowledged its notice or withdrew.
+    fn keeping(&self) -> bool {
+        false
+    }
     /// What `leg` said, its captions joined up to a pause, while Assist listens.
     fn heard(&mut self, _leg: &str, _text: &str) {}
 }
@@ -689,11 +699,12 @@ pub(crate) fn run(
         if !listening {
             hearing.clear();
         }
+        let store = settings.store || outside.keeping();
         for out in captioner.pipeline.drain() {
             send_out(
                 outside,
                 &mut speakers,
-                settings,
+                store,
                 out,
                 listening.then_some((&mut hearing, now)),
             );
@@ -712,7 +723,7 @@ pub(crate) fn run(
                 text,
                 ends: true,
             };
-            send_out(outside, &mut speakers, settings, line, None);
+            send_out(outside, &mut speakers, store, line, None);
         }
     }
     if captioner.pipeline.dropped() > 0 {
@@ -726,7 +737,7 @@ pub(crate) fn run(
 fn send_out(
     outside: &mut dyn Outside,
     speakers: &mut HashMap<Arc<str>, Speaker>,
-    settings: &Settings,
+    store: bool,
     out: Out,
     hearing: Option<(&mut Hearing, Instant)>,
 ) {
@@ -736,7 +747,7 @@ fn send_out(
                 .entry(leg.clone())
                 .or_insert_with(|| outside.speaker(&leg))
                 .clone();
-            if settings.store {
+            if store {
                 outside.store(&leg, seq, &speaker, &text);
             }
             outside.send(
@@ -777,14 +788,17 @@ fn send_out(
 
 // ---------- on the media node ----------
 
-/// What `startCaptions` carries: who turned them on (their quota), what the notice names, and whether Assist listens
-/// (§2.8).
+/// What `startCaptions` carries: who turned them on (their quota), what the notice names, whether Assist listens
+/// (§2.8), and whether a transcript is kept now (`keep`, §2.9) with what the notice says of it (`transcript`: who
+/// keeps it, whether each leg acknowledges, and whether it waits for one).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StartOptions {
     pub user_id: Option<String>,
     pub provider_label: String,
     pub local: bool,
     pub assist: bool,
+    pub keep: bool,
+    pub transcript: Option<Json>,
 }
 
 /// A call's captions running on this node: its stop, whether Assist listens, and the way in for what its voice agents
@@ -792,6 +806,7 @@ pub(crate) struct StartOptions {
 struct Running {
     stop: Arc<AtomicBool>,
     listening: Arc<AtomicBool>,
+    keeping: Arc<AtomicBool>,
     said: mpsc::Sender<(Arc<str>, String)>,
 }
 
@@ -810,6 +825,7 @@ pub(crate) fn said_in_test(room: &str) -> mpsc::Receiver<(Arc<str>, String)> {
         Running {
             stop: Arc::new(AtomicBool::new(false)),
             listening: Arc::new(AtomicBool::new(true)),
+            keeping: Arc::new(AtomicBool::new(false)),
             said,
         },
     );
@@ -837,17 +853,21 @@ fn to_room(room: &str, frame: Json) {
     }
 }
 
-/// The notice of a call's captions: who transcribes, and with `store` that the text is kept, for how many days
-/// (`calls/captions@retention-days`, 0 for as long as the call's records are kept), so the people of the call know
-/// (SEC-COM-85).
-fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&str) -> String) -> Json {
+/// The notice of a call's captions: who transcribes, and with `store` (or a transcript kept, `keep`) that the text is
+/// kept, for how many days (`calls/captions@retention-days`, 0 for as long as the call's records are kept), so the
+/// people of the call know (SEC-COM-85); a transcript's own notice (who keeps it, the acknowledgement) goes with it as
+/// `transcript` (plans/Machine-Learning.md §2.9).
+pub(crate) fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&str) -> String) -> Json {
     let mut notice =
         json!({"rtc": "captions", "state": "on", "provider": options.provider_label, "local": options.local});
     // Assist listens to the captions: the same notice names the provider that hears what people say (§2.8)
     if options.assist {
         notice["assist"] = Json::Bool(true);
     }
-    if store {
+    if let Some(transcript) = options.transcript.as_ref().filter(|transcript| transcript.is_object()) {
+        notice["transcript"] = transcript.clone();
+    }
+    if store || options.keep {
         notice["stored"] = Json::Bool(true);
         notice["retentionDays"] = json!(property("calls/captions@retention-days")
             .trim()
@@ -872,6 +892,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
     let mut table = lock(calls_running());
     if let Some(running) = table.get(room) {
         running.listening.store(options.assist, Ordering::Release);
+        running.keeping.store(options.keep, Ordering::Release);
         set_notice(room, notice, true);
         return;
     }
@@ -908,12 +929,14 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
     };
     let stop = Arc::new(AtomicBool::new(false));
     let listening = Arc::new(AtomicBool::new(options.assist));
+    let keeping = Arc::new(AtomicBool::new(options.keep));
     let (said_tx, said_rx) = mpsc::channel();
     table.insert(
         room.to_string(),
         Running {
             stop: Arc::clone(&stop),
             listening: Arc::clone(&listening),
+            keeping: Arc::clone(&keeping),
             said: said_tx,
         },
     );
@@ -935,6 +958,8 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                         owner,
                         cap,
                         listening,
+                        keeping,
+                        every: settings.store,
                         said: said_rx,
                         hearer: None,
                     };
@@ -1019,6 +1044,11 @@ struct NodeOutside {
     cap: usize,
     /// Assist listens in the call (`startCaptions` with `assist`).
     listening: Arc<AtomicBool>,
+    /// A transcript is kept now (`startCaptions` with `keep`).
+    keeping: Arc<AtomicBool>,
+    /// This node keeps every caption (`calls/captions@store`): told to `store#CallTranscript`, which keeps a caption
+    /// that is not the transcript's only then.
+    every: bool,
     /// What the call's voice agents said ([`said`]).
     said: mpsc::Receiver<(Arc<str>, String)>,
     /// What legs said, to `hear#CallAssist` in order; started with the first.
@@ -1110,6 +1140,7 @@ impl Outside for NodeOutside {
                 ("segment", Value::I64(i64::try_from(seq).unwrap_or(0))),
                 ("speaker", Value::string(speaker.name.clone().unwrap_or_default())),
                 ("text", Value::string(text)),
+                ("captionsStore", Value::Bool(self.every)),
             ],
         );
     }
@@ -1137,6 +1168,10 @@ impl Outside for NodeOutside {
 
     fn listening(&self) -> bool {
         self.listening.load(Ordering::Acquire)
+    }
+
+    fn keeping(&self) -> bool {
+        self.keeping.load(Ordering::Acquire)
     }
 
     fn heard(&mut self, leg: &str, text: &str) {

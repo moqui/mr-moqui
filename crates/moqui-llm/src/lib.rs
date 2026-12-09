@@ -83,6 +83,7 @@ moqui_core::llm_hooks::submit! {
         sync_skills,
         script_paths: script::PATHS,
         transcribe: speech::transcribe,
+        transcribe_turns: speech::transcribe_turns,
         speech_provider: speech::provider,
         speak: speak::speak,
     }

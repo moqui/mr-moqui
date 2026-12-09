@@ -21,14 +21,16 @@
 //! [`moqui_core::llm_hooks::transcribe`] to [`transcribe`], which resolves the binding, checks the user's `api` quota
 //! (kept for [`QUOTA_TTL`], since a call's captions ask every few seconds) and keeps each call as an `LlmCall` whose use
 //! is estimated (the endpoint reports no tokens). Text to speech ([`crate::speak`]) shares the binding's resolution
-//! ([`provider`] takes `speak`) and the quota check.
+//! ([`provider`] takes `speak`) and the quota check. A whole recording ([`transcribe_turns`], a call transcript's,
+//! plans/Machine-Learning.md §2.9) is cut into stretches of speech and each goes through [`transcribe`] with its time.
+//! [`provider`] also answers for `summarize`, the transcript's summary, whose locality the save dialog tells.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::llm_hooks::{SpeechError, SpeechProvider, SpeechRequest};
+use moqui_core::llm_hooks::{SpeechError, SpeechProvider, SpeechRequest, SpokenTurn, Turns};
 use moqui_lib::error::Error;
 use moqui_lib::sync::lock;
 use serde_json::Value as Json;
@@ -47,6 +49,17 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const QUOTA_TTL: Duration = Duration::from_secs(30);
 /// The longest answer read.
 const MAX_ANSWER: u64 = 1_000_000;
+/// The feature of a transcript's summary (plans/Machine-Learning.md §2.9): not a speech one, but [`provider`] answers
+/// for it, so the save dialog can say where the transcript goes before it is summarized.
+pub const SUMMARIZE_FEATURE: &str = "summarize";
+/// The rate a recording is transcribed at, stretch by stretch.
+const TURN_RATE: u32 = 16_000;
+/// The longest stretch sent at once ([`transcribe_turns`]).
+const LONGEST_TURN: Duration = Duration::from_secs(30);
+/// The longest recording [`transcribe_turns`] takes when the caller does not say.
+const DEFAULT_TURNS_SECONDS: u32 = 7_200;
+/// The longest a caller may ask for: four hours.
+const MAX_TURNS_SECONDS: u32 = 14_400;
 
 /// Whether `language` is a plain language tag (`en`, `pt-BR`); anything else is not sent.
 #[must_use]
@@ -104,6 +117,14 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
     let llm = crate::facade(factory);
     if !llm.enabled() {
         return Err(SpeechError::new("notConfigured", "the llm-facade is disabled"));
+    }
+    // the summary's model: its binding, else the fallback a summary would use (a chat model)
+    if feature.trim() == SUMMARIZE_FEATURE {
+        let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
+        let registry = quietly(|| llm.registry(&facade));
+        return registry
+            .resolve_feature(SUMMARIZE_FEATURE)
+            .map_err(|error| SpeechError::new("notConfigured", error.message()));
     }
     let asked = if feature.trim() == crate::speak::FEATURE {
         crate::speak::FEATURE
@@ -246,6 +267,69 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
             error
         }
     })
+}
+
+/// A whole recording to text, stretch by stretch (moqui-core's `llm_hooks::transcribe_turns`, plans/Machine-Learning.md
+/// §2.9): the audio decoded at 16 kHz on its own timeline (a recorder's gaps as silence), cut into stretches of speech
+/// by level ([`moqui_audio::stretches`], at most [`LONGEST_TURN`] each), and each stretch sent to [`transcribe`] as a
+/// WAV of its own, so its words keep their time and each is an `LlmCall` as a caption is. A stretch the provider
+/// fails on is logged and left out (counted in `failed`); a refusal that holds for all (`notConfigured`,
+/// `notBuiltIn`, `quota`) ends it.
+///
+/// # Errors
+///
+/// `invalid` for audio that is not WAV or Ogg Opus or does not decode; the refusal that holds for all; and the last
+/// error when every stretch failed.
+pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<Turns, SpeechError> {
+    speech_feature(request.feature)?;
+    if !(request.audio.starts_with(b"RIFF") || request.audio.starts_with(b"OggS")) {
+        return Err(SpeechError::new(
+            "invalid",
+            "a recording is transcribed from WAV or Ogg Opus only",
+        ));
+    }
+    let seconds = request
+        .max_seconds
+        .unwrap_or(DEFAULT_TURNS_SECONDS)
+        .min(MAX_TURNS_SECONDS);
+    let pcm = moqui_audio::decode::decode_timed(request.audio, TURN_RATE, seconds as usize)
+        .map_err(|why| SpeechError::new("invalid", format!("the audio does not decode: {why}")))?;
+    let mut made = Turns {
+        duration_ms: pcm.len() as u64 * 1_000 / u64::from(TURN_RATE),
+        ..Turns::default()
+    };
+    let mut last_error = None;
+    for stretch in moqui_audio::stretches::speech_stretches(&pcm, TURN_RATE, LONGEST_TURN) {
+        let wav = moqui_audio::wav::write(&pcm[stretch.start..stretch.end], TURN_RATE);
+        let one = SpeechRequest {
+            audio: &wav,
+            media_type: "audio/wav",
+            max_seconds: Some(u32::try_from(LONGEST_TURN.as_secs()).unwrap_or(30) + 1),
+            ..request.clone()
+        };
+        match transcribe(factory, &one) {
+            Ok(text) if text.trim().is_empty() => {}
+            Ok(text) => made.turns.push(SpokenTurn {
+                start_ms: stretch.start_ms(TURN_RATE),
+                end_ms: stretch.end_ms(TURN_RATE),
+                text: text.trim().to_string(),
+            }),
+            Err(error) if matches!(error.code, "notConfigured" | "notBuiltIn" | "quota") => return Err(error),
+            Err(error) => {
+                tracing::warn!(
+                    "{}: the speech at {} ms was not transcribed: {error}",
+                    request.purpose,
+                    stretch.start_ms(TURN_RATE)
+                );
+                made.failed += 1;
+                last_error = Some(error);
+            }
+        }
+    }
+    match last_error {
+        Some(error) if made.turns.is_empty() => Err(error),
+        _ => Ok(made),
+    }
 }
 
 /// A [`crate::local::LocalError`] as a [`SpeechError`]: `notBuiltIn`, `invalid` and `failed` keep their code; a model
