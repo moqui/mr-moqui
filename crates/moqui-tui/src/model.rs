@@ -72,7 +72,7 @@ impl ScreenModel {
 }
 
 /// The `t` values of [`Node`].
-const NODE_TYPES: [&str; 30] = [
+const NODE_TYPES: [&str; 31] = [
     "section",
     "container",
     "box",
@@ -89,6 +89,7 @@ const NODE_TYPES: [&str; 30] = [
     "formList",
     "field",
     "placeholder",
+    "context",
     "error",
     "buttonMenu",
     "panel",
@@ -525,6 +526,19 @@ pub enum Node {
         text: String,
         #[serde(default)]
         url: String,
+    },
+    /// The screen's record (a `context` element): not drawn; quick create sends it, as the browser's + menu does.
+    Context {
+        #[serde(default)]
+        id: String,
+        /// The record's entity name.
+        #[serde(default)]
+        entity: String,
+        /// Its id.
+        #[serde(default)]
+        record: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
     },
     Error {
         #[serde(default)]
@@ -1380,6 +1394,7 @@ impl Node {
             | Self::Form { id, .. }
             | Self::Field { id, .. }
             | Self::Placeholder { id, .. }
+            | Self::Context { id, .. }
             | Self::Error { id, .. }
             | Self::ButtonMenu { id, .. }
             | Self::Panel { id, .. }
@@ -1424,6 +1439,7 @@ impl Node {
             | Self::Link { .. }
             | Self::Field { .. }
             | Self::Placeholder { .. }
+            | Self::Context { .. }
             | Self::Error { .. }
             | Self::NumberCard { .. }
             | Self::Image { .. }
@@ -1460,6 +1476,7 @@ impl Node {
             | Self::Link { .. }
             | Self::Field { .. }
             | Self::Placeholder { .. }
+            | Self::Context { .. }
             | Self::Error { .. }
             | Self::NumberCard { .. }
             | Self::Image { .. }
@@ -1490,6 +1507,7 @@ impl Node {
             | Self::Form { id, .. }
             | Self::Field { id, .. }
             | Self::Placeholder { id, .. }
+            | Self::Context { id, .. }
             | Self::Error { id, .. }
             | Self::ButtonMenu { id, .. }
             | Self::Panel { id, .. }

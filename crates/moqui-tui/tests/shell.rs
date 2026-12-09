@@ -122,6 +122,7 @@ fn shell() -> ShellInfo {
             label: "New task".to_string(),
             url: "/qapps/app/QuickTask".to_string(),
             app: "App".to_string(),
+            requires_record: false,
         }],
         tray: vec![
             ("Today".to_string(), "/qapps/hub/Today".to_string()),
@@ -1188,4 +1189,106 @@ fn the_apps_go_to_chords_go_to_their_screens_and_the_path_prompt_stays() {
     assert!(!session.go_pending());
     session.press(&KeyPress::with_ctrl(Key::Char('g')), &link);
     assert!(matches!(session.top_overlay(), Some(Overlay::Palette(palette)) if palette.go));
+}
+
+const RECORD_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Record", "pathList": ["apps", "app", "Record"], "title": "Record" },
+  "c": [ { "t": "context", "id": "ctx", "entity": "mantle.order.OrderHeader", "record": "SO 1", "title": "Order SO 1" },
+         { "t": "text", "id": "t", "text": "An order" } ]
+}"#;
+
+/// Round 2 (plans/MR-Upgrade-Framework.md): the title line draws the shell's indicators (`/shellIndicators`, Marble's
+/// organization) as chips that open their screens, asked again on a push their `refreshOn` names; quick create offers a
+/// kind that needs a record only on a screen with one (its `context`), and sends the record as the browser's + does.
+#[test]
+fn the_shell_indicators_are_chips_and_quick_create_takes_the_screens_record() {
+    let mut with_note = shell();
+    with_note.quick_create.push(ShellAction {
+        label: "Note".to_string(),
+        url: "/qapps/app/QuickTask".to_string(),
+        app: "App".to_string(),
+        requires_record: true,
+    });
+    let link = FakeLink::from_json(&[MAIN_JSON, QUICK_JSON, RECORD_JSON]).unwrap();
+    link.answer_shell(with_note);
+    link.answer_json(
+        "/shellIndicators",
+        BTreeMap::new(),
+        serde_json::json!({ "indicators": [{ "key": "org", "label": "ACME", "title": "Active organization: Acme",
+            "url": "/qapps/app/Org", "icon": "x" }, { "key": "nolabel" }],
+            "refreshOn": [{ "topicPrefix": "MarbleActiveOrganization" }] }),
+    );
+    let snapshot = moqui_tui::snapshot(link.clone(), "/apps/app/Main", 120, 10, moqui_tui::Theme::default());
+    let title = snapshot.lines().next().unwrap_or("");
+    assert!(title.contains("[ACME]"), "{snapshot}");
+    let mut session = Session::start("/apps/app/Main");
+    session.run_now(&link);
+    let chips: Vec<&str> = session.indicators().iter().map(|chip| chip.label.as_str()).collect();
+    assert_eq!(chips, ["ACME"]);
+    // no record here: the kind that needs one is not offered
+    press(&mut session, &link, Key::Char('+'));
+    let Some(Overlay::Menu(menu)) = session.top_overlay() else {
+        panic!("{:?}", session.overlays());
+    };
+    let labels: Vec<&str> = menu.items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["New task"]);
+    press(&mut session, &link, Key::Escape);
+    // a push of another topic does not ask again; one the answer names does
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Json { url, .. } if url == "/shellIndicators"))
+            .count()
+    };
+    let before = asked(&link);
+    let push = |topic: &str| moqui_tui::Push {
+        topic: topic.to_string(),
+        title: String::new(),
+        message: serde_json::Value::Null,
+        frame: false,
+    };
+    link.answer_json("/shellCounts", BTreeMap::new(), serde_json::json!({ "counts": {} }));
+    session.on_push(&push("chatRoom:1"));
+    session.run_now(&link);
+    assert_eq!(asked(&link), before);
+    link.answer_json(
+        "/shellIndicators",
+        BTreeMap::new(),
+        serde_json::json!({ "indicators": [{ "key": "org", "label": "BETA", "url": "/qapps/app/Org" }] }),
+    );
+    session.on_push(&push("MarbleActiveOrganization"));
+    session.run_now(&link);
+    assert_eq!(asked(&link), before + 1);
+    assert_eq!(session.indicators()[0].label, "BETA");
+    // a record screen: both kinds, and the one picked is asked with the record
+    let mut session = Session::start("/apps/app/Record");
+    session.run_now(&link);
+    assert_eq!(
+        session.screen_record(),
+        Some((
+            "mantle.order.OrderHeader".to_string(),
+            "SO 1".to_string(),
+            "Order SO 1".to_string()
+        ))
+    );
+    press(&mut session, &link, Key::Char('+'));
+    let Some(Overlay::Menu(menu)) = session.top_overlay() else {
+        panic!("{:?}", session.overlays());
+    };
+    let labels: Vec<&str> = menu.items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["New task", "Note"]);
+    press(&mut session, &link, Key::Down);
+    press(&mut session, &link, Key::Enter);
+    let fragment = calls(&link)
+        .into_iter()
+        .filter_map(|call| match call {
+            LinkCall::Fragment { url, .. } => Some(url),
+            _ => None,
+        })
+        .next_back();
+    assert_eq!(
+        fragment.as_deref(),
+        Some("/apps/app/QuickTask?recordEntity=mantle.order.OrderHeader&recordId=SO%201&recordTitle=Order%20SO%201")
+    );
 }

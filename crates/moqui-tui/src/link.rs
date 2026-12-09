@@ -193,6 +193,59 @@ pub struct ShellAction {
     pub url: String,
     /// The app it comes from.
     pub app: String,
+    /// A quick create kind offered only while the screen shown has a record (`requiresRecord`).
+    pub requires_record: bool,
+}
+
+/// A chip of the title line: what a `shell-indicator` provider answers for the user (the browser's app bar chips,
+/// `/shellIndicators`), as the organization Marble works in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Indicator {
+    pub key: String,
+    pub label: String,
+    /// The longer text: the message line says it when the chip is followed, and the palette lists it.
+    pub title: String,
+    /// The screen the chip opens (`/qapps/...`), or empty.
+    pub url: String,
+}
+
+/// The chips of a `/shellIndicators` answer, and the topic prefixes of the pushes on which they are asked again.
+pub fn indicators_of(value: &serde_json::Value) -> (Vec<Indicator>, Vec<String>) {
+    let text = |item: &serde_json::Value, name: &str| {
+        item.get(name)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let chips = value
+        .get("indicators")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| !text(item, "key").is_empty() && !text(item, "label").is_empty())
+                .map(|item| Indicator {
+                    key: text(item, "key"),
+                    label: text(item, "label"),
+                    title: text(item, "title"),
+                    url: text(item, "url"),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let prefixes = value
+        .get("refreshOn")
+        .and_then(serde_json::Value::as_array)
+        .map(|rules| {
+            rules
+                .iter()
+                .map(|rule| text(rule, "topicPrefix"))
+                .filter(|prefix| !prefix.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    (chips, prefixes)
 }
 
 /// A go-to chord of an app's `keymap` (`<key keys="g o" label="Orders" screen="..."/>`): the key after `g`, and the
@@ -678,13 +731,15 @@ impl FakeLink {
         self.answers().shell = shell;
     }
 
-    /// Answer `Json` calls to `url` with `value`: for these `parameters`, or for any with an empty map.
+    /// Answer `Json` calls to `url` with `value`: for these `parameters`, or for any with an empty map. A later answer
+    /// for the same parameters takes the earlier one's place.
     pub fn answer_json(&self, url: &str, parameters: BTreeMap<String, String>, value: serde_json::Value) {
-        self.answers()
-            .json
-            .entry(url.to_string())
-            .or_default()
-            .push((parameters, value));
+        let mut answers = self.answers();
+        let list = answers.json.entry(url.to_string()).or_default();
+        match list.iter_mut().find(|(asked, _)| *asked == parameters) {
+            Some(found) => found.1 = value,
+            None => list.push((parameters, value)),
+        }
     }
 
     pub fn answer_raw(&self, url: &str, body: RawBody) {

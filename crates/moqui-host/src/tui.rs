@@ -1468,15 +1468,17 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
         ] {
             for item in list(providers.and_then(|providers| providers.get(key))) {
                 let url = json_field(&item, "url");
-                // ShellAction carries no record context, so a record-required creation has no usable form here.
-                let needs_record = item.get("requiresRecord").and_then(serde_json::Value::as_bool) == Some(true);
-                if url.is_empty() || (key == "quickCreate" && needs_record) {
+                if url.is_empty() {
                     continue;
                 }
+                // a kind that needs a record is offered while the screen shown has one (its context), which it is sent
+                let requires_record = key == "quickCreate"
+                    && item.get("requiresRecord").and_then(serde_json::Value::as_bool) == Some(true);
                 out.push(ShellAction {
                     label: json_field(&item, "label"),
                     url,
                     app: title.clone(),
+                    requires_record,
                 });
             }
         }

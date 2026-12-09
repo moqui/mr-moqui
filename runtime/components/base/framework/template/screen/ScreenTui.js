@@ -1999,7 +1999,7 @@ ${items}$closeChildren();
             `$emit({t:"placeholder",id:$uid(${jsString(idOf(node))}),text:"include-content",url:String(${S.expandNoL10nExpr(attr(node, "location") || "")} || "")});\n`)
     };
 
-    // Elements a form, link or list macro reads for itself, and elements the terminal does not draw (context).
+    // Elements a form, link or list macro reads for itself, and elements the terminal does not draw.
     const formInternals = [
         "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
@@ -2007,8 +2007,7 @@ ${items}$closeChildren();
         "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
-        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree",
-        "context"
+        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"
     ];
     // chatter and record-files (IronStone R5), as the qvt client loads them: the subscreen the theme names
     // (STRT_CHATTER_SCREEN, STRT_RECORD_FILES_SCREEN) under the current app root, with the record, in a dynamic container,
@@ -2037,6 +2036,16 @@ ${items}$closeChildren();
 }
 `);
     const macros = Object.assign({}, T.noops(formInternals), overrides);
+    // The screen's record (the context element, as qvt's m-screen-context): not drawn; the terminal's quick create takes it,
+    // as the browser's + menu does (recordEntity, recordId, recordTitle), and offers the kinds that need a record. With no
+    // entity or id (an expression that comes to nothing) nothing is sent.
+    macros.context = stmt((node) => `{
+    const $value = (text) => (text && text !== "null" ? String(text) : "");
+    const $entity = $value(${S.expandNoL10nExpr(attr(node, "record-entity") || "")});
+    const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
+    if ($entity && $record) $emit({t:"context",id:$uid(${jsString(idOf(node))}),entity:$entity,record:$record,title:${attr(node, "title") ? `$value(${S.expandExpr(attr(node, "title"))})` : '""'}});
+}
+`);
     macros.chatter = stmt(recordPanel("STRT_CHATTER_SCREEN"));
     macros["record-files"] = stmt(recordPanel("STRT_RECORD_FILES_SCREEN"));
     const unnamed = S.allElements.filter((name) => !macros[name]);

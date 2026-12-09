@@ -42,6 +42,8 @@ pub enum Purpose {
     Palette,
     /// The title line's counters.
     Counts,
+    /// The title line's chips (`/shellIndicators`).
+    Indicators,
     /// A tree node's children, by tree id and node path.
     Tree(String),
     /// A user preference written (the drawer's state).

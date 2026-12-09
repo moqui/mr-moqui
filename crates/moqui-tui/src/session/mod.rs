@@ -49,6 +49,8 @@ use walk::RecordWalk;
 
 pub use lists::page_count_of;
 use overlays::filtered;
+#[cfg(feature = "ui")]
+pub(crate) use shell::terminal_url;
 pub use shell::{ColumnEntry, Columns, Editor, Menu, MenuAct, MenuEntry, Palette, PaletteRow, Prompt, PromptThen};
 pub use structure::{TreeNode, TreeState};
 
@@ -395,6 +397,10 @@ pub struct Session {
     /// The screen's declared actions that open a screen (`extActions` of its menu data, screen/ext.rs), for the drawer.
     ext_actions: Vec<ExtAction>,
     counts: BTreeMap<String, i64>,
+    /// The title line's chips (the `shell-indicator` providers' answer), and the topic prefixes of the pushes on which
+    /// they are asked again.
+    indicators: Vec<crate::link::Indicator>,
+    indicator_topics: Vec<String>,
     /// Files the server sent (exports), for the loop to save.
     downloads: Vec<RawBody>,
     /// Markdown text areas showing their preview (F4).
@@ -478,6 +484,8 @@ impl Session {
             deep_menu: Vec::new(),
             ext_actions: Vec::new(),
             counts: BTreeMap::new(),
+            indicators: Vec::new(),
+            indicator_topics: Vec::new(),
             downloads: Vec::new(),
             previews: BTreeSet::new(),
             area_tops: BTreeMap::new(),
@@ -571,6 +579,7 @@ impl Session {
             (Purpose::ValueUrl(field), Reply::Json(result)) => self.value_reply(&field, result),
             (Purpose::Palette, Reply::Json(result)) => self.palette_reply(result),
             (Purpose::Counts, Reply::Json(result)) => self.counts_reply(result),
+            (Purpose::Indicators, Reply::Json(result)) => self.indicators_reply(result),
             (Purpose::Tree(key), Reply::Json(result)) => self.tree_reply(&key, result),
             (Purpose::Component(id), Reply::Json(result)) => self.component_reply(&id, result),
             (Purpose::Menu, Reply::Json(result)) => self.menu_reply(result),
@@ -2312,6 +2321,7 @@ impl Session {
             self.set_timer(Timer::Counts, Instant::now() + self.counts_every());
         }
         self.shell = shell;
+        self.read_indicators();
     }
 
     // ---- focus ----

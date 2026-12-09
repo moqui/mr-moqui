@@ -3121,6 +3121,37 @@ fn a_list_add_row_is_a_form_after_the_list_and_takes_the_focus_field() {
     assert_eq!(form.focus_field, "Counts.quantity.last", "{body}");
 }
 
+/// Round 2 (plans/MR-Upgrade-Framework.md): a `context` element reaches the terminal as its record (entity, id, the title
+/// expanded) for quick create; one whose id comes to nothing sends nothing, and neither draws.
+#[test]
+fn a_screen_context_reaches_the_terminal_as_its_record() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("shell.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let records: Vec<&Json> = doc["c"]
+        .as_array()
+        .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("context")).collect())
+        .unwrap_or_default();
+    assert_eq!(records.len(), 1, "{body}");
+    assert_eq!(records[0]["entity"], json!("moqui.test.Order"), "{body}");
+    assert_eq!(records[0]["record"], json!("SO10023"), "{body}");
+    assert_eq!(records[0]["title"], json!("Order {{x}} & more"), "{body}");
+    let model = client_model(&body);
+    assert!(
+        model
+            .c
+            .iter()
+            .any(|node| matches!(node, moqui_tui::Node::Context { record, .. } if record == "SO10023")),
+        "{body}"
+    );
+}
+
 /// F2: the `shortcut` of a link, a container-dialog, a dynamic-dialog and a submit reaches the terminal's model, and its
 /// index keeps each key with its scope: the screen's, the dialog's submit, the button menu's item; a key that is not one
 /// character is dropped, and a list row's is not a key of the screen.

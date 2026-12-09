@@ -1078,6 +1078,7 @@ fn place_one(node: &Node, ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
                 }],
             }
         }
+        Node::Context { .. } => Vec::new(),
         Node::Placeholder { id, text, url } => vec![Piece::Placeholder {
             id: id.clone(),
             text: text.clone(),

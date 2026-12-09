@@ -88,28 +88,29 @@ fn a_navigation_attachment_keeps_the_screen_and_saves_the_original_bytes() {
     assert_eq!(session.model(), &model);
 }
 
+/// A quick create kind that needs a record is kept, marked, for the session to offer only on a screen with a record
+/// (round 2: the terminal sends the screen's context record, as the browser's + does).
 #[test]
-fn context_free_quick_create_leaves_out_record_required_actions() {
+fn quick_create_keeps_record_required_kinds_marked() {
     let data = serde_json::json!({"apps": [{"title": "Commons", "path": "/qapps/Commons", "providers": {
         "quickCreate": [
             {"label": "Task", "url": "/qapps/Commons/QuickCreate?kind=task", "requiresRecord": false},
             {"label": "Activity", "url": "/qapps/Commons/QuickCreate?kind=activity", "requiresRecord": true},
             {"label": "Note", "url": "/qapps/Commons/QuickCreate?kind=note"}
-        ]
+        ],
+        "paletteActions": [{"label": "Find", "url": "/qapps/Commons/Find", "requiresRecord": true}]
     }}]});
     let mut shell = ShellInfo::default();
     shell_values(&data, &mut shell);
-    let choices: Vec<(&str, &str)> = shell
+    let choices: Vec<(&str, bool)> = shell
         .quick_create
         .iter()
-        .map(|action| (action.label.as_str(), action.url.as_str()))
+        .map(|action| (action.label.as_str(), action.requires_record))
         .collect();
-    assert_eq!(
-        choices,
-        [
-            ("Task", "/qapps/Commons/QuickCreate?kind=task"),
-            ("Note", "/qapps/Commons/QuickCreate?kind=note")
-        ]
+    assert_eq!(choices, [("Task", false), ("Activity", true), ("Note", false)]);
+    assert!(
+        !shell.actions[0].requires_record,
+        "only a quick create kind needs a record"
     );
 }
 
