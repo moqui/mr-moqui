@@ -687,6 +687,12 @@ task_test_clients() {
             suite "cargo test in $dir --features phone" cargo test --manifest-path "$dir/Cargo.toml" --workspace \
                 --features moqui-mobile/phone ${cargo_args[@]+"${cargo_args[@]}"}
         fi
+        if [ "$name" = tauri ]; then
+            # speech on the device (plans/Machine-Learning.md §2.10): the commands on moqui-client's speech, as the desktop
+            # app builds them; the run above has their stub
+            suite "cargo test in $dir --features speech" cargo test --manifest-path "$dir/Cargo.toml" \
+                --features speech ${cargo_args[@]+"${cargo_args[@]}"}
+        fi
     done
     suite_summary test-clients
 }

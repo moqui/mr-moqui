@@ -19,7 +19,7 @@ use std::path::Path;
 
 use moqui_client::assets::SFRAME_WORKER;
 
-use super::{named_device, shell_assets};
+use super::{named_device, shell_assets, speech_scripts};
 
 #[test]
 fn the_repository_shell_has_its_page_scripts_and_libraries() {
@@ -33,6 +33,7 @@ fn the_repository_shell_has_its_page_scripts_and_libraries() {
         "/js/WebrootCall.js",
         "/js/WebrootCall.render.js",
         "/js/WebrootCallKeys.js",
+        "/js/WebrootSpeech.js",
     ] {
         assert!(body.contains(script), "{script}");
     }
@@ -92,4 +93,18 @@ fn the_device_is_named_for_its_os_not_its_host() {
     if !host.is_empty() {
         assert!(!super::device_name().contains(host), "{host}");
     }
+}
+
+/// plans/Machine-Learning.md §2.10: speech on the device runs the framework's model scripts the app carries, the
+/// repository's in a development run and the bundle's staged copy (`shell-assets/ml/`) otherwise.
+#[test]
+fn speech_runs_the_frameworks_model_scripts_the_app_carries() {
+    let dev = speech_scripts(true, Path::new("/nowhere"));
+    for file in ["catalog.json", "qwen3_asr.js", "qwen3_tts.js", "lib/transformer.js"] {
+        assert!(dev.join(file).is_file(), "{file} in {}", dev.display());
+    }
+    assert_eq!(
+        speech_scripts(false, Path::new("/opt/app/resources")),
+        Path::new("/opt/app/resources/shell-assets/ml")
+    );
 }

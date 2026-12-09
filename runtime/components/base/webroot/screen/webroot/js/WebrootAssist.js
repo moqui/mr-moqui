@@ -1257,11 +1257,14 @@
             if (ids.length) params.attachments = ids;
             return params;
         },
-        // How the composer dictates: "transcribe" (recorded and sent to the server's model), "browser" (the browser's speech API,
-        // only when the admin allows it and there is no transcription model), or null (no button).
+        // How the composer dictates, in the order of plans/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
+        // device's own model, moqui.speech, where the app has one downloaded), "transcribe" (recorded and sent to the server's
+        // model), "browser" (the browser's speech API, only when the admin allows it and there is no transcription model), or
+        // null (no button).
         dictationMode(features, env) {
             const f = features || {};
             const e = env || {};
+            if (e.device && e.mediaRecorder) return "device";
             if (f.transcribe) return e.mediaRecorder ? "transcribe" : null;
             return f.browserDictation && e.speech ? "browser" : null;
         },
@@ -2826,8 +2829,15 @@
             if (assist.pageAiOff(root.document)) return null;
             const features = S().available ? assist.features() : {};
             const nav = root.navigator;
+            // whether this device has its own speech to text model (moqui.speech, the apps' shell), asked once
+            const speech = moqui.speech;
+            if (speech && S().deviceDictation === undefined) {
+                S().deviceDictation = false;
+                speech.how("transcribe").then((way) => { S().deviceDictation = way === "device"; }, () => {});
+            }
             return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe }),
-                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition) });
+                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition),
+                    device: !!S().deviceDictation });
         },
         // the page's language ("en"), for transcribe and the browser's recognizer
         language() {
@@ -2837,11 +2847,12 @@
         toggleDictation() {
             if (S().dictation.recording) { assist.stopDictation(); return; }
             const mode = assist.dictationNow();
-            if (mode === "transcribe") assist.record();
+            if (mode === "transcribe" || mode === "device") assist.record(mode);
             else if (mode === "browser") assist.listen();
         },
-        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe; the text goes into the draft
-        record() {
+        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe (or this device's model); the text goes
+        // into the draft
+        record(mode) {
             const dictation = S().dictation;
             const max = assist.limits().maxAudioBytes;
             root.navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
@@ -2860,7 +2871,9 @@
                     dictation.recording = false;
                     assist.recorder = null;
                     const type = String(recorder.mimeType || "audio/webm").split(";")[0];
-                    if (chunks.length) assist.transcribe(new root.Blob(chunks, { type }), type);
+                    if (!chunks.length) return;
+                    if (mode === "device") assist.transcribeOnDevice(new root.Blob(chunks, { type }));
+                    else assist.transcribe(new root.Blob(chunks, { type }), type);
                 };
                 assist.recorder = recorder;
                 dictation.recording = true;
@@ -2882,6 +2895,22 @@
             }, (err) => {
                 dictation.busy = false;
                 if (!assist.turnOff("transcribe", err)) S().error = assist.labels.dictationFailed + (err.errors ? ": " + err.errors : "");
+            });
+        },
+        // a recording's text by this device's own model (moqui.speech); one that fails turns the device off for the drawer, so
+        // the next dictation goes to the server
+        transcribeOnDevice(blob) {
+            const dictation = S().dictation;
+            dictation.busy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase();
+            return moqui.speech.transcribe(blob, { language: language || null }).then((heard) => {
+                dictation.busy = false;
+                S().draft = assist.insertDictation(S().draft, heard.text);
+                assist.focusComposer();
+            }, (err) => {
+                dictation.busy = false;
+                S().deviceDictation = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
             });
         },
         // the browser's speech API (sends the audio to the browser's vendor; only when the admin allows it)

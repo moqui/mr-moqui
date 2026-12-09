@@ -76,7 +76,9 @@ along with this software (see the LICENSE.md file). If not, see
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
         the pre-actions below. simSync: whether the phone APK may sync its SIM texts to the server (chat@sim-sync,
-        plans/archive/Comms-Messaging2.md §2). 401 without a user. -->
+        plans/archive/Comms-Messaging2.md §2). speech {gateway, browserDictation}: whether the gateway (and with it its audio routes)
+        is on, and llm-facade/assist@browser-dictation, which the apps' moqui.speech reads after the device's own model
+        (plans/Machine-Learning.md §2.10). 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -111,6 +113,10 @@ along with this software (see the LICENSE.md file). If not, see
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
+                // the server's speech for the apps' moqui.speech (plans/Machine-Learning.md §2.10), after the device's own model:
+                // the gateway's audio routes (aliases transcribe and speak), and whether the browser's speech API may stand in
+                const confOn = (name) => String(ec.factory.getConfValue(name) || '').trim().toLowerCase() === 'true'
+                features.speech = { gateway: confOn('llm-facade/gateway@enabled'), browserDictation: confOn('llm-facade/assist@browser-dictation') }
                 // the LAN path's pin and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
                 // name, and never uses a local address without them; the service answers a device key's request alone
                 const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}

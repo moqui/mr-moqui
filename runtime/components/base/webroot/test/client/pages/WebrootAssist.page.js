@@ -748,7 +748,7 @@ test("attachments: checked against the limits (count, size, type patterns) befor
     assert.deepEqual([row.key, row.files[0].attachmentId, row.files[0].ref], ["U1", "100123", "F100123"]);
 });
 
-test("dictation: the server's transcription first, the browser's speech API only when the admin allows it and there is none", () => {
+test("dictation: this device's model first, then the server's transcription, the browser's speech API only when the admin allows it and there is none", () => {
     const both = { mediaRecorder: true, speech: true };
     assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, both), "transcribe");
     assert.equal(assist.dictationMode({ transcribe: false, browserDictation: true }, both), "browser");
@@ -756,6 +756,10 @@ test("dictation: the server's transcription first, the browser's speech API only
     assert.equal(assist.dictationMode({ transcribe: true }, { mediaRecorder: false, speech: true }), null, "with a model, never the browser's API");
     assert.equal(assist.dictationMode({ browserDictation: true }, { speech: false }), null);
     assert.equal(assist.dictationMode(null, both), null);
+    // plans/Machine-Learning.md §2.10: the device's own model first, then the server's, then the browser's where allowed
+    assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, Object.assign({ device: true }, both)), "device");
+    assert.equal(assist.dictationMode({}, { device: true, mediaRecorder: true }), "device", "no model on the server");
+    assert.equal(assist.dictationMode({ transcribe: true }, { device: true, mediaRecorder: false }), null, "no recorder, no device dictation");
     assert.equal(assist.insertDictation("", " open orders "), "open orders");
     assert.equal(assist.insertDictation("Show", "open orders"), "Show open orders");
     assert.equal(assist.insertDictation("Show ", "open orders"), "Show open orders");

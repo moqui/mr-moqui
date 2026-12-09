@@ -155,6 +155,10 @@ feature("an app signed in with its device key registers its FCM token, tied to t
         stored.visitId == null
         config.server.features.nativePush.providers.includes("fcm")
         config.server.features.nativePush.registered == true
+        // what the apps' moqui.speech reads after the device's own model (plans/Machine-Learning.md §2.10): the conf's
+        // defaults, the gateway off and no browser speech API
+        config.server.features.speech.gateway == false
+        config.server.features.speech.browserDictation == false
         second.status == 200
         old == null
         now.loginKey == phone.hash

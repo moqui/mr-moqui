@@ -518,6 +518,30 @@ beside them, three levels down (a link to a file elsewhere is no file of the mod
 settings' `working_memory_mb`, else 256 MiB. Its spec is kept while its row and the size and time of its location,
 directory and script are unchanged; the session hashes the script bytes it runs at every open.
 
+## On the desktop
+
+The desktop app with its own node runs everything here in the node, in process. As a client of a server (no node
+started) it runs the framework's speech models itself for dictation and reading aloud (plans §2.10, M9;
+`crates/moqui-client/src/speech`, the commands in moqui-client-tauri's `speech`): the same engine, catalog and store
+with no facade, conf or database. Its scripts are the framework's `ml/` staged with the app's shell, only the catalog's
+`stt` and `tts` models with the framework's scripts are offered, and the models live in the app's data directory
+(`models/`), downloaded only when the person agrees in the shell (the size, licence and attribution shown first) and
+fetched over the client's own HTTP client, https only, resumed and checked as `moqui models fetch` does. The engine
+takes two session threads, keeps a model loaded for 10 minutes, picks its device by `auto`, and shuts down with the app.
+How the shell chooses between it, the server's gateway and the browser is [Desktop-Client, Speech on this
+computer](../ui/Desktop-Client.md#speech-on-this-computer).
+
+Measured on 2026-12-09 (`cargo test -p moqui-client --features speech --lib speech -- --ignored --nocapture`: the
+catalog's settings, `q8_0` on candle's CPU, an AMD Ryzen 9 9900X, 12 cores, Linux), the call the desktop's commands make:
+
+| | First call (the model loads) | Warm |
+| --- | --- | --- |
+| Dictation: 9.7 s of speech (`testdata/audio/fogg16k.wav`) by Qwen3-ASR | 6.0 s (RTF 0.62) | 1.6 s (RTF 0.16) |
+| Read aloud: two sentences (17 words), 6.5 s of speech, by Qwen3-TTS (`ryan`) | 10.2 s, first audio at 5.2 s | 5.1 s (RTF 0.78), first audio at 280 ms |
+
+The text came back right in both rounds. A warm read-aloud keeps ahead of its playback, so the shell's pieces play
+without a gap after the first.
+
 ## Hardware
 
 System's Built-in page shows what the server found: the CPU's model, physical and logical cores and SIMD features

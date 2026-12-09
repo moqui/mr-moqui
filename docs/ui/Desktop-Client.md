@@ -277,6 +277,42 @@ Maps screen.
   memory for the account and revision only: the URL carries no account, so after a switch the same URL is another
   account's.
 
+## Speech on this computer
+
+Dictation and reading aloud with no server ([Machine-Learning](../../plans/Machine-Learning.md) §2.10, M9): the built-in
+engine (`moqui_client::speech`, on moqui-ml with its script engine) runs the framework's speech models in the app's
+process, with no node started. The desktop app's default build has it (its `speech` feature, moqui-client-tauri's);
+the node modes run the same engine in the node ([Built-In-Models](../ai/Built-In-Models.md)).
+
+- **Scripts** are the framework's model scripts and their catalog (`runtime/components/base/framework/ml`), staged with
+  the shell's files as `shell-assets/ml/` (`./moq desktop build`), so they are the app's version; a development run reads
+  the repository's. Only the catalog's speech models (`stt`, `tts`) whose script is the framework's are offered:
+  Qwen3-ASR and Qwen3-TTS, which run at `q8_0` on candle's CPU as the catalog sets them (on macOS Accelerate and Metal,
+  which `auto` picks).
+- **Models** are kept in the app's data directory (`models/` under `~/.local/share/org.moqui.desktop` on Linux,
+  `~/Library/Application Support/org.moqui.desktop` on macOS), in `hf download`'s layout. A model is downloaded only when
+  the person asks, in the account menu's **Speech on this computer**, after a dialog with its size, its licence and whom
+  it credits (and its publisher's notice); the download is resumed, each file checked by size and SHA-256 against the
+  catalog, https only, over the client's TLS. Never a script. Remove deletes it.
+- **The engine** starts at the first call, two session threads (one model of each kind), a model kept loaded for 10
+  minutes after its last use; the app's quit stops a download (kept for a resume) and shuts the engine down.
+- **Commands** (the shell's alone, with its nonce, `moquiDesktop.speech`; `moqui_client_tauri::speech`):
+  `speech_models` (`list`, `download`, `cancel`, `remove`: `{built, models}`, each model's id, mode, name, size,
+  state, licence, attribution and voices, never a path), `speech_transcribe` (16-bit 16 kHz mono samples in base64, at
+  most 5 minutes, and a language: `{text, language, model, audioMs, millis}`) and `speech_speak` (a text of at most 2,000
+  characters and a voice of the model's: a 24 kHz WAV in base64). A build without the feature answers `built: false`.
+- **`moqui.speech`** (`js/WebrootSpeech.js`, loaded by the shell) picks for each call, in order: this computer's model
+  when one of the kind is downloaded; the server's speech, through its gateway's `/llm/v1/audio/transcriptions` and
+  `/llm/v1/audio/speech` with the aliases `transcribe` and `speak`, when the client config says the gateway is on
+  (`server.features.speech.gateway`) and it has not refused this session (the host adds the account's key as the
+  bearer for those two paths only, `moqui_client::proxy::GATEWAY_SPEECH`); and the browser's speech API only where the
+  server's `llm-facade/assist@browser-dictation` allows it (`server.features.speech.browserDictation`, off by default:
+  the audio may go to the vendor). A recording is decoded and resampled in the page to 16 kHz (a WAV for the server); a
+  long text is read a sentence or so at a time, the next made while one plays.
+- **Where it is used:** Chat's composer has Dictate (its text goes into the composer, never sent by itself) and a
+  message's menu Read aloud, where the page has `moqui.speech`; the Assist drawer's dictation takes this device's model
+  first where the page has one.
+
 ## The server's sync contracts
 
 What `clientApi` 4 adds on the server for a client that keeps data offline (MD5 stage 2; the client's use of them is
@@ -832,6 +868,13 @@ All of these are framework tests in the regression suite, run while working on t
   `scripts/check-android.sh` for the Android build.
 - `cd crates/moqui-desktop && cargo test`: the schemes, offline answers, pushes, the
   mirror, modes, the outbox and flusher, windows.
+- `cargo test -p moqui-client --features speech --lib speech`: speech on the device with fake model scripts on the
+  real engine (the catalog's speech models offered, dictation, reading aloud in a voice, a download checked, cancelled
+  and removed, the shutdown) and the gateway's bearer (`proxy::tests`); with `-- --ignored --nocapture` and the real
+  models in `runtime/models`, one dictation and one read-aloud timed. `./moq test-clients tauri` runs the commands'
+  tests with and without the feature. `moqui test-client webroot --spec WebrootSpeech`: `moqui.speech`'s order of
+  choice, a server refusal passed by, the recording sent to the device and to the gateway, and a long text read in
+  pieces.
 - `moqui test-client webroot --offline`: MoquiLib's drafts and connection, WebrootChat's host outbox and import, its
   notification rules and missed rooms; m-map's package mode (`WebrootMap`) and the offline Maps screen with the shell's
   Maps entry (`ShellMapsOffline`).

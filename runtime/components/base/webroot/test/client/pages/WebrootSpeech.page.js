@@ -1,0 +1,151 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+// moqui.speech (js/WebrootSpeech.js), in the page: a stand-in host's speech (window.moquiDesktop.speech) and a stand-in
+// fetch for the server's gateway.
+"use strict";
+const speech = moqui.speech;
+
+// the host's speech: its models, and what it was asked
+const asked = [];
+let deviceModels = [];
+const device = {
+    models: () => Promise.resolve({ built: true, models: deviceModels }),
+    download: (id) => { asked.push(["download", id]); return Promise.resolve({ built: true, models: deviceModels }); },
+    cancel: (id) => { asked.push(["cancel", id]); return Promise.resolve({}); },
+    remove: (id) => { asked.push(["remove", id]); return Promise.resolve({}); },
+    transcribe: (audio, language) => { asked.push(["transcribe", audio.length, language]); return Promise.resolve({ text: "heard on the device" }); },
+    speak: (text, voice) => {
+        asked.push(["speak", text, voice]);
+        return Promise.resolve({ audio: speech.base64Of(speech.wav16(new Float32Array(240), 24000)), rate: 24000 });
+    }
+};
+const model = (id, mode, state) => ({ id, mode, state, name: id, bytes: 10, done: 0, licence: { code: "Apache-2.0", weights: "Apache-2.0" }, attribution: "x" });
+
+// the server's gateway: each request's path and body, answered by status
+const fetched = [];
+let gatewayStatus = 200;
+const realFetch = window.fetch;
+window.fetch = (path, init) => {
+    fetched.push({ path: String(path), body: init && init.body });
+    if (gatewayStatus !== 200) return Promise.resolve(new Response(JSON.stringify({ error: { message: "no alias speak" } }), { status: gatewayStatus }));
+    if (String(path).endsWith("/transcriptions")) return Promise.resolve(new Response(JSON.stringify({ text: " heard on the server " }), { status: 200 }));
+    return Promise.resolve(new Response(speech.wav16(new Float32Array(240), 24000), { status: 200 }));
+};
+
+// a recording the browser decodes: half a second of a 440 Hz tone at 48 kHz, as a WAV
+const tone = () => {
+    const samples = new Float32Array(24000);
+    for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin((2 * Math.PI * 440 * i) / 48000);
+    return new Blob([speech.wav16(samples, 48000)], { type: "audio/wav" });
+};
+
+test("the order of choice: the device's model, then the server's speech, then the browser's only where allowed", () => {
+    assert.equal(speech.choose({ device: true, server: true, browser: true, browserAllowed: true }), "device");
+    assert.equal(speech.choose({ device: false, server: true, browser: true, browserAllowed: true }), "server");
+    assert.equal(speech.choose({ device: false, server: false, browser: true, browserAllowed: true }), "browser");
+    assert.equal(speech.choose({ device: false, server: false, browser: true, browserAllowed: false }), null, "the browser's API only where the conf allows it");
+    assert.equal(speech.choose({ device: false, server: false, browser: false, browserAllowed: true }), null);
+    assert.equal(speech.choose(null), null);
+});
+
+test("how each kind is done follows the device's models, the server's config and its refusals", async () => {
+    delete window.moquiDesktop;
+    speech.configure({ gateway: false, browserDictation: false });
+    await speech.models();
+    assert.equal(await speech.how("transcribe"), null, "no host, no gateway, no browser allowed");
+    assert.equal(speech.onDevice(), false);
+    speech.configure({ gateway: true });
+    assert.equal(await speech.how("speak"), "server");
+
+    window.moquiDesktop = { speech: device };
+    deviceModels = [model("asr", "stt", "present"), model("tts", "tts", "missing")];
+    await speech.models();
+    assert.equal(speech.onDevice(), true);
+    assert.equal(await speech.how("transcribe"), "device", "a model downloaded here comes first");
+    assert.equal(await speech.how("speak"), "server", "not downloaded: the server's");
+
+    // the server refuses (no alias): the browser's only where allowed, and the device's model still first
+    speech.configure({ gateway: true, browserDictation: false });
+    gatewayStatus = 404;
+    await assert.rejects(() => speech.speak("Hello.").done);
+    assert.equal(await speech.how("speak"), null, "refused this session, and the browser's is not allowed");
+    speech.configure({ gateway: true, browserDictation: true });
+    gatewayStatus = 200;
+    assert.equal(await speech.how("speak"), "server", "a new config asks the server again");
+});
+
+test("a recording goes to the device as 16 kHz samples, or to the server as a WAV with the transcribe alias", async () => {
+    window.moquiDesktop = { speech: device };
+    speech.configure({ gateway: true });
+    deviceModels = [model("asr", "stt", "present")];
+    await speech.models();
+    asked.length = 0;
+    const local = await speech.transcribe(tone(), { language: "en" });
+    assert.deepEqual(local, { text: "heard on the device", via: "device" });
+    const [, length, language] = asked[0];
+    // 0.5 s at 16 kHz, 16-bit, in base64
+    assert.ok(Math.abs(length - Math.ceil((8000 * 2) / 3) * 4) <= 8, "base64 of 8,000 samples: " + length);
+    assert.equal(language, "en");
+
+    deviceModels = [model("asr", "stt", "partial")];
+    await speech.models();
+    fetched.length = 0;
+    const remote = await speech.transcribe(tone(), {});
+    assert.deepEqual(remote, { text: "heard on the server", via: "server" });
+    assert.equal(fetched[0].path, "/llm/v1/audio/transcriptions");
+    const form = fetched[0].body;
+    assert.equal(form.get("model"), "transcribe");
+    const file = form.get("file");
+    assert.equal(file.type, "audio/wav");
+    const head = new Uint8Array(await file.arrayBuffer());
+    assert.equal(String.fromCharCode(...head.slice(0, 4)), "RIFF");
+    assert.equal(new DataView(head.buffer).getUint32(24, true), 16000);
+});
+
+test("a long text is read a piece at a time, each made on the device while the one before plays", async () => {
+    assert.deepEqual(speech.pieces("One. Two!  Three?", 8), ["One.", "Two!", "Three?"]);
+    assert.deepEqual(speech.pieces("One. Two. Three.", 100), ["One. Two. Three."]);
+    const long = speech.pieces("word ".repeat(100), 50);
+    assert.ok(long.length >= 10 && long.every((piece) => piece.length <= 50), JSON.stringify(long));
+
+    // the page's audio stands in: each buffer decodes and ends at once
+    const RealContext = window.AudioContext;
+    const played = [];
+    window.AudioContext = function () {
+        return {
+            decodeAudioData: (buffer) => Promise.resolve({ length: buffer.byteLength }),
+            createBufferSource: () => {
+                const source = { connect() {}, start() { played.push(source.buffer.length); setTimeout(() => source.onended && source.onended(), 0); }, stop() {} };
+                return source;
+            },
+            destination: {},
+            close: () => Promise.resolve()
+        };
+    };
+    try {
+        window.moquiDesktop = { speech: device };
+        deviceModels = [model("tts", "tts", "present")];
+        await speech.models();
+        asked.length = 0;
+        const reading = speech.speak("First sentence here. " + "Second one follows it. ".repeat(20), { voice: "ryan" });
+        await reading.done;
+        assert.equal(reading.via, "device");
+        const spoken = asked.filter((call) => call[0] === "speak");
+        assert.ok(spoken.length >= 2, "pieces: " + spoken.length);
+        assert.ok(spoken.every((call) => call[2] === "ryan" && call[1].length <= 280));
+        assert.equal(played.length, spoken.length, "each piece played");
+    } finally {
+        window.AudioContext = RealContext;
+    }
+});
+
+test("the models' changes go to the host and are read again", async () => {
+    window.moquiDesktop = { speech: device };
+    asked.length = 0;
+    await speech.download("asr");
+    await speech.remove("tts");
+    await speech.cancel("asr");
+    assert.deepEqual(asked, [["download", "asr"], ["remove", "tts"], ["cancel", "asr"]]);
+    delete window.moquiDesktop;
+    await assert.rejects(() => speech.download("asr"));
+    window.fetch = realFetch;
+});
