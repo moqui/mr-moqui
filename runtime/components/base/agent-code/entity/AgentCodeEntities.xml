@@ -1303,6 +1303,65 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <index name="AGT_EVAL_PROPOSAL" unique="true"><index-field name="proposalId"/></index>
     </entity>
+    <entity entity-name="AgentLandingQueue" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One landing queue per target (plan 04 §3): the queue lock, the next sequence and the publish
+            fence. Projects that map to one host repository and ref share it.</description>
+        <field name="repositoryId" type="text-medium" is-pk="true"/>
+        <field name="targetRef" type="text-medium" is-pk="true"/>
+        <field name="nextSeq" type="number-integer"/>
+        <field name="publishFence" type="number-integer"/>
+        <field name="tipCommitId" type="text-medium"><description>The last commit this queue landed.</description></field>
+        <field name="lastUpdated" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentLandingRequest" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One landing request (plan 04 §3). States AglrQueued, AglrBuilding, AglrVerifying,
+            AglrPublishing, AglrUnknown, AglrLanded, AglrRefused, AglrFailed and AglrCancelled.</description>
+        <field name="landingId" type="id" is-pk="true"/>
+        <field name="projectId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="workRootId" type="id"/>
+        <field name="requestedByUserId" type="id"/>
+        <field name="repositoryId" type="text-medium"/>
+        <field name="targetRef" type="text-medium"/>
+        <field name="queueSeq" type="number-integer"/>
+        <field name="requestKey" type="text-medium"/>
+        <field name="statusId" type="text-short"/>
+        <field name="checkpointId" type="id"/>
+        <field name="sourceWorktreeTreeHash" type="text-medium"/>
+        <field name="ownershipDigest" type="text-medium"/>
+        <field name="operationIdsJson" type="text-very-long"/>
+        <field name="attempt" type="number-integer"/>
+        <field name="predecessorLandingId" type="id"/>
+        <field name="batchId" type="id"/>
+        <field name="expectedBaseCommitId" type="text-medium"/>
+        <field name="policySourceCommitId" type="text-medium"/>
+        <field name="landingAttemptId" type="text-medium"/>
+        <field name="fenceGeneration" type="number-integer"/>
+        <field name="candidateRef" type="text-medium"/>
+        <field name="candidateCommitId" type="text-medium"/>
+        <field name="candidateTreeHash" type="text-medium"/>
+        <field name="checkSpecDigest" type="text-medium"/>
+        <field name="pipelineRunId" type="id"/>
+        <field name="receiptId" type="text-medium"/>
+        <field name="approvedDigest" type="text-medium"/>
+        <field name="approvedBy" type="id"/>
+        <field name="approvedDate" type="date-time"/>
+        <field name="publishFence" type="number-integer"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="reasonJson" type="text-long"/>
+        <index name="AGT_LANDING_SEQ" unique="true"><index-field name="repositoryId"/><index-field name="targetRef"/><index-field name="queueSeq"/></index>
+        <index name="AGT_LANDING_KEY" unique="true"><index-field name="repositoryId"/><index-field name="targetRef"/><index-field name="requestKey"/></index>
+    </entity>
+    <entity entity-name="AgentLandingReservation" package="moqui.agent.code" use="transactional" cache="never">
+        <description>An operation id reserved by an open landing request on one target (plan 04 §3).</description>
+        <field name="repositoryId" type="text-medium" is-pk="true"/>
+        <field name="targetRef" type="text-medium" is-pk="true"/>
+        <field name="operationId" type="text-medium" is-pk="true"/>
+        <field name="landingId" type="id"/>
+    </entity>
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>

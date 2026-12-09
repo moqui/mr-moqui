@@ -40,6 +40,7 @@ pub mod host;
 pub mod improve;
 pub mod kube;
 pub mod labnotes;
+pub mod landing;
 pub mod limits;
 pub mod link;
 pub mod memory;
@@ -145,6 +146,8 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
 mod cost_compute_tests;
 #[cfg(test)]
 mod improve_tests;
+#[cfg(test)]
+mod landing_tests;
 #[cfg(test)]
 mod limits_tests;
 #[cfg(test)]
