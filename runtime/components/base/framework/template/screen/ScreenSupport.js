@@ -869,9 +869,17 @@ return $out;
         return chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0]) ? chars[0] : "";
     };
 
+    // A form-single field whose widgets only show a value (display, display-entity, an anchor link): under compact density the
+    // qvt client draws it as label and value text, and a run of them flows into columns (plans/MR-Upgrade-Framework.md F1).
+    const SHOWS_ONLY = new Set(["display", "display-entity"]);
+    const showsOnly = (sub) => {
+        const widgets = (sub && sub.children || []).filter((kid) => kid.name && kid.name !== "set" && kid.name !== "visible-when" && kid.name !== "require-when");
+        return widgets.length > 0 && widgets.every((kid) => SHOWS_ONLY.has(kid.name) || (kid.name === "link" && attr(kid, "link-type") === "anchor"));
+    };
+
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, showsOnly
     };
 })

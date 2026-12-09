@@ -53,7 +53,7 @@ return function render(_ctx, _cache) {
             "fields-initial": {'day':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9862720f1938adc5'],_ctx.$mq.str(_ctx.$scope['day'])),'clock':_ctx.$mq.dflt(_ctx.$scope['mqPlain_6e3bc21af98e07d7'],_ctx.$mq.str(_ctx.$scope['clock'])),'clock_display':_ctx.$mq.str(_ctx.$scope['clock']),'dateText':_ctx.$mq.dflt(_ctx.$scope['mqPlain_6296d76cdefd7296'],_ctx.$mq.str(_ctx.$scope['dateText'])),'lookup':_ctx.$mq.cur(_ctx.$scope['lookup'],false,''),'moquiFormName':'Edit'}
           }, {
             default: _withCtx((formProps) => [
-              _createElementVNode("div", { class: "q-ma-sm" }, [
+              _createElementVNode("div", { class: "q-ma-sm m-field-ro" }, [
                 _createVNode(_component_m_display, {
                   name: "clock",
                   "label-wrapper": "",

@@ -42,10 +42,11 @@ return function render(_ctx, _cache) {
                 "fields-initial": {'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_541ae8f3787c841b'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'status':_ctx.$mq.cur(_ctx.$scope['status'],false,''),'price':_ctx.$mq.dflt(_ctx.$scope['mqPlain_8feffd86b3edf876'],_ctx.$mq.str(_ctx.$scope['price'])),'price_display':_ctx.$mq.fmt(_ctx.$scope['price'],'#,##0.00'),'enabled':_ctx.$mq.cur(_ctx.$scope['enabled'],true,'').filter((value) => ([{value:'Y',label:_ctx.ec.l10n.localize('Enabled')}]).some((item) => item.value === value)),'enabledOn':_ctx.$mq.cur(_ctx.$scope['enabledOn'],true,'').filter((value) => ([{value:'Y',label:_ctx.ec.l10n.localize('Enabled on')}]).some((item) => item.value === value)),'selectedFlags':_ctx.$mq.cur(_ctx.$scope['selectedFlags'],true,'').filter((value) => ([{value:'A',label:_ctx.ec.l10n.localize('A')},{value:'B',label:_ctx.ec.l10n.localize('B')}]).some((item) => item.value === value)),'missingFlags':_ctx.$mq.cur(_ctx.$scope['missingFlags'],true,'B').filter((value) => ([{value:'A',label:_ctx.ec.l10n.localize('A')},{value:'B',label:_ctx.ec.l10n.localize('B')}]).some((item) => item.value === value)),'mode':((_ctx.status == 'ACTIVE')?_ctx.$mq.dflt(_ctx.$scope['mqPlain_20fb1963fb63fe1a'],_ctx.$mq.str(_ctx.$scope['mode'])):_ctx.$mq.dflt(_ctx.$scope['mqPlain_e971d0cef3f41c5a'],_ctx.$mq.str(_ctx.$scope['mode']))),'mode_display':((_ctx.status == 'ACTIVE')?_ctx.ec.resource.expand('is active: ${name}',{'name':()=>(_ctx.name)}):_ctx.ec.l10n.localize('not active')),'moquiFormName':'ItemForm'}
               }, {
                 default: _withCtx((formProps) => [
-                  _createElementVNode("div", { class: "q-ma-sm" }, [
+                  _createElementVNode("div", { class: "q-ma-sm m-field-ro" }, [
                     _createVNode(_component_m_display, {
                       name: "itemId",
                       "label-wrapper": "",
+                      class: "m-id",
                       id: "ItemForm_itemId_display",
                       label: _ctx.ec.l10n.localize('Item ID'),
                       modelValue: formProps.fields.itemId,
@@ -76,7 +77,7 @@ return function render(_ctx, _cache) {
                       "onUpdate:modelValue": $event => ((formProps.fields.status) = $event)
                     }, null, 8, ["label", "options", "modelValue", "onUpdate:modelValue"])
                   ]),
-                  _createElementVNode("div", { class: "q-ma-sm" }, [
+                  _createElementVNode("div", { class: "q-ma-sm m-field-ro" }, [
                     _createVNode(_component_m_display, {
                       name: "price",
                       "label-wrapper": "",
@@ -131,7 +132,7 @@ return function render(_ctx, _cache) {
                   ((_ctx.status == 'ACTIVE'))
                     ? (_openBlock(), _createElementBlock("div", {
                         key: 0,
-                        class: "q-ma-sm"
+                        class: "q-ma-sm m-field-ro"
                       }, [
                         _createVNode(_component_m_display, {
                           name: "mode",
@@ -146,7 +147,7 @@ return function render(_ctx, _cache) {
                       ]))
                     : (_openBlock(), _createElementBlock("div", {
                         key: 1,
-                        class: "q-ma-sm"
+                        class: "q-ma-sm m-field-ro"
                       }, [
                         _createVNode(_component_m_display, {
                           name: "mode",
@@ -361,6 +362,7 @@ return function render(_ctx, _cache) {
         _createElementVNode("div", { class: "form-group" }, [
           _createVNode(_component_m_display, {
             name: "itemId",
+            class: "m-id",
             id: 'ItemList_itemId'+'_'+_ctx.rowIndex+'_display',
             modelValue: _ctx.formProps.fields.itemId,
             "onUpdate:modelValue": $event => ((_ctx.formProps.fields.itemId) = $event),
@@ -463,6 +465,7 @@ return function render(_ctx, _cache) {
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "itemId",
+                class: "m-id",
                 id: 'ItemMulti_itemId'+'_'+_ctx.rowIndex+'_display',
                 modelValue: _ctx.formProps.fields.itemId,
                 "onUpdate:modelValue": $event => ((_ctx.formProps.fields.itemId) = $event),

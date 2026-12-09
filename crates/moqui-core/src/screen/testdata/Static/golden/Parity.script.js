@@ -293,6 +293,7 @@ return function render(_ctx, _cache) {
                 _createElementVNode("div", { class: "form-group" }, [
                   _createVNode(_component_m_display, {
                     name: "itemId",
+                    class: "m-id",
                     id: 'EditList_itemId'+'_'+_ctx.rowIndex+'_display',
                     modelValue: formProps.fields.itemId,
                     "onUpdate:modelValue": $event => ((formProps.fields.itemId) = $event),
@@ -474,6 +475,7 @@ return function render(_ctx, _cache) {
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "itemId",
+                class: "m-id",
                 id: 'PickList_itemId'+'_'+_ctx.rowIndex+'_display'
               }, {
                 default: _withCtx(() => [
@@ -634,6 +636,7 @@ return function render(_ctx, _cache) {
             _createElementVNode("div", { class: "form-group" }, [
               _createVNode(_component_m_display, {
                 name: "orderId",
+                class: "m-id",
                 id: 'OrderList_orderId'+'_'+_ctx.rowIndex+'_display'
               }, {
                 default: _withCtx(() => [

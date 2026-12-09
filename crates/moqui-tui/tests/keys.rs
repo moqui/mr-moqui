@@ -1785,3 +1785,95 @@ fn every_single_key_of_a_scheme_is_kept_from_the_screens() {
         }
     }
 }
+
+/// The second page of a list of orders (rows 4 to 6 of 212) and an order, for F5.
+const ORDERS_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Orders", "title": "Orders" },
+  "c": [
+    { "t": "formList", "id": "OrderList", "name": "OrderList",
+      "columns": [{ "title": "Order" }, { "title": "Customer" }],
+      "rows": [
+        { "cells": [{ "t": "link", "id": "o4", "text": "O4", "url": "/apps/app/Order?orderId=O4" }, { "t": "link", "id": "c4", "text": "Ann", "url": "/apps/app/Party?partyId=P1" }] },
+        { "cells": [{ "t": "link", "id": "o5", "text": "O5", "url": "/apps/app/Order?orderId=O5" }, "Bob"] },
+        { "cells": [{ "t": "link", "id": "o6", "text": "O6", "url": "/apps/app/Order?orderId=O6" }, "Cy"] }
+      ],
+      "paging": { "index": 1, "size": 3, "count": 212 } }
+  ]
+}"#;
+
+const ORDER_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/apps/app/Order", "title": "Order" },
+  "c": [ { "t": "link", "id": "items", "text": "Items", "url": "/apps/app/Order/Items" },
+    { "t": "form", "id": "Note", "name": "Note", "transitionUrl": "/apps/app/Order/note",
+    "c": [ { "t": "field", "id": "Note.text", "name": "text", "title": "Text", "w": { "kind": "textLine", "value": "" } } ] } ]
+}"#;
+
+fn last_level(link: &FakeLink) -> Option<(String, BTreeMap<String, String>)> {
+    levels(link)
+        .into_iter()
+        .rev()
+        .find(|(path, _)| path.starts_with("/apps/app/Order"))
+}
+
+/// F5: a row opened from a list keeps the list's page; on the record `[` and `]` open the one before and after it (on
+/// the same subscreen), the title line says where it is in the whole list, and past the page's ends a message says so.
+/// In a text field the keys are typed; on a screen not opened from a list they only say what they do.
+#[test]
+fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from() {
+    for scheme in KEY_SCHEMES {
+        let link = FakeLink::from_json(&[ORDERS_JSON, ORDER_JSON]).unwrap();
+        let mut session = Session::new(ScreenModel::from_json(ORDERS_JSON).unwrap());
+        session.set_key_scheme_override(Some(scheme));
+        assert!(session.walk_place().is_none());
+        press(&mut session, &link, Key::Char(']'));
+        assert!(
+            levels(&link).is_empty() && session.message().contains("[ and ]"),
+            "{}",
+            session.message()
+        );
+        // the second row of the page opens: the fifth order of 212
+        assert!(session.focus_key("OrderList"));
+        press(&mut session, &link, Key::Down);
+        press(&mut session, &link, Key::Enter);
+        let (path, parameters) = last_level(&link).unwrap();
+        assert_eq!(
+            (path.as_str(), parameters.get("orderId").map(String::as_str)),
+            ("/apps/app/Order", Some("O5"))
+        );
+        assert_eq!(
+            session.walk_place().map(|(_, text)| text),
+            Some("5 of 212".to_string()),
+            "{scheme:?}"
+        );
+        let mut view = moqui_tui::AppView::with_session(session, link.clone());
+        let text = view.screen_text(132, 20);
+        assert!(
+            text.lines().next().is_some_and(|line| line.contains("5 of 212")),
+            "{text}"
+        );
+        assert!(text.contains("[ ]=Prev/Next"), "{text}");
+        let session = view.session_mut();
+        press(session, &link, Key::Char(']'));
+        assert_eq!(
+            last_level(&link).unwrap().1.get("orderId").map(String::as_str),
+            Some("O6")
+        );
+        assert_eq!(session.walk_place().map(|(_, text)| text), Some("6 of 212".to_string()));
+        // past the page's last row: a message, no request
+        let asked = levels(&link).len();
+        press(session, &link, Key::Char(']'));
+        assert_eq!(levels(&link).len(), asked);
+        assert!(
+            session.message().contains("last record of the list's page"),
+            "{}",
+            session.message()
+        );
+        // in a text field `[` is typed
+        assert!(session.focus_key("Note.text"));
+        press(session, &link, Key::Char('['));
+        assert_eq!(session.buffer("Note.text"), "[");
+        assert_eq!(levels(&link).len(), asked);
+    }
+}

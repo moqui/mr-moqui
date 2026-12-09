@@ -949,6 +949,8 @@
                     text: at(n, "text"), encode: at(n, "encode") !== "false", style: at(n, "style"), tooltip: at(sub, "tooltip"),
                     label: titled ? null : label(n), fieldName: fname(n), formName: formName(n)
                 };
+                // the field's own value (no text, no currency) of an id field: m-id, drawn in the mono font as text
+                d.id = !d.text && !d.unit && /I[dD]$/.test(d.fieldName);
                 displays.set(n, d);
             }
             return d;
@@ -971,7 +973,7 @@
             const style = d.style ? xn(d.style) : "";
             let attrs = a1("name", name) + a1("id", id + "_display") + a1("label", d.label === null ? label(n) : d.label) +
                 a1("label-wrapper", labelWrapper || null) + (d.tooltip ? a1("tooltip", xc(d.tooltip)) : "") +
-                ' class="' + texts[2] + (d.unit ? " currency" : "") + (d.alignClass ? " " + d.alignClass : "") + (style ? " " + e(style) : "") + '"';
+                ' class="' + texts[2] + (d.unit ? " currency" : "") + (d.id ? " m-id" : "") + (d.alignClass ? " " + d.alignClass : "") + (style ? " " + e(style) : "") + '"';
             if (dyn) {
                 const remoteInfo = remote(n, at(n, "dynamic-transition"));
                 attrs += A({
@@ -1221,7 +1223,7 @@
                 return;
             }
             const labelWrapper = at(n, "link-type") === "anchor" && inField && n.parent && n.parent.parent && n.parent.parent.parent && n.parent.parent.parent.name === "form-single";
-            const open = labelWrapper ? "<m-field" + A({ label: label(n) }) + ">" : "";
+            const open = labelWrapper ? "<m-field" + A({ label: label(n), "read-only": true }) + ">" : "";
             const close = labelWrapper ? "</m-field>" : "";
             if (inField) {
                 const id = linkFieldId(n);
@@ -1447,9 +1449,10 @@
 
         // aiOff: the name of an ai-opt-out field, so the page's Assist leaves it alone (m-rich-text's text actions, the page state)
         const aiOffAttrs = (aiOff) => (aiOff ? { "data-ai-opt-out": "field", "data-ai-field": String(aiOff) } : {});
-        const fieldBox = (when, containerStyle, big, aiOff) => {
+        // shows: the field only shows a value (S.showsOnly), m-field-ro, which compact density flows into columns of label and value text
+        const fieldBox = (when, containerStyle, big, aiOff, shows) => {
             const style = visibleStyle(when);
-            const box = big ? "big-row-item" : cls("q-ma-sm", containerStyle || null);
+            const box = big ? "big-row-item" : cls("q-ma-sm", shows ? "m-field-ro" : null, containerStyle || null);
             w("<div" + A(Object.assign({ class: box, ":style": style }, aiOffAttrs(aiOff))) + ">");
         };
 
@@ -1871,7 +1874,10 @@
                 }
                 w('<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat" :class="{\'q-table--dark\':$q.dark.isActive, \'q-table__card--dark\':$q.dark.isActive, \'q-dark\':$q.dark.isActive}">');
                 if (!skipHeader) nav(n, shown, cfg);
-                w(' <div class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table">');
+                // the list's count and page, by which a record opened from a row shows where it is in the whole list ("3 of 212", F5)
+                const pageOf = (suffix) => { const value = Number(ctx(at(n, "list") + suffix)); return Number.isFinite(value) && value >= 0 ? String(value) : null; };
+                w(' <div class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
+                    A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize") }) + ">");
                 if (!skipHeader) {
                     w('<div class="thead"><div class="tr">');
                     if (rowSel) {
@@ -2567,8 +2573,9 @@
             if (child(sub, "hidden")) return subWidgets(sub);
             const style = attr(sub, "container-style");
             const when = child(sub, "visible-when");
+            const shows = S.showsOnly(sub) ? (aiOff(field) ? "" : ", null") + ", true" : "";
             return stampCode(field) + js`
-                $v.fieldBox(${when ? bareLit(when) : "null"}, ${style ? noL10n(style) : '""'}, ${!!bigRow}${aiOffArg(field)});
+                $v.fieldBox(${when ? bareLit(when) : "null"}, ${style ? noL10n(style) : '""'}, ${!!bigRow}${aiOffArg(field)}${shows});
                 sri.pushContext();
                 try {
                     ${setCode(sub)}

@@ -500,6 +500,17 @@ while focus is in a text field; unlike them they act in an open dialog (on that 
 element, so a confirmation, a disabled state and the dialog's opening are the element's own. Plain html writes the key as
 the element's `accesskey`, and does nothing else.
 
+**Next and previous record** (`moqui.recordWalk`; plans/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
+div table's `.tbody .tr`, without a modifier) keeps, for the tab (`sessionStorage`), the links at the same place (column
+and link) in every row of the page shown that go to the same screen as the one clicked, in the list's order, with the
+list's count and page (the table's `data-count`, `data-page-index` and `data-page-size`, which `ScreenQvt.js` and the
+list components write). A link to the list's own screen (a filter) keeps nothing. While the screen shown is one of
+those links (its path, or a subscreen of it, with the link's parameters), the header shows where it is after the
+breadcrumbs (`#m-record-walk`: `5 of 212` between a previous and a next button), and `[` and `]` (the shell's
+`recordPrevious` and `recordNext`, on only then) open the one before and after it on the same subscreen. Past the
+first or last row of the page a message says so: the list's other pages are not asked for. A screen needs nothing
+declared. Plain html has no such keys.
+
 **Back layers** (`moqui.back`): what Back closes, one layer at a time. A component pushes a function that closes a layer it
 opened (a sheet, a details pane, a thread, a room opened in a list): `push(close, el)` returns the function that takes it off,
 and `track(vm, isOpen, close)` (in `mounted`; the returned function in `beforeUnmount`) keeps one while `isOpen()` is true.
@@ -599,6 +610,14 @@ the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_L
 `SHELL_DENSITY` (`moqui.applyDensity`: `compact` puts `m-density-compact` on the body, whose rules in `../css/WebrootVue.qvt.css`
 tighten the page, boxes, list rows, fields and menu items; anything else is the comfortable default) and the `THEME_*` keys of the
 Appearance below. Another key is only kept.
+
+**Fields as text under compact** (plans/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
+`display`, a `display-entity`, an anchor `link`; the macros give its box `m-field-ro`) is its label and value as text
+while compact is on (`moqui.densityState.compact`): `m-display` and `m-field read-only` draw a `dl` of one `dt`, the
+label, muted, and one `dd`, the value (an id field's own value, `m-id`, in the mono font; a number right aligned in
+tabular figures). A run of them in a form or a field group flows into columns of at least 22rem, three at 1440 px; a
+field with an input keeps its box and a row of its own. Comfortable draws the read-only box as before. Plain html draws
+every display as its label and text already.
 
 **A screen's density wins over the preference.** `density="handheld"` on a screen (an app root or any screen; the screens below it
 inherit it) is in that screen's entry of the menu data (`density`), and the root's `screenDensity` is that of the deepest screen of
