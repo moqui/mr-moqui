@@ -1,0 +1,489 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+
+use serde_json::json;
+
+use super::*;
+use crate::types::{
+    Classification, DownloadPolicy, EmbedKind, ErrorKind, FileLoad, Isolation, Refusal, Segment, SpeechEvent,
+    Transcript, Word,
+};
+
+/// A directory of its own for a test, removed when it drops.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("moqui-ml-proto-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn round_trip(message: &Envelope) -> Envelope {
+    let mut out = Vec::new();
+    write_message(&mut out, message, None).expect("writes");
+    let mut input = Cursor::new(out);
+    let back = read_message(&mut input, None).expect("reads").expect("a message");
+    assert_eq!(read_message(&mut input, None).expect("the end"), None);
+    back
+}
+
+fn need() -> Need {
+    Need {
+        weights_bytes: 1_191_586_416,
+        working_bytes: 300 << 20,
+        exact: false,
+    }
+}
+
+fn config() -> EngineConfig {
+    EngineConfig {
+        enabled: true,
+        models_location: PathBuf::from("/srv/moqui/runtime/models"),
+        model_roots: vec![PathBuf::from("/data/models")],
+        download: DownloadPolicy::Auto,
+        threads: 6,
+        max_concurrent: 4,
+        max_memory_mb: 16_384,
+        idle_unload_minutes: 15,
+        engine: TensorEngine::Burn,
+        device: DeviceKind::Vulkan(1),
+        isolation: Isolation::InProcess,
+        queue_depth: 32,
+        caller_queue_share: 4,
+        caller_session_share: 0,
+        queue_timeout: Duration::from_secs(60),
+        call_timeout: Duration::from_millis(120_500),
+        load_timeout: Duration::from_secs(600),
+        stop_grace: Duration::from_nanos(2_000_000_123),
+        heap_floor_mb: 256,
+    }
+}
+
+fn spec() -> ModelSpec {
+    ModelSpec {
+        id: "qwen3-tts-0.6b-customvoice".to_string(),
+        mode: Mode::Tts,
+        script: PathBuf::from("/srv/moqui/runtime/components/base/framework/ml/qwen3_tts.js"),
+        script_sha256: Some("ab".repeat(32)),
+        settings: json!({"quantize": "q8_0", "temperature": 0.9, "big": 12345678901234567890u64, "list": [1, 2.5]}),
+        dir: PathBuf::from("/srv/moqui/runtime/models/qwen3-tts"),
+        files: vec![
+            "model.safetensors".to_string(),
+            "speech_tokenizer/model.safetensors".to_string(),
+        ],
+        file_sha256: vec![("model.safetensors".to_string(), "cd".repeat(32))],
+        file_loads: vec![(
+            "speech_tokenizer/model.safetensors".to_string(),
+            FileLoad {
+                only: Some("decoder.".to_string()),
+                quantize: false,
+            },
+        )],
+        need: need(),
+        dtype: Some("bf16".to_string()),
+        device: Some(DeviceKind::Cuda(0)),
+        lib_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml")],
+    }
+}
+
+fn transcript() -> Transcript {
+    Transcript {
+        language: Some("en".to_string()),
+        segments: vec![Segment {
+            start: 0.0,
+            end: 1.28,
+            text: "Hello there.".to_string(),
+            words: vec![
+                Word {
+                    start: 0.0,
+                    end: 0.4,
+                    text: "Hello".to_string(),
+                },
+                Word {
+                    start: 0.5,
+                    end: 1.28,
+                    text: "there.".to_string(),
+                },
+            ],
+        }],
+        text: None,
+    }
+}
+
+/// Every request, chunk, response and error a call can carry.
+fn calls() -> Vec<Body> {
+    let call = |request| Body::Call {
+        request,
+        timeout: Some(Duration::from_millis(1500)),
+    };
+    let mut bodies = vec![
+        call(Request::Embed {
+            texts: vec!["a".to_string(), "b c".to_string()],
+            kind: EmbedKind::Query,
+        }),
+        call(Request::Classify {
+            text: "is this spam?".to_string(),
+            labels: vec!["spam".to_string(), "ham".to_string()],
+            schema: Some(json!({"type": "boolean"})),
+        }),
+        call(Request::Labels),
+        call(Request::Transcribe {
+            pcm: Pcm::F32(vec![0.0, -1.0, 1.0, 0.123_456_78, f32::MIN_POSITIVE, -0.0]),
+            language: Some("en".to_string()),
+            timestamps: true,
+        }),
+        call(Request::OpenStream {
+            options: json!({"language": null, "partials": true}),
+        }),
+        call(Request::Push {
+            pcm: Pcm::I16(vec![i16::MIN, -1, 0, 1, i16::MAX]),
+        }),
+        call(Request::Finish),
+        call(Request::Voices),
+        call(Request::Speak {
+            text: "Good morning.".to_string(),
+            voice: Some("ryan".to_string()),
+            rate: Some(1.25),
+        }),
+        call(Request::Info),
+        Body::Call {
+            request: Request::Generate {
+                messages: json!([{"role": "user", "content": "hi"}]),
+                options: json!({"max_tokens": 64, "temperature": 0.7}),
+            },
+            timeout: None,
+        },
+        Body::Chunk(Chunk::Frame {
+            pcm: (0..1920).map(|n| (n as f32 * 0.01).sin()).collect(),
+            timings: json!({"words": [{"text": "Good", "start": 0.0}]}),
+        }),
+        Body::Chunk(Chunk::Token { token: json!("Hel") }),
+        Body::Done(Response::Embeddings {
+            vectors: vec![vec![0.1, 0.2, 0.3], vec![], vec![-4.5]],
+        }),
+        Body::Done(Response::Classification(Classification {
+            label: json!("spam"),
+            scores: BTreeMap::from([("spam".to_string(), 0.93), ("ham".to_string(), 0.07)]),
+        })),
+        Body::Done(Response::Labels(vec!["yes".to_string(), "no".to_string()])),
+        Body::Done(Response::Transcript(transcript())),
+        Body::Done(Response::StreamOpened),
+        Body::Done(Response::Speech(vec![SpeechEvent {
+            speech: true,
+            start: 0.25,
+            end: 1.5,
+        }])),
+        Body::Done(Response::Voices(vec![json!({"id": "ryan", "language": "en"})])),
+        Body::Done(Response::Spoken {
+            frames: 42,
+            stopped: true,
+        }),
+        Body::Done(Response::Info(json!({"contextLength": 32768}))),
+        Body::Done(Response::Generated {
+            tokens: 7,
+            stopped: false,
+            result: json!({"text": "Hello!", "finish_reason": "stop"}),
+        }),
+    ];
+    let kinds = vec![
+        ErrorKind::Config("the engine is off (ml@enabled)".to_string()),
+        ErrorKind::Busy("the queue is full".to_string()),
+        ErrorKind::Admission(Refusal {
+            need: need(),
+            need_now: 300 << 20,
+            available: Some(1 << 30),
+            limit: None,
+            held: 0,
+        }),
+        ErrorKind::Load("no such file".to_string()),
+        ErrorKind::Script("TypeError: x is undefined".to_string()),
+        ErrorKind::Interrupted("the deadline passed".to_string()),
+        ErrorKind::Panic("index out of bounds".to_string()),
+        ErrorKind::Contract("not a tts model".to_string()),
+        ErrorKind::Closed("the engine has shut down".to_string()),
+    ];
+    for kind in kinds {
+        bodies.push(Body::Failed(SessionError {
+            model: "qwen3-asr-0.6b".to_string(),
+            mode: Mode::Stt,
+            kind,
+        }));
+    }
+    bodies
+}
+
+/// Every message crosses and comes back equal, its call and session with it.
+#[test]
+fn every_message_round_trips() {
+    let device = DeviceInfo {
+        kind: DeviceKind::Cuda(0),
+        name: "NVIDIA GeForce RTX 4090".to_string(),
+        total_bytes: Some(24_564 << 20),
+        free_bytes: Some(23_000 << 20),
+    };
+    let memory = Memory {
+        total_bytes: Some(64 << 30),
+        available_bytes: Some(40 << 30),
+    };
+    let mut bodies = vec![
+        Body::Hello(Hello {
+            protocol: (1, 3),
+            version: "0.0.1".to_string(),
+            engine: TensorEngine::Candle,
+            built_with: vec!["cpu".to_string(), "cuda".to_string()],
+            devices: vec![device.clone()],
+            memory,
+        }),
+        Body::Welcome { protocol: 1 },
+        Body::Refused {
+            reason: "versions 2..3 do not meet 1..1".to_string(),
+        },
+        Body::Configure(config()),
+        Body::Open {
+            spec: spec(),
+            caller: "user-100000".to_string(),
+            options: json!({"voice": "ryan"}),
+            bounds: OpenBounds {
+                wait: Some(Duration::from_millis(250)),
+                affinity: Some("conversation-7".to_string()),
+            },
+        },
+        Body::Opened,
+        Body::Cancel { ask: true },
+        Body::Close,
+        Body::AskFit {
+            model: "qwen3-asr-0.6b".to_string(),
+            need: need(),
+        },
+        Body::Fit(Fit::TooLarge),
+        Body::Unload {
+            model: "qwen3-asr-0.6b".to_string(),
+        },
+        Body::Unloaded { sessions: 2 },
+        Body::AskStatus,
+        Body::Status(Status {
+            loaded: vec![LoadedModel {
+                id: "qwen3-asr-0.6b".to_string(),
+                mode: Mode::Stt,
+                busy: 1,
+                idle: 2,
+                bytes: 900 << 20,
+            }],
+            queued: vec![Queued {
+                mode: Mode::Chat,
+                waiting: 3,
+            }],
+            memory,
+            devices: vec![device],
+        }),
+        Body::Log(LogRecord {
+            level: LogLevel::Warn,
+            model: Some("qwen3-tts".to_string()),
+            message: "slow \"frame\"\nsecond line".to_string(),
+        }),
+        Body::Error {
+            message: "not a message".to_string(),
+        },
+        Body::Shutdown,
+    ];
+    bodies.extend(calls());
+    for (n, body) in bodies.into_iter().enumerate() {
+        let message = Envelope {
+            call: Some(n as u64 * 1_000_003),
+            session: (n % 2 == 0).then_some(n as u64),
+            body,
+        };
+        assert_eq!(round_trip(&message), message);
+    }
+    assert_eq!(
+        round_trip(&Envelope::new(Body::Shutdown)),
+        Envelope::new(Body::Shutdown)
+    );
+}
+
+/// Samples cross as raw little-endian bytes in the payload: every bit of an f32 (a NaN's too) and every i16.
+#[test]
+fn samples_cross_bit_for_bit_in_the_payload() {
+    let odd = [
+        f32::NAN,
+        f32::INFINITY,
+        -f32::INFINITY,
+        f32::from_bits(0x7fc0_1234),
+        1e-45,
+        -0.0,
+    ];
+    let frame = Envelope::of_call(
+        1,
+        Body::Chunk(Chunk::Frame {
+            pcm: odd.to_vec(),
+            timings: Value::Null,
+        }),
+    );
+    let bytes = frame.to_frame(None).expect("frames");
+    assert_eq!(bytes.payload.len(), odd.len() * 4);
+    assert_eq!(&bytes.payload[..4], &f32::NAN.to_le_bytes());
+    let header: Value = serde_json::from_slice(&bytes.header).expect("JSON");
+    assert_eq!(header["blob"], json!({"kind": "f32", "len": 6}));
+    assert!(header["body"]["chunk"]["frame"].get("pcm").is_none(), "{header}");
+    let Body::Chunk(Chunk::Frame { pcm, .. }) = Envelope::from_frame(&bytes, None).expect("reads").body else {
+        panic!("a frame");
+    };
+    let bits: Vec<u32> = pcm.iter().map(|s| s.to_bits()).collect();
+    assert_eq!(bits, odd.iter().map(|s| s.to_bits()).collect::<Vec<_>>());
+    // embeddings: one payload, the vectors' lengths in the header
+    let vectors = vec![vec![1.0, 2.0], vec![3.0; 1024]];
+    let done = Envelope::of_call(2, Body::Done(Response::Embeddings { vectors }));
+    let bytes = done.to_frame(None).expect("frames");
+    let header: Value = serde_json::from_slice(&bytes.header).expect("JSON");
+    assert_eq!(header["blob"]["rows"], json!([2, 1024]));
+    assert_eq!(bytes.payload.len(), 1026 * 4);
+}
+
+/// A payload that does not match its header, a header that is not a message, and a body this side does not know are
+/// errors naming the call, so the error can be answered to it.
+#[test]
+fn a_bad_message_is_an_error_with_its_call() {
+    let message = Envelope::of_call(
+        9,
+        Body::Call {
+            request: Request::Push {
+                pcm: Pcm::F32(vec![0.5; 10]),
+            },
+            timeout: None,
+        },
+    );
+    let mut frame = message.to_frame(None).expect("frames");
+    frame.payload.pop();
+    let error = Envelope::from_frame(&frame, None).unwrap_err();
+    assert_eq!(error.call(), Some(9), "{error}");
+    frame.payload.clear();
+    assert_eq!(Envelope::from_frame(&frame, None).unwrap_err().call(), Some(9));
+    let unknown = Frame {
+        header: br#"{"call": 12, "body": {"teleport": {}}}"#.to_vec(),
+        payload: Vec::new(),
+    };
+    let error = Envelope::from_frame(&unknown, None).unwrap_err();
+    assert_eq!(error.call(), Some(12), "{error}");
+    let stray = Frame {
+        header: br#"{"call": 13, "body": "shutdown"}"#.to_vec(),
+        payload: b"extra".to_vec(),
+    };
+    assert_eq!(Envelope::from_frame(&stray, None).unwrap_err().call(), Some(13));
+    let not_json = Frame {
+        header: b"not json".to_vec(),
+        payload: Vec::new(),
+    };
+    assert_eq!(Envelope::from_frame(&not_json, None).unwrap_err().call(), None);
+    // embeddings whose lengths do not add up
+    let bad_rows = Frame {
+        header:
+            br#"{"call": 14, "body": {"done": {"embeddings": {}}}, "blob": {"kind": "f32", "len": 2, "rows": [3]}}"#
+                .to_vec(),
+        payload: vec![0; 8],
+    };
+    assert_eq!(Envelope::from_frame(&bad_rows, None).unwrap_err().call(), Some(14));
+}
+
+/// Samples past the payload's limit cross as a file in the spill directory, read from there and removed; a file
+/// outside the directory, or with no directory to read from, is refused.
+#[test]
+fn large_samples_cross_as_a_file_under_the_spill_directory() {
+    let spill = Scratch::new("spill");
+    let samples: Vec<f32> = (0..1000).map(|n| n as f32 / 7.0).collect();
+    let message = Envelope::on_session(
+        Some(3),
+        5,
+        Body::Call {
+            request: Request::Transcribe {
+                pcm: Pcm::F32(samples.clone()),
+                language: None,
+                timestamps: false,
+            },
+            timeout: None,
+        },
+    );
+    assert!(matches!(
+        message.to_frame_within(None, 1000),
+        Err(ProtoError::TooLarge { part: "payload", .. })
+    ));
+    let frame = message.to_frame_within(Some(&spill.0), 1000).expect("spills");
+    assert!(frame.payload.is_empty());
+    let header: Value = serde_json::from_slice(&frame.header).expect("JSON");
+    let file = PathBuf::from(header["blob"]["file"].as_str().expect("a file"));
+    assert!(file.starts_with(&spill.0) && file.is_file(), "{file:?}");
+    // no directory to read from, and another directory: refused, the file left alone
+    assert!(matches!(
+        Envelope::from_frame(&frame, None),
+        Err(ProtoError::File { .. })
+    ));
+    let elsewhere = Scratch::new("elsewhere");
+    assert!(matches!(
+        Envelope::from_frame(&frame, Some(&elsewhere.0)),
+        Err(ProtoError::File { .. })
+    ));
+    let back = Envelope::from_frame(&frame, Some(&spill.0)).expect("reads the file");
+    assert_eq!(back, message);
+    assert!(!file.exists(), "the file is removed once read");
+    // a path that climbs out of the directory to a real file is refused, and the file left alone
+    let target = elsewhere.0.join("x.bin");
+    std::fs::write(&target, [0u8; 4]).expect("writes");
+    let climbing = spill
+        .0
+        .join("..")
+        .join(elsewhere.0.file_name().expect("a name"))
+        .join("x.bin");
+    let outside = Frame {
+        header: serde_json::to_vec(&json!({"call": 4, "session": 5,
+            "body": {"call": {"request": {"push": {}}, "timeout": null}},
+            "blob": {"kind": "f32", "len": 1, "file": climbing}}))
+        .expect("JSON"),
+        payload: Vec::new(),
+    };
+    let error = Envelope::from_frame(&outside, Some(&spill.0)).unwrap_err();
+    assert!(error.to_string().contains("not in"), "{error}");
+    assert!(target.is_file());
+}
+
+/// The server agrees on the highest version both speak and refuses a hello whose versions do not meet; a helper takes
+/// only a welcome within its own.
+#[test]
+fn the_handshake_refuses_versions_that_do_not_meet() {
+    let hello = Hello::new("0.0.1", TensorEngine::Candle);
+    assert_eq!(agree(&hello), Ok(PROTOCOL.1));
+    let newer = Hello {
+        protocol: (PROTOCOL.1 + 1, PROTOCOL.1 + 2),
+        ..hello.clone()
+    };
+    let error = agree(&newer).unwrap_err();
+    assert!(matches!(error, ProtoError::Version { .. }), "{error}");
+    let wider = Hello {
+        protocol: (0, PROTOCOL.1 + 5),
+        ..hello
+    };
+    assert_eq!(agree(&wider), Ok(PROTOCOL.1));
+    assert_eq!(check_welcome(PROTOCOL.0), Ok(PROTOCOL.0));
+    assert!(check_welcome(PROTOCOL.1 + 1).is_err());
+}

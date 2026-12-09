@@ -19,8 +19,9 @@
 //!   and the rest), by `std::arch`'s runtime detection.
 //! - Memory, total and available: the `sysctl` and `vm_stat` commands on macOS, `/proc/meminfo` on Linux held to a
 //!   cgroup v2 limit when the process runs under one. Other systems report none (`None`, never zero).
-//! - GPUs: the Metal device in a metal build (through candle), Apple's GPU otherwise on Apple silicon, NVIDIA cards by
-//!   `nvidia-smi` when it is on the `PATH`, and the DRM cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
+//! - GPUs: the Metal device in a metal build (through candle, which `moqui_ml::hardware::detect` opens and passes
+//!   in), Apple's GPU otherwise on Apple silicon, NVIDIA cards by `nvidia-smi` when it is on the `PATH`, and the DRM
+//!   cards of `/sys/class/drm` on Linux (AMD's VRAM from amdgpu).
 //! - What this binary was built with, and the hints: an NVIDIA card on a build without CUDA would be used by a CUDA
 //!   build (or is usable by the burn engine in a burn-cuda or burn-vulkan build); an AMD or Intel GPU is used only by
 //!   Burn's Vulkan in a burn-vulkan build, a discrete one by `auto` and an integrated one by `ml@device vulkan`, as
@@ -38,9 +39,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::device;
+use crate::device::BuiltWith;
 
 /// What the machine has, as System's Built-in page shows it.
 #[derive(Debug, Clone, Serialize)]
@@ -69,14 +70,14 @@ pub struct Cpu {
     pub features: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Memory {
     pub total_bytes: Option<u64>,
     /// What a new allocation can have without the system swapping: free and reclaimable memory.
     pub available_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GpuVendor {
     Apple,
@@ -86,7 +87,7 @@ pub enum GpuVendor {
     Other,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gpu {
     pub name: String,
     pub vendor: GpuVendor,
@@ -99,12 +100,13 @@ pub struct Gpu {
     pub source: String,
 }
 
-/// Everything, for the page. Runs `nvidia-smi` when it is on the `PATH` (for at most a few seconds).
-pub fn detect() -> Hardware {
-    let built = device::built_with();
+/// Everything, for the page, for a binary built with `built`: `metal` gives the Metal device a metal build opened
+/// (`moqui_ml::hardware::detect` passes candle's), `None` elsewhere. Runs `nvidia-smi` when it is on the `PATH` (for
+/// at most a few seconds).
+pub fn detect_with(built: &BuiltWith, metal: impl FnOnce() -> Option<Gpu>) -> Hardware {
     let built_with: Vec<String> = built.names().iter().map(|name| (*name).to_string()).collect();
-    let gpus = gpus(&built);
-    let hints = hints(&gpus, &built);
+    let gpus = gpus(built, metal);
+    let hints = hints(&gpus, built);
     Hardware {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
@@ -183,9 +185,9 @@ pub fn simd_features() -> Vec<String> {
     found.into_iter().map(str::to_string).collect()
 }
 
-fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
+fn gpus(built: &BuiltWith, metal: impl FnOnce() -> Option<Gpu>) -> Vec<Gpu> {
     let mut gpus = Vec::new();
-    apple_gpu(built, &mut gpus);
+    apple_gpu(metal, &mut gpus);
     // `used` is candle's, the default engine's: a CUDA card in a cuda build. What the burn engine could open (its
     // CUDA, or Vulkan's discrete GPUs) depends on ml@engine and ml@device, which the hints say.
     let nvidia = nvidia_smi(built.cuda);
@@ -205,43 +207,27 @@ fn gpus(built: &device::BuiltWith) -> Vec<Gpu> {
     gpus
 }
 
-/// The Metal device through candle in a metal build; on Apple silicon without one, the chip's GPU by its name (Metal
-/// names it as the chip), not used. Elsewhere it pushes nothing, and its arguments are unused.
-#[allow(unused_variables)]
-#[cfg_attr(not(target_vendor = "apple"), allow(clippy::ptr_arg))]
-fn apple_gpu(built: &device::BuiltWith, gpus: &mut Vec<Gpu>) {
-    #[cfg(all(feature = "metal", target_vendor = "apple"))]
-    if let Some(candle_core::Device::Metal(metal)) =
-        device::device(device::Engine::Candle, device::DeviceKind::Metal(0))
-            .ok()
-            .as_ref()
-            .and_then(crate::tensor::Device::as_candle)
-    {
-        use objc2_metal::MTLDevice;
-        let raw = metal.metal_device();
-        let total = raw.recommended_max_working_set_size() as u64;
-        let allocated = raw.current_allocated_size() as u64;
-        gpus.push(Gpu {
-            name: raw.as_ref().name().to_string(),
-            vendor: GpuVendor::Apple,
-            total_bytes: Some(total),
-            free_bytes: Some(total.saturating_sub(allocated)),
-            used: true,
-            source: "metal".to_string(),
-        });
-        return;
-    }
+/// The Metal device a metal build opened (`metal`); on Apple silicon without one, the chip's GPU by its name (Metal
+/// names it as the chip), not used. Elsewhere it pushes nothing.
+fn apple_gpu(metal: impl FnOnce() -> Option<Gpu>, gpus: &mut Vec<Gpu>) {
+    let gpu = metal();
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    if let (Some(name), _) = cpu_model_and_cores() {
-        gpus.push(Gpu {
-            name,
-            vendor: GpuVendor::Apple,
-            total_bytes: memory().total_bytes,
-            free_bytes: None,
-            used: false,
-            source: "system".to_string(),
-        });
-    }
+    let gpu = gpu.or_else(apple_silicon_gpu);
+    gpus.extend(gpu);
+}
+
+/// Apple silicon's GPU by the chip's name, not used.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn apple_silicon_gpu() -> Option<Gpu> {
+    let (name, _) = cpu_model_and_cores();
+    Some(Gpu {
+        name: name?,
+        vendor: GpuVendor::Apple,
+        total_bytes: memory().total_bytes,
+        free_bytes: None,
+        used: false,
+        source: "system".to_string(),
+    })
 }
 
 /// `nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits` when it is on the `PATH`.
@@ -283,7 +269,7 @@ pub(crate) fn parse_nvidia_smi(text: &str, cuda: bool) -> Vec<Gpu> {
 }
 
 /// The hints of §2.4 for the GPUs found.
-pub(crate) fn hints(gpus: &[Gpu], built: &device::BuiltWith) -> Vec<String> {
+pub fn hints(gpus: &[Gpu], built: &BuiltWith) -> Vec<String> {
     let mut hints = Vec::new();
     for gpu in gpus {
         match gpu.vendor {

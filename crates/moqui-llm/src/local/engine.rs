@@ -66,7 +66,7 @@ use moqui_ml::session::{
     self as ml, Chunk, DownloadPolicy, Engine, EngineHooks, ErrorKind, Event, ModelSpec, OpenBounds, Pcm, Request,
     Response, Session, SessionError,
 };
-use moqui_ml::store::need::{need_of_files, HeldOn, Need};
+use moqui_ml::store::need::{held_on, need_of_files, HeldOn, Need};
 use moqui_ml::store::{mib, Fetch, Progress, Status, Store, StoreError};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -416,7 +416,7 @@ impl BuiltIn {
         if config.engine == moqui_ml::device::Engine::Burn && config.models_location.is_absolute() {
             moqui_ml::device::set_kernel_cache(&config.models_location.join(".kernels"));
         }
-        let on = HeldOn::on(config.engine, config.device);
+        let on = held_on(config.engine, config.device);
         let stopping = Arc::new(AtomicBool::new(false));
         BuiltIn {
             catalog: sources.catalog(),

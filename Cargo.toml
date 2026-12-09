@@ -42,6 +42,10 @@ members = [
     # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
     # (plans/archive/Machine-Learning.md §2.1, M5); no framework dependency.
     "crates/moqui-ml",
+    # Without candle: the engine's catalog, model store, memory need and hardware detection, and the wire protocol of
+    # an engine helper process (plans/ML-Helper.md §2.1, H-3).
+    "crates/moqui-ml-meta",
+    "crates/moqui-ml-proto",
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
@@ -134,6 +138,10 @@ moqui-instance = { path = "crates/moqui-instance" }
 moqui-audio = { path = "crates/moqui-audio" }
 # The machine learning engine (plans/archive/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
 moqui-ml = { path = "crates/moqui-ml" }
+# The engine's catalog, model store, memory need and hardware detection without candle, and the protocol between the
+# server and an engine helper (plans/ML-Helper.md §2.1, H-3).
+moqui-ml-meta = { path = "crates/moqui-ml-meta" }
+moqui-ml-proto = { path = "crates/moqui-ml-proto" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }

@@ -31,6 +31,10 @@ burn-vulkan = ["burn", "burn/vulkan", "burn/fusion", "burn/persistence", "burn/c
 burn-metal = ["burn", "burn/metal", "burn/fusion", "burn/autotune", "burn/persistence", "burn/cubecl"]
 
 [dependencies]
+# The catalog, the model store, the memory need and hardware detection, without candle (plans/ML-Helper.md §2.1),
+# re-exported at their old paths (src/lib.rs); and the helper protocol whose types src/wire.rs converts to and from.
+moqui-ml-meta = { workspace = true }
+moqui-ml-proto = { workspace = true }
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
 burn = { workspace = true, optional = true }
@@ -49,16 +53,16 @@ moqui-audio = { workspace = true }
 minijinja = { workspace = true }
 minijinja-contrib = { workspace = true }
 bytemuck = { workspace = true }
-# The catalog, the store's listings and the hardware report are serialisable (src/catalog, src/store, src/hardware).
+# A session's transcripts and errors are serialisable (src/session).
 serde = { workspace = true }
-# A catalog entry skipped, a session that failed, the compute pool's setup (failure tolerance: logged, not fatal).
+# A session that failed, the compute pool's setup (failure tolerance: logged, not fatal).
 tracing = { workspace = true }
 # The global compute pool sized once by `ml@threads` (src/session/pool.rs).
 rayon = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# The store's free-space check (statvfs), and on Linux a compute thread's lower priority (its thread id's nice value).
-rustix = { workspace = true, features = ["fs", "process", "thread"] }
+# On Linux a compute thread's lower priority (its thread id's nice value).
+rustix = { workspace = true, features = ["process", "thread"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # The Metal device's name and working set in the hardware report, in a metal build (src/hardware).

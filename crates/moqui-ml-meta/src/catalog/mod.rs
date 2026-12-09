@@ -538,7 +538,8 @@ pub fn check_file_kind(path: &str, size: u64) -> Result<(), String> {
     }
 }
 
-pub(crate) fn extension(path: &str) -> String {
+/// A file's extension, lower case (`safetensors`, `gguf`, `json`), or empty.
+pub fn extension(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     match name.rsplit_once('.') {
         Some((_, ext)) => ext.to_ascii_lowercase(),

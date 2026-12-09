@@ -55,7 +55,7 @@ use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{
     Chunk, Engine, EngineConfig, EngineHooks, Event, ModelSpec, Pcm, Request, Response, SessionError,
 };
-use moqui_ml::store::need::HeldOn;
+use moqui_ml::store::need::held_on;
 use moqui_ml::store::{Fetch, Status, Store};
 use serde::Serialize;
 
@@ -534,7 +534,7 @@ impl DeviceSpeech {
     /// How the engine runs `entry`: its script in the framework's `ml/`, its files in the store.
     fn spec(&self, entry: &CatalogEntry, engine: &Engine) -> Result<ModelSpec, String> {
         let script = script_of(&self.scripts, &entry.script)?;
-        let on = HeldOn::on(engine.config().engine, engine.config().device);
+        let on = held_on(engine.config().engine, engine.config().device);
         let mut spec = ModelSpec::from_catalog(entry, &self.store, script, on).map_err(|error| error.to_string())?;
         spec.lib_roots = vec![self.scripts.clone()];
         Ok(spec)

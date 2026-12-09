@@ -26,7 +26,7 @@ use moqui_ml::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml::device::DeviceKind;
 use moqui_ml::hardware::{self, Hardware};
 use moqui_ml::session::Fit;
-use moqui_ml::store::need::{HeldOn, Need};
+use moqui_ml::store::need::{held_on, Need};
 use moqui_ml::store::{Status, Store};
 
 use super::{add_error, EntityFacade, ExecutionContext, LocalModelRow, Value};
@@ -80,7 +80,7 @@ impl Here {
             return engine.fit_of(name);
         }
         // as the engine would: the row's device, dtype and working memory
-        let on = HeldOn::on(self.settings.engine, self.settings.device);
+        let on = held_on(self.settings.engine, self.settings.device);
         let need = engine::need_for(&self.store, &self.catalog, name, row, self.settings.engine, on)?;
         Some(fit_without_engine(&need, &self.settings))
     }
