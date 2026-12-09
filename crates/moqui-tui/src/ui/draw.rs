@@ -240,10 +240,12 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
         left.push(' ');
     }
     left.push_str(&names.join(&crumb));
-    let spin = if session.is_busy() {
-        format!("{}  ", spinner(paint.theme.ascii))
-    } else {
-        String::new()
+    // where the record shown is in the list it was opened from (`3 of 212`, F5), kept before the counters at every width
+    let spin = match session.walk_place() {
+        Some((_, place)) if session.is_busy() => format!("{}  {place}  ", spinner(paint.theme.ascii)),
+        Some((_, place)) => format!("{place}  "),
+        None if session.is_busy() => format!("{}  ", spinner(paint.theme.ascii)),
+        None => String::new(),
     };
     // The counters: `Today 3  Chat 1  Notif 2`, then `Tdy 3 Cht 1 Ntf 2`, then `T3 C1 N2`, the first that does not cut
     // the crumbs (the long one from the md width); then the user and the clock, dropped in that order while the crumbs
@@ -546,6 +548,18 @@ fn key_line(paint: &mut Painter, session: &Session, row: u16, width: u16) {
         .chain([Action::Back])
         .filter_map(|action| keys.hint(action).map(|hint| (hint, Target::KeyLine(action))))
         .collect();
+    // on a record opened from a list, its keys to the one before and after it (`[ ]=Prev/Next`, F5)
+    if session.walk_place().is_some() {
+        if let (Some(prev), Some(next)) = (
+            keys.chords(Action::RecordPrev).first(),
+            keys.chords(Action::RecordNext).first(),
+        ) {
+            hints.push((
+                format!("{} {}=Prev/Next", prev.label(), next.label()),
+                Target::KeyLine(Action::RecordNext),
+            ));
+        }
+    }
     hints.extend(session.shortcuts().into_iter().map(|shortcut| {
         (
             format!("{}={}", shortcut.key, shortcut.label),

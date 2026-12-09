@@ -302,7 +302,7 @@ try {
             sri.popContext();
         }
         sri.write("</div>");
-        $v.fieldBox(null, "", false);
+        $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
             $v.displayEntity({"name":"display-entity","attrs":{"entity-name":"moqui.basic.Enumeration","text":"${description}","default-text":"nobody"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"who"},"parent":{"name":"form-single","attrs":{"name":"Choices","map":"fv"}}}}});
@@ -326,7 +326,7 @@ try {
             sri.popContext();
         }
         sri.write("</div>");
-        $v.fieldBox(null, "", false);
+        $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
             $v.display({"name":"display","attrs":{"dynamic-transition":"treeItems"},"children":[{"name":"depends-on","attrs":{"field":"pick","parameter":"p"}}],"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"watch"},"parent":{"name":"form-single","attrs":{"name":"Choices","map":"fv"}}}}});

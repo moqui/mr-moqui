@@ -222,10 +222,13 @@ pub enum Action {
     TabPrev,
     /// Copy the focused item's text to the clipboard; in a text field, the selection.
     Copy,
+    /// The record before and after the one shown in the list it was opened from (F5).
+    RecordPrev,
+    RecordNext,
 }
 
 /// Every action, in the order the help lists them.
-pub const ACTIONS: [Action; 41] = [
+pub const ACTIONS: [Action; 43] = [
     Action::Help,
     Action::Next,
     Action::Prev,
@@ -241,6 +244,8 @@ pub const ACTIONS: [Action; 41] = [
     Action::PageNext,
     Action::TabPrev,
     Action::TabNext,
+    Action::RecordPrev,
+    Action::RecordNext,
     Action::Drawer,
     Action::Find,
     Action::Sort,
@@ -315,6 +320,8 @@ impl Action {
             Self::TabNext => "tab-next".into(),
             Self::TabPrev => "tab-prev".into(),
             Self::Copy => "copy".into(),
+            Self::RecordPrev => "record-prev".into(),
+            Self::RecordNext => "record-next".into(),
         }
     }
 
@@ -363,6 +370,8 @@ impl Action {
             Self::TabNext => "Next tab",
             Self::TabPrev => "Previous tab",
             Self::Copy => "Copy",
+            Self::RecordPrev => "Previous record",
+            Self::RecordNext => "Next record",
         }
     }
 
@@ -407,6 +416,8 @@ impl KeyMap {
             (plain(Key::F(12)), Action::Cancel),
             (plain(Key::F(1)), Action::Help),
             (ch('?'), Action::Help),
+            (ch('['), Action::RecordPrev),
+            (ch(']'), Action::RecordNext),
             (plain(Key::F(4)), Action::Prompt),
             (plain(Key::F(5)), Action::Refresh),
             (KeyPress::with_ctrl(Key::Char('r')), Action::Refresh),
@@ -471,6 +482,8 @@ impl KeyMap {
             (plain(Key::Escape), Action::Cancel),
             (plain(Key::F(1)), Action::Help),
             (ch('?'), Action::Help),
+            (ch('['), Action::RecordPrev),
+            (ch(']'), Action::RecordNext),
             (plain(Key::F(4)), Action::Prompt),
             (KeyPress::with_alt(Key::Down), Action::Prompt),
             (plain(Key::F(5)), Action::Refresh),

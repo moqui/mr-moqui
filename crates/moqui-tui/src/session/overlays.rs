@@ -522,6 +522,8 @@ impl Session {
     }
 
     pub(super) fn ask_login(&mut self) {
+        // whoever signs in starts without the list walked before ([ and ], F5); the walk is never kept past the process
+        self.walk = None;
         if !self.overlays.iter().any(|overlay| matches!(overlay, Overlay::Login(_))) {
             // The SSH login name starts the dialog at the password, as an `ssh user@host` prompt would.
             let (username, at) = match (&self.shell.user, &self.login_name) {
