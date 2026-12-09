@@ -238,8 +238,10 @@ the run (the entry is dropped). Plain html ignores the attributes.
 **`_openDialog`**: a dialog whose id the screen's query names (`moqui.openDialogAsked`: the `mScreen` parameters of a dynamic
 dialog's or container's screen, else the page's `currentParameters`) opens as it is made, after a transition's answer or from
 a link; the server-merged macros also write `open-dialog` for it, and a server-static screen, whose template holds no request
-data, relies on this. Once it is open the parameter leaves the page's URL and `currentParameters` (`moqui.openDialogDone`,
-`replaceState`), so a reload, the shell's or the browser's, does not open it again, as in the terminal.
+data, relies on this. A dialog opens so once for the page's URL (`moqui.openedDialogs`, until the next `setUrl`): the shell
+loading the screen again in place (the menu data after the screen, a keep-open save) does not open it again after the user
+closed it, and one the reload took away open opens again. The URL keeps the parameter: taking it out of `currentParameters`
+made the screen load again, which closed the dialog just opened.
 
 **A form's `focus-field`** (`moqui.formFocus`): the field is the dialog's default focus (`.default-focus`), and the form
 focuses it when drawn on a screen gone to, or by a dynamic container's or dialog's load. A reload of the same screen (the
