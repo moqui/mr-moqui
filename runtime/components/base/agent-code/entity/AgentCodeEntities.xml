@@ -1210,6 +1210,59 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="generation" type="number-integer"/>
         <index name="AGT_SWITCH_GEN"><index-field name="generation"/></index>
     </entity>
+    <entity entity-name="AgentRollout" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A blue/green or canary rollout (plan 16 §3, §4). One active rollout per cell. The salt keys the
+            cohort hash of project IDs.</description>
+        <field name="rolloutId" type="id" is-pk="true"/>
+        <field name="kind" type="text-short"><description>server, image or artifact.</description></field>
+        <field name="cellId" type="id"/>
+        <field name="salt" type="text-short"><description>128 bits as 32 hex characters.</description></field>
+        <field name="keyKind" type="text-short"/>
+        <field name="stepIndex" type="number-integer"><description>0-based index into the §4.3 step table.</description></field>
+        <field name="weightBp" type="number-integer"><description>Green weight in basis points.</description></field>
+        <field name="statusId" type="text-short"><description>active, held, aborted or promoted.</description></field>
+        <field name="startedBy" type="text-medium"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="stepStartedDate" type="date-time"/>
+        <field name="fastPath" type="text-indicator"/>
+        <field name="releaseJobId" type="id"/>
+        <field name="stageGeneration" type="number-integer"/>
+        <field name="routeGeneration" type="number-integer"/>
+        <field name="incidentId" type="id"/>
+        <field name="lastUpdated" type="date-time"/>
+        <index name="AGT_ROLLOUT_CELL"><index-field name="cellId"/><index-field name="statusId"/></index>
+    </entity>
+    <entity entity-name="AgentRolloutTarget" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The pinned digest of one color of a rollout, and the stateless path prefixes under the canary.</description>
+        <field name="rolloutId" type="id" is-pk="true"/>
+        <field name="color" type="text-short" is-pk="true"/>
+        <field name="digest" type="text-long"><description>Image digests or an artifact version ID.</description></field>
+        <field name="routeMatch" type="text-long"><description>Path prefixes, one per line.</description></field>
+    </entity>
+    <entity entity-name="AgentRolloutCheck" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One metric comparison of one step evaluation (plan 16 §4.4).</description>
+        <field name="checkId" type="id" is-pk="true"/>
+        <field name="rolloutId" type="id"/>
+        <field name="stepIndex" type="number-integer"/>
+        <field name="metric" type="text-short"/>
+        <field name="blueValue" type="number-float"/>
+        <field name="greenValue" type="number-float"/>
+        <field name="outcome" type="text-short"><description>pass, insufficient or fail.</description></field>
+        <field name="sample" type="number-integer"/>
+        <field name="checkDate" type="date-time"/>
+        <index name="AGT_ROLLOUT_CHECK"><index-field name="rolloutId"/></index>
+    </entity>
+    <entity entity-name="AgentRolloutPin" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The color and digest a run keeps from admission to end (plan 16 §3.2, §4.1). Retries and restores
+            read it; a promotion does not change it.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="rolloutId" type="id"/>
+        <field name="color" type="text-short"/>
+        <field name="digest" type="text-long"/>
+        <field name="stepIndex" type="number-integer"/>
+        <field name="pinDate" type="date-time"/>
+        <index name="AGT_ROLLOUT_PIN"><index-field name="rolloutId"/></index>
+    </entity>
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>

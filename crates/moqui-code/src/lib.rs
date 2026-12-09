@@ -47,6 +47,7 @@ pub mod order_key;
 pub mod person;
 pub mod pr;
 pub mod reflink;
+pub mod rollout;
 pub mod run;
 pub mod scopes;
 pub(crate) mod services;
@@ -140,10 +141,12 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
 }
 
 #[cfg(test)]
+mod cost_compute_tests;
+#[cfg(test)]
 mod limits_tests;
 #[cfg(test)]
 mod parity_tests;
 #[cfg(test)]
 mod reflink_tests;
 #[cfg(test)]
-mod cost_compute_tests;
+mod rollout_tests;
