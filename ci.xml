@@ -38,6 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             <step run="scripts/check-limits.py"/>
             <step run="scripts/check-coverage.py --self-test"/>
             <step run="scripts/check-coverage.py"/>
+            <step run="node scripts/check-reducer.js"/>
         </job>
         <job name="framework" image="moqui-build" pool="linux" timeout-minutes="180">
             <cache key="cargo-test-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>

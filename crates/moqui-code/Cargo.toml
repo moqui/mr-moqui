@@ -25,6 +25,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 moqui-core = { workspace = true, features = ["test-support"] }
+# CL-RESUME (src/ws_tests.rs) runs the client's sync engine (moqui_client::code) against the real Session.
+moqui-client = { path = "../moqui-client" }
 
 [lints]
 workspace = true

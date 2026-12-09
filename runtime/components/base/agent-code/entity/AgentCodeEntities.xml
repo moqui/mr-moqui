@@ -44,6 +44,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resultJson" type="text-very-long"/>
         <field name="changeSeq" type="number-integer"/>
         <field name="errorText" type="text-long"/>
+        <field name="commandHash" type="text-short"><description>SHA-256 of the canonical command. A reused commandId
+            with another hash is refused (plan 14 §2.2 rule 3).</description></field>
     </entity>
 
     <entity entity-name="AgentCodeChange" package="moqui.agent.code" use="transactional" cache="never">
@@ -55,6 +57,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>null = all</description></field>
         <field name="payloadJson" type="text-very-long"/>
         <field name="changeDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentCodeFeed" package="moqui.agent.code" use="configuration" cache="never">
+        <description>The feed generation (plans 14 §2.2). A client cursor from another generation gets a snapshot. An
+            owner move or a restore writes a new generation.</description>
+        <field name="feedId" type="id" is-pk="true"/>
+        <field name="generation" type="id"/>
+        <field name="rotatedDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">

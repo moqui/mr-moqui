@@ -15,8 +15,10 @@ along with this software (see the LICENSE.md file). If not, see
     /agentws carries all of it:
     | Part | Frames |
     |---|---|
-    | Thread list | orchestration.subscribeShell: a snapshot, then a change; a change makes the list read the snapshot again |
+    | Thread list | orchestration.subscribeShell: a snapshot, then changes, applied by the agent-code-sync reducer |
     | Thread view | orchestration.subscribeThread: a snapshot, and a new one after each change of the thread |
+    On a reconnect both streams resume by cursor (plan 14 §2.2). A change from another feed generation drops the list
+    and subscribes again with no cursor. While closed, the page keeps the last list and says since when.
     | Actions | orchestration.dispatchCommand: thread.create, message.dispatch (send, queue, steer), run.interrupt,
     |         | runtime-request.respond, checkpoint.rollback |
     The server owns the queue and the dispatch mode (plan 13 C11): the composer only names the mode. A rolled-back turn's
@@ -127,6 +129,84 @@ along with this software (see the LICENSE.md file). If not, see
 </div></template>
 
 <script>
+// BEGIN agent-code-sync
+// The stream reducers of plan 14 §2.2. Keep this block and crates/moqui-client/src/code/reducer.rs the same:
+// scripts/check-reducer.js runs this block on tests/fixtures/agent-code/reducer/ (CL-REDUCER).
+const AgentCodeSync = (function () {
+    const WINDOW = 256;
+    const cursorOf = item => {
+        const c = item.cursor || {};
+        return [typeof c.generation === 'string' ? c.generation : null, typeof c.sequence === 'number' ? c.sequence : 0];
+    };
+    function newShell() {
+        return { status: 'empty', generation: null, top: 0, floor: 0, seen: [], threads: {}, threadSeq: {}, removed: [] };
+    }
+    function dropShell(state) {
+        const removed = state.removed;
+        Object.assign(state, newShell(), { status: 'resync', removed });
+    }
+    function applyShell(state, item) {
+        if (item.kind === 'snapshot') {
+            const [generation, sequence] = cursorOf(item);
+            Object.assign(state, { status: 'live', generation, top: sequence, floor: sequence, seen: [], threads: {}, threadSeq: {} });
+            ((item.snapshot && item.snapshot.threads) || []).forEach(thread => {
+                if (typeof thread.id === 'string' && !state.removed.includes(thread.id)) {
+                    state.threads[thread.id] = thread;
+                    state.threadSeq[thread.id] = 0;
+                }
+            });
+            return 'none';
+        }
+        if (item.kind !== 'change' || state.status !== 'live') return 'none';
+        const [generation, seq] = cursorOf(item);
+        if (generation !== state.generation) { dropShell(state); return 'resubscribe'; }
+        if (seq <= state.floor || state.seen.includes(seq)) return 'none';
+        state.top = Math.max(state.top, seq);
+        state.floor = Math.max(state.floor, state.top - WINDOW);
+        state.seen = state.seen.concat([seq]).filter(n => n > state.floor).sort((a, b) => a - b);
+        const change = item.change || {};
+        const id = change.threadId;
+        if (typeof id !== 'string') return 'none';
+        if (change.type === 'thread.upserted') {
+            const last = state.threadSeq[id];
+            if ((last === undefined || seq > last) && !state.removed.includes(id)) {
+                state.threads[id] = change.payload === undefined ? null : change.payload;
+                state.threadSeq[id] = seq;
+            }
+        } else if (change.type === 'thread.removed') {
+            delete state.threads[id];
+            delete state.threadSeq[id];
+            if (!state.removed.includes(id)) state.removed = state.removed.concat([id]).sort();
+        }
+        return 'none';
+    }
+    function shellResume(state) {
+        return state.status === 'live' && state.generation !== null
+            ? { generation: state.generation, afterSequence: state.floor } : {};
+    }
+    function newThread(threadId) {
+        return { threadId, status: 'empty', generation: null, sequence: 0, snapshot: null };
+    }
+    function applyThread(state, item) {
+        if (item.end === true) { state.status = 'ended'; state.snapshot = null; return 'none'; }
+        if (item.kind !== 'snapshot') return 'none';
+        const snapshot = item.snapshot === undefined ? null : item.snapshot;
+        const id = snapshot && snapshot.thread ? snapshot.thread.id : undefined;
+        if (id !== state.threadId || state.status === 'ended') return 'none';
+        const [generation, sequence] = cursorOf(item);
+        const same = generation !== null && generation === state.generation;
+        if (same && state.status === 'live' && sequence < state.sequence) return 'none';
+        Object.assign(state, { status: 'live', generation, sequence, snapshot });
+        return 'none';
+    }
+    function threadResume(state) {
+        return state.status === 'live' && state.generation !== null
+            ? { threadId: state.threadId, generation: state.generation, afterSequence: state.sequence }
+            : { threadId: state.threadId };
+    }
+    return { WINDOW, newShell, applyShell, shellResume, newThread, applyThread, threadResume };
+})();
+// END agent-code-sync
 const PROTOCOL = 1;
 const SHELL_STREAM = 1;
 const THREAD_STREAM = 2;
@@ -144,11 +224,15 @@ module.exports = {
             socket: null, socketState: 'closed', retries: 0, nextId: 10, pending: {},
             threads: [], threadId: null, view: null, draft: '', error: '',
             newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default', worktree: false },
-            shellTimer: null, closing: false
+            shellState: AgentCodeSync.newShell(), threadState: null, offlineSince: null, closing: false
         };
     },
     computed: {
-        socketLabel() { return this.socketState === 'open' ? this.t('Connected') : this.t('Connecting…'); },
+        socketLabel() {
+            if (this.socketState === 'open') return this.t('Connected');
+            if (!this.offlineSince) return this.t('Connecting…');
+            return this.t('Offline since') + ' ' + this.offlineSince.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        },
         turns() {
             if (!this.view) return [];
             const byRun = {};
@@ -203,17 +287,17 @@ module.exports = {
         },
         shutdown() {
             this.closing = true;
-            clearTimeout(this.shellTimer);
             if (this.socket) this.socket.close();
         },
         connect() {
             const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const socket = new WebSocket(scheme + '//' + window.location.host + '/agentws?protocol=' + PROTOCOL);
             this.socket = socket;
-            socket.onopen = () => { this.socketState = 'open'; this.retries = 0; };
+            socket.onopen = () => { this.socketState = 'open'; this.retries = 0; this.offlineSince = null; };
             socket.onmessage = event => this.onFrame(JSON.parse(event.data));
             socket.onclose = () => {
                 this.socketState = 'closed';
+                if (!this.offlineSince) this.offlineSince = new Date();
                 Object.values(this.pending).forEach(p => p.reject(new Error(this.t('The connection closed.'))));
                 this.pending = {};
                 if (this.closing) return;
@@ -224,15 +308,17 @@ module.exports = {
         },
         onFrame(frame) {
             if (frame.hello) {
-                this.frame({ id: SHELL_STREAM, m: 'orchestration.subscribeShell', p: {}, s: true });
-                if (this.threadId) this.subscribeThread();
+                this.subscribeShell();
+                if (this.threadId) this.subscribeThread(true);
                 return;
             }
             if (frame.ping != null) { this.frame({ pong: frame.ping }); return; }
             if (frame.id === SHELL_STREAM && frame.i) { this.onShell(frame.i); return; }
             if (frame.id === THREAD_STREAM) {
-                if (frame.i && frame.i.kind === 'snapshot' && frame.i.snapshot.thread
-                        && frame.i.snapshot.thread.id === this.threadId) this.view = frame.i.snapshot;
+                if (this.threadState && (frame.i || frame.end)) {
+                    AgentCodeSync.applyThread(this.threadState, frame.i || { end: true });
+                    this.view = this.threadState.snapshot;
+                }
                 if (frame.e) this.error = frame.e.message;
                 return;
             }
@@ -242,13 +328,18 @@ module.exports = {
             if (frame.e) waiter.reject(new Error(frame.e.message)); else waiter.resolve(frame.r);
         },
         onShell(item) {
-            if (item.kind === 'snapshot') { this.threads = item.snapshot.threads || []; return; }
-            // a change: read the list again, once for a burst
-            clearTimeout(this.shellTimer);
-            this.shellTimer = setTimeout(() => {
-                this.request('orchestration.getShellSnapshot', {}).then(snapshot => { this.threads = snapshot.threads || []; })
-                    .catch(() => {});
-            }, 250);
+            if (AgentCodeSync.applyShell(this.shellState, item) === 'resubscribe') {
+                this.frame({ id: SHELL_STREAM, cancel: true });
+                this.subscribeShell();
+                if (this.threadId) this.subscribeThread(false);
+            }
+            const order = thread => thread.updatedAt || thread.createdAt || '';
+            this.threads = Object.values(this.shellState.threads).filter(Boolean)
+                .sort((a, b) => order(b).localeCompare(order(a)));
+            if (this.threadId && this.shellState.removed.includes(this.threadId)) { this.threadState = null; this.view = null; }
+        },
+        subscribeShell() {
+            this.frame({ id: SHELL_STREAM, m: 'orchestration.subscribeShell', p: AgentCodeSync.shellResume(this.shellState), s: true });
         },
         frame(object) { if (this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify(object)); },
         request(method, params) {
@@ -265,10 +356,14 @@ module.exports = {
             return this.request('orchestration.dispatchCommand', { command })
                 .catch(err => { this.error = err.message; throw err; });
         },
-        subscribeThread() {
+        // resume: keep the view and its cursor (a reconnect); else start a new view (another thread)
+        subscribeThread(resume) {
             this.frame({ id: THREAD_STREAM, cancel: true });
-            this.view = null;
-            this.frame({ id: THREAD_STREAM, m: 'orchestration.subscribeThread', p: { threadId: this.threadId }, s: true });
+            if (!resume || !this.threadState || this.threadState.threadId !== this.threadId) {
+                this.threadState = AgentCodeSync.newThread(this.threadId);
+                this.view = null;
+            }
+            this.frame({ id: THREAD_STREAM, m: 'orchestration.subscribeThread', p: AgentCodeSync.threadResume(this.threadState), s: true });
         },
         open(threadId) {
             if (threadId === this.threadId) return;
@@ -277,7 +372,7 @@ module.exports = {
             const url = new URL(window.location.href);
             url.searchParams.set('threadId', threadId);
             window.history.replaceState(window.history.state, '', url.toString());
-            this.subscribeThread();
+            this.subscribeThread(false);
         },
         createThread() {
             const threadId = newId('t-');
