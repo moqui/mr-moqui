@@ -2082,18 +2082,26 @@
         const params = (vm && vm.mScreen && vm.mScreen.parameters) || (vm && vm.$root && vm.$root.currentParameters) || {};
         return !!(vm && vm.id) && params._openDialog === vm.id;
     };
-    // Once the dialog the page's query names is open, the parameter leaves the page's URL (replaceState, as a peeked row's
-    // peekId is written), so a reload of the page, the shell's or the browser's, does not open it again (the terminal opens it
-    // only when the screen is gone to). A dynamic container's own URL keeps it.
-    moqui.openDialogDone = (vm) => {
-        const rootVm = vm && vm.$root;
-        if (!vm || !vm.id || !rootVm || !rootVm.currentParameters || rootVm.currentParameters._openDialog !== vm.id) return false;
-        if (vm.mScreen && vm.mScreen.containerId) return false;
-        const params = Object.assign({}, rootVm.currentParameters);
-        delete params._openDialog;
-        rootVm.currentParameters = params;
-        if (root.history && root.history.replaceState && rootVm.currentLinkUrl) root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
-        if (rootVm.rememberHistory) rootVm.rememberHistory();
+    // Once a dialog the page's query names (or the server-merged macros' open-dialog) has opened, it does not open again for that
+    // URL: the shell loads the screen again in place (the menu data arriving after the screen, a keep-open save, the phone width)
+    // and a new instance of the dialog would open once more; one the reload took away while it was open opens again. The page's URL keeps the parameter (taking it out of
+    // currentParameters made the screen load again, which closed the dialog just opened): the dialog's id is kept against the URL
+    // until the next setUrl (moqui.openedDialogs.clear), so a transition's answer naming it again opens it again, as the terminal
+    // opens it each time a screen is gone to with it. A dynamic container's dialog follows its own URL as before.
+    moqui.openedDialogs = {
+        at: {},
+        key(vm) { return vm && vm.id && !(vm.mScreen && vm.mScreen.containerId) && vm.$root ? String(vm.$root.currentLinkUrl || "") : null; },
+        // whether the dialog vm, asked to open as it is made, opened already for the page's URL
+        opened(vm) { const url = moqui.openedDialogs.key(vm); return url !== null && moqui.openedDialogs.at[vm.id] === url; },
+        mark(vm) { const url = moqui.openedDialogs.key(vm); if (url !== null) moqui.openedDialogs.at[vm.id] = url; },
+        forget(vm) { if (vm && vm.id) delete moqui.openedDialogs.at[vm.id]; },
+        clear() { moqui.openedDialogs.at = {}; }
+    };
+    // Whether the dialog vm opens as it is made: asked by the server-merged macros (openDialog) or the screen's query, and not
+    // opened already for this URL (moqui.openedDialogs). True marks it opened.
+    moqui.openDialogNow = (vm) => {
+        if (!(vm.openDialog || moqui.openDialogAsked(vm)) || moqui.openedDialogs.opened(vm)) return false;
+        moqui.openedDialogs.mark(vm);
         return true;
     };
 
@@ -2122,13 +2130,12 @@
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
-            if (this.openDialog || moqui.openDialogAsked(this)) {
-                this.isShown = true;
-                this.$nextTick(() => moqui.openDialogDone(this));
-            }
+            if (moqui.openDialogNow(this)) this.isShown = true;
         },
         beforeUnmount() {
             keepOpen.leaving(this);
+            // taken away open by the screen loading again (not closed by the user): the dialog made anew opens again
+            if (this.isShown) moqui.openedDialogs.forget(this);
             if (this.id) this.$root.removeContainer(this.id, this);
         }
     });
@@ -2232,13 +2239,12 @@
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
-            if (this.openDialog || moqui.openDialogAsked(this)) {
-                this.isShown = true;
-                this.$nextTick(() => moqui.openDialogDone(this));
-            }
+            if (moqui.openDialogNow(this)) this.isShown = true;
         },
         beforeUnmount() {
             keepOpen.leaving(this);
+            // taken away open by the screen loading again (not closed by the user): the dialog made anew opens again
+            if (this.isShown) moqui.openedDialogs.forget(this);
             this.$root.removeContainer(this.id, this);
         }
     });
@@ -11390,6 +11396,8 @@
             // the address bar as it is now, after a push or replace of history or a load from it (see historyKey)
             rememberHistory() { this.historyUrl = historyKey(); },
             setUrl(url, bodyParameters, onComplete, pushState = true) {
+                // a dialog asked by the next URL opens again (moqui.openedDialogs)
+                moqui.openedDialogs.clear();
                 // cancel the load that is going on
                 if (this.currentLoadRequest) {
                     this.currentLoadRequest.abort();

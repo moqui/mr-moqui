@@ -290,8 +290,9 @@ What the Marble record passes ran into (batch `fw4`, Dec 9, 2026), each reproduc
 - **`_openDialog`.** The browser opened a dialog named by `_openDialog` only from the server-merged macros (`open-dialog`);
   a server-static screen's template holds no request data, so Edit Supplier's `?_openDialog=BuyingProfileDialog` opened
   nothing. `m-container-dialog` and `m-dynamic-dialog` now open when the screen's query (`mScreen`, else the page's
-  `currentParameters`) names their id (`moqui.openDialogAsked`); once open, the parameter leaves the page's URL
-  (`moqui.openDialogDone`, `replaceState`), so a reload does not open it again. The terminal opens the named
+  `currentParameters`) names their id (`moqui.openDialogAsked`); it opens once for the page's URL (`moqui.openedDialogs`,
+  until the next `setUrl`; fw7 replaced fw4's taking the parameter out of the URL, which made the screen load again and
+  closed the dialog it had opened: BOSS's MarketingSendWalk). The terminal opens the named
   dialog when a screen is gone to with it (a transition's answer, a link), not on its reloads (`level_reply`), and then
   leaves the cursor in the dialog rather than an entry row's field.
 - **Keep-open reset.** The form started again after a keep-open save showed Required on its emptied fields: the rules ran
@@ -410,18 +411,10 @@ a screen's own actions error, `scanResolve`; each allowed request still answers)
 
 ## Find one by the whole primary key
 
-Batch `fw5`, added (security). A find one whose equalities hold the whole primary key left out the other equalities of
-a map, as Java's `oneInternal` leaves out its simple map: `ec.entity.find(...).condition({contentId, workEffortId:
-parent}).one()` served the row of another parent. Equalities set on their own (`condition(field, value)`, an
-`entity-find-one`'s `field-map`) were already kept, with or without the cache (checked).
-
-- A map the caller wrote (`condition({...})`, a map variable, an `auto-field-map` naming a map) is now its conditions:
-  ANDed, replaced by a later `condition(field, value)` for its field as before, and kept beside the whole key
-  (`EntityFind::condition_from_written_map`).
-- `condition(context)` (`ec.context` itself, detected as the whole context: an `entity-find-one` with no field-map, on
-  the generated fast path and with an expression option) keeps Java's rule: its entries on other fields are left out, as
-  the context holds whatever the request and the actions put there.
-- Docs: [JS-Core-API](../docs/dev/JS-Core-API.md#entityfind), [Parity-Diffs](Parity-Diffs.md) (Find one by the whole
-  primary key). Test `script::actions::tests::a_find_one_by_key_applies_the_conditions_written_beside_the_key` (field-map
-  fast and slow paths, `condition(field, value)`, a written map with and without the cache refuse; the context, both
-  paths, finds). Code that relied on the map being left out now finds nothing when the map's other fields do not match.
+Batch `fw5` applied a map's other fields beside the whole primary key (`condition({...})` was to be a scope check);
+batch `fw6` took that back to Java's rule after the final gate: framework code passes a key map with more in it
+(`ConfigurationConnections.js` `writeCheck`: `write(CHECK, Object.assign(key, fields), !one(CHECK, key))`, where the
+assign runs first, so `one` found nothing and the create failed as a duplicate; AdminConnectionServices, the Maps
+connection specs, Mantle's GatewayConnections and SmsSends, BOSS's AdminRelays). An equality set on its own
+(`condition(field, value)`, a `field-map`) has always been kept beside the key, with or without the cache: a scope check
+is written so (JS-Core-API, EntityFind). Test `script::actions::tests::a_find_one_by_key_applies_the_equalities_set_on_their_own`.

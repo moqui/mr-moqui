@@ -72,8 +72,13 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         // _openDialog in the screen's query opens the dialog it names as it is made
         page.evaluate(() => { vm.currentParameters = { _openDialog: 'ReviewDialog' }; vm.asked = true; return true })
         page.waitFor(() => !!document.getElementById('review-body'))
-        // once open, the parameter leaves the page's URL, so the page made again (a reload) does not open it again
-        page.waitFor(() => !('_openDialog' in vm.currentParameters))
+        // the page's URL keeps the parameter (taking it out made the screen load again and closed the dialog: MarketingSendWalk);
+        // the screen loading again while the dialog is open makes it anew, open
+        assert.equal(page.evaluate(() => vm.currentParameters._openDialog), 'ReviewDialog')
+        page.evaluate(() => { vm.asked = false; return true })
+        page.waitFor(() => !document.querySelector('[data-dialog-id="ReviewDialog"]'))
+        page.evaluate(() => { vm.asked = true; return true })
+        page.waitFor(() => !!document.getElementById('review-body'))
         escape()
         page.evaluate(() => { vm.asked = false; return true })
         page.waitFor(() => !document.querySelector('[data-dialog-id="ReviewDialog"]'))
@@ -81,6 +86,12 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         page.waitFor(() => !!document.querySelector('[data-dialog-id="ReviewDialog"]'))
         page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 300)))
         assert.equal(dialogs(), 0, "a reload after closing does not open it again")
+        // the next URL (setUrl) asking for it again opens it again
+        page.evaluate(() => { moqui.openedDialogs.clear(); vm.asked = false; return true })
+        page.waitFor(() => !document.querySelector('[data-dialog-id="ReviewDialog"]'))
+        page.evaluate(() => { vm.asked = true; return true })
+        page.waitFor(() => !!document.getElementById('review-body'))
+        escape()
         // a box opens as the user left it on this screen
         assert.equal(page.evaluate(() => !!document.querySelector('#more-body') && document.querySelector('#more-body').offsetParent !== null), false)
         page.evaluate(() => { document.querySelector('#MoreBox .m-box-toggle').click(); return true })
