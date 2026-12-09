@@ -60,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="search-facade"/>
                 <xs:element minOccurs="0" ref="llm-facade"/>
                 <xs:element minOccurs="0" ref="ml"/>
+                <xs:element minOccurs="0" ref="media"/>
                 <xs:element minOccurs="0" ref="email-client"/>
                 <xs:element minOccurs="0" ref="ssh-server"/>
                 <xs:element minOccurs="0" ref="terminal"/>
@@ -2057,6 +2058,61 @@ along with this software (see the LICENSE.md file). If not, see
                 (Burn's in a burn-metal build); on burn cpu is Flex.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process;
                 worker (a child process of the same binary) is later.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="media">
+        <xs:annotation><xs:documentation>Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md):
+            video and audio probed, thumbnailed and transcoded by the media helper (mr-gpl-helper media, a separate
+            GPL-3.0 program that links FFmpeg) through org.moqui.media.MediaServices. Read on each job. Without the media
+            build feature (Lite), without a helper, or with enabled false, the services answer notAvailable.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/></xs:sequence>
+            <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
+                the helpers start; on with no helper found, a readiness check under Needs attention says so.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="helper-command" type="xs:string" default="mr-gpl-helper"><xs:annotation><xs:documentation>The
+                helper's program: by default mr-gpl-helper beside the server's own executable, else on the PATH; any other
+                value is used as it is (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="workers" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>The
+                helpers, each a long-running process running one job at a time.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="threads" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The
+                threads a job may use; 0 is FFmpeg's own count.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="queue" type="non-neg-int-expandable" default="32"><xs:annotation><xs:documentation>The
+                jobs that may wait for a helper; past it a job is refused busy.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="job-timeout-seconds" type="non-neg-int-expandable" default="1800"><xs:annotation><xs:documentation>A
+                job's time limit, and the longest it waits in the queue; past it the helper is ended and started again.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="memory-limit-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>A
+                helper's memory limit: set on itself where the system enforces one (Linux), else watched by the server
+                (macOS), which ends a helper past it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-input-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>The
+                most a source may be.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="hwaccel" type="xs:string" default="none"><xs:annotation><xs:documentation>The hardware video
+                the helper may use: none, auto (vaapi, cuda, videotoolbox) or a comma list of them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="web-format" type="xs:string" default="webm"><xs:annotation><xs:documentation>web-video and
+                web-audio as webm (VP9, Opus; MP3) or mp4 (H.264, AAC; M4A), mp4 only from a helper built with them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="variant-location" type="xs:string" default="runtime://tmp/media-variant"><xs:annotation><xs:documentation>Where
+                variants and thumbnails are kept, by a hash of their source's location and version and what was made.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="variant-days" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>How
+                long a variant is kept from when it was made (expire#MediaVariants).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="variants-at-upload" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Make
+                a file's web-video variant at upload rather than when first played.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="stream-sessions" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>The
+                streaming sessions at once.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="preset">
+        <xs:annotation><xs:documentation>An admin's own media preset (plans/Media.md §2.2): FFmpeg's options, set in the
+            conf only, never from a request; it names no input or output, and is held to the codecs the helper was built
+            with and to the job's directories.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>Letters, digits, -
+                and _; a request names it as name or admin:name.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="container" type="xs:string" use="required"><xs:annotation><xs:documentation>The muxer (webm, mp4, ogg).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="video-codec" type="xs:string"/>
+            <xs:attribute name="audio-codec" type="xs:string"/>
+            <xs:attribute name="options" type="xs:string"><xs:annotation><xs:documentation>FFmpeg options as name=value pairs
+                apart by spaces (crf=40 b:v=0), applied through its typed option calls.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="filter" type="xs:string"><xs:annotation><xs:documentation>A filter graph (at most 1,024 bytes).</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

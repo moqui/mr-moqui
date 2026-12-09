@@ -70,8 +70,14 @@ Run
 Contents
   moqui, MoquiConf.xml, README.txt, LICENSE.md, and from the runtime:$list
   Left out: log, tmp, save, install, db/install, .git, component target/ directories,${ARCHIVE_LEFT_OUT}
-  OpenSearch logs and pid files, and the GPL helper (mr-gpl-helper, installed on its own:
-  docs/Run-Deploy.md, Optional services).
+  OpenSearch logs and pid files$(if [ -n "${ARCHIVE_GPL_HELPER:-}" ]; then
+            printf ', and a copy of the GPL helper put in the runtime.\n'
+            printf '  mr-gpl-helper (GPL-3.0, a separate program moqui starts for mesh radios and media processing)\n'
+            printf '  is beside moqui, with its source offer in mr-gpl-helper-SOURCE-OFFER.txt.'
+        else
+            printf ', and the GPL helper (mr-gpl-helper, installed on its own:\n'
+            printf '  docs/Run-Deploy.md, Optional services).'
+        fi)
 EOF
         if [ -n "$secrets" ]; then
             cat <<EOF
@@ -177,6 +183,7 @@ archive_binary() {
 
 task_archive() {
     local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev=''
+    local with_gpl_helper=''
     local binary='' conf_given='' took
     OPT_PACKAGE=
     OPT_NOBUILD=
@@ -211,6 +218,7 @@ task_archive() {
             --with-save) with_save=1 ;;
             --with-tests) with_tests=1 ;;
             --with-dev) with_dev=1 ;;
+            --with-gpl-helper) with_gpl_helper=1 ;;
             --no-data) no_data=1 ;;
             -f | --force) force=1 ;;
             -*) die "unknown option $1" ;;
@@ -222,9 +230,14 @@ task_archive() {
         esac
         shift
     done
+    # the GPL helper beside moqui, only when asked (plans/Media.md open point 1: the codec-patent read comes first)
+    ARCHIVE_GPL_HELPER=
+    if gpl_helper_packaged "$with_gpl_helper"; then
+        ARCHIVE_GPL_HELPER=1
+    fi
     if [ -n "$binary" ]; then
-        [ -z "$tgz$with_save$no_data$conf_given" ] ||
-            die "--binary writes the binary alone; --tgz, --with-save, --no-data and --conf are for a runtime archive"
+        [ -z "$tgz$with_save$no_data$conf_given$ARCHIVE_GPL_HELPER" ] ||
+            die "--binary writes the binary alone; --tgz, --with-save, --no-data, --conf and --with-gpl-helper are for a runtime archive"
         if [ -n "$with_tests$with_dev" ]; then
             [ -z "$OPT_EMBED" ] || [ "$OPT_EMBED" = all ] || die "--with-tests and --with-dev build in --embed all"
             OPT_EMBED=all
@@ -363,10 +376,19 @@ archive_write() {
     local dir=$stage/top/$name
     mkdir -p "$dir" "$stage/rt" || die "could not stage $name"
     # the moqui binary alone: nothing else of its target/ directory goes in, the GPL helper ./moq build puts beside it
-    # among them (never packaged; archive-excludes.txt keeps a copy put in the runtime out too)
+    # among them unless --with-gpl-helper (archive-excludes.txt keeps a copy put in the runtime out either way)
     ln "$bin" "$dir/moqui" 2>/dev/null || run_cmd cp -p "$bin" "$dir/moqui" || die "could not stage $name/moqui"
     cp "$conf" "$dir/MoquiConf.xml" && ln -s "$RUNTIME_DIR" "$stage/rt/$name" || die "could not stage $name"
     top=("$name/moqui" "$name/MoquiConf.xml" "$name/README.txt")
+    if [ -n "${ARCHIVE_GPL_HELPER:-}" ]; then
+        local helper helper_name
+        helper=$(gpl_helper_for_package "${OPT_PACKAGE:-release}") || exit 1
+        helper_name=$(basename "$helper")
+        ln "$helper" "$dir/$helper_name" 2>/dev/null || run_cmd cp -p "$helper" "$dir/$helper_name" ||
+            die "could not stage $name/$helper_name"
+        gpl_helper_source_offer "$dir/mr-gpl-helper-SOURCE-OFFER.txt" "$helper" || die "could not write the GPL helper's source offer"
+        top+=("$name/$helper_name" "$name/mr-gpl-helper-SOURCE-OFFER.txt")
+    fi
     if [ -f "$ROOT/LICENSE.md" ]; then
         cp "$ROOT/LICENSE.md" "$dir/LICENSE.md" || die "could not stage $name"
         top+=("$name/LICENSE.md")
@@ -445,7 +467,9 @@ The file goes in the current directory unless named elsewhere, with .zip (or .tg
 the name lacks it; a name ending in .tgz or .tar.gz means --tgz. A directory gets the default
 name inside it. The archive also leaves out .git, the target/ of component crates, OpenSearch
 logs, pid files, and the GPL helper (mr-gpl-helper, which ./moq build puts beside moqui; it is
-installed on its own). A production archive carries no tests, plans or dev tools: it leaves out each
+installed on its own) unless --with-gpl-helper (or MOQ_PACKAGE_GPL_HELPER=1) puts it beside moqui
+with mr-gpl-helper-SOURCE-OFFER.txt: off by default until the codec-patent question of
+plans/Media.md (open point 1) is settled. A production archive carries no tests, plans or dev tools: it leaves out each
 component's test/ (its regression and acceptance suites, agent replays and load scripts), plan/ and
 plans/, and the test set, components/test, unless --with-tests, and the dev set, components/dev,
 unless --with-dev. The database is copied as files, so the embedded Postgres must be stopped;
@@ -478,6 +502,8 @@ $EMBED_OPTIONS_HELP
       --with-dev       Keep the dev set (the dev tools still load only on a dev instance)
       --no-data        Leave out the instance data and secrets: runtime/db, the OpenSearch data,
                        runtime/txlog, runtime/.env and runtime/cert
+      --with-gpl-helper  Put the GPL helper (target/<package>/mr-gpl-helper, ./moq build --gpl-helper)
+                       beside moqui, with its source offer; also MOQ_PACKAGE_GPL_HELPER=1
   -f, --force          Replace the file when it is there
 EOF
 }

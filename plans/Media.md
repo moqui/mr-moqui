@@ -132,8 +132,10 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
 - **Files in and out.**
   - The helper reads a local path and writes into a job directory the server made. It has no database access, no
     credentials and no network.
-  - A `file://` resource is read in place. Any other resource is spooled first to a scoped temporary file under
-    `runtime://tmp/media` (mr-home's "controlled seekable handle").
+  - Every source is copied into the job's input directory, a `file://` one too, once a helper is free for it (M2):
+    the helper is held by Landlock to its root, so a file read in place outside it would be refused, and a copy keeps
+    every other directory of the server out of its reach. A large file costs its bytes once more on disk, bounded by
+    the workers and checked against the free space first (mr-home's "controlled seekable handle").
   - The server stores the output through ResourceFacade and removes the job directory.
 - **Processes.**
   - A small pool of long-running helpers (`media@workers`), one job each at a time.
@@ -141,8 +143,10 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
     starts.
   - The memory limit is per system: `setrlimit` in the helper on Linux; a job object on Windows; on macOS, which does
     not enforce an address-space limit, the supervisor watches the helper's resident memory and kills it.
-  - On Linux the helper holds itself with Landlock to the job directories the server names, from M2 (D27). A
-    seccomp filter waits (§7): hardware video makes one hard to get right.
+  - On Linux the helper holds itself with Landlock, from M2 (D27), to the root it is started with
+    (`mr-gpl-helper media --root <dir>`). Landlock cannot widen per job, so each helper of the pool has a root of its
+    own, `runtime/tmp/media/w<N>`, with its jobs' directories under it: no helper reaches another's jobs. A seccomp
+    filter waits (§7): hardware video makes one hard to get right.
 - **Platforms** (D28). The helper ships on Linux and macOS first. M0c tries the static build on Windows under MSVC
   and records what it takes; Windows follows when that build is sound, with its job in `windows.yml`. Until then a
   Windows server or desktop answers that media processing is not available.
@@ -162,7 +166,8 @@ D2. A `media` subcommand of `mr-gpl-helper` (cargo feature `media`) links FFmpeg
   [Crate-Split](archive/Crate-Split.md)'s rules. The media helper does not get a second supervisor, and it does not
   depend on `channels`, which Lite lacks.
 - **A module `media` in moqui-host** queues jobs (`media@queue`, bounded; past it a job is refused `busy`), gives each
-  to a helper of the pool, and answers each job's progress to whoever asked.
+  to a helper of the pool, and answers each job's progress to whoever asked. Each helper has its own Landlock root
+  (`runtime/tmp/media/w<N>`); a job's files are made under the root of the helper it is given, once it is given one.
 - **Its state** (found or not, version, codecs, hardware, jobs running and failed) shows in System › Monitor. With
   `media@enabled` and no helper found, a readiness check under "Needs attention" on the System home names it.
 - **Services** `org.moqui.media.MediaServices` (internal unless named): `probe#Media`, `make#Thumbnail`,
@@ -290,7 +295,7 @@ The numbers are those of the first pass, with D21 to D23, D27 and D28 added; D3,
 | D21 | `mr-gpl-helper` ships in the server archives and the desktop app, as an aggregate with its source offer | The user's, 2026-12-05 |
 | D22 | What the shipped helper encodes is royalty-free by default (VP9, AV1, Opus, MP3); H.264 and AAC encoding is a build the operator makes and turns on | The user's, 2026-12-05 |
 | D23 | Lite gains the `image` feature and HEIC; the media helper and its jobs stay out of Lite | The user's, 2026-12-05 |
-| D27 | The helper holds itself with Landlock on Linux from M2; a seccomp filter comes later | The user's, 2026-12-05 |
+| D27 | The helper holds itself with Landlock on Linux from M2, to a root per worker (`runtime/tmp/media/w<N>`); a seccomp filter comes later | The user's, 2026-12-05; the root per worker of the M2 review, 2026-12-08 |
 | D28 | The helper ships on Linux and macOS first; Windows follows when its static build is sound | The user's, 2026-12-05 |
 
 ## 6. Open points

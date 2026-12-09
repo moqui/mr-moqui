@@ -1,0 +1,683 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Media jobs on the server (plans/Media.md §2.3, docs/interfaces/Media-Helper.md "The server's side"): the media
+//! helper, `mr-gpl-helper media` (a separate GPL-3.0 program that links FFmpeg; nothing of it is linked here), driven
+//! over moqui-media's protocol by a pool of helpers on moqui-helper's supervisor ([`pool`]), with each job's directories
+//! ([`jobdir`]), its source copied in and its output stored ([`jobs`], [`resources`]), the variants made
+//! once and kept ([`variant`]), the settings ([`settings`]) and `org.moqui.media.MediaServices` ([`services`]).
+//!
+//! - **One pool** for the settings of now: started at boot when `media@enabled` (so the status and the readiness check
+//!   know whether a helper is there), or at the first job; started again when what it runs with changes (the helper's
+//!   program, the workers, the limits, the presets), its jobs finishing on the old one.
+//! - **The in-process API** ([`probe`], [`thumbnail`], [`variant`], [`transcode`], [`status`]) checks no access: the
+//!   services check the caller's view of the source first, as `get#Preview` does, and code of the server that calls
+//!   these has checked its own.
+//! - **Without a helper** (none installed, one without the `media` subcommand, `media@enabled` false) every job answers
+//!   [`JobError::NotAvailable`]; nothing else of the server waits on it.
+
+pub(crate) mod expire;
+pub(crate) mod jobdir;
+pub(crate) mod jobs;
+pub(crate) mod memory;
+pub(crate) mod pool;
+pub(crate) mod resources;
+pub(crate) mod services;
+pub(crate) mod settings;
+pub(crate) mod types;
+pub(crate) mod variant;
+
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+
+use moqui_core::context::ExecutionContextFactory;
+use moqui_helper::process::{Backoff, CommandSpawn, Spawn};
+use moqui_media::proto::{
+    AdminPreset, ClientHello, FrameAt, ImageFormat, MediaInfo, Preset, StreamKind, TranscodeParams, WebFormat,
+};
+
+use pool::{Availability, Pool, PoolConfig, PoolStatus};
+use resources::ResourceStore;
+use settings::MediaSettings;
+pub use types::{
+    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PoolStatusView, ProbeResult, StoredMedia,
+    Transcoded,
+};
+use variant::{variant_base, variant_key, Got, VariantStore, Variants};
+
+/// This build has the media jobs.
+pub const BUILT: bool = true;
+/// A job with no progress event for this long is stuck.
+const QUIET: Duration = Duration::from_secs(60);
+/// How long a helper has to answer its hello.
+const HELLO_WAIT: Duration = Duration::from_secs(10);
+/// How long a job's caller waits for a pool still starting to say whether it has a helper.
+pub(crate) const SETTLE: Duration = Duration::from_secs(5);
+/// The thumbnail box when a caller names none, and the largest.
+pub(crate) const THUMBNAIL_SIDE: u32 = 320;
+pub(crate) const THUMBNAIL_MAX_SIDE: u32 = 2048;
+/// The part of a video a thumbnail's best frame is picked from when no time is named.
+const BEST_OF_MS: u64 = 10_000;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a pool runs with: a change starts a new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PoolKey {
+    program: String,
+    workers: usize,
+    threads: u32,
+    queue: usize,
+    job_timeout: Duration,
+    memory_limit_mb: u64,
+    hwaccel: Vec<String>,
+    presets: Vec<AdminPreset>,
+}
+
+struct Current {
+    key: PoolKey,
+    pool: Arc<Pool>,
+}
+
+#[derive(Default)]
+struct Media {
+    current: Mutex<Option<Current>>,
+    variants: Variants,
+}
+
+fn media() -> &'static Media {
+    static MEDIA: OnceLock<Media> = OnceLock::new();
+    MEDIA.get_or_init(Media::default)
+}
+
+/// The admin's presets of the running conf, read again after a conf reload.
+struct Presets(Vec<AdminPreset>);
+
+fn presets(factory: &ExecutionContextFactory) -> Vec<AdminPreset> {
+    factory
+        .conf_derived(|factory| Presets(settings::admin_presets(&factory.conf_text())))
+        .0
+        .clone()
+}
+
+/// The key of the variants' names: from the server's own secret (`entity-facade@crypt-pass`), so only this server
+/// can work out where a file's variant is; with no secret (a command before any boot) a key of this process's own,
+/// whose variants are made again after a restart.
+fn name_key() -> Vec<u8> {
+    static PROCESS_KEY: OnceLock<Vec<u8>> = OnceLock::new();
+    match moqui_core::context::conf_env::secret("entity-facade@crypt-pass").filter(|secret| !secret.is_empty()) {
+        Some(secret) => {
+            let mut derived = b"moqui media variant names\n".to_vec();
+            derived.extend_from_slice(secret.as_bytes());
+            aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &derived)
+                .as_ref()
+                .to_vec()
+        }
+        None => PROCESS_KEY
+            .get_or_init(|| {
+                let mut key = vec![0u8; 32];
+                if aws_lc_rs::rand::fill(&mut key).is_err() {
+                    tracing::error!("No random key for the media variants' names: they are named with a fixed one");
+                }
+                key
+            })
+            .clone(),
+    }
+}
+
+/// The job directories' base, `runtime/tmp/media`, made and resolved (no link): each worker's root is under it.
+fn job_root(factory: &ExecutionContextFactory) -> std::path::PathBuf {
+    let base = job_base(factory);
+    if let Err(error) = std::fs::create_dir_all(&base) {
+        tracing::error!("The media job directory {} was not made: {error}", base.display());
+    }
+    base.canonicalize().unwrap_or(base)
+}
+
+/// The pool config for `settings` and `presets`, its workers' roots under `root_base`.
+fn pool_config(settings: &MediaSettings, presets: Vec<AdminPreset>, root_base: std::path::PathBuf) -> PoolConfig {
+    let mut hello = ClientHello::new("mr-moqui", env!("CARGO_PKG_VERSION"));
+    hello.hwaccel = settings.hwaccel.clone();
+    hello.memory_limit_mb = Some(settings.memory_limit_mb);
+    hello.threads = Some(settings.threads).filter(|threads| *threads > 0);
+    hello.presets = presets;
+    PoolConfig {
+        workers: settings.workers,
+        queue: settings.queue,
+        job_timeout: settings.job_timeout,
+        answer_slack: pool::ANSWER_SLACK,
+        quiet: QUIET,
+        memory_limit: Some(settings.memory_limit_mb.saturating_mul(1024 * 1024)),
+        watch_memory: memory::watched_here(),
+        hello,
+        backoff: Backoff::new(Duration::from_secs(1), Duration::from_secs(60)),
+        hello_wait: HELLO_WAIT,
+        thread: "moqui-media-helper".to_string(),
+        root_base: Some(root_base),
+    }
+}
+
+/// The pool for the settings of now, started (or started again) as they ask; `None` with `media@enabled` false.
+fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> Option<Arc<Pool>> {
+    let mut slot = lock(&media().current);
+    if !settings.enabled {
+        let old = slot.take();
+        drop(slot);
+        drop(old);
+        return None;
+    }
+    let presets = presets(factory);
+    let key = PoolKey {
+        program: moqui_helper::lookup::helper_command(&settings.helper_command, moqui_helper::lookup::GPL_HELPER),
+        workers: settings.workers,
+        threads: settings.threads,
+        queue: settings.queue,
+        job_timeout: settings.job_timeout,
+        memory_limit_mb: settings.memory_limit_mb,
+        hwaccel: settings.hwaccel.clone(),
+        presets: presets.clone(),
+    };
+    if let Some(current) = slot.as_ref().filter(|current| current.key == key) {
+        return Some(Arc::clone(&current.pool));
+    }
+    tracing::info!(
+        "Media helpers: starting {} of {} (media@helper-command)",
+        settings.workers,
+        key.program
+    );
+    let spawn: Arc<dyn Spawn> = Arc::new(CommandSpawn {
+        program: key.program.clone(),
+    });
+    let pool = Arc::new(Pool::start(
+        pool_config(settings, presets, job_root(factory)),
+        spawn,
+        Arc::new(memory::SystemMemory::new()),
+    ));
+    let old = slot.replace(Current {
+        key,
+        pool: Arc::clone(&pool),
+    });
+    drop(slot);
+    // the old pool's helpers stop once its last job is done (its jobs hold it)
+    drop(old);
+    Some(pool)
+}
+
+/// A pool that can take a job now: started, and settled on whether it has a helper.
+fn ready_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> Result<Arc<Pool>, JobError> {
+    let Some(pool) = current_pool(factory, settings) else {
+        return Err(JobError::NotAvailable(
+            "it is turned off on this server (media@enabled)".to_string(),
+        ));
+    };
+    match pool.settle(SETTLE) {
+        Availability::Unavailable(why) => Err(JobError::NotAvailable(why)),
+        Availability::Ready | Availability::Starting => Ok(pool),
+    }
+}
+
+/// Starts the media helpers at boot when `media@enabled`, so the status and the readiness check say at once whether
+/// one is there. Nothing fails the boot: a helper not installed is said in System › Monitor › Media and the readiness
+/// check, and looked for again with the backoff.
+pub fn install(factory: &Arc<ExecutionContextFactory>) {
+    let settings = MediaSettings::current();
+    let state = if settings.enabled {
+        current_pool(factory, &settings);
+        moqui_core::startup::State::on(format!("{} media helpers started", settings.workers))
+    } else {
+        moqui_core::startup::State::off("media@enabled is false")
+    };
+    moqui_core::startup::integration(factory, "Media helpers", state);
+}
+
+/// Stops the media helpers (the factory's shutdown).
+pub fn stop() {
+    let old = lock(&media().current).take();
+    if let Some(old) = old {
+        old.pool.close();
+    }
+}
+
+fn view(status: PoolStatus) -> PoolStatusView {
+    let hello = status.hello.unwrap_or_default();
+    PoolStatusView {
+        state: status.state,
+        reason: status.reason,
+        helper: hello.helper,
+        helper_version: hello.helper_version,
+        ffmpeg: hello.ffmpeg,
+        decoders: hello.decoders,
+        encoders: hello.encoders,
+        hwaccels: hello.hwaccels,
+        presets: hello.presets,
+        workers: status.workers,
+        ready_workers: status.ready_workers,
+        running: status.running,
+        queued: status.queued,
+        completed: status.completed,
+        failed: status.failed,
+        failures: status
+            .failures
+            .into_iter()
+            .map(|failure| (failure.at, failure.kind, failure.message))
+            .collect(),
+        log: status.log,
+    }
+}
+
+/// What the media jobs say of themselves; with `settle`, a pool still starting is waited for up to [`SETTLE`].
+pub fn status(factory: &ExecutionContextFactory, settle: bool) -> MediaStatus {
+    let settings = MediaSettings::current();
+    let pool = current_pool(factory, &settings);
+    if settle {
+        if let Some(pool) = &pool {
+            pool.settle(SETTLE);
+        }
+    }
+    MediaStatus {
+        built: BUILT,
+        enabled: settings.enabled,
+        program: moqui_helper::lookup::helper_command(&settings.helper_command, moqui_helper::lookup::GPL_HELPER),
+        pool: pool.map(|pool| view(pool.status())),
+        settings: Some(MediaSettingsView {
+            workers: settings.workers,
+            queue: settings.queue,
+            job_timeout_seconds: settings.job_timeout.as_secs(),
+            memory_limit_mb: settings.memory_limit_mb,
+            max_input_mb: settings.max_input_mb,
+            hwaccel: settings.hwaccel.clone(),
+            web_format: match settings.web_format {
+                WebFormat::Webm => "webm",
+                WebFormat::Mp4 => "mp4",
+            }
+            .to_string(),
+            variant_location: settings.variant_location.clone(),
+            variant_days: settings.variant_days,
+        }),
+    }
+}
+
+/// Whether a job could run now: `Ok` with a helper ready (or starting), else why not.
+pub fn available(factory: &ExecutionContextFactory) -> Result<(), JobError> {
+    ready_pool(factory, &MediaSettings::current()).map(|_| ())
+}
+
+/// The job directories' base: `runtime://tmp/media`.
+fn job_base(factory: &ExecutionContextFactory) -> std::path::PathBuf {
+    factory.runtime_dir().join("tmp").join("media")
+}
+
+/// The jobs of `pool` for `source`, with the settings' limits and the caller's queue wait.
+fn jobs_of<'a>(
+    pool: &'a Pool,
+    base: &'a std::path::Path,
+    settings: &MediaSettings,
+    source: &MediaSource,
+) -> jobs::Jobs<'a> {
+    let wait = source.queue_wait_seconds.unwrap_or(types::QUEUE_WAIT_SECONDS);
+    jobs::Jobs {
+        pool,
+        base,
+        max_input: settings.max_input_bytes(),
+        queue_wait: Duration::from_secs(wait).min(settings.job_timeout),
+        progress: None,
+        free: jobs::free_bytes,
+    }
+}
+
+/// What `source` is: its container, duration, streams, tags and chapters.
+///
+/// # Errors
+///
+/// Not available, busy, the source not found or too large, or the job's failure.
+pub fn probe(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<ProbeResult, JobError> {
+    let settings = MediaSettings::current();
+    // a source that is not there is said as such, helper or not
+    resources::source_version(factory, source)?;
+    let pool = ready_pool(factory, &settings)?;
+    let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+    let base = job_base(factory);
+    let info = jobs_of(&pool, &base, &settings, source).probe(input)?;
+    Ok(probe_result(&info))
+}
+
+/// A probe's answer as the API gives it: the whole of it in camel case, and the figures shown most.
+pub(crate) fn probe_result(info: &MediaInfo) -> ProbeResult {
+    let video = info.streams.iter().find(|stream| stream.kind == StreamKind::Video);
+    ProbeResult {
+        info: camel_case(serde_json::to_value(info).unwrap_or_default()),
+        duration_ms: info.duration_ms,
+        has_video: video.is_some(),
+        has_audio: info.streams.iter().any(|stream| stream.kind == StreamKind::Audio),
+        width: video.and_then(|stream| stream.width),
+        height: video.and_then(|stream| stream.height),
+    }
+}
+
+/// The keys of `value`'s objects in camel case (`duration_ms` → `durationMs`), as the framework's services name
+/// fields; the tags' own keys too, which are FFmpeg's lowercase words.
+fn camel_case(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(fields) => serde_json::Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| {
+                    let mut camel = String::with_capacity(key.len());
+                    let mut upper = false;
+                    for c in key.chars() {
+                        if c == '_' {
+                            upper = !camel.is_empty();
+                        } else if upper {
+                            camel.extend(c.to_uppercase());
+                            upper = false;
+                        } else {
+                            camel.push(c);
+                        }
+                    }
+                    (camel, camel_case(value))
+                })
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => serde_json::Value::Array(items.into_iter().map(camel_case).collect()),
+        other => other,
+    }
+}
+
+/// The extensions a picture may have, the one asked for first.
+fn picture_extensions(asked: &'static str) -> Vec<&'static str> {
+    let mut extensions = vec![asked];
+    extensions.extend(
+        ["jpg", "png", "webp"]
+            .into_iter()
+            .filter(|extension| *extension != asked),
+    );
+    extensions
+}
+
+/// Whether the helper can encode WebP: none of the shipped builds can (the helper answers a WebP picture
+/// `not_available`), so it is refused before a job.
+fn encodes_webp(pool: &Pool) -> bool {
+    pool.hello()
+        .unwrap_or_default()
+        .encoders
+        .iter()
+        .any(|codec| codec.starts_with("libwebp"))
+}
+
+fn no_webp() -> JobError {
+    JobError::Helper {
+        code: "not_available".to_string(),
+        message: "the media helper has no WebP encoder".to_string(),
+    }
+}
+
+/// A frame of `source` (at `at_ms`, else the best of its first seconds) as a picture within `side` by `side`: asked
+/// for as `jpeg` (the default), `png` or `webp` (refused by a helper with no WebP encoder, as the shipped ones are),
+/// kept as what the helper made. Made once for the source's version and kept under `media@variant-location`.
+///
+/// # Errors
+///
+/// As [`probe`], and a picture not stored.
+pub fn thumbnail(
+    factory: &ExecutionContextFactory,
+    source: &MediaSource,
+    at_ms: Option<u64>,
+    side: u32,
+    format: &str,
+) -> Result<StoredMedia, JobError> {
+    let settings = MediaSettings::current();
+    let (format, asked) = match format {
+        "png" => (ImageFormat::Png, "png"),
+        "webp" => (ImageFormat::Webp, "webp"),
+        _ => (ImageFormat::Jpeg, "jpg"),
+    };
+    let side = side.clamp(16, THUMBNAIL_MAX_SIDE);
+    let what = format!(
+        "thumbnail\n{side}\n{}\n{asked}",
+        at_ms.map_or("best".to_string(), |at| at.to_string())
+    );
+    let version = resources::source_version(factory, source)?;
+    let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
+    let store = ResourceStore { factory };
+    let mut made_info = None;
+    let (got, location) = media()
+        .variants
+        .get_or_make(&base, &picture_extensions(asked), &store, || {
+            let pool = ready_pool(factory, &settings)?;
+            if format == ImageFormat::Webp && !encodes_webp(&pool) {
+                return Err(no_webp());
+            }
+            let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+            let at = at_ms.map_or(FrameAt::BestOfMs(BEST_OF_MS), FrameAt::TimeMs);
+            let job_base = job_base(factory);
+            let (thumbnailed, extension) = jobs_of(&pool, &job_base, &settings, source).thumbnail(
+                input,
+                at,
+                side,
+                format,
+                |file, extension| store.put(&format!("{base}.{extension}"), file),
+            )?;
+            made_info = Some(thumbnailed);
+            Ok(extension)
+        })?;
+    Ok(StoredMedia {
+        content_type: jobs::content_type_of(extension_of(&location)).to_string(),
+        location,
+        made: got == Got::Made,
+        width: made_info.as_ref().map(|made| made.width),
+        height: made_info.as_ref().map(|made| made.height),
+        duration_ms: None,
+        at_ms: made_info.map(|made| made.at_ms),
+    })
+}
+
+/// The extension of a location.
+fn extension_of(location: &str) -> &str {
+    location.rsplit_once('.').map_or("", |(_, extension)| extension)
+}
+
+/// The preset a request names: a built-in (`web-video`, `web-audio`, `voice-ogg`, `phone-wav`, `poster`), or an
+/// admin's by its name in the conf (`<name>` or `admin:<name>`); any other is [`JobError::UnknownPreset`].
+fn preset_named(factory: &ExecutionContextFactory, name: &str) -> Result<Preset, JobError> {
+    let name = name.trim();
+    let admin = name.strip_prefix("admin:").unwrap_or(name);
+    match Preset::parse(name) {
+        Some(Preset::Admin(_)) | None => presets(factory)
+            .iter()
+            .any(|preset| preset.name == admin)
+            .then(|| Preset::Admin(admin.to_string()))
+            .ok_or_else(|| JobError::UnknownPreset(name.to_string())),
+        Some(preset) => Ok(preset),
+    }
+}
+
+/// The protocol's parameters of `params`.
+fn transcode_params(params: &MediaParams) -> TranscodeParams {
+    TranscodeParams {
+        max_width: params.max_width,
+        max_height: params.max_height,
+        video_kbps: params.video_kbps,
+        audio_kbps: params.audio_kbps,
+        start_ms: params.start_ms,
+        end_ms: params.end_ms,
+        web_format: None,
+        sample_rate: params.sample_rate,
+        loudness: params.loudness,
+    }
+}
+
+/// The extensions what `preset` makes may have, the one expected first (the helper's answer decides which it is):
+/// a poster is the helper's JPEG.
+fn output_extensions(factory: &ExecutionContextFactory, preset: &Preset, web_format: WebFormat) -> Vec<&'static str> {
+    let expected = match (preset, web_format) {
+        (Preset::WebVideo, WebFormat::Webm) => "webm",
+        (Preset::WebVideo, WebFormat::Mp4) => "mp4",
+        (Preset::WebAudio, WebFormat::Webm) => "mp3",
+        (Preset::WebAudio, WebFormat::Mp4) => "m4a",
+        (Preset::VoiceOgg, _) => "ogg",
+        (Preset::PhoneWav, _) => "wav",
+        (Preset::Poster, _) => "jpg",
+        (Preset::Admin(name), _) => {
+            let container = presets(factory)
+                .into_iter()
+                .find(|preset| &preset.name == name)
+                .map(|preset| preset.container)
+                .unwrap_or_default();
+            jobs::extension_of_container(&container).unwrap_or("bin")
+        }
+    };
+    let mut extensions = vec![expected];
+    extensions.extend(
+        [
+            "webm", "mkv", "mp4", "m4a", "ogg", "mp3", "wav", "flac", "jpg", "png", "webp",
+        ]
+        .into_iter()
+        .filter(|extension| *extension != expected),
+    );
+    extensions
+}
+
+/// The container a `web-video` or `web-audio` is made in: `media@web-format` `mp4` only where the helper encodes
+/// H.264 and AAC, else WebM (VP9, Opus) and MP3, which every shipped helper makes (D22).
+fn web_format(pool: &Pool, wanted: WebFormat) -> WebFormat {
+    let hello = pool.hello().unwrap_or_default();
+    let h264 = hello.encodes("libx264") || hello.encoders.iter().any(|codec| codec.starts_with("h264_"));
+    if wanted == WebFormat::Mp4 && h264 && hello.encodes("aac") {
+        WebFormat::Mp4
+    } else {
+        WebFormat::Webm
+    }
+}
+
+/// The preset checked against the helper: an admin's preset the helper did not accept is not available.
+fn offered(pool: &Pool, preset: &Preset) -> Result<(), JobError> {
+    let hello = pool.hello().unwrap_or_default();
+    if matches!(preset, Preset::Admin(_)) && !hello.presets.iter().any(|name| *name == preset.name()) {
+        return Err(JobError::NotAvailable(format!(
+            "the media helper did not take the preset {}",
+            preset.name()
+        )));
+    }
+    Ok(())
+}
+
+/// The variant of `source` made by `preset` with `params`, made once for the source's version and kept under
+/// `media@variant-location` as what the helper made; requests for one being made share its job.
+///
+/// # Errors
+///
+/// As [`probe`], and a variant not stored.
+pub fn variant(
+    factory: &ExecutionContextFactory,
+    source: &MediaSource,
+    preset: &str,
+    params: &MediaParams,
+) -> Result<StoredMedia, JobError> {
+    let settings = MediaSettings::current();
+    let preset = &preset_named(factory, preset)?;
+    let params = transcode_params(params);
+    let version = resources::source_version(factory, source)?;
+    // the web format is the helper's to allow, so it is decided before the name: a helper with H.264 later makes a new
+    // variant rather than taking the WebM one; with no helper a WebM one kept is still answered
+    let pool = ready_pool(factory, &settings);
+    let format = match &pool {
+        Ok(pool) => web_format(pool, settings.web_format),
+        Err(_) => WebFormat::Webm,
+    };
+    let mut params = params;
+    if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
+        params.web_format = Some(format);
+    }
+    let extensions = output_extensions(factory, preset, format);
+    let what = format!(
+        "variant\n{}\n{}",
+        preset.name(),
+        serde_json::to_string(&params).unwrap_or_default()
+    );
+    let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
+    let store = ResourceStore { factory };
+    let mut made_info = None;
+    let (got, location) = media().variants.get_or_make(&base, &extensions, &store, || {
+        let pool = pool.clone()?;
+        offered(&pool, preset)?;
+        let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+        let job_base = job_base(factory);
+        let (encoded, extension) = jobs_of(&pool, &job_base, &settings, source).transcode(
+            input,
+            preset.clone(),
+            params.clone(),
+            extensions[0],
+            |file, extension| store.put(&format!("{base}.{extension}"), file),
+        )?;
+        made_info = Some(encoded);
+        Ok(extension)
+    })?;
+    Ok(StoredMedia {
+        content_type: jobs::content_type_of(extension_of(&location)).to_string(),
+        location,
+        made: got == Got::Made,
+        width: made_info.as_ref().and_then(|made| made.width),
+        height: made_info.as_ref().and_then(|made| made.height),
+        duration_ms: made_info.and_then(|made| made.duration_ms),
+        at_ms: None,
+    })
+}
+
+/// `source` made by `preset` with `params` and stored at `output_location` (an export to someone's files, which the
+/// caller chose and checked): what the helper made, and the output's content type by the helper's answer.
+///
+/// # Errors
+///
+/// As [`probe`], and the file not stored.
+pub fn transcode(
+    factory: &ExecutionContextFactory,
+    source: &MediaSource,
+    preset: &str,
+    params: &MediaParams,
+    output_location: &str,
+) -> Result<Transcoded, JobError> {
+    let settings = MediaSettings::current();
+    let preset = preset_named(factory, preset)?;
+    resources::source_version(factory, source)?;
+    let pool = ready_pool(factory, &settings)?;
+    offered(&pool, &preset)?;
+    let format = web_format(&pool, settings.web_format);
+    let mut params = transcode_params(params);
+    if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
+        params.web_format = Some(format);
+    }
+    let expected = output_extensions(factory, &preset, format)[0];
+    let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+    let store = ResourceStore { factory };
+    let job_base = job_base(factory);
+    let (encoded, extension) =
+        jobs_of(&pool, &job_base, &settings, source).transcode(input, preset, params, expected, |file, _| {
+            store.put_file(output_location, file)
+        })?;
+    Ok(Transcoded {
+        content_type: jobs::content_type_of(&extension).to_string(),
+        bytes: encoded.bytes,
+        duration_ms: encoded.duration_ms,
+        width: encoded.width,
+        height: encoded.height,
+        container: encoded.container,
+        video_codec: encoded.video_codec,
+        audio_codec: encoded.audio_codec,
+    })
+}
+
+#[cfg(test)]
+mod tests;

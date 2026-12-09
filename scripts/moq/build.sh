@@ -629,9 +629,10 @@ apply_run_env() {
 # ========== the GPL helper ==========
 
 # mr-gpl-helper (GPL-3.0), the program the server starts as a process of its own for a radio running Meshtastic
-# (docs/interfaces/Mesh-Helper.md): a repository of its own, cloned into helpers/mr-gpl-helper (ignored by this
-# repository's git) and built beside moqui by ./moq build, never linked into it and never packaged (docs/Build-Test.md,
-# The GPL helper).
+# (docs/interfaces/Mesh-Helper.md) and for media processing (its media subcommand, which links FFmpeg;
+# docs/interfaces/Media-Helper.md): a repository of its own, cloned into helpers/mr-gpl-helper (ignored by this
+# repository's git) and built beside moqui by ./moq build, never linked into it, and packaged only when asked
+# (--with-gpl-helper; docs/Build-Test.md, The GPL helper).
 # MOQ_GPL_HELPER_URL names another (a mirror, or moq-test.sh's local repository).
 GPL_HELPER_URL=${MOQ_GPL_HELPER_URL:-https://github.com/moqui/mr-gpl-helper}
 # The git source of moqui-mesh in the helper's Cargo.toml, which the build patches to this checkout's crate.
@@ -651,6 +652,192 @@ package_has_mesh() {
         lite) return 1 ;;
     esac
     return 0
+}
+
+# Whether the package $1 has media processing (moqui-host's media feature): Maximal, Debug and Enterprise; not Lite.
+package_has_media() {
+    case $1 in
+        lite) return 1 ;;
+    esac
+    return 0
+}
+
+# The helper's FFmpeg build script, in the helper's clone $1 (it may not have one yet).
+gpl_helper_ffmpeg_script() {
+    printf '%s\n' "$1/scripts/build-ffmpeg.sh"
+}
+
+# The FFmpeg version the script $1 pins (its FFMPEG_VERSION line).
+gpl_helper_ffmpeg_version() {
+    sed -n "s/^FFMPEG_VERSION=[\"']*\\([0-9A-Za-z._-]*\\).*/\\1/p" "$1" | head -n 1
+}
+
+# The tarballs the script $1 pins, one "<url> sha256:<sum>" a line: each NAME_URL with its NAME_SHA256, the script's
+# own NAME_VERSION variables put in.
+gpl_helper_ffmpeg_pins() {
+    awk '
+        /^[A-Z0-9_]+=/ {
+            name = $0; sub(/=.*/, "", name)
+            value = $0; sub(/^[^=]*=/, "", value); sub(/[[:space:]]+#.*$/, "", value); gsub(/["\047]/, "", value)
+            vars[name] = value; order[++n] = name
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                name = order[i]
+                if (name !~ /_URL$/) continue
+                url = vars[name]
+                for (var in vars) { gsub("\\$\\{" var "\\}", vars[var], url); gsub("\\$" var, vars[var], url) }
+                base = name; sub(/_URL$/, "", base)
+                printf "%s sha256:%s\n", url, vars[base "_SHA256"]
+            }
+        }' "$1"
+}
+
+# Whether bindgen can find libclang: LIBCLANG_PATH, llvm-config, the Xcode command line tools, or a usual library path.
+gpl_helper_has_libclang() {
+    local found
+    [ -z "${LIBCLANG_PATH:-}" ] || return 0
+    command -v llvm-config >/dev/null 2>&1 && return 0
+    [ "$(uname -s)" != Darwin ] || ! xcode-select -p >/dev/null 2>&1 || return 0
+    for found in /usr/lib/llvm-*/lib/libclang*.so* /usr/lib*/libclang*.so* /usr/lib/*/libclang*.so* \
+        /usr/local/lib/libclang*.so* /opt/homebrew/opt/llvm/lib/libclang.dylib; do
+        [ -e "$found" ] && return 0
+    done
+    return 1
+}
+
+# Build the FFmpeg the helper's media subcommand links, for the package $2, with the helper's clone $1's
+# scripts/build-ffmpeg.sh into target/gpl-helper/ffmpeg-<version> (the script skips the build when its stamp there
+# matches), and print that prefix. Nothing is printed, and the helper is built without media, for Lite, a helper with no
+# media feature or no script (the helper of before), or a script that fails (a warning: it needs nasm and a C
+# toolchain, docs/Build-Test.md).
+gpl_helper_ffmpeg() {
+    local dir=$1 package=$2 script version prefix
+    package_has_media "$package" || return 0
+    script=$(gpl_helper_ffmpeg_script "$dir")
+    [ -f "$script" ] || return 0
+    grep -Eq '^[[:space:]]*media[[:space:]]*=' "$dir/Cargo.toml" 2>/dev/null || return 0
+    version=$(gpl_helper_ffmpeg_version "$script")
+    if [ -z "$version" ]; then
+        warn "$(rel "$script") names no FFMPEG_VERSION: the GPL helper is built without its media subcommand"
+        return 0
+    fi
+    # ffmpeg-sys-next finds the prefix's libraries with pkg-config and makes its bindings with bindgen, on libclang
+    if ! command -v pkg-config >/dev/null 2>&1 && ! command -v pkgconf >/dev/null 2>&1; then
+        warn "no pkg-config (or pkgconf) on the PATH: the GPL helper is built without its media subcommand"
+        return 0
+    fi
+    if ! gpl_helper_has_libclang; then
+        warn "no libclang found (bindgen's; LIBCLANG_PATH names it): the GPL helper is built without its media subcommand"
+        return 0
+    fi
+    # the operator's H.264 build is scripts/build-ffmpeg.sh --h264 into ffmpeg-<version>-h264 and --features h264, by
+    # hand (docs/Build-Test.md, The GPL helper); ./moq build makes the royalty-free one
+    prefix=$ROOT/target/gpl-helper/ffmpeg-$version
+    info "FFmpeg $version for the GPL helper's media subcommand, in $(rel "$prefix") (built once, again when its pins move)" >&2
+    if ! run_cmd mkdir -p "$prefix" ||
+        ! run_cmd env BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" bash "$script" "$prefix" >&2; then
+        warn "FFmpeg for the GPL helper did not build ($(rel "$script") $(rel "$prefix")): the helper is built without its media subcommand"
+        return 0
+    fi
+    printf '%s\n' "$prefix"
+}
+
+# Whether a package (./moq archive, the desktop bundle) takes the GPL helper: $1 is set by --with-gpl-helper, else
+# MOQ_PACKAGE_GPL_HELPER=1. Off by default until the codec-patent read of plans/Media.md open point 1 is done.
+gpl_helper_packaged() {
+    case ${1:-${MOQ_PACKAGE_GPL_HELPER:-}} in
+        1) return 0 ;;
+        '' | 0) return 1 ;;
+        *) die "MOQ_PACKAGE_GPL_HELPER is 0 or 1, not '${MOQ_PACKAGE_GPL_HELPER:-}'" ;;
+    esac
+}
+
+# The GPL helper built beside the package $1's moqui, for packaging: its path, or a stop saying how to build it.
+gpl_helper_for_package() {
+    local package=$1 name=mr-gpl-helper helper
+    ! moq_on_windows || name=mr-gpl-helper.exe
+    helper=$ROOT/target/$(package_dir "$package")/$name
+    dry_run || [ -f "$helper" ] ||
+        die "--with-gpl-helper: there is no $(rel "$helper"); build it first (./moq build --gpl-helper)"
+    if ! dry_run; then
+        [ -f "$helper.rev" ] ||
+            die "--with-gpl-helper: $(rel "$helper") has no build record ($(rel "$helper.rev")); build it again (./moq build --gpl-helper)"
+        ! grep -qx 'dirty=1' "$helper.rev" ||
+            die "--with-gpl-helper: $(rel "$helper") was built from a helper tree with local changes, whose source no offer can name; build it from a commit"
+    fi
+    printf '%s\n' "$helper"
+}
+
+# The build record of a GPL helper, into the file $1, beside the binary: the revision of the helper's clone $2 built,
+# whether that tree had local changes, whether its media subcommand ($3 media) was built against FFmpeg (its prefix's
+# stamp $4), and then the tarballs that FFmpeg was built from. A package's source offer is written from it, so it names
+# what was built rather than what the clone holds later.
+gpl_helper_write_record() {
+    local file=$1 dir=$2 media=$3 stamp=$4 revision dirty=0 script
+    dry_run && return 0
+    revision=$(git -C "$dir" rev-parse HEAD 2>/dev/null) || revision=unknown
+    [ -z "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ] || dirty=1
+    {
+        printf 'revision=%s\n' "$revision"
+        printf 'dirty=%s\n' "$dirty"
+        printf 'mr-moqui=%s\n' "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+        if [ "$media" = media ]; then
+            printf 'media=1\n'
+            printf 'ffmpeg-stamp=%s\n' "$(printf '%s' "$stamp" | tr '\n' ' ')"
+            script=$(gpl_helper_ffmpeg_script "$dir")
+            gpl_helper_ffmpeg_pins "$script" | sed 's/^/pin=/'
+        else
+            printf 'media=0\n'
+        fi
+    } >"$file"
+}
+
+# The source offer that goes with a packaged GPL helper (GPL-3.0 §6), into the file $1, for the helper binary $2: from
+# its build record ($2.rev), the helper's repository and the revision built, this repository's revision (the protocol
+# crates the build patched in), and, only when its media subcommand was built, the pinned tarballs of FFmpeg and each
+# library built into it.
+gpl_helper_source_offer() {
+    local file=$1 record=$2.rev revision ours media pins
+    revision=$(sed -n 's/^revision=//p' "$record" | head -n 1)
+    ours=$(sed -n 's/^mr-moqui=//p' "$record" | head -n 1)
+    media=$(sed -n 's/^media=//p' "$record" | head -n 1)
+    pins=$(sed -n 's/^pin=/  /p' "$record")
+    {
+        cat <<EOF
+mr-gpl-helper: source offer
+
+mr-gpl-helper (mr-gpl-helper.exe on Windows) is a separate program under the GNU General Public License,
+version 3 (GPL-3.0), packaged beside moqui as an aggregate: moqui starts it as a process of its own and
+nothing of it is linked into moqui.
+EOF
+        if [ "$media" = 1 ]; then
+            cat <<EOF
+Its media subcommand links FFmpeg (LGPL-3.0 as built by default; GPL-3.0 when built with --h264, which
+adds x264) and the codec libraries listed below.
+EOF
+        fi
+        cat <<EOF
+
+The Corresponding Source of this mr-gpl-helper is:
+  the helper: $GPL_HELPER_URL at revision ${revision:-unknown}
+  the protocol crates its build takes from mr-moqui (moqui-mesh, moqui-media, moqui-helper):
+    $GPL_HELPER_MESH_SOURCE at revision ${ours:-unknown}
+EOF
+        if [ "$media" = 1 ] && [ -n "$pins" ]; then
+            cat <<EOF
+  FFmpeg and the libraries built into it, from these tarballs, checked by their SHA-256 and built by the
+  helper's scripts/build-ffmpeg.sh at the revision above (x264 only in an --h264 build):
+$pins
+EOF
+        fi
+        cat <<EOF
+
+Whoever distributes this package offers that source as GPL-3.0 section 6 asks: from the places above
+at no charge, and on written request, for at least three years from $(date +%Y-%m-%d), a copy of it on a
+medium customarily used for software interchange for no more than the cost of making it.
+EOF
+    } >"$file"
 }
 
 # A step of the helper's build that failed ($1 explicit when it was asked for, then the message): the build stops when
@@ -753,43 +940,79 @@ build_gpl_helper() {
             warn "$(rel "$dir")/Cargo.lock has changes of its own: the build's moqui-mesh patch rewrites it and it is not put back"
         fi
     fi
-    local -a cargo_cmd
-    cargo_cmd=(cargo build --profile "$profile" --target-dir "$(win_path "$target_dir")"
-        --config "patch.\"$GPL_HELPER_MESH_SOURCE\".moqui-mesh.path=\"$mesh\"")
+    local -a patches
+    patches=(--config "patch.\"$GPL_HELPER_MESH_SOURCE\".moqui-mesh.path=\"$mesh\"")
     # the checkout's path has no " or \ (checked above), so its other crates' paths have none either
     local crate
     for crate in $GPL_HELPER_PATCHED_CRATES; do
         # named anywhere: `moqui-media = ...`, `[dependencies.moqui-media]`, `moqui-media.git = ...`,
         # `package = "moqui-media"` (a name with a letter, digit, - or _ beside it is another crate)
         if grep -Eq "(^|[^A-Za-z0-9_-])$crate([^A-Za-z0-9_-]|$)" "$dir/Cargo.toml" 2>/dev/null; then
-            cargo_cmd+=(--config "patch.\"$GPL_HELPER_MESH_SOURCE\".$crate.path=\"$(toml_path "$ROOT/crates/$crate")\"")
+            patches+=(--config "patch.\"$GPL_HELPER_MESH_SOURCE\".$crate.path=\"$(toml_path "$ROOT/crates/$crate")\"")
         fi
     done
-    # in the helper's directory, so its own rust-toolchain.toml picks the toolchain; in a subshell whose trap puts the
-    # lock back when cargo ends, fails or is interrupted
-    if dry_run; then
-        show_cmd cd "$dir"
-        show_cmd "${cargo_cmd[@]}"
-        show_cmd git -C "$dir" checkout -- Cargo.lock
-    else
-        # Only an EXIT trap: bash runs it when a signal kills the subshell too (checked on bash 3.2.57 and 5.3, INT and
-        # TERM), and the subshell still dies of the signal, so a Ctrl-C stops ./moq build as well. A trap on INT or TERM
-        # would turn that death into a plain exit, and the build would go on.
-        (
-            [ -z "$restore" ] || trap 'gpl_helper_restore_lock "$dir"' EXIT
-            cd "$dir" || exit 1
-            "${cargo_cmd[@]}"
-            status=$?
-            exit "$status"
-        ) >&2 || status=$?
+    # The media subcommand, where the package has media and the helper the feature: its FFmpeg first. ffmpeg-sys-next
+    # copies the static libraries into its own output and does not notice a prefix built again, so it is cleaned when
+    # the prefix's stamp is not the one the last helper build of this profile used.
+    local ffmpeg ffmpeg_stamp='' ffmpeg_used=$target_dir/ffmpeg-used-$profile
+    ffmpeg=$(gpl_helper_ffmpeg "$dir" "$package")
+    if [ -n "$ffmpeg" ]; then
+        ffmpeg_stamp="$ffmpeg $(cat "$ffmpeg/.build-ffmpeg-stamp" 2>/dev/null || true)"
+        if [ "$(cat "$ffmpeg_used" 2>/dev/null || true)" != "$ffmpeg_stamp" ]; then
+            info "FFmpeg changed since the GPL helper's last build: cleaning ffmpeg-sys-next" >&2
+            (cd "$dir" && run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" \
+                "${patches[@]}" -p ffmpeg-sys-next) >&2 ||
+                warn "could not clean ffmpeg-sys-next in $(rel "$target_dir"); a stale FFmpeg may be linked"
+        fi
     fi
-    # interrupted (SIGINT or SIGTERM): the build stops, as it would for moqui's own cargo run
-    case $status in
-        130 | 143)
-            warn "the GPL helper's build ($(rel "$dir")) was interrupted"
-            exit "$status"
-            ;;
-    esac
+    # with media first, where it applies; a media build that fails is tried again without it
+    local media
+    for media in ${ffmpeg:+media} plain; do
+        local -a cargo_cmd
+        cargo_cmd=(cargo build --profile "$profile" --target-dir "$(win_path "$target_dir")" "${patches[@]}")
+        [ "$media" = plain ] || cargo_cmd+=(--features media)
+        status=0
+        # in the helper's directory, so its own rust-toolchain.toml picks the toolchain; in a subshell whose trap puts
+        # the lock back when cargo ends, fails or is interrupted
+        if dry_run; then
+            show_cmd cd "$dir"
+            [ "$media" = plain ] || show_cmd export "PKG_CONFIG_PATH=$ffmpeg/lib/pkgconfig"
+            show_cmd "${cargo_cmd[@]}"
+            show_cmd git -C "$dir" checkout -- Cargo.lock
+        else
+            # Only an EXIT trap: bash runs it when a signal kills the subshell too (checked on bash 3.2.57 and 5.3, INT
+            # and TERM), and the subshell still dies of the signal, so a Ctrl-C stops ./moq build as well. A trap on INT
+            # or TERM would turn that death into a plain exit, and the build would go on.
+            (
+                [ -z "$restore" ] || trap 'gpl_helper_restore_lock "$dir"' EXIT
+                cd "$dir" || exit 1
+                if [ "$media" != plain ]; then
+                    # FFMPEG_DIR would make ffmpeg-sys-next link FFmpeg's own libraries without the codec libraries
+                    export PKG_CONFIG_PATH="$ffmpeg/lib/pkgconfig"
+                    unset FFMPEG_DIR
+                fi
+                "${cargo_cmd[@]}"
+                status=$?
+                exit "$status"
+            ) >&2 || status=$?
+        fi
+        # interrupted (SIGINT or SIGTERM): the build stops, as it would for moqui's own cargo run
+        case $status in
+            130 | 143)
+                warn "the GPL helper's build ($(rel "$dir")) was interrupted"
+                exit "$status"
+                ;;
+        esac
+        if [ "$status" -eq 0 ]; then
+            if [ "$media" = media ] && ! dry_run; then
+                printf '%s\n' "$ffmpeg_stamp" >"$ffmpeg_used" ||
+                    warn "could not write $(rel "$ffmpeg_used")"
+            fi
+            break
+        fi
+        [ "$media" = plain ] ||
+            warn "cargo build of the GPL helper with its media subcommand failed; building it without media"
+    done
     if [ "$status" -ne 0 ]; then
         gpl_helper_failed "$explicit" "cargo build of the GPL helper ($(rel "$dir")) failed"
         return 0
@@ -807,6 +1030,7 @@ build_gpl_helper() {
         gpl_helper_failed "$explicit" "could not put $(rel "$built") at $(rel "$dest")"
         return 0
     fi
+    gpl_helper_write_record "$dest.rev" "$dir" "$media" "$ffmpeg_stamp" || warn "could not write $(rel "$dest.rev")"
     info "The GPL helper is at $(rel "$dest")" >&2
 }
 
@@ -890,9 +1114,13 @@ radio running Meshtastic. The build clones https://github.com/moqui/mr-gpl-helpe
 helpers/mr-gpl-helper when it is not there (a repository of its own, which this one's git ignores
 and ./moq git-pull pulls; a git worktree clones its main checkout's), builds it in target/gpl-helper against this checkout's crates/moqui-mesh
 (debug for Debug, else release), puts its Cargo.lock back as its repository has it, and links the
-binary to target/<package>/mr-gpl-helper. Nothing of it is linked into moqui, and archive, the
-container images and the desktop app leave it out. When it cannot be cloned or built, the build
-warns and goes on. --no-gpl-helper (or MOQ_GPL_HELPER=0) skips it, touching no GPL code;
+binary to target/<package>/mr-gpl-helper. For its media subcommand (a helper with the media
+feature) it first builds FFmpeg with the helper's scripts/build-ffmpeg.sh into
+target/gpl-helper/ffmpeg-<version> (once; again when its pins move; it needs nasm, a C toolchain,
+pkg-config and libclang) and builds the helper with --features media; when FFmpeg does not build,
+the helper is built without media. Nothing of it is linked into moqui, and archive, the container
+images and the desktop app leave it out unless --with-gpl-helper (or MOQ_PACKAGE_GPL_HELPER=1).
+When it cannot be cloned or built, the build warns and goes on. --no-gpl-helper (or MOQ_GPL_HELPER=0) skips it, touching no GPL code;
 --gpl-helper (or MOQ_GPL_HELPER=1) builds it for any package, a failure stopping the build.
 
 A build for distribution also strips psql from the bundled Postgres first; see README.md

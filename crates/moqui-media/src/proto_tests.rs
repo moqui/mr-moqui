@@ -31,6 +31,7 @@ fn dirs() -> JobDirs {
     JobDirs {
         inputs: vec![abs("drive/files")],
         work: abs("tmp/media/7"),
+        max_input_bytes: Some(1 << 30),
     }
 }
 
@@ -159,6 +160,7 @@ fn every_command_round_trips() {
     let mut hello = ClientHello::new("mr-moqui", "1.0");
     hello.hwaccel = vec!["vaapi".to_string()];
     hello.memory_limit_mb = Some(2048);
+    hello.threads = Some(4);
     hello.presets = vec![admin_preset()];
     round_trip(Request::new(1, Command::Hello(hello)));
     round_trip(Request::new(
@@ -270,6 +272,17 @@ fn the_wire_form_is_one_flat_object_with_presets_and_frames_by_name() {
     assert_eq!(value["preset"], "web-video");
     assert_eq!(value["params"]["web_format"], "webm");
     assert_eq!(value["dirs"]["work"], abs("tmp/media/7"));
+    assert_eq!(value["dirs"]["max_input_bytes"], 1u64 << 30);
+    // a job with no limit said leaves the field out; a line without it reads as none
+    let mut body = transcode();
+    body.dirs.max_input_bytes = None;
+    let unbounded = Request::new(4, Command::Transcode(body));
+    let line = unbounded.encode().unwrap();
+    assert!(!line.contains("max_input_bytes"), "{line}");
+    assert_eq!(Request::decode(&line).unwrap(), unbounded);
+    // a thumbnail's format is JPEG unless asked; PNG is one too
+    assert_eq!(ImageFormat::default(), ImageFormat::Jpeg);
+    assert_eq!(serde_json::to_string(&ImageFormat::Png).unwrap(), r#""png""#);
     let mut admin = transcode();
     admin.preset = Preset::Admin("archive-av1".to_string());
     let line = Request::new(4, Command::Transcode(admin)).encode().unwrap();
@@ -510,6 +523,11 @@ fn every_message_is_bounded() {
     let mut hello = ClientHello::new("mr-moqui", "1");
     hello.memory_limit_mb = Some(0);
     assert!(check(Request::new(1, Command::Hello(hello))).is_err());
+    for threads in [0, MAX_THREADS + 1] {
+        let mut hello = ClientHello::new("mr-moqui", "1");
+        hello.threads = Some(threads);
+        assert!(check(Request::new(1, Command::Hello(hello))).is_err(), "{threads}");
+    }
     // what the helper says: its codec lists, a probe's streams, tags and chapters, progress and peaks
     let decode = |line: FromHelper| FromHelper::decode(&line.encode().unwrap()).map(|_| ());
     let hello = |change: fn(&mut HelperHello)| {

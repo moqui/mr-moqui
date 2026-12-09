@@ -69,6 +69,7 @@ const frameworkRoutes = {
     adminVisits: {url: "../../Visit"},
     monitor: {url: "../../Monitor"},
     monitorSources: {url: "../../Monitor/Sources"},
+    monitorMedia: {url: "../../Monitor/Media"},
     constitution: {url: "../../Constitution"},
     llmModels: {url: "../../Llm/Models"},
     emailTemplates: {url: "//apps/tools/Data/Grid", parameters: {entityName: "moqui.basic.email.EmailTemplate"}},

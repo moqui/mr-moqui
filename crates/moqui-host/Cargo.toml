@@ -21,7 +21,7 @@ default = ["maximal", "devtools"]
 # gRPC (the cluster's transport, and the OTLP receiver when it is turned on).
 lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite", "lan"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
-enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan", "presenter", "ml"]
+enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan", "presenter", "ml", "media"]
 # Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded, and
 # the iMessage adapter (imessage).
 maximal = ["enterprise", "embedded-postgres", "imessage"]
@@ -107,6 +107,12 @@ presenter = ["rtc", "llm", "pdf", "dep:url"]
 # llm-facade's local endpoint (embeddings, classification, speech) answered in this process. In Maximal, Enterprise and
 # Debug; not Lite. Until the engine is wired in, a local model that is not the fake answers notBuiltIn.
 ml = ["llm", "moqui-llm/ml"]
+# Media jobs (plans/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
+# (`mr-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
+# supervisor speaking moqui-media's protocol, the job directories, the variants and org.moqui.media.MediaServices;
+# sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
+# services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).
+media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo"]
 # The built-in engine on NVIDIA GPUs (moqui-llm's cuda), in no package: `./moq build -- --features cuda`.
 cuda = ["ml", "moqui-llm/cuda"]
 # The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), in no package yet.
@@ -218,6 +224,12 @@ moqui-sip = { workspace = true, optional = true }
 # A Jingle leg's media (src/sip/jingle_media.rs, plans/archive/JMP-Chat.md J5): str0m as a full ICE agent with DTLS-SRTP, as
 # moqui-rtc and moqui-sip have it already.
 str0m = { workspace = true, optional = true }
+# The media helper's protocol (crates/moqui-media) and the helper supervisor (crates/moqui-helper), under the media
+# feature.
+moqui-media = { workspace = true, optional = true, features = ["helper-proto"] }
+moqui-helper = { workspace = true, optional = true, features = ["process"] }
+# A media helper's resident memory (src/media/memory.rs), under the media feature: that process alone is refreshed.
+sysinfo = { workspace = true, optional = true }
 # Business messaging channels: the SMS adapter (crates/moqui-channels), under the channels feature.
 moqui-channels = { workspace = true, optional = true }
 # XMPP for local users (crates/moqui-xmpp), under the xmpp feature.
@@ -359,6 +371,8 @@ tungstenite = { workspace = true }
 # tests/it/lan_reach.rs; its mesh radio's outbox, on fake radios, in tests/it/mesh_outbox.rs.
 moqui-client = { path = "../moqui-client", features = ["mesh"] }
 moqui-mesh = { workspace = true, features = ["fake"] }
+# The fake media helper of the media module's tests (src/media/tests.rs).
+moqui-media = { workspace = true, features = ["fake"] }
 # A browser editor's Yjs document in tests/it/collab.rs.
 yrs = { workspace = true }
 

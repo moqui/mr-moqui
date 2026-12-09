@@ -1334,6 +1334,47 @@
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
             max-memory-mb="0" idle-unload-minutes="30" engine="candle" device="auto" isolation="in-process"/>
 
+    <!-- Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
+        thumbnailed and transcoded by the media helper, `mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
+        (never linked into moqui), through org.moqui.media.MediaServices. Read on each job: a change applies to the next
+        one, the helpers started again when what they run with changed. The media build feature (Maximal and Enterprise,
+        not Lite); without it, without a helper, or with enabled false, the services answer notAvailable and everything
+        else works as it does without media.
+        enabled: whether the helpers start; with it on and no helper found, a readiness check under Needs attention says so.
+        helper-command: the helper's program, by default mr-gpl-helper beside the server's own executable (where
+        ./moq build puts it), else on the PATH; any other value is used as it is, a name on the PATH or a path (a program
+        alone: no arguments are read from it).
+        workers: the helpers, each a long-running process that runs one job at a time.
+        threads: the threads a job may use (0: FFmpeg's own count).
+        queue: the jobs that may wait for a helper; past it a job is refused busy.
+        job-timeout-seconds: a job's time limit, and the longest a job waits in the queue; past it the helper is ended and
+        started again. A job that sends no progress for a minute is ended the same way.
+        memory-limit-mb: a helper's memory limit, which it sets on itself where the system enforces one (setrlimit on
+        Linux); elsewhere (macOS) the server reads the helper's resident memory and ends it past the limit.
+        max-input-mb: the most a source may be; every source is copied into the job's directory under the root of the helper
+        that runs it, runtime/tmp/media/w<N>, the one directory that helper may reach (held by Landlock on Linux).
+        hwaccel: the hardware video the helper may use: none, auto (vaapi, cuda, videotoolbox), or a comma list of them,
+        each only where the device answers.
+        web-format: what web-video and web-audio are made as: webm (VP9 and Opus; MP3 for audio, royalty-free, what the
+        shipped helper makes), or mp4 (H.264 and AAC; M4A), taken only where the helper was built with them.
+        variant-location: where variants and thumbnails are kept, by a hash of their source's location and version and of
+        what was made; a derived cache on this server's disk like get#Preview's runtime://tmp/preview, but in a folder of
+        its own that the daily drive temp sweep leaves alone. variant-days: how long one is kept from when it was made
+        (expire#MediaVariants, daily).
+        variants-at-upload: make a file's web-video variant when it is uploaded rather than when first played (M3).
+        stream-sessions: the streaming sessions at once (M10).
+        An admin's own preset (a preset child) is FFmpeg's options set here only, never from a request, a screen or a
+        row: name (letters, digits, - and _; a request names it as name or admin:name), container (the muxer), video-codec,
+        audio-codec, options (name=value pairs apart by spaces, applied through FFmpeg's typed option calls) and filter (a
+        filter graph, held to the job's directories). It names no input or output, and is held to the codecs the helper
+        was built with. For example:
+        <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
+                options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
+    <media enabled="true" helper-command="mr-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
+            memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
+            variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
+            stream-sessions="4"/>
+
     <!--
         The mail client (org.moqui.mail.EmailClientServices).
         allowed-hosts: comma-separated hostnames and IPs poll#EmailServer and send#Email may connect to; empty allows

@@ -4,11 +4,12 @@ Media the framework cannot decode itself (video, most audio) is handled by a **h
 program of its own that links FFmpeg and speaks JSON lines to mr-moqui ([plans/Media.md](../../plans/Media.md) §2.2,
 M2). The protocol is mr-moqui's (CC0): `moqui_media::proto` (moqui-media's feature `helper-proto`), which the helper
 links too, so the types have one source. It is defined and tested here against a fake helper of mr-moqui's own; the
-helper's `media` subcommand and the server's side (the job runner, the services) are not built yet.
+helper's `media` subcommand is in mr-gpl-helper, and the server's side is moqui-host's `media` module
+([the server's side](#the-servers-side)).
 
 Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
 [versions](#versions) · [jobs](#jobs) · [commands](#commands) · [answers and progress](#answers-and-progress) ·
-[values](#values) · [errors](#errors) · [code and tests](#code-and-tests)
+[values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [code and tests](#code-and-tests)
 
 ## The boundary
 
@@ -22,9 +23,12 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
   `mr-gpl-helper` beside its own executable, then on the `PATH`; any other value is used as it is
   (`moqui_helper::lookup`).
 - **No request carries an FFmpeg option, a filter or a URL.** An app names a preset; an admin's own preset comes from
-  the conf only, in the hello. The helper reads and writes only files under the directories each job declares, and
-  holds itself to them (Landlock on Linux, plans/Media.md D27). It has no database access, no credentials and no
-  network.
+  the conf only, in the hello. The helper reads and writes only files under the directories each job declares. It
+  is started as `mr-gpl-helper media --root <dir>` (the option repeats) and on Linux holds itself to its roots with
+  Landlock before it reads the hello (plans/Media.md D27); every job's directories lie inside a root. Landlock cannot
+  widen per job, so the server gives each helper of its pool a root of its own, `runtime/tmp/media/w<N>`, makes that
+  helper's job directories under it, and copies every source into the job's directory: no helper reaches another
+  helper's jobs or any other directory of the server. It has no database access, no credentials and no network.
 
 ## The supervisor
 
@@ -47,7 +51,8 @@ Each line is checked after it is read and refused as a field error when it break
 
 - **The first line is mr-moqui's `hello`**: the highest and lowest protocol versions it speaks, its name and version,
   and how the helper is to run: the hardware accelerations it may use (`hwaccel`, from `media@hwaccel`), its memory
-  limit (`memory_limit_mb`, above 0, which it sets on itself where the system allows) and the admin's presets.
+  limit (`memory_limit_mb`, above 0, which it sets on itself where the system allows), the threads a job may use
+  (`threads`, 1 to 256, from `media@threads`; left out for FFmpeg's own count) and the admin's presets.
 - **The helper answers `hello`**: the version agreed on (the highest both speak), its name and version, its FFmpeg's
   version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed, and
   the presets it makes. When the ranges do not meet it answers an `error` of code `version` and ends with exit code 2.
@@ -59,9 +64,13 @@ Each line is checked after it is read and refused as a field error when it break
 - **Every request carries a `job`**, a number mr-moqui gives, unique on the link; every answer, progress line and
   error of a job carries it. The helper runs one job at a time; a second while one runs is answered `busy`. The server
   runs a pool of helpers (`media@workers`).
-- **A job declares its directories** (`dirs`): `inputs`, read only (a `file://` resource read in place, the server's
-  spool of the others), and `work`, the job's own directory, read and written. Each is absolute, with no `..`, and not
-  the root.
+- **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source), `work`, the
+  job's own directory, read and written, and `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
+  the helper refuses a larger one). Each directory is absolute, with no `..`, not the root, and inside one of the
+  helper's roots.
+- **The helper opens inputs itself** through FFmpeg's custom I/O, so no path reaches FFmpeg, and writes an output to
+  a temporary name in the work directory and renames it when done. An MP4 is written without faststart (its index at
+  the end).
 - **Every path of a job is absolute, with no `..`, inside its directories**: an input in `inputs` or `work`, an output
   in `work`. A line that names another is refused as it is read (`bad_request`). The helper checks the files again when
   it opens them (a link out of a directory), and Landlock holds it there whatever it is asked.
@@ -75,11 +84,11 @@ mr-moqui to the helper, each with its `job`:
 
 | `type` | Fields | Answered by |
 |---|---|---|
-| `hello` | `protocol`, `min_protocol`, `client`, `client_version`, `hwaccel`, `memory_limit_mb`, `presets` | `hello`, or `error` `version` |
+| `hello` | `protocol`, `min_protocol`, `client`, `client_version`, `hwaccel`, `memory_limit_mb`, `threads`, `presets` | `hello`, or `error` `version` |
 | `probe` | `dirs`, `input` | `probed` |
-| `thumbnail` | `dirs`, `input`, `at` (`{"time_ms": n}` or `{"best_of_ms": n}`), `max_width`, `max_height`, `format` (`webp`, `jpeg`), `output` | `thumbnailed` |
+| `thumbnail` | `dirs`, `input`, `at` (`{"time_ms": n}` or `{"best_of_ms": n}`), `max_width`, `max_height`, `format` (`jpeg`, the default, `png` or `webp`; the shipped build has no WebP encoder and answers `not_available`), `output` | `thumbnailed` |
 | `transcode` | `dirs`, `input`, `preset`, `params`, `output` | `encoded` |
-| `compose` | `dirs`, `periods`, `audio`, `width`, `height`, `preset`, `params`, `output` | `encoded` |
+| `compose` | `dirs`, `periods`, `audio`, `width`, `height`, `preset`, `params`, `output` | `encoded` (`unsupported` until M4) |
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
 | `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
 | `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
@@ -147,6 +156,55 @@ The helper to mr-moqui:
 - **The helper ending** (its output closed, or the process gone) fails its running job; the server starts it again
   with backoff. Exit code 2 is a version the server does not speak.
 
+## The server's side
+
+moqui-host's `media` module (feature `media`: Maximal and Enterprise, not Lite; `crates/moqui-host/src/media/`),
+with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
+
+- **The pool** (`pool.rs`): `media@workers` helpers, each a layer over moqui-helper's supervisor with a root of its own
+  (`runtime/tmp/media/w<N>`, its `--root`), one job at a time. A caller waits in a bounded queue for a free helper
+  (`media@queue`; past it `busy`), at most its own `queueWaitSeconds` (30 by default, held to the job time limit; past
+  it `busy`: a long job is run asynchronously by its caller). Each job has its time limit
+  (`media@job-timeout-seconds`), the `ProgressWatch` (a minute with no event is stuck; armed before the request is
+  written) and the memory limit (`media@memory-limit-mb`: in the hello, which the helper sets on itself on Linux; a
+  `progress` whose `memory_bytes` is over it; and on macOS the helper's resident memory, read with `sysinfo` each
+  second while a job runs). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
+  starts it again with backoff; a helper whose caller stopped waiting is not given to another until it is replaced. A
+  helper not installed, refused at its hello, or that ends before its hello (an mr-gpl-helper without the `media`
+  subcommand) makes the pool unavailable: a job is answered `notAvailable` at once, never left waiting. The pool is
+  started at boot when `media@enabled`, and again when what it runs with changes (the helper's program, the workers,
+  the limits, the presets).
+- **A job** (`jobs.rs`, `jobdir.rs`, `resources.rs`): a helper is held first, so a caller refused `busy` or waiting
+  copies nothing and the disk the jobs take is bounded by the workers; then the free disk space under the helper's root
+  is checked (the source and 256 MiB; `noSpace` below it, where the system says it: Unix); then the job's directories
+  `<root>/job-<pid>-<n>/{in,work}` are made and its source copied into `in` (a local file from its path, any other
+  resource through the resource facade a window at a time), at most `media@max-input-mb`. The output the helper names
+  is taken only when it is the path asked for (`JobDirs::holds_output`), a plain file and no link, and is named by
+  what it is (the answer's `container`, else the file's first bytes), not by what was asked: a poster is the helper's
+  JPEG, and a PNG asked of a helper that makes JPEG is kept as a JPEG. It is stored through the resource facade, and
+  the job's directory removed, done or failed.
+- **Variants** (`variant.rs`): a thumbnail or a preset's output of a source, kept under `media@variant-location`
+  (`runtime://tmp/media-variant` by default) as `<first two>/<key>.<extension>`, the key 40 hex digits of an
+  HMAC-SHA-256, keyed from the server's own secret, of the source's location, its version (the version name, else its
+  size and time) and what was made. A new version gets a new variant; requests for one being made share its job. A
+  variant is written under a temporary name (`.part-`) in its folder and renamed into place, so a reader never takes a
+  half-written one. A WebP thumbnail is refused (`unsupported`) before any job when the helper's encoders have no
+  WebP, as the shipped builds have none.
+- **The sweep**, `expire#MediaVariants` (daily, in Rust, `expire.rs`): variants made more than `media@variant-days`
+  ago, and temporary names and job directories a crash left (a day old). The helpers may write under their roots, so
+  the sweep reads every entry without following it, passes over links, and removes only the names it makes (`w<N>`
+  roots' `job-*` directories; `<2 hex>` folders' variants by their key).
+- **The services**, `org.moqui.media.MediaServices` (`MediaServices.xml`, `services.rs`; internal): `probe#Media`,
+  `make#Thumbnail`, `transcode#Media` (to an `outputLocation` an internal caller names), `get#MediaVariant`,
+  `get#MediaStatus` (System › Monitor › Media), `check#MediaReadiness` (the readiness provider `media.helper`) and
+  `expire#MediaVariants`. Each names its source by `driveId` and `path`, the caller's view access checked first as
+  `get#Preview` checks it, or by `location` from a caller with authorization disabled. A refusal of the request adds an
+  error; a job that could not run or failed answers `reasonCode` and a fixed message with no error. The detail (which
+  may name a path or carry the helper's words) is in the log and the Monitor's failures only. Without the feature the
+  same services (`media_off.rs`) check access and answer `notAvailable`.
+- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, status,
+  available}`, which check no access.
+
 ## Code and tests
 
 - `crates/moqui-media/src/proto.rs` (feature `helper-proto`): the types, `Request` and `FromHelper` with their `encode`
@@ -160,4 +218,11 @@ The helper to mr-moqui:
   supervisor with a progress watchdog (`cargo test -p moqui-media --features fake --lib fake`).
 - `crates/moqui-helper/` (features `proto` and `process`): the framing, the version agreement, the lookup of the
   helper's program, and the supervisor with its watchdogs (`cargo test -p moqui-helper`).
+- `crates/moqui-host/src/media/tests.rs`: the pool, the jobs and the variants on the fake helper: the hello's
+  settings, a full queue refused `busy`, the time limit, a job stuck with no progress, the memory limit by progress
+  and by resident memory, a crash and the restart, a helper not installed or not speaking the protocol answered not
+  available, an output outside the work directory refused, a spooled source bounded, the job directories removed, a
+  variant made once and a new version's made again (`cargo test -p moqui-host --lib media`); and, opt in, a real probe
+  and thumbnail with the built helper (`MOQUI_GPL_HELPER=<path> cargo test -p moqui-host --lib media -- --ignored`).
+  `runtime/components/base/framework/test/MediaServices.spec.js`: access refused and not available without a helper.
 - The helper's side is in mr-gpl-helper.
