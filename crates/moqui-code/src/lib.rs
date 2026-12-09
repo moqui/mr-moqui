@@ -22,10 +22,12 @@
 //! Ported from T3 Code (MIT, see `runtime/components/base/agent-code/NOTICE`). The crate is on moqui-core, which reaches
 //! it through the [`moqui_core::extension`] entry below; moqui-host links it under its `code` feature.
 
+pub mod account;
 pub mod change;
 pub mod checkpoint;
 pub mod command;
 pub mod compute;
+pub mod cost;
 pub mod driver;
 pub mod effect;
 pub mod egress;

@@ -18,6 +18,12 @@ along with this software (see the LICENSE.md file). If not, see
 
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <extend-entity entity-name="LlmCall" package="moqui.llm">
+        <field name="costBasis" type="text-short"><description>api, estimate, unknown (plan 18 §2). A call the agent
+            broker routed has source broker.</description></field>
+        <field name="costRateId" type="id"><description>The AgentCostRate the cost was priced at</description></field>
+    </extend-entity>
+
     <extend-entity entity-name="AgentToolCall" package="moqui.agent">
         <field name="parentToolCallId" type="id"/>
         <field name="harnessItemRef" type="text-medium"/>

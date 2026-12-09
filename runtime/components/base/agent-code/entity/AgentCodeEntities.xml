@@ -83,6 +83,66 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="factsDigest" type="text-short"/>
     </entity>
 
+    <entity entity-name="AgentCostRate" package="moqui.agent.code" use="configuration" cache="never">
+        <description>A price with an effective interval (plan 18 §2, §7). A priced row keeps the rateId it used, so a
+            later price change does not change an old cost. Kind tokens: the four rates are per million tokens of the
+            model named by scope.</description>
+        <field name="rateId" type="id" is-pk="true"/>
+        <field name="kind" type="text-short"><description>tokens, compute</description></field>
+        <field name="scope" type="text-medium"><description>The LlmModel modelId for kind tokens</description></field>
+        <field name="fromDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <field name="unit" type="text-short"><description>1M-tokens</description></field>
+        <field name="rateInput" type="currency-precise"/>
+        <field name="rateCachedInput" type="currency-precise"/>
+        <field name="rateCacheWrite" type="currency-precise"/>
+        <field name="rateOutput" type="currency-precise"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="source" type="text-medium"><description>Where the price came from: a provider price page, a
+            contract or an admin</description></field>
+    </entity>
+
+    <entity entity-name="AgentRunCost" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The cost of one run, part by part (plan 18 §7). Each part has its amount and its basis: api (the
+            provider's usage at a pinned rate), estimate (some usage was estimated) or unknown (some call had no
+            rate).</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="projectId" type="id"/>
+        <field name="callCount" type="number-integer"/>
+        <field name="unknownCalls" type="number-integer"/>
+        <field name="inputTokens" type="number-integer"/>
+        <field name="cachedInputTokens" type="number-integer"/>
+        <field name="cacheWriteTokens" type="number-integer"/>
+        <field name="outputTokens" type="number-integer"/>
+        <field name="reasoningTokens" type="number-integer"/>
+        <field name="tokenAmount" type="currency-precise"/>
+        <field name="tokenBasis" type="text-short"><description>api, estimate, unknown</description></field>
+        <field name="computeAmount" type="currency-precise"/>
+        <field name="computeBasis" type="text-short"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="status" type="text-short"><description>live, closed</description></field>
+        <field name="updatedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentCostReservation" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A budget hold for one physical attempt of one effect (plan 18 §3.2). The key makes a retry of the
+            same attempt find its hold, not take a second one. IP-2.2 writes and settles these rows.</description>
+        <field name="originInstanceId" type="id" is-pk="true"/>
+        <field name="effectId" type="id" is-pk="true"/>
+        <field name="physicalAttemptSeq" type="number-integer" is-pk="true"/>
+        <field name="chargeKind" type="text-short" is-pk="true"><description>tokens, compute</description></field>
+        <field name="currencyUomId" type="id" is-pk="true"/>
+        <field name="budgetId" type="id"/>
+        <field name="runId" type="id"/>
+        <field name="heldAmount" type="currency-precise"/>
+        <field name="settledAmount" type="currency-precise"/>
+        <field name="rateId" type="id"/>
+        <field name="status" type="text-short"><description>held, settled, released</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="settledDate" type="date-time"/>
+    </entity>
+
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
         <description>Effects after commit (T3 effect outbox). Done rows kept 7 days. Failed rows kept.</description>
         <field name="effectId" type="id" is-pk="true"/>

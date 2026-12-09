@@ -67,6 +67,8 @@ pub enum HostError {
     Limit(String),
     /// The program could not be started.
     Spawn(String),
+    /// The launch carries a subscription sign-in (plan 18 §1): a harness runs on an API key only.
+    Account(String),
 }
 
 impl std::fmt::Display for HostError {
@@ -74,7 +76,7 @@ impl std::fmt::Display for HostError {
         match self {
             Self::Full(max) => write!(f, "{max} harness sessions run already on this server"),
             Self::Limit(text) => write!(f, "the harness did not start: {text}"),
-            Self::Spawn(text) => write!(f, "the harness did not start: {text}"),
+            Self::Spawn(text) | Self::Account(text) => write!(f, "the harness did not start: {text}"),
         }
     }
 }
@@ -200,8 +202,10 @@ impl ProcessHost {
     ///
     /// # Errors
     ///
-    /// [`HostError::Full`] at the session limit, [`HostError::Spawn`] when the program does not start.
+    /// [`HostError::Account`] when the launch carries a subscription sign-in, [`HostError::Full`] at the session
+    /// limit, [`HostError::Spawn`] when the program does not start.
     pub fn spawn(&self, spec: &LaunchSpec, session_id: &str) -> Result<HarnessProcess, HostError> {
+        crate::account::check_launch(spec).map_err(HostError::Account)?;
         let taken = self.open.try_update(Ordering::SeqCst, Ordering::SeqCst, |open| {
             (open < self.max_sessions).then_some(open + 1)
         });
