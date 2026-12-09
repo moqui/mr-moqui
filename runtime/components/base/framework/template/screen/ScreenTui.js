@@ -188,7 +188,8 @@ const $addPart = ($parts, $start, $piece) => {
         return;
     }
     const $text = String($piece);
-    if (!$text) return;
+    // a blank text (a display text=" " between a cell's links) adds no line of its own
+    if (!$text.trim()) return;
     const $lines = $text.includes("\\n") ? $text.split("\\n").map(($line) => $line.trim()).filter(($line) => $line) : [$text];
     if (!$lines.length) return;
     // the field's text before this joins its last line, as one line of text did
@@ -779,8 +780,14 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                         }
                     });
                 } else if (kid.name === "field-row" || kid.name === "field-row-big" || kid.name === "field-col-row") {
+                    const id = formNameOf(form) + ".l" + seq++;
+                    // a field-row-big's title is the label of its row (Edit Payment Method's card, address and phone rows,
+                    // whose fields have no titles of their own), as the browser's title column
+                    const title = kid.name === "field-row-big" && (attr(kid, "title") || "").trim()
+                        ? `{\n    const $rowTitle = String(${titleOf(attr(kid, "title"))} || "");\n    if ($rowTitle.trim()) $emit({t:"text",id:$uid(${jsString(id + ".title")}),text:$rowTitle + ":"});\n}\n`
+                        : "";
                     const inner = walk(kid);
-                    code += `$openChildren({t:"row",id:$uid(${jsString(formNameOf(form) + ".l" + seq++)})});\n${inner}$closeChildren();\n`;
+                    code += `$openChildren({t:"row",id:$uid(${jsString(id)})});\n${title}${inner}$closeChildren();\n`;
                 } else if (kid.name === "field-col") {
                     const inner = walk(kid);
                     code += `$openChildren({t:"col",id:$uid(${jsString(formNameOf(form) + ".l" + seq++)}),xs:${jsString(attr(kid, "xs"))},sm:${jsString(attr(kid, "sm"))},md:${jsString(attr(kid, "md"))},lg:${jsString(attr(kid, "lg"))}});\n${inner}$closeChildren();\n`;
@@ -1095,7 +1102,7 @@ try {
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    ` : ""}${focusCode}$openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}});
+    ` : ""}${focusCode}$openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""}});
     ${body}$closeChildren();
 } finally {
     sri.popContext();
@@ -1616,12 +1623,14 @@ ${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
         if ($made && !$made.getDisableLink()) {
             const $title = ${title};
             const $confirm = String(${exprNoL10n(attr(node, "confirm"))}) !== "false";
+            const $barKeys = ${JSON.stringify(inFormList(node) ? {} : S.statusShortcutsOf(node))};
             for (const $tr of $bar.transitions) {
                 const $to = $tr.toStatusId == null ? "" : String($tr.toStatusId);
                 if (!$to) continue;
                 const $label = $tr.label == null || $tr.label === "" ? $to : String($tr.label);
                 const $link = {t:"link",id:$uid($barId + "." + $to),text:$label,url:$made.cloneUrlInstance().addParameter(${jsString(attr(node, "parameter-name") || "statusId")}, $to).getUrlWithParams() || "",method:"post",kind:"hidden-form-link",btnType:$tr.isNext ? "primary" : ($tr.isDanger ? "danger" : "")};
                 if ($confirm) $link.confirm = $label + ($title ? ": " + $title : "") + "?";
+                if (Object.prototype.hasOwnProperty.call($barKeys, $to)) $link.shortcut = $barKeys[$to];
                 if ($writes($made)) $link.writes = true;
                 $emit($link);
             }

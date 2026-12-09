@@ -231,8 +231,26 @@ a form with a `submit-reload-id` loads only that container, and the dialog stays
 dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`, and as it goes (`beforeUnmount`,
 `leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
 (`take`), opens and gives them to its forms (`keptValues` as first values, `keptTyped` as typed, read in `m-form`'s
-`created`), and a dynamic dialog asks for its screen again. Esc or the close button ends the run (the entry is dropped). Plain
-html ignores the attributes.
+`created`), and a dynamic dialog asks for its screen again. The form started again shows no validation (Quasar's
+`resetValidation` after the emptied fields are drawn, so a required one is not marked Required). Esc or the close button ends
+the run (the entry is dropped). Plain html ignores the attributes.
+
+**`_openDialog`**: a dialog whose id the screen's query names (`moqui.openDialogAsked`: the `mScreen` parameters of a dynamic
+dialog's or container's screen, else the page's `currentParameters`) opens as it is made, after a transition's answer or from
+a link; the server-merged macros also write `open-dialog` for it, and a server-static screen, whose template holds no request
+data, relies on this. Once it is open the parameter leaves the page's URL and `currentParameters` (`moqui.openDialogDone`,
+`replaceState`), so a reload, the shell's or the browser's, does not open it again, as in the terminal.
+
+**A form's `focus-field`** (`moqui.formFocus`): the field is the dialog's default focus (`.default-focus`), and the form
+focuses it when drawn on a screen gone to, or by a dynamic container's or dialog's load. A reload of the same screen (the
+same URL again, a keep-open dialog's save, the phone width) draws its forms anew without taking the focus for 15 s, except
+the form whose submit the screen answered (the entry row:
+a `form-single` posting to a transition that answers `url="."`), whose field takes the cursor again, so the next line is
+typed at once. The element is the shown control of that name (a drop-down's name is on a hidden select, so its search
+input). A form-list's `focus-field` ("in the first row") is honored by no client.
+
+**A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it on that screen, by the
+screen's path and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`.
 
 `m-form-list` takes `rows` (a list, or the URL of the rows, else `<current screen>/actions/<name>`), `search`, `list-name`, `action`, `multi`,
 `skip-form`, `skip-header`, `header-form`, `selection` and the buttons, and slots `rowForm` (`fields`, `rowIndex`), `row` (`fields`, `rowIndex`,
@@ -507,13 +525,21 @@ F2): the screen macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) give the element t
 property and puts both on its button. A key in a form-list row, or one that is not one character, is left out.
 `moqui.keymap.screenBindings()` reads them from `keymap.screenDoc` (the page's document, set by the shell) at each key: the
 elements in the open dialog or menu (the last `.q-dialog` or `.q-menu`), else those outside them, shown and enabled, the
-first of each key, in the scope `screen` (the `?` overlay's "This screen"). A capital letter is the letter with Shift.
+first of each key, in the scope `screen` (the `?` overlay's "This screen"). A capital letter is the letter with Shift. A
+letter typed alone (no Ctrl, Alt or Cmd) with Caps Lock off is matched by the character typed (`KeyboardEvent.key`), so a
+key event of `B` with no Shift (an automation's) is `B`; with Caps Lock on (`getModifierState("CapsLock")`) the letter and
+the Shift key decide, so Caps Lock changes no key: `g` chords, the row keys and `b` act as `g` and `b`, and Shift+b is `B`
+(what Shift does with Caps Lock to the character is the system's, so the key is not read then). With Ctrl, Alt or Cmd the
+Shift key counts. The terminal reads the character its terminal sends, where Caps Lock with b is `B` (TUI, Keys). A `status-bar`'s `shortcuts` (`OrderApproved:a, OrderCompleted:F`) put a key on the button of each status
+it may move to (`m-status-bar`'s `shortcuts`, `moqui.statusShortcuts`), pressed as its click, with the button's confirmation.
 Precedence: a registered binding always wins (the shell's, an app's keymap, a screen's or a `.qvue` component's scope): the
 screen's keys are tried only when no binding used the key or started a chord with it, so `g` stays the go-to prefix and `c`
 the shell's create; the `?` overlay leaves out a screen key that a binding takes. Like the other single keys they never act
 while focus is in a text field; unlike them they act in an open dialog (on that dialog's keys). A press is a click on the
 element, so a confirmation, a disabled state and the dialog's opening are the element's own. Plain html writes the key as
-the element's `accesskey`, and does nothing else.
+the element's `accesskey` (a link, a submit, a dialog's button, a status-bar's button), and does nothing else. A record
+screen whose form has a `focus-field` starts with the focus in that field, where a screen key is typed into the field: Esc
+or a click outside it first.
 
 **Next and previous record** (`moqui.recordWalk`; plans/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
 div table's `.tbody .tr`, without a modifier) keeps, for the tab (`sessionStorage`), the links at the same place (column

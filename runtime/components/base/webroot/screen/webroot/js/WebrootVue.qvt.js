@@ -1803,10 +1803,45 @@
 
     /* ========== layout components ========== */
 
+    // How the user left a box with an id, open or closed, by the screen's path and the box's id (MR-Upgrade §5.4: each box
+    // opening in place and remembering how the user left it), in localStorage; a browser that keeps none forgets it.
+    const boxMemory = {
+        KEY: "moqui.boxOpen",
+        key(path, id) { return path && id ? String(path) + "#" + String(id) : ""; },
+        read() {
+            try { const map = JSON.parse(root.localStorage.getItem(boxMemory.KEY) || "{}"); return map && typeof map === "object" ? map : {}; } catch (e) { return {}; }
+        },
+        // true or false as the user left it, else null
+        get(path, id) {
+            const key = boxMemory.key(path, id);
+            const value = key ? boxMemory.read()[key] : undefined;
+            return typeof value === "boolean" ? value : null;
+        },
+        set(path, id, open) {
+            const key = boxMemory.key(path, id);
+            if (!key) return;
+            try {
+                const map = boxMemory.read();
+                // last in the order, so the latest 500 are kept
+                delete map[key];
+                map[key] = !!open;
+                const keys = Object.keys(map);
+                // the latest 500 boxes
+                if (keys.length > 500) keys.slice(0, keys.length - 500).forEach((old) => { delete map[old]; });
+                root.localStorage.setItem(boxMemory.KEY, JSON.stringify(map));
+            } catch (e) { /* not kept */ }
+        }
+    };
+    moqui.boxMemory = boxMemory;
+
     component("m-container-box", {
         name: "mContainerBox",
+        inject: { mScreen: { default: null } },
         props: { type: { type: String, default: "default" }, title: String, initialOpen: { type: Boolean, default: true } },
-        data() { return { isBodyOpen: this.initialOpen }; },
+        data() {
+            const kept = boxMemory.get(this.boxPath(), this.$attrs.id);
+            return { isBodyOpen: kept === null ? this.initialOpen : kept };
+        },
         computed: {
             boxClass() { const color = moqui.getQuasarColor(this.type); return color && color !== "default" ? "m-box-" + color : ""; },
             toggleLabel() {
@@ -1827,7 +1862,13 @@
                 '</div>' +
                 '<q-slide-transition><div v-show="isBodyOpen" class="m-box-content"><q-separator></q-separator><q-card-section><slot></slot></q-card-section></div></q-slide-transition>' +
             '</q-card>',
-        methods: { toggleBody() { this.isBodyOpen = !this.isBodyOpen; } }
+        methods: {
+            boxPath() { return (this.mScreen && this.mScreen.path) || (this.$root && this.$root.currentPath) || ""; },
+            toggleBody() {
+                this.isBodyOpen = !this.isBodyOpen;
+                boxMemory.set(this.boxPath(), this.$attrs.id, this.isBodyOpen);
+            }
+        }
     });
 
     component("m-box-body", {
@@ -1976,11 +2017,18 @@
             form.fieldsOriginal = Object.assign({}, form.fieldsOriginal, values);
             form.fields = Object.assign({}, form.fieldsOriginal);
             form.fieldErrors = {};
-            if (vm.$nextTick) vm.$nextTick(() => { const dialog = vm.$refs && vm.$refs.dialog; if (dialog && dialog.focusFirst) dialog.focusFirst(); });
+            // once the emptied fields are drawn, their rules (Required) have run on the change: the fresh form shows none
+            if (vm.$nextTick) vm.$nextTick(() => {
+                const qForm = form.$refs && form.$refs.qForm;
+                if (qForm && qForm.resetValidation) qForm.resetValidation();
+                const dialog = vm.$refs && vm.$refs.dialog;
+                if (dialog && dialog.focusFirst) dialog.focusFirst();
+            });
             if (!reloadPage) return;
             keepOpen.put(vm.id, values, rootVm_.currentLinkUrl);
             vm.keptForm = form;
             rootVm_.reloadTarget = true;
+            formFocus.reload();
             if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
         },
         // the dialog goes with the page that loads again: its entry takes what the user typed in the form since the save, which
@@ -2014,12 +2062,35 @@
     };
     moqui.keepOpen = keepOpen;
 
+    // _openDialog (docs/dev/Practices-App-Dev.md): the dialog whose id the screen's query names opens as it is made, after a
+    // transition's answer or from a link. The query is the screen's own (mScreen: a dynamic dialog's or container's, else the page's),
+    // so a server-static screen, whose template holds no request data, opens it too.
+    moqui.openDialogAsked = (vm) => {
+        const params = (vm && vm.mScreen && vm.mScreen.parameters) || (vm && vm.$root && vm.$root.currentParameters) || {};
+        return !!(vm && vm.id) && params._openDialog === vm.id;
+    };
+    // Once the dialog the page's query names is open, the parameter leaves the page's URL (replaceState, as a peeked row's
+    // peekId is written), so a reload of the page, the shell's or the browser's, does not open it again (the terminal opens it
+    // only when the screen is gone to). A dynamic container's own URL keeps it.
+    moqui.openDialogDone = (vm) => {
+        const rootVm = vm && vm.$root;
+        if (!vm || !vm.id || !rootVm || !rootVm.currentParameters || rootVm.currentParameters._openDialog !== vm.id) return false;
+        if (vm.mScreen && vm.mScreen.containerId) return false;
+        const params = Object.assign({}, rootVm.currentParameters);
+        delete params._openDialog;
+        rootVm.currentParameters = params;
+        if (root.history && root.history.replaceState && rootVm.currentLinkUrl) root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
+        if (rootVm.rememberHistory) rootVm.rememberHistory();
+        return true;
+    };
+
     // A container-dialog is a container of the root by its id (addContainer), so a form's background-hide-id (submit-hide-id) naming
     // it closes it; its content is the page's, so reload and load do nothing. tooltip is the button's (and the slot button's).
     // data-dialog-id on the element pressed to open it: the row keys' e and f press it (moqui.listKeys). keep-open and keep-values:
     // it stays open after a successful submit (moqui.keepOpen).
     component("m-container-dialog", {
         name: "mContainerDialog",
+        inject: { mScreen: { default: null } },
         props: { id: String, color: String, buttonText: String, buttonClass: String, title: String, width: String, openDialog: { type: Boolean, default: false },
             buttonIcon: { type: String, default: "open_in_new" }, tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { isShown: false }; },
@@ -2038,7 +2109,10 @@
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
-            if (this.openDialog) this.isShown = true;
+            if (this.openDialog || moqui.openDialogAsked(this)) {
+                this.isShown = true;
+                this.$nextTick(() => moqui.openDialogDone(this));
+            }
         },
         beforeUnmount() {
             keepOpen.leaving(this);
@@ -2100,6 +2174,7 @@
 
     component("m-dynamic-dialog", {
         name: "mDynamicDialog",
+        inject: { mScreen: { default: null } },
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             shortcut: String, keepOpen: Boolean, keepValues: String },
@@ -2144,7 +2219,10 @@
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
-            if (this.openDialog) this.isShown = true;
+            if (this.openDialog || moqui.openDialogAsked(this)) {
+                this.isShown = true;
+                this.$nextTick(() => moqui.openDialogDone(this));
+            }
         },
         beforeUnmount() {
             keepOpen.leaving(this);
@@ -2524,6 +2602,54 @@
         });
     };
 
+    // A form's focus-field (docs/ui/Qvt-Client.md, Keys): where the cursor goes when the form is drawn. A screen gone to
+    // focuses it, as always. A reload of the same screen (the same URL again, a keep-open dialog's save, the phone width)
+    // makes its forms anew and must not take the user's focus: there only the form whose submit the screen answered
+    // (an entry row posting to url=".") focuses its field again, so the next line is typed at once.
+    const formFocus = {
+        MS: 15000,
+        // {form, at}: the form (its element id) whose submit went to a screen, until a form of that id is drawn
+        submitted: null,
+        // when the screen was last loaded again in place
+        reloaded: 0,
+        // a form's element id (the form's name in the macros; a list row's form has its own)
+        key(vm) {
+            const el = vm && vm.$refs && vm.$refs.qForm ? vm.$refs.qForm.$el : vm && vm.$el;
+            return (el && el.id) || "";
+        },
+        submit(vm, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now }; },
+        reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
+        // another screen: forms focus their field as they are drawn
+        navigate() { formFocus.submitted = null; formFocus.reloaded = 0; },
+        // Whether a form drawn now focuses its focus-field: the one just submitted, once; one a dynamic container or dialog
+        // loads (its own screen, drawn on the user's asking); else none for a while after a reload in place; else yes.
+        drawn(vm, now) {
+            const at = now === undefined ? Date.now() : now;
+            const done = formFocus.submitted && at - formFocus.submitted.at <= formFocus.MS ? formFocus.submitted : null;
+            const key = formFocus.key(vm);
+            if (done && key && done.form === key) { formFocus.submitted = null; return true; }
+            if (vm && vm.mScreen && vm.mScreen.containerId) return true;
+            return !(formFocus.reloaded && at - formFocus.reloaded <= formFocus.MS);
+        },
+        // The element to focus for a field name in a form element: a control of that name that is shown (a drop-down's name is
+        // on a hidden select, so its search input or its own focus target), by the exact name before one that starts with it
+        // (a date range's _from).
+        target(el, name) {
+            if (!el || !el.querySelectorAll || !name) return null;
+            const escaped = String(name).replace(/["\\]/g, "\\$&");
+            const named = Array.from(el.querySelectorAll('[name="' + escaped + '"]')).concat(Array.from(el.querySelectorAll('[name^="' + escaped + '"]')));
+            for (let i = 0; i < named.length; i++) {
+                const one = named[i];
+                if (one.type !== "hidden" && !one.disabled && !one.classList.contains("hidden") && (!one.getClientRects || one.getClientRects().length)) return one;
+                const field = one.closest && one.closest(".q-field");
+                const control = field && field.querySelector('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+                if (control) return control;
+            }
+            return null;
+        }
+    };
+    moqui.formFocus = formFocus;
+
     // The fields and the buttons of a form. The value a field starts with is the fields-initial, and a changed field is
     // tinted by the widget through fieldChanged.
     component("m-form", {
@@ -2532,7 +2658,7 @@
         // a dialog that closes when a form in it submits without errors and has no submit-hide-id (the shell's quick create), and
         // the wizard whose step this form may be (m-subscreens-wizard: its answer moves the wizard on)
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
-        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null } },
+        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array },
@@ -2694,6 +2820,8 @@
                 const keep = !wizard && this.mKeepOpen && !moqui.responseHasErrors(resp) && keepOpen.applies(this) ? this.mKeepOpen : null;
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
+                    // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
+                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
                     else if (!wizard && !keep && resp.redirectUrl && resp.redirectUrl.length > 0) root.location.href = resp.redirectUrl;
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
@@ -2721,9 +2849,11 @@
         mounted() {
             if (this.mWizard) this.mWizard.addForm(this);
             const el = this.$refs.qForm.$el;
-            if (this.focusField && this.focusField.length) {
-                const target = el.querySelector('[name^="' + this.focusField + '"]');
-                if (target) { target.classList.add("default-focus"); target.focus(); }
+            // the focus-field is the dialog's default focus (m-dialog.focusFirst) and takes the cursor as formFocus says
+            const target = this.focusField && this.focusField.length ? formFocus.target(el, this.focusField) : null;
+            if (target) {
+                target.classList.add("default-focus");
+                if (formFocus.drawn(this) && target.focus) target.focus();
             }
             el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');
@@ -6562,11 +6692,28 @@
     // in parameterName and the parameters, each in an m-form, so the answer (the screen again, with the new status) is followed
     // as any form's. The server-merged macros write the bar's data in; a server-static screen gives the status and the bar is
     // asked of the root screen's statusBar transition (barUrl), again when the status changes.
+    // A status-bar's shortcuts (F2 on its buttons): "OrderApproved:a, OrderCompleted:F", or a map, to {statusId: key}, each key one
+    // character that is not a space, as a shortcut attribute is read (ScreenQvt.js keyOf).
+    moqui.statusShortcuts = (value) => {
+        const out = {};
+        const add = (statusId, key) => {
+            const id = String(statusId === null || statusId === undefined ? "" : statusId).trim();
+            const chars = Array.from(String(key === null || key === undefined ? "" : key).trim());
+            if (id && chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0])) out[id] = chars[0];
+        };
+        if (value && typeof value === "object" && !Array.isArray(value)) Object.keys(value).forEach((id) => add(id, value[id]));
+        else String(value || "").split(",").forEach((pair) => { const at = pair.indexOf(":"); if (at > 0) add(pair.slice(0, at), pair.slice(at + 1)); });
+        return out;
+    };
+
+    // shortcuts: the screen keys of its buttons by the status they move to (moqui.statusShortcuts), pressed as a click like any
+    // data-shortcut element (moqui.keymap.screenBindings), so the confirmation is the button's.
     component("m-status-bar", {
         name: "mStatusBar",
         props: { id: String, bar: Object, barUrl: { type: String, default: "/statusBar" }, statusId: String, statusTypeId: String, statusFlowId: String,
             stages: [Array, String], allowedStatusIds: [Array, String], readOnly: Boolean, action: String, parameters: Object,
-            parameterName: { type: String, default: "statusId" }, title: String, confirm: { type: Boolean, default: true }, labels: [Object, Array, String] },
+            parameterName: { type: String, default: "statusId" }, title: String, confirm: { type: Boolean, default: true }, labels: [Object, Array, String],
+            shortcuts: [Object, String] },
         data() { return { loaded: null }; },
         template:
             '<div class="m-status-bar row items-center" :id="id" :data-status="view.current ? view.current.statusId : null">' +
@@ -6579,12 +6726,15 @@
                 '<div v-if="action && view.buttons.length" class="m-status-actions row items-center">' +
                     '<m-form v-for="item in view.buttons" :key="item.toStatusId" :action="action" :fields-initial="fieldsOf(item)" class="m-status-form">' +
                         '<q-btn dense no-caps unelevated type="submit" v-bind="item.button" :label="item.label" :data-confirm="item.confirm"' +
-                            ' :data-to-status="item.toStatusId"></q-btn>' +
+                            ' :data-to-status="item.toStatusId" :data-shortcut="keys[item.toStatusId] || undefined"' +
+                            ' :aria-keyshortcuts="keys[item.toStatusId] ? moqui.keymap.shortcutAria(keys[item.toStatusId]) : undefined">' +
+                            '<span v-if="keys[item.toStatusId]" class="m-kbd m-shortcut" aria-hidden="true">{{keys[item.toStatusId]}}</span></q-btn>' +
                     '</m-form>' +
                 '</div>' +
             '</div>',
         computed: {
             view() { return moqui.statusBarView(this.bar || this.loaded, { title: this.title, confirm: this.confirm, labels: this.labels }); },
+            keys() { return moqui.statusShortcuts(this.shortcuts); },
             requestKey() {
                 if (this.bar) return null;
                 const list = (value) => (Array.isArray(value) ? value.join(",") : value || "");
@@ -9964,7 +10114,10 @@
                 return step;
             });
         },
-        // Whether a keydown event is the step. Mod is Ctrl or Cmd. Shift counts for a letter and a named key; other
+        // Whether a keydown event is the step. Mod is Ctrl or Cmd. A letter typed alone (no Ctrl, Alt or Cmd) with Caps Lock
+        // off is the character typed (KeyboardEvent.key), so a key event of "B" with no Shift (an automation's) is B (Shift+b
+        // in a key text, a capital shortcut); with Caps Lock on, the letter and the Shift key decide, so Caps Lock changes
+        // no key (g is still g, b still b). With Ctrl, Alt or Cmd, and for a named key, Shift is the Shift key. Other
         // printable characters (? !) are what the keyboard types with or without it.
         matches(step, event) {
             if (!step || !event || String(event.key || "").toLowerCase() !== step.key) return false;
@@ -9973,6 +10126,8 @@
             if (!!event.altKey !== step.alt) return false;
             // a letter of any script has a case, which Shift picks
             const letter = step.key.length === 1 && step.key.toUpperCase() !== step.key.toLowerCase();
+            const capsLock = !!(event.getModifierState && event.getModifierState("CapsLock"));
+            if (letter && keymap.isTyped(step) && !capsLock) return String(event.key) === (step.shift ? step.key.toUpperCase() : step.key);
             if ((letter || step.key.length > 1) && !!event.shiftKey !== step.shift) return false;
             return true;
         },
@@ -10413,7 +10568,9 @@
         handle(event, here) {
             const row = listKeys.rowOf(event && event.target);
             if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
-            const key = event.key;
+            // Caps Lock changes no key (moqui.keymap.matches): J is j
+            const capsLock = !!(event.getModifierState && event.getModifierState("CapsLock"));
+            const key = capsLock && String(event.key || "").length === 1 ? String(event.key).toLowerCase() : event.key;
             const rows = listKeys.rowsOf(row);
             const at = rows.indexOf(row);
             const go = (index) => (index >= 0 && index < rows.length && index !== at ? listKeys.focus(rows[index]) : false);
@@ -11250,11 +11407,13 @@
                 if (this.currentLinkUrl === url && url !== this.linkBasePath) {
                     // the same URL again is a reload: a cached (server-static) target screen makes a new use with fresh data too
                     this.reloadTarget = true;
+                    formFocus.reload();
                     this.reloadSubscreens();
                     this.rememberHistory();
                     if (onComplete) this.callOnComplete(onComplete, this.currentPath);
                     return;
                 }
+                formFocus.navigate();
                 const redirectedFrom = this.currentPath;
                 const urlInfo = moqui.parseHref(url);
                 // the extra path comes from the menu data when the screen has one
@@ -12325,7 +12484,7 @@
             if (root.matchMedia && !(root.Quasar && root.Quasar.Platform.is.mobile)) {
                 this.phoneQuery = root.matchMedia("(max-width: 600px)");
                 // a reload of the target too when it is a cached (server-static) screen, whose data the _uiType selects
-                this.onPhoneWidth = () => { this.reloadTarget = true; this.reloadSubscreens(); };
+                this.onPhoneWidth = () => { this.reloadTarget = true; formFocus.reload(); this.reloadSubscreens(); };
                 if (this.phoneQuery.addEventListener) this.phoneQuery.addEventListener("change", this.onPhoneWidth);
                 else if (this.phoneQuery.addListener) this.phoneQuery.addListener(this.onPhoneWidth);
             }

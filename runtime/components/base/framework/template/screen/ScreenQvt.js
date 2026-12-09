@@ -304,14 +304,22 @@
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
-        // icon for a link text. New at each render's outermost unit, as displays is.
+        // icon for a link text. New at each render's outermost unit, as displays is. A text whose localization holds a ${
+        // (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row: cached, every row of a list
+        // showed the first row's.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
             if (text.indexOf("${") >= 0) return x(text);
             let found = renderTexts.get(text);
+            if (found === PER_ROW) return x(text);
             if (found === undefined) {
+                if (String(L(text) || "").indexOf("${") >= 0) {
+                    renderTexts.set(text, PER_ROW);
+                    return x(text);
+                }
                 found = x(text);
                 renderTexts.set(text, found);
             }
@@ -2468,7 +2476,8 @@
                 id: nodeId(n) || null, class: xn(at(n, "style")) || null, ":bar": js_({ current: bar.current, stages: bar.stages, transitions: url ? bar.transitions : [] }),
                 action: url ? url.path : null, ":parameters": url ? js_(url.getParameterMap()) : null,
                 "parameter-name": at(n, "parameter-name") && at(n, "parameter-name") !== "statusId" ? at(n, "parameter-name") : null,
-                title: at(n, "title") ? x(at(n, "title")) : null, ":confirm": xn(at(n, "confirm")) === "false" ? "false" : null
+                title: at(n, "title") ? x(at(n, "title")) : null, ":confirm": xn(at(n, "confirm")) === "false" ? "false" : null,
+                shortcuts: url && !st.inList && at(n, "shortcuts") ? at(n, "shortcuts") : null
             }) + "></m-status-bar>\n");
         };
 

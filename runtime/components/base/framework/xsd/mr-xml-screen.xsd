@@ -1657,6 +1657,12 @@ along with this software (see the LICENSE.md file). If not, see
             of a change ("Approve: SO10023?"); without it the confirmation is the transition's label.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="confirm" type="boolean" default="true"><xs:annotation><xs:documentation>Whether a change asks
             first. Every status change confirms by the style guide.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="shortcuts" type="xs:string"><xs:annotation><xs:documentation>The screen keys of its buttons
+            (a shortcut, as on a link: one printable character, a capital being the letter with Shift), by the status each
+            moves to: a comma list of status:key pairs, such as OrderApproved:a, OrderCompleted:F. Fixed text, no ${}. A key
+            acts while its button is shown (the status is one the user may move to now), with the button's confirmation; the
+            terminal gives the key to the transition's link. moqui lint --screens reports a key that never acts (reserved,
+            not one character, or taken earlier in the screen).</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>If specified and evaluates to
             false the bar is not rendered.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>CSS classes for the bar.</xs:documentation></xs:annotation></xs:attribute>
