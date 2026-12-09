@@ -25,8 +25,7 @@
 //!   (q8_0) straight from the file's bytes, a few rows at a time in f32, and only the quantized copy is kept; `get`
 //!   reads the dense tensor and keeps it, or for a weight already quantized gives a copy it does not keep; what neither
 //!   takes is never read. Such a load is its own in the cache, not shared with a dense one
-//! (plans/archive/Machine-Learning.md
-//!   D35, D40).
+//!   (plans/archive/Machine-Learning.md D35, D40).
 //! - [`LoadOptions::only`] loads the tensors under one name prefix (a speech codec's decoder without its encoder).
 //! - Each load goes through a process-wide cache keyed by the files' canonical paths, their identity (size, modified
 //!   time and a hash of the header), the dtype, the device, the quantization and the prefix, so every session shares

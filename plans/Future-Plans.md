@@ -235,8 +235,7 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
 - **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android
-track](archive/Mobile-Desktop.md#android-track-md6)).
-  Reopen it only if the phone's checks find one.
+  track](archive/Mobile-Desktop.md#android-track-md6)). Reopen it only if the phone's checks find one.
 - **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):
   - The browser extension (AT9, [§3.14](archive/Autofill-Tools.md#314-the-browser-extension)): a content script and a
     toolbar popup over native messaging to the desktop app, which keeps the vault session and the rules; without the
@@ -407,16 +406,9 @@ branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved h
   [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
   by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
   keeps only the tiles once made.
-- **ASR's cheaper stream**: keep the encoder's output for the audio already seen, rather than encoding the whole turn
-  at each partial and at `finish` (§6, point 2).
-- **The live path on a GPU by default** for servers that have one, and the larger speech variants (Qwen3 1.7B) there;
-  the 0.6B models are at a CPU's limit for live speech even at q8_0.
-- **The engine in a child process** (`ml@isolation`, D14): its session interface is already shaped as messages.
+- **Moved to [ML-Helper](ML-Helper.md) on 2026-12-09** (H1 to H6): ASR's cheaper end of a turn, the live path on a
+  GPU with the 1.7B speech variants, the engine in helper binaries, and the gateway's cache key.
 - **Hardware detection on Windows** beyond logical cores and SIMD features (§2.4, M5a).
-- **The gateway's cache key for built-in chat**: two conversations of one client with the same system message and
-  first question share an entry unless the caller sends `prompt_cache_key` or `user`
-  ([Gateway](../docs/ai/Gateway.md#chat-on-the-built-in-engine)); a per-request salt the caller need not send would
-  close it.
 - **Diarization**: several people around one microphone (D36); each leg is one speaker today.
 - **Captions in an end-to-end encrypted call**, made on each device from its own microphone and shared in the
   encrypted room.

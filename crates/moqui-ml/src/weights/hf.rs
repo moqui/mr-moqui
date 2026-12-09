@@ -20,8 +20,7 @@
 //! - **Names.** [`hf_name`] maps llama.cpp's tensor names to transformers'; a name it does not know (`rope_freqs.weight`)
 //!   keeps its own. The GGUF's own name still answers, as an alias of the same tensor.
 //! - **Q and K of `llama`.** llama.cpp's converter permutes the rows of a llama model's query and key projections so
-//! its
-//!   interleaved rotary embedding computes what transformers' half-style one does (`permute` in
+//!   its interleaved rotary embedding computes what transformers' half-style one does (`permute` in
 //!   `convert_hf_to_gguf.py`: each head's rows `(2, d/2)` swapped to `(d/2, 2)`). [`unpermute`] puts them back, row for
 //!   row, on a quantized tensor too (a row is whole blocks), so the half style applies as it does to the safetensors.
 //!   Qwen2 and Qwen3 are converted unpermuted and stay as they are.

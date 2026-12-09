@@ -20,12 +20,11 @@
 //!   pause of [`PAUSE`] ([`Gate::paused`]) or by its user (a longest chunk or turn). A stretch with less than
 //!   [`MIN_SPEECH`] of speech is not enough ([`Closed::enough`]): a cough, a click.
 //! - [`Chunker`] is captions' use of it ([`super::captions`]): one leg's 48 kHz audio cut into chunks of speech at
-//!   16 kHz, at a pause or at the longest chunk; a [`Chunk`] says which, since what a speaker said runs over chunks
-//!   cut at the longest length until one that ends at a pause (Assist in calls joins them into a request,
+//!   16 kHz, at a pause or at the longest chunk; a [`Chunk`] says which, since what a speaker said runs over chunks cut
+//!   at the longest length until one that ends at a pause (Assist in calls joins them into a request,
 //!   plans/archive/Machine-Learning.md §2.8). After a chunk cut at the longest length, the speaker's end still comes:
-//! with the
-//!   next chunk that ends at a pause, or, when what follows is silence or too short to be a chunk, as an end with no
-//!   samples once the gate has been closed for [`PAUSE`] (or the leg leaves), so a request never waits for the
+//!   with the next chunk that ends at a pause, or, when what follows is silence or too short to be a chunk, as an end
+//!   with no samples once the gate has been closed for [`PAUSE`] (or the leg leaves), so a request never waits for the
 //!   speaker's next words.
 //! - A chunk or turn starts [`PRE_ROLL`] before the frame that opened the gate: a soft first sound (the "p" of "Pip, …")
 //!   is quieter than the gate and would be cut off, and speech to text then hears another word ("Hip"), which loses

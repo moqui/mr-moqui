@@ -13,11 +13,10 @@
  */
 
 //! SnakeBeta (plans/archive/Machine-Learning.md §2.1.1; §2.1.2, `F.snake_beta`): the periodic activation of
-//! BigVGAN-style vocoders, Qwen3-TTS's 12 Hz speech tokenizer among them (ml/lib/codec), `x + sin(x * alpha)^2 / (beta
-//! + eps)` with a learnt `alpha` and `beta` per channel (dim 1), by default kept as logarithms (`exp` taken here, as
-//! the reference's
-//! `alpha_logscale`). A vocoder applies it 29 times a frame at up to 24 kHz, so it is one pass here where the composed
-//! form is five tensor operations and four temporaries.
+//! BigVGAN-style vocoders, Qwen3-TTS's 12 Hz speech tokenizer among them (ml/lib/codec), `x + sin(x * alpha)^2 /
+//! (beta + eps)` with a learnt `alpha` and `beta` per channel (dim 1), by default kept as logarithms (`exp` taken here,
+//! as the reference's `alpha_logscale`). A vocoder applies it 29 times a frame at up to 24 kHz, so it is one pass here
+//! where the composed form is five tensor operations and four temporaries.
 //!
 //! - f32 on the CPU is one loop over each channel's row (rows in parallel when the tensor is large).
 //! - Other dtypes and devices compose candle's operations, in f32 for half precision.

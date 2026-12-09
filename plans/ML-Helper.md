@@ -1,0 +1,99 @@
+# The built-in engine in helper binaries
+
+Status 2026-12-09: planned, nothing built. The user's decisions of 2026-12-09 (H1 to H6), from four items of
+[Future-Plans, Machine learning](Future-Plans.md#machine-learning) looked at again: the built-in engine leaves the
+server for separate helper binaries, the live speech path runs on a GPU with the 1.7B variants, a cheaper end to a
+live turn's speech to text, and the gateway's cache key for built-in chat. What came before is
+[Machine-Learning](archive/Machine-Learning.md) (archived; the engine, its models and its users, M0b to M11) and
+[ML-Burn-Engine](ML-Burn-Engine.md) (open; the engine on Burn). Desktop and Android keep the engine in their own
+process (`moqui_client::speech`); this plan is the server's.
+
+## 1. What is there
+
+- **The engine** is `crates/moqui-ml`: the tensor facade (candle, and Burn's backends as build options), `ec.ml` for
+  model scripts, sessions with admission and queues (`session::Engine`), the catalog, the model store and hardware
+  detection. It has no moqui-core dependency. The server reaches it through moqui-llm's `local` protocol: every
+  feature, the gateway and the voice worker go through the narrow `LocalEngine` trait
+  (`crates/moqui-llm/src/local/mod.rs`), and only `BuiltIn` (`local/engine.rs`) and the admin, readiness and models
+  code reach moqui-ml's types.
+- **In process.** The server links candle (and Burn in a Burn build) under the `ml` feature (Enterprise and Maximal):
+  +9.3 MiB stripped and 61 crates for candle's CPU; +91 MiB with Burn's Vulkan, +142 with Burn's CUDA. A crash, an
+  out-of-memory or a GPU driver fault in the engine is the server's; the weights and a CUDA context live as long as
+  the server.
+- **Helpers already.** The media helper (`crates/moqui-helper`, `crates/moqui-media`, the pool in
+  `crates/moqui-host/src/media/pool.rs`, [Media-Helper](../docs/interfaces/Media-Helper.md)) and the GPL helper
+  (`helpers/mr-gpl-helper`): supervised processes with a scrubbed environment, restarts with backoff, watchdogs, a
+  version handshake and a lookup beside the server's binary.
+- **GPUs.** `ml@device` `auto` picks CUDA in a `cuda` build, a discrete Vulkan GPU in a `burn-vulkan` build, Metal on a
+  Mac; a model's own row can name its device. No package has a GPU build (D19, BE5); admission counts the host's
+  memory only; an explicit device that will not open is a configuration error.
+- **Live speech.** Qwen3-ASR and Qwen3-TTS 0.6B, at q8_0 on a CPU (D35). The voice worker discards the stream's partial
+  texts; `finish` recomputes the whole turn because the 600 ms pause after the speech is pushed into the stream, so the
+  turn's text comes 643 ms after the speech ends on the CPU at q8_0.
+- **The gateway's cache key** for built-in chat is the caller's user and client and a hash of the conversation's start:
+  two conversations of one client that start alike share an entry, which another can probe through `cached_tokens`.
+
+## 2. Design
+
+### 2.1 Helper binaries (H1)
+
+- `crates/moqui-ml-helper`, a binary on moqui-ml: one `session::Engine` per process, many sessions over one
+  connection. Three builds: `moqui-ml-helper` (the CPU; Metal and Accelerate on macOS), `moqui-ml-helper-cuda`
+  (candle's CUDA) and `moqui-ml-helper-vulkan` (Burn's Vulkan).
+- `crates/moqui-ml-meta`: the catalog, the model store, the weights' size estimate and hardware detection, without
+  candle, for the server (`moqui models`, the Built-in page, admission's estimates). moqui-ml depends on it.
+- `crates/moqui-ml-proto`: the messages (requests, responses, streamed frames and tokens, errors, the model spec, the
+  engine's settings, a hello with the helper's devices, memory and version) and their framing: length-prefixed frames
+  of a JSON header and a raw binary payload (audio as little-endian samples), large inputs by file path under the
+  runtime. A version that does not match is refused.
+- The server's `RemoteEngine` (moqui-llm) has the engine's surface and is supervised as the media helper is. A helper
+  that dies fails its calls in flight (`Closed`), restarts with backoff, and its sessions open again at their next
+  call. An idle helper exits after `ml@helper-idle-exit-minutes`, giving its memory back.
+- `ml@helper` (`auto`): a GPU helper that is installed and reports a working device, CUDA then a discrete Vulkan GPU,
+  else the CPU helper; or a name or a path.
+- The helper is confined (Landlock where present): it reads the models, the scripts and their libraries, and writes
+  only its kernel cache and tmp.
+
+### 2.2 The live path on a GPU (H2, H3)
+
+- Admission counts a GPU's free memory as a second budget (the helper reports it: CUDA, Vulkan's heaps, Metal's
+  working set) and the dtype a model actually loads at.
+- A catalog **family** (`qwen3-asr`, `qwen3-tts`) a binding can name resolves when the model opens: the 1.7B variant on
+  a GPU, the 0.6B at q8_0 on a CPU; a GPU that is absent, full or busy past its bound falls back to the CPU variant.
+- The legs a device serves (`calls/agent@local-legs`, `ml@max-concurrent`) default from it.
+
+### 2.3 A cheaper end to a live turn (H5)
+
+At the gate's pause onset the worker asks the stream for its text, and the pause's silence is not pushed: `finish`
+then reuses that text and the turn's text is ready when the pause ends. Encoder windows shorter than 8 s (approximate,
+the real saving on long turns) stay in Future-Plans unless the numbers call for them.
+
+### 2.4 The cache per conversation (H6)
+
+A caller's namespace (user and client, and the request's `user` or `prompt_cache_key`) holds several kept caches; one
+is reused only by a prompt that starts with its whole previous prompt, and its reply's tokens only when the whole
+reply matches. Another conversation, however alike its start, cannot reach a cache it did not make.
+
+## 3. Phases
+
+| Phase | What | Done when |
+| --- | --- | --- |
+| H-0 | CUDA toolkit 13.1 here in place of 13.3 (the driver's 13.2); candle's `cuda` built without the PTX wrapper | moqui-ml's CUDA tests and the real ASR and TTS tests pass |
+| H-1 | The gateway's cache key (§2.4) | Two conversations that start alike share no cached tokens; a conversation's next turn keeps its own |
+| H-2 | The pause-onset partial (§2.3) | The stream tests pass; the turn's text measured against 643 ms |
+| H-3 | moqui-ml-meta and moqui-ml-proto | The crates and their tests; moqui-ml on moqui-ml-meta unchanged for its users |
+| H-4 | The helper binary and `RemoteEngine` | The server builds without candle; the helper's integration test (with a restart) and M6's acceptance test pass through it |
+| H-5 | Building and packaging the three helpers | `./moq build` makes the CPU helper; the CUDA and Vulkan helpers build; sizes recorded |
+| H-6 | GPU memory in admission, the CPU fallback, device hints | A load past the GPU's memory is refused; a family falls back to its CPU variant |
+| H-7 | 1.7B speech as the GPU default | The 1.7B real tests pass on candle CUDA and Burn Vulkan (and Metal, on the Mac); M0b and legs numbers here |
+
+## 4. Decisions
+
+| # | Decision | By |
+| --- | --- | --- |
+| H1 | The engine runs in separate helper binaries, not in the server: a CPU helper by default (Metal on a Mac), candle CUDA and Burn Vulkan helpers optional | The user's, 2026-12-09 |
+| H2 | The 1.7B Qwen3-ASR and Qwen3-TTS are tested as the defaults on a GPU (Metal, candle CUDA, Burn Vulkan) | The user's, 2026-12-09 |
+| H3 | Where a 1.7B variant does not keep up on a device class, its family keeps the 0.6B there (confirmed by the user with the numbers) | Proposed, 2026-12-09 |
+| H4 | This machine's CUDA toolkit goes back to one the driver takes (13.1); the driver's update and retesting what uses it come later | The user's, 2026-12-09 |
+| H5 | A live turn ends with the partial taken at the pause's onset; shorter encoder windows wait | The user's, 2026-12-09 |
+| H6 | The gateway's built-in chat reuses a kept cache only for a prompt that starts with its whole previous prompt | The user's, 2026-12-09 |

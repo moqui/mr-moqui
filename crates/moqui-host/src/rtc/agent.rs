@@ -33,8 +33,7 @@
 //! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`);
 //! - a say's text is the leg's caption ([`super::captions::said`]) when its audio starts to play on the leg's played
 //!   clock (its `say.first_audio` there), so the call's captions never transcribe the agent
-//! (plans/archive/Machine-Learning.md
-//!   §2.8); a say cleared before it plays has none.
+//!   (plans/archive/Machine-Learning.md §2.8); a say cleared before it plays has none.
 //!
 //! The thread ends with `stopAgent` (`leave#AgentLeg`), when the room closes, or when the worker goes; then the event
 //! service gets `{type: 'agent.ended', reason}` and, when the agent did not stop on its own, `leave#AgentLeg` closes

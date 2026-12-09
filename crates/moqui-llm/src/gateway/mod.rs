@@ -22,15 +22,14 @@
 //!   feature whose binding it follows; the request's `model` must be one, else 404 `model_not_found`.
 //! - Chat Completions goes to a `chat-completions` endpoint and Responses to a `responses` one; embeddings to either
 //!   (their `/v1/embeddings`). A model on the built-in engine (the `local` protocol, plans/archive/Machine-Learning.md
-//! §2.2)
-//!   answers in this process: embeddings with the OpenAI-shaped list ([`local_embeddings`]), and a chat model both
-//!   Chat Completions and Responses, the request read into the local protocol's chat and its events back into the
+//!   §2.2) answers in this process: embeddings with the OpenAI-shaped list ([`local_embeddings`]), and a chat model
+//!   both Chat Completions and Responses, the request read into the local protocol's chat and its events back into the
 //!   API's answer ([`local_chat`]). The upstream body is the request's allowlisted fields ([`Kind::fields`]; any other
 //!   is 400 `unsupported_parameter`, so nothing the caller sends reaches another API or a base URL), with the model's
 //!   patches over them ([`provider::apply_model_patches`]), `n` only 1, the output limits clamped to the model's
-//!   `max-output`, `model` set to the provider's name, and the endpoint's key and headers; the caller's headers are never
-//!   sent on. A stream gets `stream_options.include_usage` (Chat Completions) so its usage is known; the usage chunk is
-//!   passed on only when the caller asked for it. Responses is sent with `store: false`.
+//!   `max-output`, `model` set to the provider's name, and the endpoint's key and headers; the caller's headers are
+//!   never sent on. A stream gets `stream_options.include_usage` (Chat Completions) so its usage is known; the usage
+//!   chunk is passed on only when the caller asked for it. Responses is sent with `store: false`.
 //! - No tool runs here: function tool definitions pass through to the model and its tool calls back to the caller; any
 //!   other tool type (hosted search, code interpreter, MCP) is 400.
 //! - Audio (plans/archive/Machine-Learning.md §2.6, "The gateway"): `POST /audio/transcriptions` takes OpenAI's

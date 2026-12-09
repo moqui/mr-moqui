@@ -92,6 +92,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
   engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
   open: `ring` under `burn-cuda`, admission's estimate on a GPU.
+- [ML-Helper.md](ML-Helper.md): the built-in engine in helper binaries (plan, 2026-12-09, not built): a CPU helper
+  by default (Metal on a Mac), candle CUDA and Burn Vulkan helpers, the 1.7B speech variants as the GPU default, GPU
+  memory in admission, a cheaper end of a live turn, the gateway's cache key; phases H-0 to H-7.
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to
   2026-12-09) is archived, with `moqui-ml` and `ec.ml` on candle, the Qwen3 embedder, reranker, speech to text and
   text to speech, the speech worker, Assist in calls, transcripts, speech on the desktop and Android, and small chat
