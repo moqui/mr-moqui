@@ -5884,9 +5884,25 @@ const sizeText = (bytes) => {
     if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
     return (n / 1024 / 1024).toFixed(1) + ' MB';
 };
-const isImage = (file) => /^image\/(png|jpe?g|gif|webp)$/i.test((file && file.contentType) || '');
+// a HEIC photo with a JPEG rendition shows as one: the attachment transition sends the rendition inline (Media §2.1)
+const isImage = (file) => /^image\/(png|jpe?g|gif|webp)$/i.test((file && file.contentType) || '') || !!(file && file.rendition);
 const isVideo = (file) => /^video\//i.test((file && file.contentType) || '');
 const isAudio = (file) => /^audio\//i.test((file && file.contentType) || '');
+// a sound's or video's length as m:ss, or h:mm:ss (make#AttachmentMedia, Media §2.5)
+const durationText = (ms) => {
+    const seconds = Math.max(0, Math.round(Number(ms || 0) / 1000));
+    const pad = (n) => String(n).padStart(2, '0');
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return hours ? hours + ':' + pad(minutes) + ':' + pad(seconds % 60) : minutes + ':' + pad(seconds % 60);
+};
+// a sound's waveform as bar heights in percent, the loudest full: its peaks are the base64 of bytes, each 0 to 255
+const waveBars = (file) => {
+    let peaks = [];
+    try { peaks = Array.from(atob(String((file && file.peaks) || '')), (c) => c.charCodeAt(0)); } catch (e) { peaks = []; }
+    const top = Math.max(1, ...peaks);
+    return peaks.map((peak) => Math.max(8, Math.round(peak * 100 / top)));
+};
 // the details view (Comms-Messaging §5.1): one pane with tabs, each a side value, so Back and Esc close it as any pane
 const DETAIL_TABS = ['members', 'boards', 'media', 'files', 'voice', 'links', 'reactions', 'pinned'];
 // the tabs of the room's files: the types each keeps on the server (files) and here (an encrypted room's, sorted here)
@@ -6115,7 +6131,22 @@ const messageTemplate = `
                                     :aria-label="room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')" @click="room.toggleVoiceText(file)">
                                 <q-tooltip>{{room.voiceTextOpen(file) ? room.t('Hide the text') : room.t('Show the text')}}</q-tooltip></q-btn>
                         </div>
+                        <!-- its waveform and length (make#AttachmentMedia, Media §2.5), when the server made them -->
+                        <div v-if="file.peaks || file.durationMs" class="row items-end no-wrap q-mt-xs q-px-xs m-chat-wave" style="height:22px;max-width:min(300px, 100%)">
+                            <div v-for="(height, index) in room.waveBars(file)" :key="index" aria-hidden="true"
+                                    :style="{ height: height + '%', width: '3px', minHeight: '2px', marginRight: '1px', borderRadius: '1px', background: 'currentColor', opacity: 0.45 }"></div>
+                            <span v-if="file.durationMs" class="text-caption m-muted q-ml-sm m-chat-duration">{{room.durationText(file.durationMs)}}</span>
+                        </div>
                         <div v-if="room.voiceTextOpen(file)" class="text-body2 q-mt-xs q-px-sm m-chat-voice-text" style="max-width:min(340px, 100%);white-space:pre-wrap">{{room.voiceTexts[file.chatAttachmentId].text}}</div>
+                    </div>
+                    <!-- a video with its poster and length (make#AttachmentMedia, Media §2.5): played in the viewer -->
+                    <div v-else-if="room.isVideo(file) && file.poster && !(file.sealed || file.encrypted)" class="relative-position q-mt-xs cursor-pointer m-chat-video-poster"
+                            :data-file="file.chatAttachmentId" @click.stop="room.preview(file, item.attachments, item.eventSeq)">
+                        <img :src="room.posterUrl(file)" :alt="file.fileName" class="rounded-borders block" style="max-width:min(280px, 100%);max-height:200px" @load="room.imageLoaded()">
+                        <q-icon name="sym_o_play_circle" size="40px" color="white" class="absolute-center"></q-icon>
+                        <span v-if="file.durationMs" class="absolute-bottom-right q-ma-xs q-px-xs rounded-borders text-caption text-white m-chat-duration"
+                                style="background:rgba(0,0,0,0.6)">{{room.durationText(file.durationMs)}}</span>
+                        <q-tooltip>{{room.t('Play')}} {{file.fileName}}</q-tooltip>
                     </div>
                     <q-chip v-else dense square clickable :icon="room.fileIcon(file)" class="m-tonal q-ml-none"
                             @click.stop="room.isVideo(file) ? room.preview(file, item.attachments, item.eventSeq) : room.download(file)">
@@ -7363,7 +7394,7 @@ const chatComposer = {
                 ? blob.arrayBuffer().then((buffer) => new Blob([moqui.chat.webmWithDuration(new Uint8Array(buffer), elapsed)], { type }), () => blob)
                 : Promise.resolve(blob);
             // the voice note goes alone: text typed meanwhile and other files stay in the composer
-            timed.then((sound) => this.upload([new File([sound], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type })])).then(([stored]) => {
+            timed.then((sound) => this.upload([new File([sound], fill(t('Voice note {when}'), { when: stamp }) + '.' + ext, { type })], false, true)).then(([stored]) => {
                 if (!stored || !stored.chatAttachmentId) return;
                 this.files = this.files.filter((one) => one.key !== stored.key);
                 return this.room.sendMessage({ body: '', attachmentIds: [stored.chatAttachmentId], files: [stored], threadRoot: this.threadRoot || null });
@@ -7385,7 +7416,7 @@ const chatComposer = {
             this.removeFile(file);
             this.upload([original], true);
         },
-        upload(list, original) {
+        upload(list, original, voiceNote) {
             if (this.room.offline) { moqui.notifyMessages([{ type: 'info', message: t('Files go up when you are back online') }]); return Promise.resolve(); }
             // a room that goes out by text: the message's files share its total limit (phase 21)
             const limit = Number((this.room.bridgeCaps || {}).mediaMaxBytes || 0);
@@ -7409,6 +7440,8 @@ const chatComposer = {
                     const form = new FormData();
                     form.append('chatRoomId', this.room.roomId);
                     form.append('file', sealed ? sealed.blob : file, sealed ? 'encrypted' : file.name);
+                    // a voice note is kept as Ogg Opus with its waveform (Media §2.5); an encrypted room's stays the browser's ciphertext
+                    if (voiceNote && !sealed) form.append('voiceNote', 'true');
                     if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                     return moqui.request(this.room.url('upload'), { method: 'POST', params: form });
                 }).then((result) => {
@@ -8904,8 +8937,12 @@ const chatRoom = {
         isImage,
         isVideo,
         isAudio,
+        durationText,
+        waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // a video's poster (make#AttachmentMedia, Media §2.5)
+        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -21632,38 +21669,93 @@ module.exports = {
                                                       }, 1032, ["loading", "aria-label", "onClick"]))
                                                     : _createCommentVNode("", true)
                                                 ]),
-                                                (_ctx.room.voiceTextOpen(file))
+                                                (file.peaks || file.durationMs)
                                                   ? (_openBlock(), _createElementBlock("div", {
                                                       key: 0,
+                                                      class: "row items-end no-wrap q-mt-xs q-px-xs m-chat-wave",
+                                                      style: {"height":"22px","max-width":"min(300px, 100%)"}
+                                                    }, [
+                                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.room.waveBars(file), (height, index) => {
+                                                        return (_openBlock(), _createElementBlock("div", {
+                                                          key: index,
+                                                          "aria-hidden": "true",
+                                                          style: _normalizeStyle({ height: height + '%', width: '3px', minHeight: '2px', marginRight: '1px', borderRadius: '1px', background: 'currentColor', opacity: 0.45 })
+                                                        }, null, 4))
+                                                      }), 128)),
+                                                      (file.durationMs)
+                                                        ? (_openBlock(), _createElementBlock("span", {
+                                                            key: 0,
+                                                            class: "text-caption m-muted q-ml-sm m-chat-duration"
+                                                          }, _toDisplayString(_ctx.room.durationText(file.durationMs)), 1))
+                                                        : _createCommentVNode("", true)
+                                                    ]))
+                                                  : _createCommentVNode("", true),
+                                                (_ctx.room.voiceTextOpen(file))
+                                                  ? (_openBlock(), _createElementBlock("div", {
+                                                      key: 1,
                                                       class: "text-body2 q-mt-xs q-px-sm m-chat-voice-text",
                                                       style: {"max-width":"min(340px, 100%)","white-space":"pre-wrap"}
                                                     }, _toDisplayString(_ctx.room.voiceTexts[file.chatAttachmentId].text), 1))
                                                   : _createCommentVNode("", true)
                                               ], 8, ["data-file", "onClick"]))
-                                            : (_openBlock(), _createBlock(_component_q_chip, {
-                                                key: 2,
-                                                dense: "",
-                                                square: "",
-                                                clickable: "",
-                                                icon: _ctx.room.fileIcon(file),
-                                                class: "m-tonal q-ml-none",
-                                                onClick: _withModifiers($event => (_ctx.room.isVideo(file) ? _ctx.room.preview(file, _ctx.item.attachments, _ctx.item.eventSeq) : _ctx.room.download(file)), ["stop"])
-                                              }, {
-                                                default: _withCtx(() => [
-                                                  _createElementVNode("span", {
-                                                    class: "ellipsis",
-                                                    style: {"max-width":"220px"}
-                                                  }, _toDisplayString(file.fileName), 1),
-                                                  _createElementVNode("span", { class: "m-muted q-ml-xs" }, _toDisplayString(_ctx.room.sizeText(file.fileSize)), 1),
+                                            : (_ctx.room.isVideo(file) && file.poster && !(file.sealed || file.encrypted))
+                                              ? (_openBlock(), _createElementBlock("div", {
+                                                  key: 2,
+                                                  class: "relative-position q-mt-xs cursor-pointer m-chat-video-poster",
+                                                  "data-file": file.chatAttachmentId,
+                                                  onClick: _withModifiers($event => (_ctx.room.preview(file, _ctx.item.attachments, _ctx.item.eventSeq)), ["stop"])
+                                                }, [
+                                                  _createElementVNode("img", {
+                                                    src: _ctx.room.posterUrl(file),
+                                                    alt: file.fileName,
+                                                    class: "rounded-borders block",
+                                                    style: {"max-width":"min(280px, 100%)","max-height":"200px"},
+                                                    onLoad: $event => (_ctx.room.imageLoaded())
+                                                  }, null, 40, ["src", "alt", "onLoad"]),
+                                                  _createVNode(_component_q_icon, {
+                                                    name: "sym_o_play_circle",
+                                                    size: "40px",
+                                                    color: "white",
+                                                    class: "absolute-center"
+                                                  }),
+                                                  (file.durationMs)
+                                                    ? (_openBlock(), _createElementBlock("span", {
+                                                        key: 0,
+                                                        class: "absolute-bottom-right q-ma-xs q-px-xs rounded-borders text-caption text-white m-chat-duration",
+                                                        style: {"background":"rgba(0,0,0,0.6)"}
+                                                      }, _toDisplayString(_ctx.room.durationText(file.durationMs)), 1))
+                                                    : _createCommentVNode("", true),
                                                   _createVNode(_component_q_tooltip, null, {
                                                     default: _withCtx(() => [
-                                                      _createTextVNode(_toDisplayString(_ctx.room.isVideo(file) ? _ctx.room.t('Play') : _ctx.room.t('Download')) + " " + _toDisplayString(file.fileName), 1)
+                                                      _createTextVNode(_toDisplayString(_ctx.room.t('Play')) + " " + _toDisplayString(file.fileName), 1)
                                                     ]),
                                                     _: 2
                                                   }, 1024)
-                                                ]),
-                                                _: 2
-                                              }, 1032, ["icon", "onClick"]))
+                                                ], 8, ["data-file", "onClick"]))
+                                              : (_openBlock(), _createBlock(_component_q_chip, {
+                                                  key: 3,
+                                                  dense: "",
+                                                  square: "",
+                                                  clickable: "",
+                                                  icon: _ctx.room.fileIcon(file),
+                                                  class: "m-tonal q-ml-none",
+                                                  onClick: _withModifiers($event => (_ctx.room.isVideo(file) ? _ctx.room.preview(file, _ctx.item.attachments, _ctx.item.eventSeq) : _ctx.room.download(file)), ["stop"])
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createElementVNode("span", {
+                                                      class: "ellipsis",
+                                                      style: {"max-width":"220px"}
+                                                    }, _toDisplayString(file.fileName), 1),
+                                                    _createElementVNode("span", { class: "m-muted q-ml-xs" }, _toDisplayString(_ctx.room.sizeText(file.fileSize)), 1),
+                                                    _createVNode(_component_q_tooltip, null, {
+                                                      default: _withCtx(() => [
+                                                        _createTextVNode(_toDisplayString(_ctx.room.isVideo(file) ? _ctx.room.t('Play') : _ctx.room.t('Download')) + " " + _toDisplayString(file.fileName), 1)
+                                                      ]),
+                                                      _: 2
+                                                    }, 1024)
+                                                  ]),
+                                                  _: 2
+                                                }, 1032, ["icon", "onClick"]))
                                       ], 64))
                                     }), 128))
                                   ]))

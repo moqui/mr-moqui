@@ -78,6 +78,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
+        // which files an audio upload takes, for its help (plans/Media.md §2.5 "Phone audio")
+        anyAudio = !!ec.service.sync().name('org.moqui.call.VoicemailServices.get#AudioUploadRule').disableAuthz().call()?.anyAudio
         const call = (name, parameters) => ec.service.sync().name('org.moqui.call.CallHandlingServices.' + name).parameters(parameters || {})
             .requireNewTransaction(true).disableAuthz().call() || {}
         const enums = (enumTypeId) => Array.from(ec.entity.find('moqui.basic.Enumeration').condition('enumTypeId', enumTypeId).orderBy('sequenceNum')
@@ -169,7 +171,8 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                         </form-single>
                         <label type="h6" text="Greeting"/>
-                        <label type="p" text="A WAV (16-bit PCM) or Ogg Opus file of at most a minute. Without one callers hear the default greeting." style="m-muted"/>
+                        <label type="p" text="A WAV (16-bit PCM) or Ogg Opus file of at most a minute. Without one callers hear the default greeting." style="m-muted" condition="!anyAudio"/>
+                        <label type="p" text="Any audio file of up to 10 MB; the first minute is kept, its loudness evened. Without one callers hear the default greeting." style="m-muted" condition="anyAudio"/>
                         <form-single name="GroupGreeting" transition="uploadGreeting">
                             <field name="ringGroupId" from="ringGroupId"><default-field><hidden/></default-field></field>
                             <field name="greetingFile"><default-field title="Audio"><file size="30"/></default-field></field>

@@ -99,6 +99,28 @@ impl<W: Write> OggOpusWriter<W> {
     /// Starts a stream: the `OpusHead` and `OpusTags` pages. `pre_skip` is the encoder's delay in samples (0 for packets
     /// taken from the middle of a browser's stream).
     pub fn new(out: W, serial: u32, pre_skip: u16) -> io::Result<Self> {
+        let mut head = Vec::with_capacity(19);
+        head.extend_from_slice(b"OpusHead");
+        head.push(1); // version
+        head.push(1); // channels
+        head.extend_from_slice(&pre_skip.to_le_bytes());
+        head.extend_from_slice(&48_000u32.to_le_bytes()); // the input's rate
+        head.extend_from_slice(&0i16.to_le_bytes()); // output gain
+        head.push(0); // channel mapping family: mono or stereo
+        Self::with_head(out, serial, &head)
+    }
+
+    /// Starts a stream with the `OpusHead` of another container (a WebM's `CodecPrivate`, [`crate::webm`]), its channels
+    /// and pre-skip kept as they are.
+    ///
+    /// # Errors
+    ///
+    /// `head` is not an `OpusHead`, or the output fails.
+    pub fn with_head(out: W, serial: u32, head: &[u8]) -> io::Result<Self> {
+        if head.len() < 19 || !head.starts_with(b"OpusHead") {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not an OpusHead"));
+        }
+        let pre_skip = u16::from_le_bytes([head[10], head[11]]);
         let mut writer = OggOpusWriter {
             out,
             serial,
@@ -111,15 +133,7 @@ impl<W: Write> OggOpusWriter<W> {
             bytes: 0,
             packets: 0,
         };
-        let mut head = Vec::with_capacity(19);
-        head.extend_from_slice(b"OpusHead");
-        head.push(1); // version
-        head.push(1); // channels
-        head.extend_from_slice(&pre_skip.to_le_bytes());
-        head.extend_from_slice(&48_000u32.to_le_bytes()); // the input's rate
-        head.extend_from_slice(&0i16.to_le_bytes()); // output gain
-        head.push(0); // channel mapping family: mono or stereo
-        writer.page(HEADER_TYPE_FIRST, 0, &[&head])?;
+        writer.page(HEADER_TYPE_FIRST, 0, &[head])?;
         let vendor = b"moqui";
         let mut tags = Vec::with_capacity(8 + 4 + vendor.len() + 4);
         tags.extend_from_slice(b"OpusTags");

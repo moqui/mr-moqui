@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Voice, IVR menus (plans/archive/Comms-Framework.md §5.3, §5.4, §5.5, V5): auto attendant menus, each with its prompt (uploaded WAV or
-    Ogg Opus; without one a tone pattern plays), how long it waits for a key and how often it plays again, how many keys it
+    Ogg Opus, or any audio file with a media helper; without one a tone pattern plays), how long it waits for a key and how often it plays again, how many keys it
     takes (more than one: an extension ended by #), its options (a key and where it goes: a user, a ring group, a queue,
     another menu, a voicemail box, an outside number, this menu again or the end), and where no key, a wrong key and its
     closed hours go. Route a number to a menu under Numbers. org.moqui.call.IvrServices (the VoiceAdmin permission). -->
@@ -70,6 +70,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
+        // which files an audio upload takes, for its help (plans/Media.md §2.5 "Phone audio")
+        anyAudio = !!ec.service.sync().name('org.moqui.call.VoicemailServices.get#AudioUploadRule').disableAuthz().call()?.anyAudio
         const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters || {}).requireNewTransaction(true).disableAuthz().call() || {}
         const menus = Array.from(call('org.moqui.call.IvrServices.find#IvrMenus').menuList || [])
         scheduleOptions = Array.from(call('org.moqui.call.CallHandlingServices.find#CommsSchedules', {shared: true}).scheduleList || [])
@@ -148,7 +150,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="PromptDialog_${ivrMenuId}" button-text="Prompt" icon="sym_o_record_voice_over" width="520" title="The prompt of ${name}">
-                        <label type="p" text="A WAV (16-bit PCM) or Ogg Opus file of at most a minute, recorded or made elsewhere; without one the menu plays a tone pattern. Moqui ships no recorded speech." style="m-muted"/>
+                        <label type="p" text="A WAV (16-bit PCM) or Ogg Opus file of at most a minute, recorded or made elsewhere; without one the menu plays a tone pattern. Moqui ships no recorded speech." style="m-muted" condition="!anyAudio"/>
+                        <label type="p" text="Any audio file of up to 10 MB, recorded or made elsewhere; the first minute is kept, its loudness evened. Without one the menu plays a tone pattern. Moqui ships no recorded speech." style="m-muted" condition="anyAudio"/>
                         <form-single name="UploadPrompt" transition="uploadPrompt">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="promptFile"><default-field title="Audio"><file size="30"/></default-field></field>
@@ -183,7 +186,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="promptLabel"><default-field title="Prompt"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="OptionPromptDialog_${ivrMenuId}_${digits}" button-text="Prompt" icon="sym_o_record_voice_over" width="520" title="Before ${digits} goes on">
-                        <label type="p" text="Plays as the call goes on (for example, connecting you to sales). A WAV or Ogg Opus file of at most a minute." style="m-muted"/>
+                        <label type="p" text="Plays as the call goes on (for example, connecting you to sales). A WAV or Ogg Opus file of at most a minute." style="m-muted" condition="!anyAudio"/>
+                        <label type="p" text="Plays as the call goes on (for example, connecting you to sales). Any audio file of up to 10 MB; the first minute is kept." style="m-muted" condition="anyAudio"/>
                         <form-single name="UploadOptionPrompt" transition="uploadPrompt">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="digits" from="digits"><default-field><hidden/></default-field></field>

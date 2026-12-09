@@ -277,12 +277,20 @@ The first use of the helper.
 - **Phone audio.** Voicemail greetings, voicemail and IVR prompts, queue messages and hold music accept any audio file
   when the helper is there. It is converted with loudness made even (EBU R128) to what each needs (16-bit PCM WAV at
   the rate the engine uses, or Ogg Opus). Without the helper the rule stays as it is today: WAV or Ogg Opus, converted
-  in process, and the screens say so.
+  in process, and the screens say so. As built (M3b): every upload (greetings, IVR prompts, hold music and position
+  prompts) is kept as Ogg Opus, which the engine decodes, so the helper makes `voice-ogg` with `loudness`, the first
+  minute, and `phone-wav` is not needed; WAV and Ogg Opus uploads keep the in-process path. `voicemail@prompt-location`
+  and `calls/queue@prompt-location` are the deployment's own files, not uploaded, so nothing converts them.
 - **Chat.**
   - A video attachment gets a poster and duration; an audio one a duration and waveform.
   - Voice notes (Comms phase 7) come from the browser as WebM or MP4: Safari records AAC. They are kept as Ogg Opus
     with their peaks.
   - MMS media browsers cannot play (AMR audio, 3GP video) gets a variant ([SMS](../docs/interfaces/SMS.md)).
+  - As built (M3b): `ChatServices.make#AttachmentMedia` (moqui-host `chat_media`), after the upload's commit (at once
+    for a voice note, which its message then carries); a WebM voice note is remuxed in process by moqui-audio's
+    `webm`, and a WAV's or Ogg Opus file's waveform read there (`peaks`); the peaks are 64, kept as base64 of their
+    bytes; the poster and a variant are copies beside the file under the chat root (`posterLocation`,
+    `variantLocation`), counted in `mediaSize` against the day's bytes, so they outlive `media@variant-days`.
 - **Business content.** Product and marketing videos (mr-mantle and mr-boss content) get a `web-video` variant
   and a poster through the same services; the apps call them and keep no media code of their own.
 - **The test client's video** keeps running an installed `ffmpeg`; it is a developer tool. It may move to the helper

@@ -150,6 +150,8 @@ const LOCATIONS: &[(&str, &str)] = &[
     ("moqui_host::xmpp::", "xmpp"),
     // the host's SIP engine (moqui-host src/sip/audio.rs), the sip feature
     ("moqui_host::sip::", "sip"),
+    // the media of chat files (moqui-host src/chat_media), in every host build
+    ("moqui_host::chat_media::", "chat-media"),
     // the host's load runs from Tools (moqui-host src/load_runner), the test-client feature
     ("moqui_host::load_runner::", "test-client"),
 ];

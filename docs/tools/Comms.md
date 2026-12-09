@@ -102,7 +102,16 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   an encrypted room the server knows no file's type and no link, so this browser sorts the files into the tabs and lists
   the links of the messages it has opened. **Voice notes:** with no text in the message box, its Send button is a
   microphone; a tap records (the time shows, with Cancel and Send; ten minutes at most, then it is sent), and Send sends
-  it alone as a sound file (text typed meanwhile stays in the box), which plays in the message and in Voice. **Activity** across rooms (your mentions, replies to you,
+  it alone as a sound file (text typed meanwhile stays in the box), which plays in the message and in Voice. The server
+  keeps it as Ogg Opus with its waveform and length (`make#AttachmentMedia`, plans/Media.md §2.5): a WebM (Chrome,
+  Firefox) is remuxed in process, never re-encoded; Safari's MP4 (AAC) goes through the media helper's `voice-ogg`, and
+  stays as it came without one; `transcribe#VoiceNote` reads the Ogg Opus as before. **Sounds and videos** in a room
+  that is not encrypted get their media after the upload: a sound its length and waveform (a WAV's or Ogg Opus file's
+  read in process, any other's from the helper), a video its length, size and a poster (a JPEG beside it, shown with a
+  play button and the length; it plays in the viewer), and AMR or 3GP (MMS) a copy a browser plays. The message shows
+  what was made by the time it was sent; Media and Voice show it later too. The poster's and copy's bytes count against
+  `chat@attachment-daily-bytes`. Without the helper a sound that is not WAV or Ogg Opus has no waveform and a video shows
+  as a file, as before; an encrypted room's files get nothing. **Activity** across rooms (your mentions, replies to you,
   replies in your threads and reactions to your messages) is the `activity` transition, which the Activity and Threads
   views build on (below). The terminal has a room's Links, your Activity and your Threads as lists; the media grid, voice and reactions are
   the browser's. The lists are the services `find#RoomFiles`, `find#RoomLinks`, `find#RoomReactions` and
