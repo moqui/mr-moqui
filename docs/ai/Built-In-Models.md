@@ -426,9 +426,14 @@ catalogs; one that does not start is logged, and local models answer `notBuiltIn
   its cache, and one the script does not end is counted from what streamed and logged as estimated. An engine's
   refusal is an error of its code (`notBuiltIn`, `notDownloaded`, `invalid`), not retried; its failure is a server
   error. The context the model runs with (its `contextLength`, else 8192, held to its file's) is reported to
-  `probe#Model` as a local server's is. `fake:chat` is the fake engine's chat; any other fake name is the scripted
-  fake protocol. The gateway's `/chat/completions` does not serve a chat model on the built-in engine yet (open:
-  [Gateway](Gateway.md)); its features and Assist do.
+  `probe#Model` as a local server's is, and kept once a call has asked the script (the gateway's `/models` gives it as
+  `context_length` without loading the model). `fake:chat` is the fake engine's chat (its `stop`, `max_tokens` and,
+  with `api-config` `think`, a `<think>` block as a model's); any other fake name is the scripted fake protocol.
+- **Through the gateway** a chat model on the local endpoint answers `/chat/completions` and `/responses` with the
+  caller's key, client and quotas ([Gateway, Chat on the built-in engine](Gateway.md#chat-on-the-built-in-engine)),
+  so a desktop in client mode, an agent, another node or another server uses this server's small models. The script's
+  `neutral_assistant` option makes the added tokens in the assistant's messages ordinary text too there, since the
+  gateway's caller writes them.
 - **Not downloaded.** A model whose files are not all in the store (by size; the hashes are checked before the first
   load) answers `notDownloaded`, which callers see as a model not configured. By `ml@download`:
   - `ask`: the answer names `moqui models fetch <id>`;

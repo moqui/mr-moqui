@@ -38,7 +38,7 @@ impl Fetch for NoFetch {
 }
 
 /// The main checkout's `runtime` (a worktree has no models of its own).
-fn runtime_with_models() -> PathBuf {
+pub(super) fn runtime_with_models() -> PathBuf {
     let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     loop {
         if dir.join("runtime/models/qwen3-1.7b-q8_0").exists() {

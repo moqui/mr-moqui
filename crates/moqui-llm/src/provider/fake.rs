@@ -436,11 +436,19 @@ fn follow(body: &Json) -> Reply {
     Reply::steps(steps)
 }
 
-/// A value that fits `schema`: an object's properties, the first of an enum, a const, one item of an array, and
-/// `"text"`, 1 or true for the scalars.
+/// A value that fits `schema`: an object's properties, the first of an enum, a const, the first alternative of an `anyOf`
+/// or `oneOf`, one item of an array, and `"text"`, 1 or true for the scalars.
 pub fn sample(schema: &Json) -> Json {
     if let Some(value) = schema.get("const") {
         return value.clone();
+    }
+    if let Some(first) = ["anyOf", "oneOf"].iter().find_map(|key| {
+        schema
+            .get(*key)
+            .and_then(Json::as_array)
+            .and_then(|alternatives| alternatives.first())
+    }) {
+        return sample(first);
     }
     if let Some(first) = schema
         .get("enum")

@@ -53,7 +53,8 @@
 //   which are added tokens matched anywhere in the text) would otherwise be read as the token: in user, system and
 //   tool messages, in the tools' names, descriptions and schemas and in an assistant's tool call arguments, each has
 //   a zero-width non-joiner put after its first character, so it is ordinary text. An assistant's own text is left as
-//   the model wrote it (Llama 3's `<|python_tag|>` is part of a call).
+//   the model wrote it (Llama 3's `<|python_tag|>` is part of a call), unless the option `neutral_assistant` is true
+//   (the LLM gateway's, whose callers write the assistant messages too).
 //
 // The script is one function's scope: a library's functions share the runtime's global scope (JS-ML, Libraries).
 
@@ -206,16 +207,17 @@ function neutral(model, value, depth) {
     return out
 }
 
-// A message as the template gets it: untrusted text made ordinary; an assistant's own text as it is, its calls not.
-function neutral_message(model, m) {
+// A message as the template gets it: untrusted text made ordinary; an assistant's own text as it is (unless `all`, when
+// a caller outside wrote it too), its calls not.
+function neutral_message(model, m, all) {
     if (!m || typeof m !== "object") return m
-    if (m.role !== "assistant") return neutral(model, m)
+    if (m.role !== "assistant" || all) return neutral(model, m)
     if (!Array.isArray(m.tool_calls)) return m
     return Object.assign({}, m, {tool_calls: neutral(model, m.tool_calls)})
 }
 
-function prompt_of(model, messages, tools, thinking) {
-    const safe = messages.map(m => neutral_message(model, m))
+function prompt_of(model, messages, tools, thinking, all) {
+    const safe = messages.map(m => neutral_message(model, m, all))
     const opts = {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token}
     if (tools && tools.length) opts.tools = neutral(model, tools)
     const text = ec.ml.chat_template(model.template, safe, opts)
@@ -315,7 +317,7 @@ function generate(model, messages, opts, onToken) {
     const started = Date.now()
     const tools = Array.isArray(o.tools) ? o.tools : []
     const thinking = pick("enable_thinking", o, c, false)
-    const prompt = prompt_of(model, messages || [], tools, thinking)
+    const prompt = prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true)
     const ids = prompt.ids
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const sampling = {
