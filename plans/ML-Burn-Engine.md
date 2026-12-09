@@ -2,7 +2,7 @@
 
 Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
-the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); open: admission's estimate (§7)
+the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); open: admission's estimate on a GPU (§7)
 and open point 4 (`burn-cuda` and `ring`). The user's direction after the Burn spike
 ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
 type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
@@ -323,7 +323,7 @@ What the legs changed: f64 off Vulkan (NVIDIA's shader compiler dies on CubeCL's
 BE3 (TF32 kept, the tests' tolerances); BE4 (no autotune on CUDA and Vulkan); attention's separate kernels with the
 queries scaled first; `testdata::half_dtype` for a GPU without bf16.
 
-Open:
+After the legs (each marked done, fixed or open):
 
 - **Done 2026-12-09: TTS at f16** (BE6) gave NaN or infinite logits in the code predictor on Vulkan (its one half
   precision; not the attention's QK^T, checked with the queries scaled first). Candle's CUDA at f16 gives NaN too, so
@@ -335,9 +335,13 @@ Open:
   set, `qwen3_tts.js` loads at f32 on Burn's CUDA (a CUDA device that compiles its kernels at run time); the speak
   test takes `MOQUI_ML_TEST_SEED`. Candle's CUDA (a `cuda` build) is among the real tests' devices now: f32 matches the
   reference exactly (384/384, greedy 23/23), bf16 agrees 355/384, so the bf16 bound is 92% (Metal's 368 and 363).
-- **Open: admission counts the file's dtype.** A model's memory need (`store/need.rs` `safetensors_bytes`, moqui-llm's
-  `need_for`) is the file's size on a GPU, so where the weights load at f32 instead (TTS on Burn's CUDA or asked for
-  f16, any model on NVIDIA's Vulkan without bf16) the need is about half the load: TTS's 1.8 GB against 3.6 GB.
+- **Partly fixed 2026-12-09: admission's estimate of what a load holds.** On a CPU it now counts what is held
+  (`store::need::HeldOn`: candle's CPU with `quantize` at 8 bits for linear weights and the file's dtype for held
+  tables, Burn's Flex dense at f32; a tied head counted twice; a catalog file's `only` and `quantize: false`).
+  **Still open:** on a GPU the need is the file's dtype, so where the weights load at f32 instead (TTS on Burn's CUDA
+  with no dtype, f16 asked of TTS, any model on NVIDIA's Vulkan without bf16) it is about half the load (TTS 1.8 GB
+  against 3.6 GB); and the rules are conventions (table names, tied heads), so a script holding weights otherwise is
+  misjudged.
 - **Fixed 2026-12-08: a session's worker outlived it.** `Session` and `Engine` dropped without waiting for the worker,
   still on the GPU at process exit (NVIDIA's Vulkan driver segfaulted; CUDA's server thread panicked), and a second
   engine loaded beside the first one's weights (the real TTS speak test ran the 16 GB GPU out of memory). Now
