@@ -28,6 +28,8 @@
 //! `call_status` are the main window's page's report of its call (src/tools/call.rs), granted with the bridge's; the
 //! `call_mini_` commands are the call's mini window's, granted to its own webview alone. The `browser_` commands are
 //! the web tabs' chrome's (src/browser/chrome.rs, plans/archive/Autofill-Tools.md §3.1), granted to its own webview alone.
+//! The `speech_` commands are speech on the device (moqui-client-tauri's speech, plans/Machine-Learning.md §2.10),
+//! granted to the client's shell alone, as the `packages_` commands are.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -90,6 +92,9 @@ fn main() {
         "packages_delete",
         "packages_status",
         "packages_addresses",
+        "speech_transcribe",
+        "speech_speak",
+        "speech_models",
         "viewer_state",
         "viewer_sign_in",
         "viewer_unlock",

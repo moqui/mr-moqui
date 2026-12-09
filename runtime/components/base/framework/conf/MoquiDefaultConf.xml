@@ -1796,6 +1796,7 @@
         <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
         <delegate service="org.moqui.call.CallCaptionServices.store#CallTranscript"/>
         <delegate service="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"/>
+        <delegate service="org.moqui.call.CallCaptionServices.hear#CallAssist"/>
         <queue-kind name="callRecording" service="org.moqui.call.CallRecordingServices.receive#EdgeRecording"/>
         <!-- SIP on the edge node (E8): its engine's routing, registrar, IVR and voicemail decisions run on the local
             node, which has the numbers, the users and the boxes. Routing waits less than the user agent does for a

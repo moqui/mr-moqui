@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "1d30dba8", make: function (Vue) {
+        "m-call": { hash: "495786b", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -839,6 +839,27 @@
                             _: 1
                           }, 8, ["color", "aria-label", "onClick"]))
                         : _createCommentVNode("", true),
+                      (_ctx.isHost && (_ctx.call.captions.assistAllowed || _ctx.call.captions.assist))
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 3,
+                            round: "",
+                            unelevated: "",
+                            color: _ctx.call.captions.assist ? 'primary' : 'grey-8',
+                            icon: "sym_o_assistant",
+                            "aria-label": _ctx.call.captions.assist ? _ctx.t('Stop Assist listening') : _ctx.t('Let Assist listen'),
+                            onClick: $event => (_ctx.moquiCall().toggleAssist())
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.call.captions.assist ? _ctx.t('Stop Assist listening') : _ctx.t('Let Assist listen: you, and the members you choose, ask it by name')), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["color", "aria-label", "onClick"]))
+                        : _createCommentVNode("", true),
                       _createVNode(_component_q_btn, {
                         round: "",
                         unelevated: "",
@@ -923,7 +944,7 @@
                       }, 8, ["aria-label", "onClick"]),
                       (_ctx.canRecord && !_ctx.recording)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 3,
+                            key: 4,
                             round: "",
                             unelevated: "",
                             color: "grey-8",
@@ -944,7 +965,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.canRecord && _ctx.recording)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 4,
+                            key: 5,
                             round: "",
                             unelevated: "",
                             color: "negative",
@@ -1008,7 +1029,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.hasPhone)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 5,
+                            key: 6,
                             round: "",
                             unelevated: "",
                             color: "grey-8",
@@ -1052,7 +1073,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.inThis && _ctx.known && _ctx.known.status !== 'ended')
                         ? (_openBlock(), _createBlock(_component_m_call_actions, {
-                            key: 6,
+                            key: 7,
                             view: _ctx.known
                           }, null, 8, ["view"]))
                         : _createCommentVNode("", true),
@@ -1076,7 +1097,7 @@
                       }, 8, ["aria-label", "onClick"]),
                       (_ctx.isHost && _ctx.known && _ctx.known.kind !== 'direct')
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 7,
+                            key: 8,
                             flat: "",
                             "no-caps": "",
                             color: "negative",
@@ -1086,7 +1107,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.known)
                         ? (_openBlock(), _createBlock(_component_m_ext_actions, {
-                            key: 8,
+                            key: 9,
                             slot: "call-actions",
                             item: {callSessionId: _ctx.callSessionId}
                           }, null, 8, ["item"]))
@@ -1165,9 +1186,33 @@
                                         color: "warning"
                                       }))
                                     : _createCommentVNode("", true),
-                                  (_ctx.isHost && p.userId !== _ctx.moquiCallMe() && p.admission === 'admitted')
+                                  (_ctx.canDirectAssist(p))
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 1,
+                                        flat: "",
+                                        dense: "",
+                                        round: "",
+                                        size: "sm",
+                                        icon: "sym_o_record_voice_over",
+                                        color: p.assistDirector ? 'primary' : 'grey-6',
+                                        "aria-pressed": p.assistDirector ? 'true' : 'false',
+                                        "aria-label": _ctx.t('May ask Assist'),
+                                        onClick: $event => (_ctx.toggleDirector(p))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_tooltip, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(p.assistDirector ? _ctx.t('May ask Assist: click to stop') : _ctx.t('Let them ask Assist')), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024)
+                                        ]),
+                                        _: 2
+                                      }, 1032, ["color", "aria-pressed", "aria-label", "onClick"]))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.isHost && p.userId !== _ctx.moquiCallMe() && p.admission === 'admitted')
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 2,
                                         flat: "",
                                         dense: "",
                                         round: "",

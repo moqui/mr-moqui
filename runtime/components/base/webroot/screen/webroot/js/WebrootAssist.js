@@ -61,6 +61,8 @@
     // whatever assistReach lists.
     const SELF = "[data-assist-self]";
     const MAX_CHIPS = 5;
+    // how often the drawer asks the device again for its speech to text model (a download in the shell's Speech dialog)
+    const DEVICE_RECHECK_MS = 5000;
 
     const assist = {
         labels: { assist: "Assist", askAssist: "Ask {name}", newConversation: "New conversation", history: "History", tasks: "Tasks",
@@ -89,7 +91,7 @@
             attach: "Attach a file", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
-            dictationFailed: "The dictation did not work", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
+            dictationFailed: "The dictation did not work", readAloud: "Read aloud", stopReading: "Stop reading", readFailed: "The answer could not be read aloud", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
             contextUsed: "Context used", estimated: "estimated", suggested: "Suggested", download: "Download as Markdown",
             summarizeEarlier: "Summarize earlier messages", summarizeNext: "Earlier messages will be summarized with your next message.",
             undo: "Undo",
@@ -1257,13 +1259,31 @@
             if (ids.length) params.attachments = ids;
             return params;
         },
-        // How the composer dictates: "transcribe" (recorded and sent to the server's model), "browser" (the browser's speech API,
-        // only when the admin allows it and there is no transcription model), or null (no button).
+        // How the composer dictates, in the order of plans/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
+        // device's own model, moqui.speech, where the app has one downloaded), "transcribe" (recorded and sent to the server's
+        // model), "browser" (the browser's speech API, only when the admin allows it and there is no transcription model), or
+        // null (no button).
         dictationMode(features, env) {
             const f = features || {};
             const e = env || {};
+            if (e.device && e.mediaRecorder) return "device";
             if (f.transcribe) return e.mediaRecorder ? "transcribe" : null;
             return f.browserDictation && e.speech ? "browser" : null;
+        },
+        // An answer's markdown as text to read aloud: code blocks, images, links' targets and the marks left out, each line
+        // (a heading, an item) a sentence of its own.
+        speakableText(markdown) {
+            const lines = String(markdown || "")
+                .replace(/```[\s\S]*?(```|$)/g, "\n")
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+                .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+                .replace(/`([^`]*)`/g, "$1")
+                .replace(/^\s*([-*_]\s*){3,}$/gm, "")
+                .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
+                .replace(/\*+|~~/g, "")
+                .replace(/(^|[^\w])_+|_+(?=[^\w]|$)/g, "$1")
+                .split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line);
+            return lines.map((line) => (/[.!?:;。！？]$/.test(line) ? line : line + ".")).join(" ");
         },
         // the dictated text after the draft, never sent by itself
         insertDictation(draft, text) {
@@ -1745,6 +1765,7 @@
                 keep("sessionStorage", "moqui.assist.open", "true");
             }
             assist.schedulePrompts();
+            assist.checkDeviceDictation();
             if (focus) assist.focusComposer();
         },
         closeDrawer() { S().open = false; S().folded = false; S().canvasPage = false; keep("sessionStorage", "moqui.assist.open", "false"); },
@@ -2826,26 +2847,47 @@
             if (assist.pageAiOff(root.document)) return null;
             const features = S().available ? assist.features() : {};
             const nav = root.navigator;
+            // whether this device has its own speech to text model (moqui.speech, the apps' shell): asked here first, again as
+            // the drawer opens and at each Dictate (checkDeviceDictation)
+            if (S().deviceDictation === undefined) assist.checkDeviceDictation();
             return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe }),
-                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition) });
+                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition),
+                    device: !!S().deviceDictation });
         },
         // the page's language ("en"), for transcribe and the browser's recognizer
         language() {
             const doc = root.document;
             return String((doc && doc.documentElement && doc.documentElement.lang) || (root.navigator && root.navigator.language) || "");
         },
+        // Ask the device again whether it has a speech to text model (a download in the shell, or a removal, since the last
+        // ask), at most every DEVICE_RECHECK_MS: the answer is S().deviceDictation, false until it comes and without the app.
+        checkDeviceDictation() {
+            const speech = moqui.speech;
+            if (S().deviceDictation === undefined) S().deviceDictation = false;
+            if (!speech || !speech.onDevice || !speech.onDevice()) return Promise.resolve(false);
+            const now = Date.now();
+            if (assist.deviceCheckedAt && now - assist.deviceCheckedAt < DEVICE_RECHECK_MS) return Promise.resolve(S().deviceDictation);
+            assist.deviceCheckedAt = now;
+            return Promise.resolve(speech.models(true)).then(() => speech.how("transcribe"))
+                .then((way) => { S().deviceDictation = way === "device"; return S().deviceDictation; }, () => S().deviceDictation);
+        },
         toggleDictation() {
             if (S().dictation.recording) { assist.stopDictation(); return; }
+            assist.checkDeviceDictation();
             const mode = assist.dictationNow();
-            if (mode === "transcribe") assist.record();
+            if (mode === "transcribe" || mode === "device") assist.record(mode);
             else if (mode === "browser") assist.listen();
         },
-        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe; the text goes into the draft
-        record() {
+        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe (or this device's model); the text goes
+        // into the draft
+        record(mode) {
             const dictation = S().dictation;
             const max = assist.limits().maxAudioBytes;
             root.navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
                 const recorder = new root.MediaRecorder(stream);
+                // the device's model takes at most moqui.speech.maxDictationMs: the recording stops there and is transcribed
+                const longest = mode === "device" ? Number(moqui.speech && moqui.speech.maxDictationMs) || 0 : 0;
+                const timer = longest ? root.setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, longest) : null;
                 const chunks = [];
                 let bytes = 0;
                 recorder.ondataavailable = (event) => {
@@ -2856,11 +2898,14 @@
                     bytes += event.data.size;
                 };
                 recorder.onstop = () => {
+                    if (timer) root.clearTimeout(timer);
                     stream.getTracks().forEach((track) => track.stop());
                     dictation.recording = false;
                     assist.recorder = null;
                     const type = String(recorder.mimeType || "audio/webm").split(";")[0];
-                    if (chunks.length) assist.transcribe(new root.Blob(chunks, { type }), type);
+                    if (!chunks.length) return;
+                    if (mode === "device") assist.transcribeOnDevice(new root.Blob(chunks, { type }));
+                    else assist.transcribe(new root.Blob(chunks, { type }), type);
                 };
                 assist.recorder = recorder;
                 dictation.recording = true;
@@ -2882,6 +2927,22 @@
             }, (err) => {
                 dictation.busy = false;
                 if (!assist.turnOff("transcribe", err)) S().error = assist.labels.dictationFailed + (err.errors ? ": " + err.errors : "");
+            });
+        },
+        // a recording's text by this device's own model (moqui.speech); one that fails turns the device off for the drawer, so
+        // the next dictation goes to the server, until the device is asked again (checkDeviceDictation)
+        transcribeOnDevice(blob) {
+            const dictation = S().dictation;
+            dictation.busy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase();
+            return moqui.speech.transcribe(blob, { language: language || null }).then((heard) => {
+                dictation.busy = false;
+                S().draft = assist.insertDictation(S().draft, heard.text);
+                assist.focusComposer();
+            }, (err) => {
+                dictation.busy = false;
+                S().deviceDictation = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
             });
         },
         // the browser's speech API (sends the audio to the browser's vendor; only when the admin allows it)
@@ -3460,9 +3521,11 @@
     // place of their step, and the empty state.
     components["m-assist-thread"] = {
         name: "mAssistThread",
-        data() { return { openSteps: {}, pinned: true, editing: null, editText: "" }; },
+        data() { return { openSteps: {}, pinned: true, editing: null, editText: "", reading: null }; },
         computed: {
             labels() { return labelsOf(this); },
+            // reading an answer aloud where the page has moqui.speech (the apps' shell, plans/Machine-Learning.md §2.10)
+            canRead() { return !!(moqui.speech && moqui.speech.speak); },
             convo() { return st().convo; },
             rows() { return assist.threadRows(this.convo); },
             prompts() { return st().prompts.list; },
@@ -3556,6 +3619,17 @@
             drop(row) { assist.dropLocal(row.clientMessageId); },
             retry() { assist.retry(); },
             copy(text) { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(text); },
+            // Read aloud an answer (moqui.speech: this device's model, the server's, or the browser's where allowed); again
+            // stops it
+            readAloud(row) {
+                if (this.reading && this.reading.key === row.key) { this.reading.handle.stop(); return; }
+                const text = assist.speakableText(row.text);
+                if (!text || !moqui.speech) return;
+                const handle = moqui.speech.speak(text, { language: assist.language() || undefined });
+                const reading = this.reading = { key: row.key, handle };
+                handle.done.catch((err) => { st().error = this.labels.readFailed + (err && err.message ? ": " + err.message : ""); })
+                    .finally(() => { if (this.reading === reading) this.reading = null; });
+            },
             rate(row, rating) { assist.feedback(row.messageId, row.feedback && row.feedback.rating === rating ? "" : rating); },
             doneText(row) { return assist.doneText(row); },
             earlier() { assist.loadEarlier(); },
@@ -3601,6 +3675,8 @@
                         '<m-assist-markdown :text="row.text" :invented="row.invented" :chips="row.chips" :streaming="row.streaming" :run-id="row.runId ? String(row.runId) : null"></m-assist-markdown>' +
                         '<div v-if="!row.streaming && row.messageId && row.text" class="row items-center no-wrap m-assist-actions">' +
                             '<q-btn flat round dense size="xs" icon="sym_o_content_copy" :aria-label="labels.copy" @click="copy(row.text)"></q-btn>' +
+                            '<q-btn v-if="canRead" flat round dense size="xs" :icon="reading && reading.key === row.key ? \'sym_o_stop_circle\' : \'sym_o_volume_up\'" data-assist-action="read-aloud"' +
+                                ' :aria-label="reading && reading.key === row.key ? labels.stopReading : labels.readAloud" @click="readAloud(row)"><q-tooltip>{{reading && reading.key === row.key ? labels.stopReading : labels.readAloud}}</q-tooltip></q-btn>' +
                             '<q-btn flat round dense size="xs" icon="sym_o_thumb_up" :color="row.feedback && row.feedback.rating === \'up\' ? \'primary\' : undefined" :aria-label="labels.up" @click="rate(row, \'up\')"></q-btn>' +
                             '<q-btn flat round dense size="xs" icon="sym_o_thumb_down" :color="row.feedback && row.feedback.rating === \'down\' ? \'negative\' : undefined" :aria-label="labels.down" @click="rate(row, \'down\')"></q-btn>' +
                             '<q-btn v-for="action in responseActions" :key="action.key" flat round dense size="xs" :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +

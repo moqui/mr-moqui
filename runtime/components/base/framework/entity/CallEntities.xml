@@ -137,6 +137,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="admissionStatusId" type="id"/>
         <field name="admittedDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
+        <field name="assistDirector" type="text-indicator"><description>Y: a host switched this member on in the call's
+            people list, so their spoken requests to their own assistant are heard (Assist in calls,
+            plans/Machine-Learning.md §2.8, D39; set#CallAssistDirector). A host always directs; a guest never.</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="CallIdentityKind" related="moqui.basic.Enumeration" short-alias="identityKind">
@@ -608,6 +611,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stoppedDate" type="date-time"/>
         <field name="providerLabel" type="text-medium"><description>The endpoint and model the notice named</description></field>
         <field name="providerLocal" type="text-indicator"><description>Y: the endpoint is on this deployment's own network</description></field>
+        <field name="assistOn" type="text-indicator"><description>Y: Assist listens in the call (start#CallAssist, by a
+            host): the captions hand what each leg said to hear#CallAssist, and the notice says so. Off with the captions.</description></field>
+        <field name="assistStartedByUserId" type="id"><description>The host who turned Assist on: its voice's speech
+            counts against them, as the captions' against who turned them on</description></field>
+        <field name="assistLegId" type="id"><description>The call's Assist leg (CltAgent) that says the answers; when it
+            leaves the call, however, Assist is off (note#AssistLeft)</description></field>
+        <field name="assistAddedMember" type="text-indicator"><description>Y: start#CallAssist added Assist's chat user to
+            the call's room, so turning Assist off takes it out again; a member before keeps its membership</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
             <key-map field-name="startedByUserId" related="userId"/></relationship>
@@ -627,6 +638,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="noticeMethodEnumId" type="id"/>
         <field name="providerLabel" type="text-medium"/>
         <field name="providerLocal" type="text-indicator"/>
+        <field name="assist" type="text-indicator"><description>Y: the notice said Assist listens (Assist in calls); a leg
+            told of captions before Assist came on gets a second notice with it</description></field>
         <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
         <relationship type="one" title="CallRecordingNoticeMethod" related="moqui.basic.Enumeration" short-alias="noticeMethod">

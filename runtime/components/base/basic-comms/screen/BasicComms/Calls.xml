@@ -439,6 +439,35 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- Assist in calls (plans/Machine-Learning.md §2.8): a host turns it on or off and switches members on as directors -->
+    <transition name="startCallAssist">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="stopCallAssist">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="setAssistDirector">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#CallAssistDirector').parameters({callSessionId: callSessionId || '',
+                callParticipantId: callParticipantId || '', director: String(director) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, assistDirector: out.assistDirector === true})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="captionState" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.get#CaptionState').parameter('callSessionId', callSessionId || '')
