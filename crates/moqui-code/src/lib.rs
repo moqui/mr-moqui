@@ -42,6 +42,7 @@ pub mod settings;
 pub mod shell;
 pub(crate) mod support;
 pub mod thread;
+pub mod workroot;
 pub mod worktree;
 pub mod ws;
 
@@ -82,8 +83,14 @@ moqui_core::extension::submit! {
         register_services,
         after_cluster_start,
         before_shutdown,
+        terminal_policies,
         ..moqui_core::extension::Extension::EMPTY
     }
+}
+
+/// The `thread` terminal kind opens Agent Code threads' work directories (`workroot::TerminalPolicy`).
+fn terminal_policies() -> Vec<std::sync::Arc<dyn moqui_core::terminal::ThreadTerminalPolicy>> {
+    vec![std::sync::Arc::new(workroot::TerminalPolicy)]
 }
 
 fn register_services(

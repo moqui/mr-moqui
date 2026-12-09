@@ -1152,17 +1152,7 @@ fn prepare_worktree(facade: &EntityFacade, conversation: &EntityValue) -> Result
 }
 
 fn work_dir(facade: &EntityFacade, conversation: &EntityValue) -> Result<Option<PathBuf>, Error> {
-    if let Some(id) = text_of(conversation, "workRootId") {
-        if let Some(location) = one(facade, WORK_ROOT, "workRootId", &id)?.and_then(|row| text_of(&row, "location")) {
-            return Ok(Some(PathBuf::from(location)));
-        }
-    }
-    if let Some(id) = text_of(conversation, "projectId") {
-        if let Some(location) = one(facade, PROJECT, "projectId", &id)?.and_then(|row| text_of(&row, "rootLocation")) {
-            return Ok(Some(PathBuf::from(location)));
-        }
-    }
-    Ok(None)
+    crate::workroot::work_dir(facade, conversation)
 }
 
 /// End a run whose turn never reached a live session.

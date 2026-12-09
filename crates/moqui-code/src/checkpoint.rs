@@ -229,6 +229,19 @@ pub fn stat(root: &Path, from: &str, to: &str) -> Result<Stat, Error> {
     Ok(stat)
 }
 
+/// The unified diff from `from` to `to` (refs or commits), without renames or color.
+///
+/// # Errors
+///
+/// A Git failure.
+pub fn diff(root: &Path, from: &str, to: &str) -> Result<String, Error> {
+    git(
+        root,
+        None,
+        &["diff", "--no-renames", "--no-color", "--no-ext-diff", from, to],
+    )
+}
+
 #[cfg(test)]
 #[path = "checkpoint_tests.rs"]
 mod tests;

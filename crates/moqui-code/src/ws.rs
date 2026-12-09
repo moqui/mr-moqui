@@ -43,7 +43,7 @@ use serde_json::{json, Value};
 use crate::change::Cursor;
 use crate::command::{self, CommandError};
 use crate::scopes::{method_spec, Grant, Refusal};
-use crate::support::has_permission;
+use crate::support::{has_permission, now_millis};
 use crate::{environment, settings, shell, thread};
 
 /// The most streams one socket holds open.
@@ -242,6 +242,23 @@ fn live_thread(snapshot: Option<Value>) -> Option<Value> {
     snapshot.filter(|s| s.get("thread").and_then(|t| t.get("status")).and_then(Value::as_str) != Some("deleted"))
 }
 
+/// A work-root answer as a reply: a refusal keeps its words, a failure goes to the log.
+fn workroot_answer(
+    answer: crate::workroot::Answer<Value>,
+    failed: impl FnOnce(moqui_lib::error::Error) -> ErrorFrame,
+) -> Result<Value, ErrorFrame> {
+    match answer {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(crate::workroot::Refusal::NotFound(text))) => {
+            Err(Box::new(move |id| error_frame(id, "not_found", &text)))
+        }
+        Ok(Err(crate::workroot::Refusal::Invalid(text))) => {
+            Err(Box::new(move |id| error_frame(id, "invalid_params", &text)))
+        }
+        Err(err) => Err(failed(err)),
+    }
+}
+
 fn answer(id: &Value, result: &Value) -> String {
     json!({"id": id, "r": result}).to_string()
 }
@@ -347,7 +364,7 @@ impl Session {
         }
     }
 
-    fn call(&self, env: &Env<'_>, method: &str, params: &Value) -> Result<Value, ErrorFrame> {
+    pub(crate) fn call(&self, env: &Env<'_>, method: &str, params: &Value) -> Result<Value, ErrorFrame> {
         // the detail of a failure is for the log; the client is told only that it failed
         let failed = |err: moqui_lib::error::Error| -> ErrorFrame {
             tracing::warn!("agent code: {method} for {} failed: {err}", self.user_id);
@@ -389,6 +406,71 @@ impl Session {
                     .map_err(failed)?
                     .ok_or_else(|| -> ErrorFrame { Box::new(|id| error_frame(id, "not_found", "no such thread")) })
             }
+            "orchestration.getTurnDiff" | "orchestration.getFullThreadDiff" => {
+                let thread_id = params
+                    .get("threadId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("p.threadId is text"))?;
+                let to = params
+                    .get("toTurnCount")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| invalid("p.toTurnCount is a number"))?;
+                let from = if method == "orchestration.getTurnDiff" {
+                    params.get("fromTurnCount").and_then(Value::as_i64).unwrap_or(to - 1)
+                } else {
+                    0
+                };
+                workroot_answer(
+                    crate::workroot::turn_diff(env.facade, &self.user_id, thread_id, from, to),
+                    failed,
+                )
+            }
+            "projects.ensureScratch" => {
+                let thread_id = params
+                    .get("threadId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("p.threadId is text"))?;
+                let home = env.runtime.join("agent-code");
+                workroot_answer(
+                    crate::workroot::ensure_scratch(env.facade, &self.user_id, thread_id, &home, now_millis()),
+                    failed,
+                )
+            }
+            "review.getFilesViewed" => {
+                let key = params
+                    .get("reviewKey")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("p.reviewKey is text"))?;
+                workroot_answer(crate::workroot::files_viewed(env.facade, &self.user_id, key), failed)
+            }
+            "review.setFilesViewed" => {
+                let key = params
+                    .get("reviewKey")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("p.reviewKey is text"))?;
+                let paths: Vec<String> = params
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| invalid("p.paths is a list of text"))?
+                    .iter()
+                    .map(|path| path.as_str().map(str::to_string))
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| invalid("p.paths is a list of text"))?;
+                let viewed = params.get("viewed").and_then(Value::as_bool).unwrap_or(true);
+                let head = params.get("headSha").and_then(Value::as_str);
+                workroot_answer(
+                    crate::workroot::set_files_viewed(
+                        env.facade,
+                        &self.user_id,
+                        key,
+                        &paths,
+                        viewed,
+                        head,
+                        now_millis(),
+                    ),
+                    failed,
+                )
+            }
             "settings.getClient" => Ok(Value::Object(settings::client_settings())),
             "settings.updateClient" => {
                 let patch = params
@@ -426,7 +508,14 @@ impl Session {
         }
     }
 
-    fn open_stream(&mut self, env: &Env<'_>, stream_id: u64, id: &Value, method: &str, params: &Value) -> Vec<String> {
+    pub(crate) fn open_stream(
+        &mut self,
+        env: &Env<'_>,
+        stream_id: u64,
+        id: &Value,
+        method: &str,
+        params: &Value,
+    ) -> Vec<String> {
         match method {
             "orchestration.subscribeShell" => {
                 let generation = match crate::change::generation(env.facade) {
