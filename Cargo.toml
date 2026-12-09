@@ -158,6 +158,9 @@ moqui-helper = { path = "crates/moqui-helper", default-features = false }
 # The media helper's protocol (helper-proto, CC0, which mr-gpl-helper links) and a fake media helper (fake)
 # (plans/Media.md §2.2, docs/interfaces/Media-Helper.md); no framework dependency.
 moqui-media = { path = "crates/moqui-media", default-features = false }
+# A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
+# feature): the process figures alone (system), MIT; in the lock already under Burn's cubecl-cpu.
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build.
 moqui-dav = { path = "crates/moqui-dav" }

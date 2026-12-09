@@ -1,0 +1,782 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The pool of media helpers (plans/Media.md §2.2 "Processes", §2.3): `media@workers` long-running helpers, each a
+//! [`Layer`] over moqui-helper's [`Supervisor`] speaking [`moqui_media::proto`], one job at a time each; a bounded queue
+//! of callers waiting for one (`media@queue`; past it a job is refused [`JobError::Busy`]); and per job a time limit, a
+//! progress watchdog ([`ProgressWatch`], armed before the request is written) and a memory limit, any of which, or a
+//! crash, ends that helper and fails its job, and the supervisor starts it again.
+//!
+//! - **The hello** carries the hardware accelerations allowed, the memory limit (which the helper sets on itself where
+//!   the system allows: `setrlimit` on Linux), the thread count and the admin's presets; the helper's answer (its
+//!   versions, codecs, accelerations and presets) is kept for the status and the services' checks.
+//! - **Memory.** A progress event whose `memory_bytes` is over the limit ends the helper; where the helper cannot hold
+//!   itself to the limit (macOS) the layer also reads the helper's resident memory each second while a job runs
+//!   ([`ResidentMemory`]) and ends it past the limit.
+//! - **Not available.** A helper that is not installed, refused at its hello (another protocol version) or that ended
+//!   before it said hello (a helper built without the `media` subcommand) makes the pool unavailable until one says
+//!   hello: a caller waiting is answered [`JobError::NotAvailable`], never left waiting.
+//! - **State.** [`Pool::status`]: whether a helper answered, its versions and codecs, the jobs running and waiting, and
+//!   the last failures ([`FAILURES_KEPT`]).
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use moqui_helper::process::{Backoff, Ended, Handshake, HangPolicy, Layer, Link, ProgressWatch, Spawn, Supervisor};
+use moqui_media::proto::{ClientHello, Command, ErrorCode, FromHelper, HelperHello, Progress, Request};
+
+pub(crate) use super::types::JobError;
+
+use super::memory::ResidentMemory;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The failures the status keeps, newest last.
+pub(crate) const FAILURES_KEPT: usize = 20;
+/// How often a running job's helper has its resident memory read, where the layer reads it.
+const MEMORY_READ_EVERY: Duration = Duration::from_secs(1);
+/// What a caller waits for its job's end past its time limit, for the watchdog's kill to answer it.
+pub(crate) const ANSWER_SLACK: Duration = Duration::from_secs(30);
+/// The longest a waiting caller sleeps between looks at the pool, unless woken.
+const WAIT_TICK: Duration = Duration::from_millis(250);
+
+/// How the pool runs.
+#[derive(Clone, Debug)]
+pub(crate) struct PoolConfig {
+    /// The helpers, each one job at a time.
+    pub workers: usize,
+    /// The callers that may wait for a helper; past them a job is refused `busy`.
+    pub queue: usize,
+    /// A job's time limit, and the longest a caller may ask to wait in the queue.
+    pub job_timeout: Duration,
+    /// What a caller waits for its job's end past its time limit, for the watchdog's kill to answer it.
+    pub answer_slack: Duration,
+    /// A job with no event for this long is stuck.
+    pub quiet: Duration,
+    /// The memory limit, bytes.
+    pub memory_limit: Option<u64>,
+    /// Read the helper's resident memory (where the helper cannot hold itself to the limit).
+    pub watch_memory: bool,
+    /// The hello written to each helper (its job is set at each start).
+    pub hello: ClientHello,
+    pub backoff: Backoff,
+    /// How long a helper has to answer its hello.
+    pub hello_wait: Duration,
+    /// The supervisor threads' name.
+    pub thread: String,
+    /// Where the helpers' roots are: each worker's helper may read and write only `<base>/w<N>` (`--root`, held by
+    /// Landlock on Linux), and that worker's job directories are made under it, so no helper reaches another worker's
+    /// jobs. None (a test's fake): no root is passed, and the job directories go under the caller's base.
+    pub root_base: Option<PathBuf>,
+}
+
+/// A job's progress, to whoever asked.
+pub(crate) type ProgressFn = Arc<dyn Fn(&Progress) + Send + Sync>;
+
+/// A failure the status keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Failure {
+    /// Milliseconds since the epoch.
+    pub at: i64,
+    /// What failed: a job's reason code, or `helper` for a helper that did not start.
+    pub kind: String,
+    pub message: String,
+}
+
+/// What the pool says of itself (System › Monitor › Media).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PoolStatus {
+    /// `ready` (a helper said hello), `starting`, or `unavailable` (with why).
+    pub state: String,
+    pub reason: Option<String>,
+    /// The first helper's hello, once one answered.
+    pub hello: Option<HelperHello>,
+    pub workers: usize,
+    pub ready_workers: usize,
+    pub running: usize,
+    pub queued: usize,
+    pub completed: u64,
+    pub failed: u64,
+    pub failures: Vec<Failure>,
+    /// The helper's log tail, of the first worker.
+    pub log: Vec<String>,
+}
+
+/// Whether a job can be given to a helper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Availability {
+    Ready,
+    Starting,
+    Unavailable(String),
+}
+
+#[derive(Default)]
+struct Queue {
+    /// Tickets of the callers waiting, first first.
+    waiting: VecDeque<u64>,
+    next_ticket: u64,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Counts {
+    completed: u64,
+    failed: u64,
+    failures: VecDeque<Failure>,
+}
+
+/// What the workers and the callers share: the queue and its signal, the job ids, the counts.
+struct Shared {
+    queue: Mutex<Queue>,
+    changed: Condvar,
+    next_job: AtomicU64,
+    counts: Mutex<Counts>,
+}
+
+impl Shared {
+    /// Wakes the waiting callers. The queue's lock is taken first, so a caller between its look and its wait does not
+    /// miss it.
+    fn notify(&self) {
+        drop(lock(&self.queue));
+        self.changed.notify_all();
+    }
+
+    fn job_id(&self) -> u64 {
+        self.next_job.fetch_add(1, Ordering::SeqCst)
+    }
+
+    fn record(&self, kind: &str, message: &str) {
+        let mut counts = lock(&self.counts);
+        if counts.failures.len() >= FAILURES_KEPT {
+            counts.failures.pop_front();
+        }
+        let at = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
+        counts.failures.push_back(Failure {
+            at,
+            kind: kind.to_string(),
+            message: message.to_string(),
+        });
+    }
+}
+
+/// The job a helper runs.
+struct Running {
+    job: u64,
+    started: Instant,
+    reply: SyncSender<Result<FromHelper, JobError>>,
+    progress: Option<ProgressFn>,
+    /// Why the layer ends the helper, once it does.
+    kill: Option<JobError>,
+}
+
+#[derive(Default)]
+struct WorkerState {
+    /// The answer to this run's hello, as the handshake waits for it.
+    hello_answer: Option<FromHelper>,
+    /// The hello of the helper that runs, once it agreed.
+    hello: Option<HelperHello>,
+    ready: bool,
+    /// A caller holds this helper.
+    busy: bool,
+    /// This run said hello.
+    ready_this_run: bool,
+    /// Why the helper did not start, until one says hello: not installed, refused, or ended before its hello.
+    not_started: Option<String>,
+    running: Option<Running>,
+    memory_read: Option<Instant>,
+}
+
+/// One helper of the pool: the media protocol's layer over its supervisor.
+pub(crate) struct Worker {
+    index: usize,
+    /// This helper's root (`--root`), its jobs' directories under it; none for a test's fake.
+    root: Option<PathBuf>,
+    link: Arc<Link>,
+    config: Arc<PoolConfig>,
+    shared: Arc<Shared>,
+    memory: Arc<dyn ResidentMemory>,
+    watch: ProgressWatch,
+    state: Mutex<WorkerState>,
+}
+
+impl Worker {
+    /// Runs `command` as job `job`, its answer or why it failed.
+    fn execute(&self, job: u64, command: Command, progress: Option<ProgressFn>) -> Result<FromHelper, JobError> {
+        let line = Request::new(job, command)
+            .encode()
+            .map_err(|error| JobError::Refused(format!("the job's request is not valid: {error}")))?;
+        let (reply, answer) = sync_channel(1);
+        lock(&self.state).running = Some(Running {
+            job,
+            started: Instant::now(),
+            reply,
+            progress,
+            kill: None,
+        });
+        // armed before the write: the answer may come before the write returns
+        self.watch.job_started(job);
+        if self.link.send(line).is_err() {
+            lock(&self.state).running = None;
+            self.watch.job_ended(job);
+            return Err(JobError::Crashed(
+                "the media helper is not reading its input".to_string(),
+            ));
+        }
+        match answer.recv_timeout(self.config.job_timeout + self.config.answer_slack) {
+            Ok(outcome) => outcome,
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                // the watchdog should have ended it: end it now. Not ready until the run ends (lost) and a new helper
+                // says hello, so no caller is given this one, still running the job marked to be killed.
+                let why = JobError::Timeout(format!(
+                    "the job passed its time limit ({} seconds)",
+                    self.config.job_timeout.as_secs()
+                ));
+                let mut state = lock(&self.state);
+                state.ready = false;
+                if let Some(running) = state.running.as_mut() {
+                    running.kill.get_or_insert(why.clone());
+                }
+                drop(state);
+                self.link.nudge();
+                Err(why)
+            }
+        }
+    }
+
+    /// Marks the running job to be ended for `why`, once; true when this call marked it.
+    fn kill_running(&self, why: JobError) -> bool {
+        let mut state = lock(&self.state);
+        match state.running.as_mut() {
+            Some(running) if running.kill.is_none() => {
+                running.kill = Some(why);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn memory_over(&self, bytes: u64) -> Option<JobError> {
+        let limit = self.config.memory_limit?;
+        (bytes > limit).then(|| {
+            JobError::Memory(format!(
+                "the media helper went over its memory limit ({} MiB, it used {} MiB)",
+                limit / (1024 * 1024),
+                bytes / (1024 * 1024)
+            ))
+        })
+    }
+}
+
+impl Layer for Worker {
+    /// `media --root <this worker's root>`: the helper holds itself to it before it reads its hello.
+    fn args(&self) -> Result<Vec<String>, String> {
+        let mut args = vec!["media".to_string()];
+        if let Some(root) = &self.root {
+            std::fs::create_dir_all(root).map_err(|error| format!("its root directory was not made: {error}"))?;
+            args.push("--root".to_string());
+            args.push(root.to_string_lossy().into_owned());
+        }
+        Ok(args)
+    }
+
+    fn started(&self) {
+        let mut state = lock(&self.state);
+        state.hello_answer = None;
+        state.ready = false;
+        state.ready_this_run = false;
+        state.memory_read = None;
+        drop(state);
+        self.watch.reset();
+    }
+
+    fn line(&self, text: &str) {
+        let line = match FromHelper::decode(text) {
+            Ok(line) => line,
+            Err(error) => {
+                tracing::warn!("{}: a line not read: {error}", self.link.label());
+                return;
+            }
+        };
+        let job = line.job();
+        let mut state = lock(&self.state);
+        let running_job = state.running.as_ref().map(|running| running.job);
+        if running_job.is_none() || job != running_job {
+            // the hello's answer, or a line of a job that already ended (a late cancelled)
+            match &line {
+                FromHelper::Hello(_) | FromHelper::Error(_) if !state.ready_this_run => {
+                    state.hello_answer = Some(line);
+                }
+                FromHelper::Unknown { type_name, .. } => {
+                    tracing::debug!("{}: a line of type {type_name} passed over", self.link.label());
+                }
+                _ => tracing::debug!(
+                    "{}: a {} of no running job passed over",
+                    self.link.label(),
+                    line.type_name()
+                ),
+            }
+            return;
+        }
+        let Some(job) = job else { return };
+        if let FromHelper::Progress(progress) = &line {
+            self.watch.heard(job);
+            let over = progress.memory_bytes.and_then(|bytes| self.memory_over(bytes));
+            let report = state.running.as_ref().and_then(|running| running.progress.clone());
+            drop(state);
+            if let Some(why) = over {
+                if self.kill_running(why) {
+                    self.link.nudge();
+                }
+            }
+            if let Some(report) = report {
+                report(progress);
+            }
+            return;
+        }
+        if !line.is_final() {
+            return;
+        }
+        self.watch.job_ended(job);
+        let Some(running) = state.running.take() else { return };
+        drop(state);
+        let outcome = match line {
+            FromHelper::Error(error) => Err(JobError::Helper {
+                code: error.code.as_str().to_string(),
+                message: error.message,
+            }),
+            other => Ok(other),
+        };
+        let _ = running.reply.try_send(outcome);
+    }
+
+    fn handshake(&self) -> Handshake {
+        let mut hello = self.config.hello.clone();
+        hello.protocol = moqui_media::proto::PROTOCOL_VERSION;
+        hello.min_protocol = moqui_media::proto::MIN_PROTOCOL_VERSION;
+        let request = Request::new(self.shared.job_id(), Command::Hello(hello));
+        let Ok(line) = request.encode() else {
+            return Handshake::Refused("the hello is not valid (an admin preset broke a rule)".to_string());
+        };
+        if self.link.send(line).is_err() {
+            return Handshake::NoAnswer;
+        }
+        let until = Instant::now() + self.config.hello_wait;
+        loop {
+            let answer = lock(&self.state).hello_answer.take();
+            match answer {
+                Some(FromHelper::Hello(hello)) if hello.agreed().is_some() => {
+                    let mut state = lock(&self.state);
+                    state.hello = Some(hello);
+                    state.ready = true;
+                    state.ready_this_run = true;
+                    state.not_started = None;
+                    drop(state);
+                    tracing::info!("{}: ready", self.link.label());
+                    self.shared.notify();
+                    return Handshake::Ready;
+                }
+                Some(FromHelper::Hello(hello)) => {
+                    return Handshake::Refused(format!(
+                        "the media helper speaks another protocol version ({})",
+                        hello.protocol
+                    ));
+                }
+                Some(FromHelper::Error(error)) if error.code == ErrorCode::Version => {
+                    return Handshake::Refused("the media helper speaks another protocol version".to_string());
+                }
+                Some(FromHelper::Error(error)) => {
+                    return Handshake::Refused(format!(
+                        "the media helper refused its hello ({}): {}",
+                        error.code, error.message
+                    ));
+                }
+                Some(_) => return Handshake::NoAnswer,
+                None if self.link.is_ended() || self.link.is_stopping() || Instant::now() >= until => {
+                    return Handshake::NoAnswer;
+                }
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    }
+
+    fn hung(&self) -> Option<String> {
+        let mut state = lock(&self.state);
+        let running = state.running.as_mut()?;
+        if let Some(why) = &running.kill {
+            return Some(why.message());
+        }
+        let why = if let Some(stuck) = self.watch.hung() {
+            JobError::Stuck(stuck)
+        } else if running.started.elapsed() >= self.config.job_timeout {
+            JobError::Timeout(format!(
+                "the job passed its time limit ({} seconds)",
+                self.config.job_timeout.as_secs()
+            ))
+        } else {
+            return None;
+        };
+        let message = why.message();
+        running.kill = Some(why);
+        Some(message)
+    }
+
+    fn tick(&self) {
+        if !self.config.watch_memory {
+            return;
+        }
+        {
+            let mut state = lock(&self.state);
+            let due =
+                state.running.is_some() && state.memory_read.is_none_or(|read| read.elapsed() >= MEMORY_READ_EVERY);
+            if !due {
+                return;
+            }
+            state.memory_read = Some(Instant::now());
+        }
+        // read with no lock held: a process table read may take a moment
+        let over = self
+            .memory
+            .resident_bytes(self.link.child_id())
+            .and_then(|bytes| self.memory_over(bytes));
+        if let Some(why) = over {
+            if self.kill_running(why) {
+                self.link.nudge();
+            }
+        }
+    }
+
+    fn lost(&self) {
+        let mut state = lock(&self.state);
+        state.ready = false;
+        let running = state.running.take();
+        drop(state);
+        if let Some(running) = running {
+            self.watch.job_ended(running.job);
+            let why = running
+                .kill
+                .unwrap_or_else(|| JobError::Crashed("the media helper ended while the job ran".to_string()));
+            let _ = running.reply.try_send(Err(why));
+        }
+        self.watch.reset();
+        self.shared.notify();
+    }
+
+    fn ended(&self, ended: &Ended) {
+        let mut state = lock(&self.state);
+        state.ready = false;
+        let not_started = match ended {
+            Ended::NotInstalled { .. } | Ended::NotSpawned(_) | Ended::NotStarted(_) | Ended::Refused(_) => true,
+            Ended::Killed(_) | Ended::Exited(_) => !state.ready_this_run,
+        };
+        let first = not_started && state.not_started.is_none();
+        if not_started {
+            state.not_started = Some(match ended {
+                Ended::Exited(_) | Ended::Killed(_) => format!(
+                    "{} before it said hello (an mr-gpl-helper without the media subcommand?)",
+                    ended.reason()
+                ),
+                _ => ended.reason(),
+            });
+        }
+        let reason = state.not_started.clone();
+        drop(state);
+        if first && self.index == 0 {
+            if let Some(reason) = reason {
+                self.shared.record("helper", &reason);
+            }
+        }
+        self.shared.notify();
+    }
+}
+
+/// The pool: its helpers, each under its supervisor, and the callers waiting for one.
+pub(crate) struct Pool {
+    config: Arc<PoolConfig>,
+    shared: Arc<Shared>,
+    workers: Vec<Arc<Worker>>,
+    supervisors: Vec<Supervisor>,
+}
+
+impl Pool {
+    /// Starts `config.workers` helpers that `spawn` makes, reading their memory with `memory`.
+    pub(crate) fn start(config: PoolConfig, spawn: Arc<dyn Spawn>, memory: Arc<dyn ResidentMemory>) -> Pool {
+        let config = Arc::new(config);
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(Queue::default()),
+            changed: Condvar::new(),
+            next_job: AtomicU64::new(1),
+            counts: Mutex::new(Counts::default()),
+        });
+        let mut workers = Vec::new();
+        let mut supervisors = Vec::new();
+        for index in 0..config.workers.max(1) {
+            let link = Link::new(format!("Media helper {}", index + 1));
+            let root = config.root_base.as_ref().map(|base| worker_root(base, index));
+            let worker = Arc::new(Worker {
+                index,
+                root,
+                link: Arc::clone(&link),
+                config: Arc::clone(&config),
+                shared: Arc::clone(&shared),
+                memory: Arc::clone(&memory),
+                watch: ProgressWatch::new(config.quiet),
+                state: Mutex::new(WorkerState::default()),
+            });
+            supervisors.push(Supervisor::start(
+                link,
+                Arc::clone(&worker) as Arc<dyn Layer>,
+                Arc::clone(&spawn),
+                config.backoff,
+                &format!("{}-{}", config.thread, index + 1),
+            ));
+            workers.push(worker);
+        }
+        Pool {
+            config,
+            shared,
+            workers,
+            supervisors,
+        }
+    }
+
+    /// Whether a job can be given to a helper now.
+    pub(crate) fn availability(&self) -> Availability {
+        let mut why = None;
+        let mut starting = false;
+        for worker in &self.workers {
+            let state = lock(&worker.state);
+            if state.ready {
+                return Availability::Ready;
+            }
+            match &state.not_started {
+                Some(reason) => {
+                    why.get_or_insert_with(|| reason.clone());
+                }
+                None => starting = true,
+            }
+        }
+        match why {
+            Some(why) if !starting => Availability::Unavailable(why),
+            _ => Availability::Starting,
+        }
+    }
+
+    /// Waits up to `wait` for the pool to be ready or unavailable, and says which.
+    pub(crate) fn settle(&self, wait: Duration) -> Availability {
+        let until = Instant::now() + wait;
+        let mut queue = lock(&self.shared.queue);
+        loop {
+            let availability = self.availability();
+            let now = Instant::now();
+            if availability != Availability::Starting || now >= until {
+                return availability;
+            }
+            queue = self
+                .shared
+                .changed
+                .wait_timeout(queue, (until - now).min(WAIT_TICK))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// The hello of a helper that agreed, once one did.
+    pub(crate) fn hello(&self) -> Option<HelperHello> {
+        self.workers.iter().find_map(|worker| lock(&worker.state).hello.clone())
+    }
+
+    /// Runs a job on a free helper, waiting in the queue for one at most `wait` (held to the job time limit): `prepare`
+    /// makes the job's files under the helper's root (or under `base` with no root) and its command, only once a helper
+    /// is held, so a caller refused `busy` or waiting copies nothing; then the command runs. What `prepare` made and the
+    /// helper's answer, or why it failed. `progress` hears the job's progress events.
+    pub(crate) fn run<T>(
+        &self,
+        wait: Duration,
+        base: &Path,
+        prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
+        progress: Option<ProgressFn>,
+    ) -> Result<(T, FromHelper), JobError> {
+        let worker = self.take_worker(wait.min(self.config.job_timeout))?;
+        let outcome = prepare(worker.root.as_deref().unwrap_or(base)).and_then(|(made, command)| {
+            let job = self.shared.job_id();
+            worker.execute(job, command, progress).map(|answer| (made, answer))
+        });
+        lock(&worker.state).busy = false;
+        self.shared.notify();
+        let mut counts = lock(&self.shared.counts);
+        match &outcome {
+            Ok(_) => counts.completed += 1,
+            Err(_) => counts.failed += 1,
+        }
+        drop(counts);
+        if let Err(error) = &outcome {
+            self.shared.record(error.reason_code(), &error.message());
+            tracing::info!("A media job failed ({}): {}", error.reason_code(), error.message());
+        }
+        outcome
+    }
+
+    /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`.
+    fn take_worker(&self, wait: Duration) -> Result<Arc<Worker>, JobError> {
+        let until = Instant::now() + wait;
+        let mut queue = lock(&self.shared.queue);
+        if queue.closed {
+            return Err(JobError::NotAvailable("media processing is stopping".to_string()));
+        }
+        if queue.waiting.len() >= self.config.queue {
+            // no room to wait: only a helper free now, when no one waits before this caller
+            let free = if queue.waiting.is_empty() {
+                self.claim_free()
+            } else {
+                None
+            };
+            drop(queue);
+            if let Some(worker) = free {
+                self.shared.notify();
+                return Ok(worker);
+            }
+            self.shared.record("busy", &JobError::Busy.message());
+            return Err(JobError::Busy);
+        }
+        let ticket = queue.next_ticket;
+        queue.next_ticket += 1;
+        queue.waiting.push_back(ticket);
+        let leave = |queue: &mut Queue| queue.waiting.retain(|waiting| *waiting != ticket);
+        loop {
+            if queue.closed {
+                leave(&mut queue);
+                return Err(JobError::NotAvailable("media processing is stopping".to_string()));
+            }
+            if let Availability::Unavailable(why) = self.availability() {
+                leave(&mut queue);
+                drop(queue);
+                self.shared.notify();
+                return Err(JobError::NotAvailable(why));
+            }
+            if queue.waiting.front() == Some(&ticket) {
+                if let Some(worker) = self.claim_free() {
+                    queue.waiting.pop_front();
+                    drop(queue);
+                    self.shared.notify();
+                    return Ok(worker);
+                }
+            }
+            let now = Instant::now();
+            if now >= until {
+                leave(&mut queue);
+                drop(queue);
+                self.shared.notify();
+                return Err(JobError::Busy);
+            }
+            queue = self
+                .shared
+                .changed
+                .wait_timeout(queue, (until - now).min(WAIT_TICK))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// A ready helper with no job, marked busy. The caller holds the queue's lock.
+    fn claim_free(&self) -> Option<Arc<Worker>> {
+        self.workers
+            .iter()
+            .find(|worker| {
+                let mut state = lock(&worker.state);
+                let free = state.ready && !state.busy;
+                if free {
+                    state.busy = true;
+                }
+                free
+            })
+            .map(Arc::clone)
+    }
+
+    /// What the pool says of itself.
+    pub(crate) fn status(&self) -> PoolStatus {
+        let (state, reason) = match self.availability() {
+            Availability::Ready => ("ready", None),
+            Availability::Starting => ("starting", None),
+            Availability::Unavailable(why) => ("unavailable", Some(why)),
+        };
+        let mut ready_workers = 0;
+        let mut running = 0;
+        for worker in &self.workers {
+            let state = lock(&worker.state);
+            ready_workers += usize::from(state.ready);
+            running += usize::from(state.running.is_some());
+        }
+        let queued = lock(&self.shared.queue).waiting.len();
+        let counts = lock(&self.shared.counts);
+        PoolStatus {
+            state: state.to_string(),
+            reason,
+            hello: self.hello(),
+            workers: self.workers.len(),
+            ready_workers,
+            running,
+            queued,
+            completed: counts.completed,
+            failed: counts.failed,
+            failures: counts.failures.iter().cloned().collect(),
+            log: self
+                .workers
+                .first()
+                .map(|worker| worker.link.log_tail())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// How many times its helpers were started, in all.
+    #[cfg(test)]
+    pub(crate) fn spawns(&self) -> u32 {
+        self.workers.iter().map(|worker| worker.link.spawns()).sum()
+    }
+
+    /// Stops its helpers; the callers waiting are answered not available.
+    pub(crate) fn close(&self) {
+        lock(&self.shared.queue).closed = true;
+        self.shared.changed.notify_all();
+        for supervisor in &self.supervisors {
+            supervisor.link().begin_stop();
+        }
+        for supervisor in &self.supervisors {
+            supervisor.close();
+        }
+    }
+}
+
+/// The root of worker `index` (from 0) under `base`: `<base>/w<index + 1>`, made and resolved (no link), as the helper is
+/// told it and its jobs' directories are made under it. One that cannot be made is said when the helper starts.
+pub(crate) fn worker_root(base: &Path, index: usize) -> PathBuf {
+    let root = base.join(format!("w{}", index + 1));
+    if let Err(error) = std::fs::create_dir_all(&root) {
+        tracing::error!("The media helper root {} was not made: {error}", root.display());
+    }
+    root.canonicalize().unwrap_or(root)
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

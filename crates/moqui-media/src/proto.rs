@@ -80,6 +80,8 @@ pub const MAX_PEAKS: u32 = 4000;
 pub const MAX_SIDE: u32 = 7680;
 /// The most kilobits a second of a stream an output asks for.
 pub const MAX_KBPS: u32 = 100_000;
+/// The most threads a job may be given.
+pub const MAX_THREADS: u32 = 256;
 /// The rate of `pcm`'s output: 16 kHz, mono, signed 16-bit little-endian, with no header.
 pub const PCM_RATE: u32 = 16_000;
 
@@ -202,13 +204,14 @@ impl fmt::Display for Preset {
     }
 }
 
-/// A picture's format.
+/// A picture's format. The shipped helper's build has no WebP encoder: it answers a `webp` thumbnail `not_available`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageFormat {
-    #[default]
     Webp,
+    #[default]
     Jpeg,
+    Png,
 }
 
 /// The container of a `web-video` or `web-audio` output, where the server asks for one (`media@web-format`).
@@ -259,6 +262,9 @@ pub struct JobDirs {
     pub inputs: Vec<String>,
     /// The job's own directory, read and written: its outputs, and inputs the server put there.
     pub work: String,
+    /// The most bytes an input may be (`media@max-input-mb`): the helper refuses a larger one. None: no limit said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_bytes: Option<u64>,
 }
 
 impl JobDirs {
@@ -319,6 +325,9 @@ pub struct ClientHello {
     /// The helper's memory limit, MiB, which it sets on itself where the system allows (`setrlimit` on Linux).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_limit_mb: Option<u64>,
+    /// The threads a job may use (`media@threads`); none for FFmpeg's own choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
     /// The admin's presets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<AdminPreset>,
@@ -1038,6 +1047,12 @@ impl Check for ClientHello {
         names(&self.hwaccel, MAX_PRESETS, MAX_NAME)?;
         if self.memory_limit_mb == Some(0) {
             return Err("a memory limit is 0");
+        }
+        if self
+            .threads
+            .is_some_and(|threads| threads == 0 || threads > MAX_THREADS)
+        {
+            return Err("a thread count is 0 or over the most");
         }
         if self.presets.len() > MAX_PRESETS {
             return Err("too many admin presets");

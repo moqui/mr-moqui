@@ -232,6 +232,11 @@ impl Link {
         lock(&self.state).log.iter().cloned().collect()
     }
 
+    /// The running helper's process id, while one runs and its spawn knows it ([`HelperChild::id`]).
+    pub fn child_id(&self) -> Option<u32> {
+        lock(&self.state).child.as_ref().and_then(|child| child.id())
+    }
+
     /// How many times the helper was started.
     pub fn spawns(&self) -> u32 {
         lock(&self.state).spawns

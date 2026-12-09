@@ -42,6 +42,7 @@ fn dirs() -> JobDirs {
     JobDirs {
         inputs: vec![abs("drive/files")],
         work: abs("tmp/media/1"),
+        max_input_bytes: None,
     }
 }
 
@@ -284,6 +285,7 @@ fn outputs_are_written_when_asked_and_a_crash_ends_the_process() {
             dirs: JobDirs {
                 inputs: vec![],
                 work: work_dir.clone(),
+                max_input_bytes: None,
             },
             input: work.join("in.mov").to_string_lossy().into_owned(),
             preset: Preset::WebVideo,
@@ -305,6 +307,7 @@ fn outputs_are_written_when_asked_and_a_crash_ends_the_process() {
             dirs: JobDirs {
                 inputs: vec![],
                 work: work_dir.clone(),
+                max_input_bytes: None,
             },
             input: work.join("in.mov").to_string_lossy().into_owned(),
             preset: Preset::WebVideo,

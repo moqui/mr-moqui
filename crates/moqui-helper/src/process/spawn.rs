@@ -36,6 +36,11 @@ pub trait HelperChild: Send {
     fn try_exit(&mut self) -> Option<Option<i32>>;
     /// Ends it now.
     fn kill(&mut self);
+    /// Its process id, for a layer that reads the process's own figures (the media layer's resident memory on a system
+    /// that does not enforce its limit); none for a fake.
+    fn id(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// Starts a helper: the real program ([`CommandSpawn`]), or a test's fake.
@@ -87,6 +92,10 @@ impl HelperChild for ProcessChild {
         }
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+
+    fn id(&self) -> Option<u32> {
+        Some(self.0.id())
     }
 }
 
