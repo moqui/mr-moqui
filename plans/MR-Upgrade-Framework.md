@@ -70,10 +70,9 @@ element, last of all the keys, and only in the open dialog while one is open" (`
 
 - Marble's letters (MR-Upgrade §5.4): the assignment is Marble's, one letter an action across records, avoiding
   `RESERVED`. `[` and `]` are reserved for F5.
-- No browser-only check that a screen's keys are unique across an app; the lint checks one file's scopes.
-- The agent mode's text view (`ui/agent.rs`) does not list the screen's keys; F10's menu does.
 - A shortcut on an item of a button menu acts in the browser only while the menu is open, since Quasar renders a closed
   menu's items nowhere; the terminal matches that (the item's key acts in the menu and in F10).
+- (Round 2 closed: the lint across files, the agent's keys.)
 
 **Notes for F1 and F5.**
 
@@ -165,12 +164,10 @@ User Accounts: `1 of 195`, `]` to `2 of 195`, `[` back), not kept as a spec.
 
 **Left.**
 
-- Across pages: at a page's edge the next page of the find could be asked for (the browser would need the list's rows
-  without rendering the screen; the terminal could load the list screen's next page as a model). Not built.
-- The walk starts only from a click (browser) or a row open (terminal) on a list: peek's Open full and the palette's
-  record codes start none.
-- The terminal's agent mode (`ui/agent.rs`) does not offer `[`/`]`.
 - Marble's order header still needs its fields as `display` in a `form-single` (or `field-row`s) to get the columns.
+- The terminal's walk starts from a row open only: it has no peek pane, and its palette's provider rows start none (the
+  browser's do).
+- (Round 2 closed: across pages, peek's Open full and the palette in the browser, the agent's `[`/`]`.)
 
 ## F3 and F7
 
@@ -269,10 +266,9 @@ fields, and the screen behind loads again" and the walk test's peek, tree-level 
 
 **Left.**
 
-- No grid roles on the div tables: a focused row is a focusable group without `role="row"` (and so no `aria-selected`).
-- No "nothing to open" message in the browser (the terminal has one).
-- A form-list's `focus-field` and the focus of its add row after a save (above).
-- A keep-open dialog's reopen after the page reloads shows the dialog's open transition again (a short flicker).
+- `m-form-list` (a `.qvue`'s list, its cells the `.qvue`'s slots) has no grid roles; the macros' lists and
+  `m-static-form-list` do.
+- (Round 2 closed: grid roles and `aria-selected`, "nothing to open", the list's `focus-field` and add row, no flicker.)
 
 ## Fixes from the record passes
 
@@ -354,12 +350,149 @@ template's worklist part), `moqui-host` `test_cmd::fixture::tests::the_scratch_r
 
 **Left.**
 
-- A form-list's `focus-field`, and the focus of its `last-row-field` add row after a save.
-- The browser's screen keys do not act while the focus is in a text field, which a `focus-field` puts it in on load.
-- In the terminal, Caps Lock with a letter is its capital (the character the terminal sends), where the browser keeps the
-  letter; a `g` chord there needs Caps Lock off.
-- The box memory is keyed by the page's path (the leaf screen), not the screen that holds the box: a record header's box
-  is remembered per subscreen of the record.
+- In the terminal, with Caps Lock on, a letter whose capital something binds acts as the capital, and the screen's
+  small-letter keys do not act (a terminal sends Caps Lock with b as it sends Shift+b, `B`, and says nothing of which); a
+  capital nothing takes acts as its letter for the scheme's keys and the layers (Round 2).
+- (Round 2 closed: the list's `focus-field` and add row, screen keys in an untouched focus field, the box memory by the
+  holding screen.)
+
+## Round 2
+
+Batch `r2fw`, Dec 9, 2026: the Left lists above, in the order MR-Upgrade §11 gave them.
+
+- **A form-list's `focus-field` and its add row.** The field goes to the first row that takes input in it (an input
+  widget, not a display): a first or second row with its own transition, else the first data row, else a last row with
+  its transition (`ScreenSupport takesInput`). Browser: the row's `m-form` takes `focus-field` (a multi form `name_0`);
+  a special row with a transition takes `refocus-field` (the list's field, else `*`, its first field) and focuses it only
+  after its own save answered with the screen (`formFocus.again`), never as the page is drawn; `m-static-form-list` takes
+  `focus-field` and `focus-rows`. Terminal: a first, second or last row with a transition, drawn by no client before, is
+  now a form after the list (`ScreenTui.js specialRowCode`: its fields in a `row` under the column titles, its hidden
+  values, the transition, `focusField` for the cursor after its save); the screen's focus is the add row's field, or the
+  list for a data row (rows are edited in their own scope). XSD `form-list@focus-field` documented.
+- **Screen keys in an untouched focus field.** A text field a `focus-field` put the cursor in as the page was drawn (not
+  after its own submit, not in a dialog) is `formFocus.placed` while empty and untouched (no input, mousedown or blur);
+  `keymap.handle` then tries the screen's keys there. Only the screen's keys: a `g` chord or `c` still types.
+- **The terminal's shell indicator and quick create.** The session asks `/shellIndicators` when the shell data comes and
+  again on a push whose topic a `refreshOn` prefix starts (`link::indicators_of`, `Purpose::Indicators`); the title line
+  draws each as `[label]` before the counters, a click opens its url (`Target::Tab`), the palette lists it by its title.
+  `ScreenTui.js` sends the `context` element as a `context` node (`Node::Context`: entity, record, title; not drawn), and
+  quick create (the `+` menu and the palette) adds `recordEntity`, `recordId` and `recordTitle` of the last one shown, as
+  the browser's `+` does; `requiresRecord` kinds are kept by the host (`ShellAction.requires_record`) and offered only on
+  a screen with a record.
+- **CSS** `m-record-band` and `m-action-row` (`WebrootVue.qvt.css`, after the record walk's): the band a heading's weight
+  at 1.125 rem, inset 8 px; the row a wrapping flex line, gaps 4 by 6 px, rows close; tighter under compact density.
+  Marble uses them on Asset Detail, Edit Product, Price Change, Edit Facility, Edit BOM, Edit Run, Receive Purchase,
+  Adjust Stock and the production order template.
+- **Box memory by the holding screen.** The macros write a key of the screen rendering the box (an FNV hash of
+  `sri.getActiveScreenDef().location`: no location reaches the page): `m-container-box memory-key` (qvt and static), the
+  terminal box node's `memory`; both clients key the memory by it, else by the path as before. A record header's box is
+  remembered across the record's subscreens. Old memories (keyed by the leaf's path) are not read.
+- **F5 across pages.** Browser: a walk of a whole page keeps `page` and `size`; past its edge the shell asks the list's
+  url at the next `pageIndex` with `renderMode=tui` (the JSON model the terminal reads, so no screen is drawn) and
+  `recordWalk.fromModel` keeps each row's first link to the same screen; a page answered as another index is refused.
+  Peek's Open full starts a walk of the page's rows by their peek key; a row of a palette provider group (a find the
+  server answered, Marble's record codes) starts one over the group's rows to the same screen (`palette.walkOf`).
+  Terminal: `RecordWalk.page`/`size`, `other_page`, `of_other_page`; `Purpose::WalkPage` loads the list screen's page as a
+  model (`walk_page_reply`), on the same subscreen. The terminal has no peek and its palette rows start no walk.
+- **Browser accessibility.** The div tables are grids: `role="grid"`, `rowgroup`, `row`, `columnheader`, `gridcell` in
+  `ScreenQvt.js`, `ScreenQvtStatic.js` and `m-static-form-list`; the row at tabindex 0 is `aria-selected="true"`, the
+  others `false`, kept by `listKeys.mark` (rove, settle). Enter with nothing to open or edit says "Nothing to open on this
+  row" (`labels.listNothingToOpen`). A keep-open dialog made again by the page's reload opens with no transition
+  (`reopened`, `m-dialog instant`: `transition-duration` 0) until it closes.
+- **The agent mode** (`ui/agent.rs`): `help` lists the screen's own keys and, on a record of a walk, `[ ]` with its place;
+  `elements` marks an element's key (`[key h]`, `"key"`); `key [` / `key ]` step, other pages included.
+- **Caps Lock in the terminal.** Feasible in part: a terminal sends Caps Lock with b as `B`, as it sends Shift+b, and says
+  nothing of which (a plain byte; `CSI u` only when the terminal reports keys so, which the client does not ask for). So a
+  capital letter typed alone that nothing takes (no layer, no scheme key, no screen key; after `g`, no chord) is tried as
+  its small letter for the layers and the scheme's keys (`KeyPress::capital_alone`, `Session::dispatch_key`), never for a
+  screen action's key (after review: Shift+d must not press a `d` Delete); a capital something takes keeps it. Left: under
+  Caps Lock the screen's small-letter keys do not act, and a letter whose capital is bound acts as the capital.
+- **Lint across files.** `moqui lint --screens` reports a screen key that a screen above it on the same page has: its
+  parent by directory (`Order.xml` over `Order/Items.xml`) or by a `subscreens-item` location, up the chain
+  (`shortcut_lint::across`, run after every file is read). "Unique across an app" is read as unique among the screens
+  drawn together; the same letter for the same action on two records is Marble's convention and is not a finding.
+
+**Files.** `ScreenQvt.js`, `ScreenQvtStatic.js`, `ScreenTui.js`, `ScreenSupport.js`; `WebrootVue.qvt.js` (`formFocus`,
+`m-form`, `m-static-form-list`, `m-container-box`, `m-dialog`, the dialogs, `keepOpen`, `keymap.handle`, `recordWalk`,
+`listKeys`, `palette.walkOf`, `m-list-views.openFull`, the palette, `stepRecord`) and `WebrootVue.qvt.render.js`;
+`WebrootVue.qvt.css`; `QvtConfig.js`; the two XSDs; `crates/moqui-tui/src/{model,forms,keys,link,layout,state,lib}.rs`,
+`session/{mod,shell,shortcuts,structure,walk}.rs`, `ui/{agent,draw}.rs`; `crates/moqui-host/src/tui.rs`;
+`crates/moqui-devkit/src/{shortcut_lint,screen_lint}.rs`. Docs: `docs/ui/Qvt-Client.md`, `docs/ui/TUI.md`.
+
+**Tests.** `moqui-core` `screen::tests::qvt::a_list_focus_field_goes_to_the_first_row_that_takes_it_and_an_add_row_comes_back_to_it`
+(fixture `render/entry-list.xml`, with the box's `memory-key`), `tui::a_list_add_row_is_a_form_after_the_list_and_takes_the_focus_field`
+(and the box's `memory`), `tui::a_screen_context_reaches_the_terminal_as_its_record`; the qvt, static and script goldens
+rewritten for the grid roles, and `WebrootVue.qvt.render.js` for the dialogs. `moqui-tui` `tests/shell.rs`
+`the_shell_indicators_are_chips_and_quick_create_takes_the_screens_record`, `tests/structure.rs`
+`a_box_is_remembered_by_the_screen_that_holds_it_across_its_subscreens`, `tests/keys.rs`
+`a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own` and the walk test across pages,
+`tests/agent.rs` `help_and_elements_give_the_screens_keys_and_brackets_walk_the_list`, `session::walk::tests`
+`a_whole_page_walk_goes_on_to_the_page_before_or_after`. `moqui-devkit` `shortcut_lint::tests`
+`a_key_a_screen_above_on_the_page_has_is_reported_across_files`. Webroot client `WebrootVue.qvt.entry.spec.js` "an add row
+comes back to its field after its save, and the screen's keys act in an untouched empty focus field"; the walk test of
+`WebrootVue.qvt.shell.page.js` (the next page read as a model, a page answered as another refused, the palette's walk).
+`moqui-host` `tui::tests::quick_create_keeps_record_required_kinds_marked` (was: left out).
+
+**Run.** `cargo lint` and `cargo lint-min` clean; `cargo test -p moqui-core --lib` 2625 passed; `cargo test -p moqui-tui`
+all passed; `cargo test -p moqui-devkit --lib shortcut_lint` 3 passed; `cargo test -p moqui-host --lib tui` 18 passed;
+`moqui test-client webroot --offline` (debug build) 696 features passed. No framework `test/*.spec.js` was touched.
+`moqui lint --screens` on the runtime: no screen key findings (none across files in Marble today). Prettier was not run on
+the JS: `WebrootVue.qvt.js`, `ScreenTui.js` and the entry spec were not Prettier-clean before this batch.
+
+**After review** (same batch). A focus-field's field takes the screen's keys only in a form-single (not a list's row or
+add row, where "apple" would fire `a`); the static list writes its in-place query on its table (`data-list-query`), which a
+walk's list takes (`recordWalk.listOf`), so the next page keeps an in-place sort; peek's Open full walks only when every row
+has a key; the terminal's page reply is applied only to the walk it was asked for (`WalkTurn.list`, cleared when a walk is
+kept or dropped) and its failure names the page before for `[`; the Caps Lock fallback never presses a screen action's key;
+the lint walks the screens above breadth first, and counts a parent only when it draws its subscreens and none above a
+`standalone` screen. Tests added: the add row typing in `WebrootVue.qvt.entry.spec.js` and a box's `memory-key` there; the
+grid's `aria-selected` and "Nothing to open" (`WebrootVue.qvt.views.page.js`); peek's Open full and a reopened dialog
+(`WebrootVue.qvt.shell.page.js`); `session::walk::tests::a_page_reply_for_another_walk_is_left_and_a_failure_names_its_page`;
+the lint test's standalone and dialog screens; the Caps Lock test now has `H` press no `h` screen key.
+
+**Home pins and recent records** (built after review, same batch). `saved-find-pins` and `recent-records` (mr-xml-screen.xsd)
+are written by the screen's load as a section of links (`screen/home_widgets.rs`, also read so by `moqui lint --screens`), so
+every mode draws them. Pins: `HomeServices.get#SavedFindPins` lists the user's saved finds whose form's screen is under
+`screen-root` (paths from `ec.screen.getScreenInfoList`, kept 10 minutes) and counts each through the list's `actions/<form>`
+request rendered as the user from `screen-root`, in a transaction of its own rolled back (a refusal marks no caller's
+transaction), kept 60 s per user, active organization and find (Marble's `ListFind.queueLinks` keeps its counts the same way
+but counts each queue with its own entity find, so only its rule was lifted, not its code); no `pageSize` is sent, since a
+request's page size becomes the user's preference. Recent: `moqui.screen.UserRecentRecord` (transactional, never cached, pk
+user, entity, id; an index on user and date), written by `note#RecentRecord` from `/apps/recentRecord`, which the browser's
+shell (`noteRecentRecord`, on `screenRecord`) and the terminal (`note_recent_record`, after a leaf or parent comes) post once
+for each record and screen; written again only after a minute, the latest 50 kept. `get#RecentRecords` reads each record by
+its one primary key field as the user when it lists them, so one the user can no longer see is not shown (stored records are
+never trusted for visibility). The services are `ALL_USERS` without inherited authorization (`HomeWidgetServices`). Tests:
+`moqui-core` `screen::home_widgets::tests` (2), `moqui-tui` `tests/shell.rs` `a_record_shown_is_posted_once_as_a_recent_record`,
+framework spec `HomeWidgets` (5 features, fixtures `test/screen/Home*.xml`: counts as the user, kept a minute, an always-actions
+refusal, kept once a minute, the latest 50, a deleted record and another user's not listed, the terminal's render).
+
+After the second review (same batch): a recent record's visibility was an entity read under a non-inheriting service, which
+a user whose entity access comes from screen grants (Marble's) never passed, and ADMIN passed unfiltered; it is now the
+record's screen rendered as the user (`<path>` then each level above as `<level>.tui`, in a rolled-back transaction) holding
+that record's `context`, so `recent-records` takes `screen-root`; no entity the client named is read, and a refusal's failure
+row is rolled back. The pins count the first 12 within 3 s; the form name in a stored location must be a plain name; the
+caches `moqui.home.pin.counts`, `moqui.home.pin.paths` and `moqui.home.recent.visible` are bounded with an idle expiry
+(MoquiDefaultConf.xml). Recent records keep no credential-like parameter (the terminal model's list and names like token,
+password, resetCode). The recent rows are written with authorization off (the service is every user's, the rows the user's
+own). `UserRecentRecord` has its own section, `viewCount` documented. The spec runs the recent records as a user with only a
+screen grant and an entity filter (on `spec.home.FilteredRecord`, a test entity outside `moqui.*`, which filters never
+narrow): another organization's record, a deleted one, one behind a denied screen and another user's are not listed, and the
+failure rows stay as they were. Fixtures now require authentication, so their screens' authorization applies. After the third review: each check render is fenced and
+may only show a screen (`ec.screen.render`'s new `fenced` and `screensOnly`, the agent render's fence and hold gate, and a
+404 for a transition target; `ec.screen.pathTarget` reads where a path goes), so a stored `Order/updateStatus` never runs:
+the check refuses such a path before it renders, and `note#RecentRecord` refuses one the webroot resolves to a transition.
+The levels checked stop at 6 and at the listing's deadline (a check cut short is not cached).
+
+**Left.**
+
+- The palette's Recent is still the tab's history; it could read `get#RecentRecords` too.
+- Marble's adoption (a later batch, no component change here): the home's `SavedFindsSection` to the widgets above; ids on
+  the record screens' side boxes (the memory needs an id); an entry list's `focus-field` with a `transition-last-row`
+  where an entry row is a form-list; the order header's band and action rows already have their CSS.
+- In the terminal, under Caps Lock the screen's small-letter keys do not act and a letter whose capital is bound acts as
+  the capital (above). Its palette rows start no walk, and it has no peek.
+- `m-form-list` has no grid roles.
 
 ## Always-actions errors
 

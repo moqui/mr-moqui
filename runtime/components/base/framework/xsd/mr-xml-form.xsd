@@ -466,7 +466,14 @@ along with this software (see the LICENSE.md file). If not, see
                 is only one page? Defaults to true.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="focus-field" type="xs:string">
-            <xs:annotation><xs:documentation>The name of the field to focus on in the first row when the form is rendered.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>The name of the field to focus on in the first row that takes input in it when the
+                form is rendered: a first-row or second-row with a transition of its own (transition-first-row,
+                transition-second-row), else the first data row, else a last-row with its transition (the add row of an entry
+                list). A field that only shows a value (a display) in a row does not count. A first, second or last row with a
+                transition puts the cursor back in this field after its own save is answered with the screen, or in its first
+                field when it has none of this name, so the next line is typed at once. The browser focuses the control; the
+                terminal draws those rows as forms after the list and focuses the add row's field, or the list for a data row
+                (its rows are edited in their own scope). See docs/ui/Qvt-Client.md and docs/ui/TUI.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="row-open-field" type="xs:string">
             <xs:annotation><xs:documentation>The name of the field whose link opens a row, where a row has no single

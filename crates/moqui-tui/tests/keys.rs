@@ -1869,15 +1869,29 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
             Some("O6")
         );
         assert_eq!(session.walk_place().map(|(_, text)| text), Some("6 of 212".to_string()));
-        // past the page's last row: a message, no request
+        // past the page's last row: the list's next page is asked for (round 2), and its first record opens; this link
+        // answers each page with these rows, so it is O4 again, the seventh of 212
         let asked = levels(&link).len();
         press(session, &link, Key::Char(']'));
-        assert_eq!(levels(&link).len(), asked);
-        assert!(
-            session.message().contains("last record of the list's page"),
-            "{}",
-            session.message()
+        let asked_for: Vec<_> = levels(&link).into_iter().skip(asked).collect();
+        assert_eq!(asked_for.len(), 2, "{asked_for:?}");
+        assert_eq!(
+            (
+                asked_for[0].0.as_str(),
+                asked_for[0].1.get("pageIndex").map(String::as_str)
+            ),
+            ("/apps/app/Orders", Some("2"))
         );
+        assert_eq!(asked_for[1].1.get("orderId").map(String::as_str), Some("O4"));
+        assert_eq!(session.walk_place().map(|(_, text)| text), Some("7 of 212".to_string()));
+        // and back: the page before, at its last record
+        press(session, &link, Key::Char('['));
+        assert_eq!(
+            last_level(&link).unwrap().1.get("orderId").map(String::as_str),
+            Some("O6")
+        );
+        assert_eq!(session.walk_place().map(|(_, text)| text), Some("6 of 212".to_string()));
+        let asked = levels(&link).len();
         // in a text field `[` is typed
         assert!(session.focus_key("Note.text"));
         press(session, &link, Key::Char('['));
@@ -1894,4 +1908,42 @@ fn the_record_before_and_after_open_on_brackets_over_the_list_it_was_opened_from
         );
         assert!(session.walk_place().is_none());
     }
+}
+
+/// Round 2 (plans/MR-Upgrade-Framework.md): a capital letter that nothing takes acts as its letter for the scheme's keys and the
+/// layers (Caps Lock, which the terminal sends as the capital, changes no such key), but never as a screen action's key, since
+/// it may be Shift; a capital the screen keys (`R`) keeps its action, and a text field types the capital.
+#[test]
+fn a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own() {
+    let json = KEYED_JSON.replace(
+        r#"{ "t": "link", "id": "next","#,
+        r#"{ "t": "link", "id": "release", "text": "Release", "url": "/apps/app/Order/Release", "shortcut": "R" },
+    { "t": "link", "id": "next","#,
+    );
+    let link = FakeLink::from_json(&[&json]).unwrap();
+    let mut session = Session::new(ScreenModel::from_json(&json).unwrap());
+    session.set_key_scheme_override(Some(KeyScheme::Modern));
+    // J is Modern's j, the next focus; H is no Hold (it may be Shift+h)
+    let before = session.focus_id().to_string();
+    press(&mut session, &link, Key::Char('J'));
+    assert_ne!(session.focus_id(), before);
+    press(&mut session, &link, Key::Char('H'));
+    assert!(levels(&link).is_empty(), "{:?}", link.calls());
+    press(&mut session, &link, Key::Char('R'));
+    assert_eq!(
+        levels(&link).last().map(|(path, _)| path.as_str()),
+        Some("/apps/app/Order/Release")
+    );
+    // typed into a text field, the capital is text
+    let (mut session, link) = keyed_session(KeyScheme::Modern);
+    assert!(session.focus_key("Note.text"));
+    press(&mut session, &link, Key::Char('H'));
+    assert_eq!(session.buffer("Note.text"), "H");
+    assert!(levels(&link).is_empty());
+    assert_eq!(
+        KeyPress::plain(Key::Char('H')).capital_alone(),
+        Some(KeyPress::plain(Key::Char('h')))
+    );
+    assert_eq!(KeyPress::plain(Key::Char('h')).capital_alone(), None);
+    assert_eq!(KeyPress::with_alt(Key::Char('H')).capital_alone(), None);
 }

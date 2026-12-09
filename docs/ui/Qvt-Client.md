@@ -232,8 +232,9 @@ dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.en
 `leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
 (`take`), opens and gives them to its forms (`keptValues` as first values, `keptTyped` as typed, read in `m-form`'s
 `created`), and a dynamic dialog asks for its screen again. The form started again shows no validation (Quasar's
-`resetValidation` after the emptied fields are drawn, so a required one is not marked Required). Esc or the close button ends
-the run (the entry is dropped). Plain html ignores the attributes.
+`resetValidation` after the emptied fields are drawn, so a required one is not marked Required). The dialog made again opens with
+no opening transition (`reopened`, `m-dialog`'s `instant`: `transition-duration` 0), so it shows as it was, with no flicker, until
+it is closed. Esc or the close button ends the run (the entry is dropped). Plain html ignores the attributes.
 
 **`_openDialog`**: a dialog whose id the screen's query names (`moqui.openDialogAsked`: the `mScreen` parameters of a dynamic
 dialog's or container's screen, else the page's `currentParameters`) opens as it is made, after a transition's answer or from
@@ -249,10 +250,54 @@ same URL again, a keep-open dialog's save, the phone width) draws its forms anew
 the form whose submit the screen answered (the entry row:
 a `form-single` posting to a transition that answers `url="."`), whose field takes the cursor again, so the next line is
 typed at once. The element is the shown control of that name (a drop-down's name is on a hidden select, so its search
-input). A form-list's `focus-field` ("in the first row") is honored by no client.
+input). A form-single's text field a `focus-field` put the cursor in as a screen was drawn (not after its own submit, not in a
+dialog, not a list's row or add row, where the first letter is the entry's) lets
+the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
 
-**A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it on that screen, by the
-screen's path and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`.
+**A form-list's `focus-field`** (plans/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+a first or second row with a transition of its own (`transition-first-row`), else the first data row (its row form's
+`focus-field`, or `name_0` of a multi form), else a last row with its transition (the add row of an entry list); a display in a
+row does not count. A first, second or last row with its transition is an `m-form` of its own (`<list>_last`) whose
+`refocus-field` is the list's `focus-field`, or `*` (its first field) when it has none of that name: after its own save is
+answered with the screen (`formFocus.again`) the cursor goes back there, so the next line is typed at once; it takes no focus
+as the page is drawn. `m-static-form-list` takes `focus-field` and `focus-rows` (the rows that draw the field, in that order)
+and gives the row forms it makes the same.
+
+**A box remembers** (`moqui.boxMemory`): a `container-box` with an id opens as the user left it, by the screen that holds the
+box and the box's id in `localStorage` (`moqui.boxOpen`, the latest 500), over its `initial`. The macros write the holding
+screen as `m-container-box`'s `memory-key` (a short hash of the location of the screen rendering the box, `screenKey`), so a
+record header's box, which the record's screen holds, is remembered across the record's subscreens; without it the key is the
+page's path.
+
+**Home pins and recent records** (plans/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
+home, which the screen's load writes as a section of links (`screen/home_widgets.rs`), so every mode draws them, the terminal
+as a line of links. `<saved-find-pins screen-root="component://my-app/screen/MyApp.xml" link-base=".." under="..."/>`: the
+user's saved finds whose form is in a screen under `screen-root`, by description, each a link with its `formListFindId` and
+the count of rows it gives (`org.moqui.ui.HomeServices.get#SavedFindPins`). The count is the list's own `actions/<form>`
+request with the find, rendered as the user from `screen-root` in a transaction of its own that is rolled back, so the
+list's authorization, entity filters and always-actions apply (a refusal is a pin with no count) and a refusal never marks
+the home's transaction (nor keeps its authorization failure row); the first 12 pins are counted, within 3 s; counts are kept
+60 s per user, active organization and find, in bounded caches with an idle expiry (MoquiDefaultConf.xml). A find whose form
+name in its location is not a plain name has no pin. `<recent-records app="my-app" screen-root="component://my-app/screen/MyApp.xml"
+link-base=".."/>`: the records the user last opened in the app, newest first. The shell posts the record of the screen shown
+(`screenRecord`, from its `m-screen-context`) to `/apps/recentRecord` once for each record and screen, with the screen's
+path under the apps root and its parameters (a peek or tree level and any credential-like name left out); `note#RecentRecord` keeps it in
+`moqui.screen.UserRecentRecord` (written again only after a minute, or when its title or screen changed; the latest 50 per
+user). A record is listed only while its screen still shows it to the user: `get#RecentRecords` renders the screen at its path
+under `screen-root` with its parameters as the user, in the terminal's mode and a transaction rolled back (the screen's own
+authorization, its always-actions, its actions read under the user's entity filters), the leaf and then each level above it on
+its own, at most 6 levels, and lists the record only when a level has its `context`; a level refused shows nothing. Each render
+is fenced (`ec.screen.render`'s `fenced`: the read fence, every writing transition held, so nothing it runs writes, calls out
+or sends) and may only show a screen (`screensOnly`): a stored path that reaches a transition is never rendered, and
+`note#RecentRecord` refuses one the webroot resolves to a transition (`ec.screen.pathTarget`). No entity the client named is
+read, so the list is no oracle of what exists; a refusal keeps no authorization failure row. A record of another organization,
+one deleted, or one behind a screen the user may no longer open is left out; the answers are kept 60 s per user and record,
+and one listing's checks take at most 3 s. Each user reads only their own rows.
+
+**A record's band and action rows** (MR-Upgrade §5.4): the style names `m-record-band` (on a `label`, one line of what the
+record is) and `m-action-row` (on a `container` of the record's buttons) have CSS of their own in `WebrootVue.qvt.css`: the band
+a heading's weight at little more than body size, inset as a box's content; a row a wrapping line of buttons with small gaps,
+rows close under each other; tighter under compact density.
 
 `m-form-list` takes `rows` (a list, or the URL of the rows, else `<current screen>/actions/<name>`), `search`, `list-name`, `action`, `multi`,
 `skip-form`, `skip-header`, `header-form`, `selection` and the buttons, and slots `rowForm` (`fields`, `rowIndex`), `row` (`fields`, `rowIndex`,
@@ -540,8 +585,10 @@ the shell's create; the `?` overlay leaves out a screen key that a binding takes
 while focus is in a text field; unlike them they act in an open dialog (on that dialog's keys). A press is a click on the
 element, so a confirmation, a disabled state and the dialog's opening are the element's own. Plain html writes the key as
 the element's `accesskey` (a link, a submit, a dialog's button, a status-bar's button), and does nothing else. A record
-screen whose form has a `focus-field` starts with the focus in that field, where a screen key is typed into the field: Esc
-or a click outside it first.
+screen whose form has a `focus-field` starts with the focus in that field: while it is empty and untouched (no character
+typed, no click in it, not left and come back to) the screen's keys act there too (`formFocus.placed`), so its first
+character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A field the cursor
+came back to after its own submit (an entry row) and a dialog's field type as always.
 
 **Next and previous record** (`moqui.recordWalk`; plans/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
 div table's `.tbody .tr`, without a modifier) keeps, for the tab (`sessionStorage`), the links at the same place (column
@@ -551,9 +598,15 @@ list components write). A link to the list's own screen (a filter) keeps nothing
 those links (its path, or a subscreen of it, with the link's parameters), the header shows where it is after the
 breadcrumbs (`#m-record-walk`: `5 of 212` between a previous and a next button), and `[` and `]` (the shell's
 `recordPrevious` and `recordNext`, on only then) open the one before and after it on the same subscreen. Past the
-first or last row of the page a message says so: the list's other pages are not asked for. When the links kept are
-fewer than the page's rows (a column whose rows link different screens), "n of m" counts the links kept, not the
-list; fewer than two keep nothing. A screen neither in the walk nor the list as it was (another screen, or the list
+first or last row of the page the list's page before or after is asked for (round 2: `recordWalk.otherPage`, the list's url
+with `pageIndex` in the terminal's render, `renderMode=tui`, whose rows are JSON the shell reads without drawing the screen;
+`recordWalk.fromModel` keeps each row's first link to the same screen) and its last or first record opens, the walk going on
+over that page (its `list` that page's url); a page the server answers as another one, or one with no such record, is a
+message. The list's url is the page's with the list's own query of an in-place sort or find over it (`m-static-form-list`
+writes it on its table as `data-list-query`; `recordWalk.listOf`), so the other pages come in the order shown. When the links kept are fewer than the page's rows (a column whose rows link different screens), "n of m" counts
+the links kept, not the list, and no other page is asked for; fewer than two keep nothing. A walk also starts from the peek
+pane's Open full (the page's rows by their peek key, when every row has one) and from a row of a palette group the server answered (a find, as
+Marble's record codes: the group's rows to the same screen, `moqui.shellPalette.walkOf`). A screen neither in the walk nor the list as it was (another screen, or the list
 filtered, sorted or paged; the list's `peekId` and `treeLevel`, which it writes into its own URL, do not count) drops the walk,
 and so do a sign-out (`moqui.beforeLogoutHooks`) and a session the server ended or that expired (a 401: `moqui.handleAjaxError`
 and the re-login dialog). A screen needs nothing
@@ -564,16 +617,19 @@ declared. Plain html has no such keys.
 tabindex: the macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) and `m-form-list` and `m-static-form-list` write `tabindex="0"` on
 the first row and `-1` on the others, a row focused by a click or Tab becomes the one Tab comes back to (the shell's `focusin`,
 `listKeys.rove`), and a key moves the focus. After a list component draws its rows again (a sort, a page, a fetch) it keeps
-exactly one row at `0` (`listKeys.settle`: the focused row, else the first). A focused row is described by a hidden hint of
-its keys (`aria-describedby`, `labels.listKeysHint`); it has no `aria-selected`, which needs grid roles the div tables do not
-have (the selection check box says it). The focus ring is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on the row
-itself, so the browser scrolls it into view, `:focus-visible` draws its ring (a line above and below its cells), a screen
-reader reads the row, and Tab goes on into its links and fields; the div tables have no grid roles for an active descendant,
-and the Quasar controls in a row take the focus themselves. While a row itself has the focus (never a field or a control in
+exactly one row at `0` (`listKeys.settle`: the focused row, else the first). The div tables are grids (round 2):
+`role="grid"` on the table, `rowgroup` on its head and body, `row` on each row, `columnheader` and `gridcell` on the cells, in
+the macros and `m-static-form-list` (`m-form-list`, whose cells are a `.qvue`'s, has none); the row the keys act on, the one at
+tabindex 0, is `aria-selected="true"` and the others `false` (`listKeys.mark`), while the selection check box says what is
+selected. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
+is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on
+the row itself, so the browser scrolls it into view, `:focus-visible` draws its ring (a line above and below its cells), a
+screen reader reads the row, and Tab goes on into its links and fields; the Quasar controls in a row take the focus
+themselves. While a row itself has the focus (never a field or a control in
 it): Up and Down, or `k` and `j`, move to the row before and after; Home and End to the first and last; Enter opens the row
 (the link in the cell of the list's `row-open-field`, which the macros mark `data-row-open`, or that cell's button when the
 link posts, a hidden-form-link, its confirmation asked; else its first link to another screen, a link to this screen's path
-or under it, a transition, not counting; else its first link; with none it edits); `e` edits it (its first field, for a list
+or under it, a transition, not counting; else its first link; with none it edits; with nothing to open or edit a message says so, `labels.listNothingToOpen`, as the terminal's); `e` edits it (its first field, for a list
 with a `transition`; else its edit dialog, else its edit link, an action whose dialog id or text has the word edit or update,
 `EditDialog`, `Edit_3`, "Update item"; else the button of its first dialog, `data-dialog-id`); Space selects it (`row-selection`'s check box); `f` goes to the list's find (the
 first find field of its head, else its Find Options dialog, `<list>_hdialog`). The keys are tried last of all

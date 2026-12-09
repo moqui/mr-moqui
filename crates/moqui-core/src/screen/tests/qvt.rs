@@ -1928,12 +1928,12 @@ fn form_list_views_and_the_markdown_view() {
         "'groups':[{'field':'owner','label':'owner','columns':[],'flow':{}},{'field':'stage','label':'Stage'}]",
         "'allRows':true,'rowsUrl':'/actions/Grouped','listName':'taskList','maxRows':50",
         r#":peek="{'url':'/open','parameters':{},'keyField':'taskId'}""#,
-        r#"<div class="tr" data-row="0" tabindex="0">"#,
+        r#"<div role="row" class="tr" data-row="0" tabindex="0" aria-selected="true">"#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
     assert!(
-        out.contains(r#"<div class="tr" tabindex="0"><m-form name="Tasks_0""#),
+        out.contains(r#"<div role="row" class="tr" tabindex="0" aria-selected="true"><m-form name="Tasks_0""#),
         "no index without a peek-url: {out}"
     );
     // view-tree: its settings (the columns less the roll-up, the roll-up's title, the transitions), the rows' parent, child count
@@ -1947,7 +1947,7 @@ fn form_list_views_and_the_markdown_view() {
         "'transition':'/moveTask'",
         "{'nodeId':'N2','label':'Sign-in','parentId':'N1','kids':0,'totalPoints':8}",
         r#"<template v-slot:tree_1="mqTree"><m-form name="Outline_t1" id="Outline_t1" action="/open""#,
-        r#"<div class="td"><div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">"#,
+        r#"<div role="gridcell" class="td"><div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">"#,
         r#"<m-text-line id="Outline_points_t1""#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
@@ -2012,7 +2012,9 @@ fn a_row_selection_condition_and_a_view_move_condition_turn_them_off() {
         );
         // the rows as a list's with no row-selection: the row's form first
         assert!(
-            off.contains(&format!(r#"<div class="tr" tabindex="0"><m-form name="{name}_0""#)),
+            off.contains(&format!(
+                r#"<div role="row" class="tr" tabindex="0" aria-selected="true"><m-form name="{name}_0""#
+            )),
             "{off}"
         );
     }
@@ -2324,8 +2326,11 @@ fn a_shortcut_marks_its_element_and_shows_its_key() {
 fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
     let out = render_mode("entry", "", "qvt", &[]);
     for expected in [
-        r#"<div class="tr" tabindex="0">"#,
-        r#"<div class="tr" tabindex="-1">"#,
+        // a grid: its rows and cells by their roles, the row the keys act on aria-selected (round 2)
+        r#"<div role="grid" class="table q-table" id="Lines_table""#,
+        r#"<div role="row" class="tr" tabindex="0" aria-selected="true">"#,
+        r#"<div role="row" class="tr" tabindex="-1" aria-selected="false">"#,
+        r#"<div role="rowgroup" class="tbody">"#,
         r#"<m-container-dialog id="AddLineDialog""#,
         r#"keep-open keep-values="partyId, fromDate">"#,
         r#"<m-dynamic-dialog id="QuickAdd""#,
@@ -2358,6 +2363,42 @@ fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(!out[once..].split('>').next().unwrap_or("").contains("keep-"), "{out}");
     assert_compiles(&["entry".to_string()], std::slice::from_ref(&out));
+}
+
+/// A form-list's `focus-field` (plans/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+/// the first data row's form (Counts) or, when only the add row takes input in it, that row's form (Lines); an add row whose
+/// form does not have it comes back to it, or to its first field, after its own save (`refocus-field`).
+#[test]
+fn a_list_focus_field_goes_to_the_first_row_that_takes_it_and_an_add_row_comes_back_to_it() {
+    let out = render_mode("entry-list", "", "qvt", &[]);
+    let tag = |id: &str| {
+        let at = out
+            .find(&format!(r#"<m-form name="{id}""#))
+            .unwrap_or_else(|| panic!("{id} in {out}"));
+        out[at..].split('>').next().unwrap_or("").to_string()
+    };
+    assert!(tag("Lines_last").contains(r#"focus-field="productId""#), "{out}");
+    assert!(!tag("Lines_last").contains("refocus-field"), "{out}");
+    assert!(!tag("Lines_0").contains("focus-field"), "{out}");
+    assert!(tag("Counts_0").contains(r#"focus-field="quantity""#), "{out}");
+    assert!(!tag("Counts_1").contains("focus-field"), "{out}");
+    assert!(tag("Counts_last").contains(r#"refocus-field="quantity""#), "{out}");
+    assert_eq!(out.matches(r#" focus-field="#).count(), 2, "{out}");
+    // a box with an id is remembered by the screen that holds it: a hash of its location, the same each render
+    let memory = |out: &str| {
+        let at = out
+            .find(r#"<m-container-box id="Notes""#)
+            .unwrap_or_else(|| panic!("{out}"));
+        let tag = out[at..].split('>').next().unwrap_or("").to_string();
+        tag.split("memory-key=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(memory(&out).starts_with('s') && memory(&out).len() > 2, "{out}");
+    assert_eq!(memory(&out), memory(&render_mode("entry-list", "", "qvt", &[])));
+    assert_compiles(&["entry-list".to_string()], std::slice::from_ref(&out));
 }
 
 /// F1 (plans/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box

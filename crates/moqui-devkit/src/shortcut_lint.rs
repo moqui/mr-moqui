@@ -16,8 +16,16 @@
 //! `container-dialog`, a `dynamic-dialog` or a `submit`, or a key of a `status-bar`'s `shortcuts`, that never acts. It
 //! is not one character, it takes a key the clients keep ([`moqui_lib::shortcut::RESERVED`]), it is in a form-list row,
 //! where it is left out, or an earlier element of the same scope (the screen, a dialog, a button menu) has the key.
+//!
+//! Across files ([`across`], round 2 of the plan): a screen draws with the screens above it in its path (a record's header
+//! screen above each of its subscreens), and the browser's screen keys are those of the whole page, the first of a key
+//! acting; so a screen's key that a screen above it (its parent by directory, `Order.xml` over `Order/Items.xml`, or by a
+//! `subscreens-item` location) also has is reported on the screen below, where it never acts in the browser. A parent counts
+//! only when it draws its subscreens (`subscreens-active` or `subscreens-panel`; one that does not opens them alone, as a
+//! dynamic dialog's screen), and a `standalone="true"` screen is drawn alone: nothing above it counts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use moqui_lib::node::MNode;
 
@@ -35,6 +43,142 @@ struct Scope {
 pub(crate) fn scan(root: &MNode, out: &mut Vec<(u32, String)>) {
     let mut seen = BTreeMap::new();
     walk(root, &Scope::default(), false, &mut seen, out);
+}
+
+/// The keys of a screen's own scope that act (one character, not reserved, not in a list row, the first of each), with
+/// their lines: what the page has of this screen, for [`across`].
+pub(crate) fn screen_keys(root: &MNode) -> Vec<(char, u32)> {
+    let mut seen = BTreeMap::new();
+    let mut ignored = Vec::new();
+    walk(root, &Scope::default(), false, &mut seen, &mut ignored);
+    seen.into_iter()
+        .filter(|((scope, _), _)| *scope == Scope::default())
+        .map(|((_, key), line)| (key, line))
+        .collect()
+}
+
+/// The `location`s of a screen's `subscreens-item`s.
+pub(crate) fn subscreen_locations(root: &MNode) -> Vec<String> {
+    let mut out = Vec::new();
+    for child in root.child_iter() {
+        if child.name() == "subscreens" {
+            for item in child.child_iter() {
+                if item.name() == "subscreens-item" {
+                    if let Some(location) = item.attribute("location").filter(|location| !location.is_empty()) {
+                        out.push(location);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One screen file for [`across`]: its path, its screen keys and its `subscreens-item` locations, whether it draws its
+/// subscreens in itself, and whether it is drawn alone (`standalone="true"`).
+pub(crate) struct ScreenKeys<'a> {
+    pub path: &'a Path,
+    pub keys: &'a [(char, u32)],
+    pub subscreens: &'a [String],
+    pub draws_subscreens: bool,
+    pub standalone: bool,
+}
+
+/// Whether a screen draws its subscreens in itself: its widgets hold a `subscreens-active` or `subscreens-panel`.
+pub(crate) fn draws_subscreens(root: &MNode) -> bool {
+    fn holds(node: &MNode) -> bool {
+        node.child_iter().any(|child| {
+            let name = child.name();
+            name == "subscreens-active" || name == "subscreens-panel" || holds(&child)
+        })
+    }
+    root.child_iter()
+        .filter(|child| child.has_name("widgets"))
+        .any(|widgets| holds(&widgets))
+}
+
+/// The keys of each screen that a screen drawn above it on the same page also has: (file index, line, detail).
+pub(crate) fn across(files: &[ScreenKeys<'_>]) -> Vec<(usize, u32, String)> {
+    let index: BTreeMap<&Path, usize> = files.iter().enumerate().map(|(at, file)| (file.path, at)).collect();
+    // a component's directory by its name (`.../<name>/screen/...`), for component:// locations
+    let mut components: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for file in files {
+        let parts: Vec<_> = file.path.components().collect();
+        if let Some(at) = parts.iter().rposition(|part| part.as_os_str() == "screen") {
+            if at > 0 {
+                let dir: PathBuf = parts[..at].iter().collect();
+                let name = parts[at - 1].as_os_str().to_string_lossy().into_owned();
+                components.entry(name).or_insert(dir);
+            }
+        }
+    }
+    // each screen's parents: the screen whose directory holds it, and each screen that names it in a subscreens-item
+    let mut parents: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); files.len()];
+    for (at, file) in files.iter().enumerate() {
+        if let (Some(dir), Some(_)) = (file.path.parent(), file.path.file_name()) {
+            if let Some(&parent) = index.get(dir.with_extension("xml").as_path()) {
+                if parent != at && files[parent].draws_subscreens && !file.standalone {
+                    parents[at].insert(parent);
+                }
+            }
+        }
+        for location in file.subscreens {
+            let Some(rest) = location.strip_prefix("component://") else {
+                continue;
+            };
+            let Some((name, inner)) = rest.split_once('/') else {
+                continue;
+            };
+            if let Some(&child) = components
+                .get(name)
+                .and_then(|dir| index.get(dir.join(inner).as_path()))
+            {
+                if child != at && file.draws_subscreens && !files[child].standalone {
+                    parents[child].insert(at);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (at, file) in files.iter().enumerate() {
+        if file.keys.is_empty() {
+            continue;
+        }
+        // every screen above this one, nearest first (breadth first), each once
+        let mut above = Vec::new();
+        let mut queue: std::collections::VecDeque<usize> = parents[at].iter().copied().collect();
+        let mut seen = BTreeSet::from([at]);
+        while let Some(next) = queue.pop_front() {
+            if seen.insert(next) {
+                above.push(next);
+                queue.extend(parents[next].iter().copied());
+            }
+        }
+        for (key, line) in file.keys {
+            if let Some((other, other_line)) = above.iter().find_map(|&up| {
+                files[up]
+                    .keys
+                    .iter()
+                    .find(|(own, _)| own == key)
+                    .map(|(_, line)| (up, *line))
+            }) {
+                let name = files[other]
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                out.push((
+                    at,
+                    *line,
+                    format!(
+                        "shortcut=\"{key}\": {name} line {other_line}, a screen above this one on the same page, has the key; in the \
+                         browser the first on the page acts (choose another, or one key for one action across the app)"
+                    ),
+                ));
+            }
+        }
+    }
+    out
 }
 
 fn walk(

@@ -70,6 +70,15 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="ShellIndicatorServicesALL" userGroupId="ALL_USERS" artifactGroupId="ShellIndicatorServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
+    <!-- An app home's pins and recent records (HomeServices, the saved-find-pins and recent-records widgets, the /recentRecord
+        transition): every signed-in user, for their own rows; not inheritable, so a pin's count renders the list as the user and a
+        recent record is read again by the user's own authorization -->
+    <moqui.security.ArtifactGroup artifactGroupId="HomeWidgetServices" description="An app home's pins and recent records"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="HomeWidgetServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"
+            artifactName="org\.moqui\.ui\.HomeServices\..*"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="HomeWidgetServicesALL" userGroupId="ALL_USERS" artifactGroupId="HomeWidgetServices"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+
     <!-- Special Permissions -->
     <!-- An outside user (an app's client contacts, a vendor's or partner's users): no room bound to a record (not as a
         member either), no public room but as a member, no other user's presence, no records drive (screens, WebDAV, SFTP),

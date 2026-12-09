@@ -42,6 +42,12 @@ pub enum Purpose {
     Palette,
     /// The title line's counters.
     Counts,
+    /// The title line's chips (`/shellIndicators`).
+    Indicators,
+    /// A record shown, kept as one the user last opened (`/apps/recentRecord`); its answer is not read.
+    RecentRecord,
+    /// The page before or after of the list a record walk is over (`[` or `]` past the page).
+    WalkPage,
     /// A tree node's children, by tree id and node path.
     Tree(String),
     /// A user preference written (the drawer's state).

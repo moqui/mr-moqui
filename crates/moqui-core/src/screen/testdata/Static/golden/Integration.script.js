@@ -98,7 +98,10 @@ return function render(_ctx, _cache) {
       "list-name": "rows"
     }, {
       header: _withCtx((hs) => [
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -107,7 +110,10 @@ return function render(_ctx, _cache) {
             ])
           ])
         ]),
-        _createElementVNode("div", { class: "th text-left" }, [
+        _createElementVNode("div", {
+          role: "columnheader",
+          class: "th text-left"
+        }, [
           _createElementVNode("div", null, [
             _createElementVNode("div", { class: "form-title" }, [
               _createElementVNode("span", {
@@ -119,8 +125,10 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
+          role: "row",
           class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
-          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1,
+          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 'true' : 'false'
         }, [
           _createVNode(_component_m_form, {
             name: 'Rows_'+_ctx.rowIndex,
@@ -130,7 +138,10 @@ return function render(_ctx, _cache) {
             "fields-initial": {'id':_ctx.$mq.dflt(_ctx.$scope['mqPlain_4773273dff14d0c'],_ctx.$mq.str(_ctx.$scope['id'])),'id_display':_ctx.$mq.str(_ctx.$scope['id']),'day':((_ctx.id === 'first')?_ctx.$mq.dflt(_ctx.$scope['mqPlain_e5514715cc65b7d9'],_ctx.$mq.str(_ctx.$scope['day'])):_ctx.$mq.dflt(_ctx.$scope['mqPlain_20ecdbf086bf711'],_ctx.$mq.str(_ctx.$scope['day']))),'day_display':_ctx.$mq.str(_ctx.$scope['day']),'clock':_ctx.$mq.dflt(_ctx.$scope['mqPlain_3b04c76509151957'],_ctx.$mq.str(_ctx.$scope['clock'])),'moquiFormName':'Rows','pageIndex':_ctx.$mq.str(_ctx.$scope['pageIndex']||0)}
           }, {
             default: _withCtx((formProps) => [
-              _createElementVNode("div", { class: "td" }, [
+              _createElementVNode("div", {
+                role: "gridcell",
+                class: "td"
+              }, [
                 _createElementVNode("div", { class: "form-group" }, [
                   _createVNode(_component_m_display, {
                     name: "id",
@@ -142,7 +153,10 @@ return function render(_ctx, _cache) {
                   }, null, 8, ["id", "modelValue", "onUpdate:modelValue", "display", "fields"])
                 ])
               ]),
-              _createElementVNode("div", { class: "td" }, [
+              _createElementVNode("div", {
+                role: "gridcell",
+                class: "td"
+              }, [
                 ((_ctx.id === 'first'))
                   ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [], 64))
                   : (_openBlock(), _createElementBlock("div", {
@@ -162,7 +176,7 @@ return function render(_ctx, _cache) {
             ]),
             _: 1
           }, 8, ["name", "id", "disable", "fields-initial"])
-        ], 10, ["tabindex"])
+        ], 10, ["tabindex", "aria-selected"])
       ]),
       _: 1
     }, 8, ["disable"])

@@ -48,6 +48,22 @@ pub struct KeyPress {
 }
 
 impl KeyPress {
+    /// A capital letter typed alone (no Ctrl or Alt) as its small letter: what Caps Lock with the letter is, which a
+    /// terminal does not tell from Shift with it. None for any other key.
+    pub fn capital_alone(&self) -> Option<Self> {
+        let Key::Char(ch) = self.key else {
+            return None;
+        };
+        if self.ctrl || self.alt || !ch.is_uppercase() {
+            return None;
+        }
+        let mut lower = ch.to_lowercase();
+        let (Some(small), None) = (lower.next(), lower.next()) else {
+            return None;
+        };
+        (small != ch).then(|| Self::plain(Key::Char(small)))
+    }
+
     pub fn plain(key: Key) -> Self {
         Self {
             key,

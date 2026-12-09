@@ -126,6 +126,14 @@ const $whole = (value) => {
     return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
 };
 const $uid = (id) => sri.uniqueId(String(id));
+// The key a box's open or closed state is remembered by (ScreenQvt.js screenKey): the screen rendering now, which holds the box,
+// not the leaf; a short hash of its location.
+const $screenKey = () => {
+    const $location = String((sri.getActiveScreenDef() || {}).location || "");
+    let $hash = 0x811c9dc5;
+    for (let $i = 0; $i < $location.length; $i++) $hash = Math.imul($hash ^ $location.charCodeAt($i), 0x01000193) >>> 0;
+    return $location ? "s" + $hash.toString(36) : "";
+};
 // What an icon-only link or button is called in a terminal, where an icon cannot be drawn: its tooltip, else a word for the
 // icon (fa-trash is Delete), else the icon's last name.
 const $iconLabel = (icon, tooltip) => {
@@ -1156,6 +1164,76 @@ try {
         }
         return code;
     };
+    // A form-list's first, second and last row with a transition of its own (an add row): a form after the list, its fields
+    // on one row under their column titles, posting to that transition with the map-*-row values, as qvt's <list>_last form.
+    // focusRow names the row the list's focus-field is in (the cursor goes there as the screen is drawn); after its own save
+    // the cursor comes back to that field, else to the row's first field (focusField of the form node).
+    const specialRowCode = (node, kind, focusRow) => {
+        const tag = kind + "-row-field";
+        const transition = attr(node, "transition-" + kind + "-row");
+        const rowFields = childrenNamed(node, "field").filter((field) => attr(field, "hide") !== "true" &&
+            (child(field, tag) || { children: [] }).children.some((widget) => !notWidget(widget)));
+        if (!transition || !rowFields.length) return "";
+        const listName = formNameOf(node);
+        const formName = (attr(node, "name") || listName) + "_" + kind;
+        const focusName = attr(node, "focus-field") || "";
+        const firstInput = rowFields.find((field) => child(field, tag).children.some((widget) => !notWidget(widget) &&
+            !["hidden", "display", "display-entity", "label", "link", "image", "submit", "reset"].includes(widget.name)));
+        const backTo = focusName && rowFields.some((field) => attr(field, "name") === focusName) ? focusName : firstInput ? attr(firstInput, "name") : "";
+        let fieldsCode = "";
+        let hiddenCode = "";
+        rowFields.forEach((field) => {
+            const sub = child(field, tag);
+            const name = attr(field, "name") || "field";
+            let own = S.setCode(sub);
+            let hidden = "";
+            sub.children.forEach((widget) => {
+                if (notWidget(widget)) return;
+                if (widget.name === "hidden") {
+                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")});\n`;
+                    return;
+                }
+                const expr = fieldObject(field, sub, widget, { idExpr: `$uid(${jsString(fieldIdOf(field) + "." + kind)})` });
+                own += expr ? `{
+    const $f = ${expr};
+    if ($f) {
+        ${has(sub, "title") ? "" : `$f.title = ${fieldTitleExpr(field)};`}
+        $emit($f);
+        if (!$focusId && $f.name === ${jsString(focusName)}) $focusId = $f.id;
+    }
+}
+` : emitWidget(field, sub, widget);
+            });
+            fieldsCode += ownContext(fieldHasSet(field), own);
+            if (hidden) hiddenCode += ownContext(fieldHasSet(field), S.setCode(sub) + hidden);
+        });
+        return `{
+    sri.pushSingleFormMapContext(${jsString(attr(node, "map-" + kind + "-row") || "")});
+    try {
+        const $made = sri.makeUrlByType(${jsString(transition)}, "transition", null, "false");
+        if ($made && !$made.getDisableLink()) {
+            const $hidden = [];
+            const $hiddenMap = Object.assign({}, $made.getParameterMap() || {}, sri.getFormHiddenParameters(${listLit(node)}) || {});
+            $hiddenMap.moquiFormName = ${jsString(attr(node, "name") || "")};
+            $hiddenMap.pageIndex = String(ec.context.get("pageIndex") || "0");
+            for (const $key of Object.keys($hiddenMap)) {
+                const $value = $hiddenMap[$key];
+                if ($value == null || $value === "" || $secret.has(String($key).toLowerCase())) continue;
+                $hidden.push({name:String($key),value:String($value)});
+            }
+            ${hiddenCode}let $focusId = "";
+            $openChildren({t:"form",id:$uid(${jsString(listName + "." + kind)}),name:${jsString(formName)},kind:"single",excludeEmptyFields:false,transitionUrl:$made.url || "",domId:(String(${exprNoL10n(attr(node, "name"))} ?? "") + $sec() + ${jsString("_" + kind)}),writes:$writes($made),method:"post",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""${backTo ? `,focusField:${jsString(backTo)}` : ""}});
+            $openChildren({t:"row",id:$uid(${jsString(listName + "." + kind + ".row")})});
+            ${fieldsCode}$closeChildren();
+            $closeChildren();
+            ${focusRow === kind ? "if ($focusId) sri.setFocusField($focusId);\n            " : ""}}
+    } finally {
+        sri.popContext();
+    }
+}
+`;
+    };
+
     const formList = stmt((node) => {
         const name = formNameOf(node);
         const formName = attr(node, "name");
@@ -1185,6 +1263,16 @@ try {
         const hasForm = !!attr(node, "transition") && attr(node, "skip-form") !== "true";
         const multi = hasForm && attr(node, "multi") === "true";
         const list = { hasForm, multi, openField: attr(node, "row-open-field") };
+        // the focus-field's row: a first or second add row that draws it, else the list (its rows are edited in their own
+        // scope, so the cursor goes to the list), else a last add row; the add rows are forms after the list
+        const focusName = attr(node, "focus-field") || "";
+        const drawsIn = (kind) => !!attr(node, "transition-" + kind + "-row") && fields.some((field) => attr(field, "name") === focusName && S.takesInput(field, kind + "-row-field"));
+        const inRows = fields.some((field) => attr(field, "name") === focusName && S.takesInput(field));
+        const focusRow = !focusName ? "" : drawsIn("first") ? "first" : drawsIn("second") ? "second" : inRows ? "r" : drawsIn("last") ? "last" : "";
+        const focusListCode = focusRow === "r" ? `        if ($info.count > 0) sri.setFocusField($list.id);
+` : "";
+        const specialRows = ["first", "second", "last"].map((kind) => specialRowCode(node, kind, focusRow)).filter((code) => code)
+            .map((code) => code.replace(/^/gm, "        ")).join("");
         const formCode = hasForm ? `let $listForm = false;
         let $transitionUrl = "";
         let $listWrites = false;
@@ -1515,7 +1603,7 @@ try {
         ${aiOffNames(fields).length ? `if ($isAgent()) $list.aiOff = ${JSON.stringify(aiOffNames(fields))};
         ` : ""}${selection ? `${selectCondition ? "if ($selOn) " : ""}$list.rowSelection = {idField:${jsString(selectIdField)},parameter:${jsString(attr(selection, "parameter") || selectIdField)}${attr(selection, "list-mode") ? `,listMode:${jsString(attr(selection, "list-mode"))}` : ""}};
         ` : ""}${listFormBlock}${savedFindsBlock}${selectColumnsBlock}${exportsBlock}${viewsBlock}$emit($list);
-${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
+${focusListCode}${specialRows}${actionDialogs ? "        " + ifSelOn(actionDialogs) : ""}    } finally {
         sri.safeCloseList($info);
     }
 }
@@ -1739,7 +1827,7 @@ $closeRender();
             const header = child(node, "box-header");
             const title = header ? attr(header, "title") : "";
             const body = node.children.filter((kid) => kid.name !== "box-toolbar").map((kid) => kid.source || "").join("");
-            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}});
+            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
 ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren();
 `;
             // a condition is the host's, as a section's (sri.checkCondition); one that failed is an error node in the box's place
@@ -1911,7 +1999,7 @@ ${items}$closeChildren();
             `$emit({t:"placeholder",id:$uid(${jsString(idOf(node))}),text:"include-content",url:String(${S.expandNoL10nExpr(attr(node, "location") || "")} || "")});\n`)
     };
 
-    // Elements a form, link or list macro reads for itself, and elements the terminal does not draw (context).
+    // Elements a form, link or list macro reads for itself, and elements the terminal does not draw.
     const formInternals = [
         "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
@@ -1919,8 +2007,7 @@ ${items}$closeChildren();
         "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
-        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree",
-        "context"
+        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"
     ];
     // chatter and record-files (IronStone R5), as the qvt client loads them: the subscreen the theme names
     // (STRT_CHATTER_SCREEN, STRT_RECORD_FILES_SCREEN) under the current app root, with the record, in a dynamic container,
@@ -1949,6 +2036,16 @@ ${items}$closeChildren();
 }
 `);
     const macros = Object.assign({}, T.noops(formInternals), overrides);
+    // The screen's record (the context element, as qvt's m-screen-context): not drawn; the terminal's quick create takes it,
+    // as the browser's + menu does (recordEntity, recordId, recordTitle), and offers the kinds that need a record. With no
+    // entity or id (an expression that comes to nothing) nothing is sent.
+    macros.context = stmt((node) => `{
+    const $value = (text) => (text && text !== "null" ? String(text) : "");
+    const $entity = $value(${S.expandNoL10nExpr(attr(node, "record-entity") || "")});
+    const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
+    if ($entity && $record) $emit({t:"context",id:$uid(${jsString(idOf(node))}),entity:$entity,record:$record,title:${attr(node, "title") ? `$value(${S.expandExpr(attr(node, "title"))})` : '""'}});
+}
+`);
     macros.chatter = stmt(recordPanel("STRT_CHATTER_SCREEN"));
     macros["record-files"] = stmt(recordPanel("STRT_RECORD_FILES_SCREEN"));
     const unnamed = S.allElements.filter((name) => !macros[name]);

@@ -27,6 +27,7 @@ pub(super) static SCREEN: HostClass = HostClass {
     methods: &[
         method!("ec.screen", "isRenderModeValid", [Text], is_render_mode_valid),
         method!("ec.screen", "render", [Value], None, render),
+        method!("ec.screen", "pathTarget", [Text, Text], path_target),
         method!("ec.screen", "testRender", [Value], None, test_render),
         method!(
             "ec.screen",
@@ -168,7 +169,9 @@ fn is_render_mode_valid(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.screen.render(options)`: `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone,
-/// parameters}` to `{status, contentType, text}`. The render runs in this execution context.
+/// parameters, fenced, screensOnly}` to `{status, contentType, text}`. The render runs in this execution context.
+/// `fenced` runs it under the read fence with every writing transition held (as an agent's render: nothing it runs may
+/// write or reach outside); `screensOnly` answers 404 for a path whose target is a transition, which then runs nothing.
 fn render(call: &mut Call<'_>) -> Result<Ret, HostError> {
     {
         let options = options_of(call, "ec.screen.render needs an options map")?;
@@ -208,6 +211,20 @@ fn render(call: &mut Call<'_>) -> Result<Ret, HostError> {
         if !text("renderMode").is_empty() {
             render = render.render_mode(text("renderMode"));
         }
+        if options
+            .get("fenced")
+            .is_some_and(|value| matches!(value, Value::Bool(true)))
+        {
+            render = render
+                .transition_gate(crate::screen::TransitionGate::Hold)
+                .write_fence(true);
+        }
+        if options
+            .get("screensOnly")
+            .is_some_and(|value| matches!(value, Value::Bool(true)))
+        {
+            render = render.screens_only(true);
+        }
         let output = render.render().map_err(|err| HostError::message(err.message()))?;
         let mut result = indexmap::IndexMap::default();
         result.insert("status".to_string(), Value::I32(i32::from(output.status)));
@@ -219,6 +236,33 @@ fn render(call: &mut Call<'_>) -> Result<Ret, HostError> {
         result.insert("bytes".to_string(), Value::Bytes(output.body));
         Ok(Ret::Value(Value::Map(result)))
     }
+}
+
+/// `ec.screen.pathTarget(rootScreen, path)`: what `path` (screen names joined by `/`) reaches under the root screen (the
+/// webroot's when empty): `"screen"`, `"transition"` or `"file"`, or null when it does not resolve. Reads screen definitions
+/// only; no authorization is checked and nothing runs.
+fn path_target(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let root = call.text(0).unwrap_or_default();
+    let path = call.text(1).unwrap_or_default();
+    let root = if root.is_empty() {
+        crate::screen::ROOT_SCREEN.to_string()
+    } else {
+        root.to_string()
+    };
+    let names: Vec<String> = path
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    let factory = with_ec(|ec| Arc::clone(ec.factory()))?;
+    Ok(
+        match crate::screen::ScreenUrlInfo::resolve(&factory, &root, &names, 0) {
+            Ok(info) if info.target_transition_name.is_some() => Ret::Value(Value::string("transition")),
+            Ok(info) if info.file_resource.is_some() => Ret::Value(Value::string("file")),
+            Ok(_) => Ret::Value(Value::string("screen")),
+            Err(_) => Ret::Value(Value::Null),
+        },
+    )
 }
 
 fn mime_type_by_mode(call: &mut Call<'_>) -> Result<Ret, HostError> {

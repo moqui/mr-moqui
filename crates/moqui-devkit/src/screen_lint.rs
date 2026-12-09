@@ -297,6 +297,13 @@ pub struct FileReport {
     /// Screen action keys (`shortcut`) that never act: not one character, a key the clients keep, in a form-list row,
     /// or the second of a key in its scope ([`crate::shortcut_lint`]). A warning.
     pub shortcut_findings: Vec<(u32, String)>,
+    /// The keys of the screen's own scope that act, and its `subscreens-item` locations: read across the files
+    /// ([`crate::shortcut_lint::across`]) for a key a screen above it on the same page has.
+    pub(crate) screen_keys: Vec<(char, u32)>,
+    pub(crate) subscreen_locations: Vec<String>,
+    /// It draws its subscreens in itself (`subscreens-active`, `subscreens-panel`), and it is drawn alone (`standalone`).
+    pub(crate) draws_subscreens: bool,
+    pub(crate) standalone: bool,
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
@@ -691,7 +698,29 @@ fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
             report.files.push(file);
         }
     }
+    across_files(&mut report.files);
     Ok(report)
+}
+
+/// The checks that read more than one file: a screen key a screen above on the same page has ([`crate::shortcut_lint::across`]).
+pub(crate) fn across_files(files: &mut [FileReport]) {
+    let found = {
+        let keys: Vec<crate::shortcut_lint::ScreenKeys<'_>> = files
+            .iter()
+            .map(|file| crate::shortcut_lint::ScreenKeys {
+                path: &file.path,
+                keys: &file.screen_keys,
+                subscreens: &file.subscreen_locations,
+                draws_subscreens: file.draws_subscreens,
+                standalone: file.standalone,
+            })
+            .collect();
+        crate::shortcut_lint::across(&keys)
+    };
+    for (at, line, detail) in found {
+        files[at].shortcut_findings.push((line, detail));
+        files[at].shortcut_findings.sort_by_key(|(line, _)| *line);
+    }
 }
 
 /// The screen lint of one file's text (an editor's unsaved buffer, or a file on disk): `None` when its root is not a
@@ -720,6 +749,13 @@ fn scan_screen_text(
         malformed_comments: moqui_lib::node::malformed_comments(text),
         ..FileReport::default()
     };
+    // an app home's widgets are read as the sections they stand for, as the screen's load writes them; an attribute
+    // not of its form is the load's error
+    if moqui_core::screen::home_widgets::has_home_widgets(&root) {
+        if let Err(err) = moqui_core::screen::home_widgets::expand(&root, &file.path.display().to_string()) {
+            file.generated_errors.push((root.line(), err.to_string()));
+        }
+    }
     scan_node(&root, false, &mut file);
     scan_widgets(&root, names, opaque, &mut file);
     let xsd_dir = moqui_core::context::framework_dir().join("xsd");
@@ -738,6 +774,12 @@ fn scan_screen_text(
     scan_plain_screen_links(&root, &mut file);
     scan_form_field_names(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
+    if root.has_name("screen") {
+        file.screen_keys = crate::shortcut_lint::screen_keys(&root);
+        file.subscreen_locations = crate::shortcut_lint::subscreen_locations(&root);
+        file.draws_subscreens = crate::shortcut_lint::draws_subscreens(&root);
+        file.standalone = root.attribute_is("standalone", "true");
+    }
     // a template's sections are included into screens, which render its browser-only parts in place: they go on the TUI
     // worklist as its own (no includer's file holds them); its anchors are its includers'
     if root.has_name("screen") {

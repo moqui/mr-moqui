@@ -174,7 +174,7 @@ pub enum PromptThen {
 
 /// The shared shell publishes browser links; terminal screens live under the matching apps mount.
 /// Only the local Material root changes, leaving other mounts, relative links and outside addresses intact.
-pub(super) fn terminal_url(url: &str) -> String {
+pub(crate) fn terminal_url(url: &str) -> String {
     match url.strip_prefix("/qapps") {
         Some(rest) if rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#') => {
             format!("/apps{rest}")
@@ -212,6 +212,108 @@ impl Session {
     /// The badge counts, by name.
     pub fn counts(&self) -> &BTreeMap<String, i64> {
         &self.counts
+    }
+
+    /// The title line's chips: the `shell-indicator` providers' answer for the user (Marble's organization).
+    pub fn indicators(&self) -> &[crate::link::Indicator] {
+        &self.indicators
+    }
+
+    /// The screen's record: the last `context` of the levels shown, the leaf's after its parents', as (entity, id,
+    /// title). Quick create sends it, and offers the kinds that need one only while there is one.
+    pub fn screen_record(&self) -> Option<(String, String, String)> {
+        let mut found = None;
+        for model in self.nav.models() {
+            crate::model::walk(&model.c, &mut |node| {
+                if let Node::Context {
+                    entity, record, title, ..
+                } = node
+                {
+                    if !entity.is_empty() && !record.is_empty() {
+                        found = Some((entity.clone(), record.clone(), title.clone()));
+                    }
+                }
+            });
+        }
+        found
+    }
+
+    /// The record of the screen shown is posted once for each record and screen (`/apps/recentRecord`, which keeps it for an
+    /// app home's `recent-records`, as the browser's shell posts it): the screen's path under the apps root and its
+    /// parameters, the client's own state left out.
+    pub(super) fn note_recent_record(&mut self) {
+        let Some((entity, id, title)) = self.screen_record() else {
+            return;
+        };
+        let path = self.path().trim_start_matches('/');
+        let under = path.strip_prefix("apps/").unwrap_or(path).to_string();
+        let key = format!("{entity}\u{1}{id}\u{1}{under}");
+        if under.is_empty() || key == self.recent_key {
+            return;
+        }
+        self.recent_key = key;
+        let parameters: serde_json::Map<String, serde_json::Value> = self
+            .parameters()
+            .iter()
+            .filter(|(name, _)| !["peekId", "treeLevel", "_openDialog", "pageIndex"].contains(&name.as_str()))
+            .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
+            .collect();
+        self.lanes.push(
+            Purpose::RecentRecord,
+            LinkCall::Json {
+                url: "/apps/recentRecord".to_string(),
+                method: "post".to_string(),
+                parameters: BTreeMap::from([
+                    ("recordEntity".to_string(), entity),
+                    ("recordId".to_string(), id),
+                    ("recordTitle".to_string(), title),
+                    ("screenPath".to_string(), under),
+                    (
+                        "screenParameters".to_string(),
+                        serde_json::Value::Object(parameters).to_string(),
+                    ),
+                ]),
+            },
+        );
+    }
+
+    /// The quick create kinds on now: every app's, but one that needs a record while the screen has none.
+    pub(super) fn quick_create_items(&self) -> Vec<crate::link::ShellAction> {
+        let record = self.screen_record().is_some();
+        self.shell
+            .quick_create
+            .iter()
+            .filter(|action| record || !action.requires_record)
+            .cloned()
+            .collect()
+    }
+
+    /// A quick create kind's url with the screen's record as the browser's + menu sends it (`recordEntity`, `recordId`,
+    /// `recordTitle`), so its form starts from the record.
+    pub(super) fn quick_create_url(&self, url: &str) -> String {
+        let Some((entity, id, title)) = self.screen_record() else {
+            return url.to_string();
+        };
+        let mut query = vec![
+            format!("recordEntity={}", encode(&entity)),
+            format!("recordId={}", encode(&id)),
+        ];
+        if !title.is_empty() {
+            query.push(format!("recordTitle={}", encode(&title)));
+        }
+        let (path, fragment) = url
+            .split_once('#')
+            .map_or((url, ""), |(path, fragment)| (path, fragment));
+        let joined = format!(
+            "{path}{}{}",
+            if path.contains('?') { "&" } else { "?" },
+            query.join("&")
+        );
+        if fragment.is_empty() {
+            joined
+        } else {
+            format!("{joined}#{fragment}")
+        }
     }
 
     /// The last messages, oldest first.
@@ -296,7 +398,14 @@ impl Session {
                 rows.push(row("Recent", &location.path, &url, MenuAct::Url(url.clone())));
             }
         }
-        for action in self.shell.actions.iter().chain(&self.shell.quick_create) {
+        let creates = self.quick_create_items();
+        for (action, create) in self
+            .shell
+            .actions
+            .iter()
+            .map(|action| (action, false))
+            .chain(creates.iter().map(|action| (action, true)))
+        {
             if hit(&action.label) {
                 rows.push(row(
                     "Actions",
@@ -304,9 +413,25 @@ impl Session {
                     &action.app,
                     MenuAct::Load {
                         title: action.label.clone(),
-                        url: action.url.clone(),
+                        url: if create {
+                            self.quick_create_url(&action.url)
+                        } else {
+                            action.url.clone()
+                        },
                     },
                 ));
+            }
+        }
+        // the title line's chips, each to its screen
+        for chip in &self.indicators {
+            let text = if chip.title.is_empty() {
+                &chip.label
+            } else {
+                &chip.title
+            };
+            if !chip.url.is_empty() && hit(text) {
+                let url = terminal_url(&chip.url);
+                rows.push(row("Actions", text, &chip.label, MenuAct::Url(url)));
             }
         }
         // The client's own action, after the apps': the other key scheme.
@@ -714,14 +839,13 @@ impl Session {
     /// F6: the apps' quick create items, each a form in a dialog.
     pub(super) fn open_quick_create(&mut self) {
         let items = self
-            .shell
-            .quick_create
+            .quick_create_items()
             .iter()
             .map(|action| MenuEntry {
                 label: action.label.clone(),
                 act: MenuAct::Load {
                     title: action.label.clone(),
-                    url: action.url.clone(),
+                    url: self.quick_create_url(&action.url),
                 },
             })
             .collect();
@@ -824,6 +948,27 @@ impl Session {
         }
     }
 
+    /// The title line's chips are asked: when the shell data comes, and on a push one of them names.
+    pub(super) fn read_indicators(&mut self) {
+        self.lanes.push(
+            Purpose::Indicators,
+            LinkCall::Json {
+                url: "/shellIndicators".to_string(),
+                method: "get".to_string(),
+                parameters: BTreeMap::new(),
+            },
+        );
+    }
+
+    /// The chips come back; a failure keeps the ones shown (the browser asks again later; here the next push or shell).
+    pub(super) fn indicators_reply(&mut self, result: Result<serde_json::Value, LinkError>) {
+        if let Ok(value) = result {
+            let (chips, topics) = crate::link::indicators_of(&value);
+            self.indicators = chips;
+            self.indicator_topics = topics;
+        }
+    }
+
     /// How long until the counters are read again: a minute, or ten while the link pushes.
     pub(super) fn counts_every(&self) -> Duration {
         Duration::from_secs(if self.pushed {
@@ -846,6 +991,13 @@ impl Session {
             return;
         }
         self.read_counts();
+        if self
+            .indicator_topics
+            .iter()
+            .any(|prefix| push.topic.starts_with(prefix.as_str()))
+        {
+            self.read_indicators();
+        }
         if !push.title.is_empty() && !self.message_is_error() {
             self.set_message(push.title.clone(), false);
         }

@@ -1762,7 +1762,7 @@
 
         // The head of one column: for each field the title with its order-by links, and the find widgets of its header-field.
         const headerCell = (column, cfg) => {
-            w('<div class="th text-left">');
+            w('<div role="columnheader" class="th text-left">');
             column.forEach((f) => {
                 const align = f.align && f.align !== "left" ? f.align : null;
                 let out = '<div><div class="' + cls("form-title", f.headerStyle || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null) + '">' + t(f.submit ? "" : f.title());
@@ -1856,6 +1856,14 @@
                     }
                 }
             }
+            // the list's focus-field (docs/ui/Qvt-Client.md, Keys): the first row that draws it takes the cursor as the page is drawn,
+            // a first or second row with a transition of its own, else the first data row, else such a last row; an add row (a row
+            // with its transition) puts the cursor back in it, or in the row's first field, after its own save (refocus-field)
+            const focusName = at(n, "focus-field") || "";
+            const rowDraws = (suffix) => !!focusName && visible.some((col) => col.some((f) => f.name === focusName && (suffix === "r" ? f.input : f.inputRows.includes(suffix))));
+            const specialForm = (suffix, has) => has && !!at(n, "transition-" + suffix + "-row") && rowDraws(suffix);
+            const focusRow = !focusName ? "" : specialForm("first", cfg.hasFirst) ? "first" : specialForm("second", cfg.hasSecond) ? "second"
+                : info.count > 0 && !skipForm && rowDraws("r") ? "r" : specialForm("last", cfg.hasLast) ? "last" : "";
             const checkboxAttrs = rowSel ? {
                 "checkbox-parameter": rowSel.parameter || rowSel.idField, ":checkbox-list-mode": rowSel.listMode || "false", ":checkbox-values": arr(ids)
             } : {};
@@ -1867,6 +1875,7 @@
                 if (multi) {
                     w("<m-form" + A(Object.assign({
                         name: formId, id: formId, action: listUrl.path, "v-slot:default": "formProps",
+                        "focus-field": focusRow === "r" ? focusName + "_0" : null,
                         ":fields-initial": initial(Object.assign({}, (() => {
                             const out = {};
                             Object.assign(out, listUrl.getParameterMap(), hidden);
@@ -1900,12 +1909,13 @@
                     const value = raw === "" || raw === null || raw === undefined ? NaN : Number(raw);
                     return Number.isFinite(value) && value >= 0 ? String(value) : null;
                 };
-                w(' <div class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
+                // a grid (role="grid", rows and cells by their roles): a focused row is aria-selected, the one the row keys act on
+                w(' <div role="grid" class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
                     A({ "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize") }) + ">");
                 if (!skipHeader) {
-                    w('<div class="thead"><div class="tr">');
+                    w('<div role="rowgroup" class="thead"><div role="row" class="tr">');
                     if (rowSel) {
-                        w('<div class="th"><span class="q-my-auto"><q-checkbox dense size="sm" v-model="formProps.checkboxAllState" @update:model-value="formProps.setCheckboxAllState"><q-tooltip>{{formProps.checkboxAllState ? ' + sq(L("Unselect All")) + " : " + sq(L("Select All")) +
+                        w('<div role="columnheader" class="th"><span class="q-my-auto"><q-checkbox dense size="sm" v-model="formProps.checkboxAllState" @update:model-value="formProps.setCheckboxAllState"><q-tooltip>{{formProps.checkboxAllState ? ' + sq(L("Unselect All")) + " : " + sq(L("Select All")) +
                             '}}</q-tooltip></q-checkbox><q-btn flat round dense size="sm" icon="more_vert" :color="formProps.checkboxStates && formProps.checkboxStates.includes(true) ? \'primary\' : \'grey-7\'" aria-label="' + e(L("Row Actions")) + '"><q-tooltip>' + t(L("Row Actions")) + '</q-tooltip><q-menu anchor="top left" self="bottom left">');
                         selectedRowCard(cfg);
                         w("</q-menu></q-btn></span></div>");
@@ -1931,13 +1941,13 @@
                     w("</div>");
                     // as Java: the titles of the sub-list columns once in the head, over the sub-rows of every row
                     if (subCols.length) {
-                        w('<div class="tr sub-header">' + (rowSel ? '<div class="th">&nbsp;</div>' : "") + '<div class="th"><div class="q-pl-lg"><div class="row no-wrap q-col-gutter-sm text-weight-bold">');
+                        w('<div role="row" class="tr sub-header">' + (rowSel ? '<div role="columnheader" class="th">&nbsp;</div>' : "") + '<div role="columnheader" class="th"><div class="q-pl-lg"><div class="row no-wrap q-col-gutter-sm text-weight-bold">');
                         subCols.forEach((col) => w('<div class="col">' + col.map((f) => t(f.title())).join(" ") + "</div>"));
                         w("</div></div></div></div>");
                     }
                     w("</div>\n");
                 }
-                w('<div class="tbody">\n');
+                w('<div role="rowgroup" class="tbody">\n');
                 st.owner = formId;
             }
 
@@ -1954,13 +1964,14 @@
                     if (rowForm) {
                         w("<m-form" + A({
                             name: formId + "_" + suffix, id: formId + "_" + suffix, action: rowUrl.path, "v-slot:default": "formProps",
-                            ":fields-initial": initial(rowValues(n, cfg.valueDescs[suffix], rowUrl))
+                            ":fields-initial": initial(rowValues(n, cfg.valueDescs[suffix], rowUrl)),
+                            "focus-field": focusRow === suffix ? focusName : null, "refocus-field": focusRow === suffix ? null : focusName || "*"
                         }) + ">");
                     }
-                    w('<div class="tr ' + suffix + '">');
-                    if (rowSel) w('<div class="td">&nbsp;</div>');
+                    w('<div role="row" class="tr ' + suffix + '">');
+                    if (rowSel) w('<div role="gridcell" class="td">&nbsp;</div>');
                     visible.forEach((col) => {
-                        w('<div class="td">');
+                        w('<div role="gridcell" class="td">');
                         col.forEach((f) => { if (f[suffix]) f[suffix](); });
                         w("</div>");
                     });
@@ -1983,11 +1994,11 @@
                     st.entry = String(i);
                     const total = ctx("_moquiRowType") === "total";
                     // in a list with a peek-url the row's index, by which the peek pane finds its key
-                    w('<div class="tr' + (total ? " text-weight-bold m-total-row" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") +
-                        (total ? "" : ' tabindex="' + (roving ? "-1" : "0") + '"') + ">");
+                    w('<div role="row" class="tr' + (total ? " text-weight-bold m-total-row" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") +
+                        (total ? "" : ' tabindex="' + (roving ? "-1" : "0") + '" aria-selected="' + (roving ? "false" : "true") + '"') + ">");
                     if (!total) roving = true;
                     if (rowSel) {
-                        w('<div class="td">' + (ids[i] ? '<q-checkbox dense size="sm" :model-value="formProps.checkboxStates[' + i + ']" @update:model-value="(value, event) => { formProps.clickCheckbox(event || {}, ' + i + '); formProps.checkboxStates[' + i + '] = value; }"></q-checkbox>' : "") + "</div>");
+                        w('<div role="gridcell" class="td">' + (ids[i] ? '<q-checkbox dense size="sm" :model-value="formProps.checkboxStates[' + i + ']" @update:model-value="(value, event) => { formProps.clickCheckbox(event || {}, ' + i + '); formProps.checkboxStates[' + i + '] = value; }"></q-checkbox>' : "") + "</div>");
                     }
                     if (!(multi || skipForm)) {
                         st.owner = formId + "_" + i;
@@ -1995,6 +2006,7 @@
                         st.rowTexts = new Map();
                         // as A writes name, id, action, v-slot:default and :fields-initial
                         w("<m-form" + a1("name", formId + "_" + i) + a1("id", formId + "_" + i) + a1("action", listUrl.path) +
+                            (i === 0 && focusRow === "r" ? a1("focus-field", focusName) : "") +
                             ' v-slot:default="formProps" :fields-initial="' + jsAttr(rowValues(n, cfg.valueDescs.r, listUrl, listParams())) + '">');
                     } else if (multi) {
                         st.owner = formId;
@@ -2003,7 +2015,7 @@
                     const mode = multi ? 1 : 0;
                     for (let c = 0; c < visible.length; c++) {
                         const col = visible[c];
-                        w('<div class="td">');
+                        w('<div role="gridcell" class="td">');
                         for (let k = 0; k < col.length; k++) col[k].cell(mode);
                         w("</div>");
                     }
@@ -2014,7 +2026,7 @@
                     if (subRows) {
                         const was = st.inForm;
                         st.inForm = false;
-                        w('<div class="tr sub-rows">' + (rowSel ? '<div class="td">&nbsp;</div>' : "") + '<div class="td"><div class="q-pl-lg">');
+                        w('<div role="row" class="tr sub-rows">' + (rowSel ? '<div role="gridcell" class="td">&nbsp;</div>' : "") + '<div role="gridcell" class="td"><div class="q-pl-lg">');
                         for (let j = 0; j < subRows; j++) {
                             sri.startFormListSubRow(info, i, j);
                             try {
@@ -2048,7 +2060,7 @@
 
             if (!skipEnd) {
                 if (multi && info.count > 0) {
-                    w('<div class="tr"><div class="td">');
+                    w('<div role="row" class="tr"><div role="gridcell" class="td">');
                     st.owner = formId;
                     st.inForm = true;
                     cfg.finalCells.forEach((cell) => cell(2));
@@ -2347,7 +2359,7 @@
                         }) + ">");
                     }
                     treeCols.forEach((col, c) => {
-                        w('<div class="td">');
+                        w('<div role="gridcell" class="td">');
                         if (c === 0) w('<div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">');
                         col.forEach((f) => f.cell(0));
                         if (c === 0) w("</div></div>");
@@ -2525,8 +2537,18 @@
             w("</m-nav-card>\n");
         };
 
+        // The key a box's open or closed state is remembered by in the browser (moqui.boxMemory): the screen that holds the box,
+        // the one rendering now and not the leaf, so a record header's box is remembered across the record's subscreens; a short
+        // hash of its location, which the page need not see.
+        const screenKey = () => {
+            const location = String((sri.getActiveScreenDef() || {}).location || "");
+            let hash = 0x811c9dc5;
+            for (let i = 0; i < location.length; i++) hash = Math.imul(hash ^ location.charCodeAt(i), 0x01000193) >>> 0;
+            return location ? "s" + hash.toString(36) : null;
+        };
+
         const h = {
-            reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st,
+            reset, enter, leave, push, pop, e, t, A, cls, at, x, xn, nodeId, cond, fid, fnm, fieldRef, st, screenKey,
             textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display: displayWidget, displayEntity,
             image, label: labelWidget, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
@@ -2824,6 +2846,8 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
+                "input": ${S.takesInput(field)},
+                "inputRows": ${JSON.stringify(["first", "second", "last"].filter((kind) => S.takesInput(field, kind + "-row-field")))},
                 "submit": ${!!(header && child(header, "submit"))},
                 ${hide ? `"hide": () => (${raw(hide)}),` : ""}
                 "title": () => ${titleCode(header)},
@@ -2994,7 +3018,7 @@
             {
                 const $type = ${noL10n(attr(node, "type") || "default")} || "default";
                 sri.write("<m-container-box" + $v.A({id: ${nodeIdCode(node)}, type: $type, title: ${title ? `ec.resource.expand(${lit(title)}, "")` : "null"},
-                    ":initial-open": ${noL10n(attr(node, "initial") || "")} === "closed" ? "false" : null}) + ">");
+                    ":initial-open": ${noL10n(attr(node, "initial") || "")} === "closed" ? "false" : null, "memory-key": ${attr(node, "id") ? "$v.screenKey()" : "null"}}) + ">");
             }
             ${header ? `sri.write("<template v-slot:header>");\n${header.source}sri.write("</template>");` : ""}
             ${toolbar ? `sri.write("<template v-slot:toolbar>");\n${toolbar.source}sri.write("</template>");` : ""}

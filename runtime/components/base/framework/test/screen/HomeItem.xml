@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The HomeWidgets spec's record screen: a filtered record by its id, read as the user (their entity filters), its context set
+    only when the record is found; its Detail subscreen draws under it. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Item">
+    <parameter name="recordId" required="true"/>
+    <!-- a transition any method may run, whose actions leave a mark: a recent record stored with its path is never rendered -->
+    <transition name="markSeen" method="any" require-session-token="false">
+        <actions><entity-make-value entity-name="moqui.test.TestEntity" value-field="mark" map="{testId: 'HWT_' + recordId}"/>
+            <entity-create value-field="mark"/></actions>
+        <default-response type="none"/>
+    </transition>
+    <subscreens default-item="Detail">
+        <subscreens-item name="Detail" location="component://framework/test/screen/HomeItemDetail.xml"/>
+    </subscreens>
+    <actions>
+        <entity-find entity-name="spec.home.FilteredRecord" list="items"><econdition field-name="recordId"/></entity-find>
+        <set field="item" from="items[0] ?? null"/>
+    </actions>
+    <widgets>
+        <context record-entity="spec.home.FilteredRecord" record-id="${item?.recordId ?? ''}" title="${item?.title ?? ''}"/>
+        <subscreens-active/>
+    </widgets>
+</screen>

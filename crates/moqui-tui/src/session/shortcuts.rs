@@ -183,7 +183,17 @@ impl Session {
                 true
             }
             Key::Char(ch) if press.is_plain() => {
-                let found = self.go_keys().into_iter().find(|key| key.key == *ch).cloned();
+                // a capital with no chord of its own is its letter's (Caps Lock, which the terminal sends as the capital)
+                let keys = self.go_keys();
+                let small = press.capital_alone().and_then(|lower| match lower.key {
+                    Key::Char(small) => Some(small),
+                    _ => None,
+                });
+                let found = keys
+                    .iter()
+                    .find(|key| key.key == *ch)
+                    .or_else(|| small.and_then(|small| keys.iter().find(|key| key.key == small)))
+                    .map(|key| (*key).clone());
                 match found {
                     Some(key) => self.run_go_key(&key),
                     None if *ch == '/' || self.keys.action(press) == Some(Action::GoTo) => self.open_palette(true),

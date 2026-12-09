@@ -9,6 +9,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
             "headerStyle": "",
             "orderBy": "case-insensitive",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("ID"),
             "find": () => {
@@ -46,6 +48,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Title"),
             "find": null,
@@ -70,6 +74,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Selectable] 
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": ["first"],
             "submit": false,
             "title": () => ec.l10n.localize("Note"),
             "find": null,
@@ -187,6 +193,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Everyone] --
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": true,
+            "inputRows": [],
             "submit": false,
             "title": () => ec.l10n.localize("Title"),
             "find": null,
@@ -211,6 +219,8 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Everyone] --
             "headerStyle": "",
             "orderBy": "",
             "sub": false,
+            "input": false,
+            "inputRows": [],
             "submit": true,
             "title": () => ec.l10n.localize("Save All"),
             "find": null,
@@ -361,7 +371,7 @@ sri.renderSection("Rows");
 {
     const $type = "default" || "default";
     sri.write("<m-container-box" + $v.A({id: null, type: $type, title: ec.resource.expand("Closed", ""),
-        ":initial-open": "" === "closed" ? "false" : null}) + ">");
+        ":initial-open": "" === "closed" ? "false" : null, "memory-key": null}) + ">");
 }
 sri.write("<template v-slot:header>");
 sri.write("</template>");
