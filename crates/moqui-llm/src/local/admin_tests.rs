@@ -624,8 +624,15 @@ fn try_answers_each_mode_on_the_fake_engine() {
         &input("Hi"),
         &within,
     )
-    .unwrap_err();
-    assert!(chat.message().contains("not built yet"), "{chat}");
+    .unwrap();
+    assert_eq!(chat.reply.as_deref(), Some("Fake local reply to: Hi"));
+    assert_eq!(chat.unit, "tokens/s");
+    assert!(chat.rate > 0.0 && chat.first_token_ms.is_some(), "{chat:?}");
+    assert!(
+        chat.summary.contains("tokens/s") && chat.summary.ends_with("Fake local reply to: Hi"),
+        "{}",
+        chat.summary
+    );
     let empty = try_model(
         &FakeEngine,
         &ModelConf::new("e", "local", "fake:embed"),

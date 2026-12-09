@@ -531,7 +531,7 @@ fn fast<'a>(source: CallSource) -> CallOptions<'a> {
 }
 
 #[test]
-fn chat_on_the_built_in_engine_is_not_built_in_but_its_fake_answers() {
+fn chat_on_the_built_in_engine_is_not_built_in_without_it_and_a_scripted_fake_answers() {
     let mut target = target("local-chat", ProtocolId::Local, "");
     let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));
     let Finish::Error(error) = &reply.finish else {
@@ -541,11 +541,78 @@ fn chat_on_the_built_in_engine_is_not_built_in_but_its_fake_answers() {
     assert_eq!(error.code.as_deref(), Some("notBuiltIn"));
     assert_eq!(reply.attempts, 1, "a refusal is not tried again");
     fake::clear("local-chat");
-    target.model.name = "fake:chat".to_string();
+    target.model.name = "fake".to_string();
     let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));
     assert_eq!(reply.finish, Finish::Stop);
     assert_eq!(reply.text, "Fake reply to: Find the open orders");
     assert_eq!(fake::requests("local-chat").len(), 1);
+}
+
+/// The `chat` mode of the local protocol on the fake engine (`fake:chat`): the engine's text streamed, its tool call
+/// read into the facade's own events per template family, a response schema, the cache between turns in the usage,
+/// and the engine's failure as a server error.
+#[test]
+fn the_local_protocols_chat_mode_on_the_fake_engine() {
+    let mut target = target("local-engine-chat", ProtocolId::Local, "");
+    target.model.name = "fake:chat".to_string();
+    let mut options = fast(CallSource::Test);
+    let reply = call(&target, &simple_request(), &mut options);
+    assert_eq!(reply.finish, Finish::Stop);
+    assert_eq!(reply.text, "Fake local reply to: Find the open orders");
+    assert!(reply.text_deltas > 3, "streamed in pieces");
+    assert!(fake::requests("local-engine-chat").is_empty(), "not the scripted fake");
+
+    // Qwen's family: <tool_call> and its JSON, read as a call
+    let mut request = simple_request();
+    request.history = vec![Message::user("Use search to find them")];
+    request.cache_key = Some("local-conversation".to_string());
+    let reply = call(&target, &request, &mut options);
+    assert_eq!(reply.finish, Finish::ToolCalls);
+    assert_eq!(reply.text, "");
+    assert_eq!(reply.tool_calls.len(), 1);
+    assert_eq!(reply.tool_calls[0].name, "search");
+    assert_eq!(reply.tool_calls[0].arguments, json!({}));
+    // the next turn's prompt starts with this one's: the engine had it cached
+    request.history.push(reply.assistant_message());
+    request
+        .history
+        .push(Message::tool_result(&reply.tool_calls[0].id, "search", "3 orders"));
+    let after = call(&target, &request, &mut options);
+    assert!(
+        after.usage.cached_input > 0 && after.usage.cached_input < after.usage.input,
+        "{:?}",
+        after.usage
+    );
+
+    // Llama 3's family: the reply is the call's JSON
+    let mut llama = target.clone();
+    llama.model.api_config = Some(json!({"tool_format": "llama3"}));
+    request.history = vec![Message::user("Use search to find them")];
+    let reply = call(&llama, &request, &mut options);
+    assert_eq!(reply.finish, Finish::ToolCalls);
+    assert_eq!(reply.tool_calls[0].name, "search");
+
+    // a response schema: the engine's sample of it is the reply
+    let mut structured = simple_request();
+    structured.tools.clear();
+    structured.response_schema = Some(ResponseSchema {
+        name: "label".to_string(),
+        schema: json!({"type": "object", "properties": {"label": {"enum": ["a", "b"]}}, "required": ["label"]}),
+        strict: true,
+    });
+    let reply = call(&target, &structured, &mut options);
+    let value: Json = serde_json::from_str(&reply.text).unwrap();
+    assert_eq!(value["label"], "a");
+
+    // the engine failing is a server error of its code
+    let mut failing = target.clone();
+    failing.model.api_config = Some(json!({"fail": true}));
+    let reply = call(&failing, &simple_request(), &mut fast(CallSource::Test));
+    let Finish::Error(error) = &reply.finish else {
+        panic!("{:?}", reply.finish);
+    };
+    assert_eq!(error.class, ErrorClass::Server);
+    assert_eq!(error.code.as_deref(), Some("failed"));
 }
 
 #[test]

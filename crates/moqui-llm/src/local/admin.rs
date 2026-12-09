@@ -73,6 +73,8 @@ const FEATURES: [&str; 10] = [
 const ADMIN_CALL: Duration = Duration::from_secs(10 * 60);
 /// The most texts one Try embeds.
 const MAX_TRY_TEXTS: usize = 64;
+/// The most tokens a Try of a chat model answers with.
+const TRY_CHAT_TOKENS: u32 = 128;
 
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, LibError>;
@@ -273,16 +275,21 @@ pub struct Tried {
     pub audio_seconds: Option<f64>,
     /// What a text to speech model said, as a 24 kHz mono 16-bit WAV.
     pub wav: Option<Vec<u8>>,
+    /// A chat model's reply.
+    pub reply: Option<String>,
+    /// A chat model's time to its first token, in milliseconds.
+    pub first_token_ms: Option<u64>,
 }
 
 /// Runs one Try of `model` in `mode` on `engine` and times it (a first Try includes the load): an embedder's texts a
 /// second with its dimensions and the first values of a vector, a classifier's label and scores, speech to text's
-/// transcript and text to speech's audio with the real-time factor.
+/// transcript and text to speech's audio with the real-time factor, and a chat model's reply to a message with its
+/// tokens a second and the time to its first token.
 ///
 /// # Errors
 ///
-/// [`LocalError::Invalid`] for an input the mode needs and does not have, or a mode Try it does not do (chat is not
-/// built yet); the engine's error otherwise.
+/// [`LocalError::Invalid`] for an input the mode needs and does not have, or a mode Try it does not do; the engine's
+/// error otherwise.
 pub fn try_model(
     engine: &dyn LocalEngine,
     model: &ModelConf,
@@ -404,9 +411,49 @@ pub fn try_model(
                 ..Tried::default()
             })
         }
-        "chat" => Err(LocalError::Invalid(
-            "Trying a chat model here is not built yet".to_string(),
-        )),
+        "chat" => {
+            let message = input.text.trim();
+            if message.is_empty() {
+                return Err(LocalError::Invalid("Give a message to answer".to_string()));
+            }
+            let request = super::ChatRequest {
+                messages: serde_json::json!([{"role": "user", "content": message}]),
+                options: serde_json::json!({"max_tokens": TRY_CHAT_TOKENS, "enable_thinking": false}),
+                affinity: None,
+                caller: None,
+            };
+            let mut first: Option<Instant> = None;
+            let reply = engine.chat(
+                model,
+                &request,
+                &mut |_| {
+                    first.get_or_insert_with(Instant::now);
+                    true
+                },
+                call,
+            )?;
+            let elapsed = seconds(started);
+            let first_ms = reply
+                .first_token_ms
+                .or_else(|| first.map(|at| at.duration_since(started).as_millis() as u64));
+            // the decode's rate: the tokens after the first over the time after it
+            let after_first = first_ms.map_or(elapsed, |ms| (elapsed - ms as f64 / 1000.0).max(1e-6));
+            let rate = reply.output.saturating_sub(1).max(1) as f64 / after_first;
+            let text = reply.text.trim().to_string();
+            Ok(Tried {
+                summary: format!(
+                    "Answered in {:.0} ms ({} prompt tokens, first token at {} ms, {rate:.1} tokens/s): {text}",
+                    elapsed * 1000.0,
+                    reply.input,
+                    first_ms.map_or_else(|| "?".to_string(), |ms| ms.to_string()),
+                ),
+                rate,
+                unit: "tokens/s",
+                reply: Some(text),
+                first_token_ms: first_ms,
+                ..Tried::default()
+            })
+        }
         other => Err(LocalError::Invalid(format!("A {other} model cannot be tried here"))),
     }
 }
@@ -614,6 +661,8 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
         ),
         ("transcript", opt(tried.transcript.as_ref())),
         ("audioSeconds", tried.audio_seconds.map_or(Value::Null, Value::F64)),
+        ("reply", opt(tried.reply.as_ref())),
+        ("firstTokenMs", tried.first_token_ms.map_or(Value::Null, count)),
         ("audioLocation", audio_location),
     ]))
 }

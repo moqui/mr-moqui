@@ -74,8 +74,8 @@ use moqui_core::context::ExecutionContextFactory;
 use super::models::{HttpFetch, MlSettings, Sources};
 use super::rows::LocalModelRow;
 use super::{
-    Call, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions, Timing,
-    TranscribeOptions, TranscribeStream, Transcript, Voice,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions,
+    Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
 };
 use crate::conf::ModelConf;
 use crate::provider::CancelToken;
@@ -286,6 +286,24 @@ impl LocalEngine for Dispatch {
         call: &Call<'_>,
     ) -> Result<(), LocalError> {
         Self::engine(model)?.speak(model, text, options, on_frame, call)
+    }
+
+    fn chat(
+        &self,
+        model: &ModelConf,
+        request: &ChatRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+        call: &Call<'_>,
+    ) -> Result<ChatReply, LocalError> {
+        Self::engine(model)?.chat(model, request, on_text, call)
+    }
+
+    fn context(&self, model: &ModelConf, call: &Call<'_>) -> Option<u64> {
+        Self::engine(model).ok()?.context(model, call)
+    }
+
+    fn mode(&self, model: &ModelConf) -> Option<String> {
+        Self::engine(model).ok()?.mode(model)
     }
 }
 
@@ -684,7 +702,7 @@ impl BuiltIn {
             &found.weights,
             row.dtype.as_deref(),
             self.cpu_for(device),
-            working_bytes(row),
+            working_bytes(row, &found.weights),
         )
         .map_err(|error| LocalError::Failed(format!("{what}: {error}")))?;
         let given_file = (found.path != found.dir).then_some(found.path.as_path());
@@ -865,6 +883,20 @@ impl BuiltIn {
 
     /// A session of `model` in `mode` for this call's caller, its options the model's `api-config` under `extra`.
     fn session(&self, model: &ModelConf, mode: Mode, extra: Json, call: &Call<'_>) -> Result<Session, LocalError> {
+        self.session_for(model, mode, extra, call, None, None)
+    }
+
+    /// [`BuiltIn::session`] for `caller` (else the current user's) and with an affinity (a conversation's key: the
+    /// session that last served it is taken first, where its key/value cache is).
+    fn session_for(
+        &self,
+        model: &ModelConf,
+        mode: Mode,
+        extra: Json,
+        call: &Call<'_>,
+        caller_key: Option<&str>,
+        affinity: Option<&str>,
+    ) -> Result<Session, LocalError> {
         call.check()?;
         let spec = self.spec(model, mode)?;
         lock(&self.used).insert(spec.id.clone(), Instant::now());
@@ -882,10 +914,12 @@ impl BuiltIn {
                 .deadline
                 .map(|deadline| deadline.saturating_duration_since(Instant::now())),
             give_up: call.cancel.is_some().then_some(&canceled as &(dyn Fn() -> bool + Sync)),
+            affinity,
         };
+        let who = caller_key.map_or_else(caller, str::to_string);
         let mut session = self
             .engine
-            .open_bounded(&spec, &caller(), Json::Object(options), bounds)
+            .open_bounded(&spec, &who, Json::Object(options), bounds)
             .map_err(|error| local_error(&error, call, self.stopping.load(Ordering::SeqCst)))?;
         call.check()?;
         deadline_on(&mut session, call);
@@ -1133,6 +1167,92 @@ impl LocalEngine for BuiltIn {
             other => Err(unexpected(model, &other)),
         }
     }
+
+    fn chat(
+        &self,
+        model: &ModelConf,
+        request: &ChatRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+        call: &Call<'_>,
+    ) -> Result<ChatReply, LocalError> {
+        self.chat_on(model, request, on_text, call)
+    }
+
+    fn mode(&self, model: &ModelConf) -> Option<String> {
+        self.mode_of(&model.name).map(|mode| mode.name().to_string())
+    }
+
+    /// The script's `info(model).context`: the row's `contextLength` (the `max_tokens` setting) held to the file's
+    /// context length, else the file's. Opens (and so loads) the model.
+    fn context(&self, model: &ModelConf, call: &Call<'_>) -> Option<u64> {
+        let session = self
+            .session(model, Mode::Chat, Json::Object(serde_json::Map::new()), call)
+            .ok()?;
+        match session.call(Request::Info) {
+            Ok(Response::Info(info)) => info.get("context").and_then(Json::as_u64),
+            _ => None,
+        }
+    }
+}
+
+impl BuiltIn {
+    /// The chat mode (plans/Machine-Learning.md §2.11): one `generate` on a session of the model, its text streamed.
+    fn chat_on(
+        &self,
+        model: &ModelConf,
+        request: &ChatRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+        call: &Call<'_>,
+    ) -> Result<ChatReply, LocalError> {
+        let session = self.session_for(
+            model,
+            Mode::Chat,
+            Json::Object(serde_json::Map::new()),
+            call,
+            request.caller.as_deref(),
+            request.affinity.as_deref(),
+        )?;
+        let generate = Request::Generate {
+            messages: request.messages.clone(),
+            options: request.options.clone(),
+        };
+        let mut refused = false;
+        let mut bound: Option<LocalError> = None;
+        let result = run(&session, &self.stopping, generate, call, &mut |chunk| {
+            let Chunk::Token { token } = chunk else {
+                return true;
+            };
+            if refused || bound.is_some() {
+                return false;
+            }
+            if let Err(error) = call.check() {
+                bound = Some(error);
+                return false;
+            }
+            let text = match &token {
+                Json::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            if !on_text(&text) {
+                refused = true;
+                return false;
+            }
+            true
+        });
+        if let Some(error) = bound {
+            return Err(error);
+        }
+        match result {
+            Ok(Response::Generated { result, .. }) => Ok(super::chat::reply_of(&result)),
+            Ok(other) => Err(unexpected(model, &other)),
+            // the caller stopped it: what the script did after that is not an error of the call
+            Err(_) if refused => Ok(ChatReply {
+                finish: "stop".to_string(),
+                ..ChatReply::default()
+            }),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// A transcription stream: its session, kept open until it is finished.
@@ -1225,7 +1345,13 @@ pub fn need_for(
     let row = row.filter(|row| row.is_hand())?;
     let found = store.inspect_hand_model(Path::new(row.location.as_deref()?)).ok()?;
     let cpu = cpu_on(engine, device_of(row).ok().flatten(), cpu);
-    need_of_files(&found.weights, row.dtype.as_deref(), cpu, working_bytes(row)).ok()
+    need_of_files(
+        &found.weights,
+        row.dtype.as_deref(),
+        cpu,
+        working_bytes(row, &found.weights),
+    )
+    .ok()
 }
 
 /// Whether the weights run on the CPU on `device` of `engine` (`None`: the engine's own, which `default_cpu` says).
@@ -1278,13 +1404,28 @@ pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, Strin
         .transpose()
 }
 
-/// The working memory of a model added by hand: its settings' `working_memory_mb`, else [`HAND_WORKING_BYTES`].
-pub(crate) fn working_bytes(row: &LocalModelRow) -> u64 {
-    row.settings
+/// The working memory of a model added by hand: its settings' `working_memory_mb`; else for a chat model's GGUF its
+/// key/value cache at its `contextLength` (or the chat script's default context) as the file's metadata sizes it
+/// (plans/Machine-Learning.md §2.11, "Adding one"); else [`HAND_WORKING_BYTES`].
+pub(crate) fn working_bytes(row: &LocalModelRow, weights: &[PathBuf]) -> u64 {
+    if let Some(mb) = row
+        .settings
         .as_ref()
         .and_then(|settings| settings.get("working_memory_mb"))
         .and_then(Json::as_u64)
-        .map_or(HAND_WORKING_BYTES, |mb| mb.saturating_mul(1024 * 1024))
+    {
+        return mb.saturating_mul(1024 * 1024);
+    }
+    if row.mode.as_deref() == Some("chat") {
+        let context = row
+            .context_length
+            .map_or(moqui_ml::weights::hf::DEFAULT_CHAT_CONTEXT, u64::from);
+        let gguf = weights.iter().find(|file| extension(&file.to_string_lossy()) == "gguf");
+        if let Some(bytes) = gguf.and_then(|file| moqui_ml::weights::hf::chat_working_bytes(file, context)) {
+            return bytes;
+        }
+    }
+    HAND_WORKING_BYTES
 }
 
 /// A file name's extension, lower case (`model.SafeTensors` is `safetensors`).
@@ -1572,3 +1713,7 @@ fn describe(progress: Option<&Progress>, entry: &CatalogEntry) -> String {
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "real_chat_tests.rs"]
+mod real_chat;

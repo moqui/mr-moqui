@@ -139,8 +139,9 @@ along with this software (see the LICENSE.md file). If not, see
             embedder embeds text (a text a line) and answers its dimensions and the first values of a vector; a
             classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV
             or Ogg Opus); text to speech speaks text, kept as a WAV at audioLocation (one per user, under the runtime);
-            chat is not built yet. The rate (texts/s or times real time) is kept per model and device in
-            LlmLocalModelSpeed.</description>
+            a chat model answers text as a message (at most 128 tokens, no thinking) with its reply, the time to its
+            first token and its tokens a second. The rate (texts/s, times real time or tokens/s) is kept per model and
+            device in LlmLocalModelSpeed.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
             <parameter name="text"/>
@@ -159,6 +160,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="transcript"/>
             <parameter name="audioSeconds" type="Double"/>
             <parameter name="audioLocation"/>
+            <parameter name="reply"/>
+            <parameter name="firstTokenMs" type="Integer"/>
         </out-parameters>
     </service>
 
