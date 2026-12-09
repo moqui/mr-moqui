@@ -1217,4 +1217,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="errorClass" type="text-short"/>
         <field name="crashDate" type="date-time"/>
     </entity>
+    <entity entity-name="AgentSecretExposure" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A late secret match in a retained record (plan 32 §5, SEC-08). The record stays quarantined until
+            the incident records recovery. Only the keyed HMAC of the value is kept.</description>
+        <field name="exposureId" type="id" is-pk="true"/>
+        <field name="sourceEntity" type="text-medium"/>
+        <field name="sourcePk" type="text-medium"/>
+        <field name="sourceField" type="text-short"/>
+        <field name="valueHmac" type="text-medium"/>
+        <field name="encoding" type="text-short"/>
+        <field name="state" type="text-short"><description>quarantined, resolved.</description></field>
+        <field name="incidentId" type="id"/>
+        <field name="detectedDate" type="date-time"/>
+        <field name="resolvedDate" type="date-time"/>
+        <index name="AGT_EXPOSURE_SRC"><index-field name="sourceEntity"/><index-field name="sourcePk"/></index>
+    </entity>
 </entities>

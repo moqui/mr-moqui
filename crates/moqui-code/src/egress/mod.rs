@@ -33,6 +33,7 @@
 //! exists (decision row 56).
 
 pub mod routes;
+pub mod intake;
 pub mod scan;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -784,3 +785,5 @@ pub fn project(value: &Value, fields: &[&str]) -> Value {
 #[cfg(test)]
 #[path = "sec_tests.rs"]
 mod sec_tests;
+#[cfg(test)]
+mod intake_tests;

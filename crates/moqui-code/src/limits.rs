@@ -119,6 +119,14 @@ pub const KUBE_CALL: EntryPoint = EntryPoint {
     enforcer: "kube.Kubectl",
 };
 
+/// One D77 intake or output scan ([`crate::egress::intake`]): reserved bytes, nesting depth and time.
+pub const INTAKE_SCAN: EntryPoint = EntryPoint {
+    id: "intake.scan",
+    resource: "intake",
+    dimensions: &["scan-bytes", "scan-depth", "scan-millis"],
+    enforcer: "egress.Intake",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -128,6 +136,7 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     COMPUTE_JOURNAL,
     EXEC_SPAWN,
     KUBE_CALL,
+    INTAKE_SCAN,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
@@ -135,6 +144,7 @@ pub const ENFORCERS: &[&str] = &[
     "host.ProcessHost",
     "exec.CodeExec",
     "kube.Kubectl",
+    "egress.Intake",
     "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",

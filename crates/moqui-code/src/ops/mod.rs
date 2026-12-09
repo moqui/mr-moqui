@@ -628,25 +628,19 @@ pub fn on_secret_match(
     now: i64,
 ) -> Result<Freeze, Error> {
     let hmac = secret_hmac(value);
+    let resources = format!("project:{project} run:{run}");
     in_tx(facade, SWITCH, || {
-        let mut incident = facade.make_value(INCIDENT)?;
-        incident.set_sequenced_id_primary(facade)?;
-        let incident_id = text_of(&incident, "incidentId").ok_or_else(|| Error::new("no incident ID"))?;
-        incident.set("title", Value::string(ErrorClass::SecretExposed.as_str()));
-        incident.set("severity", Value::string(Severity::S0.monitor_word()));
-        incident.set("opsSeverity", Value::string(Severity::S0.as_str()));
-        incident.set("statusId", Value::string("Open"));
-        incident.set("source", Value::string("alert"));
-        incident.set("incidentScope", Value::string(ErrorScope::Run.as_str()));
-        incident.set("errorClass", Value::string(ErrorClass::SecretExposed.as_str()));
-        incident.set("retryable", Value::string(Retryable::AfterApproval.as_str()));
-        incident.set("evidenceHmac", Value::string(&hmac));
-        incident.set("resourceIds", Value::string(format!("project:{project} run:{run}")));
-        incident.set("onsetDate", stamp(now));
-        incident.set("detectedDate", stamp(now));
-        incident.set("causeStatus", Value::string("unknown"));
-        incident.set("lastUpdated", stamp(now));
-        incident.create(facade)?;
+        let incident_id = open_incident(
+            facade,
+            &IncidentFields {
+                severity: Severity::S0,
+                class: ErrorClass::SecretExposed,
+                scope: ErrorScope::Run,
+                evidence_hmac: &hmac,
+                resource_ids: &resources,
+            },
+            now,
+        )?;
         let by = "incident-service";
         let reason = ErrorClass::SecretExposed.as_str();
         let mut generation = 0;
@@ -662,6 +656,60 @@ pub fn on_secret_match(
             generation,
         })
     })
+}
+
+/// The typed fields of a new incident. No free text and no values.
+#[derive(Debug, Clone, Copy)]
+pub struct IncidentFields<'a> {
+    pub severity: Severity,
+    pub class: ErrorClass,
+    pub scope: ErrorScope,
+    pub evidence_hmac: &'a str,
+    pub resource_ids: &'a str,
+}
+
+/// Open a `MonitorIncident` with typed fields only, in the caller's transaction. Returns its ID.
+///
+/// # Errors
+///
+/// A database error.
+pub fn open_incident(facade: &EntityFacade, fields: &IncidentFields, now: i64) -> Result<String, Error> {
+    let record = ErrorRecord::new(fields.scope, fields.class);
+    let mut incident = facade.make_value(INCIDENT)?;
+    incident.set_sequenced_id_primary(facade)?;
+    let incident_id = text_of(&incident, "incidentId").ok_or_else(|| Error::new("no incident ID"))?;
+    incident.set("title", Value::string(fields.class.as_str()));
+    incident.set("severity", Value::string(fields.severity.monitor_word()));
+    incident.set("opsSeverity", Value::string(fields.severity.as_str()));
+    incident.set("statusId", Value::string("Open"));
+    incident.set("source", Value::string("alert"));
+    incident.set("incidentScope", Value::string(fields.scope.as_str()));
+    incident.set("errorClass", Value::string(fields.class.as_str()));
+    incident.set("retryable", Value::string(record.retryable.as_str()));
+    if !fields.evidence_hmac.is_empty() {
+        incident.set("evidenceHmac", Value::string(fields.evidence_hmac));
+    }
+    incident.set("resourceIds", Value::string(fields.resource_ids));
+    incident.set("onsetDate", stamp(now));
+    incident.set("detectedDate", stamp(now));
+    incident.set("causeStatus", Value::string("unknown"));
+    incident.set("lastUpdated", stamp(now));
+    incident.create(facade)?;
+    Ok(incident_id)
+}
+
+/// Did the incident record its recovery checks?
+///
+/// # Errors
+///
+/// A database error.
+pub fn recovered(facade: &EntityFacade, incident_id: &str) -> Result<bool, Error> {
+    Ok(facade
+        .find(INCIDENT)?
+        .eq("incidentId", Value::string(incident_id))
+        .disable_authz()
+        .one()?
+        .is_some_and(|row| text_of(&row, "recoveredDate").is_some()))
 }
 
 /// Link the postmortem by its lab-note name (§1.5). Only an operator links it.
