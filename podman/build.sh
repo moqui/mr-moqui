@@ -79,12 +79,25 @@ if [ ! -x "$binary" ]; then
     echo "No release binary at $binary. Run ./moq build --release, or drop --nobuild." >&2
     exit 1
 fi
+# The built-in engine's CPU helper, which ./moq build puts beside the binary (plans/ML-Helper.md H-5): both images carry
+# it beside moqui, where the server looks for it. The GPU helpers are not in the images.
+ml_helper=$(dirname "$binary")/moqui-ml-helper
+if [ ! -x "$ml_helper" ]; then
+    echo "No ML helper at $ml_helper. Run ./moq build --release (without --no-ml-helper), or drop --nobuild." >&2
+    exit 1
+fi
 # The binary must start on the images' base: one built on a host with a newer glibc than it fails there with "version
 # `GLIBC_2.xx' not found", and the images would be made anyway. Asked of the base itself, which also finds a library it
 # lacks.
 base=$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$root/podman/Containerfile" | head -1)
 if ! started=$("$engine" run --rm -v "$binary:/moqui:ro" "$base" /moqui version 2>&1); then
     echo "$binary does not run on the images' base $base:" >&2
+    printf '%s\n' "$started" | sed 's/^/    /' | head -5 >&2
+    echo "Build it there: podman/build.sh --in-build-image (it needs localhost/moqui-build)." >&2
+    exit 1
+fi
+if ! started=$("$engine" run --rm -v "$ml_helper:/moqui-ml-helper:ro" "$base" /moqui-ml-helper --version 2>&1); then
+    echo "$ml_helper does not run on the images' base $base:" >&2
     printf '%s\n' "$started" | sed 's/^/    /' | head -5 >&2
     echo "Build it there: podman/build.sh --in-build-image (it needs localhost/moqui-build)." >&2
     exit 1
@@ -105,6 +118,8 @@ if [ "$server_image" -eq 1 ]; then
     mkdir -p "$server"
     cp -a "$binary" "$server/moqui"
     chmod 755 "$server/moqui"
+    cp -a "$ml_helper" "$server/moqui-ml-helper"
+    chmod 755 "$server/moqui-ml-helper"
     cp -a "$root/podman/entrypoint.sh" "$server/entrypoint.sh"
     chmod 755 "$server/entrypoint.sh"
     cp -a "$root/LICENSE.md" "$server/LICENSE.md"
@@ -126,6 +141,8 @@ if [ "$build_image" -eq 1 ]; then
     mkdir -p "$build/tree"
     cp -a "$binary" "$build/moqui"
     chmod 755 "$build/moqui"
+    cp -a "$ml_helper" "$build/moqui-ml-helper"
+    chmod 755 "$build/moqui-ml-helper"
     # The tree the built-in pipeline of a component tests in: what is tracked, with no add-on components (a job gets
     # the ones its component depends on), no databases, logs or build output.
     (cd "$root" && git archive --format=tar HEAD) | tar -C "$build/tree" -xf -

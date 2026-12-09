@@ -1,7 +1,8 @@
 # MR Moqui. One image for every compose file: the Maximal package, which includes embedded
-# Postgres and the MySQL driver. The binary needs glibc 2.38 or newer, and no newer than this base's (2.41): one built
-# on a newer host (Ubuntu 26.04's 2.43) does not start here, so build.sh refuses it; --in-build-image builds it here.
-# Debian 12 and Ubuntu 22.04 are too old.
+# Postgres and the MySQL driver, with the built-in engine's CPU helper, moqui-ml-helper, beside moqui (the GPU helpers
+# are not in it: docs/ai/Built-In-Models.md, The helper process). The binary needs glibc 2.38 or newer, and no newer
+# than this base's (2.41): one built on a newer host (Ubuntu 26.04's 2.43) does not start here, so build.sh refuses it;
+# --in-build-image builds it here. Debian 12 and Ubuntu 22.04 are too old.
 #
 # Embedded Postgres also loads libssl.so.3, libcrypto.so.3, libzstd.so.1, liblz4.so.1, libz.so.1,
 # libgssapi_krb5.so.2, and libxml2.so.2. Its streaming standby loads libpq.so.5.
@@ -37,12 +38,12 @@ COPY LICENSE.md /opt/moqui/LICENSE.md
 COPY MoquiConf.xml /opt/moqui/MoquiConf.xml
 COPY conf /opt/moqui/conf
 COPY components /opt/moqui/components
-COPY moqui /opt/moqui/moqui
+COPY moqui moqui-ml-helper /opt/moqui/
 
 # The binary and the conf are root's and read-only to the moqui user; the components and the runtime directory are
 # writable (SEC-OUT-13). The runtime directory is root's, group moqui and sticky, so the server makes what it needs
 # there but cannot rename or replace the binary or the conf.
-RUN chmod 755 /opt/moqui/moqui /usr/local/bin/moqui-entrypoint \
+RUN chmod 755 /opt/moqui/moqui /opt/moqui/moqui-ml-helper /usr/local/bin/moqui-entrypoint \
     && chmod -R go-w /opt/moqui/MoquiConf.xml /opt/moqui/conf \
     && chown -R moqui:moqui /opt/moqui/components \
     && chown root:moqui /opt/moqui \
