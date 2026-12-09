@@ -110,9 +110,19 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========== Screen Documentation ========== -->
+    <entity entity-name="ScreenDocument" package="moqui.screen" use="configuration" cache="true">
+        <field name="screenLocation" type="text-medium" is-pk="true"/>
+        <field name="docIndex" type="number-integer" is-pk="true">
+            <description>Part of the key (used to reference within a screen) and for sort order</description></field>
+        <field name="locale" type="text-short"/>
+        <field name="docTitle" type="text-medium"/>
+        <field name="docLocation" type="text-medium"/>
+    </entity>
+
+    <!-- ========== Recent records ========== -->
     <!-- The records a user last opened (recent-records, org.moqui.ui.HomeServices; docs/ui/Qvt-Client.md, Home pins and
         recent records): written by note#RecentRecord when a screen with a context element is shown, once a minute per record,
-        the latest 50 per user; read only for the current user, each record read again as the user when listed. -->
+        the latest 50 per user; read only for the current user, each record's screen rendered again as the user when listed. -->
     <entity entity-name="UserRecentRecord" package="moqui.screen" use="transactional" cache="never">
         <field name="userId" type="id" is-pk="true"/>
         <field name="recordEntity" type="text-medium" is-pk="true"><description>The record's entity name, as the screen's
@@ -126,18 +136,10 @@ along with this software (see the LICENSE.md file). If not, see
             text.</description></field>
         <field name="title" type="text-medium"/>
         <field name="lastViewedDate" type="date-time"/>
-        <field name="viewCount" type="number-integer"/>
+        <field name="viewCount" type="number-integer"><description>How many times the record was written as shown: once at
+            most a minute (note#RecentRecord), not every render.</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="userAccount"/>
         <index name="USER_RECENT_VIEWED"><index-field name="userId"/><index-field name="lastViewedDate"/></index>
-    </entity>
-
-    <entity entity-name="ScreenDocument" package="moqui.screen" use="configuration" cache="true">
-        <field name="screenLocation" type="text-medium" is-pk="true"/>
-        <field name="docIndex" type="number-integer" is-pk="true">
-            <description>Part of the key (used to reference within a screen) and for sort order</description></field>
-        <field name="locale" type="text-short"/>
-        <field name="docTitle" type="text-medium"/>
-        <field name="docLocation" type="text-medium"/>
     </entity>
 
     <!-- ========== Theme ========== -->
