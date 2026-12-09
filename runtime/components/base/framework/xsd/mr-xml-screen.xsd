@@ -1659,8 +1659,10 @@ along with this software (see the LICENSE.md file). If not, see
             server-static screen the browser evaluates it over the scope, with no titles when it fails.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="title" type="xs:string"><xs:annotation><xs:documentation>The record's name in the confirmation
             of a change ("Approve: SO10023?"); without it the confirmation is the transition's label.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="confirm" type="boolean" default="true"><xs:annotation><xs:documentation>Whether a change asks
-            first. Every status change confirms by the style guide.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="confirm" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether a change
+            asks first. Every status change confirms by the style guide. A ${} expression is expanded over the screen's context,
+            so a bar that offers one move at a time can ask for some moves only (Marble's Order Detail asks before Send, and
+            before Approve only when it has warnings).</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="shortcuts" type="xs:string"><xs:annotation><xs:documentation>The screen keys of its buttons
             (a shortcut, as on a link: one printable character, a capital being the letter with Shift), by the status each
             moves to: a comma list of status:key pairs, such as OrderApproved:a, OrderCompleted:F. Fixed text, no ${}. A key
