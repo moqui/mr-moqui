@@ -389,8 +389,12 @@ build, where the CUDA toolkit is: `./moq build -- --features cuda`. candle compi
 
 - **The toolkit must not be newer than the driver.** A driver takes PTX up to its own CUDA version (`nvidia-smi`'s
   "CUDA Version"); toolkit 13.3 PTX on a 13.2 driver is refused (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`). Build with a
-  toolkit no newer than the driver, or update the driver. The engine tries a kernel when it opens the device: with
-  `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged once and the CPU is used.
+  toolkit no newer than the driver, or update the driver. Toolkits install side by side (Ubuntu's
+  `cuda-toolkit-13-1` beside 13.3, chosen by `update-alternatives --set cuda /usr/local/cuda-13.1`); put the one to build
+  with first on the `PATH` (`PATH=/usr/local/cuda-13.1/bin:$PATH`), and after a change run `cargo clean -p
+  candle-kernels` so the kernels are compiled again (cargo does not see the toolkit change). The engine tries a kernel
+  when it opens the device: with `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged
+  once and the CPU is used.
 - **Checks.** `cargo test -p moqui-ml --features cuda --lib -- --ignored device::tests::fused_blocks_run_on_cuda` (the
   fused blocks against the CPU's answers), and the speech acceptance tests with `--features cuda` and
   `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA build
