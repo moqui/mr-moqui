@@ -1,7 +1,8 @@
 // BasicComms Calls (screen/BasicComms/Calls.xml, Calls/History, Calls/Call and its terminal twin; plans/archive/Comms-Framework.md
 // W1): a user with no party calls john.doe through the Calls transitions the page's call store posts to, john.doe answers
 // and both see the call in History; a user who is not in the call is refused the same post that works for john.doe, through
-// either mount (IronStone's /qapps/Comms when it is installed); the terminal twin shows the call and leaves it; a stored
+// either mount (IronStone's /qapps/Comms when it is installed); the terminal twin shows the call with a kept transcript's
+// notice and the host's Transcript menu (plans/Machine-Learning.md §2.9), answers, saves and stops it, and leaves; a stored
 // recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for its owner.
 // An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and the terminal twin
 // shows its encryption without Answer. The phone APK (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's
@@ -65,6 +66,7 @@ spec({
         sys(() => call("org.moqui.call.CallServices.register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
     },
     cleanupSpec() {
+        speechProvider(false)
         sys(() => ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll())
     }
 })
@@ -179,25 +181,87 @@ feature("a user who is not in the call is refused what works for john.doe, throu
     }
 })
 
-feature("the terminal twin shows the call, its captions with Turn on while the policy allows them, a person on hold, and leaves it", {
+/** A speech provider for the captions' policy check only: a loopback endpoint nothing here calls. */
+const SPEECH = "basic-comms-calls-spec-speech"
+function speechProvider(present) {
+    sys(() => {
+        ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: SPEECH}).deleteAll()
+        ec.entity.find("moqui.llm.LlmModel").condition("modelId", SPEECH).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", SPEECH).deleteAll()
+        if (!present || ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
+        for (const [entity, fields] of [
+            ["moqui.llm.LlmEndpoint", {endpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: SPEECH, endpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: SPEECH, reasoningLevel: "none"}]]) {
+            const row = ec.entity.makeValue(entity)
+            row.setFields(fields, true, null, null)
+            row.create()
+        }
+    })
+}
+
+// The terminal twin rendered once, as the host while a transcript is kept (plans/Machine-Learning.md §2.9): the call,
+// its captions, a person on hold, the transcript's notice with Withdraw consent, and the Transcript menu with Stop
+// keeping and the save dialog (Knowledge or Files, no summary model, the copy outliving the call's). Its transitions:
+// john withdraws and consents again, the host saves to Knowledge and stops keeping, and john leaves.
+feature("the terminal twin shows the call, its captions, a kept transcript's notice and the host's Transcript menu, a person on hold, and leaves it", {
+    requires: ["llm"],
     when() {
-        login("john.doe")
-        const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
-        const shown = withConf("calls/captions@enabled", "true", () =>
-            sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null)))
-        const text = String(shown.output || "")
-        ec.message.clearErrors()
-        request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
-        const after = request(root, "Calls/callState", {callSessionId: callId}, null).json
-        return {held, text, after}
+        speechProvider(true)
+        return withConf("calls/captions@enabled", "true", () => {
+            const tui = (name, parameters) => request(root, "Calls/CallTui/" + name, Object.assign({callSessionId: callId}, parameters || {}), "post")
+            const consent = () => sys(() => {
+                const johnLeg = Array.from(ec.entity.find("moqui.call.CallLeg").condition({callSessionId: callId, statusId: "ClsAnswered"}).list())
+                    .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === john())
+                return johnLeg ? ec.entity.find("moqui.call.CallTranscriptConsent").condition({callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
+            })
+            login("john.doe")
+            const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
+            const memberKeeps = tui("startTranscript")
+            const keptByMember = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callId).one())
+            ec.user.internalLoginUser("basic.comms.caller")
+            tui("startTranscript")
+            const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null))
+            const text = String(shown.output || "")
+            ec.message.clearErrors()
+            login("john.doe")
+            tui("withdrawTranscript")
+            const withdrawn = consent()
+            tui("ackTranscript")
+            const again = consent()
+            ec.user.internalLoginUser("basic.comms.caller")
+            const callerId = ec.user.userId
+            tui("saveTranscript", {target: "knowledge", pageName: "Spec call transcript", summary: "false"})
+            const page = sys(() => ec.entity.find("moqui.resource.wiki.WikiPage").condition({wikiSpaceId: "NOTES_" + callerId}).list())
+            tui("stopTranscript")
+            const stopped = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callId).one())
+            login("john.doe")
+            request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
+            const after = request(root, "Calls/callState", {callSessionId: callId}, null).json
+            return {held, keptByMember, text, withdrawn, again, page: Array.from(page).map((p) => String(p.pagePath || "")), stopped, after}
+        })
     },
-    then({held, text, after}) {
+    then({held, keptByMember, text, withdrawn, again, page, stopped, after}) {
         held.errors == null && held.call.participants.some(p => p.onHold)
+        keptByMember == null || keptByMember.transcriptOn != "Y"
         text.includes("On hold")
         text.includes("not live in the terminal")
         text.includes("Calls basic.comms.caller")
-        text.includes("Captions are off")
-        text.includes("Turn on captions")
+        text.includes("Captions are on")
+        text.includes("Turn off captions")
+        text.includes("The hosts of this call keep a transcript of it (Calls basic.comms.caller turned it on).")
+        text.includes("Withdraw consent")
+        text.includes("Stop keeping the transcript")
+        !text.includes("Keep a transcript")
+        text.includes("Save the transcript")
+        text.includes("A page in Knowledge")
+        text.includes("A Markdown file in your Files")
+        text.includes("No model is set up to summarize.")
+        text.includes("it stays when the call's transcript expires")
+        withdrawn.withdrawnDate != null
+        again.withdrawnDate == null
+        page.some(p => p.includes("Spec call transcript"))
+        stopped.transcriptOn == "N"
         after.call.status == "ended"
     }
 })

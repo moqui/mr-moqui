@@ -607,7 +607,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   person's own audio, the speaker named by whose audio it is, showing its progress, and opens the same dialog when it
   is done. A saved
   transcript stays when the recording is deleted or the call's kept captions expire. An end-to-end encrypted call keeps
-  no transcript. See [Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts).
+  no transcript. In the terminal a call shows the same notice with Acknowledge and Withdraw consent, and a host has the
+  Transcript menu (Keep a transcript, Stop keeping the transcript, Save the transcript). See
+  [Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts).
 - <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Dialer tab): type a number or
   use the keypad, or type a name to find a person with a number (the app's contacts, or here the people one of our
   numbers rings); the dialer shows the number as it will be called (with its country code), your recent numbers, and

@@ -18,7 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
     it. Its media encryption (W8): an end-to-end encrypted call shows so, and each person's encryption device (the roster
     the browsers send their keys to); the terminal does not answer one, as it cannot encrypt media. Live captions (W6): whether
     they are on, who turned them on and who transcribes them (CallCaptionServices get#CaptionState), with Turn on and Turn
-    off for a person in the call; the lines themselves are the browser's, as they come with the call's media. The
+    off for a person in the call; the lines themselves are the browser's, as they come with the call's media. A kept
+    transcript (plans/Machine-Learning.md §2.9): its notice for everyone in the call, with Acknowledge (or Consent again)
+    and Withdraw consent (CallCaptionServices ack#TranscriptNotice, withdraw#TranscriptConsent), and for a host the
+    Transcript menu: Keep a transcript or Stop keeping it (start#CallTranscript, stop#CallTranscript) and Save the
+    transcript, the dialog of the browser's m-transcript-save (CallTranscriptServices get#TranscriptOptions,
+    save#Transcript): Knowledge or Files, the summary option, and that the saved copy outlives the call's; an ended call
+    whose transcript the user may save (get#Call transcriptSavable) has the menu with Save alone. The
     network (plans/archive/Comms-Messaging.md phase 5): the quality icon, Reconnecting and the media path (direct or through the
     server) are the browser's, from its media, so the terminal shows none of them. The call's flow (plans/archive/Comms-Messaging.md
     phase 4): a person on hold (call waiting) shows as On hold; voice to video, picture-in-picture, Move to this device,
@@ -52,6 +58,54 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="stopCaptions">
         <actions><script>ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#Captions').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
+        <default-response url="."><parameter name="callSessionId"/></default-response>
+        <error-response url="."><parameter name="callSessionId"/></error-response>
+    </transition>
+
+    <!-- a kept transcript (plans/Machine-Learning.md §2.9): the services check who may (a host keeps and saves; each leg
+        answers its own notice); each says what it did on the message line -->
+    <transition name="startTranscript">
+        <actions><script><![CDATA[
+            ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallTranscript').parameter('callSessionId', callSessionId || '')
+                .requireNewTransaction(true).disableAuthz().call()
+            if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('A transcript is kept: everyone in the call is told'), 'success')
+        ]]></script></actions>
+        <default-response url="."><parameter name="callSessionId"/></default-response>
+        <error-response url="."><parameter name="callSessionId"/></error-response>
+    </transition>
+    <transition name="stopTranscript">
+        <actions><script><![CDATA[
+            ec.service.sync().name('org.moqui.call.CallCaptionServices.stop#CallTranscript').parameter('callSessionId', callSessionId || '')
+                .requireNewTransaction(true).disableAuthz().call()
+            if (!ec.message.hasError()) ec.message.addMessage(ec.l10n.localize('The transcript is no longer kept'), 'success')
+        ]]></script></actions>
+        <default-response url="."><parameter name="callSessionId"/></default-response>
+        <error-response url="."><parameter name="callSessionId"/></error-response>
+    </transition>
+    <transition name="ackTranscript">
+        <actions><script>ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#TranscriptNotice').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
+        <default-response url="."><parameter name="callSessionId"/></default-response>
+        <error-response url="."><parameter name="callSessionId"/></error-response>
+    </transition>
+    <transition name="withdrawTranscript">
+        <actions><script>ec.service.sync().name('org.moqui.call.CallCaptionServices.withdraw#TranscriptConsent').parameter('callSessionId', callSessionId || '').requireNewTransaction(true).disableAuthz().call()</script></actions>
+        <default-response url="."><parameter name="callSessionId"/></default-response>
+        <error-response url="."><parameter name="callSessionId"/></error-response>
+    </transition>
+    <transition name="saveTranscript">
+        <actions><script><![CDATA[
+            const L = (text) => ec.l10n.localize(text)
+            const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.save#Transcript').parameters({
+                callSessionId: callSessionId || null, target: target === 'files' ? 'files' : 'knowledge',
+                pageName: pageName || null, filePath: filePath || null, summary: String(summary) === 'true',
+                summaryNoticeSeen: String(summaryNoticeSeen) === 'true'}).disableAuthz().call() || {}
+            const saved = out.saved
+            if (saved && !ec.message.hasError()) {
+                ec.message.addMessage(saved.target === 'files' ? L('Saved to your Files') + ': ' + saved.path
+                    : L('Saved to Knowledge') + ': ' + saved.pagePath, 'success')
+                if (saved.summaryError) ec.message.addMessage(L('The summary could not be made') + ': ' + saved.summaryError, 'warning')
+            }
+        ]]></script></actions>
         <default-response url="."><parameter name="callSessionId"/></default-response>
         <error-response url="."><parameter name="callSessionId"/></error-response>
     </transition>
@@ -99,6 +153,46 @@ along with this software (see the LICENSE.md file). If not, see
                 + '. ' + L('The lines show in the browser.')
             : L('Captions are off')
         canCaptions = captionsShown && canLeave
+        // a kept transcript (plans/Machine-Learning.md §2.9): its notice, as the browser's banner words it, and this leg's answer
+        const transcript = captions && captions.on ? captions.transcript || null : null
+        const mine = captionOut.myTranscriptConsent || {}
+        transcriptShown = !!transcript && canLeave
+        let notice = ''
+        if (transcriptShown) {
+            notice = L('The hosts of this call keep a transcript of it ({name} turned it on).').replace('{name}', () => transcript.keptBy || L('a host'))
+            notice += ' ' + (mine.withdrawn ? L('You withdrew your consent: nothing more is kept while you are in the call.')
+                : transcript.pauseReason === 'withdrawn' ? L('Nothing is kept now: someone withdrew consent.')
+                : transcript.pauseReason === 'ack' ? L('It waits until everyone in the call acknowledges.')
+                : L('Staying in the call is consent.'))
+        }
+        transcriptText = notice
+        canAckTranscript = transcriptShown && (!!mine.withdrawn || (transcript.ackRequired === true && !mine.acknowledged))
+        ackTranscriptText = mine.withdrawn ? L('Consent again') : L('Acknowledge')
+        canWithdrawTranscript = transcriptShown && !mine.withdrawn
+        // a host's Transcript menu: keep or stop, and save (a live call's, or an ended call's it may save)
+        const host = !!call && Array.from(call.participants || []).some((p) => p.userId === ec.user.userId && p.role === 'host')
+        canKeepTranscript = canLeave && host && !!captions && (captions.transcriptAllowed === true || !!transcript)
+        transcriptKept = !!transcript
+        canSaveTranscript = (canKeepTranscript && !!transcript) || (!!call && call.status === 'ended' && call.transcriptSavable === true)
+        // the save dialog's choices (CallTranscriptServices get#TranscriptOptions, a read)
+        const optionsOut = canSaveTranscript ? ec.service.sync().name('org.moqui.call.CallTranscriptServices.get#TranscriptOptions')
+            .parameter('callSessionId', callSessionId).requireNewTransaction(true).disableAuthz().call() || {} : {}
+        ec.message.clearErrors()
+        const options = optionsOut.options || null
+        if (!options) canSaveTranscript = false
+        transcriptMenuShown = canKeepTranscript || canSaveTranscript
+        const summaryInfo = (options && options.summary) || {}
+        saveValues = {callSessionId, target: 'knowledge', pageName: options ? options.pageName || '' : '',
+            filePath: options ? options.filePath || '' : '', summary: 'false',
+            // the host is told, in the dialog, before the transcript leaves this organization's servers to be summarized
+            summaryNoticeSeen: summaryInfo.available && !summaryInfo.local ? 'true' : 'false'}
+        targetOptions = [{value: 'knowledge', label: options && options.notesSpaceName ? L('A page in Knowledge') + ' (' + options.notesSpaceName + ')'
+            : L('A page in Knowledge')}, {value: 'files', label: L('A Markdown file in your Files')}]
+        summaryAvailable = summaryInfo.available === true
+        summaryAwayText = summaryAvailable && !summaryInfo.local
+            ? L('To be summarized, the transcript is sent to {provider}, outside this organization\'s own servers.').replace('{provider}', () => summaryInfo.providerLabel || L('a model')) : ''
+        nothingYet = !!options && options.turnCount === 0
+        outlivesText = options && options.outlivesSource ? L('The saved copy is yours: it stays when the call\'s transcript expires.') : ''
     ]]></script></actions>
 
     <widgets>
@@ -119,6 +213,41 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="startCaptions" text="Turn on captions" icon="sym_o_closed_caption" condition="!captionsOn"><parameter name="callSessionId"/></link>
                     <link url="stopCaptions" text="Turn off captions" icon="sym_o_closed_caption_disabled" condition="captionsOn"><parameter name="callSessionId"/></link>
                 </widgets></section>
+            </widgets></section>
+            <!-- a kept transcript's notice, for everyone in the call: its words and this leg's answer -->
+            <section name="TranscriptNotice" condition="transcriptShown"><widgets>
+                <label type="p" text="${transcriptText}"/>
+                <link url="ackTranscript" text="${ackTranscriptText}" icon="sym_o_check" condition="canAckTranscript"><parameter name="callSessionId"/></link>
+                <link url="withdrawTranscript" text="Withdraw consent" icon="sym_o_block" btn-type="danger" condition="canWithdrawTranscript"
+                        confirmation="Withdraw your consent? Nothing more of the call is kept while you are in it, until you consent again."><parameter name="callSessionId"/></link>
+            </widgets></section>
+            <!-- a host's Transcript menu, as the browser's: keep or stop, and save where they pick -->
+            <section name="TranscriptMenu" condition="transcriptMenuShown"><widgets>
+                <button-menu text="Transcript" icon="sym_o_description">
+                    <link url="startTranscript" text="Keep a transcript" icon="sym_o_description" condition="canKeepTranscript &amp;&amp; !transcriptKept"><parameter name="callSessionId"/></link>
+                    <link url="stopTranscript" text="Stop keeping the transcript" icon="sym_o_stop" condition="canKeepTranscript &amp;&amp; transcriptKept"><parameter name="callSessionId"/></link>
+                    <label text="Everyone in the call is told the hosts keep it." type="p" style="text-caption m-muted" condition="canKeepTranscript"/>
+                    <container-dialog id="TranscriptSaveDialog" button-text="Save the transcript" icon="sym_o_save" title="Save the transcript"
+                            width="560" condition="canSaveTranscript">
+                        <label type="p" text="Nothing has been transcribed yet: the document has only the call's details." style="text-warning" condition="nothingYet"/>
+                        <label type="p" text="${summaryAwayText}" style="text-warning" condition="summaryAwayText"/>
+                        <label type="p" text="Only you can see it until you share it from the space or the file." style="text-caption m-muted"/>
+                        <label type="p" text="${outlivesText}" style="text-caption m-muted" condition="outlivesText"/>
+                        <form-single name="TranscriptSave" transition="saveTranscript" map="saveValues">
+                            <field name="callSessionId"><default-field><hidden/></default-field></field>
+                            <field name="summaryNoticeSeen"><default-field><hidden/></default-field></field>
+                            <field name="target"><default-field title="Save to">
+                                <radio><list-options list="targetOptions" key="${value}" text="${label}"/></radio>
+                            </default-field></field>
+                            <field name="pageName"><default-field title="Page name (Knowledge)"><text-line size="50"/></default-field></field>
+                            <field name="filePath"><default-field title="File (Files)"><text-line size="50"/></default-field></field>
+                            <field name="summary"><conditional-field condition="summaryAvailable" title="Summary">
+                                <check><option key="true" text="Add a summary, decisions and action items by Assist"/></check>
+                            </conditional-field><default-field title="Summary"><display text="No model is set up to summarize."/></default-field></field>
+                            <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                </button-menu>
             </widgets></section>
             <form-list name="People" list="peopleList" skip-form="true">
                 <field name="name"><default-field title="Person"><display/></default-field></field>
