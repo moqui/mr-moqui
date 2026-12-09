@@ -20,6 +20,7 @@
 //! `AgrInterrupted`, `AgrLimited`, `AgrRolledBack`). The plan's `AgrCancelled` is the framework's `AgrCanceled`, so
 //! one id means one state (DECISIONS-FOR-REVIEW.md row 14).
 
+pub mod anchor;
 pub mod chain;
 pub mod effects;
 pub mod mirror;

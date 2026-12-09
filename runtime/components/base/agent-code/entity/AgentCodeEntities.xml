@@ -876,4 +876,99 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="reason" type="text-long"/>
         <field name="changeDate" type="date-time"/>
     </entity>
+    <!-- K6a shared state (plan 06 sections 5 and 8; IP-3.1). -->
+    <entity entity-name="AgentStateLease" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A fencing lease on a board, board creation in a scope, or a spec ledger scope. The row stays after
+            release so the generation never goes back. Every write names the generation it holds.</description>
+        <field name="resourceKind" type="id" is-pk="true"/>
+        <field name="resourceId" type="text-medium" is-pk="true"/>
+        <field name="holderId" type="text-medium"><description>The authenticated writer: run:ID or user:ID. Null when free.</description></field>
+        <field name="generation" type="number-integer"/>
+        <field name="expireDate" type="date-time"/>
+        <index name="AGT_LEASE_HOLDER"><index-field name="holderId"/></index>
+    </entity>
+    <entity entity-name="AgentSpecScope" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The sequence counter of one spec ledger scope, locked for each append.</description>
+        <field name="scopeKind" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"/>
+        <field name="lastSequence" type="number-integer"/>
+    </entity>
+    <entity entity-name="AgentSpecEntry" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One immutable spec ledger entry: a rule, decision or constraint, or the retraction of one.
+            envelopeHash is SHA-256 of "moqui.code.spec.v1" LF canonical JSON of the immutable fields.</description>
+        <field name="specEntryId" type="id" is-pk="true"/>
+        <field name="specId" type="id"/>
+        <field name="kind" type="id"/>
+        <field name="scopeKind" type="id"/>
+        <field name="scopeId" type="id"/>
+        <field name="sequenceNum" type="number-integer"/>
+        <field name="supersedesSpecEntryId" type="id"/>
+        <field name="statusId" type="id"><description>AgseActive or AgseRetracted.</description></field>
+        <field name="bodyText" type="text-very-long"/>
+        <field name="bodyHash" type="text-medium"/>
+        <field name="shortText" type="text-medium"/>
+        <field name="pinned" type="text-indicator"/>
+        <field name="authorUserId" type="id"/>
+        <field name="authorRunId" type="id"/>
+        <field name="requestKey" type="text-medium"/>
+        <field name="sourceAclIds" type="text-long"><description>Sorted, comma separated.</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="envelopeHash" type="text-medium"/>
+        <field name="signingKeyId" type="id"/>
+        <field name="signature" type="text-long"/>
+        <index name="AGT_SPEC_SEQ" unique="true"><index-field name="scopeKind"/><index-field name="scopeId"/><index-field name="sequenceNum"/></index>
+        <index name="AGT_SPEC_KEY"><index-field name="scopeKind"/><index-field name="scopeId"/><index-field name="requestKey"/></index>
+    </entity>
+    <entity entity-name="AgentSpecHead" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The current entry of one logical spec in a scope. Rebuildable from the ledger.</description>
+        <field name="scopeKind" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"/>
+        <field name="specId" type="id" is-pk="true"/>
+        <field name="specEntryId" type="id"/>
+        <field name="sourceAclIds" type="text-long"/>
+    </entity>
+    <entity entity-name="AgentMemoryDoc" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One bounded Markdown memory document of a scope (root, user or run). The revision's ACL set covers
+            its title and content. A live slug is unique in its scope.</description>
+        <field name="docId" type="id" is-pk="true"/>
+        <field name="scopeKind" type="id"/>
+        <field name="scopeId" type="id"/>
+        <field name="slug" type="text-medium"/>
+        <field name="title" type="text-medium"/>
+        <field name="summary" type="text-medium"/>
+        <field name="contentText" type="text-very-long"/>
+        <field name="contentHash" type="text-medium"/>
+        <field name="revision" type="number-integer"/>
+        <field name="createdByUserId" type="id"/>
+        <field name="updatedDate" type="date-time"/>
+        <field name="deletedDate" type="date-time"/>
+        <field name="sourceAclIds" type="text-long"/>
+        <index name="AGT_MEMORY_SCOPE"><index-field name="scopeKind"/><index-field name="scopeId"/><index-field name="slug"/></index>
+    </entity>
+    <entity entity-name="AgentMemoryIndex" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The index revision of one memory scope. Each save, rename and delete locks it and moves it on.</description>
+        <field name="scopeKind" type="id" is-pk="true"/>
+        <field name="scopeId" type="id" is-pk="true"/>
+        <field name="revision" type="number-integer"/>
+        <field name="updatedDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentEventAnchor" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One anchor of the run event chains (plan 07 section 6.1): a Merkle root of the run heads at a cutoff,
+            linked to the anchor before by its manifest hash.</description>
+        <field name="anchorId" type="id" is-pk="true"/>
+        <field name="environmentId" type="id"/>
+        <field name="anchorSeq" type="number-integer"/>
+        <field name="previousAnchorHash" type="text-medium"/>
+        <field name="cutoffDate" type="date-time"/>
+        <field name="leafCount" type="number-integer"/>
+        <field name="rootHash" type="text-medium"/>
+        <field name="manifestJson" type="text-very-long"/>
+        <field name="manifestHash" type="text-medium"/>
+        <field name="keyId" type="id"/>
+        <field name="signature" type="text-long"/>
+        <field name="objectKey" type="text-medium"/>
+        <field name="statusId" type="id"><description>AgeaSealed (local), AgeaPublished (object store, signed).</description></field>
+        <field name="publishedDate" type="date-time"/>
+        <index name="AGT_ANCHOR_SEQ" unique="true"><index-field name="environmentId"/><index-field name="anchorSeq"/></index>
+    </entity>
 </entities>
