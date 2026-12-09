@@ -36,6 +36,31 @@ pub(super) enum Reply {
     Lost(String),
 }
 
+/// Why no helper is ready: its program not found, a helper that cannot be used as it is installed (refused at its
+/// hello, not started), or for now (starting, ended before its hello, stopping).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unready {
+    NotFound,
+    Unusable,
+    ForNow,
+}
+
+/// Why no helper is ready, and of which kind.
+#[derive(Clone, Debug)]
+pub(super) struct NotReady {
+    pub(super) why: String,
+    pub(super) kind: Unready,
+}
+
+impl NotReady {
+    pub(super) fn for_now(why: impl Into<String>) -> NotReady {
+        NotReady {
+            why: why.into(),
+            kind: Unready::ForNow,
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     decoder: FrameDecoder,
@@ -49,7 +74,7 @@ struct State {
     /// This run said hello.
     ready_this_run: bool,
     /// Why no helper is there (not installed, refused, ended before its hello), until one is ready.
-    unavailable: Option<String>,
+    unavailable: Option<NotReady>,
     /// Why the stream is out of step, once it is: the helper is killed.
     broken: Option<String>,
     /// The calls waiting for their answers.
@@ -73,7 +98,8 @@ pub(super) struct Wire {
     state: Mutex<State>,
     changed: Condvar,
     next_call: AtomicU64,
-    /// The helper's runs ended: a session of an earlier run is closed.
+    /// The helper's runs ended: a session of an earlier run is closed. Changed only under `state`'s lock, where every
+    /// message of a session or a call is checked against it and queued, so none reaches a later run of the helper.
     generation: AtomicU64,
     watchdog: NoAnswerCount,
 }
@@ -135,24 +161,28 @@ impl Wire {
     }
 
     /// Waits until the helper is ready, or why it is not: not there, refused, past `until`, or `give_up`.
-    pub(super) fn wait_ready(&self, until: Instant, give_up: Option<&(dyn Fn() -> bool + Sync)>) -> Result<(), String> {
+    pub(super) fn wait_ready(
+        &self,
+        until: Instant,
+        give_up: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Result<(), NotReady> {
         let mut state = lock(&self.state);
         loop {
             if state.ready {
                 return Ok(());
             }
-            if let Some(why) = &state.unavailable {
-                return Err(why.clone());
+            if let Some(not_ready) = &state.unavailable {
+                return Err(not_ready.clone());
             }
             if self.link.is_stopping() {
-                return Err("the ML helper is stopping".to_string());
+                return Err(NotReady::for_now("the ML helper is stopping"));
             }
             let now = Instant::now();
             if now >= until || give_up.is_some_and(|give_up| give_up()) {
-                return Err(format!(
+                return Err(NotReady::for_now(format!(
                     "the ML helper did not start in time{}",
                     tail(&self.link.log_tail())
-                ));
+                )));
             }
             state = self
                 .changed
@@ -162,20 +192,56 @@ impl Wire {
         }
     }
 
-    /// Writes `message` to the helper.
+    /// Writes `message` to the helper as it is: the handshake's, before the helper is ready.
     ///
     /// # Errors
     ///
     /// It is not a frame (a spill that failed), or the helper is not running or not reading.
-    pub(super) fn send(&self, message: &Envelope) -> Result<(), String> {
-        if matches!(message.body, Body::Open { .. } | Body::Close | Body::Unload { .. }) {
-            lock(&self.state).changed_at = Some(Instant::now());
+    fn send(&self, message: &Envelope) -> Result<(), String> {
+        self.send_checked(message, |_| Ok(()))
+    }
+
+    /// Writes `message` to the helper once it is ready, and, with `generation`, only to the run it names (a session's
+    /// message): checked and queued under the state's lock, which a run's end takes to change the generation, so a
+    /// message never reaches a later run's helper (before its welcome, which would end it, or a session of the same
+    /// number there).
+    ///
+    /// # Errors
+    ///
+    /// The helper is not ready or was started again since, or as [`Wire::send`].
+    pub(super) fn send_ready(&self, message: &Envelope, generation: Option<u64>) -> Result<(), String> {
+        self.send_checked(message, |state| self.check_ready(state, generation))
+    }
+
+    fn check_ready(&self, state: &State, generation: Option<u64>) -> Result<(), String> {
+        if generation.is_some_and(|generation| generation != self.generation()) {
+            return Err("the ML helper was started again since this session opened".to_string());
         }
+        if !state.ready {
+            return Err(format!(
+                "the ML helper is not running now (it is starting){}",
+                tail(&self.link.log_tail())
+            ));
+        }
+        Ok(())
+    }
+
+    /// `message` framed (spilled when its payload is past the limit), then `check`ed and queued under the state's lock.
+    fn send_checked(
+        &self,
+        message: &Envelope,
+        check: impl FnOnce(&mut State) -> Result<(), String>,
+    ) -> Result<(), String> {
         let spill = self.configure.spill.as_deref();
         let frame = message.to_frame(spill).map_err(|error| error.to_string())?;
         let mut bytes = Vec::with_capacity(frame.header.len() + frame.payload.len() + 8);
         let framed = write_frame(&mut bytes, &frame.header, &frame.payload);
         let sent = framed.map_err(|error| error.to_string()).and_then(|()| {
+            let mut state = lock(&self.state);
+            check(&mut state)?;
+            if matches!(message.body, Body::Open { .. } | Body::Close | Body::Unload { .. }) {
+                state.changed_at = Some(Instant::now());
+            }
             self.link.send_bytes(bytes).map_err(|error| match error {
                 SendError::Full => "the ML helper is not reading its input".to_string(),
                 SendError::Closed => format!("the ML helper is not running{}", tail(&self.link.log_tail())),
@@ -189,24 +255,42 @@ impl Wire {
         sent
     }
 
-    /// Sends a call, its answers on the channel given back.
-    pub(super) fn request(&self, message: &Envelope) -> Result<Receiver<Reply>, String> {
+    /// Sends a call to the ready helper (with `generation`, only to that run), its answers on the channel given back
+    /// with the generation it went to.
+    pub(super) fn request(
+        &self,
+        message: &Envelope,
+        generation: Option<u64>,
+    ) -> Result<(u64, Receiver<Reply>), String> {
         let call = message.call.expect("a request has its call");
         let (reply, answers) = mpsc::channel();
-        lock(&self.state).pending.insert(call, reply);
-        if let Err(why) = self.send(message) {
+        let mut sent_to = 0;
+        let sent = self.send_checked(message, |state| {
+            self.check_ready(state, generation)?;
+            sent_to = self.generation();
+            state.pending.insert(call, reply);
+            Ok(())
+        });
+        if let Err(why) = sent {
             lock(&self.state).pending.remove(&call);
             return Err(why);
         }
-        Ok(answers)
+        Ok((sent_to, answers))
     }
 
-    /// A cancel of `call` (asked to stop, with `ask`); nothing when it is not in flight.
+    /// A cancel of `call` (asked to stop, with `ask`); nothing when it is not in flight (answered, or of a run that
+    /// ended).
     pub(super) fn cancel(&self, call: u64, ask: bool) {
-        if call == 0 || !lock(&self.state).pending.contains_key(&call) {
+        if call == 0 {
             return;
         }
-        let _ = self.send(&Envelope::of_call(call, Body::Cancel { ask }));
+        let _ = self.send_checked(&Envelope::of_call(call, Body::Cancel { ask }), |state| {
+            if state.ready && state.pending.contains_key(&call) {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
+        });
     }
 
     /// No one waits for `call` any more.
@@ -255,14 +339,14 @@ impl Wire {
                 if let Err(mpsc::SendError(Reply::Message(unsent))) = reply.send(Reply::Message(Box::new(message))) {
                     if let (Body::Opened, Some(session)) = (&unsent.body, unsent.session) {
                         // its caller went: the session is let go at once
-                        let _ = self.send(&Envelope::on_session(None, session, Body::Close));
+                        let _ = self.send_ready(&Envelope::on_session(None, session, Body::Close), None);
                     }
                 }
             }
             None => {
                 if let (Body::Opened, Some(session)) = (&message.body, message.session) {
                     // an open whose caller gave up after the helper opened it
-                    let _ = self.send(&Envelope::on_session(None, session, Body::Close));
+                    let _ = self.send_ready(&Envelope::on_session(None, session, Body::Close), None);
                 }
             }
         }
@@ -446,14 +530,15 @@ impl Layer for Wire {
         state.heartbeat = Some((call, Instant::now()));
         state.beat_at = Some(Instant::now());
         drop(state);
-        let _ = self.send(&Envelope::of_call(call, Body::AskStatus));
+        let _ = self.send_ready(&Envelope::of_call(call, Body::AskStatus), None);
     }
 
     /// The helper ended: every call in flight answers closed, with its last log lines, and its sessions are closed.
     fn lost(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
         let why = format!("the ML helper ended during the call{}", tail(&self.link.log_tail()));
         let mut state = lock(&self.state);
+        // under the lock every session's message is checked under (`Wire::send_ready`)
+        self.generation.fetch_add(1, Ordering::SeqCst);
         state.ready = false;
         state.hello_frame = None;
         let pending: Vec<Sender<Reply>> = state.pending.drain().map(|(_, reply)| reply).collect();
@@ -468,16 +553,19 @@ impl Layer for Wire {
         let mut state = lock(&self.state);
         state.ready = false;
         let not_started = match ended {
-            Ended::NotInstalled { program } => Some(format!(
-                "the ML helper {program} was not found: {}",
-                self.install_hint()
-            )),
-            Ended::NotSpawned(_) | Ended::NotStarted(_) | Ended::Refused(_) => Some(ended.reason()),
-            Ended::Killed(_) | Ended::Exited(_) if !state.ready_this_run => Some(format!(
+            Ended::NotInstalled { program } => Some(NotReady {
+                why: format!("the ML helper {program} was not found: {}", self.install_hint()),
+                kind: Unready::NotFound,
+            }),
+            Ended::NotSpawned(_) | Ended::NotStarted(_) | Ended::Refused(_) => Some(NotReady {
+                why: ended.reason(),
+                kind: Unready::Unusable,
+            }),
+            Ended::Killed(_) | Ended::Exited(_) if !state.ready_this_run => Some(NotReady::for_now(format!(
                 "the ML helper {}{}",
                 ended.reason().trim_start_matches("the helper "),
                 tail(&self.link.log_tail())
-            )),
+            ))),
             Ended::Killed(_) | Ended::Exited(_) => None,
         };
         if not_started.is_some() {

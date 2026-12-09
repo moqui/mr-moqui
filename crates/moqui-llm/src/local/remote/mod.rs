@@ -18,14 +18,19 @@
 //! runs the engine in `moqui-ml-helper`, over moqui-ml-proto's frames, supervised as the media helper is
 //! (moqui-helper's [`Supervisor`]). The server links no candle or Burn.
 //!
-//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes `moqui-ml-helper-cuda`, then `moqui-ml-helper-vulkan`,
-//!   when one is installed (beside the server's binary, else on the `PATH`) and its hello reports a working GPU of its
-//!   kind, else `moqui-ml-helper`; any other value is a program's name or path.
+//! - **Which helper** (`ml@helper`, [`choose`]): `auto` takes a GPU helper of `ml@engine`'s tensor engine
+//!   (`moqui-ml-helper-cuda`, then for Burn `moqui-ml-helper-vulkan`) when one is installed (beside the server's
+//!   binary, else on the `PATH`) and its hello reports a working GPU of its kind, else `moqui-ml-helper`; a name is
+//!   looked for in the same places, a path used as it is. The choice is made once for the engine (a conf change makes
+//!   another engine), on a thread of its own, so its probes (a GPU driver starting) hold up nothing but the opens that
+//!   wait for it, each no longer than its own wait.
 //! - **Started at need.** The helper starts at the first open (not at boot), and its hello is agreed (a helper of
 //!   another protocol version is refused with [`moqui_ml_proto::message::refusal`], said in the log, and not used),
 //!   then configured: the engine's settings, the directories it may reach (its sandbox) and the spill directory.
 //!   `ml@helper-idle-exit-minutes` after the last session is let go and the last call answered it is stopped, giving
-//!   its memory back, and started again at the next need.
+//!   its memory back, and started again at the next need; a status, a fit or an unload asked meanwhile holds the stop
+//!   off while it waits but does not start the idle time again. A program that is not found is not started again by
+//!   itself: each open answers why at once, and looks again at most once every [`MISSING_RECHECK`].
 //! - **Supervised** ([`link`]): its standard error is the log (the last lines said with an error when it ends); a
 //!   status is asked every [`HEARTBEAT`] and a helper that leaves [`HEARTBEATS_MISSED`] in a row unanswered is taken
 //!   as hung, killed and started again; one that ends is started again with backoff. Its end fails every call in
@@ -40,7 +45,7 @@ mod link;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use moqui_helper::process::{Backoff, CommandSpawn, Spawn, Supervisor};
@@ -55,7 +60,7 @@ use moqui_ml_proto::types::{
 use serde_json::Value as Json;
 
 pub use choose::{built_helper, choose, probe, Chosen, CPU_HELPER, CUDA_HELPER, VULKAN_HELPER};
-use link::{Reply, Wire};
+use link::{NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
 const HELLO_WAIT: Duration = Duration::from_secs(60);
@@ -74,6 +79,8 @@ const GIVE_UP_POLL: Duration = Duration::from_millis(25);
 /// What a call waits past its own deadline for the helper's answer (its interrupt, its stop's grace) before it is
 /// answered without it.
 const ANSWER_SLACK: Duration = Duration::from_secs(30);
+/// How long a helper program that was not found is answered as missing before an open looks for it again.
+pub const MISSING_RECHECK: Duration = Duration::from_secs(60);
 
 /// The helper's side of the settings: which program, when it exits idle, and what it may reach.
 #[derive(Clone, Debug)]
@@ -120,20 +127,36 @@ impl std::fmt::Debug for RemoteEngine {
     }
 }
 
+/// Chooses the program for `ml@helper`'s value and `ml@engine` ([`choose`]; a test's).
+type Chooser = Arc<dyn Fn(&str, TensorEngine) -> Chosen + Send + Sync>;
+
 struct Inner {
     config: EngineConfig,
     conf: HelperConf,
     /// A test's helper, in place of the program `ml@helper` names.
     spawn: Option<Arc<dyn Spawn>>,
-    /// The program chosen, once (its hello, when it was probed).
-    chosen: Mutex<Option<Chosen>>,
+    chooser: Chooser,
+    /// The program, chosen once (its hello, when it was probed), on a thread of its own.
+    choice: Mutex<Choice>,
+    chose: Condvar,
     /// The helper while it runs.
     run: Mutex<Option<Run>>,
     /// The sessions open and the calls in flight: none, for `idle_exit`, and the helper is stopped.
     busy: AtomicUsize,
+    /// The asks in flight (a status, a fit, an unload): they hold the idle stop off, but do not start its time again.
+    asking: AtomicUsize,
     /// When `busy` last fell to none.
     idle_since: Mutex<Instant>,
     stopping: AtomicBool,
+    /// The program was not found: why, and when, until an open looks for it again ([`MISSING_RECHECK`]).
+    missing: Mutex<Option<(String, Instant)>>,
+}
+
+/// Where the choice of the program is.
+enum Choice {
+    NotYet,
+    Choosing,
+    Chosen(Chosen),
 }
 
 /// A helper under its supervisor.
@@ -160,28 +183,56 @@ impl Drop for Busy {
     }
 }
 
+/// Holds the idle stop off while an ask waits for its answer, leaving the idle time as it is: a page that asks the
+/// status every few seconds does not keep an idle helper.
+struct Asking(Arc<Inner>);
+
+impl Asking {
+    fn new(inner: &Arc<Inner>) -> Asking {
+        inner.asking.fetch_add(1, Ordering::SeqCst);
+        Asking(Arc::clone(inner))
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.asking.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Inner {
+    /// Whether a session, a call or an ask holds the helper.
+    fn held(&self) -> bool {
+        self.busy.load(Ordering::SeqCst) > 0 || self.asking.load(Ordering::SeqCst) > 0
+    }
+}
+
 impl RemoteEngine {
     /// The engine of `config`, in the helper `conf` names, started at the first open.
     pub fn new(config: EngineConfig, conf: HelperConf) -> RemoteEngine {
-        RemoteEngine::start(config, conf, None)
+        RemoteEngine::start(config, conf, None, Arc::new(choose))
     }
 
     /// The engine in the helper `spawn` starts (a test's, or a program found by the caller).
     pub fn with_spawn(config: EngineConfig, conf: HelperConf, spawn: Arc<dyn Spawn>) -> RemoteEngine {
-        RemoteEngine::start(config, conf, Some(spawn))
+        RemoteEngine::start(config, conf, Some(spawn), Arc::new(choose))
     }
 
-    fn start(config: EngineConfig, conf: HelperConf, spawn: Option<Arc<dyn Spawn>>) -> RemoteEngine {
+    fn start(config: EngineConfig, conf: HelperConf, spawn: Option<Arc<dyn Spawn>>, chooser: Chooser) -> RemoteEngine {
         let idle_exit = conf.idle_exit;
         let inner = Arc::new(Inner {
             config,
             conf,
             spawn,
-            chosen: Mutex::new(None),
+            chooser,
+            choice: Mutex::new(Choice::NotYet),
+            chose: Condvar::new(),
             run: Mutex::new(None),
             busy: AtomicUsize::new(0),
+            asking: AtomicUsize::new(0),
             idle_since: Mutex::new(Instant::now()),
             stopping: AtomicBool::new(false),
+            missing: Mutex::new(None),
         });
         if let Some(idle) = idle_exit {
             idle_in_background(&inner, idle);
@@ -198,14 +249,18 @@ impl RemoteEngine {
         if let Some(hello) = lock(&self.inner.run).as_ref().and_then(|run| run.wire.hello()) {
             return Some(hello);
         }
-        lock(&self.inner.chosen)
-            .as_ref()
-            .and_then(|chosen| chosen.hello.clone())
+        match &*lock(&self.inner.choice) {
+            Choice::Chosen(chosen) => chosen.hello.clone(),
+            Choice::NotYet | Choice::Choosing => None,
+        }
     }
 
     /// The program of the helper (once chosen) and whether one runs now.
     pub fn helper(&self) -> (Option<String>, bool) {
-        let program = lock(&self.inner.chosen).as_ref().map(|chosen| chosen.program.clone());
+        let program = match &*lock(&self.inner.choice) {
+            Choice::Chosen(chosen) => Some(chosen.program.clone()),
+            Choice::NotYet | Choice::Choosing => None,
+        };
         let running = lock(&self.inner.run).as_ref().is_some_and(|run| run.wire.is_ready());
         (program, running)
     }
@@ -228,7 +283,9 @@ impl RemoteEngine {
     ///
     /// # Errors
     ///
-    /// The engine's own (off, busy, does not fit, does not load), and closed when the helper is not there or ends.
+    /// The engine's own (off, busy, does not fit, does not load); a configuration error when the helper is not found
+    /// or cannot be used as it is installed (refused at its hello, not started); closed when it is not there now
+    /// (starting, still being chosen, ended).
     pub fn open_bounded(
         &self,
         spec: &ModelSpec,
@@ -246,10 +303,12 @@ impl RemoteEngine {
         }
         let busy = Busy::new(&self.inner);
         let start_wait = bounds.wait.map_or(START_WAIT, |wait| wait.min(START_WAIT));
-        let wire = self
-            .ready(start_wait, bounds.give_up)
-            .map_err(|why| fail(ErrorKind::Closed(why)))?;
-        let generation = wire.generation();
+        let wire = self.ready(start_wait, bounds.give_up).map_err(|not_ready| {
+            fail(match not_ready.kind {
+                Unready::NotFound | Unready::Unusable => ErrorKind::Config(not_ready.why),
+                Unready::ForNow => ErrorKind::Closed(not_ready.why),
+            })
+        })?;
         let call = wire.next_call();
         let open = Envelope::of_call(
             call,
@@ -263,7 +322,7 @@ impl RemoteEngine {
                 },
             },
         );
-        let answers = wire.request(&open).map_err(|why| fail(ErrorKind::Closed(why)))?;
+        let (generation, answers) = wire.request(&open, None).map_err(|why| fail(ErrorKind::Closed(why)))?;
         let mut gave_up = false;
         loop {
             match answers.recv_timeout(GIVE_UP_POLL) {
@@ -360,9 +419,12 @@ impl RemoteEngine {
     }
 
     /// Stops the helper (told to shut down, its input closed, killed past the supervisor's grace) and every later
-    /// open: a call in flight answers closed.
+    /// open: a call in flight answers closed. It does not wait for a choice of the program being made.
     pub fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
+        // an open waiting for the choice sees the stop
+        drop(lock(&self.inner.choice));
+        self.inner.chose.notify_all();
         let run = lock(&self.inner.run).take();
         if let Some(run) = run {
             stop_run(run);
@@ -380,14 +442,13 @@ impl RemoteEngine {
     }
 
     /// The running helper's answer to `body` (a session-less call), when one runs and answers within [`ASK_WAIT`].
+    /// It holds the idle stop off while it waits, but is not a use that starts the idle time again ([`Asking`]).
     fn ask(&self, body: Body) -> Option<Body> {
+        let _asking = Asking::new(&self.inner);
         let wire = lock(&self.inner.run).as_ref().map(|run| Arc::clone(&run.wire))?;
-        if !wire.is_ready() {
-            return None;
-        }
-        let _busy = Busy::new(&self.inner);
         let call = wire.next_call();
-        let answers = wire.request(&Envelope::of_call(call, body)).ok()?;
+        // refused unless the helper is ready: never a frame before a new run's welcome
+        let (_, answers) = wire.request(&Envelope::of_call(call, body), None).ok()?;
         match answers.recv_timeout(ASK_WAIT) {
             Ok(Reply::Message(envelope)) => Some(envelope.body),
             _ => {
@@ -398,37 +459,130 @@ impl RemoteEngine {
     }
 
     /// The helper, started when none runs, once it is ready; or why it is not, within `wait` (sooner when `give_up`).
-    fn ready(&self, wait: Duration, give_up: Option<&(dyn Fn() -> bool + Sync)>) -> Result<Arc<Wire>, String> {
+    /// The program is chosen first, outside the lock of the run, so a probe holds up only the opens that wait for it.
+    fn ready(&self, wait: Duration, give_up: Option<&(dyn Fn() -> bool + Sync)>) -> Result<Arc<Wire>, NotReady> {
+        let until = Instant::now() + wait;
+        let shut_down = || NotReady::for_now("the built-in engine has shut down");
         if self.inner.stopping.load(Ordering::SeqCst) {
-            return Err("the built-in engine has shut down".to_string());
+            return Err(shut_down());
         }
-        let wire = {
-            let mut run = lock(&self.inner.run);
-            match run.as_ref() {
-                Some(running) => Arc::clone(&running.wire),
-                None => {
-                    let started = self.start_run()?;
-                    let wire = Arc::clone(&started.wire);
-                    *run = Some(started);
-                    wire
+        if let Some(why) = self.still_missing() {
+            return Err(NotReady {
+                why,
+                kind: Unready::NotFound,
+            });
+        }
+        let running = lock(&self.inner.run).as_ref().map(|run| Arc::clone(&run.wire));
+        let wire = match running {
+            Some(wire) => wire,
+            None => {
+                let spawn = self.spawn_for(until, give_up)?;
+                let mut run = lock(&self.inner.run);
+                // looked at again under the lock the shutdown takes the run under: none is started after it
+                if self.inner.stopping.load(Ordering::SeqCst) {
+                    return Err(shut_down());
+                }
+                match run.as_ref() {
+                    Some(running) => Arc::clone(&running.wire),
+                    None => {
+                        let started = self.start_run(spawn);
+                        let wire = Arc::clone(&started.wire);
+                        *run = Some(started);
+                        wire
+                    }
                 }
             }
         };
-        wire.wait_ready(Instant::now() + wait, give_up)?;
-        Ok(wire)
+        match wire.wait_ready(until, give_up) {
+            Ok(()) => Ok(wire),
+            Err(not_ready) => {
+                if not_ready.kind == Unready::NotFound {
+                    self.missing(&wire, &not_ready.why);
+                }
+                Err(not_ready)
+            }
+        }
     }
 
-    /// A helper started under its supervisor: the program chosen (once), its configure made.
-    fn start_run(&self) -> Result<Run, String> {
-        let inner = &self.inner;
-        let spawn: Arc<dyn Spawn> = match &inner.spawn {
-            Some(spawn) => Arc::clone(spawn),
-            None => {
-                let mut chosen = lock(&inner.chosen);
-                let program = chosen.get_or_insert_with(|| choose(&inner.conf.helper)).program.clone();
-                Arc::new(CommandSpawn { program })
+    /// Why the program is missing, while it was not found less than [`MISSING_RECHECK`] ago.
+    fn still_missing(&self) -> Option<String> {
+        let mut missing = lock(&self.inner.missing);
+        match &*missing {
+            Some((why, at)) if at.elapsed() < MISSING_RECHECK => Some(why.clone()),
+            Some(_) => {
+                *missing = None;
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// The program of `wire`'s run was not found: that run is stopped rather than started again with backoff for
+    /// ever, said once, and each open answers why at once until it looks again.
+    fn missing(&self, wire: &Arc<Wire>, why: &str) {
+        *lock(&self.inner.missing) = Some((why.to_string(), Instant::now()));
+        let run = {
+            let mut run = lock(&self.inner.run);
+            match run.as_ref() {
+                Some(running) if Arc::ptr_eq(&running.wire, wire) => run.take(),
+                _ => None,
             }
         };
+        if let Some(run) = run {
+            tracing::warn!(
+                "{why}; the built-in engine's opens answer this at once, and it is looked for again at the first open \
+                 after {} s",
+                MISSING_RECHECK.as_secs()
+            );
+            stop_run(run);
+        }
+    }
+
+    /// The spawn of the helper: a test's, or the program chosen. The choice is made once, on a thread of its own (a
+    /// GPU helper's probe may take a minute); this waits for it until `until`, `give_up` or the engine's shutdown.
+    fn spawn_for(
+        &self,
+        until: Instant,
+        give_up: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Result<Arc<dyn Spawn>, NotReady> {
+        let inner = &self.inner;
+        if let Some(spawn) = &inner.spawn {
+            return Ok(Arc::clone(spawn));
+        }
+        let mut choice = lock(&inner.choice);
+        loop {
+            match &*choice {
+                Choice::Chosen(chosen) => {
+                    return Ok(Arc::new(CommandSpawn {
+                        program: chosen.program.clone(),
+                    }))
+                }
+                Choice::NotYet => {
+                    *choice = choose_in_background(inner);
+                    continue;
+                }
+                Choice::Choosing => {}
+            }
+            if inner.stopping.load(Ordering::SeqCst) {
+                return Err(NotReady::for_now("the built-in engine has shut down"));
+            }
+            let now = Instant::now();
+            if now >= until || give_up.is_some_and(|give_up| give_up()) {
+                return Err(NotReady::for_now(
+                    "the ML helper is still being chosen (ml@helper auto probes the GPU helpers installed)",
+                ));
+            }
+            choice = inner
+                .chose
+                .wait_timeout(choice, (until - now).min(GIVE_UP_POLL))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// A helper started under its supervisor with `spawn`, its configure made.
+    fn start_run(&self, spawn: Arc<dyn Spawn>) -> Run {
+        let inner = &self.inner;
         if let Err(error) = make_private_dir(&inner.conf.spill) {
             tracing::warn!(
                 "the ML helper's spill directory {} was not made: {error}",
@@ -456,13 +610,39 @@ impl RemoteEngine {
             "moqui-ml-helper",
         );
         tracing::info!("starting the ML helper {program}");
-        Ok(Run { supervisor, wire })
+        Run { supervisor, wire }
+    }
+}
+
+/// Chooses the program on a thread of its own, which says it to the opens waiting: [`Choice::Choosing`] meanwhile, or
+/// the CPU helper when no thread starts.
+fn choose_in_background(inner: &Arc<Inner>) -> Choice {
+    let chooser = Arc::clone(&inner.chooser);
+    let (helper, engine) = (inner.conf.helper.clone(), inner.config.engine);
+    let done = Arc::clone(inner);
+    let started = std::thread::Builder::new()
+        .name("ml-helper-choose".to_string())
+        .spawn(move || {
+            let chosen = chooser(&helper, engine);
+            *lock(&done.choice) = Choice::Chosen(chosen);
+            done.chose.notify_all();
+        });
+    match started {
+        Ok(_) => Choice::Choosing,
+        Err(error) => {
+            tracing::warn!("the ML helper's choice did not start ({error}): the CPU helper is taken");
+            Choice::Chosen(Chosen {
+                program: moqui_helper::lookup::helper_command("", CPU_HELPER),
+                hello: None,
+            })
+        }
     }
 }
 
 /// Stops a run: told to shut down, then its input closed and the supervisor's grace.
 fn stop_run(run: Run) {
-    let _ = run.wire.send(&Envelope::new(Body::Shutdown));
+    // a helper not ready yet ends when its input closes
+    let _ = run.wire.send_ready(&Envelope::new(Body::Shutdown), None);
     run.wire.link().begin_stop();
     run.supervisor.close();
 }
@@ -482,13 +662,13 @@ fn idle_in_background(inner: &Arc<Inner>, idle: Duration) {
                 return;
             }
             let idle_for = lock(&inner.idle_since).elapsed();
-            if inner.busy.load(Ordering::SeqCst) > 0 || idle_for < idle {
+            if inner.held() || idle_for < idle {
                 continue;
             }
             let run = {
                 let mut run = lock(&inner.run);
                 // looked at again under the lock an open takes to start one
-                if inner.busy.load(Ordering::SeqCst) > 0 {
+                if inner.held() {
                     continue;
                 }
                 run.take()
@@ -649,23 +829,25 @@ impl RemoteSession {
         }
     }
 
-    /// Sends a request; its chunks and its answer come back on the [`RemotePending`].
+    /// Sends a request; its chunks and its answer come back on the [`RemotePending`]. A session of a run of the helper
+    /// that ended answers closed: the check and the send are one step under the link's lock, so the call never
+    /// reaches a later run's session of the same number.
     pub fn send(&self, request: Request) -> RemotePending<'_> {
         let call = self.wire.next_call();
         self.last_call.store(call, Ordering::SeqCst);
-        let answers = if self.wire.generation() == self.generation {
-            let message = Envelope::on_session(
-                Some(call),
-                self.id,
-                Body::Call {
-                    request,
-                    timeout: Some(self.timeout),
-                },
-            );
-            self.wire.request(&message).map_err(|why| self.closed(&why))
-        } else {
-            Err(self.closed("the ML helper was started again since this session opened"))
-        };
+        let message = Envelope::on_session(
+            Some(call),
+            self.id,
+            Body::Call {
+                request,
+                timeout: Some(self.timeout),
+            },
+        );
+        let answers = self
+            .wire
+            .request(&message, Some(self.generation))
+            .map(|(_, answers)| answers)
+            .map_err(|why| self.closed(&why));
         RemotePending {
             session: self,
             call,
@@ -680,23 +862,33 @@ impl RemoteSession {
         self.send(request).wait()
     }
 
-    /// Stops the calls sent so far (`moqui_ml::session::Session::stop`).
+    /// Stops the calls sent so far, the one running and those queued behind it
+    /// (`moqui_ml::session::Session::stop`): a cancel of the last, which the helper takes for it and every call of the
+    /// session before it. Sent whether or not this side still waits for that call's answer.
     pub fn stop(&self) {
-        self.wire.cancel(self.last_call.load(Ordering::SeqCst), false);
+        self.stop_calls(false);
     }
 
     /// Asks the calls sent so far to stop, interrupting none (`moqui_ml::session::Session::ask_stop`).
     pub fn ask_stop(&self) {
-        self.wire.cancel(self.last_call.load(Ordering::SeqCst), true);
+        self.stop_calls(true);
+    }
+
+    fn stop_calls(&self, ask: bool) {
+        let last = self.last_call.load(Ordering::SeqCst);
+        if last > 0 {
+            let cancel = Envelope::on_session(Some(last), self.id, Body::Cancel { ask });
+            let _ = self.wire.send_ready(&cancel, Some(self.generation));
+        }
     }
 }
 
 impl Drop for RemoteSession {
-    /// Let go: the helper stops what it still runs and keeps the model loaded for the next caller.
+    /// Let go: the helper stops what it still runs and keeps the model loaded for the next caller. Nothing is sent
+    /// once its run of the helper ended.
     fn drop(&mut self) {
-        if self.wire.generation() == self.generation {
-            let _ = self.wire.send(&Envelope::on_session(None, self.id, Body::Close));
-        }
+        let close = Envelope::on_session(None, self.id, Body::Close);
+        let _ = self.wire.send_ready(&close, Some(self.generation));
     }
 }
 
@@ -711,7 +903,7 @@ pub struct RemotePending<'s> {
 }
 
 impl RemotePending<'_> {
-    /// Stops this call (and none sent after it).
+    /// Stops this call and those of its session before it (and none sent after it).
     pub fn stop(&self) {
         self.session.wire.cancel(self.call, false);
     }

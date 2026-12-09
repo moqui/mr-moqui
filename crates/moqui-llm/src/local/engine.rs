@@ -1736,19 +1736,25 @@ fn run(
     }
 }
 
-/// A session's error as the facade's: the engine stopping (a restart or shutdown) is not built in now; an interrupt
-/// is the call's timeout or cancel, and so is a wait for a thread past the call's deadline; the rest are the engine's
-/// failures.
+/// A session's error as the facade's: this engine stopping (a restart or shutdown) and a configuration error (the
+/// engine off, its helper not found or refused, a device named that does not open) are not built in, which a caller
+/// does not try again; the helper ending, killed as hung or not started in time is a failure, which a caller may try
+/// again (the helper is started again for its next open); an interrupt is the call's timeout or cancel, and so is a
+/// wait for a thread past the call's deadline; the rest are the engine's failures.
 fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalError {
     if call.cancel.is_some_and(CancelToken::is_canceled) {
         return LocalError::Canceled(format!("the built-in engine's call was canceled: {error}"));
     }
-    if stopping || matches!(error.kind, ErrorKind::Closed(_)) {
+    if stopping {
         return LocalError::NotBuiltIn(format!(
-            "the built-in engine stopped (a restart, a shutdown or its helper ending) during the call: {error}"
+            "the built-in engine stopped (a restart or a shutdown) during the call: {error}"
         ));
     }
     match &error.kind {
+        ErrorKind::Config(_) => LocalError::NotBuiltIn(format!("the built-in engine is not available: {error}")),
+        ErrorKind::Closed(_) => LocalError::Failed(format!(
+            "the built-in engine's helper ended, or is starting again; try again: {error}"
+        )),
         ErrorKind::Interrupted(_) => LocalError::Timeout(error.to_string()),
         _ if call.deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
             LocalError::Timeout(format!("the built-in engine's call ran out of time: {error}"))

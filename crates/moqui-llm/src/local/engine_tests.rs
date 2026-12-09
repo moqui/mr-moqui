@@ -762,19 +762,28 @@ fn a_stalled_automatic_fetch_stops_at_shutdown_and_lets_its_locks_go() {
 }
 
 #[test]
-fn the_engine_stopping_is_not_built_in_and_a_queue_wait_past_the_deadline_is_a_timeout() {
+fn the_engine_stopping_is_not_built_in_its_helper_ending_a_failure_and_a_queue_wait_past_the_deadline_a_timeout() {
     let error = |kind| SessionError {
         model: "m".to_string(),
         mode: Mode::Embed,
         kind,
     };
     let call = within();
+    // the helper ended (a crash, killed as hung, not started in time): a failure the caller may try again
     let closed = local_error(
-        &error(ErrorKind::Closed("the engine has shut down".into())),
+        &error(ErrorKind::Closed("the ML helper ended during the call".into())),
         &call,
         false,
     );
-    assert_eq!(closed.code(), "notBuiltIn", "{closed}");
+    assert_eq!(closed.code(), "failed", "{closed}");
+    assert_eq!(closed.to_provider().class, crate::provider::ErrorClass::Server);
+    // not installed, refused, the engine off: not built in, not tried again
+    let missing = local_error(
+        &error(ErrorKind::Config("the ML helper moqui-ml-helper was not found".into())),
+        &call,
+        false,
+    );
+    assert_eq!(missing.code(), "notBuiltIn", "{missing}");
     let interrupted = local_error(&error(ErrorKind::Interrupted("stopped".into())), &call, true);
     assert_eq!(interrupted.code(), "notBuiltIn", "{interrupted}");
     assert_eq!(

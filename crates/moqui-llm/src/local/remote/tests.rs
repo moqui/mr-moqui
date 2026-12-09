@@ -200,8 +200,9 @@ fn a_helper_of_another_version_is_refused_and_one_not_installed_is_said_so() {
     let refused = engine
         .open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default())
         .expect_err("refused");
-    let ErrorKind::Closed(why) = &refused.kind else {
-        panic!("closed: {refused:?}");
+    // a configuration error: not built in for the caller, not tried again
+    let ErrorKind::Config(why) = &refused.kind else {
+        panic!("a configuration error: {refused:?}");
     };
     assert!(why.contains("refused") && why.contains("99"), "{why}");
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -219,10 +220,100 @@ fn a_helper_of_another_version_is_refused_and_one_not_installed_is_said_so() {
         "says how to set it: {refused}"
     );
     assert!(started.elapsed() < Duration::from_secs(5), "said at once");
+    assert!(matches!(refused.kind, ErrorKind::Config(_)), "{refused:?}");
+    // not started again with backoff for ever: no run is kept, and the next open answers at once without one
+    assert_eq!(engine.spawns(), 0);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(engine.spawns(), 0, "no helper started again by itself");
+    let again = Instant::now();
+    let refused = engine
+        .open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default())
+        .expect_err("still not installed");
+    assert!(refused.to_string().contains("was not found"), "{refused}");
+    assert!(again.elapsed() < Duration::from_millis(200), "{:?}", again.elapsed());
+    assert_eq!(engine.spawns(), 0, "not looked for again within the minute");
     // its fit is the engine's check with nothing loaded, and nothing is loaded
     assert_eq!(engine.fit("tiny", &Need::default()), Fit::Fits);
     assert!(engine.loaded().is_empty());
     engine.shutdown();
+}
+
+#[test]
+fn asks_of_an_idle_helper_hold_its_stop_off_only_while_they_wait() {
+    let scratch = Scratch::new("asks");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", Some(Duration::from_millis(300))),
+        in_process(EngineHooks::default()),
+    );
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    // a page asking the status and a fit every 50 ms does not keep it
+    let started = Instant::now();
+    while engine.helper().1 {
+        assert!(started.elapsed() < Duration::from_secs(5), "stopped though asked");
+        let _ = engine.fit("tiny", &Need::default());
+        let _ = engine.status();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    engine.shutdown();
+}
+
+#[test]
+fn a_slow_choice_of_the_helper_holds_up_only_the_opens_that_wait_for_it() {
+    let scratch = Scratch::new("choose");
+    let missing = scratch.0.join("no-such-moqui-ml-helper").display().to_string();
+    let chooser: Chooser = Arc::new(move |_, _| {
+        // a GPU helper's probe: its driver starting
+        std::thread::sleep(Duration::from_secs(2));
+        Chosen {
+            program: missing.clone(),
+            hello: None,
+        }
+    });
+    let engine = RemoteEngine::start(scratch.config(), scratch.conf("auto", None), None, chooser);
+    let started = Instant::now();
+    let bounds = OpenBounds {
+        wait: Some(Duration::from_millis(200)),
+        ..OpenBounds::default()
+    };
+    let waited = engine
+        .open_bounded(&scratch.spec(), "user-1", json!({}), bounds)
+        .expect_err("still being chosen");
+    assert!(
+        matches!(&waited.kind, ErrorKind::Closed(why) if why.contains("chosen")),
+        "{waited:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "within its wait: {:?}",
+        started.elapsed()
+    );
+    // the rest of the engine does not wait for the probe
+    let others = Instant::now();
+    assert!(engine.hello().is_none());
+    assert_eq!(engine.helper(), (None, false));
+    assert!(engine.status().is_none());
+    assert_eq!(engine.fit("tiny", &Need::default()), Fit::Fits);
+    assert!(engine.helper_pid().is_none());
+    // a give_up ends a wait sooner
+    let give_up = || true;
+    let given_up = engine.open_bounded(
+        &scratch.spec(),
+        "user-1",
+        json!({}),
+        OpenBounds {
+            give_up: Some(&give_up),
+            ..OpenBounds::default()
+        },
+    );
+    assert!(given_up.is_err());
+    engine.shutdown();
+    assert!(others.elapsed() < Duration::from_millis(500), "{:?}", others.elapsed());
+    let after = engine.open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default());
+    assert!(
+        matches!(&after, Err(SessionError { kind: ErrorKind::Closed(why), .. }) if why.contains("shut down")),
+        "{after:?}"
+    );
 }
 
 #[test]

@@ -127,7 +127,7 @@ mod built_in {
     /// The hardware with the hello of the helper `ml@helper` chooses (started and asked); the detection alone, said
     /// on standard error, when none answers.
     fn hardware(settings: &MlSettings) -> Hardware {
-        let chosen = remote::choose(&settings.helper);
+        let chosen = remote::choose(&settings.helper, settings.engine);
         let hello = match chosen.hello {
             Some(hello) => Some(hello),
             None => match remote::probe(&chosen.program) {
