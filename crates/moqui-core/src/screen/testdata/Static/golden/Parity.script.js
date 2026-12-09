@@ -279,7 +279,8 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1
         }, [
           _createVNode(_component_m_form, {
             name: 'EditList_'+_ctx.rowIndex,
@@ -341,7 +342,7 @@ return function render(_ctx, _cache) {
             ]),
             _: 1
           }, 8, ["name", "id", "disable", "fields-initial"])
-        ], 2)
+        ], 10, ["tabindex"])
       ]),
       row_first: _withCtx((_ctx) => [
         _createElementVNode("div", { class: "tr first" }, [
@@ -458,7 +459,8 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1
         }, [
           _createElementVNode("div", { class: "td" }, [
             (_ctx.$mq.str(_ctx.$scope['itemId']))
@@ -512,7 +514,7 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ])
-        ], 2)
+        ], 10, ["tabindex"])
       ]),
       selection: _withCtx((mqSelSet) => [
         _createVNode(_component_q_card, { flat: "" }, {
@@ -630,7 +632,8 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1
         }, [
           _createElementVNode("div", { class: "td" }, [
             _createElementVNode("div", { class: "form-group" }, [
@@ -673,7 +676,7 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ])
-        ], 2)
+        ], 10, ["tabindex"])
       ]),
       subhead: _withCtx(() => [
         _createElementVNode("div", { class: "col" }, [

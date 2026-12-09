@@ -530,3 +530,114 @@ fn a_search_of_min_length_zero_asks_as_it_opens_and_one_without_waits_for_a_lett
     session.run_now(&link);
     assert_eq!(options(&link).len(), 1);
 }
+
+const ENTRY_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/lines", "title": "Lines" },
+  "focus": "LF.product",
+  "c": [
+    { "t": "dialog", "id": "AddLine", "title": "Add a line", "button": "Add line", "keepOpen": true, "keepValues": ["partyId"],
+      "c": [
+        { "t": "form", "id": "LF", "name": "LF", "transitionUrl": "/lines/add", "c": [
+          { "t": "field", "id": "LF.party", "name": "partyId", "title": "Party", "w": { "kind": "textLine", "value": "" } },
+          { "t": "field", "id": "LF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+        ] }
+      ] },
+    { "t": "dialog", "id": "Once", "title": "Add once", "button": "Add once",
+      "c": [
+        { "t": "form", "id": "OF", "name": "OF", "transitionUrl": "/lines/add", "c": [
+          { "t": "field", "id": "OF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+        ] }
+      ] },
+    { "t": "dynamicDialog", "id": "Quick", "url": "/quick", "button": "Quick", "title": "Quick add", "keepOpen": true }
+  ]
+}"#;
+
+const QUICK_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/quick" },
+  "c": [
+    { "t": "form", "id": "QF", "name": "QF", "transitionUrl": "/quick/add", "c": [
+      { "t": "field", "id": "QF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+    ] }
+  ]
+}"#;
+
+/// F7 (plans/MR-Upgrade-Framework.md): a keep-open dialog stays after a save, its form started again but for the
+/// keep-values fields, the first field focused, the message shown and the screen loaded again (not the answer's screen);
+/// a dynamic one asks for its body again; a dialog without it still closes.
+#[test]
+fn a_keep_open_dialog_stays_after_a_save_with_its_form_started_again() {
+    let (mut session, link) = started("/lines", &[ENTRY_JSON, QUICK_JSON]);
+    let mut answer = TransitionOutcome::saved("Line added");
+    answer.screen_url = "/lines/Line?lineId=L1".to_string();
+    link.answer_transition("/lines/add", answer);
+    link.answer_transition("/quick/add", TransitionOutcome::saved("Quick added"));
+    let levels = |link: &FakeLink| {
+        calls(link)
+            .into_iter()
+            .filter_map(|call| match call {
+                LinkCall::Level { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    focus(&mut session, &link, "AddLine");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.dialogs_open(), ["AddLine"]);
+    assert_eq!(session.focus_id(), "LF.party");
+    typed(&mut session, &link, "P1");
+    press(&mut session, &link, Key::Tab);
+    typed(&mut session, &link, "WIDGET");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last(),
+        Some(&(
+            "/lines/add".to_string(),
+            map(&[("partyId", "P1"), ("productId", "WIDGET")])
+        ))
+    );
+    assert_eq!(session.dialogs_open(), ["AddLine"], "the dialog stays");
+    assert_eq!((session.buffer("LF.party"), session.buffer("LF.product")), ("P1", ""));
+    assert_eq!(
+        session.focus_id(),
+        "LF.product",
+        "the form's focus-field, for the next entry"
+    );
+    assert!(session.message().contains("Line added"));
+    assert_eq!(session.path(), "/lines", "the answer's screen is not gone to");
+    assert!(
+        levels(&link).iter().filter(|path| path.as_str() == "/lines").count() >= 2,
+        "the screen loads again"
+    );
+    assert!(!levels(&link).iter().any(|path| path.starts_with("/lines/Line")));
+
+    // a dialog without keep-open closes after its save, as before
+    press(&mut session, &link, Key::Escape);
+    focus(&mut session, &link, "Once");
+    press(&mut session, &link, Key::Enter);
+    typed(&mut session, &link, "GADGET");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+
+    // a dynamic one: its body asked for again, its field empty and focused
+    let fragments = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Fragment { url, .. } if url == "/quick"))
+            .count()
+    };
+    focus(&mut session, &link, "Quick");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.focus_id(), "Quick/QF.product");
+    typed(&mut session, &link, "BOLT");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["Quick"]);
+    assert_eq!(fragments(&link), 2);
+    assert_eq!(session.buffer("Quick/QF.product"), "");
+    assert_eq!(session.focus_id(), "Quick/QF.product");
+}

@@ -2300,6 +2300,33 @@ impl Session {
         self.focus_at = 0;
     }
 
+    /// A keep-open dialog's next entry: the focus on the screen's `focus-field` when it is in the scope, else on the
+    /// first field of the scope (a field of `form` first), else on the scope's first item.
+    fn focus_first_field_in_scope(&mut self, form: Option<&str>) {
+        let fields = form
+            .and_then(|form| self.index.forms.get(form))
+            .map(|form| form.fields.clone())
+            .unwrap_or_default();
+        let model_focus = self.model().focus.clone();
+        let is_field = |item: &crate::forms::FocusItem| {
+            matches!(
+                item.kind,
+                FocusKind::Text | FocusKind::DropDown | FocusKind::Check | FocusKind::Radio
+            )
+        };
+        self.focus_at = self
+            .focus
+            .iter()
+            .position(|item| !model_focus.is_empty() && item.key == model_focus)
+            .or_else(|| {
+                self.focus
+                    .iter()
+                    .position(|item| is_field(item) && fields.contains(&item.node))
+            })
+            .or_else(|| self.focus.iter().position(is_field))
+            .unwrap_or(0);
+    }
+
     fn scope(&self) -> Scope {
         self.overlays
             .iter()

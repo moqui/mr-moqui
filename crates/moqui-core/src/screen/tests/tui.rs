@@ -3015,6 +3015,34 @@ fn submit_columns_are_untitled_align_is_read_and_an_empty_title_is_none() {
     client_model(&output.body_text());
 }
 
+/// F7 (plans/MR-Upgrade-Framework.md): `keep-open` and `keep-values` reach the terminal on a container dialog and a dynamic
+/// dialog, and the index knows the dialogs that stay open with the fields they keep.
+#[test]
+fn a_keep_open_dialog_reaches_the_terminal_with_the_fields_it_keeps() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("entry.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let model = client_model(&body);
+    let index = moqui_tui::Index::of([&model]);
+    let kept: Vec<(String, Vec<String>)> = index.keep_open.into_iter().collect();
+    assert_eq!(
+        kept,
+        [
+            (
+                "AddLineDialog".to_string(),
+                vec!["partyId".to_string(), "fromDate".to_string()]
+            ),
+            ("QuickAdd".to_string(), Vec::new()),
+        ],
+        "{body}"
+    );
+}
+
 /// F2: the `shortcut` of a link, a container-dialog, a dynamic-dialog and a submit reaches the terminal's model, and its
 /// index keeps each key with its scope: the screen's, the dialog's submit, the button menu's item; a key that is not one
 /// character is dropped, and a list row's is not a key of the screen.

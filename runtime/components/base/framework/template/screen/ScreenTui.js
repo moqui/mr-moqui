@@ -378,6 +378,13 @@ $w("]");
     };
     const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
     const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
+    // keep-open on a dialog: it stays open after a good submit, its form started again but for the keep-values fields
+    // (plans/MR-Upgrade-Framework.md F7)
+    const keepProp = (node) => {
+        if (attr(node, "keep-open") !== "true") return "";
+        const names = String(attr(node, "keep-values") || "").split(",").map((name) => name.trim()).filter((name) => name);
+        return `,keepOpen:true${names.length ? `,keepValues:${JSON.stringify(names)}` : ""}`;
+    };
     const linkIdExpr = (node, inList) => {
         if (attr(node, "id")) return jsString(attr(node, "id"));
         const field = fieldNodeOf(node);
@@ -912,7 +919,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                 const $made = sri.makeUrlByType(${jsString(attr(widget, "transition") || "")}, "transition", ${S.nodeLit(widget, true)}, "true");
                 let $button = String(${S.expandExpr(attr(widget, "button-text") || "")} || "");${attr(widget, "icon") ? `
                 if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, "");` : ""}
-                return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}};
+                return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}${keepProp(widget)}};
             })()`;
         }
         if (list.hasForm) {
@@ -1743,7 +1750,7 @@ ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren(
         "container-dialog": stmt((node, children) => {
             const button = attr(node, "button-text") || "";
             const title = attr(node, "title") || button;
-            const dialog = `$openChildren({t:"dialog",id:$uid(${idLit(node)}),title:${titleOf(title)},button:${titleOf(button)}${shortcutProp(node)}});\n${children}$closeChildren();\n`;
+            const dialog = `$openChildren({t:"dialog",id:$uid(${idLit(node)}),title:${titleOf(title)},button:${titleOf(button)}${shortcutProp(node)}${keepProp(node)}});\n${children}$closeChildren();\n`;
             const disable = attr(node, "disable-condition");
             if (!disable) return guarded(node, dialog);
             // disable-condition: its button as a disabled link with the reason (disable-message), and no dialog
@@ -1841,7 +1848,7 @@ ${children}$closeChildren();
     const $made = sri.makeUrlByType(${jsString(attr(node, "transition") || "")}, "transition", ${S.nodeLit(node, true)}, "true");
     let $button = String(${S.expandExpr(attr(node, "button-text") || "")} || "");${attr(node, "icon") ? `
     if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, "");` : ""}
-    $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}});
+    $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}${keepProp(node)}});
 }
 `)),
         "dynamic-container": stmt((node) => `{

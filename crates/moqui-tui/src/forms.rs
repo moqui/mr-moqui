@@ -259,6 +259,8 @@ pub struct Index {
     pub dialogs: BTreeMap<String, String>,
     /// A row action's dialog id to its list.
     pub dialog_lists: BTreeMap<String, String>,
+    /// A dialog that stays open after a save (`keep-open`): its id to the names of the fields that keep their values.
+    pub keep_open: BTreeMap<String, Vec<String>>,
     pub dynamic: BTreeMap<String, DynamicInfo>,
     pub menus: BTreeMap<String, MenuInfo>,
     pub trees: BTreeMap<String, TreeInfo>,
@@ -410,9 +412,12 @@ impl Index {
                     button,
                     list,
                     shortcut,
+                    keep_open,
+                    keep_values,
                     c,
                 } => {
                     self.dialogs.insert(id.clone(), title.clone());
+                    self.add_keep_open(id, *keep_open, keep_values);
                     self.push(id, FocusKind::Dialog, at);
                     let label = if button.trim().is_empty() { title } else { button };
                     self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
@@ -432,10 +437,13 @@ impl Index {
                     button,
                     title,
                     shortcut,
+                    keep_open,
+                    keep_values,
                     c,
                 } => {
                     let shown = if title.is_empty() { button } else { title };
                     self.dialogs.insert(id.clone(), shown.clone());
+                    self.add_keep_open(id, *keep_open, keep_values);
                     self.dynamic.insert(
                         id.clone(),
                         DynamicInfo {
@@ -749,11 +757,14 @@ impl Index {
                             url,
                             button,
                             title,
+                            keep_open,
+                            keep_values,
                             c,
                             ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());
+                            self.add_keep_open(id, *keep_open, keep_values);
                             self.dynamic.insert(
                                 id.clone(),
                                 DynamicInfo {
@@ -775,10 +786,17 @@ impl Index {
                         }
                         // A container-dialog of the row (an Edit per row): its body came with the row; F10 offers it.
                         Node::Dialog {
-                            id, button, title, c, ..
+                            id,
+                            button,
+                            title,
+                            keep_open,
+                            keep_values,
+                            c,
+                            ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());
+                            self.add_keep_open(id, *keep_open, keep_values);
                             self.row_dialogs
                                 .entry((list.id.clone(), row_at))
                                 .or_default()
@@ -845,6 +863,13 @@ impl Index {
             let key = crate::layout::ref_id(id, n + 1);
             self.add_link(LinkInfo::to(&key, &link.text, &link.url), true);
             self.push(&key, FocusKind::Link, at);
+        }
+    }
+
+    /// A `keep-open` dialog, with the names of its `keep-values` fields.
+    fn add_keep_open(&mut self, id: &str, keep_open: bool, keep_values: &[String]) {
+        if keep_open {
+            self.keep_open.insert(id.to_string(), keep_values.to_vec());
         }
     }
 

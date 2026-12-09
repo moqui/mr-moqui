@@ -463,7 +463,8 @@ return function render(_ctx, _cache) {
       ]),
       row: _withCtx((_ctx) => [
         _createElementVNode("div", {
-          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}])
+          class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
+          tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1
         }, [
           _createElementVNode("div", { class: "td" }, [
             _createElementVNode("div", { class: "form-group" }, [
@@ -514,7 +515,7 @@ return function render(_ctx, _cache) {
               }, 8, ["outline", "unelevated", "id"])
             ])
           ])
-        ], 2)
+        ], 10, ["tabindex"])
       ]),
       _: 1
     }, 8, ["disable", "row-initial"])

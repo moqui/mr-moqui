@@ -42,7 +42,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -50,7 +50,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldGroupClose({"name":"field-group","attrs":{"title":"Names","box":"true"}});
         $v.accordion("Acc", "2");
         sri.write("<q-list bordered class=\"rounded-borders q-my-sm\">");
@@ -62,7 +62,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldGroupClose({"name":"field-group","attrs":{"title":"One"}});
         $v.fieldGroup({"name":"field-group","attrs":{"title":"Two"}});
         $v.fieldBox(null, "", false);
@@ -72,7 +72,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldGroupClose({"name":"field-group","attrs":{"title":"Two"}});
         sri.write("</q-list>\n");
         $v.endAccordion();
@@ -85,7 +85,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>");
         sri.write("<div class=\"col-xs-12 col-sm-6\">");
         $v.fieldBox(null, "", false);
@@ -95,7 +95,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>");
         sri.write("</div>\n");
         sri.write("<div class=\"q-my-sm big-row\"" + "" + ">");
@@ -107,7 +107,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", true);
         sri.pushContext();
         try {
@@ -115,7 +115,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>\n");
         $v.rowOpen("row", "cols");
         $v.colOpen({"name":"field-col","attrs":{"md":"6","label-cols":"3"}}, true);
@@ -126,7 +126,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>");
         $v.colOpen({"name":"field-col","attrs":{"md":"6"}}, true);
         $v.fieldBox(null, "", false);
@@ -136,7 +136,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>");
         sri.write("</div>\n");
         $v.fieldBox(null, "", false);
@@ -146,7 +146,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -154,7 +154,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -162,7 +162,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -170,7 +170,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -178,7 +178,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -186,7 +186,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -194,7 +194,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
@@ -202,7 +202,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
@@ -210,7 +210,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
@@ -218,7 +218,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
@@ -226,7 +226,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -234,7 +234,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -242,7 +242,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -250,7 +250,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -258,7 +258,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.hidden({"name":"hidden","attrs":{},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"secret"},"parent":{"name":"form-single","attrs":{"name":"Everything","map":"fv"}}}}});
         if (!ec.resource.condition("true", "")) {
             $v.fieldBox(null, "", false, null, true);
@@ -268,7 +268,7 @@ try {
             } finally {
                 sri.popContext();
             }
-            sri.write("</div>");
+            $v.fieldBoxClose();
         }
         if (mode == 'a') {
             $v.fieldBox(null, "", false);
@@ -278,7 +278,7 @@ try {
             } finally {
                 sri.popContext();
             }
-            sri.write("</div>");
+            $v.fieldBoxClose();
         } else {
             $v.fieldBox(null, "", false, null, true);
             sri.pushContext();
@@ -287,7 +287,7 @@ try {
             } finally {
                 sri.popContext();
             }
-            sri.write("</div>");
+            $v.fieldBoxClose();
         }
         $v.fieldBox(null, "", false);
         sri.pushContext();
@@ -296,7 +296,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -304,7 +304,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.formClose({"name":"form-single","attrs":{"name":"Everything","map":"fv","background-submit":"true","background-reload-id":"Dyn","focus-field":"firstName","transition":"save","pass-through-parameters":"true"}}, $form);
     }
 } finally {

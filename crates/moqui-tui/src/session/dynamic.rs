@@ -69,7 +69,12 @@ impl Session {
         // The dialog it fills has the focus.
         if self.dialogs_open().last() == Some(&id) {
             self.rebuild_focus();
-            self.focus_first_in_scope();
+            // a keep-open dialog's body starts the next entry on its first field
+            if self.index.keep_open.contains_key(id) {
+                self.focus_first_field_in_scope(None);
+            } else {
+                self.focus_first_in_scope();
+            }
         }
         // A body's own containers, trees and components load as the screen's do.
         self.load_parts(false, Some(id));

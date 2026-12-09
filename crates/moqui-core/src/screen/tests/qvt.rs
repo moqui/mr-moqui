@@ -1921,12 +1921,12 @@ fn form_list_views_and_the_markdown_view() {
         "'groups':[{'field':'owner','label':'owner','columns':[],'flow':{}},{'field':'stage','label':'Stage'}]",
         "'allRows':true,'rowsUrl':'/actions/Grouped','listName':'taskList','maxRows':50",
         r#":peek="{'url':'/open','parameters':{},'keyField':'taskId'}""#,
-        r#"<div class="tr" data-row="0">"#,
+        r#"<div class="tr" data-row="0" tabindex="0">"#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
     assert!(
-        out.contains(r#"<div class="tr"><m-form name="Tasks_0""#),
+        out.contains(r#"<div class="tr" tabindex="0"><m-form name="Tasks_0""#),
         "no index without a peek-url: {out}"
     );
     // view-tree: its settings (the columns less the roll-up, the roll-up's title, the transitions), the rows' parent, child count
@@ -2005,7 +2005,7 @@ fn a_row_selection_condition_and_a_view_move_condition_turn_them_off() {
         );
         // the rows as a list's with no row-selection: the row's form first
         assert!(
-            off.contains(&format!(r#"<div class="tr"><m-form name="{name}_0""#)),
+            off.contains(&format!(r#"<div class="tr" tabindex="0"><m-form name="{name}_0""#)),
             "{off}"
         );
     }
@@ -2303,10 +2303,54 @@ fn a_shortcut_marks_its_element_and_shows_its_key() {
     assert!(!html.contains(r#"accesskey="x""#), "{html}");
 }
 
+/// F3 and F7 (plans/MR-Upgrade-Framework.md): a list's rows take a roving tabindex (the first 0, the others -1), the cell
+/// of its `row-open-field` is `data-row-open` (Enter on a row follows its link), and a dialog with `keep-open` passes it and
+/// its `keep-values` to its component; one without keep-open passes neither.
+#[test]
+fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
+    let out = render_mode("entry", "", "qvt", &[]);
+    for expected in [
+        r#"<div class="tr" tabindex="0">"#,
+        r#"<div class="tr" tabindex="-1">"#,
+        r#"<m-container-dialog id="AddLineDialog""#,
+        r#"keep-open keep-values="partyId, fromDate">"#,
+        r#"<m-dynamic-dialog id="QuickAdd""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    assert_eq!(out.matches(r#"tabindex="0""#).count(), 1, "{out}");
+    assert_eq!(
+        out.matches("data-row-open").count(),
+        2,
+        "the Line cell of each row: {out}"
+    );
+    let open = out.find("data-row-open").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        out[open..]
+            .find("lineId=L1")
+            .is_some_and(|at| at < out[open..].find("partyId=P2").unwrap_or(usize::MAX)),
+        "{out}"
+    );
+    let quick = out.find("<m-dynamic-dialog").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        out[quick..]
+            .split('>')
+            .next()
+            .is_some_and(|tag| tag.contains(" keep-open") && !tag.contains("keep-values")),
+        "{out}"
+    );
+    let once = out
+        .find(r#"<m-container-dialog id="OnceDialog""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!out[once..].split('>').next().unwrap_or("").contains("keep-"), "{out}");
+    assert_compiles(&["entry".to_string()], std::slice::from_ref(&out));
+}
+
 /// F1 (plans/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
 /// `m-field-ro`, and its widgets `compact-text`, which compact density draws as label and value text in columns; an id
 /// field's display is `m-id` (the mono font). A display beside a button, one in a field-row-big and a field with an input
-/// keep their boxes. html draws every display as its label and text already.
+/// keep their boxes, and a box-less widget after a shows-only box is not drawn as text. html draws every display as its
+/// label and text already.
 #[test]
 fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     let out = render_mode("fields-text", "", "qvt", &[]);
@@ -2321,6 +2365,11 @@ fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
+    // a field with no box (a hidden and a display) after a shows-only box is not drawn as text: the box's close ends it
+    let currency = out
+        .find(r#"id="OrderHeader_currencyUomId_display""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!out[currency..].split('>').next().unwrap_or("").contains("compact-text"), "{out}");
     let note = out.find(r#"name="note""#).unwrap_or_else(|| panic!("{out}"));
     let note_box = out[..note].rfind("<div class=").unwrap_or(0);
     assert!(out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#), "{}", &out[note_box..note]);

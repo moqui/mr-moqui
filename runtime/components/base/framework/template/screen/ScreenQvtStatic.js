@@ -1152,8 +1152,10 @@
         const containerDialog = (n) => {
             const inCell = st.inList;
             const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null,
-                shortcut: keyOf(n) || null };
+                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
+            // keep-values: a ${} is bound over the scope, as ScreenQvt.js expands it
+            if (at(n, "keep-open") === "true") plainAttr(out, "keep-values", at(n, "keep-values"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
@@ -1182,8 +1184,10 @@
         const dynamicDialog = (n) => {
             const found = sri.staticUrl(at(n, "transition"), "transition");
             const out = { ":url": urlOf(n, found.screenPath || found.path, null, withInline(found, [], !!found.screenPath)), color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null,
-                "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null), shortcut: keyOf(n) || null };
+                "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null), shortcut: keyOf(n) || null,
+                "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
+            if (at(n, "keep-open") === "true") plainAttr(out, "keep-values", at(n, "keep-values"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
@@ -1472,8 +1476,10 @@
 
         const cellStyle = (style, align) => cls("form-group", style || null, align === "right" ? "text-right" : align === "center" ? "text-center" : null);
         // a list cell's attributes: its classes, and data-ai-opt-out="field" for an ai-opt-out field (ScreenQvt.js rowCellOpen)
+        // and data-row-open for the list's row-open-field, whose link Enter on the row follows (moqui.listKeys)
         const cellAttrs = (sub, field) => Object.assign({ class: cellStyle(at(sub, "container-style"), at(field, "align")) },
-            at(field, "ai-opt-out") === "true" ? { "data-ai-opt-out": "field", "data-ai-field": at(field, "name") || "field" } : {});
+            at(field, "ai-opt-out") === "true" ? { "data-ai-opt-out": "field", "data-ai-field": at(field, "name") || "field" } : {},
+            field.parent && field.parent.name === "form-list" && at(field.parent, "row-open-field") && at(field.parent, "row-open-field") === at(field, "name") ? { "data-row-open": true } : {});
 
         // The widgets of the field in a cell: the branch that holds, as a chain of v-if templates.
         const cellBody = (field, emitSub) => {
@@ -1649,6 +1655,8 @@
                 if (kids(sub, "hidden").length) { subWidgets(sub); return; }
                 fieldBox(first(sub, "visible-when"), at(sub, "container-style"), big, at(field, "ai-opt-out") === "true" ? at(field, "name") || "field" : "", showsOnly(sub));
                 subWidgets(sub);
+                // the box closes: a widget after it, outside any box, never draws as text
+                st.textBox = false;
                 w("</div>");
             };
             conds.forEach((sub, index) => {
@@ -2226,7 +2234,9 @@
             st.inRow = true;
             // the show-total row, which the component draws after the rows, is bold as the server-merged one is
             // in a list with a peek-url the row's index, by which the peek pane finds its key
-            w('<div class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") + ">");
+            // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none
+            w('<div class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") +
+                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1">');
             if (cfg.selection) w(selectionCell(cfg.selection));
             const formOpened = rowFormOpen(n, cfg, kids(n, "field"), opened);
             columnFieldLists.forEach((fields) => {
