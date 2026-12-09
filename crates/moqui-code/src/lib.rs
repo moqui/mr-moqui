@@ -37,14 +37,15 @@ pub mod environment;
 pub mod exec;
 pub mod host;
 pub mod kube;
-pub mod limits;
 pub mod labnotes;
+pub mod limits;
 pub mod link;
 pub mod memory;
 pub mod ops;
 pub mod order_key;
 pub mod person;
 pub mod pr;
+pub mod reflink;
 pub mod run;
 pub mod scopes;
 pub(crate) mod services;
@@ -141,3 +142,5 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
 mod limits_tests;
 #[cfg(test)]
 mod parity_tests;
+#[cfg(test)]
+mod reflink_tests;

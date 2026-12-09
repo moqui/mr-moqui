@@ -135,6 +135,14 @@ pub const LABNOTES_INDEX: EntryPoint = EntryPoint {
     enforcer: "labnotes.Index",
 };
 
+/// The reflink workspace clone ([`crate::reflink`]): the largest booking in bytes and inodes.
+pub const WORKSPACE_CLONE: EntryPoint = EntryPoint {
+    id: "workspace.clone",
+    resource: "workspace",
+    dimensions: &["clone-bytes", "clone-inodes"],
+    enforcer: "reflink.Clone",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -146,6 +154,7 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     KUBE_CALL,
     INTAKE_SCAN,
     LABNOTES_INDEX,
+    WORKSPACE_CLONE,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
@@ -155,6 +164,7 @@ pub const ENFORCERS: &[&str] = &[
     "kube.Kubectl",
     "egress.Intake",
     "labnotes.Index",
+    "reflink.Clone",
     "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",
