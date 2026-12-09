@@ -350,8 +350,9 @@ template's worklist part), `moqui-host` `test_cmd::fixture::tests::the_scratch_r
 
 **Left.**
 
-- In the terminal, with Caps Lock on, a letter whose capital something binds acts as the capital (a terminal sends Caps
-  Lock with b as it sends Shift+b, `B`, and says nothing of which); every other capital acts as its letter (Round 2).
+- In the terminal, with Caps Lock on, a letter whose capital something binds acts as the capital, and the screen's
+  small-letter keys do not act (a terminal sends Caps Lock with b as it sends Shift+b, `B`, and says nothing of which); a
+  capital nothing takes acts as its letter for the scheme's keys and the layers (Round 2).
 - (Round 2 closed: the list's `focus-field` and add row, screen keys in an untouched focus field, the box memory by the
   holding screen.)
 
@@ -403,8 +404,9 @@ Batch `r2fw`, Dec 9, 2026: the Left lists above, in the order MR-Upgrade §11 ga
 - **Caps Lock in the terminal.** Feasible in part: a terminal sends Caps Lock with b as `B`, as it sends Shift+b, and says
   nothing of which (a plain byte; `CSI u` only when the terminal reports keys so, which the client does not ask for). So a
   capital letter typed alone that nothing takes (no layer, no scheme key, no screen key; after `g`, no chord) is tried as
-  its small letter (`KeyPress::capital_alone`, `Session::dispatch_key`); a capital something takes keeps it, so no Shift
-  key is lost. Left: a letter whose capital is bound acts as the capital under Caps Lock.
+  its small letter for the layers and the scheme's keys (`KeyPress::capital_alone`, `Session::dispatch_key`), never for a
+  screen action's key (after review: Shift+d must not press a `d` Delete); a capital something takes keeps it. Left: under
+  Caps Lock the screen's small-letter keys do not act, and a letter whose capital is bound acts as the capital.
 - **Lint across files.** `moqui lint --screens` reports a screen key that a screen above it on the same page has: its
   parent by directory (`Order.xml` over `Order/Items.xml`) or by a `subscreens-item` location, up the chain
   (`shortcut_lint::across`, run after every file is read). "Unique across an app" is read as unique among the screens
@@ -437,6 +439,17 @@ all passed; `cargo test -p moqui-devkit --lib shortcut_lint` 3 passed; `cargo te
 `moqui lint --screens` on the runtime: no screen key findings (none across files in Marble today). Prettier was not run on
 the JS: `WebrootVue.qvt.js`, `ScreenTui.js` and the entry spec were not Prettier-clean before this batch.
 
+**After review** (same batch). A focus-field's field takes the screen's keys only in a form-single (not a list's row or
+add row, where "apple" would fire `a`); the static list writes its in-place query on its table (`data-list-query`), which a
+walk's list takes (`recordWalk.listOf`), so the next page keeps an in-place sort; peek's Open full walks only when every row
+has a key; the terminal's page reply is applied only to the walk it was asked for (`WalkTurn.list`, cleared when a walk is
+kept or dropped) and its failure names the page before for `[`; the Caps Lock fallback never presses a screen action's key;
+the lint walks the screens above breadth first, and counts a parent only when it draws its subscreens and none above a
+`standalone` screen. Tests added: the add row typing in `WebrootVue.qvt.entry.spec.js` and a box's `memory-key` there; the
+grid's `aria-selected` and "Nothing to open" (`WebrootVue.qvt.views.page.js`); peek's Open full and a reopened dialog
+(`WebrootVue.qvt.shell.page.js`); `session::walk::tests::a_page_reply_for_another_walk_is_left_and_a_failure_names_its_page`;
+the lint test's standalone and dialog screens; the Caps Lock test now has `H` press no `h` screen key.
+
 **Home pins and recent records** (built after review, same batch). `saved-find-pins` and `recent-records` (mr-xml-screen.xsd)
 are written by the screen's load as a section of links (`screen/home_widgets.rs`, also read so by `moqui lint --screens`), so
 every mode draws them. Pins: `HomeServices.get#SavedFindPins` lists the user's saved finds whose form's screen is under
@@ -460,8 +473,8 @@ refusal, kept once a minute, the latest 50, a deleted record and another user's 
 - Marble's adoption (a later batch, no component change here): the home's `SavedFindsSection` to the widgets above; ids on
   the record screens' side boxes (the memory needs an id); an entry list's `focus-field` with a `transition-last-row`
   where an entry row is a form-list; the order header's band and action rows already have their CSS.
-- In the terminal, Caps Lock with a letter whose capital is bound acts as the capital (above). Its palette rows start no
-  walk, and it has no peek.
+- In the terminal, under Caps Lock the screen's small-letter keys do not act and a letter whose capital is bound acts as
+  the capital (above). Its palette rows start no walk, and it has no peek.
 - `m-form-list` has no grid roles.
 
 ## Always-actions errors
