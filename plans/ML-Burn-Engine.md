@@ -2,7 +2,7 @@
 
 Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
-the engine, Burn's backends are build options. Since: BE6, BE7 and BE9 done (§7); open: BE8, admission's estimate (§7)
+the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); open: admission's estimate (§7)
 and open point 4 (`burn-cuda` and `ring`). The user's direction after the Burn spike
 ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
 type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
@@ -187,7 +187,7 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 | BE5 | The packages: candle stays the default engine, with the CPU in every build and Metal (with Accelerate) in every macOS build, `auto` taking Metal there; candle's CUDA (`cuda`) and Burn's backends (`burn`, `burn-vulkan`, `burn-cuda`, `burn-metal`) are build options in no package, any of them supported by build config; `burn-vulkan` the one recommended, for AMD and Intel GPUs. Burn's `vulkan` takes an integrated GPU where there is no discrete one, `auto` a discrete GPU alone (docs/Build-Test.md, A Burn build) | The user's, 2026-12-08 |
 | BE6 | TTS at f16 (NaN in the code predictor on Vulkan): the real TTS test runs at f16 on candle's CUDA first; if it fails there too the model does not run in f16 and `qwen3_tts.js` loads at f32 when f16 is asked (with a warning), else only on Burn, and the issue goes to §6 | The user's, 2026-12-09 |
 | BE7 | TTS on Burn's CUDA at bf16 speaking long: the speak test with several seeds first; if bf16 is reliably long, TTS loads at f32 on Burn's CUDA unless a dtype is set, else the point closes | The user's, 2026-12-09 |
-| BE8 | Burn's per-operation overhead (open point 2), bounded: no read-back of index tensors to the host (`index_select`, `gather`, `embedding`, scatter) with the bounds still held, then one decode step profiled on CUDA and Vulkan and the numbers recorded; no fused CubeCL kernels | The user's, 2026-12-09 |
+| BE8 | Burn's per-operation overhead (open point 2), bounded: no read-back of index tensors to the host (`index_select`, `gather`, `embedding`, scatter) with the bounds still held, then one decode step profiled on CUDA (Vulkan timed: nsys does not see its compute) and the numbers recorded; no fused CubeCL kernels | The user's, 2026-12-09 |
 | BE9 | The test recordings (fox16k.wav and tts_ryan.wav, lost with target/ml-ref on both machines): a public recording (public domain, else CC-BY with attribution) in fox16k's place and tts_ryan made again, both committed under `crates/moqui-ml/testdata`, and every reference made from them made again, the Opus copy (`testdata/fox16k.opus`, used by the ASR, M0b and moqui-host tests) with them | The user's, 2026-12-09 |
 
 ## 5. Open points
@@ -199,7 +199,18 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
    script's own chains, or more fused blocks. Measured again on Linux without autotune: an ASR decode step of about
    100 bindings 26 ms on Burn's CUDA against candle's 4, a reranked pair 41 ms against 11. **Decided 2026-12-09
-   (BE8):** the bounded fix and a profile.
+   (BE8):** the bounded fix and a profile. **Done 2026-12-09:** an index tensor made from host data or by an `argmax`
+   carries its values' range, so `index_select`, `gather`, `embedding` and scatter check it without a read back (a
+   range out of bounds, or none, still reads, for candle's exact answer). It changed the ASR step and the reranked pair
+   within their noise (26.4 ms and 39.5 ms with it, 25.8 and 42.3 without; Vulkan 35.2 ms and 89 ms either way) and
+   TTS's code predictor a little (81 ms a frame against 88). The profile (nsys, Burn's CUDA at f32, M0b's `asr`) says
+   why: a decode step is about 1,540 kernels and 23.9 ms of GPU time in its 26 ms, the host's launches about 3.3 ms of
+   it, so it is the GPU's work, not the overhead per operation. Of the 23.9 ms, 16.2 are its 253 matrix products at
+   batch 1 (64 µs each: CubeCL's tiled matmul on 32 to 96 blocks of 64 threads, reading the layers' 1.68 GB at about 104 GB/s of the
+   card's ~900), 3.3 one `argmax` over the 151,936 logits, and the rest about 1,300 small kernels (norms, RoPE,
+   attention's parts) of 1 to 6 µs. So Burn would catch candle's 4 ms with a matrix-vector kernel for one row and a
+   faster `argmax`, not with fusion; that is CubeCL's (§6). Vulkan was timed, not profiled (the same CubeCL kernels
+   through SPIR-V).
 3. Metal on the Mac desktop: Burn's `metal` against candle's: measured (§3, "B5 on the Mac"): candle's is faster but
    on long batches; the Mac's builds stay candle unless the user decides otherwise.
 4. `burn-cuda` and `ring`: Burn's CUDA backend links LLVM through cubecl-llvm, whose build dependency
@@ -278,6 +289,13 @@ fails. `burn_cubecl::kernel::matmul::matmul` has no fallback. Workaround used: C
 **tracel-ai/cubecl: a way to keep f32 matmul exact on CUDA.** `cubecl-cuda` registers tf32 for every GPU of sm_80
 or newer, and cubek-matmul's `adjust_dtypes` then runs every f32 accelerated matmul in TF32. There is no switch, unlike
 PyTorch's `allow_tf32` (off by default for matmul). Asked: a runtime config entry, or a matmul precision setting.
+
+**tracel-ai/cubecl: matrix products of one row run at about a tenth of the memory's bandwidth** (2026-12-09). cubecl
+0.11.4, cubek-matmul 0.3.1, `burn-cuda` (no autotune), RTX 5070 Ti, f32. A decode step of a 0.6B transformer (one token,
+`[1, 1024] × [1024, n]` products) launches `matmul_entry_*` on grids of 32 to 96 blocks of 64 threads; each takes about
+64 µs, reading its weights at about 104 GB/s, where a matrix-vector kernel is bound by the card's ~900 GB/s (candle's
+cuBLAS step is 4 ms against Burn's 26). An `argmax` over 151,936 f32 logits takes 3.25 ms. Asked: a matrix-vector path
+when one side has a row (or a few), and a parallel `argmax`.
 
 **tracel-ai/cubecl: f64 transcendental operations on wgpu's Vulkan.** Through SPIR-V, f64 `log`, `sin`, `cos`, `tanh`,
 `powf` (and GELU's tanh) are emitted as GLSL.std.450 instructions, which are defined for 16- and 32-bit floats only.
