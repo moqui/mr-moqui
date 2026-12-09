@@ -177,7 +177,11 @@ pub enum Spec {
 
 impl Grammar {
     /// A grammar of `spec` over `vocab`, at the start of the value.
-    pub fn new(spec: &Spec, vocab: Arc<Vocab>) -> Grammar {
+    ///
+    /// # Errors
+    ///
+    /// A schema it cannot hold: an object of more than 64 required properties.
+    pub fn new(spec: &Spec, vocab: Arc<Vocab>) -> Result<Grammar, String> {
         let mut nodes = Nodes::new();
         let root = match spec {
             Spec::Schema(schema) => nodes.compile(schema, 0),
@@ -187,12 +191,15 @@ impl Grammar {
                 args_key,
             } => nodes.tool(tools, name_key, args_key),
         };
-        Grammar {
+        if let Some(why) = nodes.refused.take() {
+            return Err(format!("the schema cannot be held: {why}"));
+        }
+        Ok(Grammar {
             stacks: matcher::start(root),
             nodes: Arc::new(nodes),
             root,
             vocab,
-        }
+        })
     }
 
     /// Back to the start of the value.
@@ -241,6 +248,13 @@ impl Grammar {
         }
     }
 
+    /// Which token ids may come next, by id; `None` when none may (the alternatives that could go on were past the
+    /// matcher's limit of stacks and dropped), so a mask is not left with every token at minus infinity.
+    pub fn allowed_or_none(&self) -> Option<Vec<bool>> {
+        let allowed = self.allowed();
+        allowed.contains(&true).then_some(allowed)
+    }
+
     /// Which token ids may come next, by id.
     pub fn allowed(&self) -> Vec<bool> {
         let mut allowed = vec![false; self.vocab.size];
@@ -270,9 +284,10 @@ impl Grammar {
     }
 
     /// `logits` (a step's, one per token id; ids past the vocabulary are refused) with every token the grammar does
-    /// not allow set to minus infinity.
+    /// not allow set to minus infinity; left as they are when it allows none ([`Grammar::allowed_or_none`]), and the
+    /// token then sampled is refused by [`Grammar::accept`], so the output goes on unconstrained.
     pub fn mask(&self, logits: &mut [f32]) {
-        let allowed = self.allowed();
+        let Some(allowed) = self.allowed_or_none() else { return };
         for (i, logit) in logits.iter_mut().enumerate() {
             if !allowed.get(i).copied().unwrap_or(false) {
                 *logit = f32::NEG_INFINITY;

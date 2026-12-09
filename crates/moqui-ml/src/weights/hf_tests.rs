@@ -258,3 +258,23 @@ fn another_architecture_keeps_its_names_and_has_no_config() {
     assert!(!sd.has("model.embed_tokens.weight"));
     assert!(sd.config().is_none());
 }
+
+/// A crafted GGUF whose sizes multiply past 64 bits sizes no working memory (it is refused, never wrapped round to a
+/// small one).
+#[test]
+fn a_working_memory_that_overflows_is_refused() {
+    let dir = scratch("overflow");
+    let path = dir.join("huge.gguf");
+    let (arch, huge, heads) = (Value::String("qwen3".to_string()), Value::U64(1 << 40), Value::U32(4));
+    let meta: Vec<(&str, &Value)> = vec![
+        ("general.architecture", &arch),
+        ("qwen3.attention.head_count", &heads),
+        ("qwen3.attention.head_count_kv", &huge),
+        ("qwen3.attention.key_length", &huge),
+        ("qwen3.block_count", &heads),
+    ];
+    let embd = q(&dense(8, 64, 3), GgmlDType::F32);
+    let mut file = std::fs::File::create(&path).unwrap();
+    gguf_file::write(&mut file, &meta, &[("token_embd.weight", &embd)]).unwrap();
+    assert_eq!(chat_working_bytes(&path, 8192), None);
+}

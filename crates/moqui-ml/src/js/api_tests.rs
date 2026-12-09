@@ -378,9 +378,11 @@ fn kv_cache_grows_and_truncates() {
         "const c = new ec.ml.KVCache({dim: 2, max_len: 8});
          let kv; for (let i = 0; i < 3; i++) kv = c.append(ec.ml.full([1, 2, 1, 4], i), ec.ml.full([1, 2, 1, 4], -i));
          const copy = c.clone(); c.truncate(1);
-         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len])",
+         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len,
+           copy.capacity, copy.bytes])",
     );
-    assert_eq!(r, "[[1,2,3,4],1,3,-16,8]");
+    // the buffers' room (the first length, held to the maximum) and their bytes, keys and values
+    assert_eq!(r, "[[1,2,3,4],1,3,-16,8,8,512]");
 }
 
 #[test]

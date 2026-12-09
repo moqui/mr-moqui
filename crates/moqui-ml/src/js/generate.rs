@@ -23,8 +23,8 @@ use std::rc::Rc;
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
 use super::convert::{
-    arg_string, arg_tensor, arg_usize, array_items, get, get_num, is_array, num_of, numbers_of, options_of, opts_at,
-    value_array,
+    arg_string, arg_tensor, arg_usize, array_items, get, get_bool, get_num, is_array, num_of, numbers_of, options_of,
+    opts_at, value_array,
 };
 use super::tensor::{storages_bytes, wrap};
 use super::{class, func, getter, Fail, Ml, Res};
@@ -274,10 +274,25 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         let n = cache.0.borrow().max_len();
         Ok(Value::number(n as f64))
     })?;
-    func(context, ml, &proto, "truncate", 1, |s, _| {
+    getter(context, ml, &proto, "capacity", |s, _| {
+        let cache = this_cache(s, "capacity")?;
+        let n = cache.0.borrow().capacity();
+        Ok(Value::number(n as f64))
+    })?;
+    getter(context, ml, &proto, "bytes", |s, _| {
+        let cache = this_cache(s, "bytes")?;
+        let n = cache.0.borrow().bytes();
+        Ok(Value::number(n as f64))
+    })?;
+    func(context, ml, &proto, "truncate", 2, |s, _| {
         let cache = this_cache(s, "truncate")?;
         let n = arg_usize(s, 0, "KVCache.truncate")?;
-        cache.0.borrow_mut().truncate(n);
+        let o = opts_at(s, 1)?;
+        if get_bool(s, o.as_ref(), "in_place", false)? {
+            cache.0.borrow_mut().truncate_in_place(n);
+        } else {
+            cache.0.borrow_mut().truncate(n);
+        }
         if let Some(this) = this_object(s) {
             size_cache(s, &this, &cache)?;
         }
@@ -349,7 +364,8 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
             return Err(Fail::Type("Grammar: argument 1 must be an ec.ml.tokenizer".to_string()));
         };
         let spec = grammar_spec(s)?;
-        let grammar = Grammar::new(&spec, tokenizer.grammar_vocab());
+        let grammar =
+            Grammar::new(&spec, tokenizer.grammar_vocab()).map_err(|why| Fail::Range(format!("Grammar: {why}")))?;
         Ok(Value::Object(
             s.new_host_object(RefCell::new(grammar), Some(&made_grammar))?,
         ))
@@ -365,7 +381,10 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
             .and_then(|t| t.flatten_all())
             .and_then(|t| t.to_vec1::<f32>())
             .map_err(e)?;
-        let allowed = g.borrow().allowed();
+        // none allowed (alternatives past the matcher's limit dropped): the logits as they are, never a dead mask
+        let Some(allowed) = g.borrow().allowed_or_none() else {
+            return wrap(s, ml, logits.clone());
+        };
         for row in values.chunks_mut(vocab.max(1)) {
             for (i, logit) in row.iter_mut().enumerate() {
                 if !allowed.get(i).copied().unwrap_or(false) {

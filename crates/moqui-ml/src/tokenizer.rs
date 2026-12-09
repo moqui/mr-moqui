@@ -448,6 +448,20 @@ impl Tokenizer {
         self.inner.get_vocab_size(true)
     }
 
+    /// The text of every added token, special or not (a GGUF's control and user-defined tokens: `<|im_end|>`,
+    /// `<tool_call>`, `<think>`), by id: the texts an encode turns into those tokens wherever they occur, so a chat
+    /// script makes them ordinary text in untrusted messages.
+    pub fn added_tokens(&self) -> Vec<String> {
+        let mut added: Vec<(u32, String)> = self
+            .inner
+            .get_added_tokens_decoder()
+            .into_iter()
+            .map(|(id, token)| (id, token.content))
+            .collect();
+        added.sort();
+        added.into_iter().map(|(_, text)| text).collect()
+    }
+
     /// The vocabulary as a grammar's mask walks it (crate::grammar), made once, at the first call.
     pub fn grammar_vocab(&self) -> std::sync::Arc<crate::grammar::Vocab> {
         std::sync::Arc::clone(

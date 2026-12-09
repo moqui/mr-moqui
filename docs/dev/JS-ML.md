@@ -229,8 +229,12 @@ about twice as fast with the same transcripts; Qwen3-TTS keeps up in real time o
 
 ## Generating
 
-- `new ec.ml.KVCache({dim: 2, max_len})`: `append(k, v)` gives the keys and values so far, grown in place;
-  `k`, `v`, `length`, `max_len`, `truncate(n)`, `reset()`, `clone()`.
+- `new ec.ml.KVCache({dim: 2, max_len})`: `append(k, v)` gives the keys and values so far, grown in place (buffers
+  that double as they fill, up to `max_len`); `k`, `v`, `length`, `max_len`, `capacity` (the positions the buffers
+  have room for), `bytes` (the buffers' bytes, keys and values), `truncate(n)`, `reset()`, `clone()`. After
+  `truncate(n)` the next append copies the kept positions into new buffers (no longer than the old ones, never
+  doubled), so a view taken before is never written; `truncate(n, {in_place: true})` appends into the same buffers
+  with no copy, for a script that holds no view past `n` (a chat's cache between turns).
 - `ec.ml.sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})`: a token id for `(vocab,)`,
   an array for `(batch, vocab)`; temperature 0 is greedy. Without `seed` it draws from `manual_seed`'s generator;
   `new ec.ml.Sampler(seed).sample(logits, opts)` keeps a generator of its own for a decoding loop.
@@ -238,7 +242,10 @@ about twice as fast with the same transcripts; Qwen3-TTS keeps up in real time o
   [{name, parameters}], name_key, args_key}`, the tools also as Chat Completions' `{type, function}`; the keys `name`
   and `arguments` by default, Llama 3's `parameters`): `mask(logits)` gives the logits `(..., vocab)` with every token
   that cannot continue the value at minus infinity, `accept(id)` and `accept_text(text)` take the output (false, the
-  state unchanged, when not allowed), `done` says the value is complete, `reset()` starts again. A tool call is
+  state unchanged, when not allowed), `done` says the value is complete, `reset()` starts again. Where the grammar
+  allows no token (the alternatives that could go on were past its limit of 64 kept at once) `mask` gives the logits
+  unmasked, and `accept` then refuses the token sampled. A schema with an object of more than 64 required properties
+  is refused (a `RangeError`). A tool call is
   `{"<name_key>": <one of the names>, "<args_key>": <that tool's parameters>}`. The schema subset: `object` (its
   `properties` only, each at most once in any order, the `required` ones before the close; one of no `properties` is
   any object), `array` (`items`, `minItems`, `maxItems`), `string`, `number`, `integer`, `boolean`, `null`, a list of
@@ -271,7 +278,9 @@ a `.gguf`, or a GGUF state dict. Each file a directory's tokenizer reads must re
 Face's option) encodes a special token's text inside `text` as ordinary text, so untrusted text (a document, a query)
 cannot carry a control token such as `<|im_end|>`, while the template's own special tokens are still added (the first
 such call keeps a second copy of the tokenizer). `decode(ids, {skip_special_tokens})` takes an array, a typed array or
-a tensor; `token_to_id`, `id_to_token`, `vocab_size`.
+a tensor; `token_to_id`, `id_to_token`, `vocab_size`, and `added_tokens`: the text of every added token, special or
+not (a GGUF's control and user-defined tokens), which an encode turns into the token wherever it occurs, so a chat
+script makes them ordinary text in untrusted messages (`ml/chat.js`).
 
 ## Files
 

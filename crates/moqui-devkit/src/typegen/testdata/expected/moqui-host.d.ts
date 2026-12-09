@@ -2281,6 +2281,8 @@ interface MoquiMlTokenizer {
     decode(ids: MoquiMlNumberList, options?: { skip_special_tokens?: boolean }): string;
     token_to_id(token: string): number | null;
     id_to_token(id: number): string | null;
+    /** The text of every added token, special or not, by id: what an encode turns into those tokens anywhere. */
+    readonly added_tokens: string[];
 }
 
 interface MoquiMlKVCache {
@@ -2288,9 +2290,14 @@ interface MoquiMlKVCache {
     readonly v: MoquiTensor | null;
     readonly length: number;
     readonly max_len: number;
+    /** The positions the buffers have room for. */
+    readonly capacity: number;
+    /** The bytes of the key and value buffers. */
+    readonly bytes: number;
     /** Appends along the cache's dim; the keys and values of every position so far. */
     append(k: MoquiTensor, v: MoquiTensor): [MoquiTensor, MoquiTensor];
-    truncate(length: number): void;
+    /** `in_place`: append into the same buffers (no view past `length` is held). */
+    truncate(length: number, options?: { in_place?: boolean }): void;
     reset(): void;
     clone(): MoquiMlKVCache;
 }

@@ -133,7 +133,7 @@ impl Nodes {
     pub(crate) fn new() -> Nodes {
         let mut nodes = Nodes::default();
         let lits = ["false", "null", "true"].iter().map(|t| t.as_bytes().into()).collect();
-        nodes.0.push(Node::Lit(Lits(lits)));
+        nodes.list.push(Node::Lit(Lits(lits)));
         nodes
     }
 

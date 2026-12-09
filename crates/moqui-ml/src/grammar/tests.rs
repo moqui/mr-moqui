@@ -182,7 +182,7 @@ fn fits_weather(value: &Json) -> Result<(), String> {
 #[test]
 fn a_schema_allows_only_what_can_continue_it() {
     let vocab = vocab();
-    let mut g = Grammar::new(&Spec::Schema(weather_schema()), Arc::clone(&vocab));
+    let mut g = Grammar::new(&Spec::Schema(weather_schema()), Arc::clone(&vocab)).unwrap();
     let allowed = g.allowed();
     let open: Vec<String> = (0..allowed.len() as u32)
         .filter(|&i| allowed[i as usize])
@@ -225,7 +225,7 @@ fn a_schema_allows_only_what_can_continue_it() {
 #[test]
 fn a_required_property_must_come_before_the_close() {
     let vocab = vocab();
-    let mut g = Grammar::new(&Spec::Schema(weather_schema()), vocab);
+    let mut g = Grammar::new(&Spec::Schema(weather_schema()), vocab).unwrap();
     assert!(!g.allows_bytes(b"{}"));
     assert!(!g.allows_bytes(b"{\"city\": \"Paris\"}"));
     assert!(g.accept_bytes(b"{\"city\": \"a\\\"b\", \"unit\": \"fahrenheit\"}"));
@@ -237,7 +237,7 @@ fn output_sampled_under_the_mask_parses_and_fits_the_schema() {
     let vocab = vocab();
     let mut finished = 0;
     for seed in 0..40u64 {
-        let mut g = Grammar::new(&Spec::Schema(weather_schema()), Arc::clone(&vocab));
+        let mut g = Grammar::new(&Spec::Schema(weather_schema()), Arc::clone(&vocab)).unwrap();
         let (text, done) = walk(&mut g, &vocab, seed, 400);
         if !done {
             continue;
@@ -265,7 +265,7 @@ fn a_tool_call_names_one_of_the_tools_and_holds_its_arguments() {
         name_key: "name".to_string(),
         args_key: "arguments".to_string(),
     };
-    let mut g = Grammar::new(&spec, Arc::clone(&vocab));
+    let mut g = Grammar::new(&spec, Arc::clone(&vocab)).unwrap();
     assert!(g.accept(id_of(&vocab, "\n")));
     assert!(g.accept(id_of(&vocab, "{\"name\": \"")));
     assert!(!g.allows_bytes(b"other\""));
@@ -277,16 +277,16 @@ fn a_tool_call_names_one_of_the_tools_and_holds_its_arguments() {
     assert!(g.accept_bytes(b"\", \"arguments\": {\"city\": \"Paris\", \"unit\": \"celsius\"}}"));
     assert!(g.done());
 
-    let mut g = Grammar::new(&spec, Arc::clone(&vocab));
+    let mut g = Grammar::new(&spec, Arc::clone(&vocab)).unwrap();
     assert!(g.accept_bytes(b"{\"name\": \"count\", \"arguments\": {\"n\": -1.5e+3}}"));
     assert!(g.done());
-    let mut g = Grammar::new(&spec, Arc::clone(&vocab));
+    let mut g = Grammar::new(&spec, Arc::clone(&vocab)).unwrap();
     assert!(!g.allows_bytes(b"{\"name\": \"count\", \"arguments\": {\"n\": \"x\"}}"));
     assert!(g.accept_bytes(b"{\"name\": \"noop\", \"arguments\": {\"anything\": [1, {\"x\": null}]}}"));
 
     let mut finished = 0;
     for seed in 0..30u64 {
-        let mut g = Grammar::new(&spec, Arc::clone(&vocab));
+        let mut g = Grammar::new(&spec, Arc::clone(&vocab)).unwrap();
         let (text, done) = walk(&mut g, &vocab, seed, 400);
         if !done {
             continue;
@@ -308,7 +308,7 @@ fn a_tool_call_names_one_of_the_tools_and_holds_its_arguments() {
 #[test]
 fn a_utf8_character_in_parts_passes_inside_a_string_only() {
     let vocab = vocab();
-    let mut g = Grammar::new(&Spec::Schema(json!({"type": "string"})), Arc::clone(&vocab));
+    let mut g = Grammar::new(&Spec::Schema(json!({"type": "string"})), Arc::clone(&vocab)).unwrap();
     assert!(!g.allows_bytes(&[0xc3]));
     assert!(g.accept(id_of(&vocab, "\"")));
     let allowed = g.allowed();
@@ -338,8 +338,98 @@ fn any_of_and_enums_of_other_values() {
         ("\"y\"", false),
         ("[\"a\"]", false),
     ] {
-        let mut g = Grammar::new(&Spec::Schema(schema.clone()), Arc::clone(&vocab));
+        let mut g = Grammar::new(&Spec::Schema(schema.clone()), Arc::clone(&vocab)).unwrap();
         let accepted = g.accept_bytes(text.as_bytes()) && g.done();
         assert_eq!(accepted, ok, "{text}");
     }
+}
+
+/// A required property past the 64th of an object can be given (the required ones take the matcher's first bits), and
+/// a schema of more required properties than it can hold is refused when the grammar is made.
+#[test]
+fn a_required_property_past_the_64th_is_held_and_too_many_are_refused() {
+    let vocab = vocab();
+    let schema = json!({"type": "object", "properties": properties_of(70), "required": ["p69"]});
+    let mut g = Grammar::new(&Spec::Schema(schema.clone()), Arc::clone(&vocab)).unwrap();
+    assert!(g.accept_bytes(b"{\"p0\": 1, \"p68\": 2"));
+    assert!(!g.allows_bytes(b"}"), "p69 is required");
+    assert!(g.accept_bytes(b", \"p69\": 3}"));
+    assert!(g.done());
+    let mut g = Grammar::new(&Spec::Schema(schema), Arc::clone(&vocab)).unwrap();
+    assert!(!g.allows_bytes(b"{\"p69\": 1, \"p69\": 2}"), "each at most once");
+    assert!(g.accept_bytes(b"{\"p69\": 1}") && g.done());
+
+    let all: Vec<String> = (0..70).map(|i| format!("p{i}")).collect();
+    let too_many = json!({"type": "object", "properties": properties_of(70), "required": all});
+    let refused = Grammar::new(&Spec::Schema(too_many), Arc::clone(&vocab)).err().unwrap();
+    assert!(refused.contains("70 required properties"), "{refused}");
+}
+
+fn properties_of(n: usize) -> Json {
+    let mut properties = serde_json::Map::new();
+    for i in 0..n {
+        properties.insert(format!("p{i}"), json!({"type": "integer"}));
+    }
+    Json::Object(properties)
+}
+
+/// A grammar that allows no token where it is (here a vocabulary with no digit for an integer) leaves the logits as
+/// they are rather than all at minus infinity, and refuses the token then sampled.
+#[test]
+fn a_mask_with_nothing_allowed_leaves_the_logits_as_they_are() {
+    let tokens: Vec<Option<Box<[u8]>>> = vec![Some(b"a".as_slice().into()), Some(b"b".as_slice().into()), None];
+    let vocab = Arc::new(Vocab::new(tokens.into()));
+    let mut g = Grammar::new(&Spec::Schema(json!({"type": "integer"})), Arc::clone(&vocab)).unwrap();
+    assert!(g.allowed_or_none().is_none());
+    let mut logits = vec![1.0, 2.0, 3.0];
+    g.mask(&mut logits);
+    assert_eq!(logits, [1.0, 2.0, 3.0]);
+    assert!(!g.accept(0));
+}
+
+/// The mask's cost on a vocabulary of Qwen's size (151,646 tokens, byte-level BPE's 256 bytes and pieces of text, code
+/// and JSON) in the places a reply spends its steps: a bound that catches a walk of the whole trie, not a benchmark.
+#[test]
+fn the_mask_over_a_vocabulary_of_151k_tokens_costs_a_bounded_time() {
+    let mut rng = Lcg(7);
+    let alphabet: Vec<u8> = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456789 _-.,:;\"'{}[]()\\/\n<>=+*!?".to_vec();
+    let mut seen = std::collections::HashSet::new();
+    let mut tokens: Vec<Option<Box<[u8]>>> = (0..=255u8).map(|b| Some(vec![b].into())).collect();
+    while tokens.len() < 151_646 {
+        let len = 2 + rng.next(9);
+        let piece: Vec<u8> = (0..len).map(|_| alphabet[rng.next(alphabet.len())]).collect();
+        if seen.insert(piece.clone()) {
+            tokens.push(Some(piece.into()));
+        }
+    }
+    for _ in 0..22 {
+        tokens.push(None);
+    }
+    let vocab = Arc::new(Vocab::new(tokens.into()));
+    let spec = Spec::Tools {
+        tools: vec![("get_weather".to_string(), weather_schema())],
+        name_key: "name".to_string(),
+        args_key: "arguments".to_string(),
+    };
+    let mut g = Grammar::new(&spec, Arc::clone(&vocab)).unwrap();
+    let mut slowest = std::time::Duration::ZERO;
+    let mut logits = vec![0.0f32; vocab.size()];
+    // the start, a key, inside the free text of a string, after a value
+    for next in [
+        "",
+        "{\"name\": \"get_weather\", \"arguments\": {\"",
+        "city\": \"Par",
+        "is\"",
+    ] {
+        assert!(g.accept_bytes(next.as_bytes()), "{next}");
+        let started = std::time::Instant::now();
+        g.mask(&mut logits);
+        slowest = slowest.max(started.elapsed());
+        assert!(logits.iter().any(|l| l.is_finite()), "after {next:?}");
+        logits.fill(0.0);
+    }
+    eprintln!("the slowest mask over 151,646 tokens: {slowest:?}");
+    // about 3 ms here (moqui-ml builds optimized in tests too): the free string's plain tokens are set at once and
+    // only the rest walked
+    assert!(slowest < std::time::Duration::from_millis(50), "{slowest:?}");
 }

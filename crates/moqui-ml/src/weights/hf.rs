@@ -201,7 +201,7 @@ pub const DEFAULT_CHAT_CONTEXT: u64 = 8192;
 
 /// The working memory a chat session of the GGUF at `path` needs at `context` tokens: its key/value cache at f32 (a
 /// key and a value per layer, of the key/value heads' size, a token), half again for a buffer as it grows, and 256 MiB
-/// for the rest. `None` when the file is not a GGUF of a known architecture.
+/// for the rest. `None` when the file is not a GGUF of a known architecture, or its sizes overflow (a crafted file).
 pub fn chat_working_bytes(path: &std::path::Path, context: u64) -> Option<u64> {
     let mut file = std::fs::File::open(path).ok()?;
     let content = candle_core::quantized::gguf_file::Content::read(&mut file).ok()?;
@@ -212,8 +212,15 @@ pub fn chat_working_bytes(path: &std::path::Path, context: u64) -> Option<u64> {
     let heads = n("attention.head_count")?;
     let kv_heads = n("attention.head_count_kv").unwrap_or(heads);
     let head_dim = n("attention.key_length").or_else(|| Some(n("embedding_length")? / heads.max(1)))?;
-    let per_token = layers * kv_heads * head_dim * 2 * 4;
-    Some(per_token.saturating_mul(context).saturating_mul(3) / 2 + (256 << 20))
+    let per_token = layers
+        .checked_mul(kv_heads)?
+        .checked_mul(head_dim)?
+        .checked_mul(2 * 4)?;
+    per_token
+        .checked_mul(context)?
+        .checked_mul(3)
+        .map(|b| b / 2)?
+        .checked_add(256 << 20)
 }
 
 /// The tensors of a GGUF of a known architecture by transformers' names, llama's Q and K unpermuted; and the GGUF's

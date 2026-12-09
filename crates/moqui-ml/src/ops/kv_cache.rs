@@ -17,6 +17,12 @@
 //! [`KVCache::append`] gives back are views of the buffers, and no row a view shows is ever written again: an append
 //! writes only past every earlier view, the first append after [`KVCache::truncate`] copies the kept rows into new
 //! buffers, and a clone is a deep copy with buffers of its own.
+//!
+//! The new buffers after a truncate are no longer than the old ones, and no more than twice what is kept and appended
+//! when that is shorter ([`capacity_after`]): a chat whose every turn truncates (a template that renders an earlier
+//! turn other than it was generated) keeps its buffers near the conversation's length, never doubling toward the
+//! maximum turn after turn. [`KVCache::truncate_in_place`] is for a caller that holds no view past the positions kept
+//! (a chat's cache between turns): the next append writes into the same buffers, with no copy.
 
 use crate::tensor::{self, DType, Tensor};
 
@@ -133,10 +139,7 @@ impl KVCache {
         if !self.fresh_buffers && same && capacity >= needed {
             return 0;
         }
-        let new_capacity = needed
-            .max(capacity * 2)
-            .max(FIRST.min(self.max_len))
-            .min(self.max_len.max(needed));
+        let new_capacity = capacity_after(capacity, needed, self.max_len, self.fresh_buffers);
         let rest: usize = like
             .iter()
             .enumerate()
@@ -147,6 +150,20 @@ impl KVCache {
             .saturating_mul(new_capacity)
             .saturating_mul(rest)
             .saturating_mul(dtype.size_in_bytes())
+    }
+
+    /// The positions the buffers hold room for (0 before the first append).
+    pub fn capacity(&self) -> usize {
+        self.k.as_ref().and_then(|b| b.dim(self.dim).ok()).unwrap_or(0)
+    }
+
+    /// The bytes of the key and value buffers (their whole capacity, not only the positions held).
+    pub fn bytes(&self) -> usize {
+        let of = |t: &Option<Tensor>| {
+            t.as_ref()
+                .map_or(0, |t| t.elem_count().saturating_mul(t.dtype().size_in_bytes()))
+        };
+        of(&self.k).saturating_add(of(&self.v))
     }
 
     /// The keys so far, `None` when empty.
@@ -192,6 +209,15 @@ impl KVCache {
         }
     }
 
+    /// Keeps the first `len` positions and appends after them into the same buffers, with no copy: for a caller that
+    /// holds no view of the positions past `len` (the next append writes over them, and a view still holding them on
+    /// candle would see the new rows).
+    pub fn truncate_in_place(&mut self, len: usize) {
+        if len < self.len {
+            self.len = len;
+        }
+    }
+
     /// Empties the cache and frees its buffers.
     pub fn reset(&mut self) {
         self.len = 0;
@@ -210,7 +236,19 @@ struct Slot {
     fresh: bool,
 }
 
-/// Writes `src` at `slot.at` in `buf`, first making a new buffer (twice as long, up to `max_len`, with the kept rows)
+/// The length of new buffers for `needed` positions of at most `max_len`, the old ones `capacity` long: twice the old
+/// ones when they are outgrown; after a truncate (`fresh`) the old length again, or twice `needed` when that is less,
+/// never doubled; at least [`FIRST`] (or `max_len`) and `needed`.
+fn capacity_after(capacity: usize, needed: usize, max_len: usize, fresh: bool) -> usize {
+    let grown = if fresh {
+        capacity.min(needed.saturating_mul(2))
+    } else {
+        capacity.saturating_mul(2)
+    };
+    grown.max(FIRST.min(max_len)).min(max_len).max(needed)
+}
+
+/// Writes `src` at `slot.at` in `buf`, first making a new buffer (see [`capacity_after`], with the kept rows)
 /// when `buf` is too short, of another dtype, or `slot.fresh`; gives the view of the first `slot.needed`. The buffer is
 /// taken out of `buf` for the write and put back, so on Burn it is the write's only holder and written in place.
 fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> tensor::Result<Tensor> {
@@ -225,7 +263,7 @@ fn grow_and_set(buf: &mut Option<Tensor>, src: &Tensor, slot: &Slot) -> tensor::
         Some(b) if !fresh && b.dim(dim)? >= needed && b.dtype() == src.dtype() => b,
         old => {
             let capacity = old.as_ref().map_or(0, |b| b.dim(dim).unwrap_or(0));
-            let new_capacity = needed.max(capacity * 2).max(FIRST.min(max_len)).min(max_len);
+            let new_capacity = capacity_after(capacity, needed, max_len, fresh);
             let mut shape = src.dims().to_vec();
             shape[dim] = new_capacity;
             let mut new = Tensor::zeros(shape, src.dtype(), &src.device())?;

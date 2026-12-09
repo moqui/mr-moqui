@@ -72,17 +72,25 @@ pub(crate) enum Node {
     },
 }
 
+/// The most required properties of one object: the matcher keeps which properties were given in 64 bits, and the
+/// required ones take the first.
+pub(crate) const MAX_REQUIRED: usize = 64;
+
 #[derive(Debug, Default)]
-pub(crate) struct Nodes(pub Vec<Node>);
+pub(crate) struct Nodes {
+    pub(crate) list: Vec<Node>,
+    /// Why the schema cannot be held (an object of more than [`MAX_REQUIRED`] required properties), set by a compile.
+    pub(crate) refused: Option<String>,
+}
 
 impl Nodes {
     fn add(&mut self, node: Node) -> NodeId {
-        self.0.push(node);
-        (self.0.len() - 1) as NodeId
+        self.list.push(node);
+        (self.list.len() - 1) as NodeId
     }
 
     pub(crate) fn get(&self, id: NodeId) -> &Node {
-        &self.0[id as usize]
+        &self.list[id as usize]
     }
 
     /// A literal node of JSON values.
@@ -161,10 +169,23 @@ impl Nodes {
                     .and_then(Json::as_array)
                     .map(|r| r.iter().filter_map(Json::as_str).collect())
                     .unwrap_or_default();
+                // the required properties first, so each has one of the matcher's 64 bits of what was given
+                let (mut ordered, rest): (Vec<_>, Vec<_>) = properties
+                    .iter()
+                    .partition(|(name, _)| required.contains(&name.as_str()));
+                if ordered.len() > MAX_REQUIRED {
+                    self.refused.get_or_insert_with(|| {
+                        format!(
+                            "an object of {} required properties (at most {MAX_REQUIRED} can be held)",
+                            ordered.len()
+                        )
+                    });
+                }
+                ordered.extend(rest);
                 let mut values = Vec::with_capacity(properties.len());
                 let mut req = Vec::with_capacity(properties.len());
                 let mut keyed: Vec<(Vec<u8>, usize)> = Vec::with_capacity(properties.len());
-                for (i, (name, schema)) in properties.iter().enumerate() {
+                for (i, (name, schema)) in ordered.into_iter().enumerate() {
                     values.push(self.compile(schema, depth + 1));
                     req.push(required.contains(&name.as_str()));
                     keyed.push((serde_json::to_string(name).unwrap_or_default().into_bytes(), i));
