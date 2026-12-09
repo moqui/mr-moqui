@@ -1013,6 +1013,12 @@ fn run_with_database(
         return Err(Error::new("none of the components with specs is loaded"));
     }
     order_by_load(components, &fixture.factory);
+    // an acceptance spec may use the built-in engine's real models (plans/Machine-Learning.md §4), as a server has them
+    // from ml@models-location; the regression suite keeps to the fake engine, which needs none
+    #[cfg(feature = "ml")]
+    if args.acceptance {
+        moqui_llm::local::engine::install(&fixture.factory);
+    }
     let mut results = Vec::new();
     if args.coverage {
         moqui_core::service::coverage::enable();

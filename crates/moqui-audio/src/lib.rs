@@ -26,6 +26,8 @@
 //! - [`decode`]: a WAV or Ogg Opus file, told apart by its first bytes, as PCM at a requested rate.
 //! - [`webm`]: the Opus of a WebM (a browser's voice note) written as Ogg Opus, never re-encoded.
 //! - [`peaks`]: a WAV's or Ogg Opus file's waveform for a player to draw (plans/Media.md §2.5).
+//! - [`stretches`]: the stretches of speech in a recording, by level, each transcribed on its own and put at its
+//!   time (a transcript's turns, plans/Machine-Learning.md §2.9).
 //!
 //! The call audio works on 20 ms frames at 48 kHz ([`RATE`], [`FRAME`]), the rate of the browsers' Opus.
 
@@ -34,6 +36,7 @@ pub mod ogg;
 pub mod opus;
 pub mod peaks;
 pub mod resample;
+pub mod stretches;
 pub mod wav;
 pub mod webm;
 

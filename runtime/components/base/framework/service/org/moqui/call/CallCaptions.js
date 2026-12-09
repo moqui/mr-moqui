@@ -16,12 +16,27 @@
 // call however it does (assistLeft: its worker gone, a host's removal, the call's end). Turning it off takes back the
 // room membership turning it on added. Every leg is told when it comes on: the media node's notice to the browsers, a
 // phone the captions' notice again, each logged as a CallCaptionsNotice with assist Y.
+//
+// A kept transcript (plans/Machine-Learning.md §2.9, D7): a host turns on "Keep a transcript" (startTranscript), or the
+// room's keepCallTranscript does when a host's leg binds (transcriptChange), which runs the captions with store: the
+// media node keeps each caption as a CallTranscript row (startCaptions with keep). Every leg gets the notice of who keeps
+// it, as the recording's: a CallTranscriptConsent row per leg (a phone hears the transcript tone, twice under
+// calls/transcript@ack-required, and presses 1 to acknowledge), and the captions' notice frame carries it (transcript).
+// Under ack-required nothing is kept while a current leg has not acknowledged; any leg withdraws (and acknowledges
+// again), which stops the keeping while it is in the call. Off with stopTranscript (a host) or with the captions. The
+// rows expire by calls/captions@retention-days (CallRecordings.js expireItem); the document saved from them is the
+// host's (CallTranscripts.js).
 
 const SESSION = 'moqui.call.CallSession'
 const PARTICIPANT = 'moqui.call.CallParticipant'
 const LEG = 'moqui.call.CallLeg'
 const CAPTIONS = 'moqui.call.CallCaptions'
 const NOTICE = 'moqui.call.CallCaptionsNotice'
+const TRANSCRIPT_CONSENT = 'moqui.call.CallTranscriptConsent'
+const TRANSCRIPT_CONSENT_HISTORY = 'moqui.call.CallTranscriptConsentHistory'
+const WEB_LEGS = ['CltWeb', 'CltGuest']
+/** The transcript off: the fields of CallCaptions that say it is kept (its startedDate stays: a room's default is used once). */
+const TRANSCRIPT_OFF = { transcriptOn: 'N', transcriptPauseReason: null }
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** The agent that answers in calls: the system Assist, by its chat user. */
 const ASSIST_AGENT = 'assist'
@@ -68,6 +83,8 @@ function state(session) {
     startedByUserId: on ? row.startedByUserId || null : null,
     // Assist listens through the captions (§2.8)
     assist: on && row.assistOn === 'Y',
+    // a host keeps a transcript (§2.9)
+    transcript: on && row.transcriptOn === 'Y' ? transcriptNotice(row) : null,
   }
 }
 
@@ -192,8 +209,7 @@ function turnOn(session, userId, assist) {
   if (!isNew) row.update()
   else row.create()
   // the media node starts (or, repeated, sends the notice again); its quota is the user's who turned them on
-  control(session, { action: 'startCaptions', userId: row.startedByUserId || userId, provider: speech.providerLabel || '',
-    local: !!speech.local, assist: row.assistOn === 'Y' })
+  control(session, startMessage(row, userId))
   // every leg is told: captions on, or Assist on while they were (a phone hears the notice again)
   if (!repeated || (row.assistOn === 'Y' && !assistBefore)) noticeLegs(session, row)
   return { repeated }
@@ -253,9 +269,10 @@ function stop({ callSessionId }) {
   const { session, userId } = checked
   const row = one(CAPTIONS, { callSessionId })
   if (!row || row.captionsOn !== 'Y') return { captions: state(session), repeated: true }
-  // Assist hears through the captions: it stops with them
+  // Assist hears through the captions: it stops with them; and so does a kept transcript
   if (row.assistOn === 'Y') assistOff(session, row)
-  row.setFields({ captionsOn: 'N', stoppedByUserId: userId, stoppedDate: ec.user.nowTimestamp }, true, null, null)
+  row.setFields(Object.assign({ captionsOn: 'N', stoppedByUserId: userId, stoppedDate: ec.user.nowTimestamp }, TRANSCRIPT_OFF),
+    true, null, null)
   row.update()
   if (session.mediaNodeId) control(session, { action: 'stopCaptions' })
   const captions = state(session)
@@ -364,8 +381,17 @@ function getState({ callSessionId }) {
   const reasonCode = !enabled() ? 'captionsOff' : !serverReadable(session) ? 'encrypted'
     : session.statusId === 'CssEnded' ? 'callEnded' : null
   // the Assist button: a host, where captions may be on, with a chat room and a voice
-  const assistAllowed = !reasonCode && !!session.chatRoomId && voiceSet() && isHost(session, userId)
-  return { captions: Object.assign({ allowed: !reasonCode, assistAllowed }, current), reasonCode }
+  const host = isHost(session, userId)
+  const assistAllowed = !reasonCode && !!session.chatRoomId && voiceSet() && host
+  // the Keep a transcript switch: a host, where captions may be on (§2.9)
+  const transcriptAllowed = !reasonCode && host
+  const row = one(CAPTIONS, { callSessionId })
+  const leg = current.transcript ? myLeg(session, userId) : null
+  return {
+    captions: Object.assign({ allowed: !reasonCode, assistAllowed, transcriptAllowed }, current),
+    myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
+    reasonCode,
+  }
 }
 
 /**
@@ -396,12 +422,309 @@ function tellNode({ callSessionId }) {
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
   const row = session ? one(CAPTIONS, { callSessionId }) : null
   if (!row || row.captionsOn !== 'Y' || session.statusId === 'CssEnded' || !session.mediaNodeId) return {}
-  control(session, { action: 'startCaptions', userId: row.startedByUserId || null, provider: row.providerLabel || '',
-    local: row.providerLocal === 'Y', assist: row.assistOn === 'Y' })
+  control(session, startMessage(row, null))
   return {}
 }
 
-const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, assistLeft, tellNode }
+// ---------- a kept transcript (plans/Machine-Learning.md §2.9) ----------
+
+/** Whether each leg must acknowledge a transcript's notice (calls/transcript@ack-required). */
+function transcriptAckRequired() {
+  return String(ec.factory.getConfValue('calls/transcript@ack-required') || '').trim().toLowerCase() === 'true'
+}
+
+/** The name a notice gives a user: their full name, else their username. */
+function userName(userId) {
+  const account = userId ? one('moqui.security.UserAccount', { userId }) : null
+  return account ? account.userFullName || account.username || userId : null
+}
+
+/** What every leg is told of the transcript (the captions' notice frame carries it): who keeps it and whether it waits. */
+function transcriptNotice(row) {
+  return {
+    keptBy: userName(row.transcriptUserId) || ec.l10n.localize('The host'), keptByUserId: row.transcriptUserId || null,
+    ackRequired: row.transcriptAckRequired === 'Y', state: row.transcriptPauseReason ? 'paused' : 'kept',
+    pauseReason: row.transcriptPauseReason || null,
+  }
+}
+
+/** The startCaptions control: the notice's provider, Assist, and whether a transcript is kept now with its notice. */
+function startMessage(row, userId) {
+  const transcript = row.transcriptOn === 'Y'
+  return {
+    action: 'startCaptions', userId: row.startedByUserId || userId || null, provider: row.providerLabel || '',
+    local: row.providerLocal === 'Y', assist: row.assistOn === 'Y',
+    keep: transcript && !row.transcriptPauseReason, transcript: transcript ? transcriptNotice(row) : null,
+  }
+}
+
+/** The legs a transcript's notice goes to and waits for: people's (not the presenter's tab, not a voice agent's). */
+function personLegs(callSessionId) {
+  return Array.from(find(LEG).condition({ callSessionId, statusId: 'ClsAnswered' }).list())
+    .filter((leg) => !['CltBrowser', 'CltAgent'].includes(leg.legTypeEnumId))
+}
+
+/** The user's most recent answered leg of the call. */
+function myLeg(session, userId) {
+  const participant = userId ? one(PARTICIPANT, { callSessionId: session.callSessionId, userId }) : null
+  if (!participant) return null
+  return Array.from(find(LEG).condition({ callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' })
+    .orderBy('-answeredDate').limit(1).list())[0] || null
+}
+
+/** The leg's notice of the transcript turned on now (the row's transcriptStartedDate). */
+function currentConsent(row, callLegId) {
+  if (!row.transcriptStartedDate || !callLegId) return null
+  return Array.from(find(TRANSCRIPT_CONSENT).condition({ callSessionId: row.callSessionId, callLegId,
+    transcriptStartedDate: row.transcriptStartedDate }).limit(1).list())[0] || null
+}
+
+function consentView(consent) {
+  return consent ? { noticed: true, ackRequired: consent.ackRequired === 'Y', acknowledged: !!consent.ackDate,
+    withdrawn: !!consent.withdrawnDate } : null
+}
+
+/**
+ * A leg gets the transcript's notice once per turning on: its CallTranscriptConsent row (acknowledged already for the
+ * host who turned it on), and a phone hears the transcript tone (twice under the ack policy, asking for 1).
+ */
+function transcriptConsent(row, leg, acknowledged) {
+  const existing = currentConsent(row, leg.callLegId)
+  if (existing) return existing
+  const now = ec.user.nowTimestamp
+  const phone = PHONE_LEGS.includes(leg.legTypeEnumId)
+  const consent = ec.entity.makeValue(TRANSCRIPT_CONSENT)
+  consent.setSequencedIdPrimary()
+  consent.setFields({
+    callSessionId: row.callSessionId, callParticipantId: leg.callParticipantId || null, callLegId: leg.callLegId,
+    transcriptStartedDate: row.transcriptStartedDate, keptByUserId: row.transcriptUserId, noticeDate: now,
+    noticeMethodEnumId: WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb') ? 'CnmWeb' : 'CnmVoice',
+    ackRequired: row.transcriptAckRequired === 'Y' ? 'Y' : 'N',
+    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null,
+  }, true, null, null)
+  consent.create()
+  if (phone) {
+    ec.service.sync().name('org.moqui.call.VoiceServices.notify#PhoneLeg').parameters({ callLegId: leg.callLegId,
+      notice: row.transcriptAckRequired === 'Y' ? 'transcriptAck' : 'transcript' }).disableAuthz().call()
+  }
+  return consent
+}
+
+/**
+ * The keeping the policy wants now: a withdrawal by a current leg stops it; else, under the ack policy, a current leg
+ * that has not acknowledged. Updates the row; true when it changed.
+ */
+function settleTranscript(row) {
+  if (row.transcriptOn !== 'Y') return false
+  const legs = personLegs(row.callSessionId)
+  const consents = new Map(Array.from(find(TRANSCRIPT_CONSENT).condition({ callSessionId: row.callSessionId,
+    transcriptStartedDate: row.transcriptStartedDate }).list()).map((c) => [c.callLegId, c]))
+  let reason = null
+  if (legs.some((leg) => consents.get(leg.callLegId)?.withdrawnDate)) reason = 'withdrawn'
+  else if (row.transcriptAckRequired === 'Y' && legs.some((leg) => !consents.get(leg.callLegId)?.ackDate)) reason = 'ack'
+  if ((row.transcriptPauseReason || null) === reason) return false
+  row.set('transcriptPauseReason', reason)
+  row.update()
+  return true
+}
+
+/** The call's media node and everyone's view hear the transcript's state again (after a change). */
+function tellTranscript(session, row) {
+  if (session.mediaNodeId && session.statusId !== 'CssEnded') control(session, startMessage(row, null))
+  pushState(session, state(session))
+}
+
+/**
+ * The transcript kept by userId (a host): captions on with them when they were off, the transcript's fields set, every
+ * current leg's notice logged (the host's own acknowledged), the policy settled, and the media node told to keep.
+ * Out: a refusal, or { repeated }.
+ */
+function startTranscriptAs(session, userId) {
+  const on = turnOn(session, userId)
+  if (on.refusal) return on
+  const row = one(CAPTIONS, { callSessionId: session.callSessionId })
+  if (row.transcriptOn === 'Y') return { repeated: true }
+  row.setFields({ transcriptOn: 'Y', transcriptUserId: userId, transcriptStartedDate: ec.user.nowTimestamp,
+    transcriptAckRequired: transcriptAckRequired() ? 'Y' : 'N', transcriptPauseReason: null }, true, null, null)
+  row.update()
+  const mine = myLeg(session, userId)
+  for (const leg of personLegs(session.callSessionId)) transcriptConsent(row, leg, mine?.callLegId === leg.callLegId)
+  settleTranscript(row)
+  tellTranscript(session, row)
+  return { repeated: false }
+}
+
+/** start#CallTranscript: a host keeps a transcript of the call (captions with it). */
+function startTranscript({ callSessionId }) {
+  const checked = check(callSessionId, true)
+  if (checked.refusal) return checked.refusal
+  const { session, userId } = checked
+  if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host keeps a transcript of the call')
+  const on = startTranscriptAs(session, userId)
+  if (on.refusal) return on.refusal
+  return { captions: state(session), repeated: on.repeated }
+}
+
+/** stop#CallTranscript: a host stops keeping it; the captions stay on, and the rows kept stay for the save. */
+function stopTranscript({ callSessionId }) {
+  const checked = check(callSessionId, false)
+  if (checked.refusal) return checked.refusal
+  const { session, userId } = checked
+  if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host stops the transcript')
+  const row = one(CAPTIONS, { callSessionId })
+  if (!row || row.transcriptOn !== 'Y') return { captions: state(session), repeated: true }
+  row.setFields(TRANSCRIPT_OFF, true, null, null)
+  row.update()
+  tellTranscript(session, row)
+  return { captions: state(session), repeated: false }
+}
+
+/**
+ * Who answers a transcript's notice, and their leg: a guest by its page's credential, or the signed-in user in the
+ * call. { session, leg, row } or { refusal }.
+ */
+function answering(p) {
+  let session = null
+  let leg = null
+  if (p.credential) {
+    const guest = ec.service.sync().name('org.moqui.call.CallServices.get#GuestState').parameter('credential', p.credential)
+      .disableAuthz().call() || {}
+    ec.message.clearErrors()
+    if (guest.admission !== 'admitted' || !guest.callSessionId) return { refusal: refuse('notFound', 'Call not found') }
+    session = find(SESSION).condition('callSessionId', guest.callSessionId).forUpdate(true).one()
+    leg = guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null
+  } else {
+    const userId = ec.user.userId
+    if (!userId) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
+    session = p.callSessionId ? find(SESSION).condition('callSessionId', p.callSessionId).forUpdate(true).one() : null
+    if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
+    leg = myLeg(session, userId)
+  }
+  if (!session || !leg || leg.statusId !== 'ClsAnswered') return { refusal: refuse('notInCall', 'You are not in this call') }
+  const row = one(CAPTIONS, { callSessionId: session.callSessionId })
+  if (!row || row.captionsOn !== 'Y' || row.transcriptOn !== 'Y') return { refusal: refuse('notKept', 'No transcript is kept of this call') }
+  return { session, leg, row }
+}
+
+/** The leg acknowledges (CamClick or CamDtmf); an earlier answer it replaces after a withdrawal is kept as history. */
+function acknowledgeTranscript(consent, method) {
+  const now = ec.user.nowTimestamp
+  if (consent.withdrawnDate) {
+    const earlier = ec.entity.makeValue(TRANSCRIPT_CONSENT_HISTORY)
+    earlier.setSequencedIdPrimary()
+    earlier.setFields({ callTranscriptConsentId: consent.callTranscriptConsentId, callSessionId: consent.callSessionId,
+      callLegId: consent.callLegId, ackDate: consent.ackDate || null, ackMethodEnumId: consent.ackMethodEnumId || null,
+      withdrawnDate: consent.withdrawnDate }, true, null, null)
+    earlier.create()
+  }
+  consent.setFields({ ackDate: now, ackMethodEnumId: method, withdrawnDate: null }, true, null, null)
+  consent.update()
+}
+
+/** ack#TranscriptNotice: a leg acknowledges the notice (or consents again after withdrawing). */
+function ackTranscript(p) {
+  const got = answering(p)
+  if (got.refusal) return got.refusal
+  const consent = transcriptConsent(got.row, got.leg, false)
+  if (!consent.ackDate || consent.withdrawnDate) acknowledgeTranscript(consent, 'CamClick')
+  if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
+  return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }
+}
+
+/** withdraw#TranscriptConsent: a leg withdraws its consent; nothing is kept while it is in the call. */
+function withdrawTranscript(p) {
+  const got = answering(p)
+  if (got.refusal) return got.refusal
+  const consent = transcriptConsent(got.row, got.leg, false)
+  if (!consent.withdrawnDate) {
+    consent.set('withdrawnDate', ec.user.nowTimestamp)
+    consent.update()
+  }
+  if (settleTranscript(got.row)) tellTranscript(got.session, got.row)
+  return { transcript: transcriptNotice(got.row), myConsent: consentView(consent) }
+}
+
+/**
+ * ack#LegTranscriptNotice (Voice.js, a phone pressed 1): the phone leg acknowledges a kept transcript's notice when it
+ * asks for that and the leg has not; any other time the key is the call's own.
+ */
+function legAckTranscript({ callSessionId, callLegId }) {
+  const session = callSessionId ? find(SESSION).condition('callSessionId', callSessionId).forUpdate(true).one() : null
+  const leg = session && callLegId ? one(LEG, { callLegId }) : null
+  if (!leg || leg.callSessionId !== callSessionId || leg.statusId !== 'ClsAnswered' || !PHONE_LEGS.includes(leg.legTypeEnumId)) {
+    return { acknowledged: false }
+  }
+  const row = one(CAPTIONS, { callSessionId })
+  if (!row || row.transcriptOn !== 'Y' || row.transcriptAckRequired !== 'Y') return { acknowledged: false }
+  const consent = transcriptConsent(row, leg, false)
+  if (consent.ackDate && !consent.withdrawnDate) return { acknowledged: false }
+  acknowledgeTranscript(consent, 'CamDtmf')
+  if (settleTranscript(row)) tellTranscript(session, row)
+  return { acknowledged: true }
+}
+
+/**
+ * note#TranscriptChange (Calls.js, in its transaction; tolerant): a leg bound or left. A leg bound while a transcript is
+ * kept gets its notice, and may hold it (ack); one that left no longer does. A host's leg bound in a call of a room
+ * that keeps transcripts (keepCallTranscript), where none was turned on yet, starts it as that host.
+ */
+function transcriptChange({ callSessionId, change, callLegId }) {
+  ec.message.pushErrors()
+  try {
+    const session = callSessionId ? one(SESSION, { callSessionId }) : null
+    if (!session || session.statusId === 'CssEnded') return {}
+    const row = one(CAPTIONS, { callSessionId })
+    const leg = callLegId ? one(LEG, { callLegId }) : null
+    if (row && row.captionsOn === 'Y' && row.transcriptOn === 'Y') {
+      if (change === 'legBound' && leg?.statusId === 'ClsAnswered' && !['CltBrowser', 'CltAgent'].includes(leg.legTypeEnumId)) {
+        transcriptConsent(row, leg, false)
+      }
+      if (settleTranscript(row)) tellTranscript(session, row)
+      return {}
+    }
+    // the room's default: once in the call, when a host's leg binds
+    if (change !== 'legBound' || row?.transcriptStartedDate || !session.chatRoomId || !leg) return {}
+    const room = one('moqui.chat.ChatRoom', { chatRoomId: session.chatRoomId })
+    if (room?.keepCallTranscript !== 'Y' || !enabled() || !serverReadable(session) || !session.mediaNodeId) return {}
+    const participant = leg.callParticipantId ? one(PARTICIPANT, { callParticipantId: leg.callParticipantId }) : null
+    if (!participant?.userId || participant.roleEnumId !== 'CprHost' || participant.admissionStatusId !== 'CasAdmitted') return {}
+    const on = startTranscriptAs(session, participant.userId)
+    if (on.refusal) ec.logger.warn(`Call ${callSessionId}: its room keeps transcripts, but none was started: ${ec.message.errorsString}`)
+  } catch (err) {
+    ec.logger.error(`Call ${callSessionId}: the transcript did not take the change ${change}: ${err && err.message ? err.message : err}`)
+  } finally {
+    if (ec.message.hasError()) ec.logger.warn(`Call ${callSessionId}, transcript change ${change}: ${ec.message.errorsString}`)
+    ec.message.clearErrors()
+    ec.message.popErrors()
+  }
+  return {}
+}
+
+/** set#RoomCallTranscript: a room's owner or moderator has its calls keep a transcript from their start, or not. */
+function setRoomTranscript({ chatRoomId, keep }) {
+  const userId = ec.user.userId
+  if (!userId || !chatRoomId) return refuse('notFound', 'Chat room not found')
+  const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({ chatRoomId, userId })
+    .disableAuthz().call() || {}
+  ec.message.clearErrors()
+  if (!access.isMember) return refuse('notFound', 'Chat room not found')
+  if (access.room?.roomTypeEnumId === 'CrtDirect') return refuse('notAllowed', 'A direct room has no settings')
+  if (!access.canModerate && !access.isOwner) return refuse('notAllowed', 'Only a moderator or owner may change the room')
+  const room = find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).one()
+  const flag = keep === true || keep === 'true' || keep === 'Y' ? 'Y' : 'N'
+  // the server cannot hear an end-to-end encrypted call, so it keeps no transcript of one
+  if (flag === 'Y' && (room.encrypted === 'Y' || room.callE2eeRequired === 'Y')) {
+    return refuse('encrypted', 'Calls in this room are end-to-end encrypted, so no transcript can be kept')
+  }
+  if ((room.keepCallTranscript || 'N') !== flag) {
+    room.set('keepCallTranscript', flag)
+    room.update()
+  }
+  return { keep: flag === 'Y' }
+}
+
+const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, assistLeft, tellNode,
+  startTranscript, stopTranscript, ackTranscript, withdrawTranscript, legAckTranscript, transcriptChange, setRoomTranscript }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown caption operation ' + op)

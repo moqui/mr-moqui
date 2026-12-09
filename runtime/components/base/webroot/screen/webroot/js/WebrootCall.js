@@ -102,8 +102,11 @@
         settings: readSettings(),
         capabilities: null,
         // live captions of the current call (W6): whether the CC button shows (allowed), whether they are on, who
-        // transcribes (the notice), why they are unavailable, and the last lines {key, leg, name, text, gap, at}
-        captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false },
+        // transcribes (the notice), why they are unavailable, and the last lines {key, leg, name, text, gap, at}; a kept
+        // transcript (plans/Machine-Learning.md §2.9): its notice {keptBy, ackRequired, state, pauseReason}, whether this
+        // user may keep one (a host), and this leg's answer {acknowledged, withdrawn}
+        captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
+            transcript: null, transcriptAllowed: false, myTranscript: null },
         // a voice agent's legs in the current call (docs/interfaces/Call-Agent.md), by legId: its played clock
         // {playedMs, queuedMs, at (performance.now() when it came)} and whether it speaks now
         agents: {},
@@ -2468,7 +2471,8 @@
             call.toldStatus = null;
             Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, myReaction: null, path: null, network: null });
-            state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false };
+            state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
+                transcript: null, transcriptAllowed: false, myTranscript: null };
             call.trackSources = {};
             call.tracks = {};
             call.sentLayers = {};
@@ -2482,6 +2486,7 @@
             const guest = call.openGuestSocket(options.credential);
             guest.iceServers = options.iceServers || null;
             guest.recording = options.recording || null;
+            guest.transcript = options.transcript || null;
             guest.files = options.files; guest.name = options.name;
             call.guest = guest;
             return guest.ready.then(() => call.join(options.callSessionId, options.callLegId, { video: options.video, stream: options.stream }));
@@ -2562,7 +2567,8 @@
                 if (state.current !== callSessionId) return json;
                 const c = json.captions || {};
                 Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local,
-                    assist: !!c.assist, assistAllowed: !!c.assistAllowed });
+                    assist: !!c.assist, assistAllowed: !!c.assistAllowed, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
+                    myTranscript: json.myTranscriptConsent || null });
                 if (!c.on) Object.assign(state.captions, { unavailable: null, lines: [] });
                 return json;
             }, () => null);
@@ -2574,8 +2580,9 @@
                 if (json.captions && state.current === id) {
                     state.captions.on = !!json.captions.on;
                     state.captions.assist = !!json.captions.assist;
+                    state.captions.transcript = json.captions.transcript || null;
                     if (json.captions.providerLabel) state.captions.provider = json.captions.providerLabel;
-                    if (!json.captions.on) Object.assign(state.captions, { unavailable: null, lines: [] });
+                    if (!json.captions.on) Object.assign(state.captions, { unavailable: null, lines: [], myTranscript: null });
                 }
                 return json;
             });
@@ -2595,6 +2602,43 @@
         },
         setAssistDirector(callSessionId, callParticipantId, director) {
             return call.request("setAssistDirector", { callSessionId, callParticipantId, director: !!director });
+        },
+        // ---- a kept transcript (plans/Machine-Learning.md §2.9): a host keeps one (captions with it); every leg is told who
+        // keeps it and acknowledges or withdraws, a guest with its credential ----
+        toggleTranscript() {
+            const id = state.current;
+            if (!id) return Promise.resolve({});
+            return call.request(state.captions.transcript ? "stopCallTranscript" : "startCallTranscript", { callSessionId: id }).then((json) => {
+                if (json.captions && state.current === id) {
+                    Object.assign(state.captions, { on: !!json.captions.on, assist: !!json.captions.assist, transcript: json.captions.transcript || null });
+                    if (json.captions.providerLabel) state.captions.provider = json.captions.providerLabel;
+                    if (json.captions.transcript) call.loadCaptions(id);
+                }
+                return json;
+            });
+        },
+        // The transcript's notice in words: who keeps it, and why nothing is kept now
+        transcriptText(c) {
+            const kept = c && c.transcript;
+            if (!kept) return "";
+            const who = t("A transcript of this call is kept by {name}.").replace("{name}", kept.keptBy || t("the host"));
+            const mine = c.myTranscript || {};
+            if (mine.withdrawn) return who + " " + t("You withdrew your consent: nothing more is kept while you are in the call.");
+            if (kept.pauseReason === "withdrawn") return who + " " + t("Nothing is kept now: someone withdrew consent.");
+            if (kept.pauseReason === "ack") return who + " " + t("It waits until everyone in the call acknowledges.");
+            return who + " " + t("Staying in the call is consent.");
+        },
+        // ackTranscript or withdrawTranscript: this leg's answer, then the notice as everyone has it
+        transcriptAction(name) {
+            const id = state.current;
+            if (!id) return Promise.resolve({});
+            const asked = call.guest && call.guest.transcript ? call.guest.transcript(name) : call.request(name, { callSessionId: id });
+            return asked.then((json) => {
+                if (state.current !== id || !json) return json;
+                if (json.transcript) state.captions.transcript = json.transcript;
+                if (json.myConsent) state.captions.myTranscript = json.myConsent;
+                return json;
+            });
         },
         // ---- voice agents (docs/interfaces/Call-Agent.md) ----
         // A voice agent's frame: its played clock, or one of its worker's events (mouth shapes, clear, barge). An app
@@ -2641,9 +2685,15 @@
         onCaption(frame) {
             const c = state.captions;
             if (frame.rtc === "captions") {
-                if (frame.state === "on") Object.assign(c, { on: true, unavailable: null, provider: frame.provider || c.provider, local: frame.local != null ? !!frame.local : c.local,
-                    stored: !!frame.stored, retentionDays: frame.retentionDays ?? null, assist: !!frame.assist });
-                else if (frame.state === "off") Object.assign(c, { on: false, unavailable: null, lines: [], assist: false });
+                if (frame.state === "on") {
+                    const kept = frame.transcript || null;
+                    // a transcript turned on anew: this leg's notice is new too
+                    if (kept && (!c.transcript || !c.myTranscript) && !call.guest && state.current) call.loadCaptions(state.current);
+                    Object.assign(c, { on: true, unavailable: null, provider: frame.provider || c.provider, local: frame.local != null ? !!frame.local : c.local,
+                        stored: !!frame.stored, retentionDays: frame.retentionDays ?? null, assist: !!frame.assist, transcript: kept });
+                    if (!kept) c.myTranscript = null;
+                }
+                else if (frame.state === "off") Object.assign(c, { on: false, unavailable: null, lines: [], assist: false, transcript: null, myTranscript: null });
                 else if (frame.state === "unavailable") c.unavailable = frame.message || frame.reason || t("Captions are unavailable");
                 return;
             }
@@ -3934,7 +3984,7 @@
             // video off when the screen's query asks (video=false: an app window's Answer with audio only, moqui.call.toShell)
             const query = (this.$root && this.$root.currentParameters) || {};
             return { call: state, view: null, loading: false, preview: null, devices: [], level: 0, meter: null, video: String(query.video) !== "false",
-                now: Date.now(), timer: null, answered: false };
+                now: Date.now(), timer: null, answered: false, transcriptSave: false };
         },
         computed: {
             inThis() { return this.call.current === this.callSessionId; },
@@ -4161,6 +4211,8 @@
             },
             openInShell() { moqui.call.openInShell(moqui.call.callUrl(this.callSessionId)); },
             recAction(name) { moqui.call.recordingAction(this.callSessionId, name); },
+            // the save dialog's requests go to the call screen's transitions (transcriptOptions, saveTranscript)
+            transcriptRequest(name, params, method) { return moqui.call.request(name, params, method); },
             dtmf(key) { moqui.call.request("sendDtmf", { callSessionId: this.callSessionId, digits: key }); },
             endForAll() { moqui.call.endForAll().then(() => this.load()); },
             tileStyle(tile) {
@@ -4233,6 +4285,7 @@
             '<template v-slot:action><q-btn v-if="needsAck || withdrawn" flat no-caps color="primary" :label="withdrawn ? t(\'Consent again\') : t(\'Acknowledge\')" @click="recAction(\'ackRecording\')"></q-btn>' +
             '<q-btn v-if="!withdrawn" flat no-caps color="negative" :label="t(\'Withdraw consent\')" @click="recAction(\'withdrawRecording\')"></q-btn></template></q-banner>' +
             '<q-banner v-if="rec && rec.failed && inThis" dense rounded class="m-tonal text-warning">{{t(\'The recording stopped: the recorder failed. The call goes on.\')}}</q-banner>' +
+            transcriptBanner("inThis") +
             '<q-banner v-for="p in (inThis || isHost) ? waiting : []" :key="\'w\' + p.callParticipantId" dense rounded class="m-tonal">' +
             '<template v-slot:avatar><q-icon name="sym_o_person_add"></q-icon></template>{{p.displayName}} {{t(\'is waiting to join\')}}' +
             '<template v-slot:action><q-btn flat no-caps color="positive" :label="t(\'Let in\')" @click="admit(p, true)"></q-btn>' +
@@ -4285,6 +4338,12 @@
             '<q-btn round unelevated :color="call.hand ? \'warning\' : \'grey-8\'" icon="sym_o_back_hand" :aria-label="t(\'Raise your hand\')" @click="moquiCall().toggleHand()"><q-tooltip>{{call.hand ? t(\'Lower your hand\') : t(\'Raise your hand\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="call.captions.allowed || call.captions.on" round unelevated :color="call.captions.on ? \'primary\' : \'grey-8\'" icon="sym_o_closed_caption" :aria-label="call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')" @click="moquiCall().toggleCaptions()"><q-tooltip>{{call.captions.on ? t(\'Turn off captions\') : t(\'Turn on captions\')}}</q-tooltip></q-btn>' +
             '<q-btn v-if="isHost && (call.captions.assistAllowed || call.captions.assist)" round unelevated :color="call.captions.assist ? \'primary\' : \'grey-8\'" icon="sym_o_assistant" :aria-label="call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')" @click="moquiCall().toggleAssist()"><q-tooltip>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen: you, and the members you choose, ask it by name\')}}</q-tooltip></q-btn>' +
+            // a kept transcript (plans/Machine-Learning.md §2.9): a host keeps one, and saves it where they pick
+            '<q-btn v-if="isHost && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
+            '<q-toggle :model-value="!!call.captions.transcript" :label="t(\'Keep a transcript\')" class="m-call-transcript-keep" @update:model-value="moquiCall().toggleTranscript()"></q-toggle>' +
+            '<div class="text-caption m-muted q-mb-xs">{{t(\'Everyone in the call is told you keep it.\')}}</div>' +
+            '<q-btn flat no-caps align="left" icon="sym_o_save" :label="t(\'Save the transcript\')" v-close-popup @click="transcriptSave = true"></q-btn></div></q-menu></q-btn>' +
+            '<m-transcript-save v-if="isHost" v-model="transcriptSave" :source="{callSessionId: callSessionId}" :request="transcriptRequest"></m-transcript-save>' +
             '<q-btn round unelevated color="grey-8" icon="sym_o_add_reaction" :aria-label="t(\'React\')"><q-menu><div class="row q-pa-xs">' +
             '<q-btn v-for="emoji in reactions" :key="emoji" flat dense size="lg" v-close-popup @click="moquiCall().sendReaction(emoji)">{{emoji}}</q-btn></div></q-menu></q-btn>' +
             '<q-btn round unelevated color="grey-8" :icon="call.layout === \'speaker\' ? \'sym_o_grid_view\' : \'sym_o_person\'" :aria-label="call.layout === \'speaker\' ? t(\'Grid view\') : t(\'Speaker view\')" @click="moquiCall().setLayout(call.layout === \'speaker\' ? \'grid\' : \'speaker\')"><q-tooltip>{{call.layout === \'speaker\' ? t(\'Grid view\') : t(\'Speaker view\')}}</q-tooltip></q-btn>' +
@@ -4562,6 +4621,14 @@
         return on + listening + ". " + (Number(c.retentionDays) > 0 ? t("The text is kept for {days} days").replace("{days}", String(c.retentionDays))
             : t("The text is kept"));
     }
+    // A kept transcript's notice (plans/Machine-Learning.md §2.9, D7: the recording's), as m-call and m-call-guest show
+    // it: who keeps it, whether it waits for everyone's acknowledgement, and this leg's Acknowledge or Withdraw
+    function transcriptBanner(shown) {
+        return '<q-banner v-if="' + shown + ' && call.captions.transcript" dense rounded class="m-tonal m-call-transcript-notice"><template v-slot:avatar><q-icon name="sym_o_description" color="primary"></q-icon></template>' +
+            '{{moquiCall().transcriptText(call.captions)}}' +
+            '<template v-slot:action><q-btn v-if="call.captions.transcript.ackRequired && !(call.captions.myTranscript && call.captions.myTranscript.acknowledged) || (call.captions.myTranscript && call.captions.myTranscript.withdrawn)" flat no-caps color="primary" class="m-call-transcript-ack" :label="call.captions.myTranscript && call.captions.myTranscript.withdrawn ? t(\'Consent again\') : t(\'Acknowledge\')" @click="moquiCall().transcriptAction(\'ackTranscript\')"></q-btn>' +
+            '<q-btn v-if="!(call.captions.myTranscript && call.captions.myTranscript.withdrawn)" flat no-caps color="negative" class="m-call-transcript-withdraw" :label="t(\'Withdraw consent\')" @click="moquiCall().transcriptAction(\'withdrawTranscript\')"></q-btn></template></q-banner>';
+    }
     // The captions box: the notice while they are on, why they are unavailable, and each speaker's last lines
     function captionsBox(shown, lines) {
         return '<div v-if="' + shown + ' && (call.captions.on || call.captions.unavailable)" class="m-call-captions q-pa-sm rounded-borders" style="background:rgba(0,0,0,.78);color:#fff" aria-live="polite">' +
@@ -4569,6 +4636,95 @@
             '<div v-if="call.captions.unavailable" class="text-caption text-warning"><q-icon name="sym_o_warning" class="q-mr-xs"></q-icon>{{t(\'Captions are unavailable\')}}: {{call.captions.unavailable}}</div>' +
             '<div v-for="line in ' + lines + '" :key="line.key" class="text-body2"><span class="text-weight-bold">{{line.name}}:</span> <span :style="line.gap ? \'opacity:.6\' : \'\'">{{line.text}}</span></div></div>';
     }
+    // The save dialog of a transcript (plans/Machine-Learning.md §2.9): a call's live transcript, a recording's or a file's,
+    // saved where its owner picks: a page in Knowledge (their private notes space by default) or a Markdown file in their
+    // Files (Calls/<date> <room>.md of their personal drive by default), private to them; optionally a summary, decisions
+    // and action items by Assist, off by default, and when that model is not local the dialog says where the transcript
+    // goes before it is sent. A recording's or a call's copy outlives them, and the dialog says so. source:
+    // {callSessionId}, {callRecordingId} or a file's {document, title} with its {driveId, path}; request(name, params,
+    // method) reaches the screen's transitions (transcriptOptions, saveTranscript).
+    components["m-transcript-save"] = {
+        name: "mTranscriptSave",
+        props: { modelValue: Boolean, source: { type: Object, default: () => ({}) }, request: Function },
+        emits: ["update:modelValue", "saved"],
+        data() {
+            return { options: null, target: "knowledge", pageName: "", filePath: "", summary: false, busy: false, error: "" };
+        },
+        computed: {
+            open: {
+                get() { return this.modelValue; },
+                set(value) { this.$emit("update:modelValue", value); }
+            },
+            summaryInfo() { return (this.options && this.options.summary) || { available: false, local: false }; },
+            // the host is told before the transcript leaves this organization's servers to be summarized
+            summaryAway() { return this.summary && this.summaryInfo.available && !this.summaryInfo.local; },
+            targets() {
+                const notes = this.options && this.options.notesSpaceName;
+                return [{ value: "knowledge", label: notes ? t("A page in Knowledge") + " (" + notes + ")" : t("A page in Knowledge") },
+                    { value: "files", label: t("A Markdown file in your Files") }];
+            }
+        },
+        watch: {
+            modelValue(open) { if (open) this.load(); }
+        },
+        methods: {
+            t,
+            params() {
+                const s = this.source || {};
+                return { callSessionId: s.callSessionId || null, callRecordingId: s.callRecordingId || null, driveId: s.driveId || null, path: s.path || null };
+            },
+            load() {
+                this.options = null;
+                this.error = "";
+                this.summary = false;
+                this.request("transcriptOptions", this.params(), "GET").then((json) => {
+                    if (json.reasonCode || !json.options) { this.error = json.errors || t("The transcript is not available"); return; }
+                    this.options = json.options;
+                    this.pageName = json.options.pageName || "";
+                    this.filePath = json.options.filePath || "";
+                }, () => { this.error = t("The transcript is not available"); });
+            },
+            save() {
+                const s = this.source || {};
+                const params = Object.assign(this.params(), { target: this.target, summary: this.summary ? "true" : "false",
+                    summaryNoticeSeen: this.summaryAway ? "true" : "false" });
+                if (s.document) Object.assign(params, { document: s.document, title: s.title || "" });
+                if (this.target === "files") params.filePath = this.filePath;
+                else params.pageName = this.pageName;
+                this.busy = true;
+                this.request("saveTranscript", params, "POST").then((json) => {
+                    this.busy = false;
+                    if (!json.saved) return;
+                    const where = json.saved.target === "files" ? t("Saved to your Files") + ": " + json.saved.path
+                        : t("Saved to Knowledge") + ": " + json.saved.pagePath;
+                    const note = json.saved.summaryError ? [{ type: "warning", message: t("The summary could not be made") + ": " + json.saved.summaryError }] : [];
+                    if (moqui.notifyMessages) moqui.notifyMessages([{ type: "success", message: where }].concat(note), []);
+                    this.$emit("saved", json.saved);
+                    this.open = false;
+                }, () => { this.busy = false; });
+            }
+        },
+        template:
+            '<q-dialog v-model="open"><q-card class="m-transcript-save" style="min-width:min(480px,92vw)">' +
+            '<q-card-section class="text-h6">{{t(\'Save the transcript\')}}</q-card-section>' +
+            '<q-card-section v-if="error" class="text-negative">{{error}}</q-card-section>' +
+            '<q-card-section v-else-if="!options" class="row justify-center"><q-spinner size="24px"></q-spinner></q-card-section>' +
+            '<q-card-section v-else class="column q-gutter-sm">' +
+            '<div v-if="options.turnCount === 0" class="text-caption text-warning">{{t(\'Nothing has been transcribed yet: the document has only the call\\\'s details.\')}}</div>' +
+            '<q-option-group v-model="target" :options="targets" class="m-transcript-target"></q-option-group>' +
+            '<q-input v-if="target === \'knowledge\'" v-model="pageName" outlined dense :label="t(\'Page name\')"></q-input>' +
+            '<q-input v-else v-model="filePath" outlined dense :label="t(\'File\')"></q-input>' +
+            '<q-checkbox v-model="summary" :disable="!summaryInfo.available" class="m-transcript-summary" :label="t(\'Add a summary, decisions and action items by Assist\')"></q-checkbox>' +
+            '<div v-if="!summaryInfo.available" class="text-caption m-muted">{{t(\'No model is set up to summarize.\')}}</div>' +
+            '<q-banner v-if="summaryAway" dense rounded class="m-tonal text-warning m-transcript-away"><template v-slot:avatar><q-icon name="sym_o_cloud_upload"></q-icon></template>' +
+            '{{t(\'To be summarized, the transcript is sent to {provider}, outside this organization\\\'s own servers.\').replace(\'{provider}\', summaryInfo.providerLabel || t(\'a model\'))}}</q-banner>' +
+            '<div class="text-caption m-muted">{{t(\'Only you can see it until you share it from the space or the file.\')}}</div>' +
+            '<div v-if="options.outlivesSource" class="text-caption m-muted m-transcript-outlives">{{options.kind === \'recording\' ? t(\'The saved copy is yours: it stays when the recording is deleted.\') : t(\'The saved copy is yours: it stays when the call\\\'s transcript expires.\')}}</div>' +
+            '</q-card-section>' +
+            '<q-card-actions align="right"><q-btn flat no-caps :label="t(\'Cancel\')" v-close-popup></q-btn>' +
+            '<q-btn unelevated no-caps color="primary" :label="t(\'Save\')" :loading="busy" :disable="!options || !!error" @click="save"></q-btn></q-card-actions>' +
+            '</q-card></q-dialog>'
+    };
     // The page of a call link for a person with no account (basic-comms CallGuest): the link's name, the guest's name, the
     // camera preview, Join or Ask to join, the lobby until someone lets them in, then the call. base is the route's path
     // (/call/<token>): its transitions check the token and take the credential in the body.
@@ -4665,7 +4821,8 @@
                         }
                     },
                     iceServers: () => this.post("iceServers", { credential: this.credential }),
-                    recording: (name) => this.post(name, { credential: this.credential }) })
+                    recording: (name) => this.post(name, { credential: this.credential }),
+                    transcript: (name) => this.post(name, { credential: this.credential }) })
                     .catch(() => { this.phase = "ended"; });
                 // the names in the call, now and then (a guest hears of no one by push)
                 this.poll = setInterval(() => this.checkState(), 5000);
@@ -4724,6 +4881,7 @@
             '<m-call-audio :stream="r.screen" :sink-id="call.settings.audioOut"></m-call-audio>' +
             '<div class="absolute-bottom-left q-pa-xs text-white text-caption">{{r.name}}</div></div></div>' +
             '<div class="text-caption m-muted q-mt-xs">{{people.map(p => p.displayName).join(\', \')}}</div>' +
+            transcriptBanner("true") +
             captionsBox("true", "call.captions.lines") +
             '<div class="row justify-center q-gutter-sm q-mt-sm">' +
             '<q-btn round unelevated :color="call.muted ? \'negative\' : \'grey-8\'" :icon="call.muted ? \'sym_o_mic_off\' : \'sym_o_mic\'" :aria-label="t(\'Mute\')" @click="moquiCall().toggleMute()"></q-btn>' +

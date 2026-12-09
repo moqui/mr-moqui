@@ -53,12 +53,16 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="CaptionState">
         <description>A call's captions as the user in it sees them: captions {allowed (the CC button: the policy allows them
-            for this call), on, providerLabel, local, startedByUserId}, and reasonCode when not allowed.</description>
+            for this call), on, providerLabel, local, startedByUserId, assist, assistAllowed, transcriptAllowed (the Keep a
+            transcript switch: a host, where captions are allowed), transcript (while one is kept: keptBy, keptByUserId,
+            ackRequired, state kept or paused, pauseReason ack or withdrawn)}, myTranscriptConsent (this user's leg's
+            answer to it: acknowledged, withdrawn), and reasonCode when not allowed.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="captions" type="Map"/>
+            <parameter name="myTranscriptConsent" type="Map"/>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('getState', context))</script></actions>
@@ -106,6 +110,103 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistDirector', context))</script></actions>
+    </service>
+
+    <!-- A kept transcript (plans/Machine-Learning.md §2.9, D7, D20; docs/interfaces/Call-Recording.md, Transcripts): a host
+        keeps the captions as the call's transcript, with the recording's notice and consent. More refusals: notAllowed
+        (not a host), notKept (no transcript is kept, to ack or withdraw), notInCall. -->
+    <service verb="start" noun="CallTranscript">
+        <description>A host keeps a transcript of the call: captions on (if they were not), each caption kept as a
+            CallTranscript row while every current leg allows it, and every leg told who keeps it (the captions' notice
+            carries it; a phone hears the transcript tone). Under calls/transcript@ack-required nothing is kept until every
+            current leg has acknowledged; the host's own leg has. When it is kept already, repeated. Refused as captions
+            are (captionsOff, encrypted, noProvider and the rest).</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('startTranscript', context))</script></actions>
+    </service>
+    <service verb="stop" noun="CallTranscript">
+        <description>A host stops keeping the transcript; the captions stay on, and what was kept stays for the host to
+            save (save#Transcript) until calls/captions@retention-days. Stopping the captions stops it too.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('stopTranscript', context))</script></actions>
+    </service>
+    <service verb="ack" noun="TranscriptNotice" authenticate="anonymous-all">
+        <description>A leg acknowledges the notice that a transcript is kept (a click; a phone presses 1 instead,
+            ack#LegTranscriptNotice); after a withdrawal it consents again, the earlier answer kept as a
+            CallTranscriptConsentHistory row. The signed-in user's leg of callSessionId, or a guest's by its page's
+            credential. transcript: the notice as everyone has it; myConsent: this leg's answer.</description>
+        <in-parameters>
+            <parameter name="callSessionId"/>
+            <parameter name="credential"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="transcript" type="Map"/>
+            <parameter name="myConsent" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('ackTranscript', context))</script></actions>
+    </service>
+    <service verb="withdraw" noun="TranscriptConsent" authenticate="anonymous-all">
+        <description>A leg withdraws its consent to the transcript: nothing more is kept while it is in the call (what
+            was kept before stays). Acknowledging again takes it back. As ack#TranscriptNotice for who asks.</description>
+        <in-parameters>
+            <parameter name="callSessionId"/>
+            <parameter name="credential"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="transcript" type="Map"/>
+            <parameter name="myConsent" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('withdrawTranscript', context))</script></actions>
+    </service>
+    <service verb="ack" noun="LegTranscriptNotice" authenticate="false" allow-remote="false">
+        <description>Internal (Voice.js, a phone leg pressed 1): the leg acknowledges a kept transcript's notice, with the
+            method CamDtmf, when the transcript asks for acknowledgements and this leg has not given one; otherwise
+            nothing (the key is the call's own).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="acknowledged" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('legAckTranscript', context))</script></actions>
+    </service>
+    <service verb="note" noun="TranscriptChange" authenticate="false" allow-remote="false">
+        <description>Internal (Calls.js, in its transaction; never fails it): a leg bound (change legBound) or left
+            (legLeft). While a transcript is kept a leg that binds gets its notice, and the keeping waits for its
+            acknowledgement under the ack policy, or goes on when a leg that held it leaves. In a call of a room that
+            keeps transcripts (ChatRoom keepCallTranscript) where none was turned on yet, a host's leg that binds starts
+            one kept by that host.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="change" required="true"/>
+            <parameter name="callLegId"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('transcriptChange', context))</script></actions>
+    </service>
+    <service verb="set" noun="RoomCallTranscript">
+        <description>A room's owner or moderator has each call of the room keep a transcript from its start, kept by its
+            host with the same notice and consent, or not (keep). Refused for a direct room (notAllowed) and, to turn on,
+            for a room whose calls are end-to-end encrypted (encrypted).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="keep" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="keep" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setRoomTranscript', context))</script></actions>
     </service>
 
     <service verb="note" noun="AssistLeft" authenticate="false" allow-remote="false">

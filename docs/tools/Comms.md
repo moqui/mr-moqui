@@ -594,6 +594,18 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   (`calls/captions@store`). An end-to-end encrypted call has no captions. In the terminal a call shows whether captions
   are on, who turned them on and which service hears them, with Turn on and Turn off; the lines show in the browser. See
   [WebRTC, Captions](../interfaces/WebRTC.md#captions).
+- **Transcripts.** A host can keep a transcript of a call: the Transcript button, Keep a transcript (a room's owner or
+  moderator can have every call of the room keep one from its start: room settings, Keep a transcript of each call).
+  Captions come on with it, and everyone in the call is told who keeps it; where the server asks for it
+  (`calls/transcript@ack-required`) nothing is kept until each person acknowledges, and anyone can withdraw consent,
+  which stops the keeping while they are in the call (a phone hears a tone and presses 1). Save the transcript, in the
+  same menu, saves it where you pick: a page in Knowledge (your private notes by default) or a Markdown file in your
+  Files (Calls, named by the date and the room), each turn as `hh:mm:ss Name: text`. It is yours alone until you share
+  the page or the file. You can add a summary, decisions and action items by Assist; the dialog says first when the
+  model that summarizes is outside your organization's servers. In Calls, Recordings, Transcribe makes a recording's
+  transcript from each person's own audio, the speaker named by whose audio it is, and opens the same dialog. A saved
+  transcript stays when the recording is deleted or the call's kept captions expire. An end-to-end encrypted call keeps
+  no transcript. See [Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts).
 - <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Dialer tab): type a number or
   use the keypad, or type a name to find a person with a number (the app's contacts, or here the people one of our
   numbers rings); the dialer shows the number as it will be called (with its country code), your recent numbers, and

@@ -470,6 +470,18 @@ function linkLegNode(session, node) {
 }
 
 /**
+ * Whether a leg's change concerns the call's transcript: one is kept, or (a bind) the call's room keeps transcripts and
+ * none was turned on in the call yet.
+ */
+function transcriptConcerned(callSessionId, change) {
+  const row = one('moqui.call.CallCaptions', { callSessionId })
+  if (row && row.transcriptOn === 'Y') return true
+  if (change !== 'legBound' || row?.transcriptStartedDate) return false
+  const session = one(SESSION, { callSessionId })
+  return !!session?.chatRoomId && find('moqui.chat.ChatRoom').condition({ chatRoomId: session.chatRoomId, keepCallTranscript: 'Y' }).count() > 0
+}
+
+/**
  * The call's recording (W5, CallRecordings.js) hears of a leg bound (a late joiner's notice), a leg gone, or the end;
  * only while one is going. A leg bound while captions are on gets their notice (W6). It never fails the call's own change.
  */
@@ -477,6 +489,11 @@ function recordingChange(callSessionId, change, callLegId) {
   // W6: a leg that joins while captions are on gets their notice, logged per leg (CallCaptions.js)
   if (change === 'legBound' && callLegId && find('moqui.call.CallCaptions').condition({ callSessionId, captionsOn: 'Y' }).count() > 0) {
     ec.service.sync().name('org.moqui.call.CallCaptionServices.note#CaptionsLeg').parameters({ callSessionId, callLegId })
+      .disableAuthz().call()
+  }
+  // a kept transcript (plans/Machine-Learning.md §2.9): a leg's notice, or its leaving, or the room's default at a host's bind
+  if ((change === 'legBound' || change === 'legLeft') && callLegId && transcriptConcerned(callSessionId, change)) {
+    ec.service.sync().name('org.moqui.call.CallCaptionServices.note#TranscriptChange').parameters({ callSessionId, change, callLegId })
       .disableAuthz().call()
   }
   if (find('moqui.call.CallRecording').condition('callSessionId', callSessionId)

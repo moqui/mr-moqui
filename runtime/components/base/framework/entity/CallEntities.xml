@@ -619,6 +619,17 @@ along with this software (see the LICENSE.md file). If not, see
             leaves the call, however, Assist is off (note#AssistLeft)</description></field>
         <field name="assistAddedMember" type="text-indicator"><description>Y: start#CallAssist added Assist's chat user to
             the call's room, so turning Assist off takes it out again; a member before keeps its membership</description></field>
+        <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
+            (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/Machine-Learning.md §2.9):
+            the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>
+        <field name="transcriptUserId" type="id"><description>The host who keeps it: the notice names them, and the
+            transcript is theirs to save</description></field>
+        <field name="transcriptStartedDate" type="date-time"><description>When it was last turned on; its notices
+            (CallTranscriptConsent) belong to it. Set once, a room's default does not turn it on again in the call.</description></field>
+        <field name="transcriptAckRequired" type="text-indicator"><description>Y: each leg acknowledges the notice
+            (calls/transcript@ack-required when it was turned on)</description></field>
+        <field name="transcriptPauseReason" type="text-short"><description>Why nothing is kept now, while it is on: ack (a
+            current leg has not acknowledged) or withdrawn (one withdrew); empty while it is kept</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
             <key-map field-name="startedByUserId" related="userId"/></relationship>
@@ -647,9 +658,51 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_CAPT_NOTICE_SES"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
     </entity>
 
+    <entity entity-name="CallTranscriptConsent" package="moqui.call" use="transactional" cache="never">
+        <description>The notice one leg got that a host keeps a transcript of the call (plans/Machine-Learning.md §2.9, D7:
+            the recording's notice and consent), and its answer: one per leg each time the transcript is turned on
+            (transcriptStartedDate, as CallCaptions has it), for every leg then in the call and each that joins while it is
+            on. keptByUserId: whom the notice named; noticeMethodEnumId CnmWeb or CnmVoice; ackRequired
+            (calls/transcript@ack-required); ackDate and ackMethodEnumId (CamClick, CamDtmf) once it did; withdrawnDate when
+            it withdrew, which stops the keeping while it is in the call. An acknowledgement after a withdrawal keeps the
+            answer it replaces as a CallTranscriptConsentHistory row.</description>
+        <field name="callTranscriptConsentId" type="id" is-pk="true"/>
+        <field name="callSessionId" type="id"/>
+        <field name="callParticipantId" type="id"/>
+        <field name="callLegId" type="id"/>
+        <field name="transcriptStartedDate" type="date-time"/>
+        <field name="keptByUserId" type="id"/>
+        <field name="noticeDate" type="date-time"/>
+        <field name="noticeMethodEnumId" type="id"/>
+        <field name="ackRequired" type="text-indicator"/>
+        <field name="ackDate" type="date-time"/>
+        <field name="ackMethodEnumId" type="id"/>
+        <field name="withdrawnDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
+        <relationship type="one" title="CallRecordingNoticeMethod" related="moqui.basic.Enumeration" short-alias="noticeMethod">
+            <key-map field-name="noticeMethodEnumId"/></relationship>
+        <relationship type="one" title="CallRecordingAckMethod" related="moqui.basic.Enumeration" short-alias="ackMethod">
+            <key-map field-name="ackMethodEnumId"/></relationship>
+        <index name="CALL_TRANS_CONSENT"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
+    </entity>
+    <entity entity-name="CallTranscriptConsentHistory" package="moqui.call" use="transactional" cache="never">
+        <description>A leg's earlier answer to a transcript notice, kept when it acknowledges again after a withdrawal, as
+            CallRecordingConsentHistory keeps the recording's.</description>
+        <field name="callTranscriptConsentHistoryId" type="id" is-pk="true"/>
+        <field name="callTranscriptConsentId" type="id"/>
+        <field name="callSessionId" type="id"/>
+        <field name="callLegId" type="id"/>
+        <field name="ackDate" type="date-time"/>
+        <field name="ackMethodEnumId" type="id"/>
+        <field name="withdrawnDate" type="date-time"/>
+        <relationship type="one" related="moqui.call.CallTranscriptConsent" short-alias="consent"/>
+        <index name="CALL_TRANS_CONSENT_H"><index-field name="callTranscriptConsentId"/></index>
+    </entity>
+
     <entity entity-name="CallTranscript" package="moqui.call" use="transactional" cache="never">
         <description>Text transcribed from a call's audio: a live caption kept by the media node (callSessionId and
-            callLegId, only with calls/captions@store), a segment of a recording (callRecordingId, W5), a voicemail
+            callLegId, with calls/captions@store or while a host keeps a transcript), a segment of a recording (callRecordingId, W5), a voicemail
             (voicemailId, V2) or a chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a live caption, the speaker's chunk number); speaker
             is the name shown. A transcript has its source's access policy: only those who may read the recording,
             voicemail or call reach it. statusId: CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText
@@ -665,6 +718,8 @@ along with this software (see the LICENSE.md file). If not, see
             message); its transcripts are deleted with the file (ChatServices remove#AttachmentFile)</description></field>
         <field name="segment" type="number-integer"/>
         <field name="speaker" type="text-medium"/>
+        <field name="offsetMs" type="number-integer"><description>A recording's turn: when it was said, from the
+            recording's start (CallTranscripts.js transcribe#Recording merges the legs' turns by it)</description></field>
         <field name="statusId" type="id"/>
         <field name="text" type="text-very-long"/>
         <field name="lastErrorText" type="text-long"/>
@@ -705,6 +760,9 @@ along with this software (see the LICENSE.md file). If not, see
     <extend-entity entity-name="ChatRoom" package="moqui.chat">
         <field name="callE2eeRequired" type="text-indicator"><description>Y: every call of the room is end-to-end encrypted
             (W8); set by an owner or moderator (CallServices set#RoomCallEncryption)</description></field>
+        <field name="keepCallTranscript" type="text-indicator"><description>Y: a call of the room keeps a transcript from its
+            start, kept by its host, with the notice and consent a host's "Keep a transcript" has (plans/Machine-Learning.md
+            §2.9); set by an owner or moderator (CallCaptionServices set#RoomCallTranscript)</description></field>
     </extend-entity>
     <!-- ========== end W8 ========== -->
 </entities>

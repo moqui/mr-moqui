@@ -282,9 +282,17 @@ which decides whether it is a director's request. `stop#CallAssist` (a host) sto
 `stop#Captions` stops both; Assist's leg leaving the call stops Assist. It is refused in an end-to-end encrypted call, as captions are, and needs a
 chat room (`noRoom`) and a voice (`calls/agent@url`, `noVoice`).
 
-Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2) and
-a recording's transcript will use the same seam, and `CallTranscript` holds their text too; a recording's transcripts
-are deleted with it.
+**A kept transcript** ([Call recording, Transcripts](Call-Recording.md#transcripts), plans/Machine-Learning.md §2.9). A
+host turns on Keep a transcript (`start#CallTranscript`), or the room keeps one from its start: the captions come on,
+and while every current leg allows it the media node keeps each caption as a `CallTranscript` row (`startCaptions`
+with `keep`, whatever `calls/captions@store` says). The notice carries `transcript` (who keeps it, whether each leg
+acknowledges, and whether it waits, `pauseReason` `ack` or `withdrawn`), with the notice and consent of a recording:
+`calls/transcript@ack-required`, Acknowledge and Withdraw consent (`ack#TranscriptNotice`, `withdraw#TranscriptConsent`), a
+phone's tone and its key 1. It is refused in an end-to-end encrypted call.
+
+Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2), a
+recording's transcript (with `turns`: the audio cut into stretches of speech, each with its time) and a file's use the
+same seam, and `CallTranscript` holds their text too; a recording's transcripts are deleted with it.
 
 ## Encrypted calls
 

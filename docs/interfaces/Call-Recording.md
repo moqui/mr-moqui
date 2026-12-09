@@ -15,6 +15,12 @@ and only the host and the one who recorded it can play or download the files. Th
   lists and deletes but neither plays nor exports).
 - **Export:** `CallRecordings.js` (`export#Recording`) and the media module's `compose#Recording`
   ([Export and playback](#export-and-playback)).
+- **Transcripts:** a recording's, a call's kept live and a file's, saved to Knowledge or Files ([Transcripts](#transcripts)).
+
+| Property | Default | |
+| --- | --- | --- |
+| `calls/transcript@ack-required` | `false` | Each leg must acknowledge that a transcript is kept; nothing is kept until every current leg has |
+| `calls/transcript@prompt-audio`, `calls/transcript@prompt-text` | empty | What a phone leg hears after the transcript tone |
 
 ## Turning it on
 
@@ -182,8 +188,9 @@ Recordings screen offers the files to download.
 - **Export:** whoever may play it, to their own Files ([Export and playback](#export-and-playback)).
 - **Delete:** the one who recorded it, once it is not going (`delete#Recording`): its files and rows, its transcripts
   (`CallTranscript`), its playback variants and its exports too; an export still being made is cancelled (its next
-  progress report finds its row gone). A file already exported to someone's Files stays theirs, and the delete dialog
-  says so.
+  progress report finds its row gone). A file already exported to someone's Files, and a transcript already saved to
+  Knowledge or Files ([Transcripts](#transcripts)), stays theirs, and the delete dialog says so.
+- **Transcribe:** whoever may play it, once it is not going ([Transcripts](#transcripts)).
 - **Acknowledge or withdraw:** each leg for itself; a guest by the credential of its page.
 
 ## Retention and recovery
@@ -193,6 +200,61 @@ with their transcripts, variants and exports as a delete does. It also recovers:
 began fails ("the recorder stopped"), a segment that was not stored is removed with any partial file, and files under the recordings' root that no
 recording row names (an upload whose rows rolled back) are deleted. Each item runs on its own, and one that fails is
 logged.
+
+## Transcripts
+
+A call's transcript goes to Knowledge or Files, private to the one who saves it
+([Machine-Learning](../../plans/Machine-Learning.md) §2.9, D7, D8, D20, D36). The policy is
+`org.moqui.call.CallCaptionServices` (the live transcript, `CallCaptions.js`) and `org.moqui.call.CallTranscriptServices`
+(the document and the saves, `CallTranscripts.js`).
+
+- **Kept live.** A host turns on Keep a transcript in the call (`start#CallTranscript`, the Transcript button's menu), or
+  the call's room keeps one from its start (`ChatRoom.keepCallTranscript`, `set#RoomCallTranscript` by an owner or
+  moderator: when a host's leg binds, once in the call). It runs the captions ([WebRTC, Captions](WebRTC.md#captions))
+  with the media node keeping each caption as a `CallTranscript` row (`startCaptions` with `keep`), as
+  `calls/captions@store` does for every call. `stop#CallTranscript` (a host) stops keeping it and leaves the captions on;
+  stopping the captions stops it too.
+- **Its notice and consent are the recording's** (D7). Every leg is told who keeps it: the captions' notice frame
+  carries `transcript` (`{keptBy, keptByUserId, ackRequired, state: kept | paused, pauseReason: ack | withdrawn}`), and
+  each leg's notice is a `CallTranscriptConsent` row (the method `CnmWeb` or `CnmVoice`), a late joiner's when it binds
+  (`note#TranscriptChange`). A phone hears the transcript tone (1100 Hz), twice under `calls/transcript@ack-required`,
+  then `calls/transcript@prompt-audio` or `prompt-text`; pressing 1 acknowledges (`ack#LegTranscriptNotice`, `CamDtmf`).
+  Under `calls/transcript@ack-required` nothing is kept while a current leg has not acknowledged
+  (`ack#TranscriptNotice`); any leg withdraws (`withdraw#TranscriptConsent`), which stops the keeping while it is in the
+  call, and acknowledges again, the earlier answer kept as a `CallTranscriptConsentHistory` row. The host's own leg has
+  acknowledged when they turn it on. A guest answers by its page's credential.
+- **Made from a recording.** Transcribe on a recording (`transcribe#Recording`, whoever may play it, once it stopped)
+  runs speech to text on each leg's own Ogg Opus track with the batch binding (`SpeechServices.transcribe#Audio` with
+  `turns`): each segment decoded on its own timeline (a recorder's gap is silence), cut into stretches of speech by
+  level (moqui-audio `stretches`, at most 30 s), and each stretch transcribed with its time. The turns of all tracks
+  are merged by time, at their period's start plus the segment's `startOffsetMs`; the speaker is the track's person, no
+  diarization (D36). A recording of the mixed audio only is transcribed as one voice. The rows carry `callRecordingId`
+  and `offsetMs`, replace any made before, and go with the recording ([Retention and recovery](#retention-and-recovery)).
+  A segment that fails is logged and counted; a refusal that holds for all (no model, the quota) refuses.
+- **Made from a file.** Transcribe on an audio or video file in Files (`transcribe#File`, whoever may view it) does the
+  same for one voice: a WAV or Ogg Opus file is read in process; any other goes through the media helper
+  (`SpeechServices.prepare#SpeechAudio`: `phone-wav` at 16 kHz into `runtime/tmp/speech-audio`, removed after); with no
+  helper it is refused `notAvailable`. Nothing is stored: the document comes back for the save dialog.
+- **The document** (Markdown): its title, the call (or file), room, date, duration and people, optionally a summary,
+  decisions and action items, then the turns as `hh:mm:ss Name: text`, each its own paragraph
+  (`get#TranscriptDocument`). The summary is the host's choice in the save dialog, off by default, by the `summarize`
+  binding; when that model is not local, `save#Transcript` refuses it (`summaryNotLocal`) until the dialog has told the
+  host where the transcript goes (`summaryNoticeSeen`).
+- **Saved** where the host picks (`save#Transcript`): a page in a Knowledge space by `update#WikiPage` (by default
+  their private notes space, `ensure#UserNotesSpace`), or a Markdown file by `save#Text` (by default
+  `Calls/<date> <room>.md` of their personal drive); a name taken gets " (2)". It is private to them until they share it
+  through the space's or the file's own sharing, counts against the drive's quota, and is indexed as any page or file.
+- **Who.** A live transcript is its keeper's and the call's hosts'; a recording's, whoever may play it; a file's, whoever
+  may view it. Anyone else gets "not found".
+- **Retention** (D20). Rows from live captions expire by `calls/captions@retention-days` (`expire#Recordings`); a
+  recording's go with it. A saved document is its owner's: deleting the recording, or the rows expiring, leaves it, and
+  the save dialog says so.
+- **Refused** in an end-to-end encrypted call (`encrypted`), as captions are; a room whose calls are encrypted cannot
+  keep transcripts.
+- **Not yet:** saving a live transcript after the call has ended (the host saves it from the call's menu while in the
+  call); Transcribe in the Files screen (mr-boss `Commons/Files`, which needs `transcribeFile`, `transcriptOptions` and
+  `saveTranscript` transitions and the shared `m-transcript-save` dialog of `WebrootCall.js`); a long recording
+  transcribed in the request, not as a job.
 
 ## Tests
 
@@ -214,6 +276,15 @@ logged.
   refusal, no helper (export and playback variant `notAvailable`), `compose#Recording` only for an internal caller, and
   the delete (exports removed, a saved file kept). `cargo test -p moqui-host --lib media::compose` and `media::cards`:
   the helper's request from a recording and the names and cards drawn.
+- `./moq test framework --spec CallTranscript` (the fake engine, no model downloaded): a kept transcript's notice per
+  leg, the acknowledgement and the withdrawal with the history kept, a phone's key 1, a room's own setting, an encrypted
+  call refused; the document of kept captions and its access; a recording's two legs merged by time, the rows going with
+  the recording; the saves to Knowledge and Files, private; the summary off by default and refused until told when not
+  local; a file's WAV and Ogg Opus in process and another format refused without a helper. `cargo test -p moqui-audio`
+  (`stretches`, `ogg` timed decode), `cargo test -p moqui-host --lib speech_audio` (the helper's route, on a fake helper)
+  and `rtc::captions` (the media node keeping rows while a transcript is kept).
+- `./moq accept framework --spec CallTranscriptSaved` (acceptance, the real Qwen3 models): a two-person recording
+  transcribed, and its transcript saved to Files and to Knowledge, private.
 - `./moq accept basic-comms --spec RecordingExportWalk` (acceptance, the real helper and Chromium): a three-person
   recording with a screen share exported to WebM from the Recordings screen, played, and measured (tiles, cards in a
   gap, the share large, the drift between sound and picture).

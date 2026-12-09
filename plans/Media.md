@@ -291,8 +291,9 @@ The first use of the helper.
     where `media@variants-at-upload` says so (after the upload commits, by the file's type and probed codecs). The
     original stays the download. A file the helper cannot read is answered so for a few hours with no job.
   - "Transcribe" on an audio or video file is in
-    [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files). It uses this helper's
-    `pcm` for any format but WAV and Ogg Opus.
+    [Machine-Learning §2.9](Machine-Learning.md#29-transcripts-of-calls-in-knowledge-or-files) (M8). It uses this
+    helper's `phone-wav` at 16 kHz (`SpeechServices.prepare#SpeechAudio`) for any format but WAV and Ogg Opus, which are
+    read in process; without a helper only those two are taken (`notAvailable`).
 - **Phone audio.** Voicemail greetings, voicemail and IVR prompts, queue messages and hold music accept any audio file
   when the helper is there. It is converted with loudness made even (EBU R128) to what each needs (16-bit PCM WAV at
   the rate the engine uses, or Ogg Opus). Without the helper the rule stays as it is today: WAV or Ogg Opus, converted

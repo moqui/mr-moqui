@@ -2958,6 +2958,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="prompt-audio" type="xs:string"/>
                     <xs:attribute name="prompt-text" type="xs:string" default=""><xs:annotation><xs:documentation>The recording notice as text, spoken by the model bound to speak when prompt-audio is empty.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
+                <xs:element minOccurs="0" name="transcript"><xs:annotation><xs:documentation>A transcript a host keeps of a call (plans/Machine-Learning.md §2.9): its notice and consent, as the recording's.</xs:documentation></xs:annotation><xs:complexType>
+                    <xs:attribute name="ack-required" type="xs:string" default="false"><xs:annotation><xs:documentation>Each leg must acknowledge the notice that a transcript is kept; nothing is kept while a current leg has not, or after one withdraws. A phone presses 1.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="prompt-audio" type="xs:string"><xs:annotation><xs:documentation>A WAV file a phone leg hears after the transcript tone.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="prompt-text" type="xs:string" default=""><xs:annotation><xs:documentation>The transcript notice as text, spoken by the model bound to speak when prompt-audio is empty.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="ring-seconds" type="xs:string" default="45"/>
             <xs:attribute name="guest-joins-per-minute" type="xs:string" default="20"/>

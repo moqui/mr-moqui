@@ -22,8 +22,10 @@ along with this software (see the LICENSE.md file). If not, see
     (recordingVariant, made by the media helper on demand); where that fails too the page says so and offers the downloads.
     Each file downloads (recordingFile). Export video (a screen share large, or a grid) and Export audio ask the media helper
     for one file saved to the user's own Files (exportRecording); its progress is polled (recordingExports) while it is
-    made, and the saved file downloads (exportFile). Delete is for the one who recorded it, after a confirmation that says
-    exports already saved stay in their owners' Files. -->
+    made, and the saved file downloads (exportFile). Transcribe makes the recording's transcript (transcribeRecording: each
+    person's track to text, merged by time) and opens the save dialog (m-transcript-save, WebrootCall.js: a Knowledge page or
+    a Markdown file, private to the user, plans/Machine-Learning.md §2.9). Delete is for the one who recorded it, after a
+    confirmation that says exports and transcripts already saved stay their owners'. -->
 <template><div class="m-call-recordings q-pa-sm column q-gutter-md">
     <div class="row items-center">
         <div class="text-h6">{{t('Recordings')}}</div><q-space></q-space>
@@ -65,6 +67,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn outline dense no-caps icon="sym_o_graphic_eq" :label="t('Export audio')" :disable="exporting" @click="exportAs('audio')"></q-btn>
                 <span class="text-caption m-muted">{{t('Saved to your Files, in Call recordings')}}</span>
             </div>
+            <!-- Transcribe (plans/Machine-Learning.md §2.9): each person's track to text, merged by time, then saved where the user picks -->
+            <div v-if="canExport" class="row items-center q-gutter-sm q-mb-sm">
+                <q-btn outline dense no-caps icon="sym_o_description" class="m-recording-transcribe" :label="t('Transcribe')" :loading="transcribing" @click="transcribe"></q-btn>
+                <span v-if="transcribing" class="text-caption m-muted">{{t('Transcribing each person\'s audio; a long call takes a while')}}</span>
+            </div>
+            <m-transcript-save v-if="selected" v-model="saveOpen" :source="{callRecordingId: selected.callRecordingId}" :request="request"></m-transcript-save>
             <q-list v-if="exports.length" dense bordered separator class="rounded-borders q-mb-sm">
                 <q-item v-for="x in exports" :key="x.callRecordingExportId">
                     <q-item-section avatar><q-icon :name="x.exportKind === 'audio' ? 'sym_o_graphic_eq' : 'sym_o_movie'"></q-icon></q-item-section>
@@ -129,7 +137,7 @@ module.exports = {
     name: 'Recordings',
     data() {
         return { recordings: [], boardLinks: [], count: 0, page: 0, loaded: false, selectedId: null, periodNum: null, playing: false, position: 0, timer: null,
-            exports: [], exporting: false, exportTimer: null, playbackProblem: false };
+            exports: [], exporting: false, exportTimer: null, playbackProblem: false, transcribing: false, saveOpen: false };
     },
     computed: {
         selected() { return this.recordings.find((r) => r.callRecordingId === this.selectedId) || null; },
@@ -233,10 +241,22 @@ module.exports = {
             const params = { callRecordingId: this.selected.callRecordingId, exportKind: kind, layout: layout || 'screenLarge' };
             this.request('exportRecording', params, 'POST').then(() => { this.exporting = false; this.loadExports(); }, () => { this.exporting = false; });
         },
+        // the recording's transcript made (each leg's track by the batch model, merged by time), then the save dialog
+        transcribe() {
+            if (!this.selected || this.transcribing) return;
+            const id = this.selected.callRecordingId;
+            this.transcribing = true;
+            this.request('transcribeRecording', { callRecordingId: id }, 'POST').then((json) => {
+                this.transcribing = false;
+                if (json.reasonCode || this.selectedId !== id) return;
+                if (json.failedCount) moqui.notifyMessages([{ type: 'warning', message: t('Some of the audio could not be transcribed') }], []);
+                this.saveOpen = true;
+            }, () => { this.transcribing = false; });
+        },
         exportUrl(x) { return this.url('exportFile') + '?callRecordingExportId=' + encodeURIComponent(x.callRecordingExportId); },
         failed() { this.playbackProblem = true; },
         remove(r) {
-            this.$q.dialog({ title: t('Delete the recording?'), message: t('Its files are deleted for everyone who may play it. Exports already saved to someone\'s Files stay theirs.'),
+            this.$q.dialog({ title: t('Delete the recording?'), message: t('Its files and its transcript are deleted for everyone who may play it. Exports and transcripts already saved to someone\'s Files or Knowledge stay theirs.'),
                 ok: { label: t('Delete'), color: 'negative', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
                 .onOk(() => {
                     if (this.selectedId === r.callRecordingId) { this.stop(); this.selectedId = null; }

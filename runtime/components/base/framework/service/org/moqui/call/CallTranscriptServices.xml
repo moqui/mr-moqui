@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Transcripts of calls in Knowledge or Files (plans/Machine-Learning.md §2.9, D8, D20, D36; docs/interfaces/Call-Recording.md,
+    Transcripts): a call's live transcript (kept by a host through the captions, CallCaptionServices start#CallTranscript),
+    one made from a recording (each leg's track transcribed by the batch binding and merged by time), or one made from an
+    audio or video file in Files, as a Markdown document saved to a Knowledge page or a file in Files, private to the host
+    by default. The policy is CallTranscripts.js beside this file.
+
+    Refusals carry reasonCode: notSignedIn; notFound (a call, recording or file the user may not read: the same answer as
+    for one that does not exist); notAllowed (a recording still going); noProvider, notConfigured, notBuiltIn, quota
+    (speech to text); notAvailable (a file that is not WAV or Ogg Opus on a server with no media helper), badAudio;
+    notTranscribed (a recording's transcript saved before it is made); noSummary, summaryNotLocal (the summary's model is
+    not local and the host has not confirmed). Like the call services, they check the signed-in user themselves; the
+    screens' transitions call them with authorization off. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="TranscriptOptions">
+        <description>What the save dialog shows for a source (callSessionId: a call's live transcript; callRecordingId: a
+            recording's; driveId and path: a file's): options {kind (live, recording or file), turnCount, pageName and
+            filePath (the defaults: the date and the room, in Calls/ of the personal drive), notesSpaceId and notesSpaceName
+            (the host's private notes space, made on first use), outlivesSource (the saved document stays when the
+            recording is deleted or the kept rows expire), summary {available, local, providerLabel}}.</description>
+        <in-parameters>
+            <parameter name="callSessionId"/>
+            <parameter name="callRecordingId"/>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="options" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('options', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="TranscriptDocument">
+        <description>The Markdown document of a call's live transcript (callSessionId: its keeper and the call's hosts) or
+            a recording's (callRecordingId: whoever may play it), as save#Transcript writes it without a summary: the call,
+            room, date and duration, the people, and the turns as hh:mm:ss Name: text.</description>
+        <in-parameters>
+            <parameter name="callSessionId"/>
+            <parameter name="callRecordingId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="title"/>
+            <parameter name="document"/>
+            <parameter name="turnCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('getDocument', context))</script></actions>
+    </service>
+
+    <service verb="transcribe" noun="Recording" transaction="ignore">
+        <description>A recording's transcript, by whoever may play it once it has stopped: each leg's own audio track (Ogg
+            Opus) to text by the batch binding (SpeechServices.transcribe#Audio with turns), stretch by stretch with the
+            time of each, the turns merged by time and the speaker the track's person (no diarization); a recording of the
+            mixed audio only is transcribed as one voice. Its CallTranscript rows (callRecordingId) replace any made before
+            and go with the recording when it is deleted. A segment that fails is logged and counted (failedCount); a
+            refusal that holds for all (no model, quota) refuses. No transaction while the model works.</description>
+        <in-parameters><parameter name="callRecordingId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="turnCount" type="Integer"/>
+            <parameter name="failedCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('transcribeRecording', context))</script></actions>
+    </service>
+    <service verb="store" noun="RecordingTranscript" authenticate="false" allow-remote="false">
+        <description>Internal (transcribe#Recording): a recording's CallTranscript rows replaced by its merged turns
+            (turnList of {offsetMs, callLegId, speaker, text}), in order.</description>
+        <in-parameters>
+            <parameter name="callRecordingId" required="true"/>
+            <parameter name="callSessionId"/>
+            <parameter name="turnList" type="List" allow-html="any"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('storeRecording', context))</script></actions>
+    </service>
+
+    <service verb="transcribe" noun="File" transaction="ignore">
+        <description>An audio or video file of a drive the user may view, transcribed as one voice: WAV and Ogg Opus read in
+            process, any other through the media helper (SpeechServices.prepare#SpeechAudio, a 16 kHz WAV of its sound);
+            with no helper only WAV and Ogg Opus are taken (notAvailable). Nothing is stored: document is the Markdown, with
+            title and baseName (the default page and file name), turnCount, failedCount and durationMs. No transaction while
+            the model works.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="document"/>
+            <parameter name="title"/>
+            <parameter name="baseName"/>
+            <parameter name="turnCount" type="Integer"/>
+            <parameter name="failedCount" type="Integer"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('transcribeFile', context))</script></actions>
+    </service>
+
+    <service verb="save" noun="Transcript" transaction="ignore">
+        <description>A transcript saved where the host picks: target knowledge (a page by update#WikiPage in wikiSpaceId,
+            by default the host's private notes space, named pageName or the date and the room) or files (save#Text, at
+            filePath or Calls/&lt;date&gt; &lt;room&gt;.md of the host's personal drive, or saveDriveId); a name taken gets
+            " (2)". Private to the host by default; its sharing is the space's or the file's own, and it is indexed as any
+            page or file. The source: callSessionId (a live transcript), callRecordingId (a recording's, transcribed
+            first), or document and title (a file's, from transcribe#File). With summary (off by default) the summarize
+            binding adds a summary, decisions and action items; when that model is not local it is refused
+            (summaryNotLocal) until summaryNoticeSeen says the host was told. A summary that fails leaves the document
+            without one (summaryError). The saved document is the host's: deleting the recording, or the kept rows
+            expiring, does not touch it.</description>
+        <in-parameters>
+            <parameter name="target" default-value="knowledge"><description>knowledge or files</description></parameter>
+            <parameter name="callSessionId"/>
+            <parameter name="callRecordingId"/>
+            <parameter name="document" allow-html="any"/>
+            <parameter name="title"/>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="pageName"/>
+            <parameter name="saveDriveId"/>
+            <parameter name="filePath"/>
+            <parameter name="summary" type="Boolean" default="false"/>
+            <parameter name="summaryNoticeSeen" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="Map"><description>target; wikiSpaceId, wikiPageId and pagePath, or driveId and path;
+                summaryMade, summaryError</description></parameter>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('save', context))</script></actions>
+    </service>
+</services>

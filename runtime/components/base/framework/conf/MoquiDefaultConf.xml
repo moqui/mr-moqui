@@ -361,6 +361,14 @@
         total, where it stops. calls/recording@prompt-audio: a WAV file (any resource location) a phone leg hears after the
         recording tone; under the ack policy it should ask the caller to press 1 (docs/interfaces/SIP.md, Notices).
         calls/recording@prompt-text: its text, spoken by the model bound to speak when prompt-audio is empty. -->
+    <!-- Transcripts of calls (plans/Machine-Learning.md §2.9; docs/interfaces/Call-Recording.md, Transcripts): a host turns
+        on "Keep a transcript" in a call (or a room's own setting does when its call starts), which runs the captions
+        and keeps them as CallTranscript rows; every leg gets the notice of who keeps it, logged per leg, as the
+        recording's (D7). calls/transcript@ack-required: each leg must acknowledge it, and nothing is kept while a
+        current leg has not (or after one withdraws); a phone acknowledges by pressing 1. calls/transcript@prompt-audio: a
+        WAV file a phone leg hears after the transcript tone (under the ack policy it should ask the caller to press 1);
+        calls/transcript@prompt-text: its text, spoken by the model bound to speak when prompt-audio is empty. The rows
+        expire by calls/captions@retention-days. -->
 
     <!-- Voicemail (V2; plans/archive/Comms-Framework.md §5.3, docs/interfaces/Voicemail.md): an inbound call to a user goes to their
         box after its rings (calls@ring-seconds by default), when they are in another call, or when they decline it.
@@ -409,6 +417,7 @@
         <queue tick-seconds="5" prompt-location=""/>
         <recording enabled="false" ack-required="false" policy-revision="1" retention-days="90" queue-frames="4096"
                 segment-mb="64" segment-minutes="30" max-mb="2048" prompt-audio="" prompt-text=""/>
+        <transcript ack-required="false" prompt-audio="" prompt-text=""/>
     </calls>
     <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false">
         <turn-server enabled="false" port="3478" tls-port="" tls443-host="" host="" public-host="" relay-ports="49152-65535"

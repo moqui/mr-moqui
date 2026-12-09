@@ -36,7 +36,7 @@ const LIMIT_LOCK = 'moqui.call.CallLimitLock'
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
 /** The notices a phone leg hears as a prompt (moqui-host src/sip/prompt.rs). */
-const PHONE_NOTICES = ['recording', 'recordingAck', 'captions']
+const PHONE_NOTICES = ['recording', 'recordingAck', 'captions', 'transcript', 'transcriptAck']
 /** The legs a SIP engine carries. */
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** A node with no heartbeat in this long is not up. */
@@ -632,11 +632,15 @@ function noteLeg(p) {
 
 /**
  * Keys a phone pressed. PHONE_ACK_KEY acknowledges the recording notice when the call's recording asks for that
- * (CallRecordingServices.ack#LegRecordingNotice); otherwise keys are the call's own and nothing is kept.
+ * (CallRecordingServices.ack#LegRecordingNotice), and a kept transcript's likewise (CallCaptionServices
+ * ack#LegTranscriptNotice); otherwise keys are the call's own and nothing is kept.
  */
 function phoneKeys(p) {
   if (!String(p.digits || '').includes(PHONE_ACK_KEY)) return {}
   ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#LegRecordingNotice')
+    .parameters({ callSessionId: p.callSessionId, callLegId: p.callLegId }).disableAuthz().call()
+  // and a kept transcript's notice (plans/Machine-Learning.md §2.9), when it asks for the key
+  ec.service.sync().name('org.moqui.call.CallCaptionServices.ack#LegTranscriptNotice')
     .parameters({ callSessionId: p.callSessionId, callLegId: p.callLegId }).disableAuthz().call()
   return {}
 }

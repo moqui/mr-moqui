@@ -119,6 +119,52 @@ fn transcribe_audio(
         timeout,
         max_seconds,
     };
+    // a whole recording, stretch by stretch with the time of each (plans/Machine-Learning.md §2.9)
+    if parameters
+        .get("turns")
+        .is_some_and(|value| to_plain_string(value) == "true")
+    {
+        return Ok(match crate::llm_hooks::transcribe_turns(&factory, &request) {
+            Ok(made) => {
+                let turns: Vec<Value> = made
+                    .turns
+                    .iter()
+                    .map(|turn| {
+                        let mut map = moqui_lib::object::ValueMap::default();
+                        map.insert(
+                            "startMs".to_string(),
+                            Value::I64(i64::try_from(turn.start_ms).unwrap_or(i64::MAX)),
+                        );
+                        map.insert(
+                            "endMs".to_string(),
+                            Value::I64(i64::try_from(turn.end_ms).unwrap_or(i64::MAX)),
+                        );
+                        map.insert("text".to_string(), Value::string(&turn.text));
+                        Value::Map(map)
+                    })
+                    .collect();
+                let text = made
+                    .turns
+                    .iter()
+                    .map(|turn| turn.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                BTreeMap::from([
+                    ("text".to_string(), Value::string(text)),
+                    ("turnList".to_string(), Value::List(turns)),
+                    (
+                        "failedCount".to_string(),
+                        Value::I64(i64::try_from(made.failed).unwrap_or(i64::MAX)),
+                    ),
+                    (
+                        "durationMs".to_string(),
+                        Value::I64(i64::try_from(made.duration_ms).unwrap_or(i64::MAX)),
+                    ),
+                ])
+            }
+            Err(error) => refused(&error),
+        });
+    }
     Ok(match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => BTreeMap::from([("text".to_string(), Value::string(text))]),
         Err(error) => refused(&error),
