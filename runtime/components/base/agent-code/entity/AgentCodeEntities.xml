@@ -1517,6 +1517,21 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="eventHash" type="text-short"/>
     </entity>
 
+    <entity entity-name="AgentRunnerEventBatch" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A committed runner event batch (plan 07 §6 step 8): the frame range, its digest and the eventSeq range it was given. A gap receipt marks frames the runner could not supply (a stream.gap event). Kept for the life of the replayable run.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="runnerGeneration" type="number-integer" is-pk="true"/>
+        <field name="sessionId" type="id" is-pk="true"/>
+        <field name="firstFrameId" type="number-integer" is-pk="true"/>
+        <field name="lastFrameId" type="number-integer"/>
+        <field name="frameCount" type="number-integer"/>
+        <field name="digest" type="text-short"/>
+        <field name="firstEventSeq" type="number-integer"/>
+        <field name="lastEventSeq" type="number-integer"/>
+        <field name="kindEnumId" type="id"><description>frames or gap</description></field>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>

@@ -95,7 +95,7 @@ pub fn apply(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) ->
     in_tx(facade, RUN, || apply_in_tx(facade, target, event))
 }
 
-fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) -> Result<Applied, Error> {
+pub(super) fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) -> Result<Applied, Error> {
     let now = now_millis();
     // the lock order of the commands: the thread, then the run
     facade

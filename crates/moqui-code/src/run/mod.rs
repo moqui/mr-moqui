@@ -21,6 +21,7 @@
 //! one id means one state (DECISIONS-FOR-REVIEW.md row 14).
 
 pub mod anchor;
+pub mod batch;
 pub mod chain;
 pub mod effects;
 pub mod mirror;
