@@ -15,7 +15,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -23,7 +23,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false);
         sri.pushContext();
         try {
@@ -31,7 +31,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
@@ -39,7 +39,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.fieldBox(null, "", false, null, true);
         sri.pushContext();
         try {
@@ -47,7 +47,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         $v.formClose({"name":"form-single","attrs":{"name":"LinkForm"}}, $form);
     }
 } finally {

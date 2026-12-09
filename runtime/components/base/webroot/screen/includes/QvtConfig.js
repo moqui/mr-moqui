@@ -109,6 +109,10 @@ function build(ec, sri, options) {
             chat: ec.l10n.localize('Chat'), mail: ec.l10n.localize('Mail'), messages: ec.l10n.localize('Messages'), notifications: ec.l10n.localize('Notifications'), close: ec.l10n.localize('Close'),
             closeTopmost: ec.l10n.localize('Close the dialog, menu or panel'), keyboardShortcuts: ec.l10n.localize('Keyboard shortcuts'),
             keysEverywhere: ec.l10n.localize('Everywhere'), keysScreen: ec.l10n.localize('This screen'), recent: ec.l10n.localize('Recent'), screens: ec.l10n.localize('Screens'),
+            // a list's row keys (plans/MR-Upgrade-Framework.md F3)
+            keysList: ec.l10n.localize('A list row'), listMove: ec.l10n.localize('Move to the row before or after'), listEnds: ec.l10n.localize('Go to the first or last row'),
+            listOpen: ec.l10n.localize('Open the row'), listEdit: ec.l10n.localize('Edit the row'), listSelect: ec.l10n.localize('Select the row'),
+            listFind: ec.l10n.localize('Find in the list'),
             // a record opened from a list: [ and ] (plans/MR-Upgrade-Framework.md F5)
             recordPrevious: ec.l10n.localize('Previous record'), recordNext: ec.l10n.localize('Next record'), recordOf: ec.l10n.localize('{n} of {total}'),
             recordFirst: ec.l10n.localize("This is the list's first record"), recordLast: ec.l10n.localize("This is the list's last record"),

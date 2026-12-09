@@ -457,6 +457,13 @@ each section starts its own line.
 Leaving a changed form (a link, Back, Ctrl+Q) asks: Stay, Discard or Save. A button or link with a `confirmation` asks
 No or Yes, starting at No.
 
+A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
+with `keep-open` (plans/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
+first values but those named in `keep-values` (a party, a date), the first field takes the focus, the answer's message is
+on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
+record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
+ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
 A wizard's Next (and PgDn on a step with no list) posts the step's form, changed or not, so its validation runs, and
 the next step follows the answer; a step with no form goes on at once. The step's form is the first form inside the
 wizard that is not a list's, a row action's or in a dialog, as the browser's `stepForm`.
@@ -577,7 +584,7 @@ the browser.
 A list whose row has no single record to open, where its first link to another screen is not what the row is about,
 names the field whose link opens it: `<form-list row-open-field="context">` (the XSD documents it). Enter and Right on
 the row, and a card or event of its views, open that link; when the field has no link on a row, the row opens as
-without it. The browser does not open rows by a link and ignores it. A label with a `condition` beside such a link (the text shown when
+without it. The browser's row keys open the same link with Enter on a focused row ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client), Keys). A label with a `condition` beside such a link (the text shown when
 there is nothing to link to) adds no line when its condition fails.
 
 A screen's `menu-group` (or its `default-menu-group`) is a heading in the drawer above the first of each run of menu

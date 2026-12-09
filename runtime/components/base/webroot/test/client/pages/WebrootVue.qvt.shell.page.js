@@ -324,6 +324,9 @@ test("a record opened from a list row walks that list's page: where it is of the
         // back on the list as it was: kept; the list found again: dropped, and a record of it then has no place and no keys
         go("/qapps/app/Orders", { statusId: "Open" });
         assert.ok(vm.recordWalk);
+        // the list's own client state in its url (the row peeked, the tree's level) is the list as it was
+        go("/qapps/app/Orders", { statusId: "Open", peekId: "O5", treeLevel: "2" });
+        assert.ok(vm.recordWalk);
         go("/qapps/app/Orders", { statusId: "Held" });
         assert.equal(vm.recordWalk, null);
         assert.equal(walk.load(), null);
@@ -345,6 +348,13 @@ test("a record opened from a list row walks that list's page: where it is of the
         const orders = walk.fromLink(at("O4"), vm.currentLinkUrl);
         assert.equal(walk.where(orders, "/qapps/app/Order", { orderId: "O9" }), -1);
         assert.equal(walk.where(orders, "/qapps/app/OrderItems", { orderId: "O4" }), -1);
+        // a session the server ended or that expired (a 401's re-login dialog) drops the walk, as a sign-out does
+        vm.recordWalk = orders;
+        walk.save(orders);
+        let asked = 0;
+        vm.reLoginShowDialog = () => { asked++; };
+        options.methods.reLoginCheckShow.call(vm);
+        assert.deepEqual([vm.recordWalk, walk.load(), asked], [null, null, 1]);
     } finally {
         off();
         walk.save(null);
@@ -642,6 +652,65 @@ test("a form in the quick-create dialog closes it when it submits without errors
     assert.equal(moqui.responseHasErrors({ errors: "" }), false);
     assert.equal(moqui.responseHasErrors({ errors: [] }), false);
     assert.equal(moqui.responseHasErrors("text"), false);
+});
+
+// F7 (plans/MR-Upgrade-Framework.md): a form in a keep-open dialog that saves leaves the dialog open: the answer's screen is not
+// gone to and a hide of the dialog does nothing, the form starts again but for the keep-values fields, the first field is focused
+// and the screen behind loads again (only the form's reload container when it names one); the dialog made again on the same
+// screen takes the kept values once, and its forms start with them. A refusal changes nothing.
+test("a keep-open dialog stays after a save, its form started again but for the kept fields, and the screen behind loads again", () => {
+    const comp = qvt.components["m-form"];
+    const keep = moqui.keepOpen;
+    assert.deepEqual(comp.inject.mKeepOpen, { default: null });
+    assert.ok(qvt.components["m-container-dialog"].template.includes(':data-dialog-id="id || undefined"'));
+    assert.ok(qvt.components["m-dynamic-dialog"].template.includes(':data-dialog-id="id || undefined"'));
+    assert.deepEqual(qvt.components["m-container-dialog"].provide.call({ keepOpen: true, me: 1 }).mKeepOpen.me, 1);
+    assert.equal(qvt.components["m-container-dialog"].provide.call({ keepOpen: false }).mKeepOpen, null);
+    const log = [];
+    const dialog = { id: "AddLineDialog", keepValues: "partyId, fromDate", $root: { currentLinkUrl: "/qapps/app/Lines", reloadSubscreens: () => log.push("reload page") },
+        $refs: { dialog: { focusFirst: () => log.push("focus first") } }, $nextTick: (fn) => fn() };
+    const make = (extra) => Object.assign({ $root: { setUrl: (url) => log.push("go " + url), hideContainer: (id) => log.push("hide " + id), reloadContainer: (id) => log.push("reload " + id) },
+        submitHideId: null, submitReloadId: null, submitMessage: "Saved", mSubmitHide: null, mKeepOpen: dialog, fieldErrors: {},
+        fields: { partyId: "P1", productId: "W1", fromDate: "2026-12-09" }, fieldsOriginal: { partyId: "", productId: "", fromDate: "" }, $emit: (name) => log.push(name) }, extra);
+    try {
+        const form = make({ submitHideId: "AddLineDialog" });
+        comp.methods.handleResponse.call(form, { screenUrl: "/qapps/app/Line?lineId=L1", messageInfos: [] });
+        assert.deepEqual(log.splice(0), ["focus first", "reload page", "submitted"]);
+        assert.deepEqual(form.fields, { partyId: "P1", productId: "", fromDate: "2026-12-09" });
+        assert.deepEqual(keep.entries.AddLineDialog.values, { partyId: "P1", fromDate: "2026-12-09" });
+        // a refusal: the dialog as it was
+        const refused = make();
+        comp.methods.handleResponse.call(refused, { errors: ["no"] });
+        assert.deepEqual(log.splice(0), []);
+        assert.equal(refused.fields.productId, "W1");
+        // a form with a reload container loads only that
+        comp.methods.handleResponse.call(make({ submitReloadId: "Lines" }), {});
+        assert.deepEqual(log.splice(0), ["reload Lines", "focus first", "submitted"]);
+        // the dialog made again on that screen opens with the kept values, once; another screen or after 30 s, not
+        keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines", 1000);
+        const again = { id: "AddLineDialog", $root: { currentLinkUrl: "/qapps/app/Lines" }, isShown: false, keptValues: null };
+        assert.equal(keep.reopen(again), false, "too late");
+        keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines");
+        assert.equal(keep.take("AddLineDialog", "/qapps/app/Other"), null);
+        keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines");
+        assert.equal(keep.reopen(again), true);
+        assert.deepEqual([again.isShown, again.keptValues], [true, { partyId: "P1" }]);
+        assert.equal(keep.reopen(again), false, "taken once");
+        // its form starts with them, for the fields it has
+        const fresh = { mKeepOpen: again, fields: { partyId: "", productId: "" }, fieldsOriginal: { partyId: "", productId: "" }, validationErrorsInitial: null };
+        comp.created.call(fresh);
+        assert.deepEqual([fresh.fields, fresh.fieldsOriginal], [{ partyId: "P1", productId: "" }, { partyId: "P1", productId: "" }]);
+        // closed by the user: nothing kept
+        keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines");
+        keep.close(again);
+        assert.equal(again.keptValues, null);
+        assert.equal(keep.entries.AddLineDialog, undefined);
+        // a form outside a keep-open dialog goes where the answer says, as before
+        comp.methods.handleResponse.call(make({ mKeepOpen: null }), { screenUrl: "/qapps/app/Line?lineId=L1" });
+        assert.deepEqual(log.splice(0), ["go /qapps/app/Line?lineId=L1", "submitted"]);
+    } finally {
+        keep.entries = {};
+    }
 });
 
 test("shell indicators: set, update, a note, remove, plain text only, and every one cleared by the sign-out hook", () => {

@@ -38,7 +38,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>");
         sri.write("<div class=\"col-xs-12 col-sm-6\">");
         $v.fieldBox(null, "", false, "bio");
@@ -48,7 +48,7 @@ try {
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         sri.write("</div>");
         sri.write("</div>\n");
         $v.formClose({"name":"form-single","attrs":{"name":"AllFields","map":"fv"}}, $form);

@@ -354,6 +354,11 @@ pub enum Node {
         /// The key that opens it (`shortcut`).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         shortcut: String,
+        /// It stays open after a form in it saves (`keep-open`), the form started again but for the `keep-values` fields.
+        #[serde(default, rename = "keepOpen", skip_serializing_if = "std::ops::Not::not")]
+        keep_open: bool,
+        #[serde(default, rename = "keepValues", skip_serializing_if = "Vec::is_empty")]
+        keep_values: Vec<String>,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -587,6 +592,11 @@ pub enum Node {
         /// The key that opens it (`shortcut`).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         shortcut: String,
+        /// It stays open after a form in it saves (`keep-open`), the form started again but for the `keep-values` fields.
+        #[serde(default, rename = "keepOpen", skip_serializing_if = "std::ops::Not::not")]
+        keep_open: bool,
+        #[serde(default, rename = "keepValues", skip_serializing_if = "Vec::is_empty")]
+        keep_values: Vec<String>,
         #[serde(default)]
         c: Vec<Node>,
     },
