@@ -21,11 +21,13 @@
 //! | `CODE_EXEC_TASK_UIDS` | The peers that may spawn (default `1001`). |
 //! | `CODE_EXEC_CONTROL_UIDS` | The peers that may set the attempt and revoke (default `1003`). |
 //! | `CODE_EXEC_RUN_ID` | The first active attempt (optional). |
+//!
+//! `code-exec attempt <runId>` and `code-exec revoke` send one control request to the socket and exit.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use moqui_code::exec::{parse_uids, Policy, Server};
+use moqui_code::exec::{control, parse_uids, Policy, Request, Server};
 
 fn var(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
@@ -33,6 +35,23 @@ fn var(name: &str, default: &str) -> String {
 
 fn main() -> std::io::Result<()> {
     let socket = PathBuf::from(var("CODE_EXEC_SOCK", "/run/moqui/exec.sock"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["attempt", run_id] => {
+            return control(
+                &socket,
+                &Request::Attempt {
+                    run_id: (*run_id).to_owned(),
+                },
+            )
+        }
+        ["revoke"] => return control(&socket, &Request::Revoke),
+        [] => {}
+        _ => {
+            eprintln!("usage: code-exec [attempt <runId> | revoke]");
+            std::process::exit(2);
+        }
+    }
     let policy = Policy::new(
         PathBuf::from(var("CODE_EXEC_ROOT", "/workspace")),
         parse_uids(&var("CODE_EXEC_TASK_UIDS", "1001")),

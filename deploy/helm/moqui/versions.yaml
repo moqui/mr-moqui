@@ -69,6 +69,14 @@ pins:
     license: Apache-2.0
     owner: platform
     use: [lab]
+  # The base of the PoC session image (deploy/poc). Its glibc matches the build host, so the debug binaries run as is.
+  - name: fedora-minimal
+    version: "44"
+    image: registry.fedoraproject.org/fedora-minimal
+    digest: sha256:8f4c2eab6bd47a5c6df7f2f65fa196645884b9186af9878b27da8bfa362d8413
+    license: MIT AND GPL-2.0-or-later AND LGPL-2.1-or-later
+    owner: agent-runtime
+    use: [lab]
 
   # Cluster components
   - {name: cilium, version: 1.20.5, license: Apache-2.0 AND (GPL-2.0-only OR BSD-2-Clause), owner: platform, use: [production, lab], status: pending}

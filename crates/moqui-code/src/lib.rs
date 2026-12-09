@@ -36,6 +36,7 @@ pub mod egress;
 pub mod environment;
 pub mod exec;
 pub mod host;
+pub mod kube;
 pub mod limits;
 pub mod link;
 pub mod memory;

@@ -111,6 +111,14 @@ pub const EXEC_SPAWN: EntryPoint = EntryPoint {
     enforcer: "exec.CodeExec",
 };
 
+/// One kubectl call for a session Pod ([`crate::kube`]): its stdout and stderr bytes.
+pub const KUBE_CALL: EntryPoint = EntryPoint {
+    id: "kube.call",
+    resource: "kube",
+    dimensions: &["kubectl-output-bytes"],
+    enforcer: "kube.Kubectl",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -119,12 +127,14 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     BROKER_CALL,
     COMPUTE_JOURNAL,
     EXEC_SPAWN,
+    KUBE_CALL,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
 pub const ENFORCERS: &[&str] = &[
     "host.ProcessHost",
     "exec.CodeExec",
+    "kube.Kubectl",
     "compute.ProcessAdapter",
     "checkpoint.git",
     "environment.id_file",

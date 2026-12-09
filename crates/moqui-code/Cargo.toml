@@ -20,6 +20,11 @@ path = "src/exec/code_exec_main.rs"
 name = "moqui-sh"
 path = "src/exec/moqui_sh_main.rs"
 
+# The PoC session Pod tool (deploy/poc): manifest, ensure and revoke through kubectl.
+[[bin]]
+name = "moqui-kube"
+path = "src/kube/moqui_kube_main.rs"
+
 [dependencies]
 moqui-core = { workspace = true }
 moqui-lib = { workspace = true, features = ["sigv4"] }
@@ -35,6 +40,8 @@ sha2 = { workspace = true }
 base64 = { workspace = true }
 ed25519-dalek = { workspace = true }
 rusqlite = { workspace = true }
+# SO_PEERCRED for code-exec: rustix reads a peer in another PID namespace (pid 0) as an error (DECISIONS 220).
+libc = "0.2"
 tracing = { workspace = true }
 
 [dev-dependencies]

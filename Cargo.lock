@@ -7808,6 +7808,7 @@ dependencies = [
  "getrandom 0.4.3",
  "inventory",
  "jiff",
+ "libc",
  "moqui-client",
  "moqui-core",
  "moqui-db",

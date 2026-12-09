@@ -336,14 +336,58 @@ fn read_line<R: BufRead>(reader: &mut R) -> Option<Vec<u8>> {
     }
 }
 
+/// One line on stderr for the container log. No request data goes here.
+fn log(message: &str) {
+    eprintln!("code-exec: {message}");
+}
+
+impl Request {
+    /// The request kind, for the log.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Spawn(_) => "spawn",
+            Self::Stdin { .. } => "stdin",
+            Self::Eof => "eof",
+            Self::Attempt { .. } => "attempt",
+            Self::Revoke => "revoke",
+        }
+    }
+}
+
 /// The peer UID of a connection, from `SO_PEERCRED`.
+///
+/// This reads the raw `ucred`. A peer in another container has pid 0, because its PID namespace is not visible.
+/// `rustix::net::sockopt::socket_peercred` stores the pid as `NonZero`, so it reports that peer as an error.
 ///
 /// # Errors
 ///
 /// The socket option is not readable.
 pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
-    let cred = rustix::net::sockopt::socket_peercred(stream)?;
-    Ok(cred.uid.as_raw())
+    use std::os::fd::AsRawFd as _;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = libc::socklen_t::try_from(std::mem::size_of::<libc::ucred>()).map_err(io::Error::other)?;
+    // SAFETY: the fd is open for the life of `stream`, and `cred` and `len` are valid for the size passed.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            std::ptr::from_mut(&mut cred).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if usize::try_from(len).ok() != Some(std::mem::size_of::<libc::ucred>()) || cred.uid == u32::MAX {
+        return Err(io::Error::other("short SO_PEERCRED"));
+    }
+    Ok(cred.uid)
 }
 
 enum Msg {
@@ -438,10 +482,23 @@ impl Server {
 
     /// Serve one connection: one control request, or one spawn to its end.
     pub fn handle(&self, stream: UnixStream) {
-        let Ok(mut writer) = stream.try_clone() else { return };
+        let mut writer = match stream.try_clone() {
+            Ok(writer) => writer,
+            Err(err) => return log(&format!("clone: {err}")),
+        };
         let mut reader = BufReader::new(stream);
-        let Ok(uid) = peer_uid(&writer) else { return };
-        let request = read_line(&mut reader).and_then(|line| serde_json::from_slice::<Request>(&line).ok());
+        let uid = match peer_uid(&writer) {
+            Ok(uid) => uid,
+            Err(err) => return log(&format!("peer credentials: {err}")),
+        };
+        let line = read_line(&mut reader);
+        let request = line
+            .as_deref()
+            .and_then(|line| serde_json::from_slice::<Request>(line).ok());
+        log(&format!(
+            "peer {uid}: {}",
+            request.as_ref().map_or("bad request", Request::name)
+        ));
         let reply = match request {
             Some(Request::Attempt { run_id }) if self.policy.control_uids.contains(&uid) => {
                 self.set_attempt(&run_id);
@@ -479,6 +536,7 @@ impl Server {
         let (prepared, mut state) = match checked {
             Ok(ok) => ok,
             Err(reason) => {
+                log(&format!("refused {reason:?}"));
                 let _ = send(&mut writer, &Event::Refused { reason });
                 return;
             }
@@ -538,6 +596,7 @@ impl Server {
             reason = EndReason::Revoked;
         }
         self.state().running.remove(&prepared.spawn_id);
+        log(&format!("spawn ended {reason:?}"));
         let _ = send(
             &mut writer,
             &Event::Exit {
