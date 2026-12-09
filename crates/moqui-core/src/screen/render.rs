@@ -2364,6 +2364,10 @@ fn run_transition_steps(
             return Ok(Step::Sent);
         }
         super::Implicit::ScanResolve => {
+            // an error of the path's always-actions (a record-scope guard) refuses the read, as the render shows it
+            if send_refusal_if_errors() {
+                return Ok(Step::Sent);
+            }
             super::scan::resolve(&state.facade, &state.factory, &screen, job.parameters)?;
             return Ok(Step::Sent);
         }
@@ -2519,9 +2523,24 @@ fn run_transition_actions(actions: &Actions) -> Result<(), Error> {
     actions.run()
 }
 
+/// Answer the errors the request's actions left, with their status (400 for a refusal) and none of the screen's data,
+/// when there are any: an error of the path's always-actions (a record-scope guard's `<return error="true">`), its
+/// pre-actions or the screen's own actions. The render writes the errors in place of the widgets then
+/// (`render_section_of`); the endpoints that read a screen's data without its render (the `actions` transition's
+/// package, form rows and tree nodes, `scanResolve`) refuse with this (plans/MR-Upgrade-Framework.md, Always-actions
+/// errors). True when it answered.
+pub(super) fn send_refusal_if_errors() -> bool {
+    if !screen_has_error() {
+        return false;
+    }
+    let errors = ExecutionContext::with_current(|ec| ec.message().errors_text().join("\n")).unwrap_or_default();
+    web::send_json_error(web::error_status(), &errors);
+    true
+}
+
 /// Java's `messageFacade.hasError()` on the screen path: the error list or a validation error.
 /// `service::util::has_error` and the script's `ec.message.hasError` stay the error list only.
-fn screen_has_error() -> bool {
+pub(super) fn screen_has_error() -> bool {
     ExecutionContext::with_current(|ctx| {
         let messages = ctx.message();
         !messages.errors().is_empty() || !messages.validation_errors().is_empty()

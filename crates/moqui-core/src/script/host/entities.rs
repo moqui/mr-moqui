@@ -103,7 +103,7 @@ pub(crate) static FIND: HostClass = HostClass {
         method!(
             "EntityFind",
             "condition",
-            [Value, OptValue, OptValue],
+            [Parameters, OptValue, OptValue],
             None,
             leaf,
             condition
@@ -701,6 +701,49 @@ fn string_arg(value: &Value) -> Result<String, HostError> {
 }
 
 fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // `condition(ec.context)` (an `entity-find-one`'s auto-field-map, `condition(context)`): the context's entries for
+    // the entity's fields, as a map whose other fields a find one with the whole primary key leaves out, as Java's
+    // simple map (the context holds whatever it does: a `statusId` of the request is no condition of the record)
+    if matches!(call.arg(0), super::Arg::WholeContext) && !call.passed(1) {
+        call.ops.flush(super::FlushBefore::Keep)?;
+        let facade = entity_facade()?;
+        let (state, mut find) = take_find(call)?;
+        // the definition of an entity defined at run time may be read from rows: with the engine lent, as below
+        let mut read = None;
+        let lent = call.ops.lend(&mut || {
+            read = Some(facade.with_entity(find.entity_name(), |entity, _, _| {
+                Ok(entity.field_names().into_iter().map(str::to_string).collect::<Vec<_>>())
+            }));
+        });
+        let fields: Result<Vec<String>, HostError> = lent.and_then(|()| {
+            read.ok_or_else(|| HostError::message("entity fields were not read"))?
+                .map_err(lib)
+        });
+        let fields = match fields {
+            Ok(fields) => fields,
+            Err(err) => {
+                put_back(&state, find);
+                return Err(err);
+            }
+        };
+        let mut failed = None;
+        for field in fields {
+            if let Some(value) = crate::script::context_value(&field) {
+                match comparison(&field, "equals", value) {
+                    Ok(condition) => find = find.condition_from_map(condition),
+                    Err(err) => {
+                        failed = Some(err);
+                        break;
+                    }
+                }
+            }
+        }
+        put_back(&state, find);
+        return match failed {
+            Some(err) => Err(lib(err)),
+            None => Ok(Ret::This),
+        };
+    }
     let first = call.value_or_null(0);
     // `condition(field, operator, value)`: the operator is a name Java's factory knows, an empty one is equals.
     if call.passed(1) && call.passed(2) {
@@ -761,8 +804,11 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         if !is_field {
             continue;
         }
+        // a map the caller wrote (`condition({workEffortId, partyId})`, a map variable) is its conditions: each ANDed
+        // and kept beside the whole primary key (a scope check of a find one by key filters the row; Java's simple map
+        // left it out)
         match comparison(&key, "equals", value) {
-            Ok(condition) => find = find.condition_from_map(condition),
+            Ok(condition) => find = find.condition_from_written_map(condition),
             Err(err) => {
                 failed = Some(err);
                 break;
@@ -1106,8 +1152,17 @@ fn find_one_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
         }
     };
+    // the whole context is a simple map (its other fields left out of a find one by the whole key, as Java's); a map
+    // the action names (`auto-field-map="parameters"`) is its conditions, as `condition(map)` (Parity-Diffs, Find one
+    // by the whole primary key)
+    let whole_context = matches!(call.arg(2), super::Arg::WholeContext);
     for (field, value) in auto.into_iter().flatten() {
-        find = find.condition_from_map(comparison(&field, "equals", value).map_err(lib)?);
+        let condition = comparison(&field, "equals", value).map_err(lib)?;
+        find = if whole_context {
+            find.condition_from_map(condition)
+        } else {
+            find.condition_from_written_map(condition)
+        };
     }
     if let Some(fields) = crate::script::value_map(&call.value_or_null(3)) {
         for (field, value) in fields {

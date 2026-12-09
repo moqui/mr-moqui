@@ -203,6 +203,31 @@ test("the screen is fetched from actions, and renders with the package and the f
     assert.match(text, /textContent='Item ID'/);
 });
 
+// plans/MR-Upgrade-Framework.md, Always-actions errors: a package the screen's guard refused shows its errors in place,
+// not a spinner that never ends
+test("a refused package shows its errors in place of the screen", async () => {
+    await setup();
+    const realRequest = moqui.request;
+    const realHandle = moqui.handleLoadError;
+    const handled = [];
+    moqui.request = () => Promise.reject({ status: 400, json: { errorCode: 400, errors: "RECORD_UNAVAILABLE: the record is not available" } });
+    moqui.handleLoadError = (err) => handled.push(err.status);
+    try {
+        const { app, container } = await mountStatic("");
+        try {
+            const text = html(container);
+            assert.match(text, /role='alert'/);
+            assert.ok(text.includes("RECORD_UNAVAILABLE: the record is not available"), text);
+            assert.ok(!text.includes("spinner"), text);
+            assert.deepEqual(handled, [400]);
+        } finally { app.unmount(); }
+    } finally {
+        moqui.request = realRequest;
+        moqui.handleLoadError = realHandle;
+    }
+    assert.equal(qvt.packageFailure({ status: 503, statusText: "Unavailable" }), "Error 503: Unavailable");
+});
+
 test("paging and sorting a static form-list change the request and fetch again", async () => {
     await setup();
     answers["/Items/actions/ItemList"] = Object.assign({}, formPkg, { itemListCount: 45, itemListPageIndex: 1, itemListPageSize: 20, itemListPageMaxIndex: 2, itemListPageRangeLow: 21, itemListPageRangeHigh: 40 });
