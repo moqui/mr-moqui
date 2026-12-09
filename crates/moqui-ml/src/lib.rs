@@ -32,6 +32,10 @@
 //!   [`store`]: the models kept under `ml@models-location`, verified, fetched through the host's HTTP client, removed,
 //!   or added by hand with a confirmed script (§2.3).
 //! - [`hardware`]: the CPU, its SIMD features, memory and GPUs, and what this binary was built with (§2.4).
+//! - The catalog, the store and hardware detection are `moqui-ml-meta`'s, which has no candle (plans/ML-Helper.md
+//!   §2.1), re-exported here at their old paths; what needs a device opened (where weights are held on it, the Metal
+//!   GPU) is added here.
+//! - [`wire`]: the engine's types to and from the helper protocol's (`moqui-ml-proto`).
 //! - [`js`]: the `ec.ml` bindings on quickjs-oxide (§2.1.2): PyTorch's names for model scripts, `js::install`.
 //!
 //! Every function takes and gives [`tensor::Tensor`]s with PyTorch's layouts and meaning (§2.1.2), and fails with an
@@ -39,7 +43,7 @@
 //! server, the desktop app and the Android app link it; the `ec.ml` bindings ([`js`]) sit on top.
 
 pub mod audio;
-pub mod catalog;
+pub use moqui_ml_meta::catalog;
 pub mod device;
 pub mod error;
 pub mod grammar;
@@ -51,6 +55,7 @@ pub mod store;
 pub mod tensor;
 pub mod tokenizer;
 pub mod weights;
+pub mod wire;
 
 #[cfg(test)]
 mod testdata;

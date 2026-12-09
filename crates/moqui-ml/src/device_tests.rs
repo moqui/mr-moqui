@@ -14,15 +14,19 @@
 
 use super::*;
 
+/// The names parse in moqui-ml-meta (its tests); a bad one is a device error here, said as before.
 #[test]
-fn parses_device_names() {
-    assert_eq!(DeviceKind::parse("cpu").unwrap(), DeviceKind::Cpu);
-    assert_eq!(DeviceKind::parse("CUDA:1").unwrap(), DeviceKind::Cuda(1));
-    assert_eq!(DeviceKind::parse("metal").unwrap(), DeviceKind::Metal(0));
-    assert_eq!(DeviceKind::parse("auto").unwrap(), DeviceKind::Auto);
-    assert_eq!(DeviceKind::parse("vulkan:1").unwrap(), DeviceKind::Vulkan(1));
-    assert!(DeviceKind::parse("opencl").is_err());
-    assert!(DeviceKind::parse("cuda:x").is_err());
+fn a_bad_device_name_is_a_device_error() {
+    let error: Error = DeviceKind::parse("opencl").unwrap_err().into();
+    assert!(matches!(&error, Error::Device(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "device: unknown device 'opencl': cpu, metal, cuda, vulkan or auto"
+    );
+    assert_eq!(
+        DeviceKind::parse("cuda:x").unwrap_err().to_string(),
+        Error::Device("bad device ordinal in 'cuda:x'".to_string()).to_string()
+    );
 }
 
 #[test]

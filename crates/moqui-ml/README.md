@@ -41,10 +41,13 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   the mode contracts typed at the boundary, failures kept in their session (`catch_unwind`, a deadline, a stop), and
   the `Engine`: session threads, bounded per-mode queues with a fair share per caller, the compute pool (`ml@threads`,
   low priority), memory admission, load at first use and idle unload.
-- `src/catalog`, `src/store`: a component's `ml/catalog.json`; the models under `ml@models-location` in `hf download`'s
-  layout, listed, verified, fetched through the host's `Fetch` (resumed, hash-checked) and removed; a model added by
-  hand and its confirmed script; the memory need from the safetensors headers.
-- `src/hardware`: the CPU, SIMD features, memory, GPUs, what the binary was built with, and the hints.
+- The catalog, the model store, the memory need and hardware detection are
+  [moqui-ml-meta](../moqui-ml-meta/README.md)'s, which has no candle, re-exported here at their old paths
+  (`moqui_ml::catalog`, `store`, `hardware`, and `device::DeviceKind`); `src/store/need.rs` adds where an opened device
+  holds a model's weights (`held_on`), and `src/hardware.rs` this binary's `detect` (its build, and in a metal build the
+  Metal device).
+- `src/wire.rs`: the session's and engine's types to and from the helper protocol's
+  ([moqui-ml-proto](../moqui-ml-proto/README.md), plans/ML-Helper.md §2.1).
 - `src/js`: `ec.ml` and `ec.logger` on a model script's runtime.
 - `src/audio`: `rfft`/`irfft`, `stft`/`istft` (real and imaginary tensors), `hann_window`, `mel_filterbank` (HTK and
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).

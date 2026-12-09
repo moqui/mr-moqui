@@ -60,13 +60,14 @@ use std::time::{Duration, Instant};
 use moqui_lib::sync::{lock, read, write};
 use serde_json::Value as Json;
 
+use moqui_ml::catalog::FileLoad;
 use moqui_ml::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml::device::{DeviceKind, Engine as TensorEngine};
 use moqui_ml::session::{
     self as ml, Chunk, DownloadPolicy, Engine, EngineHooks, ErrorKind, Event, ModelSpec, OpenBounds, Pcm, Request,
     Response, Session, SessionError,
 };
-use moqui_ml::store::need::{need_of_files, HeldOn, Need};
+use moqui_ml::store::need::{held_on, need_of_files_with, HeldOn, Need};
 use moqui_ml::store::{mib, Fetch, Progress, Status, Store, StoreError};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -416,7 +417,7 @@ impl BuiltIn {
         if config.engine == moqui_ml::device::Engine::Burn && config.models_location.is_absolute() {
             moqui_ml::device::set_kernel_cache(&config.models_location.join(".kernels"));
         }
-        let on = HeldOn::on(config.engine, config.device);
+        let on = held_on(config.engine, config.device);
         let stopping = Arc::new(AtomicBool::new(false));
         BuiltIn {
             catalog: sources.catalog(),
@@ -619,9 +620,9 @@ impl BuiltIn {
         ))
     }
 
-    /// Whether the weights run on the CPU on `device` (`None`: the engine's own).
-    fn cpu_for(&self, device: Option<DeviceKind>) -> bool {
-        cpu_on(self.engine.config().engine, device, self.on.is_cpu())
+    /// Where the weights are held on `device` (`None`: the engine's own).
+    fn held_on_for(&self, device: Option<DeviceKind>) -> HeldOn {
+        held_on_device_of(self.engine.config().engine, device, self.on)
     }
 
     /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
@@ -661,13 +662,17 @@ impl BuiltIn {
                 spec.dtype.clone_from(&row.dtype);
             }
             if row.dtype.is_some() || row.device.is_some() {
-                let weights: Vec<PathBuf> = entry
-                    .weight_files()
-                    .filter_map(|file| self.store.file_path(&entry.id, &file.path).ok())
-                    .collect();
-                let cpu = self.cpu_for(spec.device);
-                spec.need = need_of_files(&weights, spec.dtype.as_deref(), cpu, spec.need.working_bytes)
-                    .map_err(|error| failed(error.to_string()))?;
+                // measured as the store measures the entry's own (Store::need): each file as it loads, with the
+                // settings' `quantize` where the device quantizes
+                let weights = weight_files(&self.store, entry, false);
+                spec.need = need_of_files_with(
+                    &weights,
+                    spec.dtype.as_deref(),
+                    self.held_on_for(spec.device),
+                    quantizes(&spec.settings),
+                    spec.need.working_bytes,
+                )
+                .map_err(|error| failed(error.to_string()))?;
             }
         }
         specs.insert(entry.id.clone(), (fingerprint, spec.clone()));
@@ -715,10 +720,12 @@ impl BuiltIn {
             .map_err(|error| LocalError::NotDownloaded(format!("{what}: {error}")))?;
         let (script, script_sha256) = self.hand_script(&what, row, &found.dir)?;
         let device = device_of(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
-        let need = need_of_files(
-            &found.weights,
+        let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
+        let need = need_of_files_with(
+            &dense_loads(&found.weights),
             row.dtype.as_deref(),
-            self.cpu_for(device),
+            self.held_on_for(device),
+            quantizes(&settings),
             working_bytes(row, &found.weights),
         )
         .map_err(|error| LocalError::Failed(format!("{what}: {error}")))?;
@@ -728,7 +735,7 @@ impl BuiltIn {
             mode: row_mode,
             script,
             script_sha256,
-            settings: merged_settings(&Json::Object(serde_json::Map::new()), row),
+            settings,
             files: hand_files(&found.dir, given_file),
             dir: found.dir,
             file_sha256: Vec::new(),
@@ -1423,19 +1430,15 @@ pub fn need_for(
     engine: TensorEngine,
     on: HeldOn,
 ) -> Option<Need> {
-    let cpu = on.is_cpu();
     if let Some(entry) = catalog.get(name) {
         let mut need = store.need(entry, on);
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
-            let present: Vec<PathBuf> = entry
-                .weight_files()
-                .filter_map(|file| store.file_path(&entry.id, &file.path).ok())
-                .filter(|path| path.is_file())
-                .collect();
+            let present = weight_files(store, entry, true);
             let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
-            let cpu = cpu_on(engine, device_of(row).ok().flatten(), cpu);
+            let on = held_on_device_of(engine, device_of(row).ok().flatten(), on);
+            let quantize = quantizes(&merged_settings(&entry.settings, row));
             if need.exact && !present.is_empty() {
-                if let Ok(measured) = need_of_files(&present, dtype, cpu, need.working_bytes) {
+                if let Ok(measured) = need_of_files_with(&present, dtype, on, quantize, need.working_bytes) {
                     need = measured;
                 }
             }
@@ -1444,21 +1447,44 @@ pub fn need_for(
     }
     let row = row.filter(|row| row.is_hand())?;
     let found = store.inspect_hand_model(Path::new(row.location.as_deref()?)).ok()?;
-    let cpu = cpu_on(engine, device_of(row).ok().flatten(), cpu);
-    need_of_files(
-        &found.weights,
+    let on = held_on_device_of(engine, device_of(row).ok().flatten(), on);
+    let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
+    need_of_files_with(
+        &dense_loads(&found.weights),
         row.dtype.as_deref(),
-        cpu,
+        on,
+        quantizes(&settings),
         working_bytes(row, &found.weights),
     )
     .ok()
 }
 
-/// Whether the weights run on the CPU on `device` of `engine` (`None`: the engine's own, which `default_cpu` says).
-pub fn cpu_on(engine: TensorEngine, device: Option<DeviceKind>, default_cpu: bool) -> bool {
-    device.map_or(default_cpu, |kind| {
-        moqui_ml::device::device(engine, kind).map_or(true, |device| device.is_cpu())
-    })
+/// Where the weights are held on `device` of `engine` (`None`: the engine's own, held `on`); a device that does not
+/// open holds them on the engine's CPU, as a session then runs there.
+pub fn held_on_device_of(engine: TensorEngine, device: Option<DeviceKind>, on: HeldOn) -> HeldOn {
+    device.map_or(on, |kind| held_on(engine, kind))
+}
+
+/// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
+fn quantizes(settings: &Json) -> bool {
+    settings.get("quantize").is_some_and(Json::is_string)
+}
+
+/// A catalog model's weight files in `store` (only those there when `present`), each with how its script loads it.
+fn weight_files(store: &Store, entry: &CatalogEntry, present: bool) -> Vec<(PathBuf, FileLoad)> {
+    entry
+        .weight_files()
+        .filter_map(|file| {
+            let path = store.file_path(&entry.id, &file.path).ok()?;
+            (!present || path.is_file()).then(|| (path, file.load.clone()))
+        })
+        .collect()
+}
+
+/// The weight files of a model added by hand, each loaded whole and quantized as its settings say (no catalog entry
+/// says otherwise of a file).
+fn dense_loads(files: &[PathBuf]) -> Vec<(PathBuf, FileLoad)> {
+    files.iter().map(|file| (file.clone(), FileLoad::default())).collect()
 }
 
 /// What a kept spec of a model added by hand depends on besides its row: the size and modification time of its
