@@ -24,7 +24,6 @@
 
 pub mod account;
 pub mod automation;
-pub mod link;
 pub mod change;
 pub mod checkpoint;
 pub mod command;
@@ -37,8 +36,10 @@ pub mod egress;
 pub mod environment;
 pub mod host;
 pub mod limits;
+pub mod link;
 pub mod memory;
 pub mod order_key;
+pub mod person;
 pub mod pr;
 pub mod run;
 pub mod scopes;

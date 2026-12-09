@@ -677,6 +677,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="label" type="text-long"/>
         <field name="lastCheckDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
+        <field name="ownerUserId" type="id"/>
+        <field name="vaultItemRef" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentSecretRequest" package="moqui.agent.code" use="transactional" cache="never">
@@ -693,6 +695,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fileExpireDate" type="date-time"/>
         <field name="pageUrl" type="text-medium"/>
         <field name="answeredDate" type="date-time"/>
+        <field name="label" type="text-medium"/>
+        <field name="reason" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="answeredByUserId" type="id"/>
+        <field name="secretRefHash" type="text-medium"><description>IP-4.4: the hash of the one-use reference; the reference itself is returned once.</description></field>
+        <field name="vaultItemRef" type="text-medium"><description>The broker's opaque item ID. Never a value.</description></field>
+        <field name="refExpireDate" type="date-time"/>
+        <field name="consumedDate" type="date-time"/>
+        <field name="consumerOperation" type="text-medium"/>
+        <field name="consumeReceipt" type="text-medium"/>
     </entity>
 
     <entity entity-name="AgentGuestShare" package="moqui.agent.code" use="transactional" cache="never">
@@ -705,6 +718,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
         <field name="endReason" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentGuestMessage" package="moqui.agent.code" use="transactional" cache="never">
@@ -716,6 +730,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="receivedDate" type="date-time"/>
         <field name="decidedDate" type="date-time"/>
         <field name="runId" type="id"/>
+    </entity>
+
+    <entity entity-name="AgentVoiceStream" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="grantId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="language" type="text-short"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
     </entity>
 
     <entity entity-name="AgentVoiceModel" package="moqui.agent.code" use="transactional" cache="never">
