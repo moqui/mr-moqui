@@ -101,6 +101,32 @@ const TTS: &str = r"
 })
 ";
 
+/// A chat script: it answers with the newest message's words, a token each, keeps per conversation (`cache`) how
+/// many messages it has seen, and gives its context and tool format from its settings. To `deaf` it streams until it
+/// is interrupted, whatever its callback answers.
+const CHAT: &str = r"
+;({
+  load(weights, conf) { return {context: conf.max_tokens || 2048, seen: new Map()}; },
+  info(model) { return {context: model.context, template: 'chatml', tool_format: 'llama3'}; },
+  // the next caller gets the conversations it keeps
+  reset(model) { return model; },
+  generate(model, messages, opts, onToken) {
+    const last = messages[messages.length - 1].content;
+    if (last === 'deaf') for (;;) onToken('x');
+    const earlier = opts.cache ? model.seen.get(opts.cache) || 0 : 0;
+    if (opts.cache) model.seen.set(opts.cache, messages.length);
+    let text = '';
+    for (const word of last.split(' ')) {
+      const piece = (text ? ' ' : '') + word;
+      text += piece;
+      if (onToken(piece) === false) return {text, finish: 'stop', usage: {input: messages.length, cached: earlier, output: 1}};
+    }
+    return {text, finish: opts.max_tokens < 3 ? 'length' : 'stop', usage: {input: messages.length * 10, cached: earlier * 10,
+      output: text.split(' ').length}, timings: {first_token_ms: 3}};
+  },
+})
+";
+
 /// A temporary directory with a framework component holding the catalog and the scripts, and a store.
 struct Scratch(PathBuf);
 
@@ -126,11 +152,12 @@ impl Scratch {
             )
         };
         let catalog = format!(
-            r#"{{"format": 1, "models": [{}, {}, {}, {}]}}"#,
+            r#"{{"format": 1, "models": [{}, {}, {}, {}, {}]}}"#,
             entry("tiny-embed", "embed", "tiny_embed.js", r#", "embedding": {"dims": 4}"#),
             entry("tiny-classify", "classify", "tiny_classify.js", ""),
             entry("tiny-stt", "stt", "tiny_stt.js", ""),
             entry("tiny-tts", "tts", "tiny_tts.js", r#", "voices": [{"id": "c"}]"#),
+            entry("tiny-chat", "chat", "tiny_chat.js", ""),
         );
         for (path, text) in [
             ("fw/ml/catalog.json", catalog.as_str()),
@@ -139,6 +166,7 @@ impl Scratch {
             ("fw/ml/lib/tiny_lib.js", LIB),
             ("fw/ml/tiny_stt.js", STT),
             ("fw/ml/tiny_tts.js", TTS),
+            ("fw/ml/tiny_chat.js", CHAT),
         ] {
             scratch.write(path, text.as_bytes());
         }
@@ -274,6 +302,97 @@ fn a_catalog_model_embeds_and_classifies_through_the_local_engine_and_says_how_i
     assert!(unknown.message().contains("in no model catalog"), "{unknown}");
     assert_eq!(engine.status(&model("m", "no-such-model")), ModelStatus::default());
     engine.shutdown();
+}
+
+#[test]
+fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context() {
+    let scratch = Scratch::new("chat");
+    scratch.downloaded("tiny-chat");
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let chat = model("chat-model", "tiny-chat");
+    assert_eq!(engine.context(&chat, &within()), Some(2048), "the script's info");
+    let request = |messages: serde_json::Value, cache: Option<&str>| ChatRequest {
+        messages,
+        options: serde_json::json!({"max_tokens": 64, "cache": cache}),
+        affinity: cache.map(str::to_string),
+        caller: Some("user-1".to_string()),
+    };
+    let mut pieces = Vec::new();
+    let first = request(
+        serde_json::json!([{"role": "user", "content": "one two three"}]),
+        Some("c1"),
+    );
+    let reply = engine
+        .chat(
+            &chat,
+            &first,
+            &mut |text| {
+                pieces.push(text.to_string());
+                true
+            },
+            &within(),
+        )
+        .unwrap();
+    assert_eq!(pieces, ["one", " two", " three"]);
+    assert_eq!(
+        (
+            reply.text.as_str(),
+            reply.finish.as_str(),
+            reply.input,
+            reply.cached,
+            reply.output,
+            reply.first_token_ms
+        ),
+        ("one two three", "stop", 10, 0, 3, Some(3))
+    );
+    // the conversation's next turn goes to the session that kept it
+    let second = request(
+        serde_json::json!([{"role": "user", "content": "one two three"}, {"role": "assistant", "content": "one two three"},
+            {"role": "user", "content": "four"}]),
+        Some("c1"),
+    );
+    let reply = engine.chat(&chat, &second, &mut |_| true, &within()).unwrap();
+    assert_eq!((reply.input, reply.cached), (30, 10));
+    // a caller that stops it ends the call well
+    let mut got = 0;
+    let reply = engine
+        .chat(
+            &chat,
+            &first,
+            &mut |_| {
+                got += 1;
+                got < 2
+            },
+            &within(),
+        )
+        .unwrap();
+    // the script ends the call itself and reports its use
+    assert_eq!((got, reply.finish.as_str()), (2, "stop"));
+    assert!(reply.input > 0 && reply.output > 0 && !reply.estimated, "{reply:?}");
+    // one that does not is interrupted at the deadline: its use counted from what streamed, estimated
+    let mut got = 0;
+    let deaf = request(serde_json::json!([{"role": "user", "content": "deaf"}]), None);
+    let reply = engine
+        .chat(
+            &chat,
+            &deaf,
+            &mut |_| {
+                got += 1;
+                got < 3
+            },
+            &Call::within(Duration::from_millis(600)),
+        )
+        .unwrap();
+    assert_eq!((reply.finish.as_str(), reply.text.as_str()), ("stop", "xxx"));
+    assert!(reply.estimated && reply.output >= 3 && reply.input > 0, "{reply:?}");
+    // the tool format the script's info says
+    assert_eq!(engine.tool_format(&chat, &first, &within()).as_deref(), Some("llama3"));
+    // a model of another mode does not chat
+    scratch.downloaded("tiny-embed");
+    let error = engine
+        .chat(&model("e", "tiny-embed"), &first, &mut |_| true, &within())
+        .unwrap_err();
+    assert_eq!(error.code(), "invalid", "{error}");
 }
 
 #[test]

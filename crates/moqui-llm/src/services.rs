@@ -725,7 +725,12 @@ fn probe_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     );
     let mut result = out([("capabilityList", Value::List(list))]);
     // the context the server runs the model with (plan AS6): a configured window larger than it overflows there
-    if let Some(reported) = super::provider::reported::read(&target.endpoint, &target.model.name) {
+    let reported = if target.endpoint.protocol == super::conf::ProtocolId::Local {
+        super::provider::reported::read_local(&target.model)
+    } else {
+        super::provider::reported::read(&target.endpoint, &target.model.name)
+    };
+    if let Some(reported) = reported {
         let configured = target.model.context_window.map(u64::from);
         let larger = configured.is_some_and(|window| window > reported.tokens);
         let what = if reported.running {

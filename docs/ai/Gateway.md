@@ -60,7 +60,7 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | Path | |
 | --- | --- |
 | `GET /models`, `GET /models/{alias}` | The aliases the caller may use whose model can take a call |
-| `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint |
+| `POST /chat/completions` | Whole or streamed, to a `chat-completions` endpoint; not yet to a chat model on the built-in engine (open: its features and Assist reach it through the `local` protocol, [Built-In-Models](Built-In-Models.md)) |
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false` |
 | `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64` |
 | `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |

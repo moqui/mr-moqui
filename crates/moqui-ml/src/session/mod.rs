@@ -37,7 +37,7 @@
 //!   [`pool`]), admission against free memory and `ml@max-memory-mb` before a load, load at first use, sessions of a
 //!   model kept warm for reuse and unloaded after `ml@idle-unload-minutes`.
 
-mod convert;
+pub(crate) mod convert;
 mod engine;
 pub mod pool;
 mod worker;

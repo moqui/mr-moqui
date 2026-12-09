@@ -241,7 +241,7 @@ pub(super) fn js_array(js: &mut impl Js, value: &Value) -> Result<Vec<Value>, Te
 
 /// A JavaScript value read as JSON: `undefined`, functions and symbols are null in arrays and left out of objects; a
 /// typed array is an array of its numbers; a non-finite number is null.
-pub(super) fn js_to_json(js: &mut impl Js, value: &Value) -> Result<serde_json::Value, Text> {
+pub(crate) fn js_to_json(js: &mut impl Js, value: &Value) -> Result<serde_json::Value, Text> {
     to_json(js, value, 0)
 }
 

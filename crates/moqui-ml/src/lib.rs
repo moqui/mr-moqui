@@ -22,6 +22,7 @@
 //! - [`weights`]: safetensors (single or sharded) and GGUF into a [`weights::StateDict`], through a process-wide cache
 //!   so every session shares one copy; quantized GGUF weights stay quantized for matrix multiplies.
 //! - [`tokenizer`]: Hugging Face tokenizers from `tokenizer.json`, from `vocab.json` and `merges.txt`, or from a GGUF.
+//! - [`grammar`]: output held to a JSON schema, as a mask on a decoding step's logits (a tool call's arguments).
 //! - [`ops`]: the fused blocks: scaled dot product attention, RoPE, the norms, softmax, sampling and a key/value cache.
 //! - [`audio`]: the FFT, STFT and its inverse, mel filter banks and spectrograms, Whisper's log-mel features.
 //! - [`session`]: model scripts run in sessions, a thread and a script runtime each, behind messages, and the
@@ -41,6 +42,7 @@ pub mod audio;
 pub mod catalog;
 pub mod device;
 pub mod error;
+pub mod grammar;
 pub mod hardware;
 pub mod js;
 pub mod ops;

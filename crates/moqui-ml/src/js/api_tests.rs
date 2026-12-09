@@ -338,6 +338,42 @@ fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
     );
 }
 
+/// A GGUF's quantized table, tied as an output head: the Embedding stays quantized whatever its `hold` (rows
+/// dequantized as looked up), and the head's `rows` copy its k-quant blocks as `Linear.rows` copies a q8_0 weight's.
+#[test]
+fn a_gguf_table_stays_quantized_as_an_embedding_and_a_head() {
+    use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
+    if !matches!(test_load().device, crate::tensor::Device::Cpu)
+        || crate::testdata::test_engine() != crate::device::Engine::Candle
+    {
+        return; // a GGUF's quantized weights are candle's
+    }
+    let scratch = crate::store::scratch::Scratch::new("js-gguf-table");
+    let values: Vec<f32> = (0..4 * 256).map(|i| ((i * 7 % 23) as f32 - 11.0) / 11.0).collect();
+    let table = candle_core::Tensor::from_vec(values, (4, 256), &candle_core::Device::Cpu).unwrap();
+    let q = QTensor::quantize(&table, GgmlDType::Q4K).unwrap();
+    let mut file = std::fs::File::create(scratch.path().join("m.gguf")).unwrap();
+    gguf_file::write(&mut file, &[], &[("emb.weight", &q)]).unwrap();
+    drop(file);
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    let r = js.text(
+        "const sd = ec.ml.load('m.gguf');
+         const emb = ec.ml.nn.Embedding(sd, 'emb', {hold: 'file'});
+         const plain = ec.ml.nn.Embedding(sd, 'emb');
+         const ids = ec.ml.tensor(new Uint32Array([3, 1]));
+         const e = emb.forward(ids);
+         const dense = sd.get('emb.weight').index_select(0, ids);
+         const head = ec.ml.nn.Linear(sd, 'emb');
+         const x = ec.ml.ones(1, 256);
+         const all = head.forward(x);
+         const rows = head.rows([3, 1]).forward(x);
+         JSON.stringify([sd.is_quantized('emb.weight'), emb.weight, e.shape, e.dtype,
+             e.sub(dense).abs().max().item(), plain.forward(ids).sub(e).abs().max().item(), head.weight, rows.shape,
+             rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 1, 1)], 1)).abs().max().item()])",
+    );
+    assert_eq!(r, r#"[true,null,[2,256],"float32",0,0,null,[1,2],0]"#);
+}
+
 /// `Linear.rows` on the test device (Burn's too): the rows selected where the weight is, with the bias's.
 #[test]
 fn linear_rows_select_on_the_test_device() {
@@ -463,9 +499,11 @@ fn kv_cache_grows_and_truncates() {
         "const c = new ec.ml.KVCache({dim: 2, max_len: 8});
          let kv; for (let i = 0; i < 3; i++) kv = c.append(ec.ml.full([1, 2, 1, 4], i), ec.ml.full([1, 2, 1, 4], -i));
          const copy = c.clone(); c.truncate(1);
-         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len])",
+         JSON.stringify([kv[0].shape, c.length, copy.length, copy.v.select(2, 2).sum().item(), c.max_len,
+           copy.capacity, copy.bytes])",
     );
-    assert_eq!(r, "[[1,2,3,4],1,3,-16,8]");
+    // the buffers' room (the first length, held to the maximum) and their bytes, keys and values
+    assert_eq!(r, "[[1,2,3,4],1,3,-16,8,8,512]");
 }
 
 #[test]
