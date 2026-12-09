@@ -102,15 +102,17 @@ const TTS: &str = r"
 ";
 
 /// A chat script: it answers with the newest message's words, a token each, keeps per conversation (`cache`) how
-/// many messages it has seen, and gives its context from its settings.
+/// many messages it has seen, and gives its context and tool format from its settings. To `deaf` it streams until it
+/// is interrupted, whatever its callback answers.
 const CHAT: &str = r"
 ;({
   load(weights, conf) { return {context: conf.max_tokens || 2048, seen: new Map()}; },
-  info(model) { return {context: model.context, template: 'chatml'}; },
+  info(model) { return {context: model.context, template: 'chatml', tool_format: 'llama3'}; },
   // the next caller gets the conversations it keeps
   reset(model) { return model; },
   generate(model, messages, opts, onToken) {
     const last = messages[messages.length - 1].content;
+    if (last === 'deaf') for (;;) onToken('x');
     const earlier = opts.cache ? model.seen.get(opts.cache) || 0 : 0;
     if (opts.cache) model.seen.set(opts.cache, messages.length);
     let text = '';
@@ -364,7 +366,27 @@ fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context()
             &within(),
         )
         .unwrap();
+    // the script ends the call itself and reports its use
     assert_eq!((got, reply.finish.as_str()), (2, "stop"));
+    assert!(reply.input > 0 && reply.output > 0 && !reply.estimated, "{reply:?}");
+    // one that does not is interrupted at the deadline: its use counted from what streamed, estimated
+    let mut got = 0;
+    let deaf = request(serde_json::json!([{"role": "user", "content": "deaf"}]), None);
+    let reply = engine
+        .chat(
+            &chat,
+            &deaf,
+            &mut |_| {
+                got += 1;
+                got < 3
+            },
+            &Call::within(Duration::from_millis(600)),
+        )
+        .unwrap();
+    assert_eq!((reply.finish.as_str(), reply.text.as_str()), ("stop", "xxx"));
+    assert!(reply.estimated && reply.output >= 3 && reply.input > 0, "{reply:?}");
+    // the tool format the script's info says
+    assert_eq!(engine.tool_format(&chat, &first, &within()).as_deref(), Some("llama3"));
     // a model of another mode does not chat
     scratch.downloaded("tiny-embed");
     let error = engine

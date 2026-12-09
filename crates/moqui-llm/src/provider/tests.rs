@@ -615,6 +615,38 @@ fn the_local_protocols_chat_mode_on_the_fake_engine() {
     assert_eq!(error.code.as_deref(), Some("failed"));
 }
 
+/// A usage the local protocol marks estimated (a chat its caller stopped and its script did not answer) reaches the
+/// reply as estimated, which the `LlmCall` keeps as `usageEstimated`.
+#[test]
+fn an_estimated_usage_event_marks_the_reply() {
+    use super::fake::FakeDecoder;
+    let target = target("local-estimated", ProtocolId::Local, "");
+    let read = |usage: Json| {
+        let mut decoder = FakeDecoder::default();
+        let mut events = Vec::new();
+        for data in [usage, json!({"type": "finish", "reason": "stop"})] {
+            let frame = sse::Frame {
+                event: None,
+                data: data.to_string(),
+                id: None,
+            };
+            decoder.frame(&frame, &mut events);
+        }
+        let mut assembler = Assembler::new();
+        for event in &events {
+            assembler.add(event);
+        }
+        assembler.finish(&target)
+    };
+    let estimated = read(json!({"type": "usage", "input": 40, "output": 3, "reasoning": 1, "estimated": true}));
+    assert!(estimated.usage_estimated);
+    assert_eq!(
+        (estimated.usage.input, estimated.usage.output, estimated.usage.reasoning),
+        (40, 3, 1)
+    );
+    assert!(!read(json!({"type": "usage", "input": 40, "output": 3})).usage_estimated);
+}
+
 #[test]
 fn the_fake_follows_the_request_and_streams_in_pieces() {
     let target = fake_target("fake-follow");

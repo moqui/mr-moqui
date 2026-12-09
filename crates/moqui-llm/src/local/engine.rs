@@ -302,6 +302,10 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok()?.context(model, call)
     }
 
+    fn tool_format(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<String> {
+        Self::engine(model).ok()?.tool_format(model, request, call)
+    }
+
     fn mode(&self, model: &ModelConf) -> Option<String> {
         Self::engine(model).ok()?.mode(model)
     }
@@ -374,6 +378,8 @@ pub struct BuiltIn {
     rows: RwLock<Rows>,
     /// When each model was last opened, for its own idle unload.
     used: Mutex<HashMap<String, Instant>>,
+    /// A chat model's tool format (its script's info) by what its session is made of ([`format_key`]).
+    formats: Mutex<HashMap<String, Option<String>>>,
     fetches: Arc<Mutex<HashMap<String, Fetching>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -415,6 +421,7 @@ impl BuiltIn {
             specs: Mutex::new(HashMap::new()),
             rows: RwLock::new(Arc::new(|_| None)),
             used: Mutex::new(HashMap::new()),
+            formats: Mutex::new(HashMap::new()),
             fetches: Arc::new(Mutex::new(HashMap::new())),
             stopping,
         }
@@ -1193,6 +1200,43 @@ impl LocalEngine for BuiltIn {
             _ => None,
         }
     }
+
+    /// The script's `info(model).tool_format`, asked once of a session of the model (on the request's affinity, so the
+    /// call goes on to the same one) and kept while the model's spec is the same.
+    fn tool_format(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<String> {
+        let key = format_key(&self.spec(model, Mode::Chat).ok()?);
+        if let Some(format) = lock(&self.formats).get(&key) {
+            return format.clone();
+        }
+        let session = self
+            .session_for(
+                model,
+                Mode::Chat,
+                Json::Object(serde_json::Map::new()),
+                call,
+                request.caller.as_deref(),
+                request.affinity.as_deref(),
+            )
+            .ok()?;
+        let Ok(Response::Info(info)) = session.call(Request::Info) else {
+            return None;
+        };
+        let format = info.get("tool_format").and_then(Json::as_str).map(str::to_string);
+        lock(&self.formats).insert(key, format.clone());
+        format
+    }
+}
+
+/// What a chat session's info depends on: its model, script, settings and files.
+fn format_key(spec: &ModelSpec) -> String {
+    format!(
+        "{}\n{}\n{}\n{:?}\n{:?}",
+        spec.id,
+        spec.script.display(),
+        spec.settings,
+        spec.files,
+        spec.file_sha256
+    )
 }
 
 impl BuiltIn {
@@ -1218,6 +1262,8 @@ impl BuiltIn {
         };
         let mut refused = false;
         let mut bound: Option<LocalError> = None;
+        let mut sent = String::new();
+        let mut pieces = 0u64;
         let result = run(&session, &self.stopping, generate, call, &mut |chunk| {
             let Chunk::Token { token } = chunk else {
                 return true;
@@ -1233,6 +1279,8 @@ impl BuiltIn {
                 Json::String(text) => text.clone(),
                 other => other.to_string(),
             };
+            sent.push_str(&text);
+            pieces += 1;
             if !on_text(&text) {
                 refused = true;
                 return false;
@@ -1245,11 +1293,20 @@ impl BuiltIn {
         match result {
             Ok(Response::Generated { result, .. }) => Ok(super::chat::reply_of(&result)),
             Ok(other) => Err(unexpected(model, &other)),
-            // the caller stopped it: what the script did after that is not an error of the call
-            Err(_) if refused => Ok(ChatReply {
-                finish: "stop".to_string(),
-                ..ChatReply::default()
-            }),
+            // the caller stopped it and the script did not answer (it ran to the deadline): not an error of the call, and
+            // its use counted here, estimated (the prompt at four characters a token, the reply at least a token a
+            // piece streamed), so the quotas see it
+            Err(_) if refused => {
+                let estimator = crate::tokens::Estimator::for_model(model);
+                Ok(ChatReply {
+                    finish: "stop".to_string(),
+                    input: estimator.tokens(&request.messages.to_string()),
+                    output: estimator.tokens(&sent).max(pieces),
+                    text: sent,
+                    estimated: true,
+                    ..ChatReply::default()
+                })
+            }
             Err(error) => Err(error),
         }
     }
@@ -1549,6 +1606,8 @@ fn run(
     call: &Call<'_>,
     on_chunk: &mut dyn FnMut(Chunk) -> bool,
 ) -> Result<Response, LocalError> {
+    // a chat script honours its callback's false and answers with its usage and its kept cache: asked, not interrupted
+    let ask = matches!(request, Request::Generate { .. });
     let result = std::thread::scope(|scope| {
         let (done, ended) = std::sync::mpsc::channel::<()>();
         if let Some(cancel) = call.cancel {
@@ -1570,7 +1629,11 @@ fn run(
             match event {
                 Event::Chunk(chunk) => {
                     if !on_chunk(chunk) {
-                        session.stop();
+                        if ask {
+                            session.ask_stop();
+                        } else {
+                            session.stop();
+                        }
                     }
                 }
                 Event::Done(done) => {

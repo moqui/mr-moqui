@@ -335,14 +335,34 @@ impl ModelRequest {
 /// A normalized event of a model's stream. Tool events carry the call's index within the reply.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProviderEvent {
-    Started { model: Option<String>, id: Option<String> },
-    Text { index: u32, delta: String },
-    Reasoning { delta: String },
+    Started {
+        model: Option<String>,
+        id: Option<String>,
+    },
+    Text {
+        index: u32,
+        delta: String,
+    },
+    Reasoning {
+        delta: String,
+    },
     Replay(ReplayItem),
-    ToolStart { index: u32, call_id: String, name: String },
-    ToolArgs { index: u32, delta: String },
-    ToolEnd { index: u32 },
+    ToolStart {
+        index: u32,
+        call_id: String,
+        name: String,
+    },
+    ToolArgs {
+        index: u32,
+        delta: String,
+    },
+    ToolEnd {
+        index: u32,
+    },
     Usage(Usage),
+    /// The usage reported is an estimate (the built-in engine's chat that its caller stopped and its script did not
+    /// answer).
+    UsageEstimated,
     Finish(Finish),
 }
 
@@ -367,6 +387,7 @@ impl ProviderEvent {
                 "output": usage.output,
                 "reasoning": usage.reasoning,
             }),
+            ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Finish(finish) => match finish.error() {
                 Some(error) => json!({
                     "type": "finish",
@@ -693,6 +714,8 @@ pub struct Reply {
     pub replay: Option<ReplayBag>,
     /// All attempts together.
     pub usage: Usage,
+    /// The last attempt's usage was an estimate ([`ProviderEvent::UsageEstimated`]).
+    pub usage_estimated: bool,
     /// The cost of all attempts, when the model has prices.
     pub cost: Option<Decimal>,
     pub finish: Finish,
@@ -720,6 +743,7 @@ impl Reply {
             cut_tool_calls: 0,
             replay: None,
             usage: Usage::default(),
+            usage_estimated: false,
             cost: None,
             finish: Finish::Empty,
             attempts: 0,
@@ -751,6 +775,7 @@ pub struct Assembler {
     tools: BTreeMap<u32, (String, String, String)>,
     replay: Vec<ReplayItem>,
     usage: Usage,
+    usage_estimated: bool,
     finish: Option<Finish>,
     text_deltas: u32,
 }
@@ -788,6 +813,7 @@ impl Assembler {
             ProviderEvent::ToolArgs { index, delta } => self.tools.entry(*index).or_default().2.push_str(delta),
             ProviderEvent::ToolEnd { .. } => {}
             ProviderEvent::Usage(usage) => self.usage = *usage,
+            ProviderEvent::UsageEstimated => self.usage_estimated = true,
             ProviderEvent::Finish(finish) => self.finish = Some(finish.clone()),
         }
     }
@@ -843,6 +869,7 @@ impl Assembler {
         reply.text = self.text;
         reply.reasoning = self.reasoning;
         reply.usage = self.usage;
+        reply.usage_estimated = self.usage_estimated;
         reply.text_deltas = self.text_deltas;
         if !self.replay.is_empty() {
             reply.replay = Some(ReplayBag {
@@ -1528,6 +1555,7 @@ fn exchange(
         record.error_text = Some(error.to_string());
     }
     record.usage = reply.usage;
+    record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
     if log_content && record.response_json.is_none() {
         record.response_json = Some(events_log.into_json());
     }

@@ -25,11 +25,15 @@
 //!   as the fake protocol's event stream (`started`, `text`, `reasoning`, `tool`, `args`, `tool_end`, `usage`,
 //!   `finish`), or a `local_error` event naming the [`LocalError`]'s code. The call's deadline and its abort (a cancel,
 //!   or the caller no longer reading) end the engine's call.
-//! - **Tool calls** ([`ToolText`]), per template family, as the endpoint protocols decode theirs: Hermes' and Qwen's
+//! - **Tool calls** ([`ToolText`]), per template family (the engine's [`LocalEngine::tool_format`], the script's
+//!   `info`), as the endpoint protocols decode theirs, and only when tools were offered: Hermes' and Qwen's
 //!   `<tool_call>{"name": ..., "arguments": ...}</tool_call>` anywhere in the reply (an unclosed one at the end read
-//!   too), and Llama 3's JSON reply (`<|python_tag|>`, or a reply that is a JSON object with `name` and `parameters`
-//!   or `arguments`, several separated by `;`), read only when tools were offered. A Qwen3 `<think>…</think>` is
-//!   reasoning. A call's arguments given as a JSON string are read as the object it holds.
+//!   too), and for Llama 3's format alone its JSON reply (`<|python_tag|>`, or a reply that is a JSON object with a
+//!   `name` that is an offered tool's and `parameters` or `arguments`, several separated by `;`). A reply of JSON that
+//!   is not such a call is text. A Qwen3 `<think>…</think>` is reasoning. A call's arguments given as a JSON string are
+//!   read as the object it holds.
+//! - **Usage**: the script's prompt, cached, reply and reasoning tokens; when the caller stopped the reply and the
+//!   script did not answer, the engine's count of what streamed, sent as estimated (`LlmCall.usageEstimated`).
 
 use std::io::Read;
 use std::sync::mpsc;
@@ -157,11 +161,32 @@ enum State {
     Json,
 }
 
+/// How a template family writes tool calls (a chat script's `info(model).tool_format`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolFormat {
+    /// `<tool_call>` tags (Hermes, Qwen); also taken for a family the engine could not tell.
+    Hermes,
+    /// Llama 3's JSON reply.
+    Llama3,
+}
+
+impl ToolFormat {
+    /// The format a script names (`llama3`), Hermes' otherwise.
+    pub fn of(name: Option<&str>) -> ToolFormat {
+        match name {
+            Some("llama3") => ToolFormat::Llama3,
+            _ => ToolFormat::Hermes,
+        }
+    }
+}
+
 /// Reads a chat model's text into text, reasoning and tool calls as it streams, holding back what could be the start
 /// of a tag.
 #[derive(Debug)]
 pub struct ToolText {
-    tools: bool,
+    format: ToolFormat,
+    /// The offered tools' names (none: no call is read).
+    tools: Vec<String>,
     state: State,
     buffer: String,
     /// Whitespace held until text follows (dropped before a call and at the end).
@@ -174,9 +199,11 @@ pub struct ToolText {
 }
 
 impl ToolText {
-    /// `tools`: whether tools were offered (a Llama 3 JSON reply is read as calls only then).
-    pub fn new(tools: bool) -> Self {
+    /// `tools`: the names of the tools offered; calls are read only when there are some, and a Llama 3 JSON reply only
+    /// of `format` [`ToolFormat::Llama3`] and naming one of them.
+    pub fn new(format: ToolFormat, tools: Vec<String>) -> Self {
         Self {
+            format,
             tools,
             state: State::Start,
             buffer: String::new(),
@@ -269,20 +296,30 @@ impl ToolText {
                     if trimmed.is_empty() {
                         return;
                     }
-                    if self.tools && (trimmed.starts_with('{') || trimmed.starts_with(PYTHON_TAG)) {
-                        let body = trimmed.strip_prefix(PYTHON_TAG).unwrap_or(trimmed).to_string();
+                    let json_calls = self.format == ToolFormat::Llama3 && !self.tools.is_empty();
+                    if json_calls && trimmed.starts_with(PYTHON_TAG) {
+                        // a python tag starts a call: what follows is never text
+                        self.buffer = trimmed.strip_prefix(PYTHON_TAG).unwrap_or(trimmed).to_string();
+                        self.state = State::Json;
+                        return;
+                    }
+                    if json_calls && trimmed.starts_with('{') {
+                        let body = trimmed.to_string();
                         self.buffer = body;
                         self.state = State::Json;
                         return;
                     }
-                    if !end && (PYTHON_TAG.starts_with(trimmed) && self.tools) {
+                    if !end && json_calls && PYTHON_TAG.starts_with(trimmed) {
                         return;
                     }
                     self.state = State::Text;
                 }
                 State::Text => {
+                    let calls = self.format == ToolFormat::Hermes && !self.tools.is_empty();
+                    let tags: &[&str] = if calls { &[TOOL_OPEN, THINK_OPEN] } else { &[THINK_OPEN] };
                     let found = [(TOOL_OPEN, State::Call), (THINK_OPEN, State::Think)]
                         .into_iter()
+                        .filter(|(tag, _)| tags.contains(tag))
                         .filter_map(|(tag, next)| self.buffer.find(tag).map(|at| (at, tag, next)))
                         .min_by_key(|(at, _, _)| *at);
                     if let Some((at, tag, next)) = found {
@@ -296,11 +333,7 @@ impl ToolText {
                         self.state = next;
                         continue;
                     }
-                    let keep = if end {
-                        0
-                    } else {
-                        partial_tag(&self.buffer, &[TOOL_OPEN, THINK_OPEN])
-                    };
+                    let keep = if end { 0 } else { partial_tag(&self.buffer, tags) };
                     let emit = self.buffer.len() - keep;
                     if emit > 0 {
                         let piece: String = self.buffer.drain(..emit).collect();
@@ -360,7 +393,8 @@ impl ToolText {
         }
     }
 
-    /// A Llama 3 reply of one or more calls (separated by `;` or whitespace); false when it is not that.
+    /// A Llama 3 reply of one or more calls of offered tools (separated by `;` or whitespace); false when it is not
+    /// that (a JSON answer, a name no tool has).
     fn json_calls(&mut self, body: &str, out: &mut Vec<Piece>) -> bool {
         let mut pieces = Vec::new();
         let mut rest = body.trim();
@@ -369,6 +403,9 @@ impl ToolText {
             let Some(Ok(value)) = values.next() else { return false };
             let used = values.byte_offset();
             let Some(piece) = call_of(&value) else { return false };
+            if !matches!(&piece, Piece::Call { name, .. } if self.tools.contains(name)) {
+                return false;
+            }
             pieces.push(piece);
             rest = rest[used..].trim_start().trim_start_matches(';').trim_start();
         }
@@ -496,12 +533,19 @@ fn run(
 ) {
     let cancel = CancelToken::new();
     let call = Call::new(Some(Instant::now() + timeout), Some(&cancel));
-    let tools = request
+    let tools: Vec<String> = request
         .options
         .get("tools")
         .and_then(Json::as_array)
-        .is_some_and(|tools| !tools.is_empty());
-    let mut parser = ToolText::new(tools);
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool.get("function").unwrap_or(tool).get("name")?.as_str())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut parser: Option<ToolText> = None;
     let mut next_call = 0u32;
     let call_ids = format!(
         "{:x}",
@@ -530,6 +574,13 @@ fn run(
             }
         });
         let result = super::with_permit(&call, || {
+            // the family's format, known before the reply streams (no tools: none needed)
+            let format = if tools.is_empty() {
+                ToolFormat::Hermes
+            } else {
+                ToolFormat::of(engine.tool_format(model, request, &call).as_deref())
+            };
+            let parser = parser.insert(ToolText::new(format, tools.clone()));
             engine.chat(
                 model,
                 request,
@@ -551,13 +602,19 @@ fn run(
     match result {
         Ok(reply) => {
             let mut pieces = Vec::new();
-            parser.finish(&mut pieces);
+            let calls = match parser.as_mut() {
+                Some(parser) => {
+                    parser.finish(&mut pieces);
+                    parser.calls()
+                }
+                None => 0,
+            };
             bytes.extend(piece_events(pieces, &mut next_call, &call_ids));
             bytes.extend(event(
                 &json!({"type": "usage", "input": reply.input, "cached_input": reply.cached,
-                "cache_write": 0, "output": reply.output, "reasoning": 0}),
+                "cache_write": 0, "output": reply.output, "reasoning": reply.reasoning, "estimated": reply.estimated}),
             ));
-            let finish = if parser.calls() > 0 && reply.finish == "stop" {
+            let finish = if calls > 0 && reply.finish == "stop" {
                 "tool_calls"
             } else {
                 reply.finish.as_str()
@@ -625,6 +682,8 @@ pub fn reply_of(result: &Json) -> ChatReply {
         input: count("/usage/input"),
         cached: count("/usage/cached"),
         output: count("/usage/output"),
+        reasoning: count("/usage/reasoning"),
+        estimated: false,
         first_token_ms: result.pointer("/timings/first_token_ms").and_then(Json::as_u64),
     }
 }

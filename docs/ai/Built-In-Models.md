@@ -146,8 +146,10 @@ pinned revision with only the files its script reads:
   (`tokenizer_config.json`'s or `chat_template.jinja`; or the `chat_template` setting). The script's header is the
   reference:
   - **The prompt** is the template's rendering of the messages (Hugging Face's: an assistant's `tool_calls`, a tool's
-    result) with the tools and `enable_thinking`; a `<|…|>` in a message's text is made ordinary text first, so a
-    document cannot close a turn. It ends at an end token (the config's, `generation_config.json`'s and the family's:
+    result) with the tools and `enable_thinking`; every added token's text (the vocabulary's control and user-defined
+    tokens: `<|im_end|>`, and Qwen's `<tool_call>`, `<tool_response>` and `<think>`, which match anywhere) in a user,
+    system or tool message, in the tools and in an assistant's call arguments is made ordinary text first, so a
+    document cannot close a turn or forge a call; an assistant's own text is left as the model wrote it. It ends at an end token (the config's, `generation_config.json`'s and the family's:
     `<|im_end|>`, `<|eot_id|>`, ...), a stop string (never streamed), `max_tokens` new tokens (1024 by default) or
     the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. Sampling is the
     catalog's settings (Qwen3's non-thinking ones), each overridable by an option; `seed` makes it reproducible.
@@ -157,13 +159,18 @@ pinned revision with only the files its script reads:
     schema holds the whole reply the same way. The `local` protocol reads the calls out of the text (below).
   - **The cache between turns.** A call with the conversation's key keeps its key/value cache in the session, and the
     next turn computes only the tokens past the longest prefix it shares with what the cache holds (the history up to
-    the new messages; where the template rewrites an old turn, as Qwen3's drops its thinking, from there). The kept
-    caches hold at most one context's tokens together, the least recently used dropped first, and go with the session
-    (`ml@idle-unload-minutes`). A conversation's next turn goes to the session that kept it (the engine's affinity,
-    waiting up to 2 s for it to finish its release).
+    the new messages; where the template rewrites an old turn, as Qwen3's renders an earlier reply without the
+    generation prompt's empty think block, from there), appending over the rest in the same buffers. The kept caches
+    are counted in the bytes of their buffers, the running conversation's included, within the model's working
+    memory less 256 MiB (at least one context; the `cache_bytes` setting), the least recently used dropped first; at
+    most `max_conversations` (8), each dropped once idle `cache_idle_minutes` (30); they go with the session
+    (`ml@idle-unload-minutes`), and `info` reports them. A conversation's next turn goes to the session that kept it
+    (the engine's affinity: a session remembers every conversation it served; waiting up to 2 s for it to finish its
+    release).
   - **Its memory** beyond the weights is the key/value cache at f32: 224 KiB a token for the 1.7B (28 layers, 8
     key/value heads of 128), 288 KiB for the 4B, so 1.8 and 2.3 GiB at 8192 tokens, and up to half again while a
-    buffer grows; the catalog's `working_memory_mb` (3072 and 3584) covers it. A larger `contextLength` needs a larger
+    buffer grows, with the kept conversations within the rest; the catalog's `working_memory_mb` (3072 and 3584)
+    covers it. A larger `contextLength` needs a larger
     `working_memory_mb`.
   - Measured (`cargo test -p moqui-ml --test chat -- --ignored`, debug build at opt-level 3, Ryzen 9 9900X CPU,
     2026-12-09): Qwen3-1.7B Q8_0's logits within 1.05 of transformers' on the dequantized weights at every position
@@ -294,9 +301,9 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
 3. The script is evaluated; its value is an object of functions, as a script module is written.
 4. The catalog's SHA-256 of each file is checked first (once per file identity, so a file copied in by hand is
    checked before its first use), and a script confirmed by an admin must still have its confirmed SHA-256.
-5. `load(weights, conf)` runs once, with `weights` as `{dir, files: {"<path>": "<absolute path>"}}` (the model's
-   directory and its files by the catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` may open, only inside
-   `dir`) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
+5. `load(weights, conf)` runs once, with `weights` as `{dir, files: {"<path>": "<absolute path>"}, working_bytes}`
+   (the model's directory and its files by the catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` may open,
+   only inside `dir`, and the working memory its admission counted) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
    the session lives.
 
 **Weights are shared by every session.** The weight cache keys a load by its files (path, size, modified time and a
@@ -320,7 +327,7 @@ has returned. The contracts:
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})` → `{language, segments: [{start, end, text, words}]}`; `open(model, opts)` → `{push(pcm) → partial, finish() → final}` | PCM in as a `Float32Array`, or an `Int16Array` when given as 16-bit samples |
 | `tts` | `voices(model)`; `speak(model, text, {voice, rate}, onFrame)`, `onFrame(pcm24k, timings)` per chunk | each frame streams back (an `Int16Array` frame is made [-1, 1]); `onFrame` answers `false` once the caller stops or goes away |
 | `vad` | `open(model)` → `{push(pcm) → [{speech, start, end}]}` | |
-| `chat` | `info(model)` → `{context, template}`; `generate(model, messages, opts, onToken)` | each token streams back; `onToken` answers `false` on a stop |
+| `chat` | `info(model)` → `{context, template, tool_format}`; `generate(model, messages, opts, onToken)` | each token streams back; `onToken` answers `false` on a stop, and the script ends the call with its answer (a stop the caller asks of a chat interrupts nothing) |
 
 A contract function may be `async`; its promise is settled before the response. A failure stays in its session:
 
@@ -407,12 +414,17 @@ catalogs; one that does not start is logged, and local models answer `notBuiltIn
   request becomes the chat script's messages, tools and options (`max_tokens` the request's output limit, else the
   model's; `enable_thinking` for a reasoning level of medium or more unless the model's `api-config` says; a response
   schema as `schema`; the user and the conversation as `cache`), the call runs on a thread of its own within the
-  engine's permits, and its text streams back as the facade's events: text, `<think>` as reasoning, and tool calls
-  read per template family (`<tool_call>{json}</tool_call>`, an unclosed one at the end too; Llama 3's JSON reply,
-  only when tools were offered; arguments given as a JSON string read as their object). An engine's refusal is an
-  error of its code (`notBuiltIn`, `notDownloaded`, `invalid`), not retried; its failure is a server error. The
-  context the model runs with (its `contextLength`, else 8192, held to its file's) is reported to `probe#Model` as a
-  local server's is. `fake:chat` is the fake engine's chat; any other fake name is the scripted fake protocol.
+  engine's permits, and its text streams back as the facade's events: text, `<think>` as reasoning, and tool calls,
+  only when tools were offered, read per the template family the script's `info` names (`<tool_call>{json}</tool_call>`,
+  an unclosed one at the end too; for Llama 3's family alone its JSON reply naming an offered tool, so a JSON answer
+  is text; arguments given as a JSON string read as their object). The usage is the script's (the prompt, the cached
+  part, the reply and its reasoning); a reply the caller stops ends in the script, which reports its usage and keeps
+  its cache, and one the script does not end is counted from what streamed and logged as estimated. An engine's
+  refusal is an error of its code (`notBuiltIn`, `notDownloaded`, `invalid`), not retried; its failure is a server
+  error. The context the model runs with (its `contextLength`, else 8192, held to its file's) is reported to
+  `probe#Model` as a local server's is. `fake:chat` is the fake engine's chat; any other fake name is the scripted
+  fake protocol. The gateway's `/chat/completions` does not serve a chat model on the built-in engine yet (open:
+  [Gateway](Gateway.md)); its features and Assist do.
 - **Not downloaded.** A model whose files are not all in the store (by size; the hashes are checked before the first
   load) answers `notDownloaded`, which callers see as a model not configured. By `ml@download`:
   - `ask`: the answer names `moqui models fetch <id>`;

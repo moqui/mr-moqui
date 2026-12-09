@@ -224,7 +224,9 @@ pub struct ChatRequest {
 }
 
 /// What a chat model answered: its text (tool calls in it as the model wrote them), why it ended (`stop`, `length`,
-/// `context_overflow`) and the tokens of the prompt, of those its kept cache already had, and of the reply.
+/// `context_overflow`) and the tokens of the prompt, of those its kept cache already had, of the reply and of its
+/// reasoning (part of the reply); `estimated` when the script did not report them (a call interrupted after its caller
+/// stopped it) and they were counted from the text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatReply {
     pub text: String,
@@ -232,6 +234,8 @@ pub struct ChatReply {
     pub input: u64,
     pub cached: u64,
     pub output: u64,
+    pub reasoning: u64,
+    pub estimated: bool,
     pub first_token_ms: Option<u64>,
 }
 
@@ -414,6 +418,13 @@ pub trait LocalEngine: Send + Sync {
             "model {} cannot chat on this engine",
             model.id
         )))
+    }
+
+    /// How chat model `model` writes tool calls here (`hermes`: `<tool_call>` tags; `llama3`: a JSON reply), as its
+    /// script's `info(model).tool_format` says, known before its reply streams; `None` when the engine cannot tell.
+    /// May load the model (on the session `request`'s affinity would take).
+    fn tool_format(&self, _model: &ModelConf, _request: &ChatRequest, _call: &Call<'_>) -> Option<String> {
+        None
     }
 
     /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`), when the engine knows it.

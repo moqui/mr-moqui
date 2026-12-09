@@ -402,7 +402,13 @@ impl LocalEngine for FakeEngine {
             input,
             cached,
             first_token_ms: Some(0),
+            ..ChatReply::default()
         })
+    }
+
+    /// The `tool_format` of its api-config (`llama3`), else Hermes' tags.
+    fn tool_format(&self, model: &ModelConf, _request: &ChatRequest, _call: &Call<'_>) -> Option<String> {
+        Some(config_text(model, "tool_format").unwrap_or_else(|| "hermes".to_string()))
     }
 
     /// `fake:<mode>`'s mode, `chat` for `fake:chat`.
