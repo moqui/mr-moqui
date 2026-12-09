@@ -48,7 +48,12 @@
 //   model's working memory, `weights.working_bytes`, less 256 MiB for the rest, and never less than one context),
 //   the least recently used dropped first, before a turn makes room for its own and after it; at most
 //   `max_conversations` of them (8), each dropped once idle for `cache_idle_minutes` (30). They go with the session
-//   (`ml@idle-unload-minutes`); `reset` keeps them.
+//   (`ml@idle-unload-minutes`); `reset` keeps them. With `cache_whole` (the gateway's, for callers outside), `cache`
+//   names a caller's namespace of several kept caches, and one is taken only by a prompt that starts with all of its
+//   messages as the template renders them (without the generation prompt): then the generation prompt's tokens are
+//   reused too, and its reply's only when the whole reply follows. A prompt that shares only part of another
+//   conversation (the same system message and first question, then a guess at what came next) reuses nothing of it,
+//   so `cached_tokens` and the time to the first token tell a caller nothing it did not send itself.
 // - **Untrusted text.** An added token's text in a message (`<|im_end|>`, or Qwen's `<tool_response>` and `<think>`,
 //   which are added tokens matched anywhere in the text) would otherwise be read as the token: in user, system and
 //   tool messages, in the tools' names, descriptions and schemas and in an assistant's tool call arguments, each has
@@ -216,12 +221,17 @@ function neutral_message(model, m, all) {
     return Object.assign({}, m, {tool_calls: neutral(model, m.tool_calls)})
 }
 
-function prompt_of(model, messages, tools, thinking, all) {
+function prompt_of(model, messages, tools, thinking, all, base) {
     const safe = messages.map(m => neutral_message(model, m, all))
     const opts = {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token}
     if (tools && tools.length) opts.tools = neutral(model, tools)
     const text = ec.ml.chat_template(model.template, safe, opts)
-    return {text, ids: model.tok.encode(text, {add_special_tokens: false})}
+    const ids = model.tok.encode(text, {add_special_tokens: false})
+    if (!base) return {text, ids}
+    // the messages alone (no generation prompt): the part of the prompt a later turn starts with
+    const messages_only = ec.ml.chat_template(model.template, safe, Object.assign({}, opts, {add_generation_prompt: false}))
+    const head = model.tok.encode(messages_only, {add_special_tokens: false})
+    return {text, ids, base: common_prefix(head, ids)}
 }
 
 function common_prefix(a, b) {
@@ -239,6 +249,25 @@ function take_cache(model, key, ids) {
     if (kept) model.conversations.delete(key)
     if (!kept) return {cache: T.new_cache(model.tf, model.context), common: 0}
     const common = Math.min(common_prefix(kept.ids, ids), ids.length - 1)
+    for (const layer of kept.cache.layers) layer.truncate(common, {in_place: true})
+    kept.cache.length = common
+    return {cache: kept.cache, common}
+}
+
+// `cache_whole`'s take: the namespace's kept cache whose messages (`base` tokens) all start `ids`, the longest such,
+// cut to them, the generation prompt after them, and its reply only when all of the reply follows; or a fresh cache.
+function take_whole_cache(model, ns, ids) {
+    let found = null
+    for (const [k, entry] of model.conversations) {
+        if (entry.ns !== ns || entry.base > ids.length - 1) continue
+        if (common_prefix(entry.ids.subarray(0, entry.base), ids) < entry.base) continue
+        if (!found || entry.base > found[1].base) found = [k, entry]
+    }
+    if (!found) return {cache: T.new_cache(model.tf, model.context), common: 0}
+    const [k, kept] = found
+    model.conversations.delete(k)
+    const shared = common_prefix(kept.ids, ids)
+    const common = Math.min(shared >= kept.ids.length ? kept.ids.length : Math.min(shared, kept.prompt), ids.length - 1)
     for (const layer of kept.cache.layers) layer.truncate(common, {in_place: true})
     kept.cache.length = common
     return {cache: kept.cache, common}
@@ -281,15 +310,20 @@ function trim_caches(model, active, room) {
     }
 }
 
-// Keeps `cache` (holding `ids`) for `key`, the most recent, within the budget.
-function keep_cache(model, key, cache, ids) {
+// Keeps `cache` (holding `ids`) for `key`, the most recent, within the budget; with `whole` (`{ns, base, prompt}`)
+// as one more of the namespace `key`'s caches.
+function keep_cache(model, key, cache, ids, whole) {
     const bytes = cache_bytes_of(cache)
     let capacity = 0
     for (const layer of cache.layers) capacity = Math.max(capacity, layer.capacity)
     if (capacity > 0) model.position_bytes = bytes / capacity
     if (!key) return
     trim_caches(model, bytes, 1)
-    if (bytes <= cache_budget(model)) model.conversations.set(key, {cache, ids, bytes, used: Date.now()})
+    if (bytes > cache_budget(model)) return
+    if (whole) {
+        model.kept_seq = (model.kept_seq || 0) + 1
+        model.conversations.set(`${key}\u0000${model.kept_seq}`, Object.assign({cache, ids, bytes, used: Date.now()}, whole))
+    } else model.conversations.set(key, {cache, ids, bytes, used: Date.now()})
 }
 
 // Runs `ids` through the model over `cache` in pieces of `chunk`, giving the last position's logits `(vocab,)`.
@@ -317,7 +351,8 @@ function generate(model, messages, opts, onToken) {
     const started = Date.now()
     const tools = Array.isArray(o.tools) ? o.tools : []
     const thinking = pick("enable_thinking", o, c, false)
-    const prompt = prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true)
+    const whole = o.cache_whole === true && typeof o.cache === "string" && o.cache !== ""
+    const prompt = prompt_of(model, messages || [], tools, thinking, o.neutral_assistant === true, whole)
     const ids = prompt.ids
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const sampling = {
@@ -340,7 +375,7 @@ function generate(model, messages, opts, onToken) {
     const room = Math.min(max_new, model.context - ids.length)
 
     expire_caches(model)
-    const {cache, common} = take_cache(model, key, ids)
+    const {cache, common} = whole ? take_whole_cache(model, key, ids) : take_cache(model, key, ids)
     // room for this turn's buffers (twice what it will hold, at most the context) before it allocates them
     trim_caches(model, model.position_bytes * Math.min(model.context, 2 * (ids.length + room)), 0)
     const fed = Array.from(ids)
@@ -433,7 +468,7 @@ function generate(model, messages, opts, onToken) {
     if (stopped) finish = "stop"
     // the end: what is left, a broken character included
     emit(text.length)
-    keep_cache(model, key, cache, Int32Array.from(fed))
+    keep_cache(model, key, cache, Int32Array.from(fed), whole ? {ns: key, base: prompt.base, prompt: ids.length} : null)
     const decode_ms = Date.now() - started - prefill_ms
     return result(text, finish, common, generated.length, Math.min(reasoning, generated.length), {
         prefill_ms,

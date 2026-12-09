@@ -184,6 +184,16 @@ pub trait TranscribeStream: Send {
     /// The engine's error, or `call`'s bound; the stream is not usable after one.
     fn push(&mut self, pcm16k: &[f32], call: &Call<'_>) -> Result<Option<String>, LocalError>;
 
+    /// The text of the audio pushed so far, worked out now: the speaker has paused, so a `finish` with no more audio
+    /// has nothing left to do. By default a push of no audio, which a model script takes as this.
+    ///
+    /// # Errors
+    ///
+    /// As [`TranscribeStream::push`].
+    fn partial(&mut self, call: &Call<'_>) -> Result<Option<String>, LocalError> {
+        self.push(&[], call)
+    }
+
     /// The end of the audio: the final transcript.
     ///
     /// # Errors

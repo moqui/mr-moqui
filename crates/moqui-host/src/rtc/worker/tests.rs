@@ -544,13 +544,13 @@ fn each_sentence_and_turn_is_metered_and_a_spent_quota_is_refused() {
             (
                 "fake:stt".to_string(),
                 SpeechUse::Heard {
-                    audio_ms: 1_100,
+                    audio_ms: 700,
                     chars: HEARD.len()
                 },
                 true
             ),
         ],
-        "a call per sentence and per turn (the turn's audio from its start to the pause that ended it)"
+        "a call per sentence and per turn (the turn's audio from its start to 200 ms into the pause that ended it)"
     );
     // spent mid-session: a say and a turn are refused, and nothing more is metered
     meter.spent.store(true, Ordering::SeqCst);
@@ -705,13 +705,40 @@ fn a_slow_model_s_backlog_of_pushes_goes_as_one() {
     let pushes = lock(&pushes).clone();
     assert_eq!(
         pushes.iter().sum::<usize>(),
-        55 * 320,
-        "all of the turn, from its start to the pause's end"
+        35 * 320,
+        "the turn from its start to 200 ms into the pause; the rest of the pause is held back"
     );
+    assert_eq!(pushes.last(), Some(&0), "then the text asked for at the pause: {pushes:?}");
     assert!(
         pushes.len() < 11,
         "11 pushes of 100 ms joined while the model was busy: {pushes:?}"
     );
+}
+
+/// At 200 ms into a pause the stream is asked for its text, so the turn's end (600 ms in) finds it done; when the
+/// speaker goes on, the quiet held back since is pushed with what follows, and the next pause asks again.
+#[test]
+fn a_pause_asks_for_the_text_and_holds_back_the_quiet_until_the_speaker_goes_on() {
+    let pushes = Arc::new(Mutex::new(Vec::new()));
+    let mut bridge = start_on(Arc::new(Scripted {
+        pushes: Arc::clone(&pushes),
+        panics: false,
+    }));
+    take_until(&mut bridge, Duration::from_secs(5), is("session.ready"));
+    send_frames(&mut bridge, 25, true);
+    send_frames(&mut bridge, 15, false);
+    send_frames(&mut bridge, 10, true);
+    send_frames(&mut bridge, 35, false);
+    let got = take_until(&mut bridge, Duration::from_secs(5), is("turn.final"));
+    assert_eq!(event(&got, "turn.final")["text"], "slow");
+    let pushes = lock(&pushes).clone();
+    assert_eq!(
+        pushes.iter().sum::<usize>(),
+        (25 + 15 + 10 + 10) * 320,
+        "the first pause whole (the speaker went on), the second to 200 ms: {pushes:?}"
+    );
+    assert_eq!(pushes.iter().filter(|n| **n == 0).count(), 2, "asked at each pause: {pushes:?}");
+    assert_eq!(pushes.last(), Some(&0));
 }
 
 #[test]

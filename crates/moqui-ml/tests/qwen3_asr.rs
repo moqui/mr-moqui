@@ -750,6 +750,21 @@ fn a_stream_gives_partials_at_most_once_a_second_commits_past_its_cap_and_holds_
     open_stream(&session, json!({}));
     assert!(push(&session, &pcm[..4000]).text.is_none());
     assert_eq!(finish(&session).text.as_deref(), Some("hello world"));
+    // a push of no audio asks for the partial now (the speech worker's, when its speaker pauses): 1.5 s pushed (a
+    // partial at 1 s), the empty push's partial covers all 1.5 s, and finish with nothing since gives that transcript
+    open_stream(&session, json!({}));
+    for piece in pcm[..24000].chunks(1600) {
+        push(&session, piece);
+    }
+    assert_eq!(push(&session, &pcm[..0]).text.as_deref(), Some("hello world"));
+    let t = finish(&session);
+    assert_eq!(t.segments.last().map(|s| s.end), Some(1.5), "{t:?}");
+    assert_eq!(t, transcribe(&session, &pcm[..24000], None));
+    // with nothing new since the last partial, a push of no audio computes nothing
+    open_stream(&session, json!({}));
+    assert_eq!(push(&session, &pcm[..16000]).text.as_deref(), Some("hello world"));
+    assert!(push(&session, &pcm[..0]).text.is_none());
+    finish(&session);
     drop(session);
 
     // past stream_max_seconds the audio before the quietest point is committed as a segment and dropped

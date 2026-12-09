@@ -60,6 +60,8 @@
 //   where the reference decodes them to text and its prompt is tokenized again.
 // - A partial waits for at least as much new audio as the last one took to compute, so pushes never back up behind a
 //   slow device.
+// - A push of no audio asks for the partial now, whatever came since the last one (the speech worker's, when its
+//   speaker pauses): `finish` with no audio after it then gives that text without computing it again.
 // - Past `stream_max_seconds` (15 s, at least 2 s) the audio before the quietest 100 ms of the window's last 10 s is
 //   transcribed as a final segment, by itself, and dropped, so a stream holds at most that much audio; a partial of what
 //   is left follows at once. The committed text can differ from what the partials showed for that audio (it is
@@ -543,7 +545,9 @@
 
         return {
             push(pcm) {
-                append(pcm)
+                // a push of no audio asks for the text now (the speaker paused), so a finish with nothing new reuses it
+                const now = pcm.length === 0
+                if (!now) append(pcm)
                 let changed = false
                 while (s.len > model.stream_max) {
                     commit()
@@ -551,7 +555,7 @@
                 }
                 // at least partial_ms of new audio, and as much as the last partial took to compute
                 const wanted = Math.max(model.partial, Math.round((s.took * RATE) / 1000))
-                if (s.len >= MIN_SAMPLES && (changed || s.since >= wanted)) {
+                if (s.len >= MIN_SAMPLES && (changed || s.since >= wanted || (now && s.since > 0))) {
                     s.current = current()
                     changed = true
                 }

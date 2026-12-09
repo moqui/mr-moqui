@@ -130,15 +130,16 @@ through the protocol's own open, so the endpoint's slot, the engine's permits an
 `presence_penalty`, `frequency_penalty`, `logit_bias` and Responses' `truncation` are taken and not applied;
 `logprobs` and `top_logprobs` are 400 (the engine gives none).
 
-**The key/value cache is kept per conversation.** The chat script keeps a conversation's computed prompt and reply by
-its `cache` key and reuses the part a next request shares with it, which shows in `cached_tokens` and in the time to
-the first token. So that one conversation never learns of another's, the key is the caller's user and client and a hash
-of the conversation: of the request's `prompt_cache_key` when it gives one (1 to 128 of `A-Z a-z 0-9 _ - . : @ / + =`,
-else 400), else of its stable start (the messages up to and with the first user message: the system message(s) and
-the first question), and of its `user`. A conversation's next turn reuses its own cache; another conversation of the
-same client (a proxy for many end users, an agent's other tasks) starts its own. Two conversations that start alike
-(the same system message and first question) share one, so a proxy that serves several end users sends each one's
-`prompt_cache_key` (or `user`), as it would to OpenAI; one `prompt_cache_key` for many end users shares their cache.
+**The key/value cache is kept per conversation.** The chat script keeps a conversation's computed prompt and reply,
+and reuses them for the next request that carries all of that conversation's messages: its next turn computes only
+the new messages, which shows in `cached_tokens` and in the time to the first token. The caches are kept in the
+caller's namespace (its user and client, and the request's `prompt_cache_key`, 1 to 128 of `A-Z a-z 0-9 _ - . : @ /
++ =` else 400, or its `user`), several conversations in each. A request reuses a kept cache only when its prompt
+starts with all of that conversation's messages, then the generation prompt's tokens, and the reply's only when all
+of the reply follows. Another conversation that starts the same way (the same system message and first question)
+and guesses at what was said next reuses nothing of it, so nothing tells one end user of a proxy what another wrote
+or was told. A `prompt_cache_key` or `user` keeps a proxy's end users in namespaces of their own, as with OpenAI;
+without one they share the namespace, never a conversation's cache.
 
 **Bounds**: at most 2,048 messages and 1 MiB of prompt text, 128 tools, a tool or a schema at most 64 KiB of JSON and
 16 deep (as are a call's arguments sent back) and with no object of more than 64 required properties (the most the

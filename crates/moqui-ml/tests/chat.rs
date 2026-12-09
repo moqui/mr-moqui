@@ -616,6 +616,47 @@ fn the_cache_between_turns_computes_only_the_new_tokens_and_answers_the_same() {
     assert_eq!(other["text"], two["text"]);
 }
 
+/// `cache_whole` (the gateway's): a namespace keeps several conversations, and one's cache is reused only by a prompt
+/// with all of its messages: its next turn, never another conversation that starts as it did and guesses on.
+#[test]
+fn a_whole_cache_is_reused_only_by_a_prompt_with_all_of_its_messages() {
+    let dir = scratch("cache-whole");
+    chat_model(&dir, false);
+    let engine = engine(common::tiny_device());
+    let session = engine
+        .open(&chat_spec(&dir, json!({})), "test", json!({}))
+        .expect("open");
+    let opts = json!({"temperature": 0, "max_tokens": 8, "cache": "caller", "cache_whole": true});
+    let cached = |messages: Value| {
+        let (_, result) = generate(&session, messages, opts.clone());
+        (result["usage"]["cached"].as_u64().unwrap(), result)
+    };
+    let system = json!({"role": "system", "content": "be brief"});
+    let (none, one) = cached(json!([system, user("what is the weather")]));
+    assert_eq!(none, 0);
+    let reply = one["text"].as_str().unwrap().to_string();
+    // another conversation of the caller, the same system message and another question: nothing of the first
+    let (other, _) = cached(json!([system, user("what is the time")]));
+    assert_eq!(other, 0, "another conversation");
+    // the first conversation's next turn: its messages, then the generation prompt's tokens
+    let next = json!([system, user("what is the weather"), {"role": "assistant", "content": reply}, user("and tomorrow")]);
+    let (reused, two) = cached(next.clone());
+    let first_input = one["usage"]["input"].as_u64().unwrap();
+    assert!(reused + 3 >= first_input && reused < two["usage"]["input"].as_u64().unwrap(), "{reused}: {two}");
+    // a guess at what the first conversation said next (its start, then a reply and a question of the guesser's):
+    // its cache is now the second turn's, which the guess does not have whole, so nothing is reused
+    let guess = json!([system, user("what is the weather"), {"role": "assistant", "content": "sunny"}, user("and today")]);
+    let (guessed, _) = cached(guess);
+    assert_eq!(guessed, 0, "a guess at another conversation's turn");
+    // the conversation goes on with its own cache, kept beside the others
+    let reply_two = two["text"].as_str().unwrap().to_string();
+    let mut third = next.as_array().unwrap().clone();
+    third.push(json!({"role": "assistant", "content": reply_two}));
+    third.push(user("and the day after"));
+    let (reused_three, three) = cached(Value::Array(third));
+    assert!(reused_three > reused, "{reused_three} after {reused}: {three}");
+}
+
 #[test]
 fn a_schema_holds_the_whole_reply() {
     let dir = scratch("schema");

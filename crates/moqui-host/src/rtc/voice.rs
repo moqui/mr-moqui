@@ -140,6 +140,11 @@ impl Gate {
         self.speech
     }
 
+    /// The frames since the last speech (0 while speaking).
+    pub(crate) fn quiet(&self) -> u32 {
+        self.pause
+    }
+
     /// Whether the pause since the last speech is [`PAUSE`] or longer: the stretch is over.
     pub(crate) fn paused(&self) -> bool {
         self.open && u128::from(frames_ms(self.pause)) >= PAUSE.as_millis()

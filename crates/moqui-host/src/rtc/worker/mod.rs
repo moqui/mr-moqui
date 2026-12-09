@@ -74,6 +74,10 @@ pub(crate) const SCHEME: &str = "local:";
 pub(crate) const MAX_TURN: Duration = Duration::from_secs(30);
 /// The audio pushed to speech to text at a time: 100 ms at 16 kHz.
 const PUSH_SAMPLES: usize = IN_RATE as usize / 10;
+/// A quiet this long in a turn has the stream work out its text ([`HearCmd::Partial`]), so the turn's end, a
+/// [`super::voice::PAUSE`] after the speech, finds it done; the quiet after it is held back, pushed only when the
+/// speaker goes on.
+const FLUSH_AFTER: Duration = Duration::from_millis(200);
 /// How long the session waits for `session.start`.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// How long one wait for the bridge's next message is (the bridge sends a frame every 20 ms).
@@ -462,6 +466,11 @@ struct Turn {
     announced: bool,
     /// Its audio not yet pushed, at 16 kHz in -1..1.
     pending: Vec<f32>,
+    /// The quiet heard since the stream was asked for its text at a pause ([`FLUSH_AFTER`]): pushed only if the
+    /// speaker goes on, so the text worked out then is the turn's.
+    held: Vec<f32>,
+    /// The stream was asked for its text at this pause.
+    flushed: bool,
 }
 
 /// The session's hearing: the gate and the turn, on the session's thread.
@@ -496,6 +505,8 @@ impl Listener {
                     start_ms: at_ms,
                     announced: false,
                     pending: std::mem::take(&mut self.lead),
+                    held: Vec::new(),
+                    flushed: false,
                 });
             }
             Step::Open => {}
@@ -504,8 +515,17 @@ impl Listener {
             return;
         };
         if self.hearing.is_some() {
-            turn.pending
-                .extend(pcm.iter().map(|sample| f32::from(*sample) / 32_768.0));
+            let samples = pcm.iter().map(|sample| f32::from(*sample) / 32_768.0);
+            if turn.flushed && self.gate.quiet() > 0 {
+                turn.held.extend(samples);
+            } else {
+                if turn.flushed {
+                    // the speaker went on: the quiet held back is part of the turn after all
+                    turn.flushed = false;
+                    turn.pending.append(&mut turn.held);
+                }
+                turn.pending.extend(samples);
+            }
         }
         if !turn.announced && u128::from(frames_ms(self.gate.speech())) >= MIN_SPEECH.as_millis() {
             turn.announced = true;
@@ -520,6 +540,19 @@ impl Listener {
         if turn.announced && turn.pending.len() >= PUSH_SAMPLES {
             if let Some(hearing) = &self.hearing {
                 let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+            }
+        }
+        if turn.announced
+            && !turn.flushed
+            && !self.gate.paused()
+            && u128::from(frames_ms(self.gate.quiet())) >= FLUSH_AFTER.as_millis()
+        {
+            turn.flushed = true;
+            if let Some(hearing) = &self.hearing {
+                if !turn.pending.is_empty() {
+                    let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+                }
+                let _ = hearing.send(HearCmd::Partial);
             }
         }
         if !self.gate.paused() && u128::from(frames_ms(self.gate.frames())) < MAX_TURN.as_millis() {

@@ -48,6 +48,8 @@ pub(super) enum HearCmd {
     Open,
     /// More of the turn's audio, 16 kHz in -1..1.
     Push(Vec<f32>),
+    /// The speaker paused: the text of what was pushed, worked out now, so the turn's `Finish` has nothing left to do.
+    Partial,
     /// The turn ended, at `at`, its times on the heard clock.
     Finish { start_ms: u64, end_ms: u64, at: Instant },
 }
@@ -122,6 +124,14 @@ fn hear_all(inbox: &Receiver<HearCmd>, voices: &dyn Voices, out: &Out, cancel: &
                 if let Stream::Open(open, opened) = &mut stream {
                     let call = Call::new(Some(*opened + TURN_DEADLINE), Some(cancel));
                     if let Err(error) = open.push(&pcm, &call) {
+                        stream = Stream::Failed(speech_error(&error));
+                    }
+                }
+            }
+            HearCmd::Partial => {
+                if let Stream::Open(open, opened) = &mut stream {
+                    let call = Call::new(Some(*opened + TURN_DEADLINE), Some(cancel));
+                    if let Err(error) = open.partial(&call) {
                         stream = Stream::Failed(speech_error(&error));
                     }
                 }
