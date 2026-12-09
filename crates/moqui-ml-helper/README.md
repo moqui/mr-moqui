@@ -11,7 +11,9 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
   configure, then the server's messages read on one thread that never waits on a call (an open on a thread of its
   own, each session's calls on its session's thread, every answer through one writer thread and a bounded queue).
 - `src/hello.rs`: the devices this build computes on, each GPU opened and probed.
-- `src/sandbox.rs`: no core dump; Landlock on Linux to the configure's directories.
+- `src/sandbox.rs`: no core dump; on Linux Landlock to the configure's directories, its own executable and the few
+  system files a CPU or GPU stack reads, and a seccomp filter against new sockets
+  ([Ml-Helper, The boundary](../../docs/interfaces/Ml-Helper.md#the-boundary)).
 - `src/log.rs`: the engine's own log to standard error, which the server keeps.
 - `src/main.rs`: the binary; standard output taken aside for the protocol.
 
@@ -37,4 +39,6 @@ cargo build --release -p moqui-ml-helper --features burn-vulkan
 ```sh
 cargo test -p moqui-ml-helper                                       # its loop over pipes, the real engine, tiny weights
 cargo build -p moqui-ml-helper && cargo test -p moqui-llm --features ml --test ml_helper   # the binary, killed and restarted
+# a GPU build under its sandbox: tiny weights on its device
+MOQUI_ML_HELPER=<target>/debug/moqui-ml-helper MOQUI_ML_HELPER_DEVICE=cuda cargo test -p moqui-llm --features ml --test ml_helper
 ```

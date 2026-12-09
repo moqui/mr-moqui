@@ -215,6 +215,9 @@ rustix = { version = "1", default-features = false, features = ["std", "time"] }
 # The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,
 # plans/ML-Helper.md §2.1), as mr-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the tree.
 landlock = "0.4"
+# And makes no socket once confined, which Landlock before its ABI 9 does not cover for pathname Unix sockets (a local
+# database's): a seccomp filter (rust-vmm's, Apache-2.0 OR BSD-3-Clause, on libc alone; its JSON front end left out).
+seccompiler = { version = "0.5", default-features = false }
 # A terminal session's screen as text (crates/moqui-host/src/term/screen.rs, plans/archive/Terminal-Fancy2.md §4.2), MIT; it
 # brings vte, unicode-width and itoa, of which unicode-width and itoa are in the tree already.
 vt100 = { version = "0.18.1", default-features = false, features = ["std"] }

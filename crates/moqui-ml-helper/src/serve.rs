@@ -18,12 +18,15 @@
 //! - **Threads.** The calling thread reads the server's messages and never waits on a call. An open runs on a thread
 //!   of its own (it may wait in the engine's queue, or load a model); each open session has a thread that runs its
 //!   calls one at a time, in the order they came, forwarding each chunk as it comes and then the answer; one writer
-//!   thread writes every message, from a bounded queue. A thread with an answer waits for room in the queue (the server
-//!   reading slowly holds a stream back); the reader's own answers (a fit, the status, an error) never wait: one that
-//!   finds the queue full is dropped and said in the log, and the server's watchdog sees the status it did not get.
+//!   thread writes every message, from two queues ([`Out`]). A session's or an open's thread with a message waits for
+//!   room in the data queue (the server reading slowly holds a stream back); the reader's own answers (a fit, the
+//!   status, an unload's, an error) go in the control queue, which the writer takes first and which never makes the
+//!   reader wait: it holds [`CONTROL_QUEUE`] answers, far more than the server has asks in flight, and only past that is
+//!   one dropped and said in the log. A script's log lines never wait either: past the data queue's room they are
+//!   dropped.
 //! - **Cancel.** A cancel of an open's call gives up its wait (`OpenBounds::give_up`); of a session's call, stops that
-//!   call (or with `ask` asks it to stop), as `Pending::stop` would; one that came before its call started stops it as
-//!   it starts.
+//!   call and every call of the session before it (or with `ask` asks them to stop), as `Session::stop` does: the one
+//!   running and those queued behind it; one that has not started stops as it starts.
 //! - **Close** lets the session go: what it runs is stopped, a call it has not started is answered closed, and the
 //!   engine keeps the model loaded for the next caller.
 //! - **The log.** A model script's `ec.logger` lines go to the server as [`Body::Log`] messages; the engine's own log
@@ -31,12 +34,12 @@
 //! - **The end.** The input ending, or a [`Body::Shutdown`], shuts the engine down (its sessions stopped, their threads
 //!   waited for, bounded) and the helper exits; a stream out of step ends it too.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use moqui_ml::catalog::Mode;
@@ -51,6 +54,9 @@ use moqui_ml_proto::{ProtoError, EXIT_VERSION};
 
 /// The messages that wait for the writer: a few seconds of speech frames and tokens of every session.
 const OUT_QUEUE: usize = 256;
+/// The reader's own answers that wait for the writer, ahead of the data: each answers one of the server's asks, and
+/// the server has a few in flight at most.
+const CONTROL_QUEUE: usize = 1024;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -60,8 +66,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Options {
     /// The version its hello says.
     pub version: String,
-    /// Holds itself to the configure's directories (Landlock) before its first session: the binary does; a test, which
-    /// runs the loop in its own process, does not.
+    /// Holds itself to the configure's directories (Landlock) and makes no new socket (seccomp) before its first
+    /// session: the binary does; a test, which runs the loop in its own process, does not.
     pub confine: bool,
     /// The engine's hooks: a test's; `None` for the helper's own (a script's log lines to the server, the host's
     /// memory).
@@ -199,12 +205,16 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     code
 }
 
-/// Holds the process to the configure's directories, saying how.
+/// Holds the process to the configure's directories and to the sockets it has, saying how.
 fn confine(configure: &Configure) {
     match crate::sandbox::confine(configure) {
         Ok((true, how)) => tracing::info!("held to its directories by Landlock: {how}"),
         Ok((false, how)) => tracing::warn!("not held to its directories by Landlock: {how}"),
         Err(error) => tracing::warn!("not held to its directories by Landlock: {error}"),
+    }
+    match crate::sandbox::no_new_sockets() {
+        Ok(()) => tracing::info!("no new socket (seccomp)"),
+        Err(error) => tracing::warn!("new sockets are not refused (seccomp): {error}"),
     }
 }
 
@@ -223,41 +233,149 @@ fn own_hooks(out: &Out) -> EngineHooks {
     }
 }
 
-/// The writer's queue: messages to the server, written one at a time by the writer thread.
-#[derive(Clone)]
+/// The writer's two queues: the reader's control answers, written first, and the data (chunks, answers, log lines).
+#[derive(Default)]
+struct Lanes {
+    control: VecDeque<Envelope>,
+    data: VecDeque<Envelope>,
+    /// The [`Out`]s that may still queue: none, and the writer ends once it has written the rest.
+    senders: usize,
+    /// The writer ended (the stream broke): nothing more is queued.
+    ended: bool,
+}
+
+struct Queues {
+    lanes: Mutex<Lanes>,
+    /// Something was queued, taken, or the senders or the writer ended.
+    changed: Condvar,
+}
+
+/// A sender to the writer thread, which writes the messages to the server one at a time.
 struct Out {
-    queue: SyncSender<Envelope>,
+    queues: Arc<Queues>,
+}
+
+impl Clone for Out {
+    fn clone(&self) -> Out {
+        lock(&self.queues.lanes).senders += 1;
+        Out {
+            queues: Arc::clone(&self.queues),
+        }
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        lock(&self.queues.lanes).senders -= 1;
+        self.queues.changed.notify_all();
+    }
 }
 
 impl Out {
     /// The writer thread over `output`, samples past the payload's limit spilled to `spill`.
     fn start(output: impl Write + Send + 'static, spill: Option<PathBuf>) -> (Out, std::thread::JoinHandle<()>) {
-        let (queue, messages) = mpsc::sync_channel::<Envelope>(OUT_QUEUE);
+        let queues = Arc::new(Queues {
+            lanes: Mutex::new(Lanes {
+                senders: 1,
+                ..Lanes::default()
+            }),
+            changed: Condvar::new(),
+        });
+        let taken = Arc::clone(&queues);
         let writer = std::thread::Builder::new()
             .name("ml-helper-out".to_string())
-            .spawn(move || write_all(output, &messages, spill))
+            .spawn(move || write_all(output, &taken, spill))
             .expect("the writer thread starts (no thread, no helper)");
-        (Out { queue }, writer)
+        (Out { queues }, writer)
     }
 
-    /// Queues `message`, waiting for room; false when the writer has ended.
+    /// Queues `message` with the data, waiting for room; false when the writer has ended.
     fn send(&self, message: Envelope) -> bool {
-        self.queue.send(message).is_ok()
+        let mut lanes = lock(&self.queues.lanes);
+        loop {
+            if lanes.ended {
+                return false;
+            }
+            if lanes.data.len() < OUT_QUEUE {
+                lanes.data.push_back(message);
+                drop(lanes);
+                self.queues.changed.notify_all();
+                return true;
+            }
+            lanes = self.queues.changed.wait(lanes).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
-    /// Queues `message` unless the queue is full (said in the log) or the writer has ended.
+    /// Queues `message` with the data unless the data queue is full (a log line: said in the log and dropped) or the
+    /// writer has ended. Never waits.
     fn try_send(&self, message: Envelope) {
-        if let Err(TrySendError::Full(message)) = self.queue.try_send(message) {
-            tracing::warn!("the server is not reading: a {} was dropped", body_name(&message.body));
+        let mut lanes = lock(&self.queues.lanes);
+        if lanes.ended {
+            return;
         }
+        if lanes.data.len() >= OUT_QUEUE {
+            drop(lanes);
+            tracing::warn!("the server is not reading: a {} was dropped", body_name(&message.body));
+            return;
+        }
+        lanes.data.push_back(message);
+        drop(lanes);
+        self.queues.changed.notify_all();
+    }
+
+    /// Queues the reader's own answer ahead of the data. Never waits: past [`CONTROL_QUEUE`] answers it is dropped
+    /// and said in the log.
+    fn control(&self, message: Envelope) {
+        let mut lanes = lock(&self.queues.lanes);
+        if lanes.ended {
+            return;
+        }
+        if lanes.control.len() >= CONTROL_QUEUE {
+            drop(lanes);
+            tracing::warn!("the server is not reading: a {} was dropped", body_name(&message.body));
+            return;
+        }
+        lanes.control.push_back(message);
+        drop(lanes);
+        self.queues.changed.notify_all();
+    }
+}
+
+/// The next message for the writer, the control answers first; `None` once every sender is gone and both queues are
+/// empty.
+fn next_message(queues: &Queues) -> Option<Envelope> {
+    let mut lanes = lock(&queues.lanes);
+    loop {
+        if let Some(message) = lanes.control.pop_front() {
+            return Some(message);
+        }
+        if let Some(message) = lanes.data.pop_front() {
+            drop(lanes);
+            // room for a sender waiting on a full data queue
+            queues.changed.notify_all();
+            return Some(message);
+        }
+        if lanes.senders == 0 {
+            return None;
+        }
+        lanes = queues.changed.wait(lanes).unwrap_or_else(PoisonError::into_inner);
     }
 }
 
 /// The writer thread: each message as a frame; a message that cannot be one is answered an error on its call, and a
-/// stream that will not take a write ends the thread.
-fn write_all(mut output: impl Write, messages: &Receiver<Envelope>, spill: Option<PathBuf>) {
-    let spill = spill.as_deref();
-    for message in messages {
+/// stream that will not take a write ends the thread (and every sender's wait).
+fn write_all(output: impl Write, queues: &Queues, spill: Option<PathBuf>) {
+    write_until_broken(output, queues, spill.as_deref());
+    let mut lanes = lock(&queues.lanes);
+    lanes.ended = true;
+    lanes.control.clear();
+    lanes.data.clear();
+    drop(lanes);
+    queues.changed.notify_all();
+}
+
+fn write_until_broken(mut output: impl Write, queues: &Queues, spill: Option<&std::path::Path>) {
+    while let Some(message) = next_message(queues) {
         match write_message(&mut output, &message, spill) {
             Ok(()) => {}
             Err(error @ (ProtoError::Message { .. } | ProtoError::File { .. } | ProtoError::TooLarge { .. })) => {
@@ -334,9 +452,9 @@ struct Served {
 }
 
 impl Served {
-    /// The reader's answer to call `call`, never waiting.
+    /// The reader's answer to call `call`, never waiting, ahead of the data.
     fn reply(&self, call: Option<u64>, body: Body) {
-        self.out.try_send(Envelope {
+        self.out.control(Envelope {
             call,
             session: None,
             body,
@@ -511,7 +629,7 @@ impl Served {
         });
         if !sent {
             lock(&self.calls).remove(&call);
-            self.out.try_send(Envelope::on_session(
+            self.out.control(Envelope::on_session(
                 Some(call),
                 session,
                 Body::Error {
@@ -521,27 +639,35 @@ impl Served {
         }
     }
 
-    /// A cancel of `call`: an open's wait given up, or a session's call stopped (asked, with `ask`).
+    /// A cancel of `call`: an open's wait given up, or a session's call stopped (asked, with `ask`) with every call of
+    /// its session before it, as `Session::stop` stops the calls sent so far: those running stopped now, those queued
+    /// as each starts. The server numbers its calls in the order it sends them, and a session runs them in that order.
     fn cancel(&self, call: u64, ask: bool) {
         if let Some(give_up) = lock(&self.opens).get(&call) {
             give_up.store(true, Ordering::SeqCst);
             return;
         }
         let mut calls = lock(&self.calls);
-        let Some(state) = calls.get_mut(&call) else {
+        let Some(session) = calls.get(&call).map(|state| state.session) else {
             // answered already
             return;
         };
-        match state.seq {
-            Some(seq) => {
-                let session = state.session;
-                drop(calls);
-                if let Some(held) = lock(&self.sessions).get(&session) {
-                    held.session.stop_call(seq, ask);
-                }
+        let mut running = None;
+        for (_, state) in calls
+            .iter_mut()
+            .filter(|(number, state)| state.session == session && **number <= call)
+        {
+            match state.seq {
+                Some(seq) => running = running.max(Some(seq)),
+                // stopped as it is sent; a stop is not taken back by a later ask
+                None => state.cancel = Some(state.cancel.map_or(ask, |before| before && ask)),
             }
-            // stopped as it is sent; a stop is not taken back by a later ask
-            None => state.cancel = Some(state.cancel.map_or(ask, |before| before && ask)),
+        }
+        drop(calls);
+        if let Some(seq) = running {
+            if let Some(held) = lock(&self.sessions).get(&session) {
+                held.session.stop_call(seq, ask);
+            }
         }
     }
 

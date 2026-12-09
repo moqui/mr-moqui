@@ -45,6 +45,9 @@ rustix = { workspace = true, features = ["process", "stdio"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The helper holds itself to the directories of its configure (src/sandbox.rs), as mr-gpl-helper's media does.
 landlock = { workspace = true }
+# And makes no socket once confined (src/sandbox.rs): a seccomp filter, with libc's syscall numbers.
+seccompiler = { workspace = true }
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto picks

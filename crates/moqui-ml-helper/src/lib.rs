@@ -23,7 +23,8 @@
 //!   thread behind a bounded queue. A cancel stops the call it names (or gives up an open's wait), a close lets the
 //!   session go, and the end of the input (or a shutdown) shuts the engine down.
 //! - [`hello`]: what the helper says of itself: the devices this build computes on, opened and probed.
-//! - [`sandbox`]: the helper's limits on itself: no core dump, and on Linux Landlock to the configure's directories.
+//! - [`sandbox`]: the helper's limits on itself: no core dump, and on Linux Landlock to the configure's directories
+//!   and a seccomp filter against new sockets.
 //! - [`log`]: the engine's own log, to standard error, which the server keeps and passes on; a model script's log lines
 //!   go to the server as messages.
 

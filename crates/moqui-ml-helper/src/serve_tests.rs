@@ -494,3 +494,81 @@ fn a_refused_hello_or_another_version_exits_with_the_version_code() {
         assert_eq!(helper.join().unwrap(), moqui_ml_proto::EXIT_VERSION);
     }
 }
+
+#[test]
+fn a_cancel_of_a_queued_call_stops_the_one_running_before_it_as_a_sessions_stop_does() {
+    let mut server = Server::start("queued", |_| {});
+    let spec = spec(&server.dir, "tiny-tts", Mode::Tts, TTS);
+    let session = server.open(&spec);
+    let speak = |text: &str| Request::Speak {
+        text: text.to_string(),
+        voice: None,
+        rate: None,
+    };
+    // endless until stopped, and a call queued behind it
+    let running = server.call(session, speak("0"));
+    let first = server.answer();
+    assert!(matches!(first.body, Body::Chunk(_)), "{first:?}");
+    let queued = server.call(session, speak("1"));
+    server.send(Envelope::of_call(queued, Body::Cancel { ask: false }));
+    let mut ended = Vec::new();
+    while ended.len() < 2 {
+        let message = server.answer();
+        if !matches!(message.body, Body::Chunk(_)) {
+            ended.push(message);
+        }
+    }
+    assert_eq!(ended[0].call, Some(running), "{ended:?}");
+    assert!(
+        matches!(ended[0].body, Body::Done(Response::Spoken { stopped: true, .. })),
+        "the running call stopped: {ended:?}"
+    );
+    assert_eq!(ended[1].call, Some(queued));
+    assert!(
+        matches!(
+            ended[1].body,
+            Body::Done(Response::Spoken { stopped: true, .. }) | Body::Failed(_)
+        ),
+        "the queued call stopped as it started: {ended:?}"
+    );
+    assert_eq!(server.end(), 0);
+}
+
+#[test]
+fn the_readers_answers_are_sent_while_a_stream_fills_the_queue() {
+    let mut server = Server::start("full", |_| {});
+    let spec = spec(&server.dir, "tiny-tts", Mode::Tts, TTS);
+    let session = server.open(&spec);
+    // an endless stream the server does not read: the pipe, then the writer's data queue, fill
+    let stream = server.call(
+        session,
+        Request::Speak {
+            text: "0".to_string(),
+            voice: None,
+            rate: None,
+        },
+    );
+    // a few milliseconds fill them; each moment more is frames the session thread holds and sends after the cancel
+    std::thread::sleep(Duration::from_millis(100));
+    let asks: Vec<u64> = (0..8)
+        .map(|_| {
+            let ask = server.call_id();
+            server.send(Envelope::of_call(ask, Body::AskStatus));
+            ask
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(50));
+    server.send(Envelope::of_call(stream, Body::Cancel { ask: false }));
+    let mut answered = Vec::new();
+    loop {
+        let message = server.answer();
+        if let Body::Status(_) = message.body {
+            answered.extend(message.call);
+        }
+        if message.call == Some(stream) && !matches!(message.body, Body::Chunk(_)) {
+            break;
+        }
+    }
+    assert_eq!(answered, asks, "every status answered, none dropped");
+    assert_eq!(server.end(), 0);
+}

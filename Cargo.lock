@@ -8416,10 +8416,12 @@ name = "moqui-ml-helper"
 version = "0.1.0"
 dependencies = [
  "landlock",
+ "libc",
  "moqui-ml",
  "moqui-ml-meta",
  "moqui-ml-proto",
  "rustix 1.1.6",
+ "seccompiler",
  "serde_json",
  "tracing",
 ]
@@ -11909,6 +11911,15 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
