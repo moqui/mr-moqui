@@ -64,7 +64,7 @@ the reference the dev agent's skills cite (`skill/hemp-*.md` of Dev AIDE, which 
   analysis, the screen outlines, the data statements and the review of an implementation, and the recipes that start
   from a design.
 - Each chapter has a Chinese translation beside it, `<chapter>.zh.md`, which the Book screen shows a paragraph at a time
-  under the English by default (`lang` en, zh or both); the English files are the ones the dev agent's skills read. The
+  under the English (`lang` en, zh or both; both by default for a Chinese locale, else English); the English files are the ones the dev agent's skills read. The
   conventions and the glossary are in `TRANSLATION.md`.
 
 ## Contents

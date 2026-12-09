@@ -913,11 +913,11 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .body--dark .m-peek-sep::after { background:rgba(255,255,255,0.16); }
 .m-peek-sep:hover::after { left:2px; width:3px; background:var(--q-primary); }
 .m-peek-pane { flex:none; min-width:320px; position:sticky; top:56px; max-height:calc(100vh - 64px); overflow:auto; padding:0 4px 8px 4px; }
-/* the Book's chapter list and On this page: in view under the fixed header while the chapter scrolls, and scrolling
-   inside the column when the list is taller; below md the three columns stack, so they must not stick over the text.
-   BookPage's items-start keeps each column only as tall as itself, which is what gives sticky its range */
+/* a side column of a row (the Book's chapter list and On this page): in view under the fixed header while the page
+   scrolls, and scrolling inside the column when it is taller; below md the columns stack, so it must not stick over the
+   text. The row's items-start keeps each column only as tall as itself, which is what gives sticky its range */
 @media (min-width: 1024px) {
-    #BookSide, #BookOutline { position:sticky; top:56px; align-self:flex-start; max-height:calc(100vh - 96px); overflow:auto; }
+    .m-sticky-col { position:sticky; top:56px; align-self:flex-start; max-height:calc(100vh - 96px); overflow:auto; }
 }
 .m-peek-bar { min-height:36px; gap:4px; }
 .m-board-card--selected { border-color:var(--q-primary) !important; box-shadow:0 0 0 1px var(--q-primary); }

@@ -21,7 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Book" default-menu-index="14" allow-extra-path="true" menu-image="sym_o_menu_book" menu-image-type="icon">
     <parameter name="query"/>
-    <!-- en, zh or both (the default): the chapter in English, its Chinese text, or both a paragraph a time -->
+    <!-- en, zh or both: the chapter in English, its Chinese text, or both a paragraph a time; with none, both for a
+        user whose locale is Chinese (zh, zh_CN, ...) and English for everyone else -->
     <parameter name="lang"/>
 
     <!-- a figure of the book by its file name (an image's link in a chapter, figures/<name>), sent inline; the policy
@@ -48,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
             const extraPath = sri.getScreenUrlInfo().extraPathNameList || []
             const file = extraPath.length === 0 ? 'README.md' : extraPath.length === 1 ? String(extraPath[0]) : ''
             const shown = book.chapter(file)
-            const viewLang = String(lang || 'both')
+            const viewLang = String(lang || (/^zh/i.test(String(ec.user.locale || '')) ? 'both' : 'en'))
             chapterFound = !!shown
             chapterFile = file || extraPath.join('/')
             currentFile = shown ? shown.file : file
@@ -79,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container style="row q-col-gutter-md items-start" id="BookPage">
-            <container style="col-12 col-md-3" id="BookSide">
+            <container style="col-12 col-md-3 m-sticky-col" id="BookSide">
                 <!-- hemp: dev-aide:outline/Book#ekhxx -->
                 <form-single name="BookSearch" transition="search" focus-field="query">
                     <field name="query"><default-field title="Search the book"><text-line size="30"/></default-field></field>
@@ -97,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- order-last (Quasar has it; the md-only form is not in this build) keeps this column after the
                 chapter: the right column on a wide page, and below the text when the row wraps -->
             <section name="BookOnThisPage" condition="outline.length"><widgets>
-                <container style="col-12 col-md-3 order-last" id="BookOutline">
+                <container style="col-12 col-md-3 order-last m-sticky-col" id="BookOutline">
                     <label type="strong" text="On this page"/>
                     <section-iterate name="BookOutlineList" list="outline" entry="heading"><widgets>
                         <container>

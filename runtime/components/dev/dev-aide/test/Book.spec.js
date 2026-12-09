@@ -354,5 +354,7 @@ feature("the Book shows a chapter with the contents, the release and a search's 
         page.output.includes("lines with idea to incorporate")
         page.output.includes("On this page")
         page.output.includes('href="#md-business-process-story"')
+        // no lang and a locale that is not Chinese: the English view, with no Chinese block under the English
+        !page.output.includes("业务流程故事")
     }
 })

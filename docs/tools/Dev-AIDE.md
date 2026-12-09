@@ -63,8 +63,8 @@ The menu is the HEMP process of [the book](../../runtime/components/dev/dev-aide
 | Workspace, Repositories, Artifacts, Tasks, Settings | `Workspace`, `Repositories`, `Artifacts`, `Tasks`, `Settings` | The tools |
 | **Book** | `Book` | The HEMP book, a chapter a page, in English, Chinese or both (`?lang=`) |
 
-The Book shows a chapter in English, in Chinese or both, a paragraph of each (`?lang=en`, `?lang=zh` or `?lang=both`, the
-default): each chapter has its Chinese text beside it, `book/<chapter>.zh.md`, and the English file is the one the book is
+The Book shows a chapter in English, in Chinese or both, a paragraph of each (`?lang=en`, `?lang=zh` or `?lang=both`;
+with none, both for a user whose locale is Chinese and English for everyone else): each chapter has its Chinese text beside it, `book/<chapter>.zh.md`, and the English file is the one the book is
 and the dev agent's skills read. The two are kept block for block alike; a block the two share word for word is printed
 once in the both view. `book/TRANSLATION.md` has the conventions and the glossary (`./moq test dev-aide --spec Book`
 checks them). To the right of the chapter, On this page lists that chapter's headings below its title, and choosing

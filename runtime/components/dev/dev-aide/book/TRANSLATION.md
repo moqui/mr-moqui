@@ -2,7 +2,7 @@
 
 The English chapters are the book. Each chapter's Chinese text sits beside it, `<chapter>.zh.md`, and the Book screen
 ([/qapps/dev/Book](/qapps/dev/Book)) shows one language or both: English paragraph, then its Chinese, with `lang=en`,
-`lang=zh` or the default `lang=both`. The English files are never edited for the translation, so the dev agent's skills,
+`lang=zh` or `lang=both` (with none, both for a user whose locale is Chinese, else English). The English files are never edited for the translation, so the dev agent's skills,
 which read them with `source`, read English only.
 
 Below are the conventions the translation follows and its glossary. Change both files of a chapter together, add a new
