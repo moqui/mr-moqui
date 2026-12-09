@@ -133,6 +133,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="guestMessageId" type="id"/>
         <field name="notifyOnDone" type="text-indicator"/>
         <field name="hostInstanceId" type="id"/>
+        <field name="cohort" type="text-short"/>
+        <field name="rolloutId" type="id"/>
+        <field name="quarantined" type="text-indicator"/>
+    </extend-entity>
+
+    <extend-entity entity-name="MonitorIncident" package="moqui.monitor">
+        <field name="incidentScope" type="text-short"><description>step, run, session, node, pool, cell, fleet (plan 16 §1.2).</description></field>
+        <field name="errorClass" type="text-short"><description>The closed class list of plan 16 §1.2.</description></field>
+        <field name="opsSeverity" type="text-short"><description>S0, S1, S2 or S3 (plan 16 §1.1).</description></field>
+        <field name="retryable" type="text-short"><description>yes, no, after-approval.</description></field>
+        <field name="evidenceHmac" type="text-medium"><description>The HMAC of a matched secret. Never the value.</description></field>
+        <field name="resourceIds" type="text-long"/>
+        <field name="postmortemRef" type="text-medium"><description>The lab-note name of the postmortem (plan 16 §1.5).</description></field>
     </extend-entity>
 
     <extend-entity entity-name="AgentTrigger" package="moqui.agent">

@@ -1195,4 +1195,26 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="valueHmac" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
     </entity>
+    <entity entity-name="AgentKillSwitch" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A kill switch (plan 16 §1.3). Only the operator control plane and the incident service set or clear
+            it. Each change takes the next value of one global generation, so a permit sees any change.</description>
+        <field name="scopeKind" type="text-short" is-pk="true"><description>fleet, cell, project, driver, provider, model, tool, landingHold, egressLockdown.</description></field>
+        <field name="scopeId" type="text-medium" is-pk="true"><description>* for all.</description></field>
+        <field name="active" type="text-indicator"/>
+        <field name="reason" type="text-medium"/>
+        <field name="setBy" type="text-medium"/>
+        <field name="setDate" type="date-time"/>
+        <field name="clearedBy" type="text-medium"/>
+        <field name="clearedDate" type="date-time"/>
+        <field name="incidentId" type="id"/>
+        <field name="generation" type="number-integer"/>
+        <index name="AGT_SWITCH_GEN"><index-field name="generation"/></index>
+    </entity>
+    <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="attemptId" type="id" is-pk="true"/>
+        <field name="errorClass" type="text-short"/>
+        <field name="crashDate" type="date-time"/>
+    </entity>
 </entities>

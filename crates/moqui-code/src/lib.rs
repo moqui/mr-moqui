@@ -40,6 +40,7 @@ pub mod kube;
 pub mod limits;
 pub mod link;
 pub mod memory;
+pub mod ops;
 pub mod order_key;
 pub mod person;
 pub mod pr;
