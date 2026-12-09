@@ -183,6 +183,20 @@ pub struct PeaksResult {
     pub made: bool,
 }
 
+/// What a variant is now, with no job run ([`super::variant_state`], `get#MediaVariant` with `keptOnly`): a player asks
+/// before it starts one and while it waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VariantState {
+    /// It is kept.
+    Kept(StoredMedia),
+    /// A job of this server is making it.
+    Making,
+    /// Its job failed lately in a way a retry would not mend (`badInput`, `unsupported`): the failure kept a few hours.
+    Failed(JobError),
+    /// It is not made, and no helper could make it (`notAvailable`), or none is making it.
+    Absent(Option<JobError>),
+}
+
 /// The peaks a caller gets when it names no count, and the fewest and most it may ask for.
 pub const PEAKS_DEFAULT: u32 = 200;
 pub const PEAKS_MIN: u32 = 16;

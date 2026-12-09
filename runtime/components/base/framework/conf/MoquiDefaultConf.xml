@@ -1361,7 +1361,8 @@
         what was made; a derived cache on this server's disk like get#Preview's runtime://tmp/preview, but in a folder of
         its own that the daily drive temp sweep leaves alone. variant-days: how long one is kept from when it was made
         (expire#MediaVariants, daily).
-        variants-at-upload: make a file's web-video variant when it is uploaded rather than when first played (M3).
+        variants-at-upload: make a drive file's web-video or web-audio variant when it is uploaded, if a browser may not play
+        it, rather than when first played; on a service worker once the upload commits (FileServices make#DriveMediaVariant, M3).
         stream-sessions: the streaming sessions at once (M10).
         An admin's own preset (a preset child) is FFmpeg's options set here only, never from a request, a screen or a
         row: name (letters, digits, - and _; a request names it as name or admin:name), container (the muxer), video-codec,

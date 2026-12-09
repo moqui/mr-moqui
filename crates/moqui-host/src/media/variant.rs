@@ -190,6 +190,11 @@ pub(crate) enum Got {
 }
 
 impl Variants {
+    /// A job of this process is making the variant at `base`.
+    pub(crate) fn making(&self, base: &str) -> bool {
+        lock(&self.flights).contains_key(base)
+    }
+
     /// The variant at `base` with one of `extensions`: there already, or made by `make` (which stores it at `base`
     /// with the extension it made and answers that extension), or made by a request already making it, which this one
     /// waits for. What happened, and the variant's location.

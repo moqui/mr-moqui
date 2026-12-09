@@ -74,7 +74,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What a file is: info is the helper's answer (container, durationMs, bitRate, streams with their
             index, kind, codec, width, height, rotation, frameRate, sampleRate, channels, bitRate, durationMs and language,
             tags, chapters, coverArt), with durationMs, hasVideo, hasAudio and the first video stream's width and height
-            beside it. No transaction, so no connection is held while the helper works.</description>
+            beside it. Kept for the source's version (get#CachedProbes), so a version probed before is answered with no
+            job, and requests for one being made share its job; a file the helper cannot read (badInput) is answered so
+            again for six hours with no job. No transaction, so no connection is held while the helper works.</description>
         <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
         <out-parameters>
             <parameter name="info" type="Map"/>
@@ -145,9 +147,16 @@ along with this software (see the LICENSE.md file). If not, see
             its version (the version name, else its size and time) and the preset with its parameters: a new version gets
             a new variant, and requests for one being made share its job. A variant kept is answered without a helper.
             variantLocation, its contentType, and made (this call made it), with width, height and durationMs when it
-            did. No transaction.</description>
+            did. A job that failed in a way a retry would not mend (badInput, unsupported) is answered so again for six
+            hours with no job. With keptOnly no job runs: the variant kept, or reasonCode preparing (this server is
+            making it), notReady (not made, a helper there to make it), or the reason it cannot be made (notAvailable,
+            badInput, unsupported), with no error. No transaction.</description>
         <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
         <implements service="org.moqui.media.MediaServices.define#MediaParameters"/>
+        <in-parameters>
+            <parameter name="keptOnly" type="Boolean" default="false"><description>Answer what the variant is now and
+                run no job (a player's check before it starts one, and while it waits)</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="variantLocation"/>
             <parameter name="contentType"/>
@@ -259,5 +268,17 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
             <parameter name="message"/>
         </out-parameters>
+    </service>
+
+    <service verb="get" noun="CachedProbes" type="rust" location="moqui_host::media::probe_cache::get_cached_probes" transaction="ignore">
+        <description>The probes kept of the sources of sourceList, never a job: probe#Media keeps what it finds of a source's
+            version beside its variants under media@variant-location (expired with them by expire#MediaVariants), and a
+            version probed before is answered from there. Each source is a Map of its location, versionName, size and
+            modified (milliseconds), as the resource facade's change says them (FileServices list#Folder passes its
+            rows'); probeList has for each a Map of durationMs, hasVideo, hasAudio, width and height, or null when none is
+            kept. Only for a caller with authorization disabled, which checked its access to the sources. In a build
+            without the media feature every entry is null.</description>
+        <in-parameters><parameter name="sourceList" type="List"/></in-parameters>
+        <out-parameters><parameter name="probeList" type="List"/></out-parameters>
     </service>
 </services>

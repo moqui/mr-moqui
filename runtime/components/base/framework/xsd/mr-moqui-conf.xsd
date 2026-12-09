@@ -2095,7 +2095,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="variant-days" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>How
                 long a variant is kept from when it was made (expire#MediaVariants).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="variants-at-upload" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Make
-                a file's web-video variant at upload rather than when first played.</xs:documentation></xs:annotation></xs:attribute>
+                a drive file's web-video or web-audio variant at upload, when a browser may not play it, rather than when first
+                played (asynchronously, after the upload's commit).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stream-sessions" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>The
                 streaming sessions at once.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>

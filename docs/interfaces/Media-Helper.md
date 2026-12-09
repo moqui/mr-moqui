@@ -205,15 +205,40 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
 - **Peaks** (`get#MediaPeaks`, `moqui_host::media::peaks`): a waveform for a player, `count` peaks (16 to 2,000, 200
   by default) each 0 to 255 and the duration, from the helper's `waveform`, kept like a variant (its keyed name with
   the count, `.json` holding `durationMs` and `peaks`) and expired by the same sweep; `made` is false when kept.
+- **The probe cache** (`probe_cache.rs`): what `probe` found of a source's version, kept like a variant (its keyed name
+  with `probe`, `.json` holding the answer and its figures) and expired by the same sweep. A version probed before is
+  answered from it with no job, and requests for one being made share its job; `get#CachedProbes` reads it alone for a list of sources (location, version name, size
+  and time, as the resource facade's change says them) and never runs a job, so `list#Folder` shows a duration only
+  once something probed the file. Without the feature it answers nothing kept.
+- **Failure marks** (`probe_cache.rs`): a probe or a variant whose job failed in a way a retry would not mend
+  (`bad_input`, `unsupported`) is answered that failure again for six hours with no job, so a bad file is not copied
+  and read again on every open; the mark is kept like a variant (its keyed name with `failed` and what was asked) and
+  swept with them. `get#MediaVariant` with `keptOnly` runs no job: the variant kept, or `preparing` (being made here),
+  `notReady`, or why it cannot be made (`moqui_host::media::variant_state`).
+- **Files** (`FileServices.xml`, plans/Media.md §2.5): `get#Preview` answers a video's poster (`make#Thumbnail`, at least
+  320 px), duration and size and an audio file's duration and 200 peaks, kept under `runtime://tmp/preview` as the
+  other kinds; without a helper, or when a job fails, kind `none` with no error. `get#PlaybackVariant` answers the
+  state of the `web-video` or `web-audio` variant of a file a browser cannot play (`ready` with its location,
+  `preparing`, `notReady`, `unavailable` with the reason), its access checked as `get#Preview`'s, and never transcodes
+  in the request: with `start` it starts the job on a service worker (requests for one variant share its job). The
+  Files screen starts it with `playPrepare` (a POST with the session token, so no cross-site link starts one), asks
+  `play` with `check` until it is ready, and plays it from `play`, which sends only a variant kept; the original stays
+  the download. With `media@variants-at-upload`, `upload#Resource` registers `make#DriveMediaVariant` for each video or
+  audio file to run once its change commits (never after a rollback): the file probed, and given its variant unless
+  its type and codecs are ones browsers play (types WebM, MP4, M4A, AAC, Ogg, MP3, WAV, FLAC; codecs H.264, VP8, VP9,
+  AV1, AAC, Opus, Vorbis, MP3, FLAC, PCM). It waits at most five seconds for a helper, so uploads do not hold a
+  person's preview back: busy leaves the variant to the first play; a failure is logged and the upload never waits.
 - **The sweep**, `expire#MediaVariants` (daily, in Rust, `expire.rs`): variants made more than `media@variant-days`
   ago, and temporary names and job directories a crash left (a day old). The helpers may write under their roots, so
   the sweep reads every entry without following it, passes over links, and removes only the names it makes (`w<N>`
   roots' `job-*` directories; `<2 hex>` folders' variants by their key).
 - **The services**, `org.moqui.media.MediaServices` (`MediaServices.xml`, `services.rs`; internal): `probe#Media`,
   `make#Thumbnail`, `transcode#Media` (to an `outputLocation` an internal caller names), `get#MediaVariant`,
-  `get#MediaPeaks`, `get#MediaStatus` (System › Monitor › Media), `check#MediaReadiness` (the readiness provider `media.helper`) and
-  `expire#MediaVariants`, with `compose#Recording` and `remove#MediaVariants` for call recordings (below). Each names
-  its source by `driveId` and `path`, the caller's view access checked first as `get#Preview` checks it, or by `location` from a caller with authorization disabled. A refusal of the request adds an
+  `get#MediaPeaks`, `get#CachedProbes` (`probe_cache.rs`), `get#MediaStatus` (System › Monitor › Media),
+  `check#MediaReadiness` (the readiness provider `media.helper`) and `expire#MediaVariants`, with `compose#Recording`
+  and `remove#MediaVariants` for call recordings (below). Each names its source by `driveId` and `path`, the caller's
+  view access checked first as `get#Preview` checks it, or by `location` from a caller with authorization disabled. A
+  refusal of the request adds an
   error; a job that could not run or failed answers `reasonCode` and a fixed message with no error. The detail (which
   may name a path or carry the helper's words) is in the log and the Monitor's failures only. Without the feature the
   same services (`media_off.rs`) check access and answer `notAvailable`.
@@ -251,6 +276,14 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   variant made once and a new version's made again (`cargo test -p moqui-host --lib media`); and, opt in, a real probe
   and thumbnail with the built helper (`MOQUI_GPL_HELPER=<path> cargo test -p moqui-host --lib media -- --ignored`).
   `runtime/components/base/framework/test/MediaServices.spec.js`: access refused and not available without a helper.
+- `crates/moqui-host/src/media/probe_cache_tests.rs`: a probe on the fake helper kept and answered again with no job,
+  two at once sharing one job, a file the helper cannot read marked and answered so for a while, the name a listing
+  computes the one a probe writes, both swept as variants. `runtime/components/base/framework/test/FilePreviewMedia.spec.js`:
+  the Files side without a helper (previews kind `none`, playback `unavailable` with `notAvailable` and nothing started,
+  no durations listed, an upload with variants at upload not held up) and its access. The acceptance spec
+  `test/acceptance/MediaFiles.spec.js` walks it with the real helper: an upload of a WebM and an MP3, the poster,
+  durations and peaks, a playback variant `notReady` until started and then `ready`, the web variants by their first
+  bytes, a variant made at upload (`./moq accept framework --spec MediaFiles`).
 - `crates/moqui-host/src/media/compose_tests.rs`: the `compose` request built from a recording's manifest (periods,
   offsets, tiles by participant, a screen share, an empty period left out, the sound alone), and `cards_tests.rs`: the
   labels and cards drawn (`cargo test -p moqui-host --lib media::`). `runtime/components/base/framework/test/
