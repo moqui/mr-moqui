@@ -256,8 +256,9 @@ complete_task() {
         build)
             case $prev in
                 --embed) filter_prefix "$cur" framework production all ;;
+                --ml-helper) filter_prefix "$cur" cuda vulkan cuda,vulkan ;;
                 *) filter_prefix "$cur" --lite --debug --release --enterprise --embed --embed-opensearch --embed-chromium \
-                    --no-gpl-helper --gpl-helper ;;
+                    --no-gpl-helper --gpl-helper --no-ml-helper --ml-helper ;;
             esac
             ;;
         run | run-production)

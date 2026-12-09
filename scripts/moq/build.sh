@@ -1034,11 +1034,202 @@ build_gpl_helper() {
     info "The GPL helper is at $(rel "$dest")" >&2
 }
 
+# ========== the ML helpers ==========
+
+# moqui-ml-helper (crates/moqui-ml-helper), the built-in engine's program, which a package with the ml feature starts
+# and supervises (plans/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the CPU helper (Metal and Accelerate on
+# macOS) beside every such package's moqui, and on request the GPU builds, moqui-ml-helper-cuda (candle's CUDA) and
+# moqui-ml-helper-vulkan (Burn's Vulkan), which ml@helper auto looks for beside it.
+
+# Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
+package_has_ml() {
+    case $1 in
+        lite) return 1 ;;
+    esac
+    return 0
+}
+
+# The helper's file name for the build $1 (cpu, cuda or vulkan), .exe on Windows.
+ml_helper_name() {
+    local name=moqui-ml-helper
+    [ "$1" = cpu ] || name=$name-$1
+    ! moq_on_windows || name=$name.exe
+    printf '%s\n' "$name"
+}
+
+# The helper's cargo features for the GPU build $1.
+ml_helper_features() {
+    case $1 in
+        cuda) echo cuda ;;
+        vulkan) echo burn-vulkan ;;
+    esac
+}
+
+# The words of ./moq build's cargo arguments ($@) that also go to the helpers' builds, one a line: what says how cargo
+# runs (offline, the lock, jobs, output), never what says what to build (the server's features, a package, a manifest).
+ml_helper_cargo_args() {
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --offline | --locked | --frozen | -v | -vv | --verbose | -q | --quiet | --keep-going | --timings | --timings=* | \
+                -j?* | --jobs=* | --color=*)
+                printf '%s\n' "$1"
+                ;;
+            -j | --jobs | --color)
+                [ $# -lt 2 ] || printf '%s\n%s\n' "$1" "$2"
+                shift
+                ;;
+        esac
+        [ $# -eq 0 ] || shift
+    done
+}
+
+# Whether the version $1 (major.minor) is newer than $2.
+ml_version_newer() {
+    local a_major=${1%%.*} a_minor=${1#*.} b_major=${2%%.*} b_minor=${2#*.}
+    a_minor=${a_minor%%.*}
+    b_minor=${b_minor%%.*}
+    [ "$a_major" -gt "$b_major" ] || { [ "$a_major" -eq "$b_major" ] && [ "$a_minor" -gt "$b_minor" ]; }
+}
+
+# What the CUDA helper's build needs, said before cargo runs (docs/Build-Test.md, A CUDA build): nvcc (NVCC, else on
+# the PATH), whose toolkit version is printed with the driver's CUDA version (nvidia-smi), and a toolkit no newer than
+# the driver, whose PTX the driver would refuse. Prints the toolkit's version line, for the build's stamp.
+ml_helper_cuda_check() {
+    local nvcc=${NVCC:-nvcc} toolkit driver
+    command -v "$nvcc" >/dev/null 2>&1 ||
+        die "--ml-helper cuda needs the CUDA toolkit's nvcc on the PATH (or NVCC naming it), one no newer than the driver's CUDA: PATH=/usr/local/cuda-<version>/bin:\$PATH ./moq build --ml-helper cuda (docs/Build-Test.md, A CUDA build)"
+    toolkit=$("$nvcc" --version 2>/dev/null | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
+    [ -n "$toolkit" ] || die "could not read the CUDA toolkit's version from $nvcc --version"
+    driver=$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
+    info "CUDA toolkit $toolkit ($(command -v "$nvcc")); the driver's CUDA ${driver:-unknown (no nvidia-smi)}" >&2
+    if [ -z "$driver" ]; then
+        warn "no nvidia-smi answered: the toolkit is not checked against a driver; its PTX needs a driver of CUDA $toolkit or newer, and with no GPU here candle needs CUDA_COMPUTE_CAP (such as 120) for the one it runs on"
+    elif ml_version_newer "$toolkit" "$driver"; then
+        die "the CUDA toolkit ($toolkit, $(command -v "$nvcc")) is newer than the driver's CUDA ($driver), which refuses its PTX (CUDA_ERROR_UNSUPPORTED_PTX_VERSION): put a toolkit no newer than $driver first on the PATH (PATH=/usr/local/cuda-$driver/bin:\$PATH, where it is installed) or update the driver (docs/Build-Test.md, A CUDA build)"
+    fi
+    printf '%s %s\n' "$(command -v "$nvcc")" "$toolkit"
+}
+
+# Whether this machine has a Vulkan loader, which the Vulkan helper loads at run time (its build does not need one):
+# a warning saying what to install when it has none.
+ml_helper_vulkan_check() {
+    local found=''
+    case $(uname -s) in
+        Linux)
+            if ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; then
+                found=1
+            else
+                for found in /usr/lib/*/libvulkan.so.1 /usr/lib*/libvulkan.so.1 /usr/local/lib/libvulkan.so.1; do
+                    [ -e "$found" ] && break
+                    found=''
+                done
+            fi
+            [ -n "$found" ] ||
+                warn "no Vulkan loader (libvulkan.so.1) here: moqui-ml-helper-vulkan builds, and runs where there is one with a GPU driver's Vulkan ICD (Debian and Ubuntu: apt install libvulkan1 mesa-vulkan-drivers for AMD and Intel; NVIDIA's driver has its own ICD; Fedora: dnf install vulkan-loader mesa-vulkan-drivers)"
+            ;;
+        Darwin) warn "moqui-ml-helper-vulkan on macOS needs MoltenVK; the CPU helper already has Metal, which candle computes on there" ;;
+    esac
+}
+
+# Build the CPU helper for the package $1 with the profile of its moqui, in the workspace's target directory, so it
+# lands beside moqui at target/<package>/moqui-ml-helper; then $2... are the cargo arguments of ./moq build, of which
+# only those ml_helper_cargo_args keeps go to it. A failure stops the build.
+build_ml_helper() {
+    local package=$1 arg
+    shift
+    local -a args
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(ml_helper_cargo_args "$@")
+    info "Building the ML helper (crates/moqui-ml-helper) beside $(rel "$(binary_path "$package")")" >&2
+    run_cmd cargo build --profile "$(package_profile "$package")" -p moqui-ml-helper ${args[@]+"${args[@]}"} >&2 ||
+        die "cargo build of the ML helper (crates/moqui-ml-helper) failed (--no-ml-helper skips it)"
+    local built
+    built=$ROOT/target/$(package_dir "$package")/$(ml_helper_name cpu)
+    dry_run || [ -f "$built" ] || die "$(rel "$built") is not there after the ML helper's build"
+    info "The ML helper is at $(rel "$built")" >&2
+}
+
+# Build the GPU helper $2 (cuda or vulkan) for the package $1 with its moqui's profile, in a target directory of its own
+# (target/ml-helper-<kind>: its features would otherwise rebuild the CPU helper's crates each time), and link it beside
+# moqui as moqui-ml-helper-<kind>; then $3... are ./moq build's cargo arguments, as for build_ml_helper. A failure
+# stops the build.
+build_ml_helper_gpu() {
+    local package=$1 kind=$2 arg profile target_dir stamp='' used
+    shift 2
+    local -a args
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(ml_helper_cargo_args "$@")
+    profile=$(package_profile "$package")
+    target_dir=$ROOT/target/ml-helper-$kind
+    case $kind in
+        cuda) stamp=$(ml_helper_cuda_check) || exit 1 ;;
+        vulkan) ml_helper_vulkan_check ;;
+    esac
+    run_cmd mkdir -p "$target_dir" || die "could not create $(rel "$target_dir")"
+    # candle compiles its kernels with nvcc in candle-kernels' build script, which cargo does not run again when only
+    # the toolkit changed: its output is cleaned when the toolkit is not the one the last build of this profile used
+    used=$target_dir/nvcc-used-$profile
+    if [ -n "$stamp" ] && [ -f "$used" ] && [ "$(cat "$used" 2>/dev/null)" != "$stamp" ]; then
+        info "The CUDA toolkit changed since the last CUDA helper build ($(cat "$used")): cleaning candle-kernels" >&2
+        run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" -p candle-kernels >&2 ||
+            warn "could not clean candle-kernels in $(rel "$target_dir"); kernels of the old toolkit may be linked"
+    fi
+    info "Building the $kind ML helper (crates/moqui-ml-helper, --features $(ml_helper_features "$kind")) in $(rel "$target_dir")" >&2
+    run_cmd cargo build --profile "$profile" --target-dir "$(win_path "$target_dir")" -p moqui-ml-helper \
+        --features "$(ml_helper_features "$kind")" ${args[@]+"${args[@]}"} >&2 ||
+        die "cargo build of the $kind ML helper failed"
+    if [ -n "$stamp" ] && ! dry_run; then
+        printf '%s\n' "$stamp" >"$used" || warn "could not write $(rel "$used")"
+    fi
+    local built dest
+    built=$target_dir/$(package_dir "$package")/$(ml_helper_name cpu)
+    dest=$ROOT/target/$(package_dir "$package")/$(ml_helper_name "$kind")
+    dry_run || [ -f "$built" ] || die "$(rel "$built") is not there after the $kind ML helper's build"
+    run_cmd mkdir -p "$(dirname "$dest")" || die "could not create $(rel "$(dirname "$dest")")"
+    # a link where the file system allows it (a running helper keeps its old file), else a copy
+    if dry_run; then
+        show_cmd ln -f "$built" "$dest"
+    elif ! ln -f "$built" "$dest" 2>/dev/null && ! cp -f "$built" "$dest"; then
+        die "could not put $(rel "$built") at $(rel "$dest")"
+    fi
+    info "The $kind ML helper is at $(rel "$dest")" >&2
+}
+
+# The CPU helper beside the package $1's moqui, for packaging (./moq archive, the desktop bundle, the images): built
+# first unless --nobuild (OPT_NOBUILD) and it is there; its path. Nothing for a package without ml.
+ml_helper_for_package() {
+    local package=$1 helper
+    package_has_ml "$package" || return 0
+    helper=$ROOT/target/$(package_dir "$package")/$(ml_helper_name cpu)
+    if [ -z "${OPT_NOBUILD:-}" ] || [ ! -f "$helper" ]; then
+        need_cargo >&2
+        build_ml_helper "$package"
+    fi
+    printf '%s\n' "$helper"
+}
+
+# Add the GPU helpers named in $1 (cuda, vulkan, or both with a comma) to ML_HELPER_GPUS, each once.
+add_ml_helper_gpus() {
+    local kind
+    [ -n "$1" ] || die "--ml-helper needs cuda or vulkan"
+    for kind in $(printf '%s\n' "$1" | tr ',' ' '); do
+        case $kind in
+            cuda | vulkan) ;;
+            *) die "--ml-helper takes cuda or vulkan (the CPU helper is built by default), not '$kind'" ;;
+        esac
+        case " $ML_HELPER_GPUS " in
+            *" $kind "*) ;;
+            *) ML_HELPER_GPUS="${ML_HELPER_GPUS:+$ML_HELPER_GPUS }$kind" ;;
+        esac
+    done
+}
+
 # ========== build task ==========
 task_build() {
     local -a cargo_args
-    local took gpl_helper=${MOQ_GPL_HELPER:-}
+    local took gpl_helper=${MOQ_GPL_HELPER:-} ml_helper=${MOQ_ML_HELPER:-}
     cargo_args=()
+    ML_HELPER_GPUS=
     OPT_PACKAGE=
     OPT_EMBED=
     OPT_EMBED_OPENSEARCH=
@@ -1058,6 +1249,13 @@ task_build() {
             --enterprise) set_package enterprise ;;
             --no-gpl-helper) gpl_helper=0 ;;
             --gpl-helper) gpl_helper=1 ;;
+            --no-ml-helper) ml_helper=0 ;;
+            --ml-helper)
+                [ $# -ge 2 ] || die "--ml-helper needs cuda or vulkan"
+                add_ml_helper_gpus "$2"
+                shift
+                ;;
+            --ml-helper=*) add_ml_helper_gpus "${1#--ml-helper=}" ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -1071,7 +1269,23 @@ task_build() {
         '' | 0 | 1) ;;
         *) die "MOQ_GPL_HELPER is 0 (skip the GPL helper) or 1 (build it, a failure stopping the build), not '$gpl_helper'" ;;
     esac
-    build_binary "${OPT_PACKAGE:-release}" "${cargo_args[@]}"
+    case $ml_helper in
+        '' | 0 | 1) ;;
+        *) die "MOQ_ML_HELPER is 0 (skip the CPU ML helper) or 1 (build it, the default), not '$ml_helper'" ;;
+    esac
+    local package=${OPT_PACKAGE:-release} kind
+    if [ -n "$ML_HELPER_GPUS" ] && ! package_has_ml "$package"; then
+        die "--ml-helper: the $(package_name "$package") package has no built-in engine (ml), which the ML helpers are for"
+    fi
+    build_binary "$package" ${cargo_args[@]+"${cargo_args[@]}"}
+    # the engine's helpers beside moqui, in its profile (plans/ML-Helper.md H-5): the CPU one for a package with ml, and
+    # the GPU ones asked for
+    if [ "$ml_helper" != 0 ] && package_has_ml "$package"; then
+        build_ml_helper "$package" ${cargo_args[@]+"${cargo_args[@]}"}
+    fi
+    for kind in $ML_HELPER_GPUS; do
+        build_ml_helper_gpu "$package" "$kind" ${cargo_args[@]+"${cargo_args[@]}"}
+    done
     case $gpl_helper in
         1) build_gpl_helper "${OPT_PACKAGE:-release}" explicit ;;
         '') ! package_has_mesh "${OPT_PACKAGE:-release}" || build_gpl_helper "${OPT_PACKAGE:-release}" '' ;;
@@ -1123,6 +1337,21 @@ images and the desktop app leave it out unless --with-gpl-helper (or MOQ_PACKAGE
 When it cannot be cloned or built, the build warns and goes on. --no-gpl-helper (or MOQ_GPL_HELPER=0) skips it, touching no GPL code;
 --gpl-helper (or MOQ_GPL_HELPER=1) builds it for any package, a failure stopping the build.
 
+A package with the built-in engine (ml: Maximal, Debug and Enterprise; not Lite) also gets the ML
+helper beside its moqui binary: moqui-ml-helper (crates/moqui-ml-helper), the program the server
+runs the engine in, on the CPU (with Metal and Accelerate on macOS). It is built with the package's
+profile, cargo build --profile <profile> -p moqui-ml-helper, so it lands at
+target/<package>/moqui-ml-helper; of the cargo arguments after -- only those that say how cargo runs
+(--offline, --locked, --frozen, -j, -v, -q, --timings, --keep-going, --color) go to it, never the
+server's features. A failure stops the build; --no-ml-helper (or MOQ_ML_HELPER=0) skips it.
+--ml-helper cuda and --ml-helper vulkan (either, both, or cuda,vulkan) build the optional GPU
+helpers too, each in a target directory of its own (target/ml-helper-cuda, target/ml-helper-vulkan)
+and linked beside moqui as moqui-ml-helper-cuda (candle's CUDA) and moqui-ml-helper-vulkan (Burn's
+Vulkan), which ml@helper auto takes when their GPU works (docs/Build-Test.md, The ML helpers). The
+CUDA build needs nvcc on the PATH and refuses a toolkit newer than the driver's CUDA (nvidia-smi):
+  PATH=/usr/local/cuda-13.1/bin:\$PATH ./moq build --ml-helper cuda
+  ./moq build --ml-helper vulkan
+
 A build for distribution also strips psql from the bundled Postgres first; see README.md
 (scripts/pg-payload.sh strip, then check).
 
@@ -1147,6 +1376,9 @@ $EMBED_OPTIONS_HELP
       --no-gpl-helper  Do not clone or build the GPL helper (MOQ_GPL_HELPER=0)
       --gpl-helper     Build the GPL helper whatever the package, a failure stopping the build
                        (MOQ_GPL_HELPER=1)
+      --no-ml-helper   Do not build the CPU ML helper, moqui-ml-helper (MOQ_ML_HELPER=0)
+      --ml-helper KIND Build a GPU ML helper too: cuda (moqui-ml-helper-cuda) or vulkan
+                       (moqui-ml-helper-vulkan); again, or cuda,vulkan, for both
       --               End of moq options; the rest goes to cargo
 EOF
 }

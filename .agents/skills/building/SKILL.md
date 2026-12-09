@@ -14,7 +14,9 @@ description: How to build mr-moqui without wasting the build cache or the machin
   switching trees.
 - Worktree agents build with `MOQ_GPL_HELPER=0` (no GPL helper clone or build) unless their work is on the helper
   itself; when it is, `./moq build` clones it from the main checkout's `helpers/mr-gpl-helper` ([Build-Test, The GPL
-  helper](../../../docs/Build-Test.md#the-gpl-helper)).
+  helper](../../../docs/Build-Test.md#the-gpl-helper)). With `MOQ_ML_HELPER=0` too (no ML helper build) unless their
+  work runs local models: `./moq build` builds `moqui-ml-helper` beside moqui otherwise ([Build-Test, The ML
+  helpers](../../../docs/Build-Test.md#the-ml-helpers)).
 - Rust is built only when `.rs`, `Cargo.toml` or `Cargo.lock` changed; specs and screens run on the binary already
   built (`--nobuild`). After a Rust change, build before a spec run, or it tests the old code.
 

@@ -14,6 +14,9 @@ unset MOQUI_RUNTIME MOQ_TEST_WORKERS VAULT_WASM_ENSURED MOQ_GPL_HELPER_URL
 # A build here never clones the GPL helper from GitHub: the checks that build it set MOQ_GPL_HELPER= (the default rule)
 # and give it a local repository or a dry run.
 export MOQ_GPL_HELPER=0
+# Nor the CPU ML helper unless a check asks (MOQ_ML_HELPER=, the default rule), so the checks of moqui's own build see
+# its cargo run alone.
+export MOQ_ML_HELPER=0
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 # The physical path: moq resolves its root with cd -P, so its output names /private/var/... on macOS, where TMPDIR is
@@ -142,11 +145,21 @@ echo "wrapper: ${RUSTC_WRAPPER-unset}" >>"$(dirname "$0")/../wrapper.log"
 [ "$1" != clean ] || exit 0
 p=debug
 t=
+pkg=
 while [ $# -gt 0 ]; do
-    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; esac
+    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; esac
     shift
 done
 [ "$p" != dev ] || p=debug
+if [ "$pkg" = moqui-ml-helper ]; then
+    # the ML helper: in the workspace's target (the CPU one) or a target directory of its own (a GPU one)
+    [ -z "${CARGO_STUB_ML_FAIL:-}" ] || exit 1
+    d=${t:-$(dirname "$0")/../target}/$p
+    mkdir -p "$d"
+    printf '#!/bin/sh\necho ml helper\n' >"$d/moqui-ml-helper"
+    chmod +x "$d/moqui-ml-helper"
+    exit 0
+fi
 if [ "${t##*/}" = gpl-helper ]; then
     # the GPL helper's build, in its clone: the moqui-mesh patch rewrites its lock, and the binary lands in target/gpl-helper
     echo patched >>Cargo.lock
@@ -351,6 +364,74 @@ check "an offline build does not clone the GPL helper" 0 'An offline build: the 
     gplh env CARGO_NET_OFFLINE=true "$M" build
 lacks "an offline build shows no clone" 'git clone' -- gplh env CARGO_NET_OFFLINE=true "$M" build
 check "help build tells of --no-gpl-helper" 0 'no-gpl-helper' -- "$M" help build
+# The ML helpers (docs/Build-Test.md, The ML helpers): the CPU one beside moqui in its profile for a package with ml,
+# with only the cargo arguments that say how cargo runs; the GPU ones asked for, each in a target directory of its own
+# and linked beside moqui by its name; the CUDA one only with nvcc no newer than the driver.
+mlh() {
+    env MOQ_ML_HELPER= MOQ_DRY_RUN=1 "$@"
+}
+check "build builds the ML helper beside moqui" 0 'cargo build --profile release -p moqui-ml-helper$' -- mlh "$M" build
+check "build --debug builds a debug ML helper" 0 'cargo build --profile dev -p moqui-ml-helper$' -- mlh "$M" build --debug
+check "build --enterprise builds the ML helper in its profile" 0 'cargo build --profile enterprise -p moqui-ml-helper$' -- \
+    mlh "$M" build --enterprise
+lacks "build --lite has no ML helper" 'ml-helper' -- mlh "$M" build --lite
+lacks "build --no-ml-helper skips it" 'moqui-ml-helper' -- mlh "$M" build --no-ml-helper
+lacks "MOQ_ML_HELPER=0 skips it" 'moqui-ml-helper' -- env MOQ_ML_HELPER=0 MOQ_DRY_RUN=1 "$M" build
+check "MOQ_ML_HELPER takes 0 or 1" 1 'MOQ_ML_HELPER is 0' -- env MOQ_ML_HELPER=yes MOQ_DRY_RUN=1 "$M" build
+check "the ML helper gets how cargo runs" 0 'cargo build --profile release -p moqui-ml-helper --offline -j 2 --locked$' -- \
+    mlh "$M" build -- --features x --offline -j 2 -p y --locked
+lacks "the ML helper gets none of the server's features" 'moqui-ml-helper.*(--features|-p y)' -- \
+    mlh "$M" build -- --features x --offline -j 2 -p y --locked
+check "build --ml-helper vulkan builds it in its own target" 0 \
+    "cargo build --profile release --target-dir $R/target/ml-helper-vulkan -p moqui-ml-helper --features burn-vulkan$" -- \
+    mlh "$M" build --ml-helper vulkan
+check "build --ml-helper vulkan links it beside moqui" 0 \
+    "ln -f $R/target/ml-helper-vulkan/release/moqui-ml-helper(\.exe)? $R/target/release/moqui-ml-helper-vulkan" -- \
+    mlh "$M" build --ml-helper vulkan
+check "build --ml-helper vulkan builds the CPU helper too" 0 'cargo build --profile release -p moqui-ml-helper$' -- \
+    mlh "$M" build --ml-helper vulkan
+lacks "build --no-ml-helper --ml-helper vulkan builds the Vulkan helper alone" 'cargo build --profile release -p moqui-ml-helper$' -- \
+    mlh "$M" build --no-ml-helper --ml-helper=vulkan
+check "build --ml-helper takes cuda or vulkan" 1 'takes cuda or vulkan' -- mlh "$M" build --ml-helper gpu
+check "build --ml-helper needs a kind" 1 'needs cuda or vulkan' -- mlh "$M" build --ml-helper
+check "build --lite --ml-helper is refused" 1 'Lite package has no built-in engine' -- mlh "$M" build --lite --ml-helper vulkan
+# nvcc and nvidia-smi stubs: a toolkit's release line, and the driver's CUDA version
+cuda_stubs() {
+    mkdir -p "$FIX/cuda-$1/bin"
+    printf '#!/bin/sh\necho "Cuda compilation tools, release %s, V%s.80"\n' "$1" "$1" >"$FIX/cuda-$1/bin/nvcc"
+    printf '#!/bin/sh\necho "| NVIDIA-SMI 595.00    Driver Version: 595.00    CUDA Version: 13.2 |"\n' >"$FIX/cuda-$1/bin/nvidia-smi"
+    chmod +x "$FIX/cuda-$1/bin/nvcc" "$FIX/cuda-$1/bin/nvidia-smi"
+}
+cuda_stubs 13.1
+cuda_stubs 13.0
+cuda_stubs 13.3
+check "build --ml-helper cuda needs nvcc" 1 'needs the CUDA toolkit.s nvcc' -- env NVCC="$FIX/no-nvcc" MOQ_DRY_RUN=1 "$M" build --ml-helper cuda
+check "build --ml-helper cuda says the toolkit and the driver" 0 'CUDA toolkit 13\.1 .*the driver.s CUDA 13\.2' -- \
+    mlh env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "build --ml-helper cuda builds it in its own target" 0 \
+    "cargo build --profile release --target-dir $R/target/ml-helper-cuda -p moqui-ml-helper --features cuda$" -- \
+    mlh env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "build --ml-helper cuda refuses a toolkit newer than the driver" 1 'toolkit \(13\.3.*newer than the driver.s CUDA \(13\.2\)' -- \
+    mlh env PATH="$FIX/cuda-13.3/bin:$PATH" "$M" build --ml-helper cuda
+check "build --ml-helper cuda,vulkan builds both" 0 'moqui-ml-helper-cuda.*moqui-ml-helper-vulkan' -- \
+    sh -c "env MOQ_ML_HELPER= MOQ_DRY_RUN=1 PATH='$FIX/cuda-13.1/bin:$PATH' '$M' build --ml-helper cuda,vulkan 2>&1 | grep '^+ ln' | paste -sd' ' -"
+check "help build tells of --ml-helper" 0 'ml-helper cuda' -- "$M" help build
+check "complete build --ml-helper" 0 '^cuda$' -- "$M" __complete 3 build --ml-helper c
+rm -f "$R/cargo.log"
+check "build puts the ML helper beside moqui" 0 'The ML helper is at target/release/moqui-ml-helper' -- \
+    env MOQ_ML_HELPER= "$M" build
+check "the ML helper is there" 0 '' -- test -x "$R/target/release/moqui-ml-helper"
+check "a failed ML helper build stops the build" 1 'cargo build of the ML helper' -- \
+    env MOQ_ML_HELPER= CARGO_STUB_ML_FAIL=1 "$M" build
+check "build --ml-helper cuda puts it beside moqui" 0 'The cuda ML helper is at target/release/moqui-ml-helper-cuda' -- \
+    env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "the CUDA helper is there" 0 '' -- test -x "$R/target/release/moqui-ml-helper-cuda"
+check "another toolkit cleans candle's kernels" 0 'cleaning candle-kernels' -- \
+    env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
+check "cargo cleaned candle's kernels in the CUDA helper's target" 0 \
+    "cargo: clean --profile release --target-dir $R/target/ml-helper-cuda -p candle-kernels" -- cat "$R/cargo.log"
+lacks "the same toolkit cleans nothing" 'cleaning candle-kernels' -- env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
+rm -rf "$R/target/ml-helper-cuda" "$R/target/release/moqui-ml-helper-cuda" "$R/cargo.log"
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \
@@ -1573,8 +1654,8 @@ if have zip && have unzip && have tar && have gzip; then
     fi
     for kind in $kinds; do
         if [ "$kind" = zip ]; then list=$zip_list top=$today; else list=$tgz_list top=$tgz_today; fi
-        for want in "$top/moqui" "$top/MoquiConf.xml" "$top/README.txt" "$top/conf/MoquiDevConf.xml" \
-            "$top/components/base/" "$top/cert/dev-ca/ca.crt" "$top/db/instance_id" "$top/.env" "$top/opensearch/data/nodes/x"; do
+        for want in "$top/moqui" "$top/moqui-ml-helper" "$top/MoquiConf.xml" "$top/README.txt" \
+            "$top/conf/MoquiDevConf.xml" "$top/components/base/" "$top/cert/dev-ca/ca.crt" "$top/db/instance_id" "$top/.env" "$top/opensearch/data/nodes/x"; do
             check "$kind has $want" 0 '' -- grep -qF " $want" <<<"$list"
         done
         check "$kind keeps a deeper test directory" 0 '' -- grep -qF " $top/components/base/fw-z/service/z/test/Keep.xml" <<<"$list"
@@ -1593,6 +1674,9 @@ if have zip && have unzip && have tar && have gzip; then
             tar -xzf "$O/$top.tgz" -C "$O/x"
         fi
         check "$kind binary is executable" 0 '' -- test -x "$O/x/$top/moqui"
+        check "$kind ML helper is executable" 0 '' -- test -x "$O/x/$top/moqui-ml-helper"
+        check "$kind readme names the ML helper" 0 'moqui-ml-helper is the built-in engine.s program' -- \
+            cat "$O/x/$top/README.txt"
         check "$kind conf is the production conf, not the runtime's" 0 '' -- \
             cmp "$O/x/$top/MoquiConf.xml" "$R/runtime/conf/MoquiProductionConf.xml"
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
@@ -1660,10 +1744,14 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive --binary" 0 "Created $O/bin/moqui-[0-9]{8}\.gz .*production runtime built in" -- \
         sh -c "mkdir -p '$O/bin' && '$M' archive --binary '$O/bin/'"
     check "archive --binary builds with the production runtime" 0 'embed-production -p moqui$' -- cat "$R/cargo.log"
-    bin_gz=$(ls "$O/bin/"moqui-*.gz)
+    bin_gz=$(ls "$O/bin/"moqui-[0-9]*[0-9].gz)
     check "archive --binary gzips the binary" 0 '' -- sh -c "gzip -dc '$bin_gz' | cmp - '$R/target/release/moqui'"
     check "archive --binary writes its checksums" 0 '  runtime$' -- cat "${bin_gz%.gz}.sha256"
     check "archive --binary checksum of the .gz" 0 "  $(basename "$bin_gz")\$" -- cat "${bin_gz%.gz}.sha256"
+    check "archive --binary gzips the ML helper beside it" 0 '' -- \
+        sh -c "gzip -dc '${bin_gz%.gz}-ml-helper.gz' | cmp - '$R/target/release/moqui-ml-helper'"
+    check "archive --binary --lite has no ML helper" 0 '' -- \
+        sh -c "'$M' archive --binary --lite '$O/bin/lite.gz' && test ! -e '$O/bin/lite-ml-helper.gz'"
     check "archive --binary exists" 1 'there already; -f replaces them' -- "$M" archive --binary "$bin_gz"
     check "archive --binary --with-tests builds all" 0 'embed-all' -- \
         sh -c "'$M' archive --binary --with-tests -f '$O/bin/all.gz' && cat '$R/cargo.log'"
