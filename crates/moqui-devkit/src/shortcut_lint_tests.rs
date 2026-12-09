@@ -76,3 +76,66 @@ fn a_status_bars_key_that_never_acts_is_reported() {
     assert!(found[2].contains("with no status"), "{found:?}");
     assert!(found[3].contains("OrderLost has no key"), "{found:?}");
 }
+
+/// Round 2 (plans/MR-Upgrade-Framework.md): a screen's key that a screen above it on the same page has (its directory's
+/// screen, or one that names it in a subscreens-item) is reported on the screen below; a sibling's same key, a dialog's
+/// and a key no screen above has are not.
+#[test]
+fn a_key_a_screen_above_on_the_page_has_is_reported_across_files() {
+    let dir = std::env::temp_dir().join(format!("moqui-keys-across-{}", std::process::id()));
+    let screen = dir.join("app/screen");
+    std::fs::create_dir_all(screen.join("App/Order")).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(screen.join(path), text).unwrap();
+    write(
+        "App.xml",
+        r#"<screen><subscreens><subscreens-item name="Shared" location="component://app/screen/Shared.xml"/></subscreens>
+<widgets><link url="home" text="Home" shortcut="m"/></widgets></screen>"#,
+    );
+    write(
+        "App/Order.xml",
+        r#"<screen><widgets>
+    <link url="hold" text="Hold" shortcut="h"/>
+    <container-dialog id="EditDialog" button-text="Edit" shortcut="d"><label text="x"/></container-dialog>
+</widgets></screen>"#,
+    );
+    write(
+        "App/Order/Items.xml",
+        r#"<screen><widgets>
+    <link url="again" text="Hold again" shortcut="h"/>
+    <link url="add" text="Add" shortcut="a"/>
+    <link url="home" text="Home" shortcut="m"/>
+</widgets></screen>"#,
+    );
+    write(
+        "App/Order/Notes.xml",
+        r#"<screen><widgets><link url="add" text="Add note" shortcut="a"/></widgets></screen>"#,
+    );
+    write(
+        "Shared.xml",
+        r#"<screen><widgets><link url="x" text="Mine" shortcut="m"/></widgets></screen>"#,
+    );
+    let report = crate::screen_lint::lint_screens(std::slice::from_ref(&screen)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let found: Vec<(String, u32, String)> = report
+        .files
+        .iter()
+        .flat_map(|file| {
+            let name = file.path.strip_prefix(&screen).unwrap().display().to_string();
+            file.shortcut_findings
+                .iter()
+                .map(move |(line, detail)| (name.clone(), *line, detail.clone()))
+        })
+        .collect();
+    let places: Vec<(&str, u32)> = found.iter().map(|(name, line, _)| (name.as_str(), *line)).collect();
+    assert_eq!(
+        places,
+        [
+            ("App/Order/Items.xml", 2),
+            ("App/Order/Items.xml", 4),
+            ("Shared.xml", 1)
+        ],
+        "{found:?}"
+    );
+    assert!(found[0].2.contains("Order.xml line 2"), "{found:?}");
+    assert!(found[1].2.contains("App.xml line 2"), "{found:?}");
+}
