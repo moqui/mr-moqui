@@ -73,12 +73,18 @@ pub(crate) fn source_version(
         .map_err(failed)?
         .filter(|change| change.is_file)
         .ok_or_else(not_found)?;
-    Ok(SourceVersion {
-        location: source.location.clone(),
-        version: change.version_name,
+    Ok(version_of_change(&source.location, &change))
+}
+
+/// What the file at `location` is by its last change, for its variants' names: as `source_version` reads it, and as a
+/// listing's rows carry it (`get#CachedProbes`, `probe_cache::version_of_row`).
+pub(crate) fn version_of_change(location: &str, change: &moqui_core::context::ResourceChangeInfo) -> SourceVersion {
+    SourceVersion {
+        location: location.to_string(),
+        version: change.version_name.clone(),
         size: change.size,
         modified: change.date,
-    })
+    }
 }
 
 /// The extension of a location's file name.

@@ -356,6 +356,23 @@ fn get_media_variant(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         Ok(params) => params,
         Err(why) => return refuse("badRequest", &why),
     };
+    if flag(parameters, "keptOnly") {
+        // what the variant is now, with no job: a player asks before it starts one and while it waits
+        let not_yet = |reason_code: &str, message: &str| {
+            Ok(BTreeMap::from([
+                ("reasonCode".to_string(), Value::string(reason_code)),
+                ("message".to_string(), Value::string(message)),
+            ]))
+        };
+        return match super::variant_state(&*factory()?, &source, &param(parameters, "preset"), &params) {
+            Ok(super::VariantState::Kept(kept)) => Ok(stored(&kept, "variantLocation")),
+            Ok(super::VariantState::Making) => not_yet("preparing", "The media file is being made"),
+            Ok(super::VariantState::Failed(error) | super::VariantState::Absent(Some(error))) | Err(error) => {
+                outcome(&error)
+            }
+            Ok(super::VariantState::Absent(None)) => not_yet("notReady", "The media file is not made yet"),
+        };
+    }
     match super::variant(&*factory()?, &source, &param(parameters, "preset"), &params) {
         Ok(made) => Ok(stored(&made, "variantLocation")),
         Err(error) => outcome(&error),

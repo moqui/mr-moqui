@@ -1,0 +1,7 @@
+Media fixtures of test/acceptance/MediaFiles.spec.js (plans/Media.md section 4): synthetic files made for these tests
+from generated color bars and a generated 440 Hz sine, with no third-party content, and dedicated to the public domain
+under CC0 1.0 like the rest of mr-moqui. Made with FFmpeg 8.0.4 (the M0c verification build) from frames and samples a
+script wrote: ten 160x120 PNG frames piped (png_pipe, 10 fps) and one second of 16-bit mono PCM in WAV.
+
+clip.webm   one second of VP8 (160x120, 10 fps, libvpx 64 kb/s) and Opus (48 kHz mono, 24 kb/s), title "Test clip"
+tone.mp3    one second of a 440 Hz tone, MP3 (44.1 kHz mono, libmp3lame 32 kb/s)
