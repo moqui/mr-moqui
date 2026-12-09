@@ -2022,7 +2022,8 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="ml">
         <xs:annotation><xs:documentation>The built-in engine, the models of the llm-facade's local endpoint
             (plans/archive/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md): catalog models of the
-            components' ml/catalog.json run in this process. Read once at boot.</xs:documentation></xs:annotation>
+            components' ml/catalog.json run in a helper process the server supervises (moqui-ml-helper,
+            plans/ML-Helper.md §2.1). Read once at boot.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>false: no
                 engine runs, and every model on the local endpoint (but the fake) answers notBuiltIn.</xs:documentation></xs:annotation></xs:attribute>
@@ -2057,8 +2058,16 @@ along with this software (see the LICENSE.md file). If not, see
                 cuda build, else Metal, which every macOS build has, else the CPU, as in the Linux packages; on burn
                 CUDA, then Vulkan's discrete GPU, then Metal, then Flex). vulkan is Burn's alone, metal both engines'
                 (Burn's in a burn-metal build); on burn cpu is Flex.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process;
-                worker (a child process of the same binary) is later.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="isolation" type="xs:string" default="in-process"><xs:annotation><xs:documentation>in-process
+                (within the helper's process); worker (a child process of the helper) is later.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="helper" type="xs:string" default="auto"><xs:annotation><xs:documentation>The helper
+                program the engine runs in: auto takes moqui-ml-helper-cuda, then moqui-ml-helper-vulkan, when one is
+                installed (beside the server's binary, else on the PATH) and its hello reports a working GPU of its kind,
+                else moqui-ml-helper (the CPU; Metal on a Mac). Any other value is a program's name on the PATH or a path
+                (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
+                long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
+                started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

@@ -67,8 +67,15 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     );
     assert_eq!(defaults.idle_unload_minutes, 30);
     assert_eq!(defaults.device, DeviceKind::Auto);
-    assert_eq!(defaults.engine, moqui_ml::device::Engine::Candle);
+    assert_eq!(defaults.engine, moqui_ml_proto::types::TensorEngine::Candle);
     assert_eq!(defaults.isolation, Isolation::InProcess);
+    // the helper (plans/ML-Helper.md §2.1): auto, stopped 30 minutes after its last session and call
+    assert_eq!(defaults.helper, "auto");
+    assert_eq!(
+        defaults.helper_idle_exit(),
+        Some(std::time::Duration::from_secs(30 * 60))
+    );
+    assert_eq!(defaults.spill, runtime.join("tmp/ml-helper"));
 
     let set = MlSettings::read(runtime, |name| {
         match name {
@@ -83,6 +90,8 @@ fn settings_read_their_defaults_paths_and_bad_values() {
             "engine" => "Burn",
             "device" => "metal",
             "isolation" => "elsewhere",
+            "helper" => "/opt/moqui/moqui-ml-helper-cuda",
+            "helper-idle-exit-minutes" => "0",
             _ => "",
         }
         .to_string()
@@ -94,8 +103,8 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!((set.threads, set.max_concurrent, set.max_memory_mb), (6, 1, 8192));
     assert_eq!(set.idle_unload_minutes, 30, "a value that does not read is its default");
     assert_eq!(set.device, DeviceKind::Metal(0));
-    assert_eq!(set.engine, moqui_ml::device::Engine::Burn);
-    assert_eq!(set.engine_config().engine, moqui_ml::device::Engine::Burn);
+    assert_eq!(set.engine, moqui_ml_proto::types::TensorEngine::Burn);
+    assert_eq!(set.engine_config().engine, moqui_ml_proto::types::TensorEngine::Burn);
     let unknown = MlSettings::read(runtime, |name| {
         if name == "engine" {
             "tensorflow".into()
@@ -105,10 +114,12 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     });
     assert_eq!(
         unknown.engine,
-        moqui_ml::device::Engine::Candle,
+        moqui_ml_proto::types::TensorEngine::Candle,
         "an engine that does not read is candle"
     );
     assert_eq!(set.isolation, Isolation::InProcess);
+    assert_eq!(set.helper, "/opt/moqui/moqui-ml-helper-cuda");
+    assert_eq!(set.helper_idle_exit(), None, "0: the helper never exits idle");
     let config = set.engine_config();
     assert_eq!((config.max_memory_mb, config.download), (8192, DownloadPolicy::Auto));
     assert_eq!(set.store().location(), Path::new("/data/models"));

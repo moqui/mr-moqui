@@ -1,0 +1,123 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What the helper says of itself in its hello (plans/ML-Helper.md §2.1): its versions, the engine its GPU runs on,
+//! what it was built with, the host's memory and the devices it computes on, the CPU first. A GPU is in the list only
+//! when this build has its backend and the device opened and ran its probe, so the server's `ml@helper` `auto` takes a
+//! GPU helper only where its GPU works; each GPU's name and memory are the hardware report's (nvidia-smi, sysfs, Metal).
+
+use moqui_ml::device::{self, DeviceKind, Engine};
+use moqui_ml::hardware::{self, Gpu, GpuVendor, Hardware};
+use moqui_ml_proto::message::{DeviceInfo, Hello};
+use moqui_ml_proto::types::TensorEngine;
+
+/// The most GPUs of one kind looked for.
+const MAX_GPUS: usize = 8;
+
+/// The hello of this helper: the hardware detected and each GPU this build has opened; with `devices`, those (a test's,
+/// which opens no GPU and runs no `nvidia-smi`).
+pub fn hello(version: &str, devices: Option<Vec<DeviceInfo>>) -> Hello {
+    let built = device::built_with();
+    let mut hello = Hello::new(version, gpu_engine(&built));
+    hello.built_with = built.names().iter().map(|name| (*name).to_string()).collect();
+    match devices {
+        Some(devices) => {
+            hello.memory = hardware::memory();
+            hello.devices = devices;
+        }
+        None => {
+            let found = hardware::detect();
+            hello.memory = found.memory;
+            hello.devices = self::devices(&found);
+        }
+    }
+    hello
+}
+
+/// The engine this build's GPU runs on: Burn's in a build with a Burn GPU backend and not candle's CUDA or Metal (the
+/// Vulkan helper), else candle's.
+fn gpu_engine(built: &device::BuiltWith) -> TensorEngine {
+    let burn_gpu = built.burn_cuda || built.burn_vulkan || built.burn_metal;
+    if burn_gpu && !built.cuda && !built.metal {
+        TensorEngine::Burn
+    } else {
+        TensorEngine::Candle
+    }
+}
+
+/// The devices of this build that open, the CPU first.
+pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
+    let mut devices = vec![DeviceInfo {
+        kind: DeviceKind::Cpu.into(),
+        name: found.cpu.model.clone().unwrap_or_else(|| "cpu".to_string()),
+        total_bytes: found.memory.total_bytes,
+        free_bytes: found.memory.available_bytes,
+    }];
+    let built = device::built_with();
+    let engine = match gpu_engine(&built) {
+        TensorEngine::Candle => Engine::Candle,
+        TensorEngine::Burn => Engine::Burn,
+    };
+    let nvidia: Vec<&Gpu> = found
+        .gpus
+        .iter()
+        .filter(|gpu| gpu.vendor == GpuVendor::Nvidia)
+        .collect();
+    if built.cuda || built.burn_cuda {
+        let engine = if built.cuda { Engine::Candle } else { Engine::Burn };
+        for ordinal in 0..nvidia.len().clamp(1, MAX_GPUS) {
+            if let Some(info) = opened(engine, DeviceKind::Cuda(ordinal), nvidia.get(ordinal).copied()) {
+                devices.push(info);
+            }
+        }
+    }
+    if built.burn_vulkan {
+        // the discrete GPUs by ordinal, as Burn's Vulkan numbers them (an integrated one is vulkan:0 where there is none)
+        let others: Vec<&Gpu> = found
+            .gpus
+            .iter()
+            .filter(|gpu| !matches!(gpu.vendor, GpuVendor::Apple))
+            .collect();
+        for ordinal in 0..others.len().clamp(1, MAX_GPUS) {
+            match opened(Engine::Burn, DeviceKind::Vulkan(ordinal), others.get(ordinal).copied()) {
+                Some(info) => devices.push(info),
+                None => break,
+            }
+        }
+    }
+    if built.metal || built.burn_metal {
+        let apple = found.gpus.iter().find(|gpu| gpu.vendor == GpuVendor::Apple);
+        let engine = if built.metal { Engine::Candle } else { engine };
+        if let Some(info) = opened(engine, DeviceKind::Metal(0), apple) {
+            devices.push(info);
+        }
+    }
+    devices
+}
+
+/// The device `kind` of `engine` when it opens (and runs its probe), named and sized from the hardware report's `gpu`.
+fn opened(engine: Engine, kind: DeviceKind, gpu: Option<&Gpu>) -> Option<DeviceInfo> {
+    match device::device(engine, kind) {
+        Ok(_) => Some(DeviceInfo {
+            kind: kind.into(),
+            name: gpu.map_or_else(|| kind.name(), |gpu| gpu.name.clone()),
+            total_bytes: gpu.and_then(|gpu| gpu.total_bytes),
+            free_bytes: gpu.and_then(|gpu| gpu.free_bytes),
+        }),
+        Err(error) => {
+            tracing::info!("{} is not offered: {error}", kind.name());
+            None
+        }
+    }
+}

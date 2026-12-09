@@ -1,0 +1,58 @@
+# The built-in machine learning engine in a helper process (plans/ML-Helper.md §2.1, H1, H-4): one moqui-ml engine,
+# many sessions over its standard input and output in moqui-ml-proto's frames, so the server links no candle or Burn
+# and a crash, an out-of-memory or a GPU driver fault in the engine is the helper's. The server starts and supervises it
+# (moqui-llm's local::remote); desktop and Android keep the engine in their own process. A library (`serve`, which the
+# tests run in their own process) and the binary.
+
+[package]
+name = "moqui-ml-helper"
+description = "The built-in ML engine as a helper process: moqui-ml's sessions over moqui-ml-proto's frames."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# One binary name for every build; the CUDA and Vulkan builds are packaged as moqui-ml-helper-cuda and
+# moqui-ml-helper-vulkan (ML-Helper H-5; README).
+[[bin]]
+name = "moqui-ml-helper"
+path = "src/main.rs"
+
+[features]
+default = []
+# The GPU builds, forwarded to moqui-ml: candle's CUDA (the moqui-ml-helper-cuda package; needs nvcc to build), Burn's
+# Vulkan (moqui-ml-helper-vulkan, for AMD and Intel GPUs) and the rest of Burn's backends as build options. On macOS
+# Metal and Accelerate are always on (below), as the server had them.
+cuda = ["moqui-ml/cuda"]
+burn = ["moqui-ml/burn"]
+burn-cuda = ["burn", "moqui-ml/burn-cuda"]
+burn-vulkan = ["burn", "moqui-ml/burn-vulkan"]
+burn-metal = ["burn", "moqui-ml/burn-metal"]
+
+[dependencies]
+moqui-ml = { workspace = true }
+moqui-ml-proto = { workspace = true }
+moqui-ml-meta = { workspace = true }
+serde_json = { workspace = true }
+# The engine's own log, written to standard error for the server's supervisor to keep and pass on.
+tracing = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# No core dump; the protocol's output on its own descriptor, standard output pointed at standard error so a library's
+# print cannot break a frame.
+rustix = { workspace = true, features = ["process", "stdio"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The helper holds itself to the directories of its configure (src/sandbox.rs), as mr-gpl-helper's media does.
+landlock = { workspace = true }
+# And makes no socket once confined (src/sandbox.rs): a seccomp filter, with libc's syscall numbers.
+seccompiler = { workspace = true }
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# On macOS the engine always has Apple's Accelerate for its CPU path and Metal for the GPU, which ml@device auto picks
+# (plans/archive/Machine-Learning.md §2.1.1, M0b), as the server linked them before the engine left it.
+moqui-ml = { workspace = true, features = ["accelerate", "metal"] }
+
+[lints]
+workspace = true

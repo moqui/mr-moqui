@@ -40,7 +40,8 @@
 //!
 //! Every function takes and gives [`tensor::Tensor`]s with PyTorch's layouts and meaning (§2.1.2), and fails with an
 //! [`Error`] that names the operation, its operands' shapes and dtypes, and why. No framework dependency: the
-//! server, the desktop app and the Android app link it; the `ec.ml` bindings ([`js`]) sit on top.
+//! server's engine helper (moqui-ml-helper, plans/ML-Helper.md H1), the desktop app and the Android app link it; the
+//! `ec.ml` bindings ([`js`]) sit on top.
 
 pub mod audio;
 pub use moqui_ml_meta::catalog;

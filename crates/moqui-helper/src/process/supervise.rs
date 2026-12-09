@@ -17,7 +17,7 @@
 //! `process`).
 
 use std::collections::VecDeque;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -126,11 +126,23 @@ pub trait Layer: Send + Sync {
     /// The helper's arguments, made at each start (a host resolved and checked again); an error is said and tried
     /// again with the backoff.
     fn args(&self) -> Result<Vec<String>, String>;
+    /// How its messages cross: JSON lines unless the protocol frames a byte stream itself.
+    fn framing(&self) -> Framing {
+        Framing::Lines
+    }
+    /// What the log says of a program that is not installed: where it comes from.
+    fn install_hint(&self) -> String {
+        "cargo install --git https://github.com/moqui/mr-gpl-helper".to_string()
+    }
     /// A new process started, before its hello: the layer's state of the last one cleared, its watchdog reset.
     fn started(&self) {}
     /// A line of its standard output (bounded, UTF-8): the layer decodes and dispatches it, and logs one it cannot
     /// read.
     fn line(&self, line: &str);
+    /// Bytes of its standard output as they are read, with [`Framing::Bytes`]: the layer frames and dispatches them.
+    fn bytes(&self, bytes: &[u8]) {
+        let _ = bytes;
+    }
     /// Its hello, written and answered (or refused) on the layer's terms.
     fn handshake(&self) -> Handshake;
     /// Why it is taken as hung, when it is (the layer's [`super::HangPolicy`]): it is killed and started again.
@@ -144,6 +156,24 @@ pub trait Layer: Send + Sync {
     fn lost(&self) {}
     /// Why the run ended, to be said ([`Ended::reason`]); a refusal is said here too.
     fn ended(&self, ended: &Ended);
+}
+
+/// How a protocol's messages cross the helper's pipes ([`Layer::framing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Framing {
+    /// JSON lines: each line of its output to [`Layer::line`], written with [`Link::send`] (the mesh and media
+    /// helpers).
+    #[default]
+    Lines,
+    /// A byte stream the protocol frames itself: its output as it is read to [`Layer::bytes`], written with
+    /// [`Link::send_bytes`] (the machine learning helper's length-prefixed frames, moqui-ml-proto).
+    Bytes,
+}
+
+/// What the writer thread writes.
+enum Outgoing {
+    Line(String),
+    Bytes(Vec<u8>),
 }
 
 /// Why a line was not written.
@@ -174,7 +204,7 @@ pub struct Link {
     label: String,
     state: Mutex<LinkState>,
     /// The queue of the writer thread that owns the helper's standard input: a write that blocks holds no lock.
-    writer: Mutex<Option<SyncSender<String>>>,
+    writer: Mutex<Option<SyncSender<Outgoing>>>,
     changed: Condvar,
     stop: AtomicBool,
 }
@@ -202,8 +232,22 @@ impl Link {
     ///
     /// The queue is full (the helper does not read), or no helper runs.
     pub fn send(&self, line: String) -> Result<(), SendError> {
+        self.queue(Outgoing::Line(line))
+    }
+
+    /// Writes `bytes` to the helper as they are (a protocol's own frame, [`Framing::Bytes`]), through the writer's
+    /// queue: never blocks.
+    ///
+    /// # Errors
+    ///
+    /// The queue is full (the helper does not read), or no helper runs.
+    pub fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), SendError> {
+        self.queue(Outgoing::Bytes(bytes))
+    }
+
+    fn queue(&self, outgoing: Outgoing) -> Result<(), SendError> {
         match lock(&self.writer).as_ref() {
-            Some(queue) => queue.try_send(line).map_err(|error| match error {
+            Some(queue) => queue.try_send(outgoing).map_err(|error| match error {
                 TrySendError::Full(_) => SendError::Full,
                 TrySendError::Disconnected(_) => SendError::Closed,
             }),
@@ -422,9 +466,7 @@ fn run_once(link: &Arc<Link>, layer: &Arc<dyn Layer>, spawn: &dyn Spawn, name: &
         Ok(process) => process,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let program = spawn.program();
-            tracing::warn!(
-                "{label}: {program} was not found: {NOT_INSTALLED} (cargo install --git https://github.com/moqui/mr-gpl-helper)"
-            );
+            tracing::warn!("{label}: {program} was not found ({})", layer.install_hint());
             layer.ended(&Ended::NotInstalled { program });
             return false;
         }
@@ -451,13 +493,17 @@ fn run_once(link: &Arc<Link>, layer: &Arc<dyn Layer>, spawn: &dyn Spawn, name: &
     };
     layer.started();
     // the writer thread owns the helper's input: it ends when its queue is dropped, or the pipe is closed by a kill
-    let (queue, lines) = sync_channel::<String>(WRITE_QUEUE);
+    let (queue, lines) = sync_channel::<Outgoing>(WRITE_QUEUE);
     let writer = {
         let label = label.to_string();
         std::thread::Builder::new().name(format!("{name}-in")).spawn(move || {
             let mut stdin = stdin;
-            for line in lines {
-                if let Err(error) = write_line(&mut stdin, &line) {
+            for outgoing in lines {
+                let written = match outgoing {
+                    Outgoing::Line(line) => write_line(&mut stdin, &line),
+                    Outgoing::Bytes(bytes) => stdin.write_all(&bytes).and_then(|()| stdin.flush()),
+                };
+                if let Err(error) = written {
                     tracing::debug!("{label}: its input closed: {error}");
                     return;
                 }
@@ -474,7 +520,10 @@ fn run_once(link: &Arc<Link>, layer: &Arc<dyn Layer>, spawn: &dyn Spawn, name: &
         let (link, layer) = (Arc::clone(link), Arc::clone(layer));
         std::thread::Builder::new()
             .name(format!("{name}-out"))
-            .spawn(move || read_output(&link, layer.as_ref(), stdout, run))
+            .spawn(move || match layer.framing() {
+                Framing::Lines => read_output(&link, layer.as_ref(), stdout, run),
+                Framing::Bytes => read_bytes(&link, layer.as_ref(), stdout, run),
+            })
     };
     if let Err(error) = reader {
         tracing::error!("{label}: its reader did not start: {error}");
@@ -552,6 +601,25 @@ fn read_output(link: &Link, layer: &dyn Layer, stdout: Box<dyn Read + Send>, run
             Ok(ReadLine::Eof) | Err(_) => break,
         }
     }
+    output_ended(link, run);
+}
+
+/// The helper's output as bytes, each read to the layer ([`Framing::Bytes`]); its end marks the process ended.
+fn read_bytes(link: &Link, layer: &dyn Layer, mut stdout: Box<dyn Read + Send>, run: u32) {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match stdout.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => layer.bytes(&buf[..n]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    output_ended(link, run);
+}
+
+/// The output of run `run` closed: the process is ended, unless a later run's is read now.
+fn output_ended(link: &Link, run: u32) {
     let mut state = lock(&link.state);
     if state.run == run {
         state.ended = true;

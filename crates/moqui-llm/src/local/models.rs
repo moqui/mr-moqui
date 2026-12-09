@@ -42,12 +42,15 @@ use std::time::{Duration, Instant};
 use moqui_lib::sync::Abort;
 use sha2::{Digest, Sha256};
 
-pub use moqui_ml;
+/// The engine's catalog, store, need and hardware detection (no candle), and the helper protocol's types, for the host
+/// (`moqui models`) and its tests.
+pub use moqui_ml_meta;
+pub use moqui_ml_proto;
 
-use moqui_ml::catalog::Catalog;
-use moqui_ml::device::{DeviceKind, Engine};
-use moqui_ml::session::{DownloadPolicy, EngineConfig, Isolation};
-use moqui_ml::store::{Fetch, Sink, Store};
+use moqui_ml_meta::catalog::Catalog;
+use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::store::{Fetch, Sink, Store};
+use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation, TensorEngine as Engine};
 
 use moqui_core::context::ExecutionContextFactory;
 
@@ -59,9 +62,13 @@ pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 30;
 pub const DEFAULT_MODELS_LOCATION: &str = "models";
 /// Where the scripts of a component with no files on disk are copied to, in the runtime directory.
 pub const SCRIPTS_SCRATCH: &str = "tmp/ml-scripts";
+/// The default of `ml@helper-idle-exit-minutes` (MoquiDefaultConf.xml has the same).
+pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 30;
+/// The directory samples past a frame's payload limit cross to and from the helper through, in the runtime directory.
+pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes engine device isolation/>`.
+/// idle-unload-minutes engine device isolation helper helper-idle-exit-minutes/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -77,6 +84,13 @@ pub struct MlSettings {
     pub engine: Engine,
     pub device: DeviceKind,
     pub isolation: Isolation,
+    /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
+    /// (plans/ML-Helper.md §2.1).
+    pub helper: String,
+    /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call; 0 never.
+    pub helper_idle_exit_minutes: u64,
+    /// The runtime's `tmp/ml-helper`, which large samples cross through.
+    pub spill: PathBuf,
     /// A setting that keeps the engine from starting (an `isolation` that does not read): local models answer
     /// `notBuiltIn` naming it.
     pub refusal: Option<String>,
@@ -118,22 +132,15 @@ impl MlSettings {
             }
         };
         let engine_text = text("engine");
+        // whether the helper was built with it is the helper's to say: a session there fails naming it
         let engine = if engine_text.is_empty() {
             Engine::Candle
         } else {
-            engine_text.parse().unwrap_or_else(|error| {
+            Engine::parse(&engine_text).unwrap_or_else(|error| {
                 tracing::error!("ml@engine: {error}; candle is used");
                 Engine::Candle
             })
         };
-        // kept as set, so every session says why it fails, and said once here for the operator
-        static SAID_NOT_BUILT: AtomicBool = AtomicBool::new(false);
-        if !engine.built() && !SAID_NOT_BUILT.swap(true, Ordering::Relaxed) {
-            tracing::error!(
-                "ml@engine is {engine}, which this binary was not built with (the {engine} feature): the built-in \
-                 engine's models fail to load until it is built in or ml@engine is candle"
-            );
-        }
         let device_text = text("device");
         let device = if device_text.is_empty() {
             DeviceKind::Auto
@@ -191,8 +198,20 @@ impl MlSettings {
             engine,
             device,
             isolation,
+            helper: match text("helper") {
+                helper if helper.is_empty() => "auto".to_string(),
+                helper => helper,
+            },
+            helper_idle_exit_minutes: number("helper-idle-exit-minutes", DEFAULT_HELPER_IDLE_EXIT_MINUTES),
+            spill: runtime.join(HELPER_SPILL),
             refusal,
         }
+    }
+
+    /// `ml@helper-idle-exit-minutes` as a time, `None` for 0 (never).
+    pub fn helper_idle_exit(&self) -> Option<Duration> {
+        (self.helper_idle_exit_minutes > 0)
+            .then(|| Duration::from_secs(self.helper_idle_exit_minutes.saturating_mul(60)))
     }
 
     /// The settings of `factory`'s merged conf.
@@ -323,7 +342,7 @@ impl Sources {
         let (component, path) = rest
             .split_once('/')
             .ok_or_else(|| format!("the script {location} names no file in its component"))?;
-        moqui_ml::catalog::check_relative_path(path).map_err(|why| format!("the script {location}: {why}"))?;
+        moqui_ml_meta::catalog::check_relative_path(path).map_err(|why| format!("the script {location}: {why}"))?;
         let (name, dir) = self
             .components
             .iter()

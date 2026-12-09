@@ -353,7 +353,7 @@ build, with no features of its own.
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
-| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech) answered in the server's own process. Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. On macOS it always has `accelerate` and `metal` (the system's own frameworks; `ml@device` `auto` picks Metal); `cuda` is an operator's own build (D19). In Debug too | | yes | yes |
+| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle or Burn (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. The helper is built apart (`cargo build -p moqui-ml-helper`; on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its GPU builds are [A CUDA build](#a-cuda-build) and [A Burn build](#a-burn-build). In Debug too | | yes | yes |
 | `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/Media.md §2.3): a pool of media helpers (`mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
@@ -367,8 +367,9 @@ turns on) and `fake` (a fake media helper for tests, [Media-Helper](interfaces/M
 `scripts/check-packages.sh` lints each, and the host with `media` alone.
 
 More features are in no package; they are build options of any package (`./moq build --embed <level>`,
-`--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs); and
-`./moq build -- --features cuda`, [A CUDA build](#a-cuda-build), or `burn-vulkan`, [A Burn build](#a-burn-build)):
+`--embed-opensearch`, `--embed-chromium`; [Embedded runtime and programs](#embedded-runtime-and-programs)); the
+engine's GPU builds are the helper's, `moqui-ml-helper` (its `cuda`, [A CUDA build](#a-cuda-build), and `burn-vulkan`,
+[A Burn build](#a-burn-build)), not the server's:
 
 | Feature | Crate | What it builds in |
 |---|---|---|
@@ -376,14 +377,16 @@ More features are in no package; they are build options of any package (`./moq b
 | `embed-all` | host (`moqui-embedded/all`) | The production level with tests, plans and the dev and test sets |
 | `embed-opensearch` | host (`moqui-embedded/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
-| `cuda` | host (`moqui-llm`'s and `moqui-ml`'s `cuda`; includes `ml`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings), `ml@device`) |
-| `burn-vulkan` | host (`moqui-llm`'s and `moqui-ml`'s; includes `burn`) | The Burn engine (`ml@engine` `burn`) on a GPU through Vulkan: the one recommended for AMD and Intel GPUs, which candle has no backend for |
-| `burn`, `burn-cuda`, `burn-metal` | host (`moqui-llm`'s and `moqui-ml`'s; each includes `ml`) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on Metal through wgpu: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
+| `cuda` | `moqui-ml-helper` (`moqui-ml`'s `cuda`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend, the helper packaged as `moqui-ml-helper-cuda` ([Built-in models](ai/Built-In-Models.md#the-helper-process), `ml@helper`, `ml@device`) |
+| `burn-vulkan` | `moqui-ml-helper` (`moqui-ml`'s; includes `burn`) | The Burn engine (`ml@engine` `burn`) on a GPU through Vulkan, the helper packaged as `moqui-ml-helper-vulkan`: the one recommended for AMD and Intel GPUs, which candle has no backend for |
+| `burn`, `burn-cuda`, `burn-metal` | `moqui-ml-helper` (`moqui-ml`'s) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on Metal through wgpu: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
 
 #### A CUDA build
 
-The packages are CPU builds (plans/archive/Machine-Learning.md D19); a server with an NVIDIA GPU is its operator's own
-build, where the CUDA toolkit is: `./moq build -- --features cuda`. candle compiles its kernels with the toolkit's
+The packages are CPU builds (plans/archive/Machine-Learning.md D19); a server with an NVIDIA GPU runs the engine's CUDA
+helper, its operator's own build where the CUDA toolkit is: `cargo build --release -p moqui-ml-helper --features cuda`,
+installed beside the server's binary as `moqui-ml-helper-cuda` (`ml@helper` `auto` takes it when its GPU works; the
+packaging is [ML-Helper](../plans/ML-Helper.md) H-5's). candle compiles its kernels with the toolkit's
 `nvcc` (found on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build machine has
 (`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the driver compiles when they load.
 
@@ -396,25 +399,26 @@ build, where the CUDA toolkit is: `./moq build -- --features cuda`. candle compi
   when it opens the device: with `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged
   once and the CPU is used.
 - **Checks.** `cargo test -p moqui-ml --features cuda --lib -- --ignored device::tests::fused_blocks_run_on_cuda` (the
-  fused blocks against the CPU's answers), and the speech acceptance tests with `--features cuda` and
-  `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA build
-  of `moqui-ml` where the toolkit is.
+  fused blocks against the CPU's answers), and the speech acceptance tests with the CUDA helper (`MOQUI_ML_HELPER` or
+  `moqui_conf__ml__helper` naming it) and `moqui_conf__ml__device=cuda` ([The two suites](#the-two-suites)). `scripts/check-packages.sh` lints the CUDA builds of `moqui-ml` and
+  `moqui-ml-helper` where the toolkit is.
 
 #### A Burn build
 
-candle is the engine (`ml@engine` `candle`) of every package: the CPU, Metal on macOS, CUDA in a `cuda` build. The Burn
-engine is a build option for a GPU candle cannot use, AMD's and Intel's: `./moq build -- --features burn-vulkan`, and
-`ml@engine` `burn` (`moqui_conf__ml__engine=burn`). It compiles its kernels at run time through the Vulkan driver, so
+candle is the engine (`ml@engine` `candle`) of every package: the CPU, Metal on macOS, CUDA in the CUDA helper. The
+Burn engine is a build option of the helper for a GPU candle cannot use, AMD's and Intel's: `cargo build --release -p
+moqui-ml-helper --features burn-vulkan`, installed as `moqui-ml-helper-vulkan`, and `ml@engine` `burn`
+(`moqui_conf__ml__engine=burn`). It compiles its kernels at run time through the Vulkan driver, so
 the build needs no SDK on Linux. `ml@device` `auto` takes a discrete GPU, else the CPU (Burn's Flex); an integrated GPU
 (most of Intel's, AMD's APUs) is taken only by name, `vulkan`, as it can be slower than the CPU and short of memory:
 measure first. On NVIDIA prefer candle's CUDA, 5 to 8 times Burn's on decode loops. `burn-vulkan` adds about 91 MiB to
-the binary (`burn-cuda` 142). NVIDIA's Vulkan has no bfloat16, so a model loads at float32 there unless asked for
+the helper (`burn-cuda` 142). NVIDIA's Vulkan has no bfloat16, so a model loads at float32 there unless asked for
 float16; Qwen3-TTS does not run at float16 ([ML-Burn-Engine](../plans/ML-Burn-Engine.md) §7).
 
 - **Checks.** `MOQUI_ML_TEST_ENGINE=burn MOQUI_ML_TEST_DEVICE=vulkan cargo test -p moqui-ml --features burn-vulkan
   --lib` and the model tests (`--test qwen3_text` and the others; `-- --ignored` for the real models); `cuda` with
   `--features burn-cuda`, whose build needs the CUDA toolkit's `nvcc` on the `PATH`. `scripts/check-packages.sh` lints
-  every Burn feature (`burn-cuda` where `nvcc` is).
+  every Burn feature (`burn-cuda` where `nvcc` is) and the helper's `burn-vulkan` build.
 
 #### When a feature is left out
 

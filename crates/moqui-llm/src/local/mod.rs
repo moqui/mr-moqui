@@ -51,6 +51,8 @@ pub mod fake;
 #[cfg(feature = "ml")]
 pub mod models;
 pub mod readiness;
+#[cfg(feature = "ml")]
+pub mod remote;
 pub mod rows;
 
 #[cfg(test)]
