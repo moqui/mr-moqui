@@ -52,7 +52,7 @@ use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
     JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PoolStatusView, ProbeResult, StoredMedia,
-    Transcoded,
+    Transcoded, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 

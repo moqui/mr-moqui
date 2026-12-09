@@ -28,7 +28,7 @@ use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
     JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PoolStatusView, ProbeResult, StoredMedia,
-    Transcoded,
+    Transcoded, QUEUE_WAIT_SECONDS,
 };
 
 /// This build has no media jobs.
