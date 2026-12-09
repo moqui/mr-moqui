@@ -12,7 +12,7 @@ publish.workspace = true
 
 [dependencies]
 moqui-core = { workspace = true }
-moqui-lib = { workspace = true }
+moqui-lib = { workspace = true, features = ["sigv4"] }
 moqui-db = { workspace = true }
 getrandom = { workspace = true }
 inventory = { workspace = true }
