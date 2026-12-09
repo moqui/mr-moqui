@@ -11,7 +11,10 @@ and only the host and the one who recorded it can play or download the files. Th
 - **Services:** `org.moqui.call.CallRecordingServices` and `CallRecordings.js` (framework), with the model in the
   Recording block of `framework/entity/CallEntities.xml`.
 - **Browser:** the Record button, indicator and notice in `m-call` (`webroot` `js/WebrootCall.js`); the Recordings
-  screen in BasicComms Calls (`Calls/Recordings.xml`, `Recordings.qvue`, and `RecordingsTui.xml` for the terminal).
+  screen in BasicComms Calls (`Calls/Recordings.xml`, `Recordings.qvue`, and `RecordingsTui.xml` for the terminal, which
+  lists and deletes but neither plays nor exports).
+- **Export:** `CallRecordings.js` (`export#Recording`) and the media module's `compose#Recording`
+  ([Export and playback](#export-and-playback)).
 
 ## Turning it on
 
@@ -45,8 +48,9 @@ During **Present this screen**, the recording omits the presentation. Members na
 - **Segments.** Pausing closes every open file, and resuming starts the next *period*. A file is also cut at the size or
   time cap. A segment row has its period, its order in the track (`segmentSeq`), and `startOffsetMs` from the start of
   its period, so a player puts the tracks of one period together. A period can be empty.
-- **Not recorded:** a composited video of the call. Playback plays the tracks together in the browser. An end-to-end
-  encrypted call cannot be recorded (`encrypted`).
+- **Not recorded:** a composited video of the call. Playback plays the tracks together in the browser; an export
+  composes one afterwards ([Export and playback](#export-and-playback)). An end-to-end encrypted call cannot be recorded
+  (`encrypted`).
 
 ## How it runs
 
@@ -89,6 +93,39 @@ After each stored segment the recorder is told the room left (`op: limit`, `maxB
 what the drive has left after it; never above the limit it started with), so files added to the drive during the call
 stop it within a segment. A drive with no quota limits nothing. The open segments may pass the quota by what the drive
 gained since the last segment was stored, at most a segment of each track (`calls/recording@segment-mb`).
+
+## Export and playback
+
+With the media helper ([Media-Helper](Media-Helper.md), plans/Media.md §2.4) a recording can be exported and played in
+any browser. Without it (Lite, no helper installed, `media@enabled` false) both are refused `notAvailable` and the
+Recordings screen offers the files to download.
+
+- **Export video** (`export#Recording`, `exportKind` `video`): the helper's `compose` lays each period out in turn,
+  the cameras in a grid, or with `layout` `screenLarge` (the screen's default) a screen share large and the cameras in a
+  strip; each segment at its `startOffsetMs` plus the time inside its file; the name under each picture, and a person's
+  card (their published avatar, else their initials on a colour, with the name) wherever they have no picture, never
+  made-up frames; the mixed audio as the sound. WebM (VP9, Opus) at 1280 x 720; MP4 (H.264, AAC) with `format` `mp4`
+  only where the helper has them (`formatNotAvailable` otherwise). The server draws the names and cards as PNGs
+  (moqui-host `src/media/cards.rs`, Atkinson Hyperlegible Next): the helper's FFmpeg has no text drawing.
+- **Export audio** (`exportKind` `audio`): the mixed audio of the periods, one after another, as MP3 (M4A with `mp4`
+  where the helper has AAC).
+- **Who:** whoever may play the recording (its owner and the call's hosts); anyone else gets "not found". A recording
+  still going is refused (`notAllowed`).
+- **Where it goes:** the requester's personal drive (My files), folder `Call recordings`, as a file of their own
+  (`upload#Resource`, keeping both on a name already there), counted against its quota. An export that would not fit
+  is refused before it starts (`quotaFull`, from what it is expected to take: 1.5 Mbit/s of video, 160 kbit/s of
+  audio), and checked again with its real size before it is saved.
+- **Asynchronous:** `export#Recording` writes a `CallRecordingExport` row and runs `run#RecordingExport` on a service
+  worker after its commit, as the requester; the helper's job waits in its queue up to `media@job-timeout-seconds`
+  and runs on a thread of its own while `compose#Recording` reports its progress to the row (`note#ExportProgress`)
+  every two seconds. `get#RecordingExports` lists the user's exports with their state (pending, running, done,
+  failed), progress and saved file; the Recordings screen polls it while one is being made and offers the saved
+  file's download (`get#ExportFile`, its requester only). One export of a kind of a recording runs at a time for a
+  user (`exportRunning`).
+- **Playback where Ogg Opus or VP8 does not play** (older Safari): the screen asks for each segment's `web-audio`
+  (MP3) or `web-video` variant (`get#RecordingVariant`, the same access, made on demand by `get#MediaVariant` and
+  kept); where that fails too (no helper, or a browser that plays neither VP9 nor the helper's MP4) the page says so
+  and offers the downloads.
 
 ## The notice and consent
 
@@ -134,13 +171,17 @@ gained since the last segment was stored, at most a segment of each track (`call
   call is being recorded before joining and while waiting in the lobby (`check#CallLinkToken` and `get#GuestState`
   answer `recording`: its state and whether acknowledgement is required, nothing else), and gets the rest once let in. No route serves the
   `dbresource://` locations to users, and an app's record links (BOSS) go through these services and never widen this.
-- **Delete:** the one who recorded it, once it is not going (`delete#Recording`): its files and rows, its transcripts (`CallTranscript`) too.
+- **Export:** whoever may play it, to their own Files ([Export and playback](#export-and-playback)).
+- **Delete:** the one who recorded it, once it is not going (`delete#Recording`): its files and rows, its transcripts
+  (`CallTranscript`), its playback variants and its exports too; an export still being made is cancelled (its next
+  progress report finds its row gone). A file already exported to someone's Files stays theirs, and the delete dialog
+  says so.
 - **Acknowledge or withdraw:** each leg for itself; a guest by the credential of its page.
 
 ## Retention and recovery
 
 The job `expire_Recordings_hourly` (`expire#Recordings`) deletes recordings past `retentionUntilDate`, files and rows,
-with their transcripts. It also recovers: a recording still marked going whose call ended or whose media node stopped or restarted since it
+with their transcripts, variants and exports as a delete does. It also recovers: a recording still marked going whose call ended or whose media node stopped or restarted since it
 began fails ("the recorder stopped"), a segment that was not stored is removed with any partial file, and files under the recordings' root that no
 recording row names (an upload whose rows rolled back) are deleted. Each item runs on its own, and one that fails is
 logged.
@@ -161,3 +202,10 @@ logged.
   the queue's copy only).
 - `cargo test -p moqui-host --test it edge_call`: a call recorded on an edge node, its segments stored on the local node.
 - `./moq test basic-comms --spec BasicCommsCalls`: the Recordings screen and its file transition.
+- `./moq test framework --spec RecordingExport`: an export's access (owner and host, others "not found"), the quota
+  refusal, no helper (export and playback variant `notAvailable`), `compose#Recording` only for an internal caller, and
+  the delete (exports removed, a saved file kept). `cargo test -p moqui-host --lib media::compose` and `media::cards`:
+  the helper's request from a recording and the names and cards drawn.
+- `./moq accept basic-comms --spec RecordingExportWalk` (acceptance, the real helper and Chromium): a three-person
+  recording with a screen share exported to WebM from the Recordings screen, played, and measured (tiles, cards in a
+  gap, the share large, the drift between sound and picture).

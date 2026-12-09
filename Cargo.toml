@@ -161,6 +161,8 @@ moqui-media = { path = "crates/moqui-media", default-features = false }
 # A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
 # feature): the process figures alone (system), MIT; in the lock already under Burn's cubecl-cpu.
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+# The names and cards a composed call recording shows (moqui-host src/media/cards.rs): glyphs drawn from a TTF.
+ab_glyph = "0.2"
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build.
 moqui-dav = { path = "crates/moqui-dav" }

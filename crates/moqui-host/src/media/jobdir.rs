@@ -81,6 +81,11 @@ impl JobDir {
 
     /// A local file copied into the job's input directory, since the helper reads nothing outside its root: its path.
     pub(crate) fn copy_in(&self, file: &Path) -> Result<String, JobError> {
+        self.copy_in_as(file, "input")
+    }
+
+    /// A local file copied into the job's input directory as `name.<its extension>`: its path.
+    pub(crate) fn copy_in_as(&self, file: &Path, name: &str) -> Result<String, JobError> {
         let failed = |error: io::Error| JobError::Failed(format!("the source file could not be read: {error}"));
         let meta = std::fs::metadata(file).map_err(failed)?;
         if !meta.is_file() {
@@ -94,12 +99,17 @@ impl JobDir {
             .map(|extension| extension.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut source = std::fs::File::open(file).map_err(failed)?;
-        self.spool(&mut source, &extension)
+        self.spool_as(&mut source, name, &extension)
     }
 
     /// `source` copied into the job's input directory as `input.<extension>`, at most the job's most bytes: its path.
     pub(crate) fn spool(&self, source: &mut dyn Read, extension: &str) -> Result<String, JobError> {
-        let path = self.inputs.join(file_name("input", extension));
+        self.spool_as(source, "input", extension)
+    }
+
+    /// `source` copied into the job's input directory as `name.<extension>`, at most the job's most bytes: its path.
+    pub(crate) fn spool_as(&self, source: &mut dyn Read, name: &str, extension: &str) -> Result<String, JobError> {
+        let path = self.inputs.join(file_name(name, extension));
         let failed = |error: io::Error| JobError::Failed(format!("the source was not spooled: {error}"));
         let mut file = std::fs::File::create(&path).map_err(failed)?;
         let copied = io::copy(&mut source.take(self.max_input.saturating_add(1)), &mut file).map_err(failed)?;

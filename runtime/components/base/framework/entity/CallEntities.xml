@@ -495,6 +495,43 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <entity entity-name="CallRecordingExport" package="moqui.call" use="transactional" cache="never">
+        <description>A recording exported to its requester's Files (plans/Media.md §2.4, export#Recording): exportKind
+            video (composed by the media helper: the cameras in a grid or a screen share large, the names under them, a
+            person's card in a gap, the mixed sound) or audio (the mixed sound as MP3, or M4A); layout (grid or
+            screenLarge), format (webm or mp4), segmentPeriod (one period, or empty for all). Run asynchronously:
+            statusId CrePending, CreRunning (progress 0 to 1), CreDone (the file in the requester's personal drive at
+            driveId and path, byteSize) or CreFailed (reasonCode, errorText). Deleting the recording deletes these rows;
+            a running export sees its row gone and is cancelled, and a file already saved stays in its owner's Files.</description>
+        <field name="callRecordingExportId" type="id" is-pk="true"/>
+        <field name="callRecordingId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="exportKind" type="text-short"/>
+        <field name="layout" type="text-short"/>
+        <field name="format" type="text-short"/>
+        <field name="segmentPeriod" type="number-integer"/>
+        <field name="statusId" type="id"/>
+        <field name="progress" type="number-float"/>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-medium"/>
+        <field name="byteSize" type="number-integer"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="errorText" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <relationship type="one" related="moqui.call.CallRecording" short-alias="recording"/>
+        <relationship type="one" title="CallRecordingExport" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CALL_REC_EXP"><index-field name="callRecordingId"/><index-field name="userId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType description="Call Recording Export" statusTypeId="CallRecordingExport"/>
+            <moqui.basic.StatusItem statusId="CrePending" statusTypeId="CallRecordingExport" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="CreRunning" statusTypeId="CallRecordingExport" sequenceNum="2" description="Making"/>
+            <moqui.basic.StatusItem statusId="CreDone" statusTypeId="CallRecordingExport" sequenceNum="3" description="Saved"/>
+            <moqui.basic.StatusItem statusId="CreFailed" statusTypeId="CallRecordingExport" sequenceNum="4" description="Failed"/>
+        </seed-data>
+    </entity>
+
     <entity entity-name="CallRecordingConsent" package="moqui.call" use="transactional" cache="never">
         <description>The recording notice one leg got, and its answer. recordingScope: what is recorded (perTrack or
             mixed); policyRevision: the deployment's policy (calls/recording@policy-revision) at the notice. noticeDate and

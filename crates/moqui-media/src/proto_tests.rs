@@ -75,6 +75,7 @@ fn compose() -> Compose {
         duration_ms: 60_000,
         label: Some(abs(&format!("tmp/media/7/{name}-label.png"))),
         avatar: Some(abs(&format!("tmp/media/7/{name}-avatar.png"))),
+        participant: Some(name.trim_end_matches("-screen").to_string()),
     };
     Compose {
         dirs: dirs(),
@@ -96,6 +97,7 @@ fn compose() -> Compose {
         audio: Some(abs("tmp/media/7/mixed.ogg")),
         width: 1280,
         height: 720,
+        frame_rate: Some(30),
         preset: Preset::WebVideo,
         params: TranscodeParams::default(),
         output: abs("tmp/media/7/recording.webm"),
@@ -490,6 +492,40 @@ fn every_message_is_bounded() {
     assert!(check(Request::new(5, Command::Compose(body))).is_err());
     let mut body = compose();
     body.periods[0].segments[0].name = "x".repeat(MAX_NAME + 1);
+    assert!(check(Request::new(5, Command::Compose(body))).is_err());
+    let mut body = compose();
+    body.periods[0].segments[0].participant = Some("x".repeat(MAX_NAME + 1));
+    assert!(check(Request::new(5, Command::Compose(body))).is_err());
+    for rate in [0, MAX_COMPOSE_FPS + 1] {
+        let mut body = compose();
+        body.frame_rate = Some(rate);
+        assert!(check(Request::new(5, Command::Compose(body))).is_err());
+    }
+    // at most MAX_TILES tiles a period: a person's camera and microphone are one, a mix is none
+    let mut body = compose();
+    let template = body.periods[0].segments[0].clone();
+    body.periods[0].segments = (0..MAX_TILES)
+        .flat_map(|n| {
+            let camera = Segment {
+                participant: Some(format!("p{n}")),
+                ..template.clone()
+            };
+            let microphone = Segment {
+                kind: SegmentKind::Audio,
+                ..camera.clone()
+            };
+            [camera, microphone]
+        })
+        .chain(std::iter::once(Segment {
+            kind: SegmentKind::Mix,
+            ..template.clone()
+        }))
+        .collect();
+    assert!(check(Request::new(5, Command::Compose(body.clone()))).is_ok());
+    body.periods[0].segments.push(Segment {
+        kind: SegmentKind::Screen,
+        ..template.clone()
+    });
     assert!(check(Request::new(5, Command::Compose(body))).is_err());
     // an admin preset's name, options and filter; no path in a name
     for name in ["../etc", "a/b", "", "x y", &"a".repeat(MAX_NAME + 1)] {

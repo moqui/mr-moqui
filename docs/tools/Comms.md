@@ -566,9 +566,14 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   consent, which pauses the recording. Where the policy asks for it, each person acknowledges the notice, and the
   recording waits until all have. A phone in the call hears a tone instead, and presses 1 to acknowledge or hangs up to
   withdraw; it hears another tone when captions turn on. Calls, Recordings lists the recordings you made and those of calls you host: play one
-  part with everyone's audio and video together, download each file, and delete your own. The terminal lists them with
-  Delete. Where the server keeps recordings for a set time, they are deleted after it ([Call
-  recording](../interfaces/Call-Recording.md)).
+  part with everyone's audio and video together, download each file, and delete your own. Where the server has its
+  media helper, Export video makes one video of the whole recording (the cameras in a grid, or a screen share large
+  with the cameras beside it, each name under its picture and a person's card where they had no camera) and Export
+  audio its mixed sound as MP3; each is saved to your Files, in Call recordings, and counts against your quota, with
+  its progress on the page while it is made. A browser that cannot play the recordings' own files (older Safari) plays
+  copies the server converts; without the helper the page says so and offers the downloads. Deleting a recording does
+  not delete what was already exported to someone's Files. The terminal lists them with Delete. Where the server keeps
+  recordings for a set time, they are deleted after it ([Call recording](../interfaces/Call-Recording.md#export-and-playback)).
 - **Captions.** Where the administrator turned them on (`calls/captions@enabled`) and a speech to text model is set up,
   anyone in a call can press CC. Everyone in the call, including people who join later, sees that captions are on and
   which service hears what they say; each line names its speaker. When the service is slow or down, the captions say

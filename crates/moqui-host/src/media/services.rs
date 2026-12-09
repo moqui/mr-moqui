@@ -53,6 +53,8 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, get_media_status)?;
     moqui_core::rust_service!(map, check_media_readiness)?;
     moqui_core::rust_service!(map, expire_media_variants)?;
+    moqui_core::rust_service!(map, compose_recording)?;
+    moqui_core::rust_service!(map, remove_media_variants)?;
     Ok(())
 }
 
@@ -608,4 +610,244 @@ fn sweep_stored_variants(
         }
     }
     removed
+}
+
+/// How often `compose#Recording` tells its caller's progress service how far it is, and asks whether to go on.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// The most bytes of an avatar in a manifest, as base64 (2 MiB decoded, what a card decodes at most).
+const AVATAR_MAX_BASE64: usize = 2 * 1024 * 1024 / 3 * 4 + 4;
+
+/// A recording's manifest as `compose#Recording` takes it (JSON; CallRecordings.js builds it from its segments):
+/// `periods` in order, each `segments` with `location`, `kind` (`camera`, `screen`, `audio`, `mix`), `name`,
+/// `participant`, `startOffsetMs` and `durationMs`; and `people`, by participant, each `name` and `avatar` (base64).
+pub(crate) fn recording_manifest(
+    text: &str,
+) -> Result<
+    (
+        Vec<super::RecordingPeriod>,
+        std::collections::BTreeMap<String, super::RecordingPerson>,
+    ),
+    String,
+> {
+    use base64::Engine as _;
+    let json: serde_json::Value = serde_json::from_str(text).map_err(|_| "the manifest is not JSON".to_string())?;
+    let text_of = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let number_of = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(|number| {
+                number
+                    .as_u64()
+                    .or_else(|| number.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))
+            })
+            .unwrap_or(0)
+    };
+    let mut periods = Vec::new();
+    for period in json
+        .get("periods")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let mut parts = Vec::new();
+        for segment in period
+            .get("segments")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let kind = match text_of(segment, "kind").as_str() {
+                "camera" => super::PartKind::Camera,
+                "screen" => super::PartKind::Screen,
+                "audio" => super::PartKind::Audio,
+                "mix" => super::PartKind::Mix,
+                _ => return Err("a segment's kind is not camera, screen, audio or mix".to_string()),
+            };
+            let location = text_of(segment, "location");
+            if location.is_empty() {
+                return Err("a segment has no location".to_string());
+            }
+            parts.push(super::RecordingPart {
+                location,
+                kind,
+                name: text_of(segment, "name"),
+                participant: Some(text_of(segment, "participant")).filter(|id| !id.is_empty()),
+                start_offset_ms: number_of(segment, "startOffsetMs"),
+                duration_ms: number_of(segment, "durationMs"),
+            });
+        }
+        periods.push(super::RecordingPeriod { parts });
+    }
+    let mut people = std::collections::BTreeMap::new();
+    if let Some(map) = json.get("people").and_then(serde_json::Value::as_object) {
+        for (id, person) in map {
+            let avatar = person
+                .get("avatar")
+                .and_then(serde_json::Value::as_str)
+                .filter(|data| !data.is_empty() && data.len() <= AVATAR_MAX_BASE64)
+                .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data.trim()).ok());
+            people.insert(
+                id.clone(),
+                super::RecordingPerson {
+                    name: text_of(person, "name"),
+                    avatar,
+                },
+            );
+        }
+    }
+    Ok((periods, people))
+}
+
+/// `compose#Recording`: a call recording composed into one video, or its sound alone, stored at `outputLocation`.
+/// Only for a caller with authorization disabled, which checked the recording's access and where the file goes. The
+/// job runs on a thread of its own while this one tells `progressService` (with `progressParameters` and `fraction`)
+/// how far it is every few seconds; an answer of `cancel` true cancels the job.
+fn compose_recording(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        return refuse(
+            "notAllowed",
+            "A recording is composed only for a caller that checked its access (authorization disabled)",
+        );
+    }
+    let output_location = param(parameters, "outputLocation");
+    if output_location.is_empty() {
+        return refuse("badRequest", "Name the outputLocation the file goes to");
+    }
+    let (periods, people) = match recording_manifest(&param(parameters, "manifest")) {
+        Ok(manifest) => manifest,
+        Err(why) => return refuse("badRequest", &why),
+    };
+    let (width, height) = match (small(parameters, "width"), small(parameters, "height")) {
+        (Ok(width), Ok(height)) => (width.unwrap_or(1280), height.unwrap_or(720)),
+        (Err(why), _) | (_, Err(why)) => return refuse("badRequest", &why),
+    };
+    if !(16..=3840).contains(&width) || !(16..=2160).contains(&height) {
+        return refuse("badRequest", "width and height are 16 to 3840 by 16 to 2160");
+    }
+    let export = super::RecordingExport {
+        periods,
+        people,
+        audio_only: param(parameters, "kind") == "audio",
+        screen_large: param(parameters, "layout") == "screenLarge",
+        mp4: param(parameters, "format") == "mp4",
+        width,
+        height,
+    };
+    let progress_service = param(parameters, "progressService");
+    let progress_parameters: BTreeMap<String, Value> = match parameters.get("progressParameters") {
+        Some(Value::Map(map)) => map.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
+        _ => BTreeMap::new(),
+    };
+    let factory = factory()?;
+    let fraction = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook: super::ProgressHook = {
+        let fraction = std::sync::Arc::clone(&fraction);
+        std::sync::Arc::new(move |heard: f32| fraction.store(heard.to_bits(), std::sync::atomic::Ordering::Relaxed))
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let job_cancel = std::sync::Arc::clone(&cancel);
+    let job_factory = std::sync::Arc::clone(&factory);
+    let job_output = output_location.clone();
+    let spawned = std::thread::Builder::new()
+        .name("moqui-media-compose".to_string())
+        .spawn(move || {
+            let made = super::compose(&job_factory, &export, &job_output, Some(hook), Some(job_cancel));
+            let _ = sender.send(made);
+        });
+    if let Err(error) = spawned {
+        return outcome(&JobError::Failed(format!(
+            "the compose job's thread did not start: {error}"
+        )));
+    }
+    let made = loop {
+        match receiver.recv_timeout(PROGRESS_EVERY) {
+            Ok(made) => break made,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(JobError::Failed(
+                    "the compose job's thread ended with no answer".to_string(),
+                ));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if progress_service.is_empty() {
+                    continue;
+                }
+                let mut told = progress_parameters.clone();
+                let heard = f32::from_bits(fraction.load(std::sync::atomic::Ordering::Relaxed));
+                told.insert("fraction".to_string(), Value::F64(f64::from(heard)));
+                match moqui_core::service::call::sync_with_owned(
+                    &progress_service,
+                    told,
+                    &moqui_core::service::call::CallOptions::default(),
+                ) {
+                    Ok(answer) if answer.get("cancel").is_some_and(flag_of) => {
+                        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!("media: the compose job's progress was not told: {error}"),
+                }
+            }
+        }
+    };
+    match made {
+        Ok(made) => Ok(BTreeMap::from([
+            ("outputLocation".to_string(), Value::string(&output_location)),
+            ("contentType".to_string(), Value::string(&made.content_type)),
+            ("bytes".to_string(), big(made.bytes)),
+            ("durationMs".to_string(), made.duration_ms.map_or(Value::Null, big)),
+            ("width".to_string(), optional(made.width)),
+            ("height".to_string(), optional(made.height)),
+            ("container".to_string(), Value::string(&made.container)),
+            (
+                "videoCodec".to_string(),
+                made.video_codec.as_deref().map_or(Value::Null, Value::string),
+            ),
+            (
+                "audioCodec".to_string(),
+                made.audio_codec.as_deref().map_or(Value::Null, Value::string),
+            ),
+        ])),
+        Err(error) => outcome(&error),
+    }
+}
+
+/// A value read as a flag.
+fn flag_of(value: &Value) -> bool {
+    matches!(value, Value::Bool(true))
+        || matches!(to_plain_string(value).to_ascii_lowercase().as_str(), "y" | "true" | "1")
+}
+
+/// `remove#MediaVariants`: the playback variants (`presetList`, by default `web-audio` and `web-video`) made of a
+/// source, removed (a call recording's, when it is deleted).
+fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    let presets: Vec<String> = match parameters.get("presetList") {
+        Some(Value::List(list)) => list.iter().map(to_plain_string).collect(),
+        Some(value) if !is_empty(value) => to_plain_string(value)
+            .split(',')
+            .map(|preset| preset.trim().to_string())
+            .collect(),
+        _ => vec!["web-audio".to_string(), "web-video".to_string()],
+    };
+    let names: Vec<&str> = presets
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !name.is_empty())
+        .collect();
+    match super::remove_variants(&*factory()?, &source, &names) {
+        Ok(removed) => Ok(BTreeMap::from([(
+            "removedCount".to_string(),
+            Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),
+        )])),
+        Err(error) => outcome(&error),
+    }
 }

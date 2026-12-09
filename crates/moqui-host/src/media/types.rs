@@ -250,3 +250,62 @@ pub struct MediaSettingsView {
     pub variant_location: String,
     pub variant_days: u64,
 }
+
+/// What a part of a recording is, as a composed video lays it (plans/Media.md §2.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PartKind {
+    /// A person's camera: a tile.
+    Camera,
+    /// A screen share: a tile of its own, large in the screen-large layout.
+    Screen,
+    /// A person's microphone: their tile shows their card when they have no camera.
+    #[default]
+    Audio,
+    /// The mixed sound of everyone: the video's sound.
+    Mix,
+}
+
+/// A stored segment of a recording: its file's location, what it is, whose, and where it starts in its period.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordingPart {
+    pub location: String,
+    pub kind: PartKind,
+    /// The name under its tile (`Ann`, `Ann · screen`).
+    pub name: String,
+    /// Whose it is: the key of [`RecordingExport::people`]; a person's camera and microphone share one tile.
+    pub participant: Option<String>,
+    pub start_offset_ms: u64,
+    pub duration_ms: u64,
+}
+
+/// A period of a recording: from its start or a resume to the next pause or its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordingPeriod {
+    pub parts: Vec<RecordingPart>,
+}
+
+/// A person of a recording, for their card: their name and their avatar's bytes (a PNG or JPEG), when they have one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordingPerson {
+    pub name: String,
+    pub avatar: Option<Vec<u8>>,
+}
+
+/// A recording to compose (`media::compose`): its periods in order, its people, and what to make.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordingExport {
+    pub periods: Vec<RecordingPeriod>,
+    pub people: std::collections::BTreeMap<String, RecordingPerson>,
+    /// The mixed sound alone (`web-audio`: MP3, or M4A where the helper has AAC and `mp4` is asked).
+    pub audio_only: bool,
+    /// A screen share large with the cameras in a strip, in the periods that have one; else a grid.
+    pub screen_large: bool,
+    /// MP4 (H.264 and AAC) or M4A, only from a helper that has them; else WebM (VP9, Opus) or MP3.
+    pub mp4: bool,
+    /// The picture's size, each even.
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Hears a long job's progress, 0 to 1.
+pub type ProgressHook = std::sync::Arc<dyn Fn(f32) + Send + Sync>;

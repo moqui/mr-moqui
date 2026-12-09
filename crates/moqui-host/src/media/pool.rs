@@ -32,7 +32,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -186,6 +186,9 @@ struct Running {
     progress: Option<ProgressFn>,
     /// Why the layer ends the helper, once it does.
     kill: Option<JobError>,
+    /// Set by the caller to cancel the job: a `cancel` is sent at the job's next progress line, once.
+    cancel: Option<Arc<AtomicBool>>,
+    cancel_sent: bool,
 }
 
 #[derive(Default)]
@@ -220,7 +223,13 @@ pub(crate) struct Worker {
 
 impl Worker {
     /// Runs `command` as job `job`, its answer or why it failed.
-    fn execute(&self, job: u64, command: Command, progress: Option<ProgressFn>) -> Result<FromHelper, JobError> {
+    fn execute(
+        &self,
+        job: u64,
+        command: Command,
+        progress: Option<ProgressFn>,
+        cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<FromHelper, JobError> {
         let line = Request::new(job, command)
             .encode()
             .map_err(|error| JobError::Refused(format!("the job's request is not valid: {error}")))?;
@@ -231,6 +240,8 @@ impl Worker {
             reply,
             progress,
             kill: None,
+            cancel,
+            cancel_sent: false,
         });
         // armed before the write: the answer may come before the write returns
         self.watch.job_started(job);
@@ -341,7 +352,22 @@ impl Layer for Worker {
             self.watch.heard(job);
             let over = progress.memory_bytes.and_then(|bytes| self.memory_over(bytes));
             let report = state.running.as_ref().and_then(|running| running.progress.clone());
+            // the caller's cancel, sent once at a progress line of the job
+            let cancel = state.running.as_mut().is_some_and(|running| {
+                let asked = !running.cancel_sent
+                    && running
+                        .cancel
+                        .as_ref()
+                        .is_some_and(|cancel| cancel.load(Ordering::Relaxed));
+                running.cancel_sent |= asked;
+                asked
+            });
             drop(state);
+            if cancel {
+                if let Ok(line) = Request::new(job, Command::Cancel).encode() {
+                    let _ = self.link.send(line);
+                }
+            }
             if let Some(why) = over {
                 if self.kill_running(why) {
                     self.link.nudge();
@@ -615,10 +641,31 @@ impl Pool {
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
     ) -> Result<(T, FromHelper), JobError> {
+        self.run_cancellable(wait, base, prepare, progress, None)
+    }
+
+    /// [`Pool::run`], and the job cancelled once `cancel` is set: the helper is told at the job's next progress line
+    /// and answers `cancelled` (a job not yet given its helper is not started).
+    pub(crate) fn run_cancellable<T>(
+        &self,
+        wait: Duration,
+        base: &Path,
+        prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
+        progress: Option<ProgressFn>,
+        cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<(T, FromHelper), JobError> {
         let worker = self.take_worker(wait.min(self.config.job_timeout))?;
         let outcome = prepare(worker.root.as_deref().unwrap_or(base)).and_then(|(made, command)| {
+            if cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+                return Err(JobError::Helper {
+                    code: "cancelled".to_string(),
+                    message: "the job was cancelled before it started".to_string(),
+                });
+            }
             let job = self.shared.job_id();
-            worker.execute(job, command, progress).map(|answer| (made, answer))
+            worker
+                .execute(job, command, progress, cancel)
+                .map(|answer| (made, answer))
         });
         lock(&worker.state).busy = false;
         self.shared.notify();

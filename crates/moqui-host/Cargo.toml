@@ -115,7 +115,7 @@ ml = ["llm", "moqui-llm/ml"]
 # supervisor speaking moqui-media's protocol, the job directories, the variants and org.moqui.media.MediaServices;
 # sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
 # services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).
-media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo"]
+media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo", "dep:ab_glyph", "dep:image"]
 # The built-in engine on NVIDIA GPUs (moqui-llm's cuda), in no package: `./moq build -- --features cuda`.
 cuda = ["ml", "moqui-llm/cuda"]
 # The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), in no package yet.
@@ -233,6 +233,10 @@ moqui-media = { workspace = true, optional = true, features = ["helper-proto"] }
 moqui-helper = { workspace = true, optional = true, features = ["process"] }
 # A media helper's resident memory (src/media/memory.rs), under the media feature: that process alone is refreshed.
 sysinfo = { workspace = true, optional = true }
+# The names under a composed recording's tiles and the cards of its gaps (src/media/cards.rs), under the media feature:
+# text drawn with ab_glyph from the Atkinson Hyperlegible Next TTF in src/media/fonts, a user's avatar decoded by image.
+ab_glyph = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
 # Business messaging channels: the SMS adapter (crates/moqui-channels), under the channels feature.
 moqui-channels = { workspace = true, optional = true }
 # XMPP for local users (crates/moqui-xmpp), under the xmpp feature.

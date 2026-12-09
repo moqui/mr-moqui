@@ -1163,3 +1163,92 @@ fn tone_wav() -> Vec<u8> {
     }
     wav
 }
+
+#[test]
+fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_read() {
+    let scratch = Scratch::new("compose-cancel");
+    let fake = fake(|config| {
+        config.progress = 200;
+        config.step = Duration::from_millis(20);
+    });
+    let pool = start(&fake, config());
+    ready(&pool);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let heard = Arc::clone(&cancel);
+    // the caller cancels once it hears the first progress
+    let progress: super::pool::ProgressFn = Arc::new(move |_| heard.store(true, Ordering::SeqCst));
+    let started = Instant::now();
+    let outcome = pool.run_cancellable(
+        Duration::from_secs(5),
+        &base(&scratch),
+        |root| {
+            let dir = JobDir::new(root, 1024)?;
+            let compose = moqui_media::proto::Compose {
+                dirs: dir.dirs(),
+                periods: vec![moqui_media::proto::Period {
+                    duration_ms: 1000,
+                    layout: moqui_media::proto::Layout::Grid,
+                    segments: Vec::new(),
+                }],
+                audio: None,
+                width: 640,
+                height: 360,
+                frame_rate: None,
+                preset: Preset::WebVideo,
+                params: TranscodeParams::default(),
+                output: dir.output("recording", "webm"),
+            };
+            Ok((dir, Command::Compose(compose)))
+        },
+        Some(progress),
+        Some(Arc::clone(&cancel)),
+    );
+    assert!(
+        matches!(&outcome, Err(JobError::Helper { code, .. }) if code == "cancelled"),
+        "{:?}",
+        outcome.map(|_| ())
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "cancelled at a progress line, not at the job's end"
+    );
+    assert!(fake
+        .requests()
+        .iter()
+        .any(|request| matches!(request.command, Command::Cancel)));
+    // a job cancelled before it starts is not sent
+    let sent = fake.requests().len();
+    let early = pool.run_cancellable(
+        Duration::from_secs(5),
+        &base(&scratch),
+        |root| Ok((JobDir::new(root, 1024)?, Command::Shutdown)),
+        None,
+        Some(Arc::new(std::sync::atomic::AtomicBool::new(true))),
+    );
+    assert!(matches!(early, Err(JobError::Helper { code, .. }) if code == "cancelled"));
+    assert_eq!(fake.requests().len(), sent);
+    pool.close();
+
+    // the manifest compose#Recording takes, as CallRecordings.js writes it
+    let (periods, people) = super::services::recording_manifest(
+        r#"{"periods": [{"segments": [
+            {"location": "dbresource://r/1.webm", "kind": "camera", "name": "Ann", "participant": "p1", "startOffsetMs": 250, "durationMs": 5000},
+            {"location": "dbresource://r/2.ogg", "kind": "mix", "name": "Everyone", "participant": null, "startOffsetMs": 0, "durationMs": 5250}]},
+            {"segments": []}],
+            "people": {"p1": {"name": "Ann Lee", "avatar": "iVBORw0KGgo="}, "p2": {"name": "Bob", "avatar": "not base64!"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(periods.len(), 2);
+    assert_eq!(periods[0].parts[0].kind, super::PartKind::Camera);
+    assert_eq!(periods[0].parts[0].start_offset_ms, 250);
+    assert_eq!(periods[0].parts[0].participant.as_deref(), Some("p1"));
+    assert_eq!(periods[0].parts[1].kind, super::PartKind::Mix);
+    assert_eq!(periods[0].parts[1].participant, None);
+    assert_eq!(people["p1"].avatar.as_deref(), Some(&b"\x89PNG\r\n\x1a\n"[..]));
+    assert_eq!(people["p2"].avatar, None);
+    assert!(super::services::recording_manifest("not json").is_err());
+    assert!(super::services::recording_manifest(
+        r#"{"periods": [{"segments": [{"location": "x", "kind": "hologram"}]}]}"#
+    )
+    .is_err());
+}

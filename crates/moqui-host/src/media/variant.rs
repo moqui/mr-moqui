@@ -272,3 +272,48 @@ impl Drop for Landing<'_> {
         lock(&self.variants.flights).remove(self.base);
     }
 }
+
+/// Removes the variants `presets` (with their default parameters, in either web format) made of `source`'s current
+/// version, as `get#MediaVariant` names them: a call recording's playback variants, deleted with it (plans/Media.md
+/// §2.4). How many were there; a removal that fails is logged and the rest go on.
+///
+/// # Errors
+///
+/// The source not found (its variants cannot be named without its version), or a preset that is not one.
+pub fn remove_variants(
+    factory: &moqui_core::context::ExecutionContextFactory,
+    source: &super::MediaSource,
+    presets: &[&str],
+) -> Result<usize, JobError> {
+    use moqui_media::proto::{Preset, WebFormat};
+    let settings = super::settings::MediaSettings::current();
+    let version = super::resources::source_version(factory, source)?;
+    let mut removed = 0;
+    for name in presets {
+        let preset = super::preset_named(factory, name)?;
+        for format in [WebFormat::Webm, WebFormat::Mp4] {
+            let mut params = super::transcode_params(&super::MediaParams::default());
+            if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
+                params.web_format = Some(format);
+            }
+            let what = format!(
+                "variant\n{}\n{}",
+                preset.name(),
+                serde_json::to_string(&params).unwrap_or_default()
+            );
+            let base = variant_base(
+                &settings.variant_location,
+                &variant_key(&super::name_key(), &version, &what),
+            );
+            for extension in super::output_extensions(factory, &preset, format) {
+                let location = format!("{base}.{extension}");
+                match factory.resource().delete(&location) {
+                    Ok(true) => removed += 1,
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!("A media variant {location} was not removed: {error}"),
+                }
+            }
+        }
+    }
+    Ok(removed)
+}

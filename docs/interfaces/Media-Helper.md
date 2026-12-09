@@ -88,7 +88,7 @@ mr-moqui to the helper, each with its `job`:
 | `probe` | `dirs`, `input` | `probed` |
 | `thumbnail` | `dirs`, `input`, `at` (`{"time_ms": n}` or `{"best_of_ms": n}`), `max_width`, `max_height`, `format` (`jpeg`, the default, `png` or `webp`; the shipped build has no WebP encoder and answers `not_available`), `output` | `thumbnailed` |
 | `transcode` | `dirs`, `input`, `preset`, `params`, `output` | `encoded` |
-| `compose` | `dirs`, `periods`, `audio`, `width`, `height`, `preset`, `params`, `output` | `encoded` (`unsupported` until M4) |
+| `compose` | `dirs`, `periods`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
 | `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
 | `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
@@ -97,11 +97,22 @@ mr-moqui to the helper, each with its `job`:
 - **`params`** of a transcode are typed and each optional: `max_width` and `max_height` (a box, the aspect kept, never
   scaled up), `video_kbps`, `audio_kbps`, `start_ms` and `end_ms` (a trim), `web_format` (`webm` or `mp4`, for
   `web-video` and `web-audio`), `sample_rate` (8 to 192 kHz, `phone-wav`'s), `loudness` (EBU R128, phone audio).
-- **`compose`** lays out a recording from the manifest `find#Recordings` answers (plans/Media.md §2.4): each period's
-  `duration_ms`, `layout` (`grid`, or `screen_large`: a screen share large, the cameras in a strip) and `segments`, each
-  with its `input`, `kind` (`camera`, `screen`, `audio`), `name`, `start_offset_ms`, `duration_ms`, and the PNGs the
-  server made for it: `label` (the name under the tile) and `avatar` (the card shown in a gap). `audio` is the mixed
-  sound. The size is even.
+- **`compose`** lays out a call recording (plans/Media.md §2.4): each period's `duration_ms`, `layout` (`grid`, or
+  `screen_large`: a screen share large, the cameras in a strip on the right; a grid where the period has no share) and
+  `segments`, each with its `input`, `kind` (`camera`, `screen`, `audio`, or `mix`: the mixed sound, the video's
+  sound), `name`, `participant` (segments with the same participant are one tile: a person's camera, cut or not, and
+  microphone; a screen share is a tile of its own; left out, the name), `start_offset_ms`, `duration_ms`, and the PNGs
+  the server made for it: `label` (the name, laid at the foot of the tile's picture) and `avatar` (the person's card,
+  shown wherever they have no picture). `audio` is the mixed sound as one file from the video's start, for a request
+  whose periods have no `mix` segment. The periods follow one another; a frame is shown at its period's start plus its
+  segment's offset plus its own time in its file (its pts from the stream's first timestamp). A person with no
+  picture (before their first frame, a camera's last frame two seconds old, a microphone with no camera) shows their
+  card, never made-up frames; a screen share holds its last frame to its segment's end. The sound is made continuous
+  (silence in its gaps, to the video's end). The size is even (at most 3840 x 2160, at most 16 tiles a period
+  (`MAX_TILES`), a day long); `frame_rate` 1 to 60, 30 when left out. `preset` is `web-video` (WebM, VP9 and Opus; MP4,
+  H.264 and AAC with `web_format` `mp4` in the `h264` build) or an admin's video preset; `web-audio` makes the sound
+  alone (MP3, or M4A) and the size is not used. An input that cannot be decoded is logged by its place and its tile
+  shows the card (its sound is silence); a path refused fails the job. Cancel is checked before every frame.
 
 ## Answers and progress
 
@@ -139,8 +150,9 @@ The helper to mr-moqui:
 - **Bounds**, each checked when a line is read: a name (a helper, a container, a tag's key, a person's name, a language)
   at most 64 bytes, a codec's name 32, a tag's value or a chapter's title 256, an error's message 1,024, a path 4,096,
   none with a control character; at most 16 input directories, 256 codecs of each kind, 64 presets or accelerations,
-  64 streams, 64 tags, 128 chapters, 64 periods and 256 segments, 4,000 peaks; a picture's side at most 7,680, a
-  bitrate at most 100,000 kbps, a fraction 0 to 1, a frame rate above 0 and at most 1,000.
+  64 streams, 64 tags, 128 chapters, 64 periods, 256 segments and 16 tiles a period, 4,000 peaks; a picture's side at
+  most 7,680, a bitrate at most 100,000 kbps, a fraction 0 to 1, a frame rate above 0 and at most 1,000 (a composed
+  video's 1 to 60).
 - **Times** are milliseconds of media time.
 
 ## Errors
@@ -200,13 +212,24 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
 - **The services**, `org.moqui.media.MediaServices` (`MediaServices.xml`, `services.rs`; internal): `probe#Media`,
   `make#Thumbnail`, `transcode#Media` (to an `outputLocation` an internal caller names), `get#MediaVariant`,
   `get#MediaPeaks`, `get#MediaStatus` (System › Monitor › Media), `check#MediaReadiness` (the readiness provider `media.helper`) and
-  `expire#MediaVariants`. Each names its source by `driveId` and `path`, the caller's view access checked first as
-  `get#Preview` checks it, or by `location` from a caller with authorization disabled. A refusal of the request adds an
+  `expire#MediaVariants`, with `compose#Recording` and `remove#MediaVariants` for call recordings (below). Each names
+  its source by `driveId` and `path`, the caller's view access checked first as `get#Preview` checks it, or by `location` from a caller with authorization disabled. A refusal of the request adds an
   error; a job that could not run or failed answers `reasonCode` and a fixed message with no error. The detail (which
   may name a path or carry the helper's words) is in the log and the Monitor's failures only. Without the feature the
   same services (`media_off.rs`) check access and answer `notAvailable`.
-- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks, status,
-  available}`, which check no access.
+- **A call recording** (`compose.rs`, `cards.rs`): `compose#Recording` (for a caller with authorization disabled:
+  CallRecordingServices' export) takes the recording's manifest (its periods' segments with their locations, kinds,
+  names, participants and offsets, and the people's names and avatars), draws a label PNG for each name (white on a
+  translucent bar) and a card PNG for each person (their avatar in a circle, else their initials, on a colour of their
+  name, the name under it) with ab_glyph and the Atkinson Hyperlegible Next TTF of `src/media/fonts` (SIL OFL-1.1),
+  copies every segment into the job's directory once a helper is free (the disk for them all checked first), runs
+  `compose` and stores the output at `outputLocation`. It waits in the queue up to the job time limit; the job runs on
+  a thread of its own while the service calls its caller's `progressService` with `fraction` every two seconds, and an
+  answer `cancel: true` sends the helper `cancel` at its next progress line (the pool's `run_cancellable`).
+  `remove#MediaVariants` removes the variants `get#MediaVariant` made of a source with given presets (a recording's
+  playback variants, when it is deleted).
+- **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks, compose,
+  remove_variants, status, available}`, which check no access.
 
 ## Code and tests
 
@@ -228,4 +251,10 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   variant made once and a new version's made again (`cargo test -p moqui-host --lib media`); and, opt in, a real probe
   and thumbnail with the built helper (`MOQUI_GPL_HELPER=<path> cargo test -p moqui-host --lib media -- --ignored`).
   `runtime/components/base/framework/test/MediaServices.spec.js`: access refused and not available without a helper.
-- The helper's side is in mr-gpl-helper.
+- `crates/moqui-host/src/media/compose_tests.rs`: the `compose` request built from a recording's manifest (periods,
+  offsets, tiles by participant, a screen share, an empty period left out, the sound alone), and `cards_tests.rs`: the
+  labels and cards drawn (`cargo test -p moqui-host --lib media::`). `runtime/components/base/framework/test/
+  RecordingExport.spec.js`: an export's access, quota and no-helper refusals, and the delete.
+- The helper's side is in mr-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
+  measure the output: tiles, cards in a gap, the screen share large, the sound alone, cancel, a refused path, and a
+  flash in the picture within a frame of its tone in the sound).

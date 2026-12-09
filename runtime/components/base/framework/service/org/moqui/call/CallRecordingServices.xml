@@ -30,8 +30,13 @@ along with this software (see the LICENSE.md file). If not, see
     record links an app shows (BOSS) go through these services and never widen this. Each leg of the call, a guest's by
     its credential, acknowledges or withdraws its own consent only.
 
+    Exports and playback (plans/Media.md §2.4): a recording is exported to the requester's Files as a composed video or
+    its mixed sound by the media helper (export#Recording, read access), asynchronously, counted against their personal
+    drive's quota; a browser that cannot play Ogg Opus or VP8 plays a segment's web-audio or web-video variant
+    (get#RecordingVariant).
+
     Refusals carry reasonCode: recordingOff, notFound, notAllowed, callEnded, notRecording, notSignedIn, notInCall,
-    mediaUnavailable. -->
+    mediaUnavailable; and for an export noSound, noVideo, notAvailable, formatNotAvailable, exportRunning, quotaFull. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- ========== The recording of a call ========== -->
@@ -218,8 +223,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="delete" noun="Recording">
-        <description>Delete a recording that is not going (its owner only): its files, segments, tracks, notices and the
-            recording.</description>
+        <description>Delete a recording that is not going (its owner only): its files, segments, tracks, notices, its
+            playback variants, its exports (one still being made is cancelled) and the recording. A file already exported
+            to someone's Files stays theirs.</description>
         <in-parameters>
             <parameter name="callRecordingId" required="true"/>
         </in-parameters>
@@ -228,6 +234,98 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('remove', context))</script></actions>
+    </service>
+
+    <!-- ========== Exports and playback variants (plans/Media.md §2.4) ========== -->
+
+    <service verb="export" noun="Recording">
+        <description>Export a recording the current user may read (its owner or a host of its call, as for playing), once
+            it is not going, to their own Files: exportKind video (the media helper composes it: each period's cameras in
+            a grid, or a screen share large with the cameras in a strip by layout screenLarge, the names under the
+            pictures, a person's card where they have no picture, the mixed sound; WebM with VP9 and Opus, or MP4 with
+            format mp4 where the helper has H.264 and AAC) or audio (the mixed sound as MP3, or M4A with mp4); period
+            for one period, else all. Refused up front: noSound or noVideo, notAvailable (no media helper),
+            formatNotAvailable, exportRunning (one of the same kind is being made for this user), quotaFull (the
+            requester's personal drive has too little room for what the export is expected to take). Runs
+            asynchronously after the commit (run#RecordingExport): get#RecordingExports has its progress, and the file
+            is saved under "Call recordings" in the requester's personal drive, counted against its quota.</description>
+        <in-parameters>
+            <parameter name="callRecordingId" required="true"/>
+            <parameter name="exportKind" default-value="video"><description>video or audio</description></parameter>
+            <parameter name="layout" default-value="screenLarge"><description>grid or screenLarge</description></parameter>
+            <parameter name="format" default-value="webm"><description>webm, or mp4 where the media helper has H.264 and AAC</description></parameter>
+            <parameter name="period" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="callRecordingExportId"/>
+            <parameter name="export" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('exportRecording', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RecordingExports">
+        <description>The current user's exports (of one recording, or all), newest first: exportList, each with its
+            state (pending, running, done or failed), progress (0 to 1), and when done its driveId, path, fileName and
+            byteSize, or when failed its reasonCode and errorText.</description>
+        <in-parameters><parameter name="callRecordingId"/></in-parameters>
+        <out-parameters><parameter name="exportList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('exports', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="ExportFile">
+        <description>A done export's file in its requester's personal drive, for its requester only, for a download
+            transition: location and fileName. "File not found" for anyone else, or once the file was moved or
+            removed.</description>
+        <in-parameters><parameter name="callRecordingExportId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="location"/>
+            <parameter name="fileName"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('exportFile', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RecordingVariant">
+        <description>One stored segment of a recording the current user may read, as a browser that cannot play Ogg Opus
+            or VP8 plays it: preset web-audio (MP3) or web-video (WebM with VP9, or MP4 where the helper has H.264),
+            made on demand by MediaServices get#MediaVariant and kept: location and contentType, or reasonCode
+            (notAvailable with no media helper) for the page to offer the download instead. Anyone else gets "not
+            found".</description>
+        <in-parameters>
+            <parameter name="callRecordingSegmentId" required="true"/>
+            <parameter name="preset" default-value="web-audio"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="location"/>
+            <parameter name="contentType"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('recordingVariant', context))</script></actions>
+    </service>
+
+    <service verb="run" noun="RecordingExport" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (export#Recording, after its commit, on a service worker as the requester): the export made
+            by MediaServices compose#Recording from the recording's stored segments (each segment's location, kind,
+            name, participant and offset, the people's names and their avatars where they published one), to a
+            temporary file, then saved to the requester's personal drive (upload#Resource, keeping both on a name already
+            there) when it fits its quota. No transaction, so none is held while the helper works. A recording deleted
+            meanwhile cancels it and nothing is saved.</description>
+        <in-parameters><parameter name="callRecordingExportId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('runExport', context))</script></actions>
+    </service>
+
+    <service verb="note" noun="ExportProgress" authenticate="false" allow-remote="false">
+        <description>Internal (compose#Recording's progress service): an export's progress, 0 to 1; answers cancel when
+            the export is gone (its recording deleted) or no longer running.</description>
+        <in-parameters>
+            <parameter name="callRecordingExportId" required="true"/>
+            <parameter name="fraction" type="BigDecimal"/>
+        </in-parameters>
+        <out-parameters><parameter name="cancel" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('noteExportProgress', context))</script></actions>
     </service>
 
     <service verb="expire" noun="Recordings" authenticate="anonymous-all" transaction="ignore">

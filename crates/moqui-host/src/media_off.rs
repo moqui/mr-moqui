@@ -30,6 +30,7 @@ pub use types::{
     JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
     StoredMedia, Transcoded, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
+pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 
 /// This build has no media jobs.
 pub const BUILT: bool = false;
@@ -130,4 +131,32 @@ pub fn transcode(
 /// Always: not available.
 pub fn peaks(_factory: &ExecutionContextFactory, _source: &MediaSource, _count: u32) -> Result<PeaksResult, JobError> {
     Err(not_built())
+}
+
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn compose(
+    _factory: &ExecutionContextFactory,
+    _export: &RecordingExport,
+    _output_location: &str,
+    _progress: Option<ProgressHook>,
+    _cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<Transcoded, JobError> {
+    Err(not_built())
+}
+
+/// Not built: no variant was made.
+///
+/// # Errors
+///
+/// Never.
+pub fn remove_variants(
+    _factory: &ExecutionContextFactory,
+    _source: &MediaSource,
+    _presets: &[&str],
+) -> Result<usize, JobError> {
+    Ok(0)
 }

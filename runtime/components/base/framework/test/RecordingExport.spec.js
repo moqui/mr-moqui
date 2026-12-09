@@ -1,0 +1,222 @@
+// A call recording's export and playback variants (org.moqui.call.CallRecordingServices export#Recording,
+// get#RecordingVariant; plans/Media.md §2.4, M4): the recording's access rule holds (its owner and the call's hosts may
+// export, anyone else gets "not found"); a full personal drive refuses an export up front (quotaFull); with no media
+// helper an export is refused notAvailable and a playback variant answers notAvailable, so the page offers the files;
+// compose#Recording is only for a caller that checked access; and deleting the recording removes its exports, a file
+// already saved to the owner's Files staying there. The recording's rows are made here; the composing itself is the
+// helper's (mr-gpl-helper tests/media.rs) and the Compose request moqui-host's (src/media/compose_tests.rs).
+// Run: ./moq test framework --spec RecordingExport
+const P = "REC_EXP_"
+const OWNER = P + "OWNER"
+const HOST = P + "HOST"
+const GUEST = P + "GUEST"
+const STRANGER = P + "STRANGER"
+const SESSION = P + "SESSION"
+const REC = P + "REC"
+const ROOT = "dbresource://moqui/call/recording/" + REC
+const EXPORT = "moqui.call.CallRecordingExport"
+
+function sys(run) {
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return run()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+const make = (entityName, fields) => sys(() => {
+    const row = ec.entity.makeValue(entityName)
+    row.setFields(fields, true, null, null)
+    row.create()
+})
+const username = userId => userId.toLowerCase().replace(/_/g, ".")
+// as the Recordings screen's transitions call them (authorization off): the services check the user's access themselves
+function as(userId, name, parameters) {
+    ec.user.internalLoginUser(username(userId))
+    let out = {}
+    let thrown = ""
+    try {
+        out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.CallRecordingServices." + name)
+            .parameters(parameters || {}).call()) || {}
+    } catch (err) {
+        thrown = String(err.message || err)
+    }
+    const errors = thrown + (ec.message.hasError() ? ec.message.errorsString : "")
+    ec.message.clearErrors()
+    return Object.assign({errors}, out)
+}
+const personalDrive = userId => sys(() => ec.service.sync().name("org.moqui.resource.FileServices.ensure#PersonalDrive")
+    .parameter("userId", userId).call().driveId)
+function setQuota(userId, quotaBytes) {
+    sys(() => {
+        const drive = ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", personalDrive(userId)).one()
+        drive.set("quotaBytes", quotaBytes)
+        drive.update()
+    })
+}
+function cleanup() {
+    sys(() => {
+        for (const entity of [EXPORT, "moqui.call.CallRecordingSegment", "moqui.call.CallRecordingTrack"])
+            ec.entity.find(entity).condition("callRecordingId", REC).deleteAll()
+        ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).deleteAll()
+        ec.entity.find("moqui.call.CallParticipant").condition("callSessionId", SESSION).deleteAll()
+        ec.entity.find("moqui.call.CallSession").condition("callSessionId", SESSION).deleteAll()
+        ec.resource.getLocationReference(ROOT).delete()
+    })
+}
+
+spec({
+    setupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        cleanup()
+        for (const userId of [OWNER, HOST, GUEST, STRANGER]) {
+            if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
+                make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Export " + userId.slice(P.length), disabled: "N"})
+        }
+        make("moqui.call.CallSession", {callSessionId: SESSION, kindEnumId: "CskGroup", statusId: "CssEnded", startedByUserId: OWNER})
+        const roles = {[OWNER]: "CprHost", [HOST]: "CprHost", [GUEST]: "CprMember"}
+        for (const [userId, roleEnumId] of Object.entries(roles))
+            make("moqui.call.CallParticipant", {callParticipantId: P + "P_" + userId.slice(P.length), callSessionId: SESSION, userId,
+                roleEnumId, admissionStatusId: "CasAdmitted", displayName: "Export " + userId.slice(P.length)})
+        make("moqui.call.CallRecording", {callRecordingId: REC, callSessionId: SESSION, ownerUserId: OWNER, kindEnumId: "CrkPerTrack",
+            statusId: "CrsStopped", segmentPeriod: 1, startedDate: ec.user.nowTimestamp})
+        // the owner's camera and the mix, one period of a minute
+        const tracks = [["CAM", "CrtVideo", "camera", "video/webm", "webm"], ["MIX", "CrtMix", null, "audio/ogg", "ogg"]]
+        for (const [key, trackKindEnumId, source, contentType, extension] of tracks) {
+            make("moqui.call.CallRecordingTrack", {callRecordingTrackId: P + key, callRecordingId: REC, trackKindEnumId, source,
+                callParticipantId: key === "MIX" ? null : P + "P_OWNER", contentType})
+            const contentLocation = `${ROOT}/${key}.${extension}`
+            sys(() => ec.resource.getLocationReference(contentLocation).putText("a recording export spec's segment"))
+            make("moqui.call.CallRecordingSegment", {callRecordingSegmentId: P + key, callRecordingId: REC, callRecordingTrackId: P + key,
+                segmentPeriod: 1, segmentSeq: 1, startOffsetMs: 0, durationMs: 60000, contentLocation, contentType, byteSize: 34,
+                processingStatusId: "CrgStored"})
+        }
+        // no helper, whatever this runtime has
+        setConf("media@enabled", "false")
+    },
+    cleanupSpec() {
+        cleanup()
+        ec.user.internalLoginUser("john.doe")
+    }
+})
+
+feature("only the recording's owner and the call's hosts may export it; anyone else gets \"not found\"", {
+    when() {
+        return {
+            owner: as(OWNER, "export#Recording", {callRecordingId: REC}),
+            host: as(HOST, "export#Recording", {callRecordingId: REC, exportKind: "audio"}),
+            guest: as(GUEST, "export#Recording", {callRecordingId: REC}),
+            stranger: as(STRANGER, "export#Recording", {callRecordingId: REC}),
+            rows: sys(() => ec.entity.find(EXPORT).condition("callRecordingId", REC).count())
+        }
+    },
+    then({owner, host, guest, stranger, rows}) {
+        // the owner and a host pass the access rule and meet the missing helper
+        owner.reasonCode == "notAvailable"
+        host.reasonCode == "notAvailable"
+        owner.errors.includes("not available")
+        guest.reasonCode == "notFound"
+        stranger.reasonCode == "notFound"
+        stranger.errors.includes("Recording not found")
+        rows == 0
+    }
+})
+
+feature("a personal drive with no room for the export refuses it before any job", {
+    when() {
+        setQuota(OWNER, 1000)
+        const full = as(OWNER, "export#Recording", {callRecordingId: REC})
+        const fullAudio = as(OWNER, "export#Recording", {callRecordingId: REC, exportKind: "audio"})
+        setQuota(OWNER, null)
+        return {full, fullAudio, roomy: as(OWNER, "export#Recording", {callRecordingId: REC})}
+    },
+    then({full, fullAudio, roomy}) {
+        full.reasonCode == "quotaFull"
+        full.errors.includes("not enough room")
+        fullAudio.reasonCode == "quotaFull"
+        roomy.reasonCode == "notAvailable"
+    }
+})
+
+feature("with no media helper a playback variant is not available, and only for those who may read the recording", {
+    when() {
+        return {
+            owner: as(OWNER, "get#RecordingVariant", {callRecordingSegmentId: P + "MIX", preset: "web-audio"}),
+            host: as(HOST, "get#RecordingVariant", {callRecordingSegmentId: P + "CAM", preset: "web-video"}),
+            stranger: as(STRANGER, "get#RecordingVariant", {callRecordingSegmentId: P + "MIX"})
+        }
+    },
+    then({owner, host, stranger}) {
+        owner.reasonCode == "notAvailable"
+        !owner.location
+        owner.errors == ""
+        host.reasonCode == "notAvailable"
+        stranger.reasonCode == "notFound"
+    }
+})
+
+feature("compose#Recording is only for a caller that checked the recording's access", {
+    when() {
+        ec.user.internalLoginUser(username(OWNER))
+        let enabled = {}
+        const wasDisabled = ec.artifactExecution.disableAuthz()
+        ec.artifactExecution.enableAuthz()
+        try {
+            enabled = ec.service.sync().name("org.moqui.media.MediaServices.compose#Recording")
+                .parameters({manifest: "{}", outputLocation: "runtime://tmp/spec.webm"}).call() || {}
+        } catch (err) {
+            enabled = {thrown: String(err.message || err)}
+        } finally {
+            ec.message.clearErrors()
+            if (wasDisabled) ec.artifactExecution.disableAuthz()
+        }
+        const internal = sys(() => ec.service.sync().name("org.moqui.media.MediaServices.compose#Recording")
+            .parameters({manifest: "{\"periods\":[]}", outputLocation: "runtime://tmp/spec.webm"}).call()) || {}
+        ec.message.clearErrors()
+        return {enabled, internal}
+    },
+    then({enabled, internal}) {
+        enabled.reasonCode == "notAllowed" || !!enabled.thrown
+        internal.reasonCode == "notAvailable"
+    }
+})
+
+feature("deleting the recording removes its exports; a file already saved stays in its owner's Files", {
+    when() {
+        const driveId = personalDrive(OWNER)
+        const drive = sys(() => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).one())
+        const saved = `${drive.rootLocation}/Call recordings/Export spec.webm`
+        sys(() => ec.resource.getLocationReference(saved).putText("an exported recording"))
+        make(EXPORT, {callRecordingExportId: P + "DONE", callRecordingId: REC, userId: OWNER, exportKind: "video", statusId: "CreDone",
+            progress: 1, driveId, path: "Call recordings/Export spec.webm", byteSize: 21, createdDate: ec.user.nowTimestamp})
+        make(EXPORT, {callRecordingExportId: P + "RUNNING", callRecordingId: REC, userId: OWNER, exportKind: "audio",
+            statusId: "CreRunning", progress: 0.4, createdDate: ec.user.nowTimestamp})
+        const listed = as(OWNER, "get#RecordingExports", {callRecordingId: REC})
+        const notTheirs = as(HOST, "get#RecordingExports", {callRecordingId: REC})
+        const file = as(OWNER, "get#ExportFile", {callRecordingExportId: P + "DONE"})
+        const otherFile = as(HOST, "get#ExportFile", {callRecordingExportId: P + "DONE"})
+        // the running export's next progress line hears it is gone
+        const goingOn = as(OWNER, "note#ExportProgress", {callRecordingExportId: P + "RUNNING", fraction: 0.5})
+        const deleted = as(OWNER, "delete#Recording", {callRecordingId: REC})
+        const cancelled = as(OWNER, "note#ExportProgress", {callRecordingExportId: P + "RUNNING", fraction: 0.6})
+        return {listed, notTheirs, file, otherFile, goingOn, deleted, cancelled,
+            rows: sys(() => ec.entity.find(EXPORT).condition("callRecordingId", REC).count()),
+            kept: sys(() => ec.resource.getLocationReference(saved).getExists()),
+            segment: sys(() => ec.resource.getLocationReference(ROOT + "/MIX.ogg").getExists()),
+            saved}
+    },
+    then({listed, notTheirs, file, otherFile, goingOn, deleted, cancelled, rows, kept, segment, saved}) {
+        listed.exportList.length == 2
+        listed.exportList.find(x => x.callRecordingExportId == P + "DONE").fileName == "Export spec.webm"
+        listed.exportList.find(x => x.callRecordingExportId == P + "RUNNING").state == "running"
+        notTheirs.exportList.length == 0
+        file.location == saved
+        otherFile.reasonCode == "notFound"
+        goingOn.cancel == false
+        deleted.deleted == true
+        cancelled.cancel == true
+        rows == 0
+        kept == true
+        segment == false
+    }
+})

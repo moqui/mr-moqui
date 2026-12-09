@@ -207,4 +207,57 @@ along with this software (see the LICENSE.md file). If not, see
             build without the media feature too.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
+
+    <service verb="compose" noun="Recording" type="rust" location="moqui_host::media::services::compose_recording" transaction="ignore">
+        <description>A call recording composed by the media helper (plans/Media.md §2.4; Media-Helper.md, compose) and
+            stored at outputLocation; only for a caller with authorization disabled, which checked the recording's access
+            and where the file goes (CallRecordingServices run#RecordingExport). manifest is JSON: periods in order, each
+            with segments (location, kind camera, screen, audio or mix, name, participant, startOffsetMs, durationMs), and
+            people by participant (name, avatar as base64 PNG or JPEG). kind video lays each period's cameras in a grid, or
+            with layout screenLarge a screen share large and the cameras in a strip, the name under each picture and the
+            person's card (the avatar, else initials on a colour) where they have no picture, with the mix as the sound:
+            WebM (VP9, Opus) at width x height (1280 x 720), or MP4 (H.264, AAC) with format mp4 from a helper that has
+            them (else notAvailable). kind audio makes the mix alone: MP3, or M4A with mp4. The labels and cards are drawn
+            here (moqui-host src/media/cards.rs). The job runs on a thread of its own while this service calls
+            progressService with progressParameters and fraction every two seconds; its answer cancel true cancels the
+            job (reasonCode cancelled). No transaction. Answers as transcode#Media does.</description>
+        <in-parameters>
+            <parameter name="manifest" required="true"/>
+            <parameter name="kind" default-value="video"><description>video or audio</description></parameter>
+            <parameter name="layout" default-value="grid"><description>grid or screenLarge</description></parameter>
+            <parameter name="format" default-value="webm"><description>webm or mp4</description></parameter>
+            <parameter name="width" type="Integer" default="1280"/>
+            <parameter name="height" type="Integer" default="720"/>
+            <parameter name="outputLocation" required="true"/>
+            <parameter name="progressService"/>
+            <parameter name="progressParameters" type="Map"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outputLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="bytes" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="container"/>
+            <parameter name="videoCodec"/>
+            <parameter name="audioCodec"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="remove" noun="MediaVariants" type="rust" location="moqui_host::media::services::remove_media_variants" transaction="ignore">
+        <description>Remove the variants get#MediaVariant made of a source's current version with the presets of
+            presetList (web-audio and web-video by default) and their default parameters, in either web format: a call
+            recording's playback variants, removed before its files are deleted. removedCount. Nothing to remove in a
+            build without the media feature.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters><parameter name="presetList" type="List"/></in-parameters>
+        <out-parameters>
+            <parameter name="removedCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
 </services>

@@ -74,6 +74,10 @@ pub const MAX_CHAPTERS: usize = 128;
 /// The most periods of a composed recording, and segments in all its periods.
 pub const MAX_PERIODS: usize = 64;
 pub const MAX_SEGMENTS: usize = 256;
+/// The most tiles of a composed period (a person's camera and microphone are one tile, a screen share another).
+pub const MAX_TILES: usize = 16;
+/// The highest frame rate of a composed video.
+pub const MAX_COMPOSE_FPS: u32 = 60;
 /// The most peaks a waveform asks for.
 pub const MAX_PEAKS: u32 = 4000;
 /// The longest side of an output picture.
@@ -249,9 +253,14 @@ pub enum Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SegmentKind {
+    /// A person's camera: a tile.
     Camera,
+    /// A screen share: a tile of its own, the large one of a `screen_large` period.
     Screen,
+    /// A person's microphone: no picture of its own, but a person with sound and no camera has a tile (their card).
     Audio,
+    /// The mixed sound of everyone: the video's sound, placed in its period as the others are.
+    Mix,
 }
 
 /// The directories of a job: what it may read and where it writes. Absolute paths with no `..`; neither is the root.
@@ -427,6 +436,22 @@ pub struct Segment {
     /// A PNG card shown where the person has no picture (a gap), made by the server; never made-up frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// Whose tile it is: segments with the same participant (a camera cut in two, its microphone) are one tile, a
+    /// screen share's its own. Left out: the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participant: Option<String>,
+}
+
+impl Segment {
+    /// The tile it is laid in: its participant (else its name), and whether it is a screen share. A mix has none.
+    pub fn tile(&self) -> Option<(&str, bool)> {
+        let who = self.participant.as_deref().unwrap_or(&self.name);
+        match self.kind {
+            SegmentKind::Camera | SegmentKind::Audio => Some((who, false)),
+            SegmentKind::Screen => Some((who, true)),
+            SegmentKind::Mix => None,
+        }
+    }
 }
 
 /// A period of a recording: its tiles laid out one way.
@@ -439,17 +464,22 @@ pub struct Period {
     pub segments: Vec<Segment>,
 }
 
-/// A recording's tracks laid out into one video: answered by `encoded`.
+/// A recording's tracks laid out into one video: answered by `encoded`. The periods follow one another; each segment is
+/// placed at its `start_offset_ms` in its period plus the time inside its file. With an audio preset (`web-audio`) the
+/// sound alone is made, and the picture's size is not used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compose {
     pub dirs: JobDirs,
     pub periods: Vec<Period>,
-    /// The mixed audio, the video's sound.
+    /// The mixed audio as one file for the whole video, from its start, where the periods have no `mix` segments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<String>,
     /// The picture's size, each even.
     pub width: u32,
     pub height: u32,
+    /// Frames a second, 1 to [`MAX_COMPOSE_FPS`]; left out, the helper's own (30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<u32>,
     /// What it is encoded as: `web-video` (its `web_format`), or an admin's.
     pub preset: Preset,
     #[serde(default)]
@@ -1123,20 +1153,35 @@ impl Check for Compose {
         if self.periods.is_empty() || self.periods.len() > MAX_PERIODS {
             return Err("a recording has no periods or too many");
         }
+        if self.frame_rate.is_some_and(|rate| rate == 0 || rate > MAX_COMPOSE_FPS) {
+            return Err("a composed frame rate is 0 or over the most");
+        }
         let segments: usize = self.periods.iter().map(|period| period.segments.len()).sum();
         if segments > MAX_SEGMENTS {
             return Err("a recording has too many segments");
         }
         for period in &self.periods {
+            let mut tiles: Vec<(&str, bool)> = Vec::new();
             for segment in &period.segments {
                 input(&self.dirs, &segment.input)?;
                 for picture in [&segment.label, &segment.avatar].into_iter().flatten() {
                     input(&self.dirs, picture)?;
                 }
                 name(&segment.name)?;
+                if let Some(participant) = &segment.participant {
+                    name(participant)?;
+                }
                 if segment.start_offset_ms > period.duration_ms {
                     return Err("a segment starts after its period ends");
                 }
+                if let Some(tile) = segment.tile() {
+                    if !tiles.contains(&tile) {
+                        tiles.push(tile);
+                    }
+                }
+            }
+            if tiles.len() > MAX_TILES {
+                return Err("a period has too many tiles");
             }
         }
         Ok(())
