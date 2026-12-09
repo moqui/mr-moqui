@@ -1910,7 +1910,9 @@
     // the float layer goes over the dialog (WebrootFloats.js overModal). The keyboard shortcuts dialog is Assist's to ignore.
     component("m-dialog", {
         name: "mDialog",
-        props: { draggable: { type: Boolean, default: true }, modelValue: { type: Boolean, default: false }, id: String, color: String, width: String, title: String },
+        // instant: open with no transition (a keep-open dialog made again by the page's reload shows as it was, no flicker)
+        props: { draggable: { type: Boolean, default: true }, modelValue: { type: Boolean, default: false }, id: String, color: String, width: String, title: String,
+            instant: Boolean },
         emits: ["update:modelValue", "onShow", "onHide"],
         data() { return { counted: false }; },
         computed: {
@@ -1929,6 +1931,7 @@
         beforeUnmount() { this.count(false); },
         template:
             '<q-dialog :model-value="modelValue" @update:model-value="$emit(\'update:modelValue\', $event)" :id="id" @show="onShow" @hide="onHide" :maximized="$q.screen.lt.sm"' +
+                ' :transition-duration="instant ? 0 : undefined"' +
                 ' :allow-focus-outside="!!assistBeside" v-bind="besideAttrs">' +
                 '<q-card ref="dialogCard" flat bordered :style="{width:((width||760)+\'px\'),\'max-width\':($q.screen.lt.sm?\'100vw\':\'90vw\')}">' +
                     '<q-card-section ref="dialogHeader" class="row items-center no-wrap q-py-xs q-pr-xs non-selectable" :style="{cursor:(draggable?\'move\':\'default\')}">' +
@@ -2073,6 +2076,7 @@
         },
         // a dialog closed by the user: nothing kept for it any more
         close(vm) {
+            vm.reopened = false;
             vm.keptValues = null;
             vm.keptTyped = null;
             if (vm.id) delete keepOpen.entries[vm.id];
@@ -2083,6 +2087,8 @@
             if (!entry) return false;
             vm.keptValues = entry.values;
             vm.keptTyped = entry.typed || null;
+            // shown as it was before the page loaded again: no opening transition (Quasar's fade and the backdrop's)
+            vm.reopened = true;
             vm.isShown = true;
             return true;
         }
@@ -2128,7 +2134,8 @@
         inject: { mScreen: { default: null } },
         props: { id: String, color: String, buttonText: String, buttonClass: String, title: String, width: String, openDialog: { type: Boolean, default: false },
             buttonIcon: { type: String, default: "open_in_new" }, tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
-        data() { return { isShown: false }; },
+        // reopened: made again open by keepOpen.reopen, so it shows with no opening transition until it closes
+        data() { return { isShown: false, reopened: false }; },
         provide() { return { mKeepOpen: this.keepOpen ? this : null }; },
         // shortcut: the screen's key that opens it (moqui.keymap.screenBindings), shown in the button
         template:
@@ -2136,7 +2143,7 @@
                 '<span @click="show()" :data-shortcut="shortcut || undefined" :data-dialog-id="id || undefined"><slot name="button"><q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :aria-label="!buttonText ? (tooltip || title) : undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined" :class="moqui.tonalClass(color, buttonClass)">' +
                     '<span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn></slot>' +
                     '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip></span>' +
-                '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width"><slot></slot></m-dialog>' +
+                '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><slot></slot></m-dialog>' +
             '</span>',
         methods: { show() { this.isShown = true; }, hide() { this.isShown = false; }, reload() {}, load() {} },
         watch: { isShown(shown) { if (!shown) keepOpen.close(this); } },
@@ -2212,13 +2219,13 @@
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             shortcut: String, keepOpen: Boolean, keepValues: String },
-        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", isShown: false }; },
+        data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", isShown: false, reopened: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
                     ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn>' +
-                '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width"><component :is="curComponent"></component></m-dialog>' +
+                '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {
             reload() { if (this.isShown) { this.isShown = false; this.$nextTick(() => { this.isShown = true; }); } },
