@@ -172,6 +172,28 @@ fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     assert_eq!(Notice::from_code("transcriptAck"), Notice::TranscriptAck);
     assert_eq!(length(Notice::TranscriptAck, None), 1000 * 48);
     assert_eq!(Notice::TranscriptAck.text_property(), "calls/transcript@prompt-text");
+    // Assist listening (plans/Machine-Learning.md §2.8): a prompt of its own, three rising tones, then its audio or text
+    assert_eq!(Notice::from_code("assist"), Notice::Assist);
+    assert_eq!(length(Notice::Assist, None), 800 * 48);
+    assert_eq!(Notice::Assist.audio_property(), "calls/assist@prompt-audio");
+    assert_eq!(Notice::Assist.text_property(), "calls/assist@prompt-text");
+}
+
+/// A notice's text is localized before it is spoken (a phone leg has no locale: the server's default; with no
+/// translation the text as written), and a deployment with nothing bound to `speak` is warned of once, not for every
+/// phone at every notice; a text that failed otherwise is a warning each time.
+#[test]
+fn a_notice_text_is_localized_and_no_speak_binding_is_warned_of_once() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = Arc::clone(context.factory());
+    let words = "Assist is listening: the hosts, and the members they choose, can ask it by name";
+    assert_eq!(prompt::notice_text(&factory, &format!(" {words} ")), words);
+    let warned = AtomicBool::new(false);
+    assert!(prompt::unspoken_is_warned("notConfigured", &warned));
+    assert!(!prompt::unspoken_is_warned("notConfigured", &warned));
+    assert!(!prompt::unspoken_is_warned("notBuiltIn", &warned));
+    assert!(prompt::unspoken_is_warned("failed", &warned));
+    assert!(prompt::unspoken_is_warned("busy", &warned));
 }
 
 #[test]

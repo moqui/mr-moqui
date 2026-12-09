@@ -506,6 +506,15 @@ function recordingChange(callSessionId, change, callLegId) {
     ec.service.sync().name('org.moqui.call.CallCaptionServices.note#CaptionsLeg').parameters({ callSessionId, callLegId })
       .disableAuthz().call()
   }
+  // Assist in calls (§2.8): a leg that leaves takes its "Yes?" window with it (failure tolerant: the hourly
+  // expire#Recordings takes one left behind)
+  if (change === 'legLeft' && callLegId) {
+    try {
+      find('moqui.call.CallAssistNamed').condition({ callSessionId, callLegId }).deleteAll()
+    } catch (err) {
+      ec.logger.warn(`Assist in call ${callSessionId}: the window of leg ${callLegId} was not deleted: ${err && err.message ? err.message : err}`)
+    }
+  }
   // a kept transcript (plans/Machine-Learning.md §2.9): a leg's notice, or its leaving, or the room's default at a host's bind
   if ((change === 'legBound' || change === 'legLeft') && callLegId && transcriptConcerned(callSessionId, change)) {
     ec.service.sync().name('org.moqui.call.CallCaptionServices.note#TranscriptChange').parameters({ callSessionId, change, callLegId })

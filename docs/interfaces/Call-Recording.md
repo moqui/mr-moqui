@@ -10,7 +10,9 @@ and only the host and the one who recorded it can play or download the files. Th
 - **Recorder:** `crates/moqui-host/src/rtc/recorder.rs`, one thread per recording on the call's media node.
 - **Services:** `org.moqui.call.CallRecordingServices` and `CallRecordings.js` (framework), with the model in the
   Recording block of `framework/entity/CallEntities.xml`.
-- **Browser:** the Record button, indicator and notice in `m-call` (`webroot` `js/WebrootCall.js`); the Recordings
+- **Browser:** the Record button, indicator and notice in `m-call` (`webroot` `js/WebrootCall.js`), and the
+  Transcript menu, a kept transcript's notice and the save dialog there and in the terminal's call screen
+  (`Calls/CallTui.xml`); the Recordings
   screen in BasicComms Calls (`Calls/Recordings.xml`, `Recordings.qvue`, and `RecordingsTui.xml` for the terminal, which
   lists and deletes but neither plays nor exports).
 - **Export:** `CallRecordings.js` (`export#Recording`) and the media module's `compose#Recording`
@@ -22,6 +24,7 @@ and only the host and the one who recorded it can play or download the files. Th
 | --- | --- | --- |
 | `calls/transcript@ack-required` | `false` | Each leg must acknowledge that a transcript is kept; nothing is kept until every current leg has |
 | `calls/transcript@prompt-audio`, `calls/transcript@prompt-text` | empty | What a phone leg hears after the transcript tone |
+| `calls/assist@prompt-audio`, `calls/assist@prompt-text` | empty, "Assist is listening: the hosts, and the members they choose, can ask it by name" | What a phone leg hears after the Assist tones ([Assist listening](#the-notice-and-consent)) |
 | `calls/transcript@max-file-mb` | `256` | The most of a file or a recording's segment speech to text reads into memory at once |
 | `calls/transcript@workers` | `1` | The recordings transcribed at once by the transcripts' drain, and as many files |
 | `calls/transcript@file-job-days` | `7` | How long a file's transcript, made and not saved, is kept for its requester |
@@ -171,10 +174,18 @@ Recordings screen offers the files to download.
   up."). The key comes back as the phone's DTMF (`note#PhoneLeg`), and `ack#LegRecordingNotice` logs it in the leg's
   `CallRecordingConsent` with the method `CamDtmf`. A 1 at any other time is the call's own key. A phone withdraws by
   hanging up: its leg leaves, and no longer holds the recording.
+- **Assist listening** (plans/Machine-Learning.md §2.8, [Assist in calls](../ai/Assist.md#assist-in-calls)) is a phone
+  prompt of its own, though it asks for no key: three rising tones (900, 1200, 1500 Hz), then the audio
+  `calls/assist@prompt-audio` names or else `calls/assist@prompt-text` spoken (Prompts from text, [SIP,
+  Notices](SIP.md#notices)). Every phone leg hears it when a host lets Assist listen, after the captions' prompt when
+  the captions came on with it, and a phone that answers while Assist listens hears both; each is logged in the leg's
+  `CallCaptionsNotice` (`assist` Y, `assistStartedDate`, `phonePrompts`), and Assist turned off and on again is heard
+  again. Staying on the call is all it asks.
 - **One key, one notice.** When the recording's notice and a kept transcript's ([Transcripts](#transcripts)) both wait
-  for a phone's 1, a 1 answers only the one whose prompt it heard last (by the notices' `noticeDate`; the recording's
-  when both came at once), and the other's prompt plays again, so the caller always knows what the next 1 answers. A
-  caller who presses 1 once to the last tone heard never accepts a notice they did not hear just then.
+  for a phone's 1, a 1 answers only the one, of the notices that ask for a key, whose prompt it heard last (by the
+  notices' `noticeDate`; the recording's when both came at once), and the other's prompt plays again, so the caller
+  always knows what the next 1 answers. A caller who presses 1 once to the last tone heard never accepts a notice they
+  did not hear just then.
 - Staying on the call after the notice is consent. With `calls/recording@ack-required`, the recording pauses while any
   current leg has not acknowledged (`ack#RecordingNotice`, the Acknowledge button); the host's own leg counts as
   acknowledged when they start it. Any leg can withdraw (`withdraw#RecordingConsent`), which pauses the recording while
@@ -241,7 +252,9 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   stops the keeping while it is in the call, and acknowledges again, the earlier answer kept as a
   `CallTranscriptConsentHistory` row. A withdrawal holds for its party: a new leg of the same participant or phone
   number starts withdrawn (a rejoin, a reconnect, `move#Call`). The host's own leg has acknowledged when they turn it on.
-  A guest answers by its page's credential.
+  A guest answers by its page's credential. The terminal's call screen (`Calls/CallTui.xml`) has the same: the notice
+  with Acknowledge (or Consent again) and Withdraw consent for everyone in the call, and for a host the Transcript menu
+  (Keep a transcript, Stop keeping the transcript, Save the transcript), with the same services.
 - **Made from a recording.** Transcribe on a recording (`transcribe#Recording`, whoever may play it, once it stopped)
   asks for a job of the transcripts' drain, as an export is ([Export and playback](#export-and-playback)): the
   recording's `transcriptStatusId` is `CrxPending`, and after the commit `drain#RecordingTranscripts` wakes one thread
@@ -320,7 +333,9 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   and recovery after a media node restart, and an edge node's segment and end through the queue (only for `_edge_`, from
   the queue's copy only).
 - `cargo test -p moqui-host --test it edge_call`: a call recorded on an edge node, its segments stored on the local node.
-- `./moq test basic-comms --spec BasicCommsCalls`: the Recordings screen and its file transition.
+- `./moq test basic-comms --spec BasicCommsCalls`: the Recordings screen and its file transition, and the terminal's
+  call screen with a kept transcript (its notice, the Transcript menu and the save dialog; withdraw, consent again,
+  save to Knowledge and stop through its transitions).
 - `./moq test framework --spec RecordingExport`: an export's access (owner and host, others "not found"), the quota
   refusal, no helper (export and playback variant `notAvailable`), `compose#Recording` only for an internal caller, and
   the delete (exports removed, a saved file kept). `cargo test -p moqui-host --lib media::compose` and `media::cards`:

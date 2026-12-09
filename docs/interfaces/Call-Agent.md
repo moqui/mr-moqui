@@ -145,7 +145,9 @@ plans/Machine-Learning.md §2.8). `start#CallAssist` joins Assist's chat user (`
 no `eventList`, and the host as `principalUserId`. A director's request is answered by their own Assist's run, whose
 text is sent to the leg as `say`s a sentence or two at a time as the model writes it, plain: Markdown's marks are taken
 off. One run's says go to the leg at a time: a second director's wait until the first run is done or waits on its
-director. The name said alone is answered with a `say` of "Yes?" at once. `say` ids:
+director. The name said alone is answered with a `say` of "Yes?" in the same order: said next when no answer is in the
+middle of being said (before a run that has not begun, or while a run waits on its director), and skipped while one is,
+so it never comes between an answer's sentences. `say` ids:
 
 | Say | Id |
 | --- | --- |

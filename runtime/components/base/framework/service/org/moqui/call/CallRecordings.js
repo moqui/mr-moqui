@@ -872,7 +872,8 @@ function expire() {
     }
   }
   return {
-    deletedCount: eachSafely('retention', retention) + eachSafely('captions', [{}]) + Number(fileTranscripts.deletedCount || 0),
+    deletedCount: eachSafely('retention', retention) + eachSafely('captions', [{}]) + eachSafely('assistNamed', [{}]) +
+      Number(fileTranscripts.deletedCount || 0),
     recoveredCount: recovered + Number(fileTranscripts.staleCount || 0),
   }
 }
@@ -886,6 +887,12 @@ function expireItem(p) {
     // a chat voice note's transcript goes with its file (ChatServices remove#AttachmentFile), never by this age
     const deleted = find(TRANSCRIPT).condition('callRecordingId', null).condition('voicemailId', null).condition('chatAttachmentId', null)
       .condition('createdDate', '<', new Date(nowMs() - days * 86400000)).deleteAll()
+    return { done: deleted > 0 }
+  }
+  // Assist in calls' "Yes?" windows (CallAssistNamed) an hour past their end: one whose leg's leaving or Assist's going
+  // off did not take it (an hour, not at once, so a node whose clock is behind the database's never sees it go early)
+  if (p.itemKind === 'assistNamed') {
+    const deleted = find('moqui.call.CallAssistNamed').condition('untilDate', '<', new Date(nowMs() - 3600000)).deleteAll()
     return { done: deleted > 0 }
   }
   if (p.itemKind === 'retention') {

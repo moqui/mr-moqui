@@ -27,7 +27,7 @@ pub(crate) use message::service_job_error;
 pub use message::{mark_sent, mark_viewed, NotificationMessage, ROUTE_USER_IDS};
 pub use topic::{
     has_listeners, install, origin_id, publish, subscribe, Listener, Subscription, TopicMessage, CALC_PRESENCE,
-    CALC_UPDATE, COLLAB_RECHECK, COLLAB_UPDATE, COMPONENT_DEPLOY, EDGE_REPLICA_NOTE, EDGE_STATE,
+    CALC_UPDATE, CALL_ASSIST, COLLAB_RECHECK, COLLAB_UPDATE, COMPONENT_DEPLOY, EDGE_REPLICA_NOTE, EDGE_STATE,
     ENTITY_CACHE_INVALIDATE, GIT_REACH, KEYRING_RELOAD, LISTENER_CHANGE, NOTIFICATION_MESSAGE, PRESENTER, RTC_SIGNAL,
     RUNTIME_SETTINGS, SESSION_END, TOPICS, VAULT_LEASE, WEB_BAN,
 };
