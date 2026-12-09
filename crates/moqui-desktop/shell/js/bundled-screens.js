@@ -3934,9 +3934,21 @@ module.exports = {
                                         }, 1024),
                                         _createVNode(_component_q_item_section, { side: "" }, {
                                           default: _withCtx(() => [
-                                            (model.state === 'downloading' || model.state === 'waiting')
+                                            (model.state === 'waiting')
                                               ? (_openBlock(), _createBlock(_component_q_btn, {
                                                   key: 0,
+                                                  flat: "",
+                                                  dense: "",
+                                                  "no-caps": "",
+                                                  color: "primary",
+                                                  class: "m-shell-speech-now",
+                                                  label: _ctx.t('Download now'),
+                                                  onClick: $event => (_ctx.speechAction('download', model, { wifiOnly: false }))
+                                                }, null, 8, ["label", "onClick"]))
+                                              : _createCommentVNode("", true),
+                                            (model.state === 'downloading' || model.state === 'waiting')
+                                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                  key: 1,
                                                   flat: "",
                                                   dense: "",
                                                   "no-caps": "",
@@ -3946,7 +3958,7 @@ module.exports = {
                                                 }, null, 8, ["label", "onClick"]))
                                               : (model.state === 'present')
                                                 ? (_openBlock(), _createBlock(_component_q_btn, {
-                                                    key: 1,
+                                                    key: 2,
                                                     flat: "",
                                                     dense: "",
                                                     "no-caps": "",
@@ -3956,7 +3968,7 @@ module.exports = {
                                                     onClick: $event => (_ctx.speechAction('remove', model))
                                                   }, null, 8, ["label", "onClick"]))
                                                 : (_openBlock(), _createBlock(_component_q_btn, {
-                                                    key: 2,
+                                                    key: 3,
                                                     flat: "",
                                                     dense: "",
                                                     "no-caps": "",

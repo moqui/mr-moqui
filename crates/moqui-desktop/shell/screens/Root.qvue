@@ -260,6 +260,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <q-linear-progress v-if="(model.state === 'downloading' || model.state === 'waiting') && model.bytes" :value="model.done / model.bytes" class="q-mt-xs"></q-linear-progress>
                     </q-item-section>
                     <q-item-section side>
+                        <q-btn v-if="model.state === 'waiting'" flat dense no-caps color="primary" class="m-shell-speech-now" :label="t('Download now')" @click="speechAction('download', model, { wifiOnly: false })"></q-btn>
                         <q-btn v-if="model.state === 'downloading' || model.state === 'waiting'" flat dense no-caps class="m-shell-speech-cancel" :label="t('Cancel')" @click="speechAction('cancel', model)"></q-btn>
                         <q-btn v-else-if="model.state === 'present'" flat dense no-caps color="negative" class="m-shell-speech-remove" :label="t('Remove')" @click="speechAction('remove', model)"></q-btn>
                         <q-btn v-else flat dense no-caps color="primary" class="m-shell-speech-download" :label="t('Download')" @click="speechDownload(model)"></q-btn>

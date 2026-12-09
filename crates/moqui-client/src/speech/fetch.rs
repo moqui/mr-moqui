@@ -70,6 +70,15 @@ pub(crate) fn redirected(base: &str, location: &str) -> Result<String, String> {
     Ok(next.to_string())
 }
 
+/// Whether a fetch's failure `message` is the server's refusal (a 4xx answer other than a timeout or too many requests),
+/// which asking again would not change; a cut, a timeout or a 5xx answer is worth another try.
+pub(crate) fn refused(message: &str) -> bool {
+    message
+        .rsplit_once(" answered ")
+        .and_then(|(_, status)| status.trim().parse::<u16>().ok())
+        .is_some_and(|status| (400..500).contains(&status) && status != 408 && status != 429)
+}
+
 /// A URL as a message shows it: its host only (a signed CDN link carries a token in its query).
 fn shown(url: &str) -> String {
     url::Url::parse(url)

@@ -639,14 +639,15 @@ fn activity_ended_for_good() -> bool {
 /// End the client's threads and sockets; what is unsent stays in the store for the next start.
 fn shut_down(app: &AppHandle, why: &str) {
     native::process_ending();
-    // speech on the device: a download stops where it is (kept for a resume) and the engine ends
-    moqui_client_tauri::speech::shutdown(app);
     if let Ok(state) = moqui_client_tauri::state(app) {
         if !state.core.is_stopped() {
             state.core.shutdown();
             log::info!("moqui-mobile: {why}, the client stopped");
         }
     }
+    // speech on the device after the client, whose store and outbox matter more: a download stops where it is (kept
+    // for a resume) and the engine ends (in the background it already has, so this seldom waits)
+    moqui_client_tauri::speech::shutdown(app);
 }
 
 /// The app went to the background: the mirror stops (a run in progress at its next request) and the device's speech

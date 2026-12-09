@@ -209,7 +209,7 @@ fn dictation_runs_from_the_staged_scripts_only_while_the_app_is_in_front() {
     assert!(loaded(&speech), "kept loaded while the app is in front");
 
     speech.set_foreground(false);
-    // the session just let go resets its model first, then it unloads
+    // the engine shuts down, its model with it
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while loaded(&speech) {
         assert!(std::time::Instant::now() < deadline, "not unloaded in the background");

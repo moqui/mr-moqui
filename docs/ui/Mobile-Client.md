@@ -250,12 +250,19 @@ commands answer `built: false` and the shell uses the server's speech, as before
   also has "Download only on Wi-Fi or other unmetered networks" (checked at first: the models are 1.9 and 2.5 GB). A
   download kept to them waits, as `waiting`, while Android says the network is metered or there is none
   (`ConnectivityManager.isActiveNetworkMetered`, asked every 2 seconds), and one under way pauses there with what
-  arrived kept, going on when the network is not metered. Unlike a map package's it is no WorkManager job: it runs in
-  the app's process while Android keeps it, and a download cut by the process's end resumes when Download is pressed
-  again. Remove deletes the model's files.
-- **While the app is in front:** paused (another app, the screen off), every model unloads, a reading under way stops
-  at its next frame and its model unloads as it ends, and calls are refused until the app resumes; downloads go on.
-  A model is otherwise kept loaded for 10 minutes after its last use.
+  arrived kept, going on when the network is not metered. **Download now** on a waiting one lets it go on any network.
+  Unlike a map package's it is no WorkManager job: it runs in the app's process while Android keeps it. A request
+  that fails (the connection a frozen process comes back to is often dead) is asked again from where it stopped, up
+  to 4 times, waiting 5, 20, 60 and 120 seconds (a refusal, a 4xx answer, is not); one cut as the network turned
+  metered waits as above. A download cut by the process's end resumes when Download is pressed again. Remove deletes
+  the model's files.
+- **Memory:** one model is loaded at a time (a dictation's model unloads for a reading's), within 40% of the phone's
+  memory (admission refuses a model over it), and unloaded 2 minutes after its last use. See [Built-In-Models, On
+  Android](../ai/Built-In-Models.md#on-android) for what each takes.
+- **While the app is in front:** paused (another app, the screen off), the engine shuts down on a thread of its own:
+  a model loading, a dictation and a reading under way are interrupted, every model unloads and the allocator gives
+  the freed memory back to Android (`mallopt(M_PURGE_ALL)`, `M_PURGE` before Android 14); calls are refused until
+  the app resumes, and the next one loads its model again; downloads go on.
 - **Commands and bridge:** `speech_models`, `speech_transcribe` and `speech_speak`, the desktop's names and shapes
   (moqui-client-tauri's `speech`), the shell's alone with its load's nonce; `moquiDesktop.speech` in the bridge, its
   `download(id, wifiOnly)` with the phone's choice.
@@ -1100,7 +1107,9 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone,moqui-mobile/speech`: the phone
   APK's host (`sim.rs`, `screening.rs`) and the plugin crates, and speech on the device (`speech_tests.rs`: the model
   scripts staged from the app's files once and again when they change, a fake script's dictation from them only while
-  the app is in front). The unmetered wait and the background's unload are `moqui-client`'s (`speech::tests`).
+  the app is in front). The unmetered wait (and the network turning metered mid-download, a request cut with it, the
+  retries and Download now) and the background's unload (a load under way interrupted) are `moqui-client`'s
+  (`speech::tests`).
 - `scripts/check-android.sh`: clippy for both Android targets, then the plugins' Kotlin: the phone APK's Gradle sync
   (a cargo check of the app with `--features phone` and `TAURI_ANDROID_PROJECT_PATH`, as `./moq android build --phone`
   makes it, which puts the plugins' libraries in `gen/android`'s settings) and `./gradlew

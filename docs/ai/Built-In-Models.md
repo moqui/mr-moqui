@@ -546,9 +546,14 @@ without a gap after the first.
 
 The Android app built with its `speech` feature (off by default until what it adds to the APK is judged, D40;
 [Mobile-Client, Speech on this device](../ui/Mobile-Client.md#speech-on-this-device)) runs the same engine, catalog
-and store in its own process (`DeviceSpeech::phone`): the CPU alone, two session threads, a model unloaded as the app
-goes to the background and calls refused there, the scripts staged from the app's embedded files and the models in the
-app's data directory, downloaded only when the person agrees, with the choice of unmetered networks only.
+and store in its own process (`DeviceSpeech::phone`, `phone_config`): the CPU alone, one session thread (a dictation's
+model unloads for a reading's, so both are never in memory), the models held to 40% of the phone's memory (admission
+refuses one over it, as the free memory a phone reports does not count what Android's low-memory killer takes back),
+a model unloaded 2 minutes after its last use, and in the background the engine shut down (a load or call under way
+interrupted) and the allocator's free memory given back to the system (`mallopt(M_PURGE_ALL)`), calls refused there;
+the scripts staged from the app's embedded files and the models in the app's data directory, downloaded only when the
+person agrees, with the choice of unmetered networks only, and a download failed on the network resumed by range a few
+times.
 
 Measured on 2026-12-09 on the moqui-36 emulator (x86_64, Android 16, 4 cores of the same Ryzen 9 9900X without AVX2 or
 FMA, so slower than its host and not a phone's figure), offline, through the shell's commands as the page calls them
@@ -562,7 +567,9 @@ FMA, so slower than its host and not a phone's figure), offline, through the she
 Both transcripts came back right. With 6 GB of memory the emulator's low-memory killer ended the app while
 Qwen3-TTS loaded, and once while it still held about 4.5 GB after a dictation, its model removed (memory the
 allocator had not given back); with 12 GB both ran. A phone's arm64 cores with NEON and dot
-products are expected to be faster than this emulator, but the memory is the models' own.
+products are expected to be faster than this emulator. These figures are from before the quantized loads kept only
+their 8-bit weights and before the phone's one-model limit and the allocator's purge; the measurement after them is
+to be added here.
 
 ## Hardware
 
