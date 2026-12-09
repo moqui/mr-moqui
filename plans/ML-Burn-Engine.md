@@ -2,8 +2,8 @@
 
 Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
-the engine, Burn's backends are build options. Open: what §7 lists, decided 2026-12-09 (BE6 to BE9), and open point 4
-(`burn-cuda` and `ring`). The user's direction after the Burn spike
+the engine, Burn's backends are build options. Since: BE6, BE7 and BE9 done (§7); open: BE8, admission's estimate (§7)
+and open point 4 (`burn-cuda` and `ring`). The user's direction after the Burn spike
 ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
 type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
 quantized LLMs on the CPU (slower there is an accepted trade). Burn becomes the engine, and candle goes, if it runs them
@@ -307,12 +307,19 @@ queries scaled first; `testdata::half_dtype` for a GPU without bf16.
 
 Open:
 
-- **TTS at f16** (BE6) gives NaN or infinite logits in the code predictor on Vulkan (its one half precision; not the
-  attention's QK^T, checked with the queries scaled first). The real TTS tests skip f16. A GPU without bf16 loads TTS
-  at f32 unless f16 is asked for; the script could refuse f16 for the talker.
-- **TTS on Burn's CUDA at bf16** (BE7) speaks the real test's sentence for 9.8 s where 3 to 8 are expected (the end of
-  speech comes late; f32 speaks it in 5.6 s): bf16 with TF32's products drifts the talker. Its teacher-forced logits
-  agree 363 of 384 (the bound 94%).
+- **Done 2026-12-09: TTS at f16** (BE6) gave NaN or infinite logits in the code predictor on Vulkan (its one half
+  precision; not the attention's QK^T, checked with the queries scaled first). Candle's CUDA at f16 gives NaN too, so
+  it is the model, not Burn: `qwen3_tts.js` loads at f32 when f16 is asked for, with a warning (tiny test
+  `f16_is_loaded_at_f32`), and no issue goes upstream.
+- **Done 2026-12-09: TTS on Burn's CUDA at bf16** (BE7) spoke the real test's sentence for 9.8 s where 3 to 8 are
+  expected. Over six seeds it spoke 6.24 to 9.76 s (four past 8 s), longer than f32's 5.60 to 7.92 s with every
+  seed, while candle's CUDA at bf16 spoke 6.08 to 7.20 s: bf16 with TF32's products drifts the talker. With no dtype
+  set, `qwen3_tts.js` loads at f32 on Burn's CUDA (a CUDA device that compiles its kernels at run time); the speak
+  test takes `MOQUI_ML_TEST_SEED`. Candle's CUDA (a `cuda` build) is among the real tests' devices now: f32 matches the
+  reference exactly (384/384, greedy 23/23), bf16 agrees 355/384, so the bf16 bound is 92% (Metal's 368 and 363).
+- **Open: admission counts the file's dtype.** A model's memory need (`store/need.rs` `safetensors_bytes`, moqui-llm's
+  `need_for`) is the file's size on a GPU, so where the weights load at f32 instead (TTS on Burn's CUDA or asked for
+  f16, any model on NVIDIA's Vulkan without bf16) the need is about half the load: TTS's 1.8 GB against 3.6 GB.
 - **Fixed 2026-12-08: a session's worker outlived it.** `Session` and `Engine` dropped without waiting for the worker,
   still on the GPU at process exit (NVIDIA's Vulkan driver segfaulted; CUDA's server thread panicked), and a second
   engine loaded beside the first one's weights (the real TTS speak test ran the 16 GB GPU out of memory). Now

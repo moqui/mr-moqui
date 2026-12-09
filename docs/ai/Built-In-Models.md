@@ -63,7 +63,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `languages` | Language codes. |
 | `voices` | For `tts`: `id`, and optional `name`, `language`, `gender`. |
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
-| `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. |
+| `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16) and, with none, f32 on Burn's CUDA (bf16 with TF32 drifts its speech). |
 | `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). |
 
 An entry that does not parse or check (an unknown field, a floating revision, a pickle, a path with `..`, a repeated id)
