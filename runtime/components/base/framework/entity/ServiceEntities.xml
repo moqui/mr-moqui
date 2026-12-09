@@ -144,11 +144,30 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="retryBaseMs" type="number-integer"/>
         <field name="delaysJson" type="text-long"/>
         <field name="durableReason" type="text-long"/>
+        <!-- DE1 (IP-2.5) -->
+        <field name="parentJobRunId" type="id"><description>The parent run of a durable child</description></field>
+        <field name="continuedFromId" type="id"><description>The run this one continues as new</description></field>
+        <field name="wakeCount" type="number-integer"><description>Signals and child ends so far. A park that saw
+            fewer wakes is queued again at once.</description></field>
+        <field name="cancelRequested" type="text-indicator"/>
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="SVC_JOBRUN_NAME" unique="false"><index-field name="jobName"/></index>
         <index name="SVC_JOBRUN_DUE" unique="false"><index-field name="durableStatusId"/><index-field name="nextDueMs"/></index>
         <index name="SVC_JOBRUN_BKEY" unique="false"><index-field name="durableScope"/><index-field name="businessKey"/></index>
+        <index name="SVC_JOBRUN_PARENT" unique="false"><index-field name="parentJobRunId"/></index>
+    </entity>
+    <entity entity-name="ServiceJobRunSignal" package="moqui.service.job" use="transactional" cache="never">
+        <description>A signal to a durable run (plans/agent-code 28 §4, IP-2.5). The key is unique per run; a retry
+            with another payload is refused. A signal is consumed when a journal step resolves with its key.</description>
+        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="signalKey" type="text-medium" is-pk="true"/>
+        <field name="signalName" type="text-medium"/>
+        <field name="seq" type="number-integer"/>
+        <field name="payloadJson" type="text-very-long"/>
+        <field name="payloadHash" type="text-short"/>
+        <field name="receivedMs" type="number-integer"/>
+        <relationship type="one" related="moqui.service.job.ServiceJobRun"/>
     </entity>
     <entity entity-name="ServiceJobRunStep" package="moqui.service.job" use="transactional" cache="never">
         <description>One journal row of a durable run (plans/agent-code 28 §4). Replay compares seq, stepId and

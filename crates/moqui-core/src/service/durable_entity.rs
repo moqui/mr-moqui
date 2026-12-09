@@ -21,6 +21,7 @@
 //! | `ServiceJobRunStep` | The journal, keyed by run and step ID, unique by run and sequence. |
 //! | `ServiceJobRunReceipt` | Start receipts by scope and request key. |
 //! | `ServiceJobRunEpoch` | The open epoch of each scope. A start locks this row. |
+//! | `ServiceJobRunSignal` | Signals by run and key (DE1). A step that resolves with the key consumes it. |
 //!
 //! Each [`Store`] method is one transaction. A claim and each fenced call lock the run row and then check the
 //! generation, the member and the lease, so a stale worker cannot write. A database step's writes go through the
@@ -34,8 +35,9 @@ use moqui_lib::object::{Value as EValue, to_plain_string};
 use serde_json::Value;
 
 use super::durable::{
-    DEFAULT_RETRY_BASE_MS, Fence, MAX_ATTEMPTS, NewRun, Receipt, Refusal, Run, Settle, Status, StepKind, StepRecord,
-    StepState, Store, StoreError, Writes, utc_day,
+    DEFAULT_RETRY_BASE_MS, Fence, MAX_ATTEMPTS, MAX_CHILDREN, MAX_SIGNALS, NewRun, Receipt, Refusal, Reuse, Run,
+    Settle, SignalAck, SignalRecord, SignalRefusal, Status, StepKind, StepRecord, StepState, Store, StoreError, Writes,
+    canonical_hash, utc_day,
 };
 use crate::entity::{EntityFacade, EntityValue};
 use crate::transaction::TransactionAttribute;
@@ -44,6 +46,7 @@ pub const RUN: &str = "moqui.service.job.ServiceJobRun";
 pub const STEP: &str = "moqui.service.job.ServiceJobRunStep";
 pub const RECEIPT: &str = "moqui.service.job.ServiceJobRunReceipt";
 pub const EPOCH: &str = "moqui.service.job.ServiceJobRunEpoch";
+pub const SIGNAL: &str = "moqui.service.job.ServiceJobRunSignal";
 
 /// Applies one write of a database step inside the step's transaction.
 pub type WriteFn = Box<dyn Fn(&EntityFacade, &str, i64) -> Result<(), Error> + Send + Sync>;
@@ -89,13 +92,24 @@ fn kind_name(kind: StepKind) -> &'static str {
         StepKind::External => "external",
         StepKind::Timer => "timer",
         StepKind::Value => "value",
+        StepKind::Signal => "signal",
+        StepKind::Child => "child",
+        StepKind::Join => "join",
     }
 }
 
 fn kind_of(name: &str) -> Option<StepKind> {
-    [StepKind::Db, StepKind::External, StepKind::Timer, StepKind::Value]
-        .into_iter()
-        .find(|kind| kind_name(*kind) == name)
+    [
+        StepKind::Db,
+        StepKind::External,
+        StepKind::Timer,
+        StepKind::Value,
+        StepKind::Signal,
+        StepKind::Child,
+        StepKind::Join,
+    ]
+    .into_iter()
+    .find(|kind| kind_name(*kind) == name)
 }
 
 fn text(row: &EntityValue, field: &str) -> Option<String> {
@@ -155,6 +169,10 @@ fn run_of(row: &EntityValue) -> Option<Run> {
         result: json(row, "results"),
         reason: text(row, "durableReason"),
         claims: int(row, "claimCount").and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+        parent: text(row, "parentJobRunId"),
+        continued_from: text(row, "continuedFromId"),
+        wakes: int(row, "wakeCount").and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
+        cancel_requested: text(row, "cancelRequested").as_deref() == Some("Y"),
     })
 }
 
@@ -181,6 +199,13 @@ fn set_run(row: &mut EntityValue, run: &Run) {
             .map_or(EValue::Null, |v| EValue::string(v.to_string())),
     );
     row.set("durableReason", opt_text(run.reason.as_deref()));
+    row.set("parentJobRunId", opt_text(run.parent.as_deref()));
+    row.set("continuedFromId", opt_text(run.continued_from.as_deref()));
+    row.set("wakeCount", EValue::I64(i64::try_from(run.wakes).unwrap_or(i64::MAX)));
+    row.set(
+        "cancelRequested",
+        EValue::string(if run.cancel_requested { "Y" } else { "N" }),
+    );
     row.set(
         "hasError",
         EValue::string(if run.status == Status::Failed { "Y" } else { "N" }),
@@ -390,13 +415,28 @@ impl EntityStore {
         if runs.iter().any(|run| !run.status.terminal()) {
             return Ok(Err(Refusal::BusinessKeyOpen));
         }
-        // failedOnly: a new run only after a failed one
         let last = runs
             .iter()
             .max_by(|a, b| (a.job_run_id.len(), &a.job_run_id).cmp(&(b.job_run_id.len(), &b.job_run_id)));
-        if last.is_some_and(|run| run.status != Status::Failed) {
+        let allowed = match (req.reuse, last) {
+            (_, None) | (Reuse::Always, _) => true,
+            (Reuse::FailedOnly, Some(last)) => last.status == Status::Failed,
+            (Reuse::Never, Some(_)) => false,
+        };
+        if !allowed {
             return Ok(Err(Refusal::BusinessKeyClosed));
         }
+        let id = self.create_run(new, now)?;
+        Ok(Ok(Receipt {
+            job_run_id: id,
+            epoch: new.key_day.clone(),
+        }))
+    }
+
+    /// Creates the run row and its receipt; the caller checked the rules.
+    fn create_run(&self, new: &NewRun, now: i64) -> Result<String, Error> {
+        let req = &new.request;
+        let scope = EValue::string(&req.scope);
         let mut row = self.facade.make_value(RUN)?;
         row.set_sequenced_id_primary(&self.facade)?;
         let id = text(&row, "jobRunId").unwrap_or_default();
@@ -436,6 +476,10 @@ impl EntityStore {
             result: None,
             reason: None,
             claims: 0,
+            parent: new.parent.clone(),
+            continued_from: new.continued_from.clone(),
+            wakes: 0,
+            cancel_requested: false,
         };
         set_run(&mut row, &run);
         row.create(&self.facade)?;
@@ -446,10 +490,88 @@ impl EntityStore {
         receipt.set("inputHash", EValue::string(&new.input_hash));
         receipt.set("epoch", EValue::string(&new.key_day));
         receipt.create(&self.facade)?;
-        Ok(Ok(Receipt {
-            job_run_id: id,
-            epoch: new.key_day.clone(),
-        }))
+        Ok(id)
+    }
+
+    /// Writes one journal row.
+    fn write_step(&self, job_run_id: &str, step: &StepRecord) -> Result<(), Error> {
+        let mut row = self.facade.make_value(STEP)?;
+        row.set("jobRunId", EValue::string(job_run_id));
+        row.set("stepId", EValue::string(&step.step_id));
+        row.set("seq", EValue::I64(i64::try_from(step.seq).unwrap_or(i64::MAX)));
+        row.set("kind", EValue::string(kind_name(step.kind)));
+        row.set("argsHash", EValue::string(&step.args_hash));
+        row.set("opKey", EValue::string(&step.op_key));
+        let (status, deadline, result) = match &step.state {
+            StepState::Pending { deadline } => ("pending", Some(*deadline), None),
+            StepState::Prepared => ("prepared", None, None),
+            StepState::Dispatching => ("dispatching", None, None),
+            StepState::Resolved(value) => ("resolved", None, Some(value.to_string())),
+        };
+        row.set("stepStatus", EValue::string(status));
+        row.set("deadlineMs", opt_int(deadline));
+        row.set("resultJson", opt_text(result.as_deref()));
+        row.create_or_update(&self.facade)
+    }
+
+    /// Counts a wake on a locked run; a waiting run is due now.
+    fn wake(&self, job_run_id: &str, now: i64) -> Result<(), Error> {
+        let Some(mut row) = self.locked(job_run_id)? else {
+            return Ok(());
+        };
+        let Some(mut run) = run_of(&row) else {
+            return Ok(());
+        };
+        run.wakes += 1;
+        if matches!(run.status, Status::Waiting | Status::Queued) {
+            run.next_due = run.next_due.min(now);
+        }
+        set_run(&mut row, &run);
+        row.update(&self.facade)
+    }
+
+    fn child_rows(&self, job_run_id: &str) -> Result<Vec<Run>, Error> {
+        let rows = self
+            .facade
+            .find(RUN)?
+            .eq("parentJobRunId", EValue::string(job_run_id))
+            .disable_authz()
+            .list()?;
+        Ok(rows.iter().filter_map(run_of).collect())
+    }
+
+    fn cancel_tx(&self, job_run_id: &str, kill: bool, now: i64) -> Result<bool, Error> {
+        let Some(mut row) = self.locked(job_run_id)? else {
+            return Ok(false);
+        };
+        let Some(mut run) = run_of(&row).filter(|r| !r.status.terminal()) else {
+            return Ok(false);
+        };
+        if kill {
+            run.generation += 1;
+            run.status = Status::Canceled;
+            run.reason = Some("killed".into());
+            run.member = None;
+            run.lease_expires = 0;
+            row.set("endTime", crate::user::stamp_value(now));
+        } else {
+            run.cancel_requested = true;
+            run.wakes += 1;
+            if matches!(run.status, Status::Waiting | Status::Queued) {
+                run.next_due = run.next_due.min(now);
+            }
+        }
+        set_run(&mut row, &run);
+        row.update(&self.facade)?;
+        if let (true, Some(parent)) = (kill, run.parent.as_deref()) {
+            self.wake(parent, now)?;
+        }
+        for child in self.child_rows(job_run_id)? {
+            if !child.status.terminal() {
+                self.cancel_tx(&child.job_run_id, kill, now)?;
+            }
+        }
+        Ok(true)
     }
 
     /// Lock `id` and claim it when it is still due. `Ok(None)` when another member took it first.
@@ -573,23 +695,7 @@ impl Store for EntityStore {
                 None if step.seq == journal.len() => {}
                 None => return Ok(false),
             }
-            let mut row = self.facade.make_value(STEP)?;
-            row.set("jobRunId", EValue::string(&fence.job_run_id));
-            row.set("stepId", EValue::string(&step.step_id));
-            row.set("seq", EValue::I64(i64::try_from(step.seq).unwrap_or(i64::MAX)));
-            row.set("kind", EValue::string(kind_name(step.kind)));
-            row.set("argsHash", EValue::string(&step.args_hash));
-            row.set("opKey", EValue::string(&step.op_key));
-            let (status, deadline, result) = match &step.state {
-                StepState::Pending { deadline } => ("pending", Some(*deadline), None),
-                StepState::Prepared => ("prepared", None, None),
-                StepState::Dispatching => ("dispatching", None, None),
-                StepState::Resolved(value) => ("resolved", None, Some(value.to_string())),
-            };
-            row.set("stepStatus", EValue::string(status));
-            row.set("deadlineMs", opt_int(deadline));
-            row.set("resultJson", opt_text(result.as_deref()));
-            row.create_or_update(&self.facade)?;
+            self.write_step(&fence.job_run_id, &step)?;
             for (key, delta) in &writes.0 {
                 (self.apply)(&self.facade, key, *delta)?;
             }
@@ -613,6 +719,7 @@ impl Store for EntityStore {
             let Some((mut row, mut run)) = self.fenced(fence)? else {
                 return Ok(false);
             };
+            let mut successor = None;
             match settle {
                 Settle::Done(value) => {
                     run.status = Status::Done;
@@ -626,15 +733,26 @@ impl Store for EntityStore {
                     run.status = Status::Stuck;
                     run.reason = Some(reason);
                 }
-                Settle::Wait { due } => {
+                Settle::Wait { due, wakes } => {
                     run.status = Status::Waiting;
-                    run.next_due = due;
+                    // a wake after the worker read its signals makes the run due now
+                    run.next_due = if run.wakes > wakes { now } else { due };
                 }
                 Settle::Retry { due, delay, reason } => {
                     run.status = Status::Queued;
                     run.next_due = due;
                     run.delays.push(delay);
                     run.reason = Some(reason);
+                }
+                Settle::Canceled(reason) => {
+                    run.status = Status::Canceled;
+                    run.reason = Some(reason);
+                }
+                Settle::Continue(ref new) => {
+                    run.status = Status::Done;
+                    let id = self.create_run(new, now)?;
+                    run.result = Some(serde_json::json!({ "continuedAs": id }));
+                    successor = Some(id);
                 }
             }
             // the generation stays; the lock is released with the run update
@@ -645,6 +763,9 @@ impl Store for EntityStore {
                 row.set("endTime", crate::user::stamp_value(now));
             }
             row.update(&self.facade)?;
+            if let (None, true, Some(parent)) = (successor, run.status.terminal(), run.parent.as_deref()) {
+                self.wake(parent, now)?;
+            }
             Ok(true)
         });
         match settled {
@@ -691,5 +812,137 @@ impl Store for EntityStore {
 
     fn steps(&self, job_run_id: &str) -> Vec<StepRecord> {
         self.journal(job_run_id).unwrap_or_default()
+    }
+
+    fn signal(&mut self, job_run_id: &str, name: &str, key: &str, payload: &Value) -> Result<SignalAck, SignalRefusal> {
+        let now = self.now();
+        let hash = canonical_hash(&serde_json::json!([name, payload]));
+        let out = self.tx(|| {
+            let Some(row) = self.locked(job_run_id)? else {
+                return Ok(Err(SignalRefusal::NoRun));
+            };
+            let Some(run) = run_of(&row) else {
+                return Ok(Err(SignalRefusal::NoRun));
+            };
+            if run.status.terminal() {
+                return Ok(Err(SignalRefusal::Closed));
+            }
+            let id = EValue::string(job_run_id);
+            let old = self
+                .facade
+                .find(SIGNAL)?
+                .eq("jobRunId", id.clone())
+                .eq("signalKey", EValue::string(key))
+                .disable_authz()
+                .one()?;
+            if let Some(old) = old {
+                return Ok(if text(&old, "payloadHash").as_deref() == Some(hash.as_str()) {
+                    Ok(SignalAck::Duplicate)
+                } else {
+                    Err(SignalRefusal::ChangedPayload)
+                });
+            }
+            // limit: durable/signals-per-run
+            let count = self
+                .facade
+                .find(SIGNAL)?
+                .eq("jobRunId", id.clone())
+                .disable_authz()
+                .count()?;
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            if count >= MAX_SIGNALS {
+                return Ok(Err(SignalRefusal::Full));
+            }
+            let mut signal = self.facade.make_value(SIGNAL)?;
+            signal.set("jobRunId", id);
+            signal.set("signalKey", EValue::string(key));
+            signal.set("signalName", EValue::string(name));
+            signal.set("seq", EValue::I64(i64::try_from(count).unwrap_or(i64::MAX)));
+            signal.set("payloadJson", EValue::string(payload.to_string()));
+            signal.set("payloadHash", EValue::string(&hash));
+            signal.set("receivedMs", EValue::I64(now));
+            signal.create(&self.facade)?;
+            self.wake(job_run_id, now)?;
+            Ok(Ok(SignalAck::Accepted))
+        });
+        out.unwrap_or_else(|err| {
+            tracing::warn!("durable signal: {err}");
+            Err(SignalRefusal::Unavailable)
+        })
+    }
+
+    fn signals(&self, job_run_id: &str) -> Vec<SignalRecord> {
+        let rows = self
+            .facade
+            .find(SIGNAL)
+            .and_then(|find| find.eq("jobRunId", EValue::string(job_run_id)).disable_authz().list());
+        let mut out: Vec<SignalRecord> = rows
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| SignalRecord {
+                        key: text(row, "signalKey").unwrap_or_default(),
+                        name: text(row, "signalName").unwrap_or_default(),
+                        payload: json(row, "payloadJson").unwrap_or(Value::Null),
+                        seq: int(row, "seq").and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort_by_key(|signal| signal.seq);
+        out
+    }
+
+    fn cancel(&mut self, job_run_id: &str, kill: bool) -> bool {
+        let now = self.now();
+        self.tx(|| self.cancel_tx(job_run_id, kill, now)).unwrap_or_else(|err| {
+            tracing::warn!("durable cancel: {err}");
+            false
+        })
+    }
+
+    fn put_child(
+        &mut self,
+        fence: &Fence,
+        step: StepRecord,
+        child: NewRun,
+    ) -> Result<Result<String, Refusal>, StoreError> {
+        let stop = self.tick();
+        if stop == Some(false) {
+            return Err(StoreError::Crashed);
+        }
+        let now = self.now();
+        let out = self.tx(|| {
+            if self.fenced(fence)?.is_none() {
+                return Ok(None);
+            }
+            if step.seq != self.journal(&fence.job_run_id)?.len() {
+                return Ok(None);
+            }
+            // limit: durable/children-per-run
+            let count = self
+                .facade
+                .find(RUN)?
+                .eq("parentJobRunId", EValue::string(&fence.job_run_id))
+                .disable_authz()
+                .count()?;
+            if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_CHILDREN {
+                return Ok(Some(Err(Refusal::LimitReached)));
+            }
+            let id = self.create_run(&child, now)?;
+            let mut step = step.clone();
+            step.state = StepState::Resolved(serde_json::json!({ "jobRunId": id }));
+            self.write_step(&fence.job_run_id, &step)?;
+            Ok(Some(Ok(id)))
+        });
+        match out {
+            Ok(Some(_)) if stop == Some(true) => Err(StoreError::Crashed),
+            Ok(Some(out)) => Ok(out),
+            Ok(None) => Err(StoreError::Fenced),
+            Err(err) => Err(unavailable(&err)),
+        }
+    }
+
+    fn children(&self, job_run_id: &str) -> Vec<Run> {
+        self.child_rows(job_run_id).unwrap_or_default()
     }
 }

@@ -22,8 +22,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::durable::{
-    Coordinator, Ctx, DEFAULT_RETRY_BASE_MS, Fence, Flow, LEASE_MS, Refusal, Registry, SendError, Settle, StartRequest,
-    Status, StepState, Store, StoreError, start, utc_day, work_once,
+    Coordinator, Ctx, DEFAULT_RETRY_BASE_MS, Fence, Flow, LEASE_MS, MAX_SIGNALS, NEVER, Refusal, Registry, Reuse,
+    SendError, Settle, SignalAck, SignalRefusal, StartRequest, Status, StepState, Store, StoreError, cancel, signal,
+    start, utc_day, verify_replay, work_once,
 };
 use super::durable_entity::EntityStore;
 use super::durable_sim::{Faults, MemStore, SharedFaults, SimDest, SimStore};
@@ -62,6 +63,7 @@ fn request(business_key: &str, nonce: &str, params: Value) -> StartRequest {
         params,
         deadline: None,
         retry_base_ms: None,
+        reuse: Reuse::FailedOnly,
     }
 }
 
@@ -85,7 +87,7 @@ fn drive(w: &mut World, id: &str) -> Status {
             s if s.terminal() || s == Status::Stuck => return s,
             Status::Running => w.store.advance(LEASE_MS + 1),
             _ => {
-                let at = w.store.now().max(run.next_due) + 1;
+                let at = w.store.now().max(run.next_due).saturating_add(1);
                 w.store.set_clock(at);
             }
         }
@@ -525,6 +527,375 @@ fn start_keys_follow_the_receipt_rules() {
         .job_run_id;
     assert_eq!(drive(&mut f, &id), Status::Failed);
     assert!(start(&mut f.store, &f.reg, request("order-1", "n2", json!({}))).is_ok());
+}
+
+// ---- DE1 (IP-2.5) ----
+
+const CHILD: &str = "example.OrderServices.pack#Order";
+
+fn awaits_approval(ctx: &mut Ctx<'_>, _: &Value) -> Result<Value, Flow> {
+    let got = ctx.wait_signal("approve", "approve", Some(3600))?;
+    Ok(json!({ "got": got }))
+}
+
+fn signal_world() -> World {
+    let mut w = world(awaits_approval);
+    w.reg.register_signal(SERVICE, "approve");
+    w
+}
+
+/// Runs passes until every run in `ids` ends. A pass with nothing due lets leases lapse.
+fn drive_all(w: &mut World, ids: &[&str]) {
+    for pass in 0..200 {
+        let worked = work_once(&mut w.store, &w.reg, &mut w.dest, &format!("m{pass}"), LEASE_MS);
+        if ids.iter().all(|id| w.store.run(id).unwrap().status.terminal()) {
+            return;
+        }
+        if worked.is_none() {
+            w.store.advance(LEASE_MS + 1);
+        }
+    }
+    panic!("runs {ids:?} did not end");
+}
+
+#[test]
+fn de_signal_wakes_the_run_once_and_refuses_a_changed_payload() {
+    let mut w = signal_world();
+    let id = begin(&mut w);
+    assert_eq!(
+        work_once(&mut w.store, &w.reg, &mut w.dest, "m0", LEASE_MS),
+        Some((id.clone(), Status::Waiting))
+    );
+    let send = |w: &mut World, name: &str, key: &str, payload: Value| {
+        signal(&mut w.store, &w.reg, &id, name, key, &payload)
+    };
+    assert_eq!(send(&mut w, "other", "k0", json!(1)), Err(SignalRefusal::NotRegistered));
+    assert_eq!(send(&mut w, "approve", "", json!(1)), Err(SignalRefusal::BadKey));
+    assert_eq!(send(&mut w, "approve", "k1", json!({"ok": true})), Ok(SignalAck::Accepted));
+    assert_eq!(send(&mut w, "approve", "k1", json!({"ok": true})), Ok(SignalAck::Duplicate));
+    assert_eq!(send(&mut w, "approve", "k1", json!({"ok": false})), Err(SignalRefusal::ChangedPayload));
+    // the signal made the waiting run due at once
+    assert_eq!(
+        work_once(&mut w.store, &w.reg, &mut w.dest, "m1", LEASE_MS),
+        Some((id.clone(), Status::Done))
+    );
+    let run = w.store.run(&id).unwrap();
+    assert_eq!(run.result.unwrap()["got"], json!({"name": "approve", "key": "k1", "payload": {"ok": true}}));
+    assert_eq!(send(&mut w, "approve", "k2", json!(1)), Err(SignalRefusal::Closed));
+    assert_eq!(
+        signal(&mut w.store, &w.reg, "R-none", "approve", "k", &json!(1)),
+        Err(SignalRefusal::NoRun)
+    );
+}
+
+#[test]
+fn de_signal_a_signal_during_work_is_not_lost_and_a_wait_times_out() {
+    let mut w = signal_world();
+    let id = begin(&mut w);
+    let digests: HashSet<String> = ["v1".to_string()].into();
+    let (run, _) = w.store.claim("a", &digests, LEASE_MS).unwrap().unwrap();
+    signal(&mut w.store, &w.reg, &id, "approve", "k1", &json!(1)).unwrap();
+    let fence = Fence {
+        job_run_id: id.clone(),
+        generation: run.generation,
+        member: "a".into(),
+    };
+    // the worker read no signal and parks; the wake it did not see makes the run due now
+    w.store
+        .settle(&fence, Settle::Wait { due: NEVER, wakes: run.wakes })
+        .unwrap();
+    let parked = w.store.run(&id).unwrap();
+    assert_eq!((parked.status, parked.next_due <= w.store.now()), (Status::Waiting, true));
+    assert_eq!(drive(&mut w, &id), Status::Done);
+
+    let mut t = signal_world();
+    let id = begin(&mut t);
+    assert_eq!(drive(&mut t, &id), Status::Done);
+    assert_eq!(t.store.run(&id).unwrap().result.unwrap()["got"], json!({"timeout": true}));
+}
+
+#[test]
+fn de_limits_refuse_excess_signals_without_writes() {
+    let mut w = signal_world();
+    let id = begin(&mut w);
+    let big = json!("x".repeat(crate::service::durable::MAX_PAYLOAD + 1));
+    assert_eq!(signal(&mut w.store, &w.reg, &id, "approve", "big", &big), Err(SignalRefusal::TooLarge));
+    for n in 0..MAX_SIGNALS {
+        signal(&mut w.store, &w.reg, &id, "approve", &format!("k{n}"), &json!(n)).unwrap();
+    }
+    assert_eq!(
+        signal(&mut w.store, &w.reg, &id, "approve", "one-more", &json!(0)),
+        Err(SignalRefusal::Full)
+    );
+    assert_eq!(w.store.signals(&id).len(), MAX_SIGNALS);
+}
+
+fn packs(ctx: &mut Ctx<'_>, p: &Value) -> Result<Value, Flow> {
+    ctx.db_step("pack", "s#Pack", p, |w| {
+        w.add("packed", 1);
+        Ok(json!({"packed": p["orderId"]}))
+    })
+}
+
+fn parent(ctx: &mut Ctx<'_>, p: &Value) -> Result<Value, Flow> {
+    let child = ctx.start_child("pack", CHILD, p)?;
+    let id = child["jobRunId"].as_str().unwrap_or_default().to_string();
+    let joined = ctx.join_child("joined", &id)?;
+    Ok(json!({ "child": joined["result"], "status": joined["status"] }))
+}
+
+fn parent_world() -> World {
+    let mut w = world(parent);
+    w.reg.register(CHILD, "c1", packs);
+    w
+}
+
+#[test]
+fn de_child_starts_once_through_every_crash_point() {
+    let mut base = parent_world();
+    let id = begin(&mut base);
+    drive_all(&mut base, &[&id]);
+    let points = base.faults.lock().unwrap().count;
+    let want = base.store.run(&id).unwrap().result.unwrap();
+    assert_eq!(want, json!({"child": {"packed": "order-1"}, "status": "Done"}));
+    for at in 0..points {
+        for after in [false, true] {
+            let mut w = parent_world();
+            w.faults.lock().unwrap().stop = Some((at, after));
+            let id = begin(&mut w);
+            drive_all(&mut w, &[&id]);
+            let case = format!("stop at {at}, after {after}");
+            let run = w.store.run(&id).unwrap();
+            assert_eq!((run.status, run.result.clone()), (Status::Done, Some(want.clone())), "{case}");
+            assert_eq!((w.store.run_count(), table(&w, "packed")), (2, 1), "{case}: one child, one write");
+        }
+    }
+}
+
+fn joins_a_stranger(ctx: &mut Ctx<'_>, _: &Value) -> Result<Value, Flow> {
+    ctx.join_child("j", "R-stranger")
+}
+
+#[test]
+fn de_child_cancel_and_kill_reach_the_children() {
+    let mut w = parent_world();
+    w.reg.register(CHILD, "c1", awaits_approval);
+    let id = begin(&mut w);
+    let _ = work_once(&mut w.store, &w.reg, &mut w.dest, "m0", LEASE_MS);
+    let child = w.store.children(&id)[0].job_run_id.clone();
+    let _ = work_once(&mut w.store, &w.reg, &mut w.dest, "m1", LEASE_MS);
+    assert_eq!(w.store.run(&child).unwrap().status, Status::Waiting);
+    assert!(cancel(&mut w.store, &id, false));
+    assert!(w.store.run(&child).unwrap().cancel_requested, "the cancel passes to the child");
+    drive_all(&mut w, &[&id, &child]);
+    assert_eq!(
+        (w.store.run(&id).unwrap().status, w.store.run(&child).unwrap().status),
+        (Status::Canceled, Status::Canceled)
+    );
+    assert!(!cancel(&mut w.store, &id, false), "an ended run");
+
+    let mut k = parent_world();
+    k.reg.register(CHILD, "c1", awaits_approval);
+    let id = begin(&mut k);
+    let digests: HashSet<String> = ["v1".to_string(), "c1".to_string()].into();
+    let _ = work_once(&mut k.store, &k.reg, &mut k.dest, "m0", LEASE_MS);
+    let child = k.store.children(&id)[0].job_run_id.clone();
+    let (held, _) = k.store.claim("b", &digests, LEASE_MS).unwrap().unwrap();
+    assert_eq!(held.job_run_id, child);
+    assert!(cancel(&mut k.store, &id, true));
+    let fence = Fence {
+        job_run_id: child.clone(),
+        generation: held.generation,
+        member: "b".into(),
+    };
+    assert_eq!(
+        k.store.settle(&fence, Settle::Done(json!(1))),
+        Err(StoreError::Fenced),
+        "a kill fences the child's worker"
+    );
+    let killed = k.store.run(&child).unwrap();
+    assert_eq!((killed.status, killed.reason.as_deref()), (Status::Canceled, Some("killed")));
+
+    let mut s = world(joins_a_stranger);
+    let id = begin(&mut s);
+    assert_eq!(drive(&mut s, &id), Status::Failed);
+}
+
+fn naps_then_undoes(ctx: &mut Ctx<'_>, _: &Value) -> Result<Value, Flow> {
+    ctx.db_step("work", "s#Work", &json!({}), |w| {
+        w.add("work", 1);
+        Ok(json!(1))
+    })?;
+    match ctx.sleep("nap", 100) {
+        Err(Flow::Canceled) => {
+            ctx.cleanup();
+            ctx.db_step("undo", "s#Undo", &json!({}), |w| {
+                w.add("work", -1);
+                Ok(json!(1))
+            })?;
+            Err(Flow::Canceled)
+        }
+        other => other,
+    }
+}
+
+#[test]
+fn de_cancel_runs_a_bounded_cleanup_and_ends_canceled() {
+    let mut w = world(naps_then_undoes);
+    let id = begin(&mut w);
+    assert_eq!(
+        work_once(&mut w.store, &w.reg, &mut w.dest, "m0", LEASE_MS).map(|o| o.1),
+        Some(Status::Waiting)
+    );
+    assert!(cancel(&mut w.store, &id, false));
+    assert_eq!(drive(&mut w, &id), Status::Canceled);
+    assert_eq!(table(&w, "work"), 0, "the cleanup step ran");
+}
+
+fn counts_up(ctx: &mut Ctx<'_>, p: &Value) -> Result<Value, Flow> {
+    let n = p["n"].as_i64().unwrap_or(0);
+    ctx.db_step("count", "s#Count", p, |w| {
+        w.add("count", 1);
+        Ok(json!(n))
+    })?;
+    if n < 3 {
+        return ctx.continue_as_new(json!({ "n": n + 1 }));
+    }
+    Ok(json!({ "n": n }))
+}
+
+/// The last run of the chain that starts at `id`.
+fn chain(w: &World, id: &str) -> Vec<String> {
+    let mut out = vec![id.to_string()];
+    while let Some(next) = w
+        .store
+        .run(out.last().unwrap())
+        .and_then(|r| r.result)
+        .and_then(|r| r.get("continuedAs").and_then(Value::as_str).map(str::to_string))
+    {
+        out.push(next);
+    }
+    out
+}
+
+#[test]
+fn de_can_keeps_one_chain_through_every_crash_point() {
+    let run_chain = |w: &mut World| {
+        let id = start(&mut w.store, &w.reg, request("order-1", "n1", json!({"n": 1})))
+            .unwrap()
+            .job_run_id;
+        for _ in 0..10 {
+            let ids = chain(w, &id);
+            let last = ids.last().unwrap().clone();
+            if w.store.run(&last).unwrap().status.terminal() {
+                return ids;
+            }
+            drive_all(w, &[&last]);
+        }
+        panic!("chain did not end");
+    };
+    let mut base = world(counts_up);
+    let ids = run_chain(&mut base);
+    assert_eq!(ids.len(), 3);
+    let last = base.store.run(&ids[2]).unwrap();
+    assert_eq!((last.result.clone(), last.continued_from.as_deref()), (Some(json!({"n": 3})), Some(ids[1].as_str())));
+    assert_eq!(last.business_key, "order-1");
+    assert_eq!(table(&base, "count"), 3);
+    let points = base.faults.lock().unwrap().count;
+    for at in 0..points {
+        for after in [false, true] {
+            let mut w = world(counts_up);
+            w.faults.lock().unwrap().stop = Some((at, after));
+            let ids = run_chain(&mut w);
+            let case = format!("stop at {at}, after {after}");
+            assert_eq!((ids.len(), w.store.run_count(), table(&w, "count")), (3, 3, 3), "{case}");
+        }
+    }
+}
+
+fn continues_too_early(ctx: &mut Ctx<'_>, p: &Value) -> Result<Value, Flow> {
+    if p["n"].as_i64() == Some(1) {
+        return Ok(json!("done"));
+    }
+    ctx.sleep("nap", 10)?;
+    ctx.continue_as_new(json!({ "n": 1 }))
+}
+
+#[test]
+fn de_can_refuses_while_a_signal_is_unconsumed() {
+    let mut w = world(continues_too_early);
+    w.reg.register_signal(SERVICE, "approve");
+    let id = begin(&mut w);
+    let _ = work_once(&mut w.store, &w.reg, &mut w.dest, "m0", LEASE_MS);
+    signal(&mut w.store, &w.reg, &id, "approve", "k1", &json!(1)).unwrap();
+    assert_eq!(drive(&mut w, &id), Status::Failed);
+    assert!(w.store.run(&id).unwrap().reason.unwrap().contains("continue_unsettled"));
+    assert_eq!(w.store.run_count(), 1);
+}
+
+#[test]
+fn de_idpolicy_applies_each_reuse_policy() {
+    let mut w = world(order);
+    let mut always = request("order-1", "n1", json!({}));
+    always.reuse = Reuse::Always;
+    let id = start(&mut w.store, &w.reg, always).unwrap().job_run_id;
+    assert_eq!(drive(&mut w, &id), Status::Done);
+    let mut again = request("order-1", "n2", json!({}));
+    again.reuse = Reuse::Always;
+    let second = start(&mut w.store, &w.reg, again).unwrap().job_run_id;
+    assert_ne!(second, id, "always: a new run after a done one");
+    let mut open = request("order-1", "n3", json!({}));
+    open.reuse = Reuse::Always;
+    assert_eq!(start(&mut w.store, &w.reg, open), Err(Refusal::BusinessKeyOpen), "never two open runs");
+
+    let mut f = world(refuses);
+    let id = start(&mut f.store, &f.reg, request("order-1", "n1", json!({}))).unwrap().job_run_id;
+    assert_eq!(drive(&mut f, &id), Status::Failed);
+    let mut never = request("order-1", "n2", json!({}));
+    never.reuse = Reuse::Never;
+    assert_eq!(start(&mut f.store, &f.reg, never), Err(Refusal::BusinessKeyClosed));
+}
+
+#[test]
+fn de_pinned_a_new_build_skips_the_old_digest_and_an_old_member_recovers() {
+    let mut w = world(order);
+    let id = begin(&mut w);
+    let mut newer = Registry::default();
+    newer.register(SERVICE, "v2", order);
+    let digests: HashSet<String> = ["v1".to_string()].into();
+    // an old member takes the run and dies
+    w.store.claim("old-a", &digests, LEASE_MS).unwrap().unwrap();
+    w.store.advance(LEASE_MS + 1);
+    assert_eq!(work_once(&mut w.store, &newer, &mut w.dest, "new-a", LEASE_MS), None);
+    assert_eq!(
+        work_once(&mut w.store, &w.reg, &mut w.dest, "old-b", LEASE_MS).map(|o| o.1),
+        Some(Status::Done)
+    );
+    assert_eq!(w.store.run(&id).unwrap().digest, "v1");
+}
+
+fn order_changed(ctx: &mut Ctx<'_>, p: &Value) -> Result<Value, Flow> {
+    ctx.external("charge-first", "pay", &json!({"order": p["orderId"]}))
+}
+
+#[test]
+fn de_replay_ci_matches_open_and_closed_journals_without_writes() {
+    let mut w = world(order);
+    let id = begin(&mut w);
+    assert_eq!(drive(&mut w, &id), Status::Done);
+    let (stock, sends) = (table(&w, "stock"), w.dest.sends.clone());
+    let stored = w.store.steps(&id).len();
+    assert_eq!(verify_replay(&w.store, &w.reg, &id), Ok(stored));
+    assert_eq!((table(&w, "stock"), w.dest.sends.clone()), (stock, sends), "no writes, no sends");
+    let mut changed = Registry::default();
+    changed.register(SERVICE, "v1", order_changed);
+    assert!(verify_replay(&w.store, &changed, &id).unwrap_err().contains("replay mismatch"));
+
+    let mut open = signal_world();
+    let id = begin(&mut open);
+    let _ = work_once(&mut open.store, &open.reg, &mut open.dest, "m0", LEASE_MS);
+    assert_eq!(verify_replay(&open.store, &open.reg, &id), Ok(1), "an open prefix passes");
+    assert_eq!(open.store.steps(&id).len(), 1);
 }
 
     };

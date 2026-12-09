@@ -1112,6 +1112,21 @@ fn a_step_of_an_older_holding_writes_nothing_once_the_run_is_claimed_again() {
         lease::claim_generation(&bed.facade, "run-gen", "node-b", 60_000).unwrap(),
         Some(2)
     );
+    // a run bound to a durable job is never claimed by the legacy lease
+    row(
+        &bed.facade,
+        RUN,
+        &[
+            ("runId", "run-bound"),
+            ("userId", USER),
+            ("statusId", "AgrWorking"),
+            ("durableJobRunId", "job-1"),
+        ],
+    );
+    assert_eq!(
+        lease::claim_generation(&bed.facade, "run-bound", "node-a", 60_000).unwrap(),
+        None
+    );
 
     fake::script(
         &bed.endpoint,

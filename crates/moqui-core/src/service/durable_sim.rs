@@ -22,8 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 
 use super::durable::{
-    DEFAULT_RETRY_BASE_MS, Destinations, Fence, NewRun, Receipt, Refusal, Run, SendError, Settle, Status, StepRecord,
-    Store, StoreError, Writes, utc_day,
+    DEFAULT_RETRY_BASE_MS, Destinations, Fence, MAX_CHILDREN, MAX_SIGNALS, NewRun, Receipt, Refusal, Reuse, Run,
+    SendError, Settle, SignalAck, SignalRecord, SignalRefusal, Status, StepRecord, StepState, Store, StoreError,
+    Writes, canonical_hash, utc_day,
 };
 
 /// Where the process stops: at operation number `at` (from 0), before or after it takes effect.
@@ -66,6 +67,8 @@ pub(super) struct MemStore {
     pub(super) epoch_floor: HashMap<String, String>,
     /// The database rows that database steps write: counters.
     pub(super) table: HashMap<String, i64>,
+    /// Signals per run, with the payload hash.
+    pub(super) signals: HashMap<String, Vec<(SignalRecord, String)>>,
     pub(super) faults: SharedFaults,
     next_id: u64,
 }
@@ -91,6 +94,65 @@ impl MemStore {
             && run.member.as_deref() == Some(fence.member.as_str())
             && run.lease_expires > self.clock;
         if held { Ok(()) } else { Err(StoreError::Fenced) }
+    }
+
+    /// Creates the run and its receipt; the caller checked the rules.
+    fn insert_run(&mut self, new: &NewRun) -> String {
+        let req = &new.request;
+        self.next_id += 1;
+        let id = format!("R{:06}", self.next_id);
+        let run = Run {
+            job_run_id: id.clone(),
+            service: req.service.clone(),
+            digest: new.digest.clone(),
+            scope: req.scope.clone(),
+            business_key: req.business_key.clone(),
+            request_key: req.request_key.clone(),
+            input_hash: new.input_hash.clone(),
+            params: req.params.clone(),
+            origin: self.origin.clone(),
+            status: Status::Queued,
+            generation: 0,
+            attempt: 0,
+            next_due: self.clock,
+            lease_expires: 0,
+            member: None,
+            deadline: req.deadline,
+            retry_base_ms: req.retry_base_ms.unwrap_or(DEFAULT_RETRY_BASE_MS),
+            delays: Vec::new(),
+            result: None,
+            reason: None,
+            claims: 0,
+            parent: new.parent.clone(),
+            continued_from: new.continued_from.clone(),
+            wakes: 0,
+            cancel_requested: false,
+        };
+        self.runs.insert(id.clone(), run);
+        self.receipts.insert(
+            (req.scope.clone(), req.request_key.clone()),
+            (id.clone(), new.input_hash.clone()),
+        );
+        id
+    }
+
+    /// Counts a wake; a waiting run is due now.
+    fn wake(&mut self, job_run_id: &str) {
+        let now = self.clock;
+        if let Some(run) = self.runs.get_mut(job_run_id) {
+            run.wakes += 1;
+            if matches!(run.status, Status::Waiting | Status::Queued) {
+                run.next_due = run.next_due.min(now);
+            }
+        }
+    }
+
+    fn open_children(&self, job_run_id: &str) -> Vec<String> {
+        self.runs
+            .values()
+            .filter(|r| r.parent.as_deref() == Some(job_run_id) && !r.status.terminal())
+            .map(|r| r.job_run_id.clone())
+            .collect()
     }
 }
 
@@ -126,39 +188,16 @@ impl Store for MemStore {
         if self.runs.values().filter(same_key).any(|r| !r.status.terminal()) {
             return Err(Refusal::BusinessKeyOpen);
         }
-        // failedOnly: a new run only after a failed one
-        if let Some(last) = self.runs.values().filter(same_key).max_by_key(|r| r.job_run_id.clone()) {
-            if last.status != Status::Failed {
-                return Err(Refusal::BusinessKeyClosed);
-            }
-        }
-        self.next_id += 1;
-        let id = format!("R{:06}", self.next_id);
-        let run = Run {
-            job_run_id: id.clone(),
-            service: req.service.clone(),
-            digest: new.digest.clone(),
-            scope: req.scope.clone(),
-            business_key: req.business_key.clone(),
-            request_key: req.request_key.clone(),
-            input_hash: new.input_hash.clone(),
-            params: req.params.clone(),
-            origin: self.origin.clone(),
-            status: Status::Queued,
-            generation: 0,
-            attempt: 0,
-            next_due: self.clock,
-            lease_expires: 0,
-            member: None,
-            deadline: req.deadline,
-            retry_base_ms: req.retry_base_ms.unwrap_or(DEFAULT_RETRY_BASE_MS),
-            delays: Vec::new(),
-            result: None,
-            reason: None,
-            claims: 0,
+        let last = self.runs.values().filter(same_key).max_by_key(|r| r.job_run_id.clone());
+        let allowed = match (req.reuse, last) {
+            (_, None) | (Reuse::Always, _) => true,
+            (Reuse::FailedOnly, Some(last)) => last.status == Status::Failed,
+            (Reuse::Never, Some(_)) => false,
         };
-        self.runs.insert(id.clone(), run);
-        self.receipts.insert(key, (id.clone(), new.input_hash));
+        if !allowed {
+            return Err(Refusal::BusinessKeyClosed);
+        }
+        let id = self.insert_run(&new);
         Ok(Receipt {
             job_run_id: id,
             epoch: new.key_day,
@@ -239,6 +278,8 @@ impl Store for MemStore {
             return Err(StoreError::Crashed);
         }
         self.check(fence)?;
+        let now = self.clock;
+        let mut successor = None;
         let run = self.runs.get_mut(&fence.job_run_id).ok_or(StoreError::Fenced)?;
         match settle {
             Settle::Done(value) => {
@@ -253,9 +294,10 @@ impl Store for MemStore {
                 run.status = Status::Stuck;
                 run.reason = Some(reason);
             }
-            Settle::Wait { due } => {
+            Settle::Wait { due, wakes } => {
                 run.status = Status::Waiting;
-                run.next_due = due;
+                // a wake after the worker read its signals makes the run due now
+                run.next_due = if run.wakes > wakes { now } else { due };
             }
             Settle::Retry { due, delay, reason } => {
                 run.status = Status::Queued;
@@ -263,10 +305,27 @@ impl Store for MemStore {
                 run.delays.push(delay);
                 run.reason = Some(reason);
             }
+            Settle::Canceled(reason) => {
+                run.status = Status::Canceled;
+                run.reason = Some(reason);
+            }
+            Settle::Continue(new) => {
+                run.status = Status::Done;
+                successor = Some(new);
+            }
         }
         // The generation stays; the lock is released with the run update
         run.member = None;
         run.lease_expires = 0;
+        let (status, parent) = (run.status, run.parent.clone());
+        if let Some(new) = successor {
+            let id = self.insert_run(&new);
+            if let Some(run) = self.runs.get_mut(&fence.job_run_id) {
+                run.result = Some(serde_json::json!({ "continuedAs": id }));
+            }
+        } else if let (true, Some(parent)) = (status.terminal(), parent) {
+            self.wake(&parent);
+        }
         if stop == Some(true) {
             return Err(StoreError::Crashed);
         }
@@ -291,6 +350,109 @@ impl Store for MemStore {
 
     fn steps(&self, job_run_id: &str) -> Vec<StepRecord> {
         self.steps.get(job_run_id).cloned().unwrap_or_default()
+    }
+
+    fn signal(&mut self, job_run_id: &str, name: &str, key: &str, payload: &Value) -> Result<SignalAck, SignalRefusal> {
+        let run = self.runs.get(job_run_id).ok_or(SignalRefusal::NoRun)?;
+        if run.status.terminal() {
+            return Err(SignalRefusal::Closed);
+        }
+        let hash = canonical_hash(&serde_json::json!([name, payload]));
+        let list = self.signals.entry(job_run_id.to_string()).or_default();
+        if let Some((_, old)) = list.iter().find(|(s, _)| s.key == key) {
+            return if *old == hash {
+                Ok(SignalAck::Duplicate)
+            } else {
+                Err(SignalRefusal::ChangedPayload)
+            };
+        }
+        if list.len() >= MAX_SIGNALS {
+            return Err(SignalRefusal::Full);
+        }
+        let record = SignalRecord {
+            key: key.to_string(),
+            name: name.to_string(),
+            payload: payload.clone(),
+            seq: list.len(),
+        };
+        list.push((record, hash));
+        self.wake(job_run_id);
+        Ok(SignalAck::Accepted)
+    }
+
+    fn signals(&self, job_run_id: &str) -> Vec<SignalRecord> {
+        self.signals
+            .get(job_run_id)
+            .map(|list| list.iter().map(|(s, _)| s.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    fn cancel(&mut self, job_run_id: &str, kill: bool) -> bool {
+        let Some(run) = self.runs.get_mut(job_run_id).filter(|r| !r.status.terminal()) else {
+            return false;
+        };
+        let parent = run.parent.clone();
+        if kill {
+            run.generation += 1;
+            run.status = Status::Canceled;
+            run.reason = Some("killed".into());
+            run.member = None;
+            run.lease_expires = 0;
+        } else {
+            run.cancel_requested = true;
+        }
+        if kill {
+            if let Some(parent) = parent {
+                self.wake(&parent);
+            }
+        } else {
+            self.wake(job_run_id);
+        }
+        for child in self.open_children(job_run_id) {
+            self.cancel(&child, kill);
+        }
+        true
+    }
+
+    fn put_child(
+        &mut self,
+        fence: &Fence,
+        step: StepRecord,
+        child: NewRun,
+    ) -> Result<Result<String, Refusal>, StoreError> {
+        let stop = self.stop();
+        if stop == Some(false) {
+            return Err(StoreError::Crashed);
+        }
+        self.check(fence)?;
+        let journal_len = self.steps.get(&fence.job_run_id).map_or(0, Vec::len);
+        if step.seq != journal_len {
+            return Err(StoreError::Fenced);
+        }
+        let count = self
+            .runs
+            .values()
+            .filter(|r| r.parent.as_deref() == Some(fence.job_run_id.as_str()))
+            .count();
+        if count >= MAX_CHILDREN {
+            return Ok(Err(Refusal::LimitReached));
+        }
+        let id = self.insert_run(&child);
+        let mut step = step;
+        step.state = StepState::Resolved(serde_json::json!({ "jobRunId": id }));
+        self.steps.entry(fence.job_run_id.clone()).or_default().push(step);
+        if stop == Some(true) {
+            return Err(StoreError::Crashed);
+        }
+        Ok(Ok(id))
+    }
+
+    fn children(&self, job_run_id: &str) -> Vec<Run> {
+        self.runs
+            .values()
+            .filter(|r| r.parent.as_deref() == Some(job_run_id))
+            .cloned()
+            .collect()
     }
 }
 

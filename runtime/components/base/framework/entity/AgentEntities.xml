@@ -241,6 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
             (plans/archive/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
         <field name="surfaceEnumId" type="id"/>
         <field name="externalHarnessId" type="text-medium"><description>External executor owns this run; native claiming and lease recovery must not execute it.</description></field>
+        <field name="durableJobRunId" type="id"><description>The durable job (ServiceJobRun) that owns this run. Set once, never changed. Null selects legacy claims and lease recovery.</description></field>
         <field name="triggerId" type="id"/>
         <field name="triggerRef" type="text-medium"/>
         <field name="parentRunId" type="id"/>
