@@ -129,9 +129,9 @@ impl Linear {
         if let Some(&bad) = ids.iter().find(|&&i| i as usize >= out) {
             return Err(Error::invalid(op, format!("row {bad} of a layer of {out} outputs")));
         }
-        let index = Tensor::from_slice(ids, ids.len(), &Device::Cpu).map_err(|e| Error::op(op, &[], e))?;
         let select = |t: &Tensor| -> Result<Tensor> {
-            let index = index.to_device(&t.device()).map_err(|e| Error::op(op, &[], e))?;
+            // the index made where the weight is (a Burn weight's device is Burn's)
+            let index = Tensor::from_slice(ids, ids.len(), &t.device()).map_err(|e| Error::op(op, &[], e))?;
             t.index_select(&index, 0)
                 .map_err(|e| Error::op(op, &[("weight", t)], e))
         };
