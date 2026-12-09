@@ -2328,3 +2328,25 @@ fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     let html = render_mode("fields-text", "", "html", &[]);
     assert!(html.contains(r#"<span class="display String">SO100</span>"#), "{html}");
 }
+
+/// A record screen that declares `peek` (the compact form its peek pane asks for) renders with it, but no URL built in
+/// the render carries it: a form's answer and a link out of the pane open the full screen.
+#[test]
+fn a_url_built_in_a_peek_render_does_not_carry_peek() {
+    let out = render_mode(
+        "Peek",
+        "/Order",
+        "qvt",
+        &[("orderId", "O7"), ("peek", "true"), ("lastStandalone", "true")],
+    );
+    for expected in [
+        r#"href="/Order/update?orderId=O7""#,
+        r#"href="/Order?orderId=O7""#,
+        r#"action="/Order/update""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    // the screen still reads it
+    assert!(out.contains("compact: true"), "{out}");
+    assert!(!out.contains("&amp;peek") && !out.contains("?peek"), "{out}");
+}

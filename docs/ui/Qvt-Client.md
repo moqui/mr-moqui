@@ -994,7 +994,9 @@ rest of the pure part is `moqui.listTree` (`keyOf`, `placed`, `missing`, `within
 what leaves the views 480 px; kept for the tab): a click on a list row (`data-row`), a card or a tree row, not on a control of it, loads
 `url` with the row's `keyField` and `peek=true` there (`m-dynamic-container`), Up and Down (not in a field) open the previous and next row
 of the view, Escape closes it; Open full goes to the detail. The key is in the URL as `peekId` (`replaceState`, the screen not loaded
-again), so a peeked row is a link; the peeked row is the list's selected row.
+again), so a peeked row is a link; the peeked row is the list's selected row. A record screen may declare `<parameter name="peek"/>`
+to draw a compact form in the pane, but no URL the server builds carries `peek` (`NEVER_CARRIED` in `screen/url.rs`): a form's
+answer in the pane and a link out of it open the full screen.
 
 ## Scan input
 
