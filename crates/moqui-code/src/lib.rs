@@ -33,6 +33,7 @@ pub mod command;
 pub mod compute;
 pub mod cost;
 pub mod cost_compute;
+pub mod cost_focus;
 pub mod cost_reconcile;
 pub mod delegate;
 pub mod device;
@@ -159,6 +160,8 @@ mod backup_tests;
 mod budget_tests;
 #[cfg(test)]
 mod cost_compute_tests;
+#[cfg(test)]
+mod cost_focus_tests;
 #[cfg(test)]
 mod cost_reconcile_tests;
 #[cfg(test)]
