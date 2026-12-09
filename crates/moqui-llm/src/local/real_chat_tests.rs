@@ -27,7 +27,7 @@ use crate::provider::{self, CallOptions, Message, ModelRequest};
 use crate::usage::CallSource;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_ml::session::EngineHooks;
-use moqui_ml::store::{Fetch, Sink};
+use moqui_ml_meta::store::{Fetch, Sink};
 
 /// No downloads here: the files are in the store already.
 struct NoFetch;
@@ -81,7 +81,12 @@ fn qwen3_1_7b_answers_title_and_summarize_through_their_bindings() {
     let scratch = std::env::temp_dir().join(format!("moqui-llm-real-chat-{}", std::process::id()));
     let sources = Sources::new(&moqui_core::context::framework_dir(), &[], scratch);
     let fetch: Arc<dyn Fetch + Send + Sync> = Arc::new(NoFetch);
-    let engine = BuiltIn::new(&settings, sources, move |_| fetch, EngineHooks::default());
+    let engine = BuiltIn::new(
+        &settings,
+        sources,
+        move |_| fetch,
+        Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
+    );
     assert!(
         crate::local::set_engine(Box::new(engine)).is_ok(),
         "another engine is registered in this process: run this test alone"

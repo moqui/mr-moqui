@@ -1,0 +1,262 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The engine in its helper, the helper's loop run in this process ([`in_process`]): a call through it, the idle exit
+//! and the start again, a refused hello and a helper not installed, and where weights are held on a helper's devices.
+//! The helper's binary, its restart after a kill, its streams and cancels are the integration test's
+//! (tests/ml_helper.rs).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
+use moqui_ml::session::EngineHooks;
+use moqui_ml_meta::hardware::Memory;
+use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello};
+use moqui_ml_proto::types::{EmbedKind, TensorEngine};
+use serde_json::json;
+
+use super::in_process::in_process;
+use super::*;
+
+const EMBED: &str = r"
+;({
+  load() { return {}; },
+  embed(model, texts) { return texts.map((t) => new Float32Array([t.length, 1])); },
+})
+";
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("moqui-llm-remote-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models/tiny")).unwrap();
+        std::fs::write(dir.join("models/tiny/config.json"), "{}").unwrap();
+        std::fs::write(dir.join("tiny.js"), EMBED).unwrap();
+        Scratch(dir.canonicalize().unwrap())
+    }
+
+    fn config(&self) -> EngineConfig {
+        EngineConfig {
+            models_location: self.0.join("models"),
+            device: DeviceKind::Cpu,
+            idle_unload_minutes: 0,
+            ..EngineConfig::default()
+        }
+    }
+
+    fn conf(&self, helper: &str, idle_exit: Option<Duration>) -> HelperConf {
+        HelperConf {
+            helper: helper.to_string(),
+            idle_exit,
+            lib_roots: Vec::new(),
+            script_roots: vec![self.0.clone()],
+            spill: self.0.join("spill"),
+        }
+    }
+
+    fn spec(&self) -> ModelSpec {
+        ModelSpec {
+            id: "tiny".to_string(),
+            mode: Mode::Embed,
+            script: self.0.join("tiny.js"),
+            script_sha256: None,
+            settings: json!({}),
+            dir: self.0.join("models/tiny"),
+            files: vec!["config.json".to_string()],
+            file_sha256: Vec::new(),
+            file_loads: Vec::new(),
+            need: Need::default(),
+            dtype: None,
+            device: None,
+            lib_roots: Vec::new(),
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn embed(engine: &RemoteEngine, spec: &ModelSpec) -> Vec<Vec<f32>> {
+    let session = engine
+        .open_bounded(spec, "user-1", json!({}), OpenBounds::default())
+        .expect("a session");
+    let request = Request::Embed {
+        texts: vec!["abc".to_string()],
+        kind: EmbedKind::Document,
+    };
+    match session.call(request).expect("an answer") {
+        Response::Embeddings { vectors } => vectors,
+        other => panic!("embeddings, not {other:?}"),
+    }
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
+    let scratch = Scratch::new("idle");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", Some(Duration::from_millis(300))),
+        in_process(EngineHooks::default()),
+    );
+    assert!(!engine.helper().1, "not started at boot");
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert!(engine.helper().1, "started at the first open");
+    assert_eq!(engine.loaded().len(), 1, "its status: the model loaded");
+    // with no session or call, it is stopped after its idle time
+    until("stopped idle", || !engine.helper().1 && engine.spawns() == 0);
+    assert!(engine.loaded().is_empty());
+    // and started again at the next need
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    assert_eq!(engine.spawns(), 1);
+    engine.shutdown();
+    let refused = engine.open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default());
+    assert!(matches!(
+        refused,
+        Err(SessionError {
+            kind: ErrorKind::Closed(_),
+            ..
+        })
+    ));
+}
+
+/// A helper that says a hello of `protocol` and reads its input to its end.
+struct OtherVersion;
+
+struct Child(Arc<Mutex<Option<i32>>>);
+
+impl HelperChild for Child {
+    fn try_exit(&mut self) -> Option<Option<i32>> {
+        self.0.lock().unwrap().map(Some)
+    }
+
+    fn kill(&mut self) {}
+}
+
+impl Spawn for OtherVersion {
+    fn spawn(&self, _args: &[String]) -> std::io::Result<HelperProcess> {
+        let (mut stdin_read, stdin_write) = std::io::pipe()?;
+        let (out_read, mut out_write) = std::io::pipe()?;
+        let exit = Arc::new(Mutex::new(None));
+        let thread_exit = Arc::clone(&exit);
+        std::thread::spawn(move || {
+            let mut hello = Hello::new("99.0", TensorEngine::Candle);
+            hello.protocol = (99, 99);
+            hello.devices = vec![DeviceInfo {
+                kind: DeviceKind::Cpu.into(),
+                name: "cpu".to_string(),
+                total_bytes: None,
+                free_bytes: None,
+            }];
+            hello.memory = Memory::default();
+            let _ = write_message(&mut out_write, &Envelope::new(Body::Hello(hello)), None);
+            let mut rest = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stdin_read, &mut rest);
+            *thread_exit.lock().unwrap() = Some(2);
+        });
+        Ok(HelperProcess {
+            stdin: Box::new(stdin_write),
+            stdout: Box::new(out_read),
+            stderr: None,
+            child: Box::new(Child(exit)),
+        })
+    }
+
+    fn program(&self) -> String {
+        "moqui-ml-helper (version 99)".to_string()
+    }
+}
+
+#[test]
+fn a_helper_of_another_version_is_refused_and_one_not_installed_is_said_so() {
+    let scratch = Scratch::new("refused");
+    let engine = RemoteEngine::with_spawn(scratch.config(), scratch.conf("auto", None), Arc::new(OtherVersion));
+    let started = Instant::now();
+    let refused = engine
+        .open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default())
+        .expect_err("refused");
+    let ErrorKind::Closed(why) = &refused.kind else {
+        panic!("closed: {refused:?}");
+    };
+    assert!(why.contains("refused") && why.contains("99"), "{why}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    engine.shutdown();
+
+    let missing = scratch.0.join("no-such-moqui-ml-helper");
+    let engine = RemoteEngine::new(scratch.config(), scratch.conf(&missing.display().to_string(), None));
+    let started = Instant::now();
+    let refused = engine
+        .open_bounded(&scratch.spec(), "user-1", json!({}), OpenBounds::default())
+        .expect_err("not installed");
+    assert!(refused.to_string().contains("was not found"), "{refused}");
+    assert!(
+        refused.to_string().contains("ml@helper"),
+        "says how to set it: {refused}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5), "said at once");
+    // its fit is the engine's check with nothing loaded, and nothing is loaded
+    assert_eq!(engine.fit("tiny", &Need::default()), Fit::Fits);
+    assert!(engine.loaded().is_empty());
+    engine.shutdown();
+}
+
+#[test]
+fn a_helpers_devices_say_where_weights_are_held() {
+    let cuda = [DeviceKind::Cpu, DeviceKind::Cuda(0)];
+    let vulkan = [DeviceKind::Cpu, DeviceKind::Vulkan(0)];
+    // no GPU, or none said yet: the engine's CPU (candle's quantizes)
+    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Auto, &[]), HeldOn::CandleCpu);
+    assert_eq!(held_on(TensorEngine::Burn, DeviceKind::Auto, &[]), HeldOn::Cpu);
+    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Auto, &cuda), HeldOn::Gpu);
+    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Cpu, &cuda), HeldOn::CandleCpu);
+    assert_eq!(held_on(TensorEngine::Candle, DeviceKind::Cuda(0), &cuda), HeldOn::Gpu);
+    assert_eq!(
+        held_on(TensorEngine::Candle, DeviceKind::Cuda(1), &cuda),
+        HeldOn::CandleCpu
+    );
+    // Vulkan is Burn's: candle on a Vulkan helper runs on its CPU
+    assert_eq!(
+        held_on(TensorEngine::Candle, DeviceKind::Auto, &vulkan),
+        HeldOn::CandleCpu
+    );
+    assert_eq!(held_on(TensorEngine::Burn, DeviceKind::Auto, &vulkan), HeldOn::Gpu);
+    // a fit with nothing loaded: past the memory, most of what is free, or within it
+    let config = EngineConfig::default();
+    let memory = Memory {
+        total_bytes: Some(1000),
+        available_bytes: Some(500),
+    };
+    let need = |weights_bytes| Need {
+        weights_bytes,
+        working_bytes: 0,
+        exact: true,
+    };
+    assert_eq!(fit_unloaded(&config, &need(2000), memory), Fit::TooLarge);
+    assert_eq!(fit_unloaded(&config, &need(450), memory), Fit::Tight);
+    assert_eq!(fit_unloaded(&config, &need(100), memory), Fit::Fits);
+}

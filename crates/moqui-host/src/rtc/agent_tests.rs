@@ -476,8 +476,7 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
 
     use moqui_llm::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
     use moqui_llm::local::engine::BuiltIn;
-    use moqui_llm::local::models::moqui_ml::session::EngineHooks;
-    use moqui_llm::local::models::moqui_ml::store::Fetch;
+    use moqui_llm::local::models::moqui_ml_meta::store::Fetch;
     use moqui_llm::local::models::{HttpFetch, MlSettings, Sources};
     use moqui_llm::local::Call;
     use moqui_llm::registry::Target;
@@ -506,6 +505,8 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     let settings = MlSettings::read(&repo.join("runtime"), |name| match name {
         "models-location" => location.clone(),
         "download" => "never".to_string(),
+        // the workspace's helper binary (cargo build -p moqui-ml-helper), unless the environment names one
+        "helper" => std::env::var("moqui_conf__ml__helper").unwrap_or_else(|_| built_helper()),
         other => std::env::var(format!("moqui_conf__ml__{}", other.replace('-', "_"))).unwrap_or_default(),
     });
     let engine = BuiltIn::new(
@@ -516,7 +517,7 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
             scratch.join("ml-scripts"),
         ),
         |stop| Arc::new(HttpFetch::stopped_by(stop)) as Arc<dyn Fetch + Send + Sync>,
-        EngineHooks::default(),
+        None,
     );
     let target = |name: &str| {
         let mut endpoint = EndpointConf::new("local", ProtocolId::Local, "local:");
@@ -537,6 +538,7 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
             .unwrap_or_else(|error| panic!("{} did not load: {error}", model.model.name));
         println!("{} loaded in {} ms", model.model.name, loading.elapsed().as_millis());
     }
+    let device = helper_devices(&engine);
     assert!(
         moqui_llm::local::set_engine(Box::new(engine)).is_ok(),
         "another engine is registered in this process: run this test alone"
@@ -658,10 +660,6 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     let made_ms = done_at.duration_since(said).as_millis();
     let first_ms = first_at.duration_since(said).as_millis();
     let mark = |met: bool| if met { "met" } else { "missed" };
-    let device = moqui_llm::local::models::moqui_ml::device::device(settings.engine, settings.device).map_or_else(
-        |error| format!("? ({error})"),
-        |device| moqui_llm::local::models::moqui_ml::device::device_name(&device),
-    );
     println!(
         "M6 acceptance: the voice agent on local:, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
         settings.engine, settings.device, settings.threads
@@ -718,8 +716,7 @@ fn acceptance_the_name_wakes_through_the_local_speech_models() {
 
     use moqui_llm::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
     use moqui_llm::local::engine::BuiltIn;
-    use moqui_llm::local::models::moqui_ml::session::EngineHooks;
-    use moqui_llm::local::models::moqui_ml::store::Fetch;
+    use moqui_llm::local::models::moqui_ml_meta::store::Fetch;
     use moqui_llm::local::models::{HttpFetch, MlSettings, Sources};
     use moqui_llm::local::Call;
     use moqui_llm::registry::Target;
@@ -747,6 +744,8 @@ fn acceptance_the_name_wakes_through_the_local_speech_models() {
     let settings = MlSettings::read(&repo.join("runtime"), |name| match name {
         "models-location" => location.clone(),
         "download" => "never".to_string(),
+        // the workspace's helper binary (cargo build -p moqui-ml-helper), unless the environment names one
+        "helper" => std::env::var("moqui_conf__ml__helper").unwrap_or_else(|_| built_helper()),
         other => std::env::var(format!("moqui_conf__ml__{}", other.replace('-', "_"))).unwrap_or_default(),
     });
     let engine = BuiltIn::new(
@@ -757,7 +756,7 @@ fn acceptance_the_name_wakes_through_the_local_speech_models() {
             scratch.join("ml-scripts"),
         ),
         |stop| Arc::new(HttpFetch::stopped_by(stop)) as Arc<dyn Fetch + Send + Sync>,
-        EngineHooks::default(),
+        None,
     );
     let target = |name: &str| {
         let mut endpoint = EndpointConf::new("local", ProtocolId::Local, "local:");
@@ -852,6 +851,27 @@ fn acceptance_the_name_wakes_through_the_local_speech_models() {
 
 // ---------- acceptance: Assist in a call ----------
 
+/// The helper binary the acceptance tests run the engine in: the workspace's (`cargo build -p moqui-ml-helper`, with
+/// `--release` for a release run), else `auto`'s lookup.
+#[cfg(feature = "ml")]
+fn built_helper() -> String {
+    moqui_llm::local::remote::built_helper().map_or_else(|| "auto".to_string(), |path| path.display().to_string())
+}
+
+/// The helper's program and the devices its hello said, for the printed numbers.
+#[cfg(feature = "ml")]
+fn helper_devices(engine: &moqui_llm::local::engine::BuiltIn) -> String {
+    let (program, _) = engine.engine().helper();
+    let devices = engine.engine().hello().map_or_else(
+        || "no hello".to_string(),
+        |hello| {
+            let names: Vec<String> = hello.devices.iter().map(|device| device.kind.name()).collect();
+            format!("{} engine, devices {}", hello.engine.as_str(), names.join(", "))
+        },
+    );
+    format!("helper {}: {devices}", program.unwrap_or_else(|| "?".to_string()))
+}
+
 /// The speech models' directory: `moqui_conf__ml__models_location` when set, else the nearest `runtime/models` of this
 /// checkout or a directory above it (a worktree under the main checkout finds the main checkout's models).
 #[cfg(feature = "ml")]
@@ -893,8 +913,7 @@ fn acceptance_assist_in_a_call() {
     use moqui_core::llm_hooks::SpeechError;
     use moqui_llm::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
     use moqui_llm::local::engine::BuiltIn;
-    use moqui_llm::local::models::moqui_ml::session::EngineHooks;
-    use moqui_llm::local::models::moqui_ml::store::Fetch;
+    use moqui_llm::local::models::moqui_ml_meta::store::Fetch;
     use moqui_llm::local::models::{HttpFetch, MlSettings, Sources};
     use moqui_llm::local::Call;
     use moqui_llm::registry::Target;
@@ -921,6 +940,8 @@ fn acceptance_assist_in_a_call() {
     let settings = MlSettings::read(&repo.join("runtime"), |name| match name {
         "models-location" => location.clone(),
         "download" => "never".to_string(),
+        // the workspace's helper binary (cargo build -p moqui-ml-helper), unless the environment names one
+        "helper" => std::env::var("moqui_conf__ml__helper").unwrap_or_else(|_| built_helper()),
         other => std::env::var(format!("moqui_conf__ml__{}", other.replace('-', "_"))).unwrap_or_default(),
     });
     let engine = BuiltIn::new(
@@ -931,7 +952,7 @@ fn acceptance_assist_in_a_call() {
             scratch.join("ml-scripts"),
         ),
         |stop| Arc::new(HttpFetch::stopped_by(stop)) as Arc<dyn Fetch + Send + Sync>,
-        EngineHooks::default(),
+        None,
     );
     let target = |name: &str| {
         let mut endpoint = EndpointConf::new("local", ProtocolId::Local, "local:");
@@ -954,6 +975,7 @@ fn acceptance_assist_in_a_call() {
             .unwrap_or_else(|error| panic!("{} did not load: {error}", model.model.name));
         println!("{} loaded in {} ms", model.model.name, loading.elapsed().as_millis());
     }
+    let device = helper_devices(&engine);
     assert!(
         moqui_llm::local::set_engine(Box::new(engine)).is_ok(),
         "another engine is registered in this process: run this test alone"
@@ -1170,10 +1192,6 @@ fn acceptance_assist_in_a_call() {
         .filter(|(_, frame)| frame["rtc"] == "caption" && frame["leg"] == "PH")
         .map(|(_, frame)| frame["text"].as_str().unwrap_or_default().to_string())
         .collect();
-    let device = moqui_llm::local::models::moqui_ml::device::device(settings.engine, settings.device).map_or_else(
-        |error| format!("? ({error})"),
-        |device| moqui_llm::local::models::moqui_ml::device::device_name(&device),
-    );
     println!(
         "M7 acceptance: Assist in a call, ml@engine {}, ml@device {:?} ({device}), ml@threads {}",
         settings.engine, settings.device, settings.threads

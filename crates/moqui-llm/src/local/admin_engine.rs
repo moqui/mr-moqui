@@ -22,12 +22,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use moqui_ml::catalog::{Catalog, CatalogEntry, Mode};
-use moqui_ml::device::DeviceKind;
-use moqui_ml::hardware::{self, Hardware};
-use moqui_ml::session::Fit;
-use moqui_ml::store::need::{held_on, Need};
-use moqui_ml::store::{Status, Store};
+use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
+use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::hardware::{self, Hardware};
+use moqui_ml_meta::store::{Status, Store};
+use moqui_ml_proto::types::Fit;
 
 use super::{add_error, EntityFacade, ExecutionContext, LocalModelRow, Value};
 use super::{
@@ -36,6 +35,7 @@ use super::{
 };
 use crate::local::engine::{self, own_script_path, BuiltIn, FetchState};
 use crate::local::models::{MlSettings, Sources};
+use crate::local::remote;
 use crate::local::{rows, with_permit, Call};
 
 /// The engine's catalog, store and settings: the running engine's, else the factory's.
@@ -79,31 +79,23 @@ impl Here {
         if let Ok(engine) = &self.engine {
             return engine.fit_of(name);
         }
-        // as the engine would: the row's device, dtype and working memory
-        let on = held_on(self.settings.engine, self.settings.device);
-        let need = engine::need_for(&self.store, &self.catalog, name, row, self.settings.engine, on)?;
-        Some(fit_without_engine(&need, &self.settings))
+        // as the engine would: the row's device, dtype and working memory (on the CPU: no helper has said what GPUs
+        // it has)
+        let (engine, device) = (self.settings.engine, self.settings.device);
+        let need = engine::need_for(&self.store, &self.catalog, name, row, &|kind| {
+            remote::held_on(engine, kind.unwrap_or(device), &[])
+        })?;
+        Some(remote::fit_unloaded(
+            &self.settings.engine_config(),
+            &need,
+            hardware::memory(),
+        ))
     }
-}
 
-/// §2.1.4's admission check with nothing loaded, for a page shown while the engine is off.
-fn fit_without_engine(need: &Need, settings: &MlSettings) -> Fit {
-    let memory = hardware::memory();
-    let limit = (settings.max_memory_mb > 0).then(|| settings.max_memory_mb.saturating_mul(1024 * 1024));
-    let ceiling = match (limit, memory.total_bytes) {
-        (Some(limit), Some(total)) => Some(limit.min(total)),
-        (limit, total) => limit.or(total),
-    };
-    if ceiling.is_some_and(|ceiling| need.total() > ceiling) {
-        return Fit::TooLarge;
-    }
-    let free = match (memory.available_bytes, limit) {
-        (Some(available), Some(limit)) => Some(available.min(limit)),
-        (available, limit) => available.or(limit),
-    };
-    match free {
-        Some(free) if need.total().saturating_mul(10) > free.saturating_mul(8) => Fit::Tight,
-        _ => Fit::Fits,
+    /// The hardware report: with what the engine's helper said of itself, once one did.
+    fn hardware(&self) -> Hardware {
+        let hello = self.engine.as_ref().ok().and_then(|engine| engine.engine().hello());
+        remote::hardware_of(hello.as_ref())
     }
 }
 
@@ -519,7 +511,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
                 "canDownload",
                 Value::Bool(
                     matches!(state, "missing" | "partial" | "failed")
-                        && here.settings.download != moqui_ml::session::DownloadPolicy::Never,
+                        && here.settings.download != moqui_ml_proto::types::DownloadPolicy::Never,
                 ),
             ),
             ("retry", Value::Bool(state == "failed")),
@@ -627,7 +619,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("defaultDevice", Value::string(shared.device.clone())),
         ("endpointId", opt(endpoint)),
         ("mayManage", Value::Bool(permitted(ML_MODEL_ADMIN))),
-        ("hardware", hardware_map(&hardware::detect())),
+        ("hardware", hardware_map(&here.hardware())),
         ("installedList", Value::List(installed)),
         ("catalogList", Value::List(catalog_list)),
         (
@@ -1004,7 +996,7 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let own = found.as_ref().and_then(|found| {
         let name = found.dir.file_name()?.to_str()?.to_string();
         (found.dir.parent() == store_dir.as_deref()
-            && moqui_ml::catalog::check_id(&name).is_ok()
+            && moqui_ml_meta::catalog::check_id(&name).is_ok()
             && here.catalog.get(&name).is_none())
         .then_some(name)
     });

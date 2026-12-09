@@ -16,7 +16,10 @@
 //! catalog models arrive", §2.4 "Detection"): the built-in engine's catalog and store from the command line, as
 //! System's Built-in page does them, with no server running. The runtime's conf and components are read as `moqui conf
 //! env` reads them (the `ml` element, each component's `ml/catalog.json`); downloads go through the same outbound HTTP
-//! client and store as the server's (moqui-llm `local::models`). In builds with the `ml` feature.
+//! client and store as the server's (moqui-llm `local::models`). In builds with the `ml` feature. `hardware` is this
+//! machine's detection (moqui-ml-meta's) with what the engine's helper says of itself: the helper `ml@helper` chooses
+//! is started and its hello read (what it was built with, the GPUs it opened); without one found, the detection alone,
+//! as a CPU helper would have it (plans/ML-Helper.md §2.1).
 
 use moqui_lib::error::Error;
 
@@ -45,11 +48,12 @@ mod built_in {
     use std::io::Write;
 
     use moqui_lib::error::Error;
-    use moqui_llm::local::models::moqui_ml::catalog::{Catalog, CatalogEntry};
-    use moqui_llm::local::models::moqui_ml::hardware::{self, Hardware};
-    use moqui_llm::local::models::moqui_ml::session::DownloadPolicy;
-    use moqui_llm::local::models::moqui_ml::store::{mib, sha256_file, Progress, Status, Store};
+    use moqui_llm::local::models::moqui_ml_meta::catalog::{Catalog, CatalogEntry};
+    use moqui_llm::local::models::moqui_ml_meta::hardware::Hardware;
+    use moqui_llm::local::models::moqui_ml_meta::store::{mib, sha256_file, Progress, Status, Store};
+    use moqui_llm::local::models::moqui_ml_proto::types::DownloadPolicy;
     use moqui_llm::local::models::{HttpFetch, MlSettings, Sources, SCRIPTS_SCRATCH};
+    use moqui_llm::local::remote;
 
     /// The runtime's settings, catalog and store.
     struct Models {
@@ -107,16 +111,37 @@ mod built_in {
             }
             [sub, id] if sub == "remove" => remove(&models()?, id),
             [sub] if sub == "hardware" => {
-                print!("{}", hardware_text(&hardware::detect()));
+                print!("{}", hardware_text(&hardware(&models()?.settings)));
                 Ok(())
             }
             [sub, flag] if sub == "hardware" && flag == "--json" => {
-                let json = serde_json::to_string_pretty(&hardware::detect()).map_err(|e| Error::new(e.to_string()))?;
+                let found = hardware(&models()?.settings);
+                let json = serde_json::to_string_pretty(&found).map_err(|e| Error::new(e.to_string()))?;
                 println!("{json}");
                 Ok(())
             }
             _ => Err(usage()),
         }
+    }
+
+    /// The hardware with the hello of the helper `ml@helper` chooses (started and asked); the detection alone, said
+    /// on standard error, when none answers.
+    fn hardware(settings: &MlSettings) -> Hardware {
+        let chosen = remote::choose(&settings.helper);
+        let hello = match chosen.hello {
+            Some(hello) => Some(hello),
+            None => match remote::probe(&chosen.program) {
+                Ok(hello) => Some(hello),
+                Err(why) => {
+                    eprintln!(
+                        "the engine's helper {} did not answer ({why}): this machine's hardware alone is shown",
+                        chosen.program
+                    );
+                    None
+                }
+            },
+        };
+        remote::hardware_of(hello.as_ref())
     }
 
     fn entry<'a>(models: &'a Models, id: &str) -> Result<&'a CatalogEntry, Error> {
