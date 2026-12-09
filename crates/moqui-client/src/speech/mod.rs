@@ -97,8 +97,10 @@ const RETRY_WAITS: [Duration; DOWNLOAD_RETRIES] = if cfg!(test) {
 /// On the phone a model is unloaded this soon after its last use (the desktop keeps one [`IDLE_UNLOAD_MINUTES`]).
 pub const PHONE_IDLE_UNLOAD_MINUTES: u64 = 2;
 /// The share of the phone's memory the models may hold: admission refuses a model over it, as the free memory a phone
-/// reports does not count what Android's low-memory killer would take back.
-pub const PHONE_MEMORY_PERCENT: u64 = 40;
+/// reports does not count what Android's low-memory killer would take back. Qwen3-TTS at q8_0 asks about 3.2 GB (its
+/// 1.7 GB of weights and the catalog's 1.5 GB of working memory; about 2.6 GB resident at its peak), so 60% lets a 6 GB
+/// phone read aloud, where 40% would refuse it below 10 GB.
+pub const PHONE_MEMORY_PERCENT: u64 = 60;
 
 /// A download under way or ended, by model id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

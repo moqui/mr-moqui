@@ -550,7 +550,7 @@ without a gap after the first.
 The Android app built with its `speech` feature (off by default until what it adds to the APK is judged, D40;
 [Mobile-Client, Speech on this device](../ui/Mobile-Client.md#speech-on-this-device)) runs the same engine, catalog
 and store in its own process (`DeviceSpeech::phone`, `phone_config`): the CPU alone, one session thread (a dictation's
-model unloads for a reading's, so both are never in memory), the models held to 40% of the phone's memory (admission
+model unloads for a reading's, so both are never in memory), the models held to 60% of the phone's memory (admission
 refuses one over it, as the free memory a phone reports does not count what Android's low-memory killer takes back),
 a model unloaded 2 minutes after its last use, and in the background the engine shut down (a load or call under way
 interrupted) and the allocator's free memory given back to the system (`mallopt(M_PURGE_ALL)`), calls refused there;
@@ -558,21 +558,23 @@ the scripts staged from the app's embedded files and the models in the app's dat
 person agrees, with the choice of unmetered networks only, and a download failed on the network resumed by range a few
 times.
 
-Measured on 2026-12-09 on the moqui-36 emulator (x86_64, Android 16, 4 cores of the same Ryzen 9 9900X without AVX2 or
-FMA, so slower than its host and not a phone's figure), offline, through the shell's commands as the page calls them
-(an optimized build with `--speech`):
+Measured on 2026-12-09 on the moqui-36 emulator with 6 GB of memory (x86_64, Android 16, 4 cores of the same Ryzen 9
+9900X without AVX2 or FMA, so slower than its host and not a phone's figure), offline, through the shell's commands as
+the page calls them (a debug build with `--speech`, its dependencies and moqui-ml optimized as always), the host busy
+with other builds:
 
 | | First call (the model loads) | Warm | Peak resident memory |
 | --- | --- | --- | --- |
-| Dictation: 9.7 s of speech (`fogg16k.wav`) by Qwen3-ASR | 21.8 s (RTF 2.2) | 14.4 s (RTF 1.5) | about 4.6 GB |
-| Read aloud: two sentences, 8 s of speech, by Qwen3-TTS (`ryan`) | 61.2 s, first audio at 18.4 s | 49.7 s (RTF 5.9), first audio at 2.4 s | about 5.1 GB |
+| Dictation: 9.7 s of speech (`fogg16k.wav`) by Qwen3-ASR | 28.0 s (RTF 2.9) | 16.5 s (RTF 1.7) | about 2.4 GB |
+| Read aloud: two sentences (23 words), about 9.5 s of speech, by Qwen3-TTS (`ryan`) | 67.1 s, first audio at 12.5 s | 56.4 s (RTF 5.7), first audio at 2.9 s | about 2.2 GB |
 
-Both transcripts came back right. With 6 GB of memory the emulator's low-memory killer ended the app while
-Qwen3-TTS loaded, and once while it still held about 4.5 GB after a dictation, its model removed (memory the
-allocator had not given back); with 12 GB both ran. A phone's arm64 cores with NEON and dot
-products are expected to be faster than this emulator. These figures are from before the quantized loads kept only
-their 8-bit weights and before the phone's one-model limit and the allocator's purge; the measurement after them is
-to be added here.
+Both transcripts came back right, and both models ran in 6 GB, where before the quantized loads kept only their
+8-bit weights (about 4.6 and 5.1 GB resident) the low-memory killer ended the app as Qwen3-TTS loaded. In the
+background the app's resident memory fell from 2.1 GB to 0.27 GB within seconds; a dictation whose model was loading
+when the app went to the background was refused 1.5 s later and its memory given back. The dictation's step is slower
+here than before the change, as the output head is now multiplied at 8 bits too and this CPU has no AVX2 for candle's
+8-bit kernels (on the desktop's CPU the step went from 21 to 14 ms); a phone's arm64 cores with NEON and dot products
+have them.
 
 ## Hardware
 

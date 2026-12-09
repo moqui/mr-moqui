@@ -256,7 +256,7 @@ commands answer `built: false` and the shell uses the server's speech, as before
   to 4 times, waiting 5, 20, 60 and 120 seconds (a refusal, a 4xx answer, is not); one cut as the network turned
   metered waits as above. A download cut by the process's end resumes when Download is pressed again. Remove deletes
   the model's files.
-- **Memory:** one model is loaded at a time (a dictation's model unloads for a reading's), within 40% of the phone's
+- **Memory:** one model is loaded at a time (a dictation's model unloads for a reading's), within 60% of the phone's
   memory (admission refuses a model over it), and unloaded 2 minutes after its last use. See [Built-In-Models, On
   Android](../ai/Built-In-Models.md#on-android) for what each takes.
 - **While the app is in front:** paused (another app, the screen off), the engine shuts down on a thread of its own:
@@ -277,7 +277,9 @@ What it adds to the release APK of one ABI, measured 2026-12-09 (unsigned, `./mo
 
 The APK stores the library uncompressed, so the installed app grows by the raw figure and a download from Play by
 about the deflated one. The models are not in the APK: Qwen3-ASR 0.6B is 1.88 GB and Qwen3-TTS 0.6B 2.50 GB on the
-device.
+device. In memory they take less than their files, as their linear weights are held at 8 bits and their embedding
+tables at bf16: on the emulator about 2.4 GB resident at a dictation's peak and 2.2 GB at a reading's, so both run on a
+6 GB phone ([Built-In-Models, On Android](../ai/Built-In-Models.md#on-android)).
 
 ## Back
 

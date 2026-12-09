@@ -918,7 +918,7 @@ fn the_phone_holds_one_model_within_a_share_of_its_memory() {
     assert_eq!(config.max_concurrent, 1);
     assert_eq!(config.idle_unload_minutes, PHONE_IDLE_UNLOAD_MINUTES);
     assert_eq!(config.device, moqui_ml::device::DeviceKind::Cpu);
-    assert_eq!(phone_memory_mb(Some(6 * 1024 * 1024 * 1024)), 2457);
+    assert_eq!(phone_memory_mb(Some(6 * 1024 * 1024 * 1024)), 3686);
     assert_eq!(
         phone_memory_mb(None),
         0,

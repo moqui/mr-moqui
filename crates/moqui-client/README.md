@@ -109,7 +109,7 @@ The client's core, what the desktop app's client mode and the mobile app run
   (`HttpFetch` over this crate's client, https only, resumed and hash-checked by the store), the engine made at the
   first call and shut down with the app ([Desktop-Client](../../docs/ui/Desktop-Client.md#speech-on-this-computer)).
   A download failed on the network goes on by range a few times. On the phone (`DeviceSpeech::phone`,
-  `phone_config`): the CPU alone, one model at a time within 40% of the phone's memory, only while the app is in front
+  `phone_config`): the CPU alone, one model at a time within 60% of the phone's memory, only while the app is in front
   (`set_foreground`: in the background the engine shuts down and the allocator's free memory goes back), and a
   download the person keeps to unmetered networks waits while the host's `Network` says the network is metered
   ([Mobile-Client](../../docs/ui/Mobile-Client.md#speech-on-this-device)). The proxy adds the account's key as the bearer of the gateway's two speech paths from the shell
