@@ -14,16 +14,23 @@
 
 //! The safetensors reader (plans/Machine-Learning.md §2.1.2, Weights): the header is read and checked, then each tensor's
 //! bytes are read from the file on their own, so a load needs no memory map and holds at most one tensor's raw bytes
-//! beside the converted ones. A sharded checkpoint's `model.safetensors.index.json` names its shards.
+//! beside the converted ones. A quantizing load reads none up front: each tensor is a [`Lazy`], read at its first use
+//! (the file reopened and its size and modified time checked) and kept dense, or for a linear weight quantized from
+//! those bytes with only the quantized copy kept. A sharded checkpoint's `model.safetensors.index.json` names its
+//! shards.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
-use crate::tensor::{DType, Tensor};
+use candle_core::quantized::{GgmlDType, QTensor};
 
-use super::{has_ext, target_dtype, LoadOptions, Weight};
+use crate::tensor::{DType, Device, Tensor};
+
+use super::{has_ext, target_dtype, Held, LoadOptions, Weight};
 use crate::error::{Error, Result};
 
 /// A header larger than this is refused (safetensors' own limit).
@@ -31,7 +38,7 @@ const MAX_HEADER: u64 = 100_000_000;
 
 /// The tensors of one safetensors file.
 pub(super) struct FileTensors {
-    pub tensors: Vec<(String, Weight)>,
+    pub tensors: Vec<(String, Held)>,
     pub metadata: BTreeMap<String, String>,
     /// The dtype the floating point tensors were loaded at.
     pub dtype: DType,
@@ -213,7 +220,8 @@ fn entry(path: &Path, name: &str, info: &serde_json::Value, data_len: u64) -> Re
     })
 }
 
-/// Reads every tensor of one file, converting floating point tensors to the load's dtype.
+/// Reads every tensor of one file (those under [`LoadOptions::only`]), converting floating point tensors to the load's
+/// dtype; a quantizing load reads none of them yet.
 pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<FileTensors> {
     let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
     let header = read_header(path, &mut file)?;
@@ -224,42 +232,232 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<FileTensors> {
         .find(|d| d.is_float())
         .unwrap_or(DType::F32);
     let dtype = target_dtype(options.dtype, file_dtype, &options.device);
+    let wanted = |e: &&Entry| options.only.as_deref().is_none_or(|only| e.name.starts_with(only));
     let mut tensors = Vec::with_capacity(header.entries.len());
-    let mut raw = Vec::new();
-    for entry in &header.entries {
-        raw.resize((entry.end - entry.start) as usize, 0);
-        file.seek(SeekFrom::Start(header.data_start + entry.start))
-            .map_err(|e| Error::io(path, e))?;
-        file.read_exact(&mut raw).map_err(|e| Error::io(path, e))?;
-        let fail = |e: crate::tensor::Error| Error::format(path, format!("tensor '{}': {e}", entry.name));
-        // a dtype the device does not compute in (bf16 on NVIDIA's Vulkan) is read on the engine's CPU, converted there
-        // and moved
-        let staged = !options.device.supports_dtype(entry.dtype);
-        let host;
-        let made_on = if staged {
-            host = options.device.host();
-            &host
-        } else {
-            &options.device
-        };
-        let tensor = Tensor::from_raw_buffer(&raw, entry.dtype, &entry.shape, made_on).map_err(fail)?;
-        // Each tensor's own target: with no dtype asked on a GPU, a mixed checkpoint keeps each tensor's dtype.
-        let to = target_dtype(options.dtype, entry.dtype, &options.device);
-        let tensor = if entry.dtype.is_float() && entry.dtype != to {
-            tensor.to_dtype(to).map_err(fail)?
-        } else {
-            tensor
-        };
-        let tensor = if staged {
-            tensor.to_device(&options.device).map_err(fail)?
-        } else {
-            tensor
-        };
-        tensors.push((entry.name.clone(), Weight::Dense(tensor)));
+    if options.quantize.is_some() {
+        let meta = file.metadata().map_err(|e| Error::io(path, e))?;
+        let source = Arc::new(Source {
+            path: path.to_path_buf(),
+            data_start: header.data_start,
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        });
+        for entry in header.entries.iter().filter(wanted) {
+            let lazy = Lazy {
+                source: Arc::clone(&source),
+                name: entry.name.clone(),
+                dtype: entry.dtype,
+                shape: entry.shape.clone(),
+                start: entry.start,
+                end: entry.end,
+                kept: Mutex::new(Kept::default()),
+            };
+            tensors.push((entry.name.clone(), Held::Lazy(lazy)));
+        }
+    } else {
+        let mut raw = Vec::new();
+        for entry in header.entries.iter().filter(wanted) {
+            read_raw(
+                path,
+                &mut file,
+                header.data_start + entry.start,
+                entry.end - entry.start,
+                &mut raw,
+            )?;
+            let to = target_dtype(options.dtype, entry.dtype, &options.device);
+            let tensor = make(path, &entry.name, &raw, entry.dtype, &entry.shape, to, &options.device)?;
+            tensors.push((entry.name.clone(), Held::Ready(Weight::Dense(tensor))));
+        }
     }
     Ok(FileTensors {
         tensors,
         metadata: header.metadata,
         dtype,
     })
+}
+
+/// `len` bytes at `at` into `raw`.
+fn read_raw(path: &Path, file: &mut File, at: u64, len: u64, raw: &mut Vec<u8>) -> Result<()> {
+    raw.resize(len as usize, 0);
+    file.seek(SeekFrom::Start(at)).map_err(|e| Error::io(path, e))?;
+    file.read_exact(raw).map_err(|e| Error::io(path, e))
+}
+
+/// A tensor of the file's `dtype` from its bytes, a floating point one converted to `to`, on `device`.
+fn make(
+    path: &Path,
+    name: &str,
+    raw: &[u8],
+    dtype: DType,
+    shape: &[usize],
+    to: DType,
+    device: &Device,
+) -> Result<Tensor> {
+    let fail = |e: crate::tensor::Error| Error::format(path, format!("tensor '{name}': {e}"));
+    // a dtype the device does not compute in (bf16 on NVIDIA's Vulkan) is read on the engine's CPU, converted there and
+    // moved
+    let staged = !device.supports_dtype(dtype);
+    let host;
+    let made_on = if staged {
+        host = device.host();
+        &host
+    } else {
+        device
+    };
+    let tensor = Tensor::from_raw_buffer(raw, dtype, shape, made_on).map_err(fail)?;
+    let tensor = if dtype.is_float() && dtype != to {
+        tensor.to_dtype(to).map_err(fail)?
+    } else {
+        tensor
+    };
+    if staged {
+        tensor.to_device(device).map_err(fail)
+    } else {
+        Ok(tensor)
+    }
+}
+
+/// A file a quantizing load reads its tensors from, as it was when loaded.
+#[derive(Debug)]
+struct Source {
+    path: PathBuf,
+    data_start: u64,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Source {
+    /// The file, refused when its size or modified time is not the load's: its bytes are no longer those the header
+    /// described.
+    fn open(&self) -> Result<File> {
+        let file = File::open(&self.path).map_err(|e| Error::io(&self.path, e))?;
+        let meta = file.metadata().map_err(|e| Error::io(&self.path, e))?;
+        if meta.len() != self.size || meta.modified().ok() != self.modified {
+            return Err(Error::format(
+                &self.path,
+                "the file changed since it was loaded; its tensors are read again with a new load",
+            ));
+        }
+        Ok(file)
+    }
+}
+
+/// What a lazy tensor keeps once read.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Dense copies, one per dtype asked (the load's for `get`; the file's for an embedding held at it).
+    dense: Vec<Tensor>,
+    /// The quantized linear weight, once `matmul` took it.
+    quantized: Option<Arc<QTensor>>,
+}
+
+/// A quantizing load's tensor, read from its file at its first use.
+#[derive(Debug)]
+pub(super) struct Lazy {
+    source: Arc<Source>,
+    name: String,
+    dtype: DType,
+    shape: Vec<usize>,
+    start: u64,
+    end: u64,
+    kept: Mutex<Kept>,
+}
+
+impl Lazy {
+    /// The file's dtype.
+    pub fn dtype(&self) -> DType {
+        self.dtype
+    }
+
+    pub fn shape(&self) -> &[usize] {
+        &self.shape
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn read(&self, to: DType, device: &Device) -> Result<Tensor> {
+        let path = &self.source.path;
+        let mut file = self.source.open()?;
+        let mut raw = Vec::new();
+        read_raw(
+            path,
+            &mut file,
+            self.source.data_start + self.start,
+            self.end - self.start,
+            &mut raw,
+        )?;
+        make(path, &self.name, &raw, self.dtype, &self.shape, to, device)
+    }
+
+    /// The tensor dense at `to` (an integer one as it is), read at the first call for that dtype and kept.
+    pub fn dense(&self, to: DType, device: &Device) -> Result<Tensor> {
+        let to = if self.dtype.is_float() { to } else { self.dtype };
+        let mut kept = self.kept();
+        if let Some(t) = kept.dense.iter().find(|t| t.dtype() == to) {
+            return Ok(t.clone());
+        }
+        let t = self.read(to, device)?;
+        kept.dense.push(t.clone());
+        Ok(t)
+    }
+
+    /// The dense copies held now, reading nothing.
+    pub fn dense_now(&self) -> Vec<Tensor> {
+        self.kept().dense.clone()
+    }
+
+    /// The weight quantized to `ggml`, made at the first call from the file's bytes (or from a dense copy already
+    /// held), one tensor in f32 at a time, and kept; `None` for a tensor that is not a float matrix whose rows are whole
+    /// blocks.
+    pub fn quantized(&self, ggml: GgmlDType) -> Result<Option<Arc<QTensor>>> {
+        if self.shape.len() != 2 || !self.dtype.is_float() || !self.shape[1].is_multiple_of(ggml.block_size()) {
+            return Ok(None);
+        }
+        let mut kept = self.kept();
+        if let Some(q) = &kept.quantized {
+            return Ok(Some(Arc::clone(q)));
+        }
+        let f32 = match kept.dense.first() {
+            Some(t) => t
+                .to_dtype(DType::F32)
+                .map_err(|e| Error::format(&self.source.path, format!("tensor '{}': {e}", self.name)))?,
+            None => self.read(DType::F32, &Device::Cpu)?,
+        };
+        let fail = |e: candle_core::Error| Error::op(&format!("quantize {}", self.name), &[], e);
+        let c = f32.as_candle().ok_or_else(|| {
+            Error::invalid(
+                "quantize",
+                format!("{}: a quantized weight is candle's, and this tensor is not", self.name),
+            )
+        })?;
+        let q = Arc::new(QTensor::quantize(c, ggml).map_err(fail)?);
+        kept.quantized = Some(Arc::clone(&q));
+        Ok(Some(q))
+    }
+
+    /// The quantized weight when that is all that is held.
+    pub fn quantized_only(&self) -> Option<Arc<QTensor>> {
+        let kept = self.kept();
+        match &kept.quantized {
+            Some(q) if kept.dense.is_empty() => Some(Arc::clone(q)),
+            _ => None,
+        }
+    }
+
+    pub fn is_quantized(&self) -> bool {
+        self.kept().quantized.is_some()
+    }
+
+    /// The bytes held now.
+    pub fn size_in_bytes(&self) -> usize {
+        let kept = self.kept();
+        let dense: usize = kept
+            .dense
+            .iter()
+            .map(|t| t.elem_count() * t.dtype().size_in_bytes())
+            .sum();
+        dense + kept.quantized.as_ref().map_or(0, |q| q.storage_size_in_bytes())
+    }
 }

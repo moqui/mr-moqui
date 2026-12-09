@@ -269,6 +269,58 @@ fn a_runtime_holds_one_load_of_its_files_the_latest() {
     assert_eq!(old.holders(), 1);
 }
 
+/// A quantizing load in a script (D40): `sd.quantize`, a Linear held at q8_0 and its `rows`, an Embedding held at the
+/// file's bf16 giving f32 rows, and `only`.
+#[test]
+fn a_quantizing_load_holds_linears_at_8_bits_and_tables_at_the_files_dtype() {
+    use crate::tensor::{DType, Device, Tensor};
+    if !matches!(test_load().device, Device::Cpu) {
+        return; // quantize is candle's CPU's
+    }
+    let scratch = crate::store::scratch::Scratch::new("js-quantize");
+    let path = scratch.path().join("m.safetensors");
+    let lin: Vec<f32> = (0..4 * 32).map(|i| ((i * 7 % 13) as f32 - 6.0) / 6.0).collect();
+    let emb = Tensor::from_vec(
+        (0..3 * 32).map(|i| i as f32 / 4.0).collect::<Vec<f32>>(),
+        (3, 32),
+        &Device::Cpu,
+    )
+    .unwrap()
+    .to_dtype(DType::BF16)
+    .unwrap();
+    crate::tensor::save_safetensors(
+        &std::collections::HashMap::from([
+            ("lin.weight", Tensor::from_vec(lin, (4, 32), &Device::Cpu).unwrap()),
+            ("emb.weight", emb),
+            ("other.weight", Tensor::new(&[1f32], &Device::Cpu).unwrap()),
+        ]),
+        &path,
+    )
+    .unwrap();
+    let js = runtime_with(64 * 1024 * 1024, Some(scratch.path().to_path_buf()));
+    let r = js.text(
+        "const sd = ec.ml.load('m.safetensors', {quantize: 'q8_0'});
+         const lin = ec.ml.nn.Linear(sd, 'lin');
+         const x = ec.ml.ones(2, 32);
+         const all = lin.forward(x);
+         const rows = lin.rows([3, 0]).forward(x);
+         const emb = ec.ml.nn.Embedding(sd, 'emb', {hold: 'file'});
+         const e = emb.forward(ec.ml.tensor(new Uint32Array([2, 0])));
+         const dense = ec.ml.load('m.safetensors');
+         JSON.stringify([sd.quantize, dense.quantize, sd.is_quantized('lin.weight'), lin.weight,
+             rows.shape, rows.sub(ec.ml.cat([all.narrow(1, 3, 1), all.narrow(1, 0, 1)], 1)).abs().max().item(),
+             emb.weight.dtype, e.dtype, e.shape, e.select(0, 0).select(0, 1).item(),
+             ec.ml.load('m.safetensors', {only: 'lin.'}).keys()])",
+    );
+    assert_eq!(
+        r,
+        r#"["q8_0",null,true,null,[2,2],0,"bfloat16","float32",[2,32],16.25,["lin.weight"]]"#
+    );
+    assert!(js
+        .error("ec.ml.nn.Embedding(ec.ml.load('m.safetensors'), 'emb', {hold: 'gpu'})")
+        .contains("hold"));
+}
+
 #[test]
 fn tokenizers_encode_and_decode() {
     let fx: serde_json::Value =

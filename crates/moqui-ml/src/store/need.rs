@@ -14,9 +14,11 @@
 
 //! What a model needs in memory (plans/Machine-Learning.md §2.1.4, admission; §2.1.1, Precision): its weights at the
 //! dtype they run in, plus the working memory its catalog entry gives. On a CPU candle computes in f32, so a bf16
-//! checkpoint takes twice its file's size; a GGUF's quantized tensors stay as they are. A safetensors file's header
-//! gives each tensor's dtype and shape, so the figure is exact once the files are there; before a download it is the
-//! files' sizes, and marked as an estimate.
+//! checkpoint takes twice its file's size; a GGUF's quantized tensors stay as they are. With `quantize` on a CPU the
+//! linear weights are held only at q8_0 (1.0625 bytes a weight) and the embedding tables at the file's dtype (the
+//! framework's scripts hold them so), the rest at the load's. A safetensors file's header gives each tensor's dtype
+//! and shape, so the figure is exact once the files are there (an upper bound with `quantize`: a tensor no script reads
+//! is counted too); before a download it is the files' sizes, and marked as an estimate.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -52,8 +54,15 @@ const MAX_HEADER: u64 = 100 * 1024 * 1024;
 /// on a GPU): a `.safetensors` file by its header, a `*.safetensors.index.json` by its shards beside it, a `.gguf`
 /// by its size.
 pub fn weight_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64, StoreError> {
+    weight_bytes_with(path, dtype, cpu, false)
+}
+
+/// [`weight_bytes`], with `quantize` (q8_0, on a CPU only): a float matrix whose rows are whole blocks of 32 at 1.0625
+/// bytes a weight, one named as an embedding at the file's dtype.
+pub fn weight_bytes_with(path: &Path, dtype: Option<&str>, cpu: bool, quantize: bool) -> Result<u64, StoreError> {
+    let quantize = quantize && cpu;
     match extension(&path.to_string_lossy()).as_str() {
-        "safetensors" => safetensors_bytes(path, dtype, cpu),
+        "safetensors" => safetensors_bytes(path, dtype, cpu, quantize),
         "json" => {
             let text = std::fs::read_to_string(path).map_err(io_error(path))?;
             let index: serde_json::Value = serde_json::from_str(&text).map_err(|e| bad(path, e))?;
@@ -68,7 +77,7 @@ pub fn weight_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64, 
             let mut total = 0;
             for shard in shards {
                 crate::catalog::check_relative_path(shard).map_err(|e| bad(path, format!("shard {shard}: {e}")))?;
-                total = u64::saturating_add(total, safetensors_bytes(&dir.join(shard), dtype, cpu)?);
+                total = u64::saturating_add(total, safetensors_bytes(&dir.join(shard), dtype, cpu, quantize)?);
             }
             Ok(total)
         }
@@ -83,7 +92,7 @@ fn bad(path: &Path, message: impl std::fmt::Display) -> StoreError {
     }
 }
 
-fn safetensors_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64, StoreError> {
+fn safetensors_bytes(path: &Path, dtype: Option<&str>, cpu: bool, quantize: bool) -> Result<u64, StoreError> {
     let mut file = File::open(path).map_err(io_error(path))?;
     let mut len = [0u8; 8];
     file.read_exact(&mut len).map_err(io_error(path))?;
@@ -109,10 +118,11 @@ fn safetensors_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64,
             continue;
         }
         let kind = tensor.get("dtype").and_then(serde_json::Value::as_str).unwrap_or("");
-        let numel: u64 = tensor
+        let shape = tensor
             .get("shape")
             .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| bad(path, format!("{name} has no shape")))?
+            .ok_or_else(|| bad(path, format!("{name} has no shape")))?;
+        let numel: u64 = shape
             .iter()
             .try_fold(1u64, |n, d| n.checked_mul(d.as_u64()?))
             .ok_or_else(|| bad(path, format!("{name} has a shape too large to be real")))?;
@@ -122,6 +132,17 @@ fn safetensors_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64,
             "F16" | "BF16" | "I16" | "U16" => (2, kind.starts_with('F') || kind == "BF16"),
             _ => (1, kind.starts_with("F8")),
         };
+        let matrix = shape.len() == 2 && shape[1].as_u64().is_some_and(|d| d % 32 == 0);
+        if quantize && float && matrix {
+            let bytes = if name.contains("embed") {
+                numel.saturating_mul(own)
+            } else {
+                // q8_0: 34 bytes a block of 32
+                numel / 32 * 34
+            };
+            total = total.saturating_add(bytes);
+            continue;
+        }
         let size = match target {
             Some(target) if float => target,
             _ => own,
@@ -140,12 +161,13 @@ impl Store {
             working_bytes: entry.working_bytes,
             exact: true,
         };
+        let quantize = entry.settings.get("quantize").is_some_and(|q| q.is_string());
         for file in entry.weight_files() {
             let measured = self
                 .file_path(&entry.id, &file.path)
                 .ok()
                 .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == file.size))
-                .and_then(|p| weight_bytes(&p, entry.dtype.as_deref(), cpu).ok());
+                .and_then(|p| weight_bytes_with(&p, entry.dtype.as_deref(), cpu, quantize).ok());
             match measured {
                 Some(bytes) => need.weights_bytes = need.weights_bytes.saturating_add(bytes),
                 None => {
@@ -153,11 +175,6 @@ impl Store {
                     need.exact = false;
                 }
             }
-        }
-        // `quantize` on candle's CPU keeps a q8_0 copy of the linear weights beside the dense f32 ones (1.0625 bytes a
-        // weight against 4): at most 17/64 more
-        if cpu && entry.settings.get("quantize").is_some_and(|q| q.is_string()) {
-            need.weights_bytes = need.weights_bytes.saturating_add(need.weights_bytes / 64 * 17);
         }
         need
     }
@@ -170,9 +187,20 @@ pub fn need_of_files(
     cpu: bool,
     working_bytes: u64,
 ) -> Result<Need, StoreError> {
+    need_of_files_with(files, dtype, cpu, false, working_bytes)
+}
+
+/// [`need_of_files`], with `quantize` as [`weight_bytes_with`] takes it.
+pub fn need_of_files_with(
+    files: &[PathBuf],
+    dtype: Option<&str>,
+    cpu: bool,
+    quantize: bool,
+    working_bytes: u64,
+) -> Result<Need, StoreError> {
     let mut weights_bytes = 0;
     for file in files {
-        weights_bytes = u64::saturating_add(weights_bytes, weight_bytes(file, dtype, cpu)?);
+        weights_bytes = u64::saturating_add(weights_bytes, weight_bytes_with(file, dtype, cpu, quantize)?);
     }
     Ok(Need {
         weights_bytes,

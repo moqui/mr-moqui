@@ -221,19 +221,29 @@ fn the_cache_shares_frees_and_sees_a_changed_file() {
     assert!(!again.same_load(&held), "a changed header is a new identity");
 }
 
-/// `quantize` (D35): on candle's CPU a dense linear weight `matmul` takes is q8_0, quantized once per load and shared;
-/// `get` stays dense; a weight whose rows are not whole blocks stays dense; and a session not asking shares the load,
-/// its weights dense.
+/// `quantize` (D35, D40): on candle's CPU a quantizing load reads nothing up front; a dense linear weight `matmul`
+/// takes is q8_0, quantized once from the file and the only copy held; `get` reads the dense tensor and keeps it; a
+/// weight whose rows are not whole blocks stays dense; `Hold::File` keeps a table at the file's dtype; and the load is
+/// its own, not shared with a dense one.
 #[test]
-fn quantize_makes_linear_weights_q8_0_once_per_load() {
+fn quantize_holds_linear_weights_only_at_q8_0_read_at_first_use() {
     let scratch = Scratch::new("quantize");
     let path = scratch.0.join("model.safetensors");
     let w: Vec<f32> = (0..8 * 64).map(|i| ((i * 37 % 101) as f32 - 50.0) / 50.0).collect();
     let odd: Vec<f32> = (0..4 * 33).map(|i| i as f32 / 100.0).collect();
+    let emb = Tensor::from_vec(
+        (0..4 * 32).map(|i| i as f32 / 8.0).collect::<Vec<f32>>(),
+        (4, 32),
+        &Device::Cpu,
+    )
+    .unwrap()
+    .to_dtype(DType::BF16)
+    .unwrap();
     save_safetensors(
         &HashMap::from([
             ("lin", Tensor::from_vec(w, (8, 64), &Device::Cpu).unwrap()),
             ("odd", Tensor::from_vec(odd, (4, 33), &Device::Cpu).unwrap()),
+            ("emb", emb),
         ]),
         &path,
     )
@@ -253,7 +263,11 @@ fn quantize_makes_linear_weights_q8_0_once_per_load() {
         },
     )
     .unwrap();
-    assert!(sd.same_load(&dense), "one load, quantizing or not");
+    assert!(!sd.same_load(&dense), "a quantizing load is its own");
+    assert_eq!(sd.quantize(), Some(Quantize::Q8_0));
+    assert_eq!(dense.quantize(), None);
+    assert_eq!(sd.size_in_bytes(), 0, "nothing read up front");
+    assert_eq!(sd.shape("lin").unwrap(), [8, 64], "the shape from the header");
     assert!(
         matches!(dense.matmul("lin").unwrap(), LinearWeight::Dense(_)),
         "not asked: dense"
@@ -269,11 +283,14 @@ fn quantize_makes_linear_weights_q8_0_once_per_load() {
     };
     assert!(Arc::ptr_eq(a, b), "quantized once, shared");
     assert_eq!(a.dtype(), GgmlDType::Q8_0);
+    assert_eq!(sd.size_in_bytes(), 8 * 64 / 32 * 34, "only the q8_0 copy held");
+    assert!(sd.is_quantized("lin").unwrap());
+    assert!(matches!(sd.weight("lin").unwrap(), Weight::Quantized(_)));
     assert!(
         matches!(sd.matmul("odd").unwrap(), LinearWeight::Dense(_)),
         "33 is not a whole block"
     );
-    assert_eq!(sd.get("lin").unwrap().dims(), [8, 64], "get stays dense");
+    assert!(!sd.is_quantized("odd").unwrap());
     let x = Tensor::from_vec(
         (0..2 * 64).map(|i| (i as f32 / 64.0).sin()).collect(),
         (2, 64),
@@ -294,6 +311,90 @@ fn quantize_makes_linear_weights_q8_0_once_per_load() {
         1e-6,
         "a vector",
     );
+    // get reads the dense tensor exactly, and keeps it
+    let lin = sd.get("lin").unwrap();
+    assert_eq!(
+        values(&lin),
+        values(&dense.get("lin").unwrap()),
+        "get is the file's, not a dequantized copy"
+    );
+    assert_eq!(sd.held_now("lin").len(), 1);
+    // a table held at the file's bf16; get at the load's f32
+    assert_eq!(sd.held("emb", Hold::File).unwrap().dtype(), DType::BF16);
+    assert_eq!(sd.get_dtype("emb").unwrap(), DType::F32);
+    assert_eq!(
+        dense.held("emb", Hold::File).unwrap().dtype(),
+        DType::F32,
+        "a dense load holds f32"
+    );
+    // the rows of a quantized layer: its blocks copied as they are
+    let rows = Linear::new(sd.matmul("lin").unwrap(), None).rows(&[5, 1]).unwrap();
+    assert!(matches!(rows.weight, LinearWeight::Quantized(_)));
+    let picked = rows.forward(&x).unwrap();
+    assert_close(
+        &picked.narrow(1, 0, 1).unwrap(),
+        &got.narrow(1, 5, 1).unwrap(),
+        1e-6,
+        1e-6,
+        "row 5",
+    );
+    assert_close(
+        &picked.narrow(1, 1, 1).unwrap(),
+        &got.narrow(1, 1, 1).unwrap(),
+        1e-6,
+        1e-6,
+        "row 1",
+    );
+    assert!(
+        Linear::new(sd.matmul("lin").unwrap(), None).rows(&[8]).is_err(),
+        "past the last row"
+    );
+}
+
+/// `only` keeps the tensors under a prefix (a codec's decoder); a quantizing load whose file changed under it refuses
+/// to read a tensor it had not read yet.
+#[test]
+fn only_a_prefix_and_a_changed_file_under_a_lazy_load() {
+    let scratch = Scratch::new("only");
+    let path = scratch.0.join("model.safetensors");
+    let t = |v: f32| Tensor::new(&[v, v + 1.0], &Device::Cpu).unwrap();
+    save_safetensors(
+        &HashMap::from([("decoder.a", t(1.0)), ("decoder.b", t(3.0)), ("encoder.a", t(5.0))]),
+        &path,
+    )
+    .unwrap();
+    let files = [path.clone()];
+    let decoder = load(
+        &files,
+        &LoadOptions {
+            only: Some("decoder.".to_string()),
+            ..test_opts()
+        },
+    )
+    .unwrap();
+    assert_eq!(decoder.keys(), ["decoder.a", "decoder.b"]);
+    assert!(
+        !decoder.same_load(&load(&files, &test_opts()).unwrap()),
+        "a prefix is its own load"
+    );
+    let lazy = load(
+        &files,
+        &LoadOptions {
+            quantize: Some(Quantize::Q8_0),
+            ..LoadOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(values(&lazy.get("decoder.a").unwrap()), [1.0, 2.0]);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    save_safetensors(&HashMap::from([("decoder.b", t(7.0))]), &path).unwrap();
+    assert_eq!(
+        values(&lazy.get("decoder.a").unwrap()),
+        [1.0, 2.0],
+        "what was read stays"
+    );
+    let err = lazy.get("decoder.b").unwrap_err().to_string();
+    assert!(err.contains("changed since it was loaded"), "{err}");
 }
 
 #[test]

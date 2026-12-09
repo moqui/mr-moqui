@@ -449,7 +449,7 @@
             eos,
             audio_pad: given(thinker.audio_token_id) ? thinker.audio_token_id : id("<|audio_pad|>"),
             device: tf.norm.weight.device,
-            dtype: tf.embed.weight.dtype,
+            dtype: tf.norm.weight.dtype,
             max_new_tokens: setting("max_new_tokens", 512),
             max_chunk: at_least(setting("max_chunk_seconds", 30)),
             context: String(setting("context", "")),

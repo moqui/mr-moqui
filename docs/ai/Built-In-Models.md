@@ -78,8 +78,8 @@ pinned revision with only the files its script reads:
 | --- | --- | --- | --- |
 | `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
-| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights at 8 bits on candle's CPU, a decode step twice as fast with the same transcripts; nothing on a GPU) |
-| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: real time on candle's CPU, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU) |
+| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights and output head held only at 8 bits on candle's CPU and its token embeddings at bf16, a decode step twice as fast with the same transcripts in about a third of f32's memory; nothing on a GPU) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -258,7 +258,10 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    the session lives.
 
 **Weights are shared by every session.** The weight cache keys a load by its files (path, size, modified time and a
-hash of the header), dtype and device, and holds it only while something has it. A session's runtime holds every load
+hash of the header), dtype, device, quantization and prefix (`only`), and holds it only while something has it. A
+quantizing load (`quantize`, candle's CPU) holds its linear weights only at 8 bits and reads each tensor at its first
+use, so it is not shared with a dense load of the same files (plans/Machine-Learning.md D40, in place of D35's one
+shared load). A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
 since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped

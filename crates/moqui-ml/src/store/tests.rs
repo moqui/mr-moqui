@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::need::{need_of_files, weight_bytes};
+use super::need::{need_of_files, weight_bytes, weight_bytes_with};
 use super::scratch::Scratch;
 use super::*;
 use crate::catalog::Catalog;
@@ -158,13 +158,10 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
     assert_eq!(need.weights_bytes, 4 * 8 * 4);
     assert_eq!(need.working_bytes, 1024 * 1024);
     assert!(need.exact);
-    // with `quantize`, the q8_0 copy beside the f32 weights on a CPU (17/64 more), nothing on a GPU
+    // with `quantize`, a matrix of 8 features is not whole blocks of 32: at f32 still; nothing changes on a GPU
     let mut quantized = model.clone();
     quantized.settings = serde_json::json!({"quantize": "q8_0"});
-    assert_eq!(
-        store.need(&quantized, true).weights_bytes,
-        4 * 8 * 4 + 4 * 8 * 4 / 64 * 17
-    );
+    assert_eq!(store.need(&quantized, true).weights_bytes, 4 * 8 * 4);
     assert_eq!(
         store.need(&quantized, false).weights_bytes,
         store.need(&model, false).weights_bytes
@@ -175,6 +172,23 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
     store.remove("tiny").expect("removes");
     assert!(store.list().is_empty());
     assert!(!store.need(&model, true).exact);
+}
+
+/// With `quantize` on a CPU a linear weight is held only at q8_0 (34 bytes a block of 32), an embedding table at the
+/// file's dtype and the rest at the load's; on a GPU nothing changes.
+#[test]
+fn a_quantized_need_counts_linears_at_q8_0_and_embeddings_at_the_files_dtype() {
+    let scratch = Scratch::new("need-q8");
+    let path = scratch.path().join("model.safetensors");
+    let bytes = safetensors(&[
+        ("layers.0.mlp.up_proj.weight", "BF16", &[4, 64]),
+        ("embed_tokens.weight", "BF16", &[4, 64]),
+        ("norm.weight", "BF16", &[64]),
+    ]);
+    std::fs::write(&path, bytes).expect("writes");
+    assert_eq!(weight_bytes_with(&path, None, true, true).expect("q8"), 272 + 512 + 256);
+    assert_eq!(weight_bytes_with(&path, None, true, false).expect("f32"), 576 * 4);
+    assert_eq!(weight_bytes_with(&path, None, false, true).expect("gpu"), 576 * 2);
 }
 
 #[test]

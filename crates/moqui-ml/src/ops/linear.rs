@@ -121,10 +121,66 @@ impl Linear {
         }
     }
 
+    /// The layer of only the output features `ids` (a vocabulary's few rows of an output head): a dense weight's rows
+    /// selected, a block-quantized one's rows taken as they are (each row is whole blocks), and the bias's.
+    pub fn rows(&self, ids: &[u32]) -> Result<Linear> {
+        let op = "linear rows";
+        let (out, _) = self.features();
+        if let Some(&bad) = ids.iter().find(|&&i| i as usize >= out) {
+            return Err(Error::invalid(op, format!("row {bad} of a layer of {out} outputs")));
+        }
+        let index = Tensor::from_slice(ids, ids.len(), &Device::Cpu).map_err(|e| Error::op(op, &[], e))?;
+        let select = |t: &Tensor| -> Result<Tensor> {
+            let index = index.to_device(&t.device()).map_err(|e| Error::op(op, &[], e))?;
+            t.index_select(&index, 0)
+                .map_err(|e| Error::op(op, &[("weight", t)], e))
+        };
+        let weight = match &self.weight {
+            LinearWeight::Dense(w) => LinearWeight::Dense(select(w)?),
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::Tensor(t) | QMatMul::TensorF16(t))) => {
+                let t = Tensor::from_candle(t.clone()).map_err(|e| Error::op(op, &[], e))?;
+                LinearWeight::Dense(select(&t)?)
+            }
+            LinearWeight::Quantized(QuantizedWeight(QMatMul::QTensor(q))) => {
+                let q = quantized_rows(q, ids).map_err(|e| Error::op(op, &[], e))?;
+                LinearWeight::from_qmatmul(
+                    QMatMul::from_arc(std::sync::Arc::new(q)).map_err(|e| Error::op(op, &[], e))?,
+                )
+                .map_err(|e| Error::op(op, &[], e))?
+            }
+        };
+        let bias = self.bias.as_ref().map(&select).transpose()?;
+        Ok(Linear { weight, bias })
+    }
+
     /// `x @ w.T + b` over the last dim of `x`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         Ok(linear_many(x, &[self])?.remove(0))
     }
+}
+
+/// Rows `ids` of a block-quantized `(out, in)` weight, their bytes copied as they are: a row of `in` features is
+/// `in / block` blocks.
+fn quantized_rows(
+    q: &candle_core::quantized::QTensor,
+    ids: &[u32],
+) -> candle_core::Result<candle_core::quantized::QTensor> {
+    let dtype = q.dtype();
+    let dims = q.shape().dims();
+    let [_, inp] = dims else {
+        candle_core::bail!("a quantized weight of {} dims, not 2", dims.len())
+    };
+    if !inp.is_multiple_of(dtype.block_size()) {
+        candle_core::bail!("{inp} features are not whole blocks of {}", dtype.block_size())
+    }
+    let row = inp / dtype.block_size() * dtype.type_size();
+    let data = q.data()?;
+    let mut bytes = Vec::with_capacity(row * ids.len());
+    for &i in ids {
+        let at = i as usize * row;
+        bytes.extend_from_slice(&data[at..at + row]);
+    }
+    candle_core::quantized::ggml_file::qtensor_from_ggml(dtype, &bytes, vec![ids.len(), *inp], &q.device())
 }
 
 /// `F.linear(x, w, b)`: `x (..., in)`, `w (out, in)`, `b (out,)`, giving `(..., out)`.

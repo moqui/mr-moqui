@@ -19,8 +19,11 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`.
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
-  asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A process-wide cache keyed by canonical path, size,
-  modified time and a header hash shares one copy between sessions (the whole file's SHA-256 is a check when asked).
+  asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A quantizing load (`quantize`, candle's CPU) reads
+  each tensor at its first use and holds a linear weight only at q8_0, quantized from the file's bytes; `only` keeps
+  the tensors under a prefix. A process-wide cache keyed by canonical path, size, modified time, a header hash, the
+  dtype, device, quantization and prefix shares one copy between sessions (the whole file's SHA-256 is a check when
+  asked).
   Every file, shards included, must resolve inside `LoadOptions::root` when given. Pickles are refused.
 - `src/tokenizer.rs`: Hugging Face tokenizers (fancy-regex, no C) from `tokenizer.json`, from `vocab.json` and
   `merges.txt` with `tokenizer_config.json`'s added tokens (as Qwen3-ASR and Qwen3-TTS ship), or from a GGUF's `gpt2`

@@ -47,7 +47,7 @@ use crate::catalog::{extension, CatalogEntry};
 use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
-use crate::store::need::{need_of_files, Need};
+use crate::store::need::{need_of_files_with, Need};
 use crate::store::{mib, Store, StoreError};
 
 const MIB: u64 = 1024 * 1024;
@@ -886,7 +886,8 @@ impl Inner {
             return spec.need;
         }
         let cpu = device::device(self.config.engine, self.device_kind(spec)).map_or(true, |d| d.is_cpu());
-        need_of_files(&files, spec.dtype.as_deref(), cpu, spec.need.working_bytes).unwrap_or(spec.need)
+        let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
+        need_of_files_with(&files, spec.dtype.as_deref(), cpu, quantize, spec.need.working_bytes).unwrap_or(spec.need)
     }
 
     /// Waits in the mode's queue until a thread is granted, or refuses.
