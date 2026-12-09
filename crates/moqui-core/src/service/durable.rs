@@ -370,6 +370,9 @@ pub trait Store {
     ) -> Result<Result<String, Refusal>, StoreError>;
     /// The children of a run, successors included.
     fn children(&self, job_run_id: &str) -> Vec<Run>;
+    /// Deletes the journal and the signals of a closed run (DE2 archive). The run row and its receipt stay, so the
+    /// start rules still hold. `false` when the run is missing, open, or has an open child.
+    fn prune(&mut self, job_run_id: &str) -> bool;
 }
 
 /// A destination's answer to a send.
@@ -1174,6 +1177,9 @@ impl Store for ReadOnly<'_> {
     }
     fn children(&self, job_run_id: &str) -> Vec<Run> {
         self.0.children(job_run_id)
+    }
+    fn prune(&mut self, _: &str) -> bool {
+        false
     }
 }
 

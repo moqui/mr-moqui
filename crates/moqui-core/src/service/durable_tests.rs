@@ -898,6 +898,52 @@ fn de_replay_ci_matches_open_and_closed_journals_without_writes() {
     assert_eq!(open.store.steps(&id).len(), 1);
 }
 
+/// DE2 archive (plan 20 §3.8, 28 §6): archive only closed runs, verify before pruning, keep the original scope and
+/// legal holds, and keep the run row so the start rules still hold.
+#[test]
+fn de2_archive_verifies_before_prune_and_keeps_scope_and_holds() {
+    use crate::service::durable::canonical_hash;
+    use crate::service::durable_archive::{archive, prune, read, verify, ArchiveRefusal};
+    let mut w = signal_world();
+    let id = begin(&mut w);
+    let _ = work_once(&mut w.store, &w.reg, &mut w.dest, "m0", LEASE_MS);
+    assert_eq!(archive(&w.store, &id).unwrap_err(), ArchiveRefusal::Open, "an open run");
+    assert_eq!(archive(&w.store, "R-none").unwrap_err(), ArchiveRefusal::NoRun);
+    signal(&mut w.store, &w.reg, &id, "approve", "k1", &json!({"ok": true})).unwrap();
+    drive_all(&mut w, &[id.as_str()]);
+    let a = archive(&w.store, &id).unwrap();
+    assert!(verify(&a));
+    assert_eq!(a.body["steps"].as_array().unwrap().len(), w.store.steps(&id).len());
+    assert_eq!(a.body["signals"][0]["key"], "k1");
+    assert_eq!(archive(&w.store, &id).unwrap().hash, a.hash, "the same rows give the same hash");
+    assert_eq!(read(&a, "project-2").unwrap_err(), ArchiveRefusal::Forbidden);
+    assert_eq!(read(&a, "project-1").unwrap()["run"]["status"], "Done");
+
+    // a legal hold keeps the journal
+    assert_eq!(prune(&mut w.store, &a, true), Err(ArchiveRefusal::Held));
+    // a changed body fails its hash; a forged hash fails the live compare
+    let mut changed = a.clone();
+    changed.body["run"]["result"] = json!("other");
+    assert_eq!(prune(&mut w.store, &changed, false), Err(ArchiveRefusal::Mismatch));
+    assert_eq!(read(&changed, "project-1").unwrap_err(), ArchiveRefusal::Mismatch);
+    let mut forged = a.clone();
+    forged.body["steps"] = json!([]);
+    forged.hash = canonical_hash(&forged.body);
+    assert_eq!(prune(&mut w.store, &forged, false), Err(ArchiveRefusal::Mismatch));
+    assert!(!w.store.steps(&id).is_empty(), "nothing deleted yet");
+
+    prune(&mut w.store, &a, false).unwrap();
+    assert!(w.store.steps(&id).is_empty() && w.store.signals(&id).is_empty());
+    let run = w.store.run(&id).unwrap();
+    assert_eq!((run.status, run.result.is_some()), (Status::Done, true));
+    // the receipt stays: the same request gets the same run
+    let again = start(&mut w.store, &w.reg, request("order-1", "n1", json!({"orderId": "order-1"}))).unwrap();
+    assert_eq!(again.job_run_id, id);
+    // the archive no longer matches the pruned rows, so a second prune is refused
+    assert_eq!(prune(&mut w.store, &a, false), Err(ArchiveRefusal::Mismatch));
+    assert_eq!(read(&a, "project-1").unwrap()["signals"][0]["key"], "k1");
+}
+
     };
 }
 

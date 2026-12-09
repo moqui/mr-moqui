@@ -945,4 +945,32 @@ impl Store for EntityStore {
     fn children(&self, job_run_id: &str) -> Vec<Run> {
         self.child_rows(job_run_id).unwrap_or_default()
     }
+
+    fn prune(&mut self, job_run_id: &str) -> bool {
+        let out = self.tx(|| {
+            let Some(run) = self.locked(job_run_id)?.as_ref().and_then(run_of) else {
+                return Ok(false);
+            };
+            if !run.status.terminal() || self.child_rows(job_run_id)?.iter().any(|c| !c.status.terminal()) {
+                return Ok(false);
+            }
+            for entity in [STEP, SIGNAL] {
+                let rows = self
+                    .facade
+                    .find(entity)?
+                    .eq("jobRunId", EValue::string(job_run_id))
+                    .disable_authz()
+                    .list()?
+                    .into_values();
+                for row in rows {
+                    row.delete(&self.facade)?;
+                }
+            }
+            Ok(true)
+        });
+        out.unwrap_or_else(|err| {
+            tracing::warn!("durable prune: {err}");
+            false
+        })
+    }
 }

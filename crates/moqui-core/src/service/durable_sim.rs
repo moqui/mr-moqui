@@ -458,6 +458,16 @@ impl Store for MemStore {
             .cloned()
             .collect()
     }
+
+    fn prune(&mut self, job_run_id: &str) -> bool {
+        let closed = self.runs.get(job_run_id).is_some_and(|r| r.status.terminal());
+        if !closed || !self.open_children(job_run_id).is_empty() {
+            return false;
+        }
+        self.steps.remove(job_run_id);
+        self.signals.remove(job_run_id);
+        true
+    }
 }
 
 /// Fake broker destinations: each one deduplicates by operation key or not, and counts applied effects.

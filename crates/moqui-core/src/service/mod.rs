@@ -43,6 +43,7 @@ mod content;
 pub mod coverage;
 pub mod define;
 pub mod durable;
+pub mod durable_archive;
 pub mod durable_entity;
 #[cfg(test)]
 mod durable_sim;

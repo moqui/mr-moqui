@@ -654,3 +654,33 @@ fn p5s_offline_replay_keeps_the_request_id_and_rechecks_access() {
     };
     assert_eq!(replay(&facade, "V", true, &msg).unwrap_err().code, "not_found");
 }
+
+/// DE-SCHEDULE (plan 20 §6), the part the memory driver can prove: a second member at the same instant finds the
+/// cursor moved, downtime collapses missed slots into one launch, and a pause over downtime launches nothing. The race
+/// of two members on a row lock needs Postgres (the memory driver has no row locks).
+#[test]
+fn de_schedule_second_member_downtime_and_pause_launch_once_per_slot() {
+    let facade = facade();
+    let id = store(&facade, "U", None, "ds1", &every(5), T).unwrap().unwrap();
+    sign(&facade, &id, "U");
+    let slot = T + 5 * MIN;
+    assert_eq!(claim_due(&facade, slot).unwrap().len(), 1);
+    // member B claims the same instant after member A committed
+    assert!(claim_due(&facade, slot).unwrap().is_empty());
+    assert_eq!((launches(&facade), statuses(&facade, &id).len()), (1, 1));
+
+    // the scheduler is down for five hours: the 60 missed slots collapse into one launch
+    let back = slot + 5 * 60 * MIN + MIN;
+    assert_eq!(claim_due(&facade, back).unwrap().len(), 1);
+    assert_eq!(launches(&facade), 2);
+    assert_eq!(next_run(&facade, &id), Some(slot + 61 * 5 * MIN));
+    assert!(claim_due(&facade, back).unwrap().is_empty());
+
+    // paused before a second outage: nothing launches, and resume starts from now
+    set_enabled(&facade, "U", &id, false, back + MIN).unwrap().unwrap();
+    let later = back + 3 * 60 * MIN;
+    assert!(claim_due(&facade, later).unwrap().is_empty());
+    set_enabled(&facade, "U", &id, true, later).unwrap().unwrap();
+    assert_eq!(next_run(&facade, &id), Some(later + 5 * MIN));
+    assert_eq!(launches(&facade), 2);
+}
