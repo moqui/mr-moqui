@@ -53,7 +53,8 @@ fn a_shortcut_that_never_acts_is_reported() {
 fn a_status_bars_key_that_never_acts_is_reported() {
     let text = r#"<screen><widgets>
     <link url="hold" text="Hold" shortcut="h"/>
-    <status-bar status-id="${statusId}" transition="setStatus" shortcuts="OrderApproved:a, OrderHeld:h, OrderSent:g, OrderDone:F, :z"/>
+    <status-bar status-id="${statusId}" transition="setStatus"
+        shortcuts="OrderApproved:a, OrderHeld:h, OrderSent:g, OrderDone:F, :z, OrderLost"/>
 </widgets></screen>"#;
     let file = crate::screen_lint::lint_screen_text(std::path::Path::new("Status.xml"), text)
         .unwrap()
@@ -63,7 +64,7 @@ fn a_status_bars_key_that_never_acts_is_reported() {
         .iter()
         .map(|(_, detail)| detail.as_str())
         .collect();
-    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(found.len(), 4, "{found:?}");
     assert!(
         found[0].contains("status-bar OrderHeld") && found[0].contains("line 2 has the key"),
         "{found:?}"
@@ -72,5 +73,6 @@ fn a_status_bars_key_that_never_acts_is_reported() {
         found[1].contains("status-bar OrderSent") && found[1].contains("the clients keep"),
         "{found:?}"
     );
-    assert!(found[2].contains("without a status"), "{found:?}");
+    assert!(found[2].contains("with no status"), "{found:?}");
+    assert!(found[3].contains("OrderLost has no key"), "{found:?}");
 }

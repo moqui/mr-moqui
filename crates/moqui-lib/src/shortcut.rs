@@ -25,15 +25,15 @@ pub fn parse(text: &str) -> Option<char> {
     (chars.next().is_none() && !key.is_whitespace() && !key.is_control()).then_some(key)
 }
 
-/// The pairs of a `status-bar`'s `shortcuts` (`OrderApproved:a, OrderCompleted:F`): each status id with its key text as
-/// written (for [`parse`]), a pair with no status before its colon as `None`, which never acts.
+/// The pairs of a `status-bar`'s `shortcuts` (`OrderApproved:a, OrderCompleted:F`): each status id with its key text
+/// as written (for [`parse`]; empty for a pair with no colon), a pair with no status before its colon as `None`.
+/// Neither of those last two acts.
 pub fn pairs(text: &str) -> Vec<Option<(&str, &str)>> {
     text.split(',')
         .filter(|pair| !pair.trim().is_empty())
         .map(|pair| {
-            pair.split_once(':')
-                .map(|(status, key)| (status.trim(), key))
-                .filter(|(status, _)| !status.is_empty())
+            let (status, key) = pair.split_once(':').unwrap_or((pair, ""));
+            Some((status.trim(), key)).filter(|(status, _)| !status.is_empty())
         })
         .collect()
 }

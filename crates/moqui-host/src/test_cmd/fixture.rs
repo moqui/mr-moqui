@@ -205,9 +205,16 @@ fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
         let manifest = layout::manifest(runtime);
         if manifest.is_file() {
             link(&manifest, &layout::manifest(&scratch))?;
-        } else if let Ok(text) = moqui_lib::vfs::read(&manifest) {
-            std::fs::write(layout::manifest(&scratch), text)
-                .map_err(io("could not write the scratch components.xml"))?;
+        } else {
+            match moqui_lib::vfs::read(&manifest) {
+                Ok(text) => std::fs::write(layout::manifest(&scratch), text)
+                    .map_err(io("could not write the scratch components.xml"))?,
+                Err(err) => tracing::warn!(
+                    path = %manifest.display(),
+                    error = %err,
+                    "the runtime has no components.xml, on disk or built in: the scratch runtime loads the framework alone"
+                ),
+            }
         }
         // The real runtime's install, after any move from where an earlier build put it.
         let install = crate::db::embedded::shared_install_dir(runtime, &runtime.join("db/embedded"));

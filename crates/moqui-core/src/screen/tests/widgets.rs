@@ -814,4 +814,32 @@ fn a_localized_template_link_text_is_each_rows_own() {
             assert_eq!(out.matches(text).count(), 2, "{text} twice in {mode}: {out}");
         }
     }
+    // a server-static template expands it in the browser over each row, the localized pattern's expressions in its
+    // table
+    let guard = crate::screen::statics::ReportGuard::start(true);
+    let location = format!(
+        "{}/src/screen/testdata/Render/Render/RowTemplates.xml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    make_render(&world.factory)
+        .root_screen(location.clone())
+        .screen_path("")
+        .render_mode("qvt")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"));
+    let report = guard.finish();
+    let def = crate::screen::ScreenFacade::of(&world.factory)
+        .screen_def(&world.factory, &location)
+        .unwrap();
+    let template = def
+        .generated()
+        .static_template("")
+        .unwrap_or_else(|| panic!("no template: {report:?}"));
+    assert!(
+        template
+            .html
+            .contains("ec.resource.expand('RowNameTemplate',{'id':()=&gt;(id),'name':()=&gt;(name)})"),
+        "{}",
+        template.html
+    );
 }

@@ -47,7 +47,7 @@ fn a_status_bars_shortcuts_are_status_and_key_pairs() {
             Some(("OrderApproved", "a")),
             Some(("OrderCompleted", " F ")),
             None,
-            None
+            Some(("nokey", ""))
         ]
     );
     assert_eq!(pairs(" "), Vec::<Option<(&str, &str)>>::new());

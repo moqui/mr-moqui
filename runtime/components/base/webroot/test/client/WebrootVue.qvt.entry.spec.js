@@ -52,9 +52,18 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', bubbles: true, cancelable: true })); return true })
         page.waitFor(() => !!document.getElementById('bp-body'))
         escape()
-        page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', shiftKey: true, bubbles: true, cancelable: true })); return true })
+        // under Caps Lock the letter and the Shift key decide, so Caps Lock changes no key: B typed is b, and a g chord is g
+        page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', modifierCapsLock: true, bubbles: true, cancelable: true })); return true })
         page.waitFor(() => !!document.getElementById('low-body'))
+        assert.equal(page.evaluate(() => !!document.getElementById('bp-body')), false)
         escape()
+        page.evaluate(() => {
+            window.chords = [];
+            moqui.keymap.registerScope("global", [{ keys: "g o", label: "Orders", run: () => { chords.push("g o"); } }]);
+            ["G", "O"].forEach((key) => document.dispatchEvent(new KeyboardEvent('keydown', { key, modifierCapsLock: true, bubbles: true, cancelable: true })));
+            return true;
+        })
+        assert.deepEqual(page.evaluate(() => chords), ["g o"])
         assert.equal(dialogs(), 0)
         // the status bar's button: its key presses it, which posts the status
         page.keyboard.press("a")
@@ -63,7 +72,15 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         // _openDialog in the screen's query opens the dialog it names as it is made
         page.evaluate(() => { vm.currentParameters = { _openDialog: 'ReviewDialog' }; vm.asked = true; return true })
         page.waitFor(() => !!document.getElementById('review-body'))
+        // once open, the parameter leaves the page's URL, so the page made again (a reload) does not open it again
+        page.waitFor(() => !('_openDialog' in vm.currentParameters))
         escape()
+        page.evaluate(() => { vm.asked = false; return true })
+        page.waitFor(() => !document.querySelector('[data-dialog-id="ReviewDialog"]'))
+        page.evaluate(() => { vm.asked = true; return true })
+        page.waitFor(() => !!document.querySelector('[data-dialog-id="ReviewDialog"]'))
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 300)))
+        assert.equal(dialogs(), 0, "a reload after closing does not open it again")
         // a box opens as the user left it on this screen
         assert.equal(page.evaluate(() => !!document.querySelector('#more-body') && document.querySelector('#more-body').offsetParent !== null), false)
         page.evaluate(() => { document.querySelector('#MoreBox .m-box-toggle').click(); return true })

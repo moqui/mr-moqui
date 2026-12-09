@@ -287,7 +287,8 @@ shortcut on one never acts, and neither does one typed in a text field. `moqui l
 acts: not one character, on a key a client keeps (`moqui_lib::shortcut::RESERVED`), in a form-list row (left out), or the
 second of a key in its scope. The same in both schemes. A key is the character the terminal sends: Shift+b and Caps Lock
 with b are `B` (a terminal that reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same
-way), as the browser matches them. A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
+way). The browser differs under Caps Lock, where it reads the letter and the Shift key, so Caps Lock changes no key there
+(Qvt-Client, Keys); what Shift does with Caps Lock to the character a terminal sends is the system's. A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
 to that key.
 
 **Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`

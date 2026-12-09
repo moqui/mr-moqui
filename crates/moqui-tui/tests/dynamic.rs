@@ -725,4 +725,15 @@ fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
     session.navigate("/order?_openDialog=ReviewDialog", true);
     session.run_now(&link);
     assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    // an entry row's answer that opens a dialog leaves the cursor in the dialog, not behind it in the row's field
+    press(&mut session, &link, Key::Escape);
+    let mut added = TransitionOutcome::saved("");
+    added.screen_url = "/order".to_string();
+    added.parameters = map(&[("_openDialog", "ReviewDialog")]);
+    link.answer_transition("/order/add", added);
+    focus(&mut session, &link, "ER.add");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    assert_eq!(session.focus_id(), "RF.post");
 }

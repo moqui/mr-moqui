@@ -281,18 +281,19 @@ What the Marble record passes ran into (batch `fw4`, Dec 9, 2026), each reproduc
 - **A dialog's key, and Caps Lock.** In a real page (`WebrootVue.qvt.entry.spec.js`, and once in the real shell on a probe
   gallery screen) a `dynamic-dialog`'s key and a `container-dialog`'s key in a section of a tab panel open their dialogs: the
   macros and the components were right. What failed was the match: `keymap.matches` asked `shiftKey` for a capital, so a key
-  event of `B` with no Shift (an automation's, or Caps Lock) never pressed `B`, and under Caps Lock the small `b` fired
-  instead. The rule now: a letter typed alone is the character typed (`KeyboardEvent.key`), as the terminal reads it; Shift
-  or Caps Lock make the capital, both the small letter; with Ctrl, Alt or Cmd the Shift key counts as before. It holds for
-  every binding (a `g` chord under Caps Lock is `G`, which is not `g`), as in the terminal. The terminal already matched the
-  character; a terminal that reports keys as `CSI u` now has its Shift and Caps Lock bits read the same way
-  (`decode::take_kitty`). The `x` that "did not open Close" did not reproduce: a page whose form has a `focus-field` starts
+  event of `B` with no Shift (an automation's) never pressed `B`. The rule now (after review): a letter typed alone with Caps
+  Lock off is the character typed (`KeyboardEvent.key`); with Caps Lock on (`getModifierState`) the letter and the Shift key
+  decide, as before, so Caps Lock changes no key (`g` chords and the row keys act, Caps Lock with b is `b`); with Ctrl, Alt
+  or Cmd the Shift key counts. The terminal reads the character its terminal sends (Caps Lock with b is `B` there); one that
+  reports keys as `CSI u` has its Shift and Caps Lock bits read that way (`decode::take_kitty`). The `x` that "did not open Close" did not reproduce: a page whose form has a `focus-field` starts
   with the focus in that field, where a screen key is typed into the field (documented under Keys).
 - **`_openDialog`.** The browser opened a dialog named by `_openDialog` only from the server-merged macros (`open-dialog`);
   a server-static screen's template holds no request data, so Edit Supplier's `?_openDialog=BuyingProfileDialog` opened
   nothing. `m-container-dialog` and `m-dynamic-dialog` now open when the screen's query (`mScreen`, else the page's
-  `currentParameters`) names their id (`moqui.openDialogAsked`). The terminal opens the named dialog when a screen is gone to
-  with it (a transition's answer, a link), not on its reloads (`level_reply`).
+  `currentParameters`) names their id (`moqui.openDialogAsked`); once open, the parameter leaves the page's URL
+  (`moqui.openDialogDone`, `replaceState`), so a reload does not open it again. The terminal opens the named
+  dialog when a screen is gone to with it (a transition's answer, a link), not on its reloads (`level_reply`), and then
+  leaves the cursor in the dialog rather than an entry row's field.
 - **Keep-open reset.** The form started again after a keep-open save showed Required on its emptied fields: the rules ran
   on the change. `keepOpen.submitted` calls the form's `resetValidation` once the fields are drawn.
 - **focus-field after a submit.** The browser focused a form's `focus-field` on every mount (so a reload by another form,
@@ -322,7 +323,9 @@ What the Marble record passes ran into (batch `fw4`, Dec 9, 2026), each reproduc
 - **A list link's text that is a localized template** (Marble's Find Asset Product column, `text="ProductNameTemplate"`)
   showed the first row's text on every row in qvt and html: the macros cache the texts with no `${` per render, and this one
   has its `${}` in the LocalizedMessage. `xc` now expands per row a text whose localization holds `${`. Followed and
-  disabled links alike (the stock batch saw it on disabled ones).
+  disabled links alike (the stock batch saw it on disabled ones). A server-static template showed the pattern itself
+  (`ec.l10n.localize`): such a text is now `ec.resource.expand` with the localized pattern's expressions in its table
+  (`ScreenQvtStatic.js` `exp`; the pattern of the locale the template is built in, and the catalog's in the browser).
 - **The terminal pass** (added to the batch): a blank `display text=" "` between a cell's links added a line to every row
   (`$addPart` trims); a `field-row-big`'s title is drawn as its row's label (a text node first in the row); `moqui lint
   --screens` puts the browser-only parts of `template/` screen files (section-include targets) on the TUI worklist.
@@ -352,4 +355,7 @@ template's worklist part), `moqui-host` `test_cmd::fixture::tests::the_scratch_r
 
 - A form-list's `focus-field`, and the focus of its `last-row-field` add row after a save.
 - The browser's screen keys do not act while the focus is in a text field, which a `focus-field` puts it in on load.
-- Under Caps Lock the lower-case bindings (`g` chords, the row keys) need Caps Lock off, in both clients.
+- In the terminal, Caps Lock with a letter is its capital (the character the terminal sends), where the browser keeps the
+  letter; a `g` chord there needs Caps Lock off.
+- The box memory is keyed by the page's path (the leaf screen), not the screen that holds the box: a record header's box
+  is remembered per subscreen of the record.

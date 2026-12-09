@@ -1822,6 +1822,8 @@
             if (!key) return;
             try {
                 const map = boxMemory.read();
+                // last in the order, so the latest 500 are kept
+                delete map[key];
                 map[key] = !!open;
                 const keys = Object.keys(map);
                 // the latest 500 boxes
@@ -2067,6 +2069,20 @@
         const params = (vm && vm.mScreen && vm.mScreen.parameters) || (vm && vm.$root && vm.$root.currentParameters) || {};
         return !!(vm && vm.id) && params._openDialog === vm.id;
     };
+    // Once the dialog the page's query names is open, the parameter leaves the page's URL (replaceState, as a peeked row's
+    // peekId is written), so a reload of the page, the shell's or the browser's, does not open it again (the terminal opens it
+    // only when the screen is gone to). A dynamic container's own URL keeps it.
+    moqui.openDialogDone = (vm) => {
+        const rootVm = vm && vm.$root;
+        if (!vm || !vm.id || !rootVm || !rootVm.currentParameters || rootVm.currentParameters._openDialog !== vm.id) return false;
+        if (vm.mScreen && vm.mScreen.containerId) return false;
+        const params = Object.assign({}, rootVm.currentParameters);
+        delete params._openDialog;
+        rootVm.currentParameters = params;
+        if (root.history && root.history.replaceState && rootVm.currentLinkUrl) root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
+        if (rootVm.rememberHistory) rootVm.rememberHistory();
+        return true;
+    };
 
     // A container-dialog is a container of the root by its id (addContainer), so a form's background-hide-id (submit-hide-id) naming
     // it closes it; its content is the page's, so reload and load do nothing. tooltip is the button's (and the slot button's).
@@ -2093,7 +2109,10 @@
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
-            if (this.openDialog || moqui.openDialogAsked(this)) this.isShown = true;
+            if (this.openDialog || moqui.openDialogAsked(this)) {
+                this.isShown = true;
+                this.$nextTick(() => moqui.openDialogDone(this));
+            }
         },
         beforeUnmount() {
             keepOpen.leaving(this);
@@ -2200,7 +2219,10 @@
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
-            if (this.openDialog || moqui.openDialogAsked(this)) this.isShown = true;
+            if (this.openDialog || moqui.openDialogAsked(this)) {
+                this.isShown = true;
+                this.$nextTick(() => moqui.openDialogDone(this));
+            }
         },
         beforeUnmount() {
             keepOpen.leaving(this);
@@ -2599,14 +2621,14 @@
         reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
         // another screen: forms focus their field as they are drawn
         navigate() { formFocus.submitted = null; formFocus.reloaded = 0; },
-        // Whether a form drawn now focuses its focus-field: the one just submitted, once; else none for a while after a
-        // submit or a reload in place; else yes.
+        // Whether a form drawn now focuses its focus-field: the one just submitted, once; one a dynamic container or dialog
+        // loads (its own screen, drawn on the user's asking); else none for a while after a reload in place; else yes.
         drawn(vm, now) {
             const at = now === undefined ? Date.now() : now;
             const done = formFocus.submitted && at - formFocus.submitted.at <= formFocus.MS ? formFocus.submitted : null;
             const key = formFocus.key(vm);
             if (done && key && done.form === key) { formFocus.submitted = null; return true; }
-            if (done) return false;
+            if (vm && vm.mScreen && vm.mScreen.containerId) return true;
             return !(formFocus.reloaded && at - formFocus.reloaded <= formFocus.MS);
         },
         // The element to focus for a field name in a form element: a control of that name that is shown (a drop-down's name is
@@ -2636,7 +2658,7 @@
         // a dialog that closes when a form in it submits without errors and has no submit-hide-id (the shell's quick create), and
         // the wizard whose step this form may be (m-subscreens-wizard: its answer moves the wizard on)
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
-        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null } },
+        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array },
@@ -10092,11 +10114,11 @@
                 return step;
             });
         },
-        // Whether a keydown event is the step. Mod is Ctrl or Cmd. A letter typed alone (no Ctrl, Alt or Cmd) is the
-        // character the keyboard typed, as the terminal reads it: Shift+b and Caps Lock+b are B (Shift+b in a key text, a
-        // capital shortcut), Shift with Caps Lock is b; so a key event of "B" with no Shift (an automation's, or Caps Lock)
-        // is B. With Ctrl, Alt or Cmd, and for a named key, Shift is the Shift key. Other printable characters (? !) are what
-        // the keyboard types with or without it.
+        // Whether a keydown event is the step. Mod is Ctrl or Cmd. A letter typed alone (no Ctrl, Alt or Cmd) with Caps Lock
+        // off is the character typed (KeyboardEvent.key), so a key event of "B" with no Shift (an automation's) is B (Shift+b
+        // in a key text, a capital shortcut); with Caps Lock on, the letter and the Shift key decide, so Caps Lock changes
+        // no key (g is still g, b still b). With Ctrl, Alt or Cmd, and for a named key, Shift is the Shift key. Other
+        // printable characters (? !) are what the keyboard types with or without it.
         matches(step, event) {
             if (!step || !event || String(event.key || "").toLowerCase() !== step.key) return false;
             if (step.mod) { if (!(event.ctrlKey || event.metaKey)) return false; }
@@ -10104,7 +10126,8 @@
             if (!!event.altKey !== step.alt) return false;
             // a letter of any script has a case, which Shift picks
             const letter = step.key.length === 1 && step.key.toUpperCase() !== step.key.toLowerCase();
-            if (letter && keymap.isTyped(step)) return String(event.key) === (step.shift ? step.key.toUpperCase() : step.key);
+            const capsLock = !!(event.getModifierState && event.getModifierState("CapsLock"));
+            if (letter && keymap.isTyped(step) && !capsLock) return String(event.key) === (step.shift ? step.key.toUpperCase() : step.key);
             if ((letter || step.key.length > 1) && !!event.shiftKey !== step.shift) return false;
             return true;
         },
@@ -10545,7 +10568,9 @@
         handle(event, here) {
             const row = listKeys.rowOf(event && event.target);
             if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
-            const key = event.key;
+            // Caps Lock changes no key (moqui.keymap.matches): J is j
+            const capsLock = !!(event.getModifierState && event.getModifierState("CapsLock"));
+            const key = capsLock && String(event.key || "").length === 1 ? String(event.key).toLowerCase() : event.key;
             const rows = listKeys.rowsOf(row);
             const at = rows.indexOf(row);
             const go = (index) => (index >= 0 && index < rows.length && index !== at ? listKeys.focus(rows[index]) : false);

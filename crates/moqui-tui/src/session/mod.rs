@@ -2205,8 +2205,8 @@ impl Session {
         if let Some(kept) = back {
             self.focus_back(kept.focus);
         }
-        // a dialog the screen was asked with (`_openDialog`: a transition's answer, a link), opened as the browser opens it;
-        // only when the screen is gone to, not on its reloads, which keep the parameter
+        // a dialog the screen was asked with (`_openDialog`: a transition's answer, a link), opened as the browser
+        // opens it; only when the screen is gone to, not on its reloads, which keep the parameter
         if navigate {
             if let Some(id) = parameters
                 .get("_openDialog")
@@ -2218,7 +2218,8 @@ impl Session {
         }
         // the entry row: the submitted form's focus-field, when its answer was this screen
         if let Some((path, field)) = self.focus_after.take() {
-            if path == self.path() {
+            // not behind a dialog the answer opened (`_openDialog`): the cursor is the dialog's
+            if path == self.path() && matches!(self.scope(), Scope::Main) {
                 if let Some(at) = self.focus.iter().position(|item| item.node == field) {
                     self.focus_at = at;
                 }

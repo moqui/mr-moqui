@@ -453,8 +453,8 @@ fn take_kitty(body: &str, len: usize) -> Take {
         _ => return Take::Skip(len),
     };
     let mut press = apply_mods(key, mods);
-    // a letter typed alone is the character typed, as a plain byte brings it: Shift or Caps Lock (64), not both, is its capital, so
-    // a screen's capital key (`B`) is the same whichever way the terminal sends it
+    // a letter typed alone is the character typed, as a plain byte brings it: Shift or Caps Lock (64), not both, is its
+    // capital, so a screen's capital key (`B`) is the same whichever way the terminal sends it
     if let Key::Char(ch) = press.key {
         if ch.is_ascii_lowercase() && mods & (1 | 64) != 0 && !press.ctrl && !press.alt {
             if (mods & 1 != 0) != (mods & 64 != 0) {

@@ -250,6 +250,11 @@ test("a screen's key clicks its element, last of all the keys, and only in the o
         assert.equal(keymap.matches(keymap.parse("r")[0], key("R")), false);
         assert.equal(keymap.matches(keymap.parse("Mod+Shift+k")[0], key("K", { ctrlKey: true, shiftKey: true })), true);
         assert.equal(keymap.matches(keymap.parse("Mod+k")[0], key("K", { ctrlKey: true })), true);
+        // under Caps Lock the letter and the Shift key decide: G is g, Shift with Caps Lock is the capital
+        const caps = { getModifierState: (name) => name === "CapsLock" };
+        assert.equal(keymap.matches(keymap.parse("g")[0], key("G", caps)), true);
+        assert.equal(keymap.matches(keymap.parse("Shift+r")[0], key("R", caps)), false);
+        assert.equal(keymap.matches(keymap.parse("Shift+r")[0], key("r", Object.assign({ shiftKey: true }, caps))), true);
         // c is the shell's, g starts its chord, a disabled or hidden element has no key, and a text field keeps its typing
         keymap.handle(key("c"), 2000);
         keymap.handle(key("g"), 3000);

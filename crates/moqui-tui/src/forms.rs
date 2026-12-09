@@ -106,7 +106,8 @@ pub struct FormInfo {
     pub dom_id: String,
     /// Its transition is not read-only.
     pub writes: bool,
-    /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this screen.
+    /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
+    /// screen.
     pub focus_field: String,
 }
 

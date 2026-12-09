@@ -13,9 +13,9 @@
  */
 
 //! The screen action keys of `moqui lint --screens` (plans/MR-Upgrade-Framework.md F2): a `shortcut` on a `link`, a
-//! `container-dialog`, a `dynamic-dialog` or a `submit`, or a key of a `status-bar`'s `shortcuts`, that never acts. It is not one character, it takes a key the
-//! clients keep ([`moqui_lib::shortcut::RESERVED`]), it is in a form-list row, where it is left out, or an earlier
-//! element of the same scope (the screen, a dialog, a button menu) has the key.
+//! `container-dialog`, a `dynamic-dialog` or a `submit`, or a key of a `status-bar`'s `shortcuts`, that never acts. It
+//! is not one character, it takes a key the clients keep ([`moqui_lib::shortcut::RESERVED`]), it is in a form-list row,
+//! where it is left out, or an earlier element of the same scope (the screen, a dialog, a button menu) has the key.
 
 use std::collections::BTreeMap;
 
@@ -56,12 +56,18 @@ fn walk(
             if let Some(text) = child.attribute("shortcuts") {
                 for pair in moqui_lib::shortcut::pairs(&text) {
                     match pair {
+                        Some((status, key)) if key.trim().is_empty() => out.push((
+                            child.line(),
+                            format!(
+                                "<status-bar shortcuts=\"{text}\">: {status} has no key (status:key), so it never acts"
+                            ),
+                        )),
                         Some((status, key)) => {
                             check(&child, &format!("status-bar {status}"), key, scope, in_list, seen, out)
                         }
                         None => out.push((
                             child.line(),
-                            format!("<status-bar shortcuts=\"{text}\">: a pair is status:key, so one without a status never acts"),
+                            format!("<status-bar shortcuts=\"{text}\">: a pair with no status never acts (status:key)"),
                         )),
                     }
                 }
