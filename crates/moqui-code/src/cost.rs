@@ -123,7 +123,7 @@ impl Rate {
     }
 }
 
-fn decimal_of(row: &EntityValue, field: &str) -> Option<Decimal> {
+pub(crate) fn decimal_of(row: &EntityValue, field: &str) -> Option<Decimal> {
     row.get(field)
         .filter(|value| !value.is_null())
         .and_then(|value| match value {

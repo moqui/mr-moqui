@@ -24,6 +24,7 @@
 
 pub mod account;
 pub mod automation;
+pub mod budget;
 pub mod change;
 pub mod checkpoint;
 pub mod command;
@@ -142,6 +143,8 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
     }
 }
 
+#[cfg(test)]
+mod budget_tests;
 #[cfg(test)]
 mod cost_compute_tests;
 #[cfg(test)]

@@ -138,9 +138,30 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="heldAmount" type="currency-precise"/>
         <field name="settledAmount" type="currency-precise"/>
         <field name="rateId" type="id"/>
-        <field name="status" type="text-short"><description>held, settled, released</description></field>
+        <field name="budgetIds" type="text-long"><description>Every budget the hold counts against, sorted, one per
+            line (plan 18 §5 rule 5).</description></field>
+        <field name="fenceGeneration" type="number-integer"><description>The dispatch fence the hold binds.</description></field>
+        <field name="status" type="text-short"><description>reserved, dispatched, unknown, settled or released (plan 18
+            §5 rule 12).</description></field>
+        <field name="proofRef" type="text-medium"><description>The final evidence: a provider usage record or proof of
+            no effect.</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="settledDate" type="date-time"/>
+    </entity>
+    <entity entity-name="AgentBudget" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A spend limit for one user, group, project or run in one period (plan 18 §5). Held and settled
+            totals change only under the row lock, in the same transaction as the reservation.</description>
+        <field name="budgetId" type="id" is-pk="true"/>
+        <field name="scopeType" type="text-short"><description>user, group, project or run.</description></field>
+        <field name="scopeId" type="id"/>
+        <field name="currencyUomId" type="id"/>
+        <field name="limitAmount" type="currency-precise"/>
+        <field name="heldAmount" type="currency-precise"/>
+        <field name="settledAmount" type="currency-precise"/>
+        <field name="periodStartDate" type="date-time"/>
+        <field name="periodEndDate" type="date-time"/>
+        <field name="statusId" type="text-short"><description>open, or stopped after a charge over its bound.</description></field>
+        <index name="AGT_BUDGET_SCOPE"><index-field name="scopeType"/><index-field name="scopeId"/></index>
     </entity>
 
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
