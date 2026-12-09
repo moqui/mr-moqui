@@ -263,10 +263,9 @@ mod burn_gpu {
         Err(Error::Device("this binary was not built with burn-vulkan".to_string()))
     }
 
-    /// Metal through wgpu with its MSL compiler: one GPU, `metal:0`, wgpu's default (high performance) adapter, the one
-    /// GPU of Apple silicon. Burn panics when the device has no native MSL (an Apple7 family or newer and an MSL 3.2
-    /// compiler); `shared_gpu` makes that an error. wgpu numbers a Mac's adapters by kind, not as candle's Metal does,
-    /// so `metal:1` is refused rather than naming another GPU than candle's `metal:1`.
+    /// Metal on CubeCL's own Metal runtime: one GPU, `metal:0`, the system's default GPU, the one GPU of Apple
+    /// silicon; a panic opening it is an error (`shared_gpu`). `metal:1` is refused rather than naming another GPU than
+    /// candle's `metal:1`.
     #[cfg(feature = "burn-metal")]
     pub(super) fn metal(ordinal: usize) -> Result<Device> {
         if ordinal > 0 {
@@ -275,10 +274,7 @@ mod burn_gpu {
             )));
         }
         super::shared_gpu(super::Engine::Burn, super::DeviceKind::Metal(ordinal), || {
-            let kind = burn::tensor::DeviceKind::DefaultDevice;
-            let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::metal(
-                kind,
-            )));
+            let device = Device::Burn(crate::tensor::burn_arm::BurnDevice::new(burn::tensor::Device::metal()));
             super::probe(&device).map_err(|e| Error::Device(format!("metal:{ordinal} is not available: {e}")))?;
             Ok(device)
         })

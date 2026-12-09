@@ -644,3 +644,27 @@ fn an_empty_operation_refuses_another_engines_operand() {
     let candle = Tensor::zeros((0, 2), DType::F32, &Device::Cpu).unwrap();
     assert!((&empty + &candle).is_err());
 }
+
+/// A product of a batch of 1 with a transposed rhs (a weight), at f32 and half precision, gives candle's answer: Burn's
+/// main panics on it at half precision on CUDA's TMA routines (tracel-ai/cubek#1310), where the arm multiplies it at
+/// rank 2.
+#[test]
+fn a_product_of_one_batch_with_a_transposed_rhs_runs() {
+    let device = burn();
+    let (m, k, n) = (32, 32, 64);
+    let a: Vec<f32> = (0..m * k).map(|i| ((i * 7 % 23) as f32 - 11.0) / 16.0).collect();
+    let w: Vec<f32> = (0..n * k).map(|i| ((i * 5 % 19) as f32 - 9.0) / 16.0).collect();
+    for dtype in [DType::F32, crate::testdata::half_dtype(&device)] {
+        let on = |d: &Device| {
+            let x = Tensor::from_slice(&a, (1, m, k), d).unwrap().to_dtype(dtype).unwrap();
+            let y = Tensor::from_slice(&w, (1, n, k), d).unwrap().to_dtype(dtype).unwrap();
+            x.matmul(&y.transpose(1, 2).unwrap()).unwrap()
+        };
+        let (want, got) = (on(&Device::Cpu), on(&device));
+        assert_eq!(got.dims(), &[1, m, n]);
+        let bound = if dtype == DType::F32 { 1e-2 } else { 0.25 };
+        for (x, y) in flat(&want).iter().zip(&flat(&got)) {
+            assert!((x - y).abs() <= bound, "{dtype:?}: {y}, candle's {x}");
+        }
+    }
+}

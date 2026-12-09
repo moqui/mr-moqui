@@ -21,7 +21,7 @@ cuda = ["candle-core/cuda", "candle-nn/cuda"]
 accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
 # The Burn engine under the tensor facade (plans/ML-Burn-Engine.md), chosen at run time by `ml@engine`: `burn` is Flex,
 # Burn's CPU backend (its rayon and simd, without which it runs on one thread); `burn-cuda`, `burn-vulkan` and
-# `burn-metal` add CubeCL's CUDA (compiled at run time with NVRTC), Vulkan and Metal (wgpu with its MSL compiler), each
+# `burn-metal` add CubeCL's CUDA (compiled at run time with NVRTC), Vulkan (wgpu's) and Metal (CubeCL's own), each
 # with fusion and the kernel cache on disk (`burn/cubecl` for its directory, under the models location); Metal with
 # autotune too, CUDA and Vulkan without it (BE4: its cached winners fail on other shapes, and tuning each new one stalls
 # a stream). Build options in no package, burn-vulkan recommended for AMD and Intel GPUs (plans/ML-Burn-Engine.md BE5).

@@ -68,6 +68,8 @@ exclude = [
     "runtime/components/test",
     "runtime/components/dev",
     "crates/moqui-desktop",
+    # NOT FOR MASTER: the patched CubeCL checkout (the cubecl patch at the end)
+    "target/upstream",
 ]
 
 [workspace.package]
@@ -542,11 +544,13 @@ candle-nn = { version = "0.11.1", default-features = false }
 # The second engine under moqui-ml's tensor facade (plans/ML-Burn-Engine.md), chosen at run time by ml@engine: Burn's
 # device and the dispatch backend's ops on run-time shapes (burn-backend's op traits on burn-dispatch's tensor, burn-std's
 # data and its block_on for reading it). MIT OR Apache-2.0. Defaults off: moqui-ml's burn, burn-cuda and burn-vulkan
-# features pick Flex (the CPU), CubeCL's CUDA and its Vulkan.
-burn = { version = "=0.22.1", default-features = false, features = ["std"] }
-burn-backend = { version = "=0.22.1", default-features = false, features = ["std"] }
-burn-dispatch = { version = "=0.22.1", default-features = false, features = ["std"] }
-burn-std = { version = "=0.22.1", default-features = false, features = ["std"] }
+# features pick Flex (the CPU), CubeCL's CUDA and its Vulkan. Burn's main by `rev` ahead of its 0.23.0 release, with the
+# CubeCL and CubeK revisions that commit pins (one copy of each in the graph); back to crates.io at 0.23.0. Moving the
+# pin: docs/Build-Test.md, A Burn build.
+burn = { git = "https://github.com/tracel-ai/burn", rev = "38bd0a3e473b3ab3a1bd99dbb2d1cf14e3305a62", default-features = false, features = ["std"] }
+burn-backend = { git = "https://github.com/tracel-ai/burn", rev = "38bd0a3e473b3ab3a1bd99dbb2d1cf14e3305a62", default-features = false, features = ["std"] }
+burn-dispatch = { git = "https://github.com/tracel-ai/burn", rev = "38bd0a3e473b3ab3a1bd99dbb2d1cf14e3305a62", default-features = false, features = ["std"] }
+burn-std = { git = "https://github.com/tracel-ai/burn", rev = "38bd0a3e473b3ab3a1bd99dbb2d1cf14e3305a62", default-features = false, features = ["std"] }
 # Hugging Face tokenizers, as candle-core itself takes it: fancy-regex only, so no Oniguruma (C), and esaxx-rs without its
 # C++ (esaxx_fast off).
 tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
@@ -584,3 +588,10 @@ stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d0
 # and a length read from an update reserves at most 1024 entries up front (SEC-TLS-117); with upstream's #780 cherry-picked,
 # so an update applied out of order no longer stays pending for good
 yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00bb164a0d366fd5a6" }
+
+# NOT FOR MASTER: a local checkout of CubeCL at Burn's pinned revision with its workspace's rusqlite moved from 0.41 to
+# 0.43 (one line), as cubecl-environment's 0.41 (libsqlite3-sys 0.39) and this workspace's 0.43 (0.40) both link
+# `sqlite3` and cargo refuses the lock. Made by: git clone https://github.com/tracel-ai/cubecl target/upstream/cubecl,
+# checkout f2aa7d0c2184342cfe30ff92a7943915182780af, rusqlite "0.41" to "0.43" in its Cargo.toml.
+[patch."https://github.com/tracel-ai/cubecl"]
+cubecl-environment = { path = "target/upstream/cubecl/crates/cubecl-environment" }

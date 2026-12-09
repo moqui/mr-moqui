@@ -248,7 +248,7 @@ platform.
 |---|---|---|
 | AWS-LC (`aws-lc-sys`, through `aws-lc-rs`) | Crypto: rustls (every TLS connection), SSH (russh), certificates (rcgen), WebRTC (str0m), DNSSEC (hickory), DKIM and ARC (mail-auth), and the framework's own signatures | Vetted constant-time C and assembly, the provider rustls defaults to. It is the one crypto library, built once: `deny.toml` refuses ring and a second `aws-lc-sys`, and a dependency that brings either is forked ([Forks](#forks)), pinned or replaced |
 | jemalloc (`tikv-jemallocator`) | The binaries' global allocator, not on MSVC | 5 to 15% off script-heavy rows ([Profiling Round 37](../plans/archive/Profiling.md#round-37-the-allocator-measured-a-proposal-nothing-changed)); the alternatives are C too |
-| SQLite (`rusqlite`, bundled) | The local databases of moqui-client and moqui-browser; not the server | No pure-Rust database matches it yet. Public domain; the browser build compiles it to WebAssembly |
+| SQLite (`rusqlite`, bundled) | The local databases of moqui-client and moqui-browser; in the server only with a Burn GPU backend (CubeCL's kernel cache, [A Burn build](#a-burn-build)) | No pure-Rust database matches it yet. Public domain; the browser build compiles it to WebAssembly |
 | CEF, GTK 4, the system WebViews | The desktop and mobile app shells (Tauri) | A desktop or mobile UI runs on the platform's |
 
 Programs that run as their own processes are not linked and are outside this list: the embedded Postgres, OpenSearch
@@ -378,7 +378,7 @@ More features are in no package; they are build options of any package (`./moq b
 | `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
 | `cuda` | host (`moqui-llm`'s and `moqui-ml`'s `cuda`; includes `ml`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings), `ml@device`) |
 | `burn-vulkan` | host (`moqui-llm`'s and `moqui-ml`'s; includes `burn`) | The Burn engine (`ml@engine` `burn`) on a GPU through Vulkan: the one recommended for AMD and Intel GPUs, which candle has no backend for |
-| `burn`, `burn-cuda`, `burn-metal` | host (`moqui-llm`'s and `moqui-ml`'s; each includes `ml`) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on Metal through wgpu: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
+| `burn`, `burn-cuda`, `burn-metal` | host (`moqui-llm`'s and `moqui-ml`'s; each includes `ml`) | The Burn engine on the CPU (Flex), on CubeCL's CUDA, and on CubeCL's Metal: built and tested, not recommended (candle is faster on those, [ML-Burn-Engine](../plans/ML-Burn-Engine.md) §3) |
 
 #### A CUDA build
 
@@ -411,6 +411,16 @@ float16; Qwen3-TTS does not run at float16 ([ML-Burn-Engine](../plans/ML-Burn-En
   --lib` and the model tests (`--test qwen3_text` and the others; `-- --ignored` for the real models); `cuda` with
   `--features burn-cuda`, whose build needs the CUDA toolkit's `nvcc` on the `PATH`. `scripts/check-packages.sh` lints
   every Burn feature (`burn-cuda` where `nvcc` is).
+- **Burn's main, by `rev`, until its 0.23.0 release.** The root `Cargo.toml` names one commit of
+  [tracel-ai/burn](https://github.com/tracel-ai/burn)'s `main` for `burn`, `burn-backend`, `burn-dispatch` and
+  `burn-std`; CubeCL and CubeK come at the revisions that commit's own `Cargo.toml` pins (its `cubecl*` and `cubek`
+  lines), so the graph has one copy of each, and `deny.toml` allows the three repositories. Moving the pin: pick a
+  commit of `main` whose CI passed; set its hash as the `rev` of the four lines; `cargo update -p burn -p burn-backend
+  -p burn-dispatch -p burn-std`; check that `grep -A2 'name = "cubecl"' Cargo.lock` and `'name = "cubek"'` show the
+  revisions Burn's `Cargo.toml` names at that commit; then the checks above on each GPU, `scripts/check-packages.sh`,
+  and M0b's legs (`tests/m0b.rs`) against [ML-Burn-Engine](../plans/ML-Burn-Engine.md)'s numbers. The lock refuses a
+  CubeCL whose `rusqlite` (its kernel cache's SQLite) is another minor release than the workspace's: both link
+  `sqlite3`. At 0.23.0 the four lines go back to `version = "=0.23.0"` and the `deny.toml` entries go.
 
 #### When a feature is left out
 

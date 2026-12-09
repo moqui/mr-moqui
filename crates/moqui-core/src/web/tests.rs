@@ -781,11 +781,11 @@ fn untrusted_data_is_deserialized_only_into_plain_values_and_fixed_types() {
     // §5, open point 6; the default build links no Burn crate): rmp-serde by Burn's remote backend, burn-dispatch's
     // `remote` feature, which no build turns on (`cargo tree -p moqui-ml --features burn-cuda -i burn-remote` prints
     // nothing); ciborium by Burn's own files, read by Burn alone, never request data (burn-pack's packed models, and on
-    // the GPUs burn-cubecl-fusion's and CubeCL's kernel cache under `<models>/.kernels`). A deserializer any other
-    // crate names fails.
+    // the GPUs burn-cubecl-fusion's and CubeCL's kernel cache under `<models>/.kernels`, cubecl-server reading its
+    // entries' keys). A deserializer any other crate names fails.
     let allowed: &[(&str, &[&str])] = &[
         ("rmp-serde", &["burn-remote"]),
-        ("ciborium", &["burn-pack", "burn-cubecl-fusion", "cubecl-environment"]),
+        ("ciborium", &["burn-pack", "burn-cubecl-fusion", "cubecl-environment", "cubecl-server"]),
     ];
     let dependents = |name: &str| -> Vec<&str> {
         lock.split("[[package]]")

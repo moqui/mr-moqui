@@ -91,6 +91,12 @@ allow-git = [
     "https://github.com/moqui/IronCalc",
     # huskarl, upstream main ahead of its release for jiff 1 (docs/Build-Test.md, Forks)
     "https://github.com/huskarl-rs/huskarl",
+    # Burn, and the CubeCL and CubeK revisions its main pins, upstream's own repositories at a `rev` of Burn's main
+    # ahead of its 0.23.0 release (moqui-ml's Burn engine, a build option; docs/Build-Test.md, A Burn build). Temporary:
+    # back to crates.io, and these entries gone, at 0.23.0.
+    "https://github.com/tracel-ai/burn",
+    "https://github.com/tracel-ai/cubecl",
+    "https://github.com/tracel-ai/cubek",
     "https://github.com/moqui/quickjs-oxide",
     "https://github.com/moqui/rust-mysql-simple",
     # stun-proto and stun-types, held at the fork by [patch.crates-io] (docs/Build-Test.md, Forks)

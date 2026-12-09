@@ -693,8 +693,8 @@ impl BurnTensor {
         let out = match (self.is_float(), max) {
             (true, true) => run(op, || Dispatch::float_argmax(t, dim, BInt::U32))?,
             (true, false) => run(op, || Dispatch::float_argmin(t, dim, BInt::U32))?,
-            (false, true) => run(op, || Dispatch::int_cast(Dispatch::int_argmax(t, dim), BInt::U32))?,
-            (false, false) => run(op, || Dispatch::int_cast(Dispatch::int_argmin(t, dim), BInt::U32))?,
+            (false, true) => run(op, || Dispatch::int_argmax(t, dim, BInt::U32))?,
+            (false, false) => run(op, || Dispatch::int_argmin(t, dim, BInt::U32))?,
         };
         let mut dims = self.dims.clone();
         dims[dim] = 1;
@@ -1339,6 +1339,19 @@ impl BurnTensor {
         self.float_only("matmul")?;
         let mut dims = a[..r - 1].to_vec();
         dims.push(b[r - 1]);
+        // At half precision on CUDA a batch of 1 is multiplied at rank 2: Burn's main (cubek 0.4.0-pre) panics on
+        // CUDA's TMA routines (sm_90 and newer) on a half precision product of rank 3 or more whose batch is 1 and
+        // whose rhs is column-major (a transposed weight), tracel-ai/cubek#1310; the same product of rank 2 runs. Not
+        // at f32, where it runs and rank 2 is slower (an ASR decode step 31 ms against 27 on the RTX 5070 Ti).
+        if r > 2
+            && matches!(self.dtype, DType::BF16 | DType::F16)
+            && a[..r - 2].iter().all(|&d| d == 1)
+            && self.device().is_cuda()
+        {
+            let x = self.reshaped(a[r - 2..].to_vec())?;
+            let y = rhs.reshaped(b[r - 2..].to_vec())?;
+            return x.matmul(&y)?.reshaped(dims);
+        }
         let (x, y) = (self.inner(), rhs.inner());
         BurnTensor::wrap(run("matmul", || Dispatch::float_matmul(x, y))?, dims)
     }
@@ -1526,16 +1539,13 @@ impl BurnTensor {
         self.same_dtype(v, "attention")?;
         self.float_only("attention")?;
         let dims = vec![self.dims[0], self.dims[1], self.dims[2], v.dims[3]];
-        // On a CubeCL GPU Burn takes its separate kernels (the whole score matrix; QK^T made in the input's dtype,
-        // then scaled) with an explicit scale, and on CUDA and Vulkan always when built without autotune, as they are
-        // alone (plans/ML-Burn-Engine.md BE4; a build with Metal's autotune too still takes them, by the scale given
-        // here). There the queries are scaled first and the scale given as 1: the same product, its scores smaller
-        // by the scale (sqrt(head_dim) by default), so a half precision QK^T is less likely to overflow. Elsewhere
-        // (Burn's Metal) the flash kernels, taken with the default scale, are kept only where its accelerated one can
-        // launch: with one length of queries or keys four times the other it needs an f16 instruction CubeCL 0.11.4
-        // lacks on CUDA (the values matmul's k of 32 after a score tile of 8 by 32, or 8 after 32 by 8: "No tile
-        // size is available"), where autotune still picked it (from a decode's fourth key) and Burn passed the launch
-        // error on rather than falling back; on Metal a precaution, not seen there.
+        // Built without autotune (CUDA and Vulkan, plans/ML-Burn-Engine.md BE4) Burn takes its separate kernels (the
+        // whole score matrix; QK^T made in the input's dtype, then scaled); there the queries are scaled first and the
+        // scale given as 1: the same product, its scores smaller by the scale (sqrt(head_dim) by default), so a half
+        // precision QK^T is less likely to overflow. With autotune (Metal) cubek's tile routines take the attention at
+        // any scale; the queries are scaled first there too where one length is four times the other or a scale is
+        // given, as under Burn 0.22.1, whose flash kernel could not launch there on CUDA ("No tile size is
+        // available"; Burn's main runs those shapes, checked on CUDA and Vulkan with autotune 2026-12-09).
         let (sq, skv) = (self.dims[2], k.dims[2]);
         let device = self.device();
         let separate = !self.is_cpu()
@@ -1550,10 +1560,12 @@ impl BurnTensor {
             scale,
             softcap: None,
             is_causal: causal,
+            causal_alignment: burn_std::CausalAlignment::BottomRight,
+            sliding_window: None,
         };
         let (q, k, v) = (q.inner(), k.inner(), v.inner());
         let t = run("attention", || {
-            <Dispatch as ModuleOps<Dispatch>>::attention(q, k, v, None, None, options)
+            <Dispatch as ModuleOps<Dispatch>>::attention(q, k, v, None, None, None, options)
         })?;
         BurnTensor::wrap(t, dims)
     }
