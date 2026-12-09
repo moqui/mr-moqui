@@ -618,6 +618,33 @@ fn thread_rollback() {
                 .collect(),
             absent: turn_two,
         };
+        // the thread view: the owner reads it, the rolled-back turn is marked, each turn has a checkpoint
+        assert_eq!(
+            crate::thread::snapshot(&case.facade, "someone-else", &case.thread).unwrap(),
+            None
+        );
+        let view = crate::thread::snapshot(&case.facade, USER, &case.thread)
+            .unwrap()
+            .unwrap();
+        let runs = view["runs"].as_array().unwrap();
+        assert_eq!(runs[1]["status"], "rolled_back", "{}: {view:#}", case.name);
+        assert!(
+            runs.iter().all(|run| run["checkpoint"]["checkpointId"].is_string()),
+            "{}: {view:#}",
+            case.name
+        );
+        assert_eq!(
+            runs[1]["checkpoint"]["status"], "AgcpRolledBack",
+            "{}: {view:#}",
+            case.name
+        );
+        let hidden = view["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["rolledBack"] == true)
+            .count();
+        assert!(hidden >= 2, "{}: {view:#}", case.name);
         case.finish_with(&["completed", "rolled_back", "completed"], &[], &[], &expected);
     }
 }

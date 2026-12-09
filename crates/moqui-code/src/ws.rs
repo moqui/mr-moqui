@@ -44,7 +44,7 @@ use crate::change::Cursor;
 use crate::command::{self, CommandError};
 use crate::scopes::{method_spec, Grant, Refusal};
 use crate::support::has_permission;
-use crate::{environment, settings, shell};
+use crate::{environment, settings, shell, thread};
 
 /// The most streams one socket holds open.
 pub const MAX_STREAMS: usize = 64;
@@ -111,6 +111,11 @@ type ErrorFrame = Box<dyn Fn(&Value) -> String>;
 
 enum Stream {
     Shell(Cursor),
+    /// One thread: a change for it sends the thread's snapshot again.
+    Thread {
+        thread_id: String,
+        cursor: Cursor,
+    },
 }
 
 /// One socket's state.
@@ -287,6 +292,15 @@ impl Session {
                     .map_err(|err| -> ErrorFrame { Box::new(move |id| command_error_frame(id, &err)) })
             }
             "orchestration.getShellSnapshot" => shell::snapshot(env.facade, &self.user_id).map_err(failed),
+            "orchestration.getThreadSnapshot" => {
+                let thread_id = params
+                    .get("threadId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("p.threadId is text"))?;
+                thread::snapshot(env.facade, &self.user_id, thread_id)
+                    .map_err(failed)?
+                    .ok_or_else(|| -> ErrorFrame { Box::new(|id| error_frame(id, "not_found", "no such thread")) })
+            }
             "settings.getClient" => Ok(Value::Object(settings::client_settings())),
             "settings.updateClient" => {
                 let patch = params
@@ -346,14 +360,41 @@ impl Session {
                 frames.extend(self.read_stream(env, stream_id));
                 frames
             }
+            "orchestration.subscribeThread" => {
+                let Some(thread_id) = params.get("threadId").and_then(Value::as_str) else {
+                    return vec![error_frame(id, "invalid_params", "p.threadId is text")];
+                };
+                match thread::snapshot(env.facade, &self.user_id, thread_id) {
+                    Ok(Some(snapshot)) => {
+                        let sequence = snapshot.get("sequence").and_then(Value::as_i64).unwrap_or(0);
+                        self.streams.insert(
+                            stream_id,
+                            Stream::Thread {
+                                thread_id: thread_id.to_string(),
+                                cursor: Cursor::after(sequence),
+                            },
+                        );
+                        vec![json!({"id": id, "i": {"kind": "snapshot", "snapshot": snapshot}}).to_string()]
+                    }
+                    Ok(None) => vec![error_frame(id, "not_found", "no such thread")],
+                    Err(err) => {
+                        tracing::warn!("agent code: the thread snapshot of {} failed: {err}", self.user_id);
+                        vec![error_frame(id, "failed", FAILED_MESSAGE)]
+                    }
+                }
+            }
             _ => vec![error_frame(id, "unknown_method", "no stream for the method")],
         }
     }
 
     fn read_stream(&mut self, env: &Env<'_>, stream_id: u64) -> Vec<String> {
         let user_id = self.user_id.clone();
-        let Some(Stream::Shell(cursor)) = self.streams.get_mut(&stream_id) else {
-            return Vec::new();
+        let cursor = match self.streams.get_mut(&stream_id) {
+            Some(Stream::Shell(cursor)) => cursor,
+            Some(Stream::Thread { thread_id, cursor }) => {
+                return read_thread(env, &user_id, stream_id, thread_id, cursor);
+            }
+            None => return Vec::new(),
         };
         let mut frames = Vec::new();
         loop {
@@ -384,6 +425,40 @@ impl Session {
     pub fn on_wake(&mut self, env: &Env<'_>) -> Vec<String> {
         let ids: Vec<u64> = self.streams.keys().copied().collect();
         ids.into_iter().flat_map(|id| self.read_stream(env, id)).collect()
+    }
+}
+
+/// The thread stream after a wake: one new snapshot when a change for the thread came, else nothing.
+fn read_thread(env: &Env<'_>, user_id: &str, stream_id: u64, thread_id: &str, cursor: &mut Cursor) -> Vec<String> {
+    let mut touched = false;
+    loop {
+        match cursor.read(env.facade, user_id) {
+            Ok((changes, more)) => {
+                touched |= changes
+                    .iter()
+                    .any(|change| change.conversation_id.as_deref() == Some(thread_id));
+                if !more {
+                    break;
+                }
+            }
+            Err(err) => {
+                tracing::warn!("agent code: the thread stream of {user_id} was not read: {err}");
+                return Vec::new();
+            }
+        }
+    }
+    if !touched {
+        return Vec::new();
+    }
+    match thread::snapshot(env.facade, user_id, thread_id) {
+        Ok(Some(snapshot)) => {
+            vec![json!({"id": stream_id, "i": {"kind": "snapshot", "snapshot": snapshot}}).to_string()]
+        }
+        Ok(None) => vec![json!({"id": stream_id, "end": true}).to_string()],
+        Err(err) => {
+            tracing::warn!("agent code: the thread snapshot of {user_id} failed: {err}");
+            Vec::new()
+        }
     }
 }
 

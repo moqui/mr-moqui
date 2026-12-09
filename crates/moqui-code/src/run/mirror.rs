@@ -40,6 +40,15 @@ use crate::support::{in_tx, int_of, json_text, now_millis, stamp, text_of};
 /// The longest tool result kept in `resultSummary`; the rest is cut.
 pub const RESULT_MAX: usize = 64 * 1024;
 
+/// The stored events that change what the thread view shows; each adds a `thread.activity` change.
+const VIEW_EVENTS: &[&str] = &[
+    "part.done",
+    "reasoning.done",
+    "tool.call",
+    "tool.result",
+    "approval.requested",
+];
+
 /// The run that a session's events belong to.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunTarget {
@@ -258,6 +267,19 @@ fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) 
                 project_id: None,
                 user_id: Some(target.user_id.clone()),
                 payload: json!({"runId": target.run_id, "threadId": target.conversation_id, "status": next}),
+            },
+        )?;
+    } else if VIEW_EVENTS.contains(&event_type) {
+        // the thread view reads the thread again on this change
+        change::append(
+            facade,
+            &ChangeSpec {
+                change_type: "thread.activity".into(),
+                conversation_id: Some(target.conversation_id.clone()),
+                project_id: None,
+                user_id: Some(target.user_id.clone()),
+                payload: json!({"runId": target.run_id, "threadId": target.conversation_id,
+                                "eventType": event_type, "eventSeq": seq}),
             },
         )?;
     }

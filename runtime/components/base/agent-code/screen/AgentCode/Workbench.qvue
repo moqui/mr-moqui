@@ -1,0 +1,310 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Workbench, PoC subset (plans 11-PoC section 5.7), served by Workbench.xml in the qvue render mode. One socket to
+    /agentws carries all of it:
+    | Part | Frames |
+    |---|---|
+    | Thread list | orchestration.subscribeShell: a snapshot, then a change; a change makes the list read the snapshot again |
+    | Thread view | orchestration.subscribeThread: a snapshot, and a new one after each change of the thread |
+    | Actions | orchestration.dispatchCommand: thread.create, message.dispatch (send, queue, steer), run.interrupt,
+    |         | runtime-request.respond, checkpoint.rollback |
+    The server owns the queue and the dispatch mode (plan 13 C11): the composer only names the mode. A rolled-back turn's
+    messages are hidden, as T3 drops a reverted turn. The socket reconnects after a close, with a growing wait. -->
+<template><div class="m-code-workbench row no-wrap" style="height: calc(100vh - 120px); min-height: 400px">
+    <div class="column no-wrap q-pr-sm" style="width: 260px; border-right: 1px solid var(--m-border, rgba(127,127,127,.25))">
+        <div class="row items-center q-mb-sm">
+            <div class="text-subtitle2 col">{{t('Threads')}}</div>
+            <q-btn dense flat no-caps icon="sym_o_add" :label="t('New')" id="CodeNewThread" @click="newOpen = true"></q-btn>
+        </div>
+        <q-list dense class="col scroll" id="CodeThreadList">
+            <q-item v-for="thread in threads" :key="thread.id" clickable :active="thread.id === threadId" @click="open(thread.id)">
+                <q-item-section>
+                    <q-item-label lines="1">{{thread.title}}</q-item-label>
+                    <q-item-label caption lines="1">{{thread.modelSelection ? thread.modelSelection.instanceId : ''}}</q-item-label>
+                </q-item-section>
+            </q-item>
+            <q-item v-if="!threads.length"><q-item-section class="m-muted">{{t('No threads yet.')}}</q-item-section></q-item>
+        </q-list>
+        <div class="text-caption m-muted" id="CodeSocketState">{{socketLabel}}</div>
+    </div>
+
+    <div class="col column no-wrap q-pl-md" v-if="view">
+        <div class="row items-center q-mb-sm">
+            <div class="text-h6 col ellipsis" id="CodeThreadTitle">{{view.thread ? view.thread.title : threadId}}</div>
+            <q-btn v-if="activeRun" dense flat no-caps color="negative" icon="sym_o_stop" :label="t('Interrupt')" id="CodeInterrupt"
+                @click="interrupt"></q-btn>
+            <q-btn v-if="rollbackTargets.length" dense flat no-caps icon="sym_o_undo" :label="t('Roll back')" id="CodeRollback">
+                <q-menu><q-list dense>
+                    <q-item v-for="target in rollbackTargets" :key="target.turns" clickable v-close-popup @click="rollback(target.turns)">
+                        <q-item-section>{{t('To after turn')}} {{target.ordinal}}</q-item-section>
+                    </q-item>
+                </q-list></q-menu>
+            </q-btn>
+        </div>
+
+        <div class="col scroll q-pr-sm" ref="scroller" id="CodeThreadView">
+            <div v-for="turn in turns" :key="turn.runId" class="q-mb-md" :data-run="turn.runId" :data-status="turn.status">
+                <div v-for="message in turn.messages" :key="message.messageId" class="q-mb-xs">
+                    <div v-for="(part, index) in message.parts" :key="index">
+                        <div v-if="message.role === 'user'" class="m-code-user q-pa-sm rounded-borders"
+                            style="background: var(--m-surface-variant, rgba(127,127,127,.12)); white-space: pre-wrap">{{part.text}}</div>
+                        <q-expansion-item v-else-if="part.kind === 'reasoning'" dense dense-toggle :label="t('Reasoning')"
+                            header-class="text-caption m-muted"><div class="text-caption q-pa-sm" style="white-space: pre-wrap">{{part.text}}</div></q-expansion-item>
+                        <div v-else-if="part.kind === 'text'" class="m-code-assistant q-pa-sm" style="white-space: pre-wrap">{{part.text}}</div>
+                    </div>
+                </div>
+                <q-expansion-item v-for="tool in turn.tools" :key="tool.toolCallId" dense dense-toggle class="m-code-tool"
+                    :data-status="tool.status" :icon="toolIcon(tool.status)" :label="tool.name" :caption="toolCaption(tool)">
+                    <pre class="text-caption q-pa-sm q-ma-none" style="white-space: pre-wrap">{{pretty(tool.input)}}</pre>
+                    <pre v-if="tool.result" class="text-caption q-pa-sm q-ma-none m-muted" style="white-space: pre-wrap">{{tool.result}}</pre>
+                </q-expansion-item>
+                <q-card v-for="approval in turn.pending" :key="approval.approvalId" flat bordered class="q-my-sm m-code-approval"
+                    :id="'CodeApproval_' + approval.approvalId">
+                    <q-card-section class="q-pb-xs">
+                        <div class="text-subtitle2">{{t('The agent asks to run')}} {{approval.target}}</div>
+                        <pre class="text-caption q-ma-none" style="white-space: pre-wrap">{{pretty(approval.input)}}</pre>
+                    </q-card-section>
+                    <q-card-actions>
+                        <q-btn dense unelevated no-caps color="primary" :label="t('Allow')" @click="respond(approval, 'allow')"></q-btn>
+                        <q-btn dense unelevated no-caps class="m-btn-tonal" :label="t('Allow for the session')"
+                            @click="respond(approval, 'allowForSession')"></q-btn>
+                        <q-btn dense flat no-caps color="negative" :label="t('Deny')" @click="respond(approval, 'deny')"></q-btn>
+                    </q-card-actions>
+                </q-card>
+                <div class="text-caption m-muted">
+                    {{t('Turn')}} {{turn.ordinal}} · {{statusLabel(turn.status)}}
+                    <span v-if="turn.checkpoint && turn.checkpoint.files"> · {{turn.checkpoint.files}} {{t('files')}}
+                        +{{turn.checkpoint.additions}} −{{turn.checkpoint.deletions}}</span>
+                    <q-btn v-if="turn.status === 'queued'" dense flat no-caps size="sm" :label="t('Cancel')" @click="cancelQueued(turn.runId)"></q-btn>
+                </div>
+            </div>
+            <div v-if="!turns.length" class="m-muted q-pa-md">{{t('Send a message to start.')}}</div>
+        </div>
+
+        <div class="q-pt-sm" id="CodeComposer">
+            <q-input v-model="draft" type="textarea" autogrow outlined dense :placeholder="t('Message')" id="CodeComposerText"
+                @keydown.enter.exact.prevent="send(null)"></q-input>
+            <div class="row q-gutter-sm q-mt-xs items-center">
+                <q-btn dense unelevated no-caps color="primary" :label="activeRun ? t('Steer') : t('Send')" :disable="!draft.trim()"
+                    id="CodeSend" @click="send(activeRun ? 'steer_active' : 'start_immediately')"></q-btn>
+                <q-btn v-if="activeRun" dense unelevated no-caps class="m-btn-tonal" :label="t('Queue')" :disable="!draft.trim()"
+                    id="CodeQueue" @click="send('queue_after_active')"></q-btn>
+                <div class="col text-caption text-negative" id="CodeError">{{error}}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col flex flex-center m-muted" v-else>{{threadId ? t('Loading the thread…') : t('Pick a thread or start a new one.')}}</div>
+
+    <q-dialog v-model="newOpen">
+        <q-card style="min-width: 320px" id="CodeNewThreadDialog">
+            <q-card-section class="text-subtitle1">{{t('New thread')}}</q-card-section>
+            <q-card-section class="q-gutter-sm">
+                <q-input v-model="newThread.title" dense outlined :label="t('Title')"></q-input>
+                <q-input v-model="newThread.projectId" dense outlined :label="t('Project')"></q-input>
+                <q-select v-model="newThread.instanceId" dense outlined emit-value map-options :label="t('Agent')"
+                    :options="[{label: 'Codex', value: 'codex'}, {label: 'Claude', value: 'claudeAgent'}]"></q-select>
+                <q-input v-model="newThread.model" dense outlined :label="t('Model')"></q-input>
+            </q-card-section>
+            <q-card-actions align="right">
+                <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
+                <q-btn unelevated no-caps color="primary" :label="t('Create')" @click="createThread"></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+</div></template>
+
+<script>
+const PROTOCOL = 1;
+const SHELL_STREAM = 1;
+const THREAD_STREAM = 2;
+const ENDED = ['completed', 'interrupted', 'failed', 'cancelled', 'limited'];
+
+function newId(prefix) {
+    const random = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
+    return (prefix + random).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40);
+}
+
+module.exports = {
+    inject: { mScreen: { default: null } },
+    data() {
+        return {
+            socket: null, socketState: 'closed', retries: 0, nextId: 10, pending: {},
+            threads: [], threadId: null, view: null, draft: '', error: '',
+            newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default' },
+            shellTimer: null, closing: false
+        };
+    },
+    computed: {
+        socketLabel() { return this.socketState === 'open' ? this.t('Connected') : this.t('Connecting…'); },
+        turns() {
+            if (!this.view) return [];
+            const byRun = {};
+            const turns = (this.view.runs || []).filter(run => run.status !== 'rolled_back').map(run => {
+                const turn = Object.assign({ messages: [], tools: [], pending: [] }, run);
+                byRun[run.runId] = turn;
+                return turn;
+            });
+            (this.view.messages || []).forEach(message => {
+                if (!message.rolledBack && byRun[message.runId]) byRun[message.runId].messages.push(message);
+            });
+            (this.view.tools || []).forEach(tool => { if (byRun[tool.runId]) byRun[tool.runId].tools.push(tool); });
+            (this.view.approvals || []).forEach(approval => {
+                if (approval.status === 'pending' && byRun[approval.runId]) byRun[approval.runId].pending.push(approval);
+            });
+            return turns;
+        },
+        activeRun() {
+            return this.turns.find(turn => !ENDED.includes(turn.status) && turn.status !== 'queued') || null;
+        },
+        // the ended turns to roll back to: "after turn N" drops every ended turn after it
+        rollbackTargets() {
+            if (this.activeRun) return [];
+            const ended = this.turns.filter(turn => turn.status === 'completed' || turn.status === 'interrupted');
+            const targets = [];
+            for (let keep = ended.length - 1; keep >= 0; keep--) {
+                targets.push({ ordinal: ended[keep].ordinal, turns: ended.length - 1 - keep });
+            }
+            return targets.filter(target => target.turns > 0);
+        }
+    },
+    watch: {
+        turns() { this.$nextTick(() => { const el = this.$refs.scroller; if (el) el.scrollTop = el.scrollHeight; }); }
+    },
+    mounted() {
+        const parameters = this.mScreen ? this.mScreen.parameters : {};
+        this.threadId = parameters.threadId || null;
+        this.connect();
+    },
+    beforeUnmount() { this.shutdown(); },
+    beforeDestroy() { this.shutdown(); },
+    methods: {
+        t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+        pretty(value) { return value == null ? '' : (typeof value === 'string' ? value : JSON.stringify(value, null, 2)); },
+        toolIcon(status) {
+            return { completed: 'sym_o_check', failed: 'sym_o_error', interrupted: 'sym_o_block' }[status] || 'sym_o_progress_activity';
+        },
+        toolCaption(tool) { return this.statusLabel(tool.status); },
+        statusLabel(status) {
+            return this.t({ completed: 'Completed', interrupted: 'Interrupted', failed: 'Failed', cancelled: 'Cancelled',
+                queued: 'Queued', waiting: 'Waiting for you', running: 'Running', limited: 'Limited' }[status] || status);
+        },
+        shutdown() {
+            this.closing = true;
+            clearTimeout(this.shellTimer);
+            if (this.socket) this.socket.close();
+        },
+        connect() {
+            const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const socket = new WebSocket(scheme + '//' + window.location.host + '/agentws?protocol=' + PROTOCOL);
+            this.socket = socket;
+            socket.onopen = () => { this.socketState = 'open'; this.retries = 0; };
+            socket.onmessage = event => this.onFrame(JSON.parse(event.data));
+            socket.onclose = () => {
+                this.socketState = 'closed';
+                Object.values(this.pending).forEach(p => p.reject(new Error(this.t('The connection closed.'))));
+                this.pending = {};
+                if (this.closing) return;
+                // a growing wait before the next try, at most 30 s
+                const wait = Math.min(30000, 1000 * Math.pow(2, this.retries++));
+                setTimeout(() => { if (!this.closing) this.connect(); }, wait);
+            };
+        },
+        onFrame(frame) {
+            if (frame.hello) {
+                this.frame({ id: SHELL_STREAM, m: 'orchestration.subscribeShell', p: {}, s: true });
+                if (this.threadId) this.subscribeThread();
+                return;
+            }
+            if (frame.ping != null) { this.frame({ pong: frame.ping }); return; }
+            if (frame.id === SHELL_STREAM && frame.i) { this.onShell(frame.i); return; }
+            if (frame.id === THREAD_STREAM) {
+                if (frame.i && frame.i.kind === 'snapshot' && frame.i.snapshot.thread
+                        && frame.i.snapshot.thread.id === this.threadId) this.view = frame.i.snapshot;
+                if (frame.e) this.error = frame.e.message;
+                return;
+            }
+            const waiter = this.pending[frame.id];
+            if (!waiter) return;
+            delete this.pending[frame.id];
+            if (frame.e) waiter.reject(new Error(frame.e.message)); else waiter.resolve(frame.r);
+        },
+        onShell(item) {
+            if (item.kind === 'snapshot') { this.threads = item.snapshot.threads || []; return; }
+            // a change: read the list again, once for a burst
+            clearTimeout(this.shellTimer);
+            this.shellTimer = setTimeout(() => {
+                this.request('orchestration.getShellSnapshot', {}).then(snapshot => { this.threads = snapshot.threads || []; })
+                    .catch(() => {});
+            }, 250);
+        },
+        frame(object) { if (this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify(object)); },
+        request(method, params) {
+            return new Promise((resolve, reject) => {
+                if (!this.socket || this.socket.readyState !== 1) { reject(new Error(this.t('Not connected.'))); return; }
+                const id = this.nextId++;
+                this.pending[id] = { resolve, reject };
+                this.frame({ id, m: method, p: params });
+            });
+        },
+        command(type, fields) {
+            this.error = '';
+            const command = Object.assign({ type, commandId: newId('web-') }, fields);
+            return this.request('orchestration.dispatchCommand', { command })
+                .catch(err => { this.error = err.message; throw err; });
+        },
+        subscribeThread() {
+            this.frame({ id: THREAD_STREAM, cancel: true });
+            this.view = null;
+            this.frame({ id: THREAD_STREAM, m: 'orchestration.subscribeThread', p: { threadId: this.threadId }, s: true });
+        },
+        open(threadId) {
+            if (threadId === this.threadId) return;
+            this.threadId = threadId;
+            this.error = '';
+            const url = new URL(window.location.href);
+            url.searchParams.set('threadId', threadId);
+            window.history.replaceState(window.history.state, '', url.toString());
+            this.subscribeThread();
+        },
+        createThread() {
+            const threadId = newId('t-');
+            const fields = {
+                threadId, title: this.newThread.title || this.t('New thread'),
+                modelSelection: { instanceId: this.newThread.instanceId, model: this.newThread.model || 'default' }
+            };
+            if (this.newThread.projectId) fields.projectId = this.newThread.projectId;
+            this.command('thread.create', fields).then(() => { this.newOpen = false; this.open(threadId); }).catch(() => {});
+        },
+        send(mode) {
+            const text = this.draft.trim();
+            if (!text || !this.threadId) return;
+            const fields = { threadId: this.threadId, text };
+            if (mode) fields.dispatchMode = mode;
+            this.command('message.dispatch', fields).then(() => { this.draft = ''; }).catch(() => {});
+        },
+        interrupt() {
+            if (this.activeRun) this.command('run.interrupt', { threadId: this.threadId, runId: this.activeRun.runId }).catch(() => {});
+        },
+        cancelQueued(runId) { this.command('queued-run.cancel', { runId }).catch(() => {}); },
+        respond(approval, decision) {
+            this.command('runtime-request.respond', { threadId: this.threadId, requestId: approval.approvalId, decision }).catch(() => {});
+        },
+        rollback(turns) {
+            this.$q.dialog({ title: this.t('Roll back?'), cancel: true, persistent: true,
+                message: this.t('The work root files and the agent thread go back. The later turns are hidden.') })
+                .onOk(() => this.command('checkpoint.rollback', { threadId: this.threadId, turnCount: turns }).catch(() => {}));
+        }
+    }
+};
+</script>

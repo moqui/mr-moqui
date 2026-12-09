@@ -245,6 +245,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             }
         }
     };
+    // only this thread's own runs hold the queue: a subagent's run is in its own thread and never does (plan NC-1)
     let active = runs(call, ACTIVE)?;
     let active_id = active.first().and_then(|row| text_of(row, "runId"));
     let queued = runs(call, &[QUEUED])?;

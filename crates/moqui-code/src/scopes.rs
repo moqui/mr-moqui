@@ -183,6 +183,8 @@ pub const METHODS: &[MethodSpec] = &[
     method("orchestration.dispatchCommand", Scope::Operate),
     method("orchestration.getShellSnapshot", Scope::Read),
     stream("orchestration.subscribeShell", Scope::Read),
+    method("orchestration.getThreadSnapshot", Scope::Read),
+    stream("orchestration.subscribeThread", Scope::Read),
     method("settings.getClient", Scope::Read),
     method("settings.updateClient", Scope::Settings),
     method("settings.getServer", Scope::Read),
