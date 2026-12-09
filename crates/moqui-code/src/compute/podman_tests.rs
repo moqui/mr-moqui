@@ -359,3 +359,203 @@ fn podman_collect_removes_unrecorded_containers() {
     cleanup(&adapter, &root);
     assert!(adapter.role_pid(&h1, Role::Agent).is_err());
 }
+
+/// Start a session with the default spec on a fresh allocation.
+fn started(adapter: &PodmanAdapter, allocation: &str, session: &str) -> (super::StorageHandle, SessionHandle) {
+    let store = adapter.prepare(&spec(allocation)).unwrap();
+    let handle = adapter.start(session, 1, &store, &SessionSpec::default()).unwrap();
+    (store, handle)
+}
+
+#[test]
+fn en_conf_podman_restart_settles_and_stops_exactly() {
+    let Some((root, adapter)) = fixture("restart") else {
+        return;
+    };
+    let (store, handle) = started(&adapter, "al1", "e1");
+    // a lost reply replays; another digest is refused
+    let long = sh("sp1", Role::Work, "echo up; exec sleep 300");
+    let first = adapter.exec(&handle, &long).unwrap();
+    assert_eq!(adapter.exec(&handle, &long).unwrap(), first);
+    let changed = sh("sp1", Role::Work, "echo other");
+    assert!(matches!(adapter.exec(&handle, &changed), Err(AdapterError::Changed(_))));
+    // the host restarts with the spawn running
+    adapter.crash();
+    let mut config = PodmanConfig::new(&format!("test-restart-{}", std::process::id()), &image());
+    config.max_sessions = 4;
+    let adapter = PodmanAdapter::open(&root, config).unwrap();
+    assert!(matches!(
+        adapter.exec(&handle, &sh("sp2", Role::Agent, "true")),
+        Err(AdapterError::Unsettled(_))
+    ));
+    // a cursor past the committed end is refused; a stale generation is refused
+    assert!(adapter.read(&handle, "sp1", 99).is_err());
+    let stale = SessionHandle {
+        generation: 0,
+        ..handle.clone()
+    };
+    assert!(matches!(adapter.stop(&stale, GRACE), Err(AdapterError::Stale { .. })));
+    adapter.settle(&handle, "sp1").unwrap();
+    let events = adapter.read(&handle, "sp1", 0).unwrap();
+    assert!(events.iter().any(|e| e.kind == EventKind::Lost), "{events:?}");
+    // the role containers survived the restart; the stop removes them with proof
+    let pid = adapter.role_pid(&handle, Role::Work).unwrap();
+    let StopOutcome::Proven(proof) = adapter.stop(&handle, GRACE).unwrap() else {
+        panic!("the stop is not proven");
+    };
+    assert!(proof.pids.contains(&pid));
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(store.root.exists());
+    cleanup(&adapter, &root);
+}
+
+#[test]
+fn en_conf_podman_mounts_limit_what_the_roles_reach() {
+    let Some((root, adapter)) = fixture("mounts") else {
+        return;
+    };
+    let store = adapter.prepare(&spec("al1")).unwrap();
+    std::fs::create_dir(store.root.join("src")).unwrap();
+    std::fs::create_dir(store.root.join("secret")).unwrap();
+    let mounted = SessionSpec {
+        mounts: vec![PathBuf::from("src")],
+        ..SessionSpec::default()
+    };
+    // a mount outside the storage is refused
+    let outside = SessionSpec {
+        mounts: vec![root.clone()],
+        ..SessionSpec::default()
+    };
+    assert!(adapter.start("m0", 1, &store, &outside).is_err());
+    let handle = adapter.start("m1", 1, &store, &mounted).unwrap();
+    let mut inside = sh("sp1", Role::Work, "ls /work; pwd");
+    inside.cwd = "src".into();
+    adapter.exec(&handle, &inside).unwrap();
+    adapter.wait(&handle, "sp1", WAIT).unwrap();
+    let lines: Vec<String> = adapter
+        .read(&handle, "sp1", 0)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Stdout(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, ["src", "/work/src"]);
+    // a cwd outside the mounts, or with .., is refused before podman runs
+    let mut secret = sh("sp2", Role::Work, "true");
+    secret.cwd = "secret".into();
+    assert!(matches!(adapter.exec(&handle, &secret), Err(AdapterError::Refused(_))));
+    let mut up = sh("sp3", Role::Work, "true");
+    up.cwd = "src/../secret".into();
+    assert!(matches!(adapter.exec(&handle, &up), Err(AdapterError::Refused(_))));
+    cleanup(&adapter, &root);
+}
+
+#[test]
+fn en_conf_podman_collect_removes_a_container_with_no_record() {
+    let Some((root, adapter)) = fixture("orphan") else {
+        return;
+    };
+    let pool = format!("test-orphan-{}", std::process::id());
+    let name = format!("mq-o9-g1-agent-{}", std::process::id());
+    // a crash between podman run and the journal write leaves a labeled container
+    let made = Command::new("podman")
+        .args([
+            "run",
+            "--detach",
+            "--name",
+            &name,
+            "--network=none",
+            &format!("--label=moqui.pool={pool}"),
+            "--label=moqui.allocation=al9",
+            "--label=moqui.generation=1",
+            &image(),
+            "sleep",
+            "infinity",
+        ])
+        .env("TMPDIR", "/tmp")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let out = adapter.collect(&[]);
+    assert!(out.is_empty(), "{out:?}");
+    let exists = Command::new("podman")
+        .args(["container", "exists", &name])
+        .env("TMPDIR", "/tmp")
+        .status()
+        .unwrap();
+    assert!(!exists.success(), "the orphan container is still there");
+    cleanup(&adapter, &root);
+}
+
+#[test]
+fn en_tier_podman_roles_have_no_route_host_path_or_ambient_secret() {
+    let Some((root, adapter)) = fixture("tier") else {
+        return;
+    };
+    let (_, one) = started(&adapter, "al1", "t1");
+    let (_, two) = started(&adapter, "al2", "t2");
+    std::env::set_var("MOQUI_TEST_AMBIENT_SECRET", "x");
+    let (lines, code) = run(
+        &adapter,
+        &one,
+        "sp1",
+        Role::Work,
+        "tail -n +2 /proc/net/route | wc -l; test -e /home/user && echo home; env | cut -d= -f1 | sort | tr '\\n' ' '; echo; \
+         ls /work; touch /usr/x 2>/dev/null || echo ro; cat /proc/self/status | grep CapEff",
+    );
+    std::env::remove_var("MOQUI_TEST_AMBIENT_SECRET");
+    assert_eq!(code, Some(0), "{lines:?}");
+    assert_eq!(lines[0].trim(), "0", "a route exists: {lines:?}");
+    assert!(!lines.contains(&"home".to_string()), "{lines:?}");
+    assert!(!lines[1].contains("MOQUI_TEST_AMBIENT_SECRET"), "{lines:?}");
+    assert!(lines[1].contains("GREETING"), "{lines:?}");
+    assert!(lines.contains(&"ro".to_string()), "{lines:?}");
+    assert!(lines.iter().any(|l| l.ends_with("0000000000000000")), "{lines:?}");
+    // the other session's workspace and processes are out of reach
+    run(&adapter, &two, "sp2", Role::Agent, "echo peer > peer.txt");
+    let (lines, _) = run(
+        &adapter,
+        &one,
+        "sp3",
+        Role::Agent,
+        "ls /work; ps -e 2>/dev/null | wc -l; ls /proc | grep -c '^[0-9]'",
+    );
+    assert!(!lines.iter().any(|l| l.contains("peer")), "{lines:?}");
+    let procs: u32 = lines.last().unwrap().trim().parse().unwrap();
+    assert!(procs <= 4, "{lines:?}");
+    cleanup(&adapter, &root);
+}
+
+#[test]
+fn en_oom_a_work_build_over_its_limit_is_killed_and_the_rest_stays_up() {
+    let Some((root, adapter)) = fixture("oom") else {
+        return;
+    };
+    let store = adapter.prepare(&spec("al1")).unwrap();
+    let limited = SessionSpec {
+        limits: Limits {
+            memory_bytes: Some(64 * 1024 * 1024),
+            ..Limits::default()
+        },
+        ..SessionSpec::default()
+    };
+    let handle = adapter.start("o1", 1, &store, &limited).unwrap();
+    // 2× the limit: tail -n keeps the one unterminated line in memory
+    let (_, code) = run(
+        &adapter,
+        &handle,
+        "sp1",
+        Role::Work,
+        "head -c 134217728 /dev/zero | tail -n 1 >/dev/null",
+    );
+    assert_ne!(code, Some(0));
+    let stats = adapter.stats(&handle).unwrap();
+    assert!(stats.oom_events >= 1, "{stats:?}");
+    // the adapter, the agent role and this test process stay up
+    let (lines, code) = run(&adapter, &handle, "sp2", Role::Agent, "echo alive");
+    assert_eq!((lines, code), (vec!["alive".to_string()], Some(0)));
+    assert!(matches!(adapter.stop(&handle, GRACE).unwrap(), StopOutcome::Proven(_)));
+    cleanup(&adapter, &root);
+}

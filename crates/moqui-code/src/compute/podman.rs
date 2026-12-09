@@ -510,6 +510,12 @@ impl PodmanAdapter {
         Ok(self.podman.inspect(&name)?.1)
     }
 
+    /// Lose the adapter like a host crash: live `podman exec` clients keep running with no handle (tests).
+    #[cfg(test)]
+    pub(crate) fn crash(self) {
+        self.inner.crash();
+    }
+
     fn save(&self, journal: &PodJournal) -> Result<(), AdapterError> {
         let bytes = serde_json::to_vec_pretty(journal).map_err(host_err)?;
         let temp = self.root.join("podman.json.tmp");
