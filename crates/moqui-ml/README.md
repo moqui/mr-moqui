@@ -87,11 +87,22 @@ Burn's CUDA needs `PATH` to hold the CUDA toolkit's `bin`
 to build, and compiles its kernels at run time.
 
 The opt-in tests need `runtime/models/qwen3-asr-0.6b`, `runtime/models/qwen3-embedding-0.6b`,
-`runtime/models/qwen3-reranker-0.6b`, `runtime/models/qwen3-tts-0.6b-customvoice` and `target/ml-ref/audio/fox16k.wav`.
+`runtime/models/qwen3-reranker-0.6b` and `runtime/models/qwen3-tts-0.6b-customvoice`. The speech they hear is committed
+in `testdata/audio` (a public domain reading and a voice of Qwen3-TTS; its `NOTICE` says where each is from).
 The fixtures are made once, outside the tests, by the scripts in `testdata/gen` with the reference environment
-(PyTorch, torchaudio, librosa, transformers); `--real` also writes the opt-in tests' summaries from the real models:
+(PyTorch, torchaudio, librosa, transformers, `qwen-asr`, `qwen-tts`); `--real` also writes the opt-in tests' summaries
+from the real models. The environment (Python 3.12; `qwen-tts` pins another transformers than `qwen-asr`, so it goes
+in without its dependencies):
 
 ```sh
+uv venv --python 3.12 target/ml-ref/venv
+uv pip install --python target/ml-ref/venv/bin/python torch torchaudio qwen-asr librosa soundfile \
+    sentence-transformers tokenizers safetensors numpy accelerate einops onnxruntime sox
+uv pip install --python target/ml-ref/venv/bin/python --no-deps qwen-tts
+```
+
+```sh
+target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/recordings.py [<mp3>] [fogg] [ryan] # testdata/audio
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/ops.py
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/audio.py [--real]
 target/ml-ref/venv/bin/python -I -B crates/moqui-ml/testdata/gen/tokenizer.py [--real]

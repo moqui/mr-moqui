@@ -26,7 +26,9 @@ use std::rc::Rc;
 use candle_core::quantized::QMatMul;
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
-use super::convert::{arg_string, array_items, dtype_device, dtype_name, get_bool, json_to_js, opts_at, tensor_of};
+use super::convert::{
+    arg_string, array_items, dtype_device, dtype_name, get_bool, get_string, json_to_js, opts_at, tensor_of,
+};
 use super::tensor::{storages_bytes, wrap_as, Origin};
 use super::{func, getter, string, Fail, Ml, Res};
 use crate::ops::linear::LinearWeight;
@@ -242,6 +244,13 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
     } else {
         Verify::Header
     };
+    let quantize = match get_string(s, opts.as_ref(), "quantize")? {
+        Some(name) => Some(
+            weights::Quantize::parse(&name)
+                .ok_or_else(|| Fail::Type(format!("load: quantize '{name}' is unknown (only 'q8_0')")))?,
+        ),
+        None => None,
+    };
     root_of(ml, "load")?;
     let files: Vec<PathBuf> = names.iter().map(|n| resolve(ml, n)).collect();
     let options = LoadOptions {
@@ -249,6 +258,7 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         device,
         verify,
         root: ml.env.root.clone(),
+        quantize,
     };
     let sd = weights::load(&files, &options)?;
     ml.hold(&sd);

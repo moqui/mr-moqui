@@ -215,8 +215,17 @@ impl BurnTensor {
         Ok((self.broadcast_as(to.clone())?, rhs.broadcast_as(to)?))
     }
 
-    /// `indexes`'s values all in `0..size`, read to the host: Burn reads past a dim where candle refuses.
+    /// `indexes`'s values all in `0..size`: Burn reads past a dim where candle refuses. Taken without a read when
+    /// their known range is inside (made from host data or an `argmax`, BE8); else, or when that range (a view's may be
+    /// wider than its own values) is not, read to the host for the exact answer.
     fn check_indexes(indexes: &BurnTensor, size: usize, op: &'static str) -> Result<()> {
+        if let Some((lo, hi)) = indexes.range() {
+            if lo >= 0 && (hi as u64) < size as u64 {
+                return Ok(());
+            }
+        }
+        #[cfg(test)]
+        INDEX_READS.with(|n| n.set(n.get() + 1));
         let values = indexes
             .to_candle_cpu()?
             .flatten_all()?
@@ -689,7 +698,7 @@ impl BurnTensor {
         };
         let mut dims = self.dims.clone();
         dims[dim] = 1;
-        BurnTensor::wrap(out, dims)
+        Ok(BurnTensor::wrap(out, dims)?.with_range(0, self.dims[dim] as i64 - 1))
     }
 
     pub fn max_keepdim<I: Dim>(&self, dim: I) -> Result<BurnTensor> {
@@ -1305,7 +1314,12 @@ impl BurnTensor {
             }
             (false, false) => {
                 let to = int_dtype(dtype, "to_dtype")?;
-                run("to_dtype", || Dispatch::int_cast(t, to))?
+                let cast = self.like(run("to_dtype", || Dispatch::int_cast(t, to))?)?;
+                // a cast that holds every value keeps them, so their range (an argmax made i64 by a script)
+                return Ok(match self.range() {
+                    Some((lo, hi)) if holds(dtype, lo) && holds(dtype, hi) => cast.with_range(lo, hi),
+                    _ => cast,
+                });
             }
         };
         self.like(out)
@@ -1611,4 +1625,22 @@ impl BurnTensor {
         })?;
         BurnTensor::wrap_shaped(t)
     }
+}
+
+/// Whether an int `dtype` holds `v`.
+fn holds(dtype: DType, v: i64) -> bool {
+    match dtype {
+        DType::U8 => (0..=i64::from(u8::MAX)).contains(&v),
+        DType::U32 => (0..=i64::from(u32::MAX)).contains(&v),
+        DType::I16 => (i64::from(i16::MIN)..=i64::from(i16::MAX)).contains(&v),
+        DType::I32 => (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&v),
+        DType::I64 => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The index checks that read their indexes back to the host, on this thread (the tests' count).
+    pub(super) static INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

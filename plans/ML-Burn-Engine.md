@@ -2,8 +2,8 @@
 
 Status 2026-12-09: B1 to B4 and B2m done; B2 to B4 checked on Flex and Metal (the Mac) and on Vulkan and CUDA (Linux,
 §7); B5's numbers in for both machines (§3, "B5 on the Mac" and "B5 on Linux"); the packages decided (BE5): candle stays
-the engine, Burn's backends are build options. Open: what §7 lists, decided 2026-12-09 (BE6 to BE9), and open point 4
-(`burn-cuda` and `ring`). The user's direction after the Burn spike
+the engine, Burn's backends are build options. Since: BE6 to BE9 done (§5, §7); open: admission's estimate (§7)
+and open point 4 (`burn-cuda` and `ring`). The user's direction after the Burn spike
 ([Machine-Learning §8](Machine-Learning.md#8-burn-spike)): put `ec.ml` on Burn and see whether it can run every model
 type the engine has (embedding, reranking, speech to text, text to speech), with the GPUs a higher priority than
 quantized LLMs on the CPU (slower there is an accepted trade). Burn becomes the engine, and candle goes, if it runs them
@@ -187,7 +187,7 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 | BE5 | The packages: candle stays the default engine, with the CPU in every build and Metal (with Accelerate) in every macOS build, `auto` taking Metal there; candle's CUDA (`cuda`) and Burn's backends (`burn`, `burn-vulkan`, `burn-cuda`, `burn-metal`) are build options in no package, any of them supported by build config; `burn-vulkan` the one recommended, for AMD and Intel GPUs. Burn's `vulkan` takes an integrated GPU where there is no discrete one, `auto` a discrete GPU alone (docs/Build-Test.md, A Burn build) | The user's, 2026-12-08 |
 | BE6 | TTS at f16 (NaN in the code predictor on Vulkan): the real TTS test runs at f16 on candle's CUDA first; if it fails there too the model does not run in f16 and `qwen3_tts.js` loads at f32 when f16 is asked (with a warning), else only on Burn, and the issue goes to §6 | The user's, 2026-12-09 |
 | BE7 | TTS on Burn's CUDA at bf16 speaking long: the speak test with several seeds first; if bf16 is reliably long, TTS loads at f32 on Burn's CUDA unless a dtype is set, else the point closes | The user's, 2026-12-09 |
-| BE8 | Burn's per-operation overhead (open point 2), bounded: no read-back of index tensors to the host (`index_select`, `gather`, `embedding`, scatter) with the bounds still held, then one decode step profiled on CUDA and Vulkan and the numbers recorded; no fused CubeCL kernels | The user's, 2026-12-09 |
+| BE8 | Burn's per-operation overhead (open point 2), bounded: no read-back of index tensors to the host (`index_select`, `gather`, `embedding`, scatter) with the bounds still held, then one decode step profiled on CUDA (Vulkan timed: nsys does not see its compute) and the numbers recorded; no fused CubeCL kernels | The user's, 2026-12-09 |
 | BE9 | The test recordings (fox16k.wav and tts_ryan.wav, lost with target/ml-ref on both machines): a public recording (public domain, else CC-BY with attribution) in fox16k's place and tts_ryan made again, both committed under `crates/moqui-ml/testdata`, and every reference made from them made again, the Opus copy (`testdata/fox16k.opus`, used by the ASR, M0b and moqui-host tests) with them | The user's, 2026-12-09 |
 
 ## 5. Open points
@@ -199,7 +199,18 @@ staging device (`Tensor::from_vec(.., &Device::Cpu).to_device(&x.device())` in p
 2. Burn's per-operation overhead on small inputs (12 ms against candle CUDA's 5 ms on one short query): fusion of the
    script's own chains, or more fused blocks. Measured again on Linux without autotune: an ASR decode step of about
    100 bindings 26 ms on Burn's CUDA against candle's 4, a reranked pair 41 ms against 11. **Decided 2026-12-09
-   (BE8):** the bounded fix and a profile.
+   (BE8):** the bounded fix and a profile. **Done 2026-12-09:** an index tensor made from host data or by an `argmax`
+   carries its values' range, so `index_select`, `gather`, `embedding` and scatter check it without a read back (a
+   range out of bounds, or none, still reads, for candle's exact answer). It changed the ASR step and the reranked pair
+   within their noise (26.4 ms and 39.5 ms with it, 25.8 and 42.3 without; Vulkan 35.2 ms and 89 ms either way) and
+   TTS's code predictor a little (81 ms a frame against 88). The profile (nsys, Burn's CUDA at f32, M0b's `asr`) says
+   why: a decode step is about 1,540 kernels and 23.9 ms of GPU time in its 26 ms, the host's launches about 3.3 ms of
+   it, so it is the GPU's work, not the overhead per operation. Of the 23.9 ms, 16.2 are its 253 matrix products at
+   batch 1 (64 µs each: CubeCL's tiled matmul on 32 to 96 blocks of 64 threads, reading the layers' 1.68 GB at about 104 GB/s of the
+   card's ~900), 3.3 one `argmax` over the 151,936 logits, and the rest about 1,300 small kernels (norms, RoPE,
+   attention's parts) of 1 to 6 µs. So Burn would catch candle's 4 ms with a matrix-vector kernel for one row and a
+   faster `argmax`, not with fusion; that is CubeCL's (§6). Vulkan was timed, not profiled (the same CubeCL kernels
+   through SPIR-V).
 3. Metal on the Mac desktop: Burn's `metal` against candle's: measured (§3, "B5 on the Mac"): candle's is faster but
    on long batches; the Mac's builds stay candle unless the user decides otherwise.
 4. `burn-cuda` and `ring`: Burn's CUDA backend links LLVM through cubecl-llvm, whose build dependency
@@ -279,6 +290,13 @@ fails. `burn_cubecl::kernel::matmul::matmul` has no fallback. Workaround used: C
 or newer, and cubek-matmul's `adjust_dtypes` then runs every f32 accelerated matmul in TF32. There is no switch, unlike
 PyTorch's `allow_tf32` (off by default for matmul). Asked: a runtime config entry, or a matmul precision setting.
 
+**tracel-ai/cubecl: matrix products of one row run at about a tenth of the memory's bandwidth** (2026-12-09). cubecl
+0.11.4, cubek-matmul 0.3.1, `burn-cuda` (no autotune), RTX 5070 Ti, f32. A decode step of a 0.6B transformer (one token,
+`[1, 1024] × [1024, n]` products) launches `matmul_entry_*` on grids of 32 to 96 blocks of 64 threads; each takes about
+64 µs, reading its weights at about 104 GB/s, where a matrix-vector kernel is bound by the card's ~900 GB/s (candle's
+cuBLAS step is 4 ms against Burn's 26). An `argmax` over 151,936 f32 logits takes 3.25 ms. Asked: a matrix-vector path
+when one side has a row (or a few), and a parallel `argmax`.
+
 **tracel-ai/cubecl: f64 transcendental operations on wgpu's Vulkan.** Through SPIR-V, f64 `log`, `sin`, `cos`, `tanh`,
 `powf` (and GELU's tanh) are emitted as GLSL.std.450 instructions, which are defined for 16- and 32-bit floats only.
 NVIDIA's shader compiler (driver 595) dies on them with SIGILL inside `create_compute_pipeline`, killing the process.
@@ -307,12 +325,19 @@ queries scaled first; `testdata::half_dtype` for a GPU without bf16.
 
 Open:
 
-- **TTS at f16** (BE6) gives NaN or infinite logits in the code predictor on Vulkan (its one half precision; not the
-  attention's QK^T, checked with the queries scaled first). The real TTS tests skip f16. A GPU without bf16 loads TTS
-  at f32 unless f16 is asked for; the script could refuse f16 for the talker.
-- **TTS on Burn's CUDA at bf16** (BE7) speaks the real test's sentence for 9.8 s where 3 to 8 are expected (the end of
-  speech comes late; f32 speaks it in 5.6 s): bf16 with TF32's products drifts the talker. Its teacher-forced logits
-  agree 363 of 384 (the bound 94%).
+- **Done 2026-12-09: TTS at f16** (BE6) gave NaN or infinite logits in the code predictor on Vulkan (its one half
+  precision; not the attention's QK^T, checked with the queries scaled first). Candle's CUDA at f16 gives NaN too, so
+  it is the model, not Burn: `qwen3_tts.js` loads at f32 when f16 is asked for, with a warning (tiny test
+  `f16_is_loaded_at_f32`), and no issue goes upstream.
+- **Done 2026-12-09: TTS on Burn's CUDA at bf16** (BE7) spoke the real test's sentence for 9.8 s where 3 to 8 are
+  expected. Over six seeds it spoke 6.24 to 9.76 s (four past 8 s), longer than f32's 5.60 to 7.92 s with every
+  seed, while candle's CUDA at bf16 spoke 6.08 to 7.20 s: bf16 with TF32's products drifts the talker. With no dtype
+  set, `qwen3_tts.js` loads at f32 on Burn's CUDA (a CUDA device that compiles its kernels at run time); the speak
+  test takes `MOQUI_ML_TEST_SEED`. Candle's CUDA (a `cuda` build) is among the real tests' devices now: f32 matches the
+  reference exactly (384/384, greedy 23/23), bf16 agrees 355/384, so the bf16 bound is 92% (Metal's 368 and 363).
+- **Open: admission counts the file's dtype.** A model's memory need (`store/need.rs` `safetensors_bytes`, moqui-llm's
+  `need_for`) is the file's size on a GPU, so where the weights load at f32 instead (TTS on Burn's CUDA or asked for
+  f16, any model on NVIDIA's Vulkan without bf16) the need is about half the load: TTS's 1.8 GB against 3.6 GB.
 - **Fixed 2026-12-08: a session's worker outlived it.** `Session` and `Engine` dropped without waiting for the worker,
   still on the GPU at process exit (NVIDIA's Vulkan driver segfaulted; CUDA's server thread panicked), and a second
   engine loaded beside the first one's weights (the real TTS speak test ran the 16 GB GPU out of memory). Now
@@ -325,8 +350,19 @@ Open:
   (the fusion guard on RADV too); the real embedder matches the reference but at 1.1 texts/s (f32) and 2.6 (f16)
   against Flex's 9, and ASR at f32 lost the device (its weights past the GPU's 2 GB). So `auto` keeps to a discrete
   GPU (BE5).
-- The audio libraries' real encoder test (needs `target/ml-ref/audio/fox16k.wav`, lost on both machines): new
-  recordings committed (BE9), the committed Opus copy `testdata/fox16k.opus` made again from the new one.
+- **Done 2026-12-09 (BE9): the test recordings.** `target/ml-ref/audio` was lost on both machines. The reading is now
+  a public domain LibriVox sentence with numbers in it (`testdata/audio/fogg16k.wav`, 9.7 s, cut where the reference's
+  greedy decode has its widest smallest margin, 0.37 logits, so the exact-token check holds on every device), and
+  `tts_ryan.wav` is made again; both are committed with their `NOTICE` and `testdata/gen/recordings.py`, and every
+  reference and the Opus copy are made from them. The mel features' check is a regular test now. **Found with the
+  longer reading:** `qwen_asr`'s audio encoder windows its attention (`n_window_infer`, 800 frames) only on flash attention; on the CPU
+  it attends across the whole input, so the references of audio over 8 s were not the model as served, where
+  `lib/audio_encoder.js` windows as flash attention does. The gen scripts now give the CPU reference the windows
+  (`common.window_audio_encoder`). The real encoder, ASR and transcription tests pass on candle's CPU and on Burn's
+  Flex, Vulkan and CUDA (the encoder's bounds widened for TF32 there, BE3), and M6's acceptance test passes alone on the
+  new reading. The reference environment's versions: torch 2.15, transformers 4.57.6, qwen-asr 0.0.6, qwen-tts 0.1.1.
+  M0b's ASR on the CPU with it: RTF 0.237 (0.213 on the minute), a step 41 ms, the turn's final 1,363 ms
+  after its end, partials 815 ms on average.
 
 Checks at the end: `scripts/check-packages.sh` with nvcc on `PATH` passes (`burn-cuda` and candle's `cuda` linted);
 `./moq test-framework` passes but `cargo test --workspace`, whose failures with `--no-fail-fast` are moqui-client's

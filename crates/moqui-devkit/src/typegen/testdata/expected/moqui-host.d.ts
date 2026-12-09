@@ -2493,7 +2493,7 @@ interface MoquiMl {
     devices(): { name: string; kind: string; default: boolean; compiles: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
-    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean }): MoquiMlStateDict;
+    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0" }): MoquiMlStateDict;
     /** A state dict of tensors (tests, derived weights). */
     state_dict(tensors: Record<string, MoquiTensor>): MoquiMlStateDict;
     /** A shared library of the model scripts (`lib/transformer.js`): its value, run once per runtime. */

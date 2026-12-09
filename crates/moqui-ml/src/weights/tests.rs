@@ -221,6 +221,81 @@ fn the_cache_shares_frees_and_sees_a_changed_file() {
     assert!(!again.same_load(&held), "a changed header is a new identity");
 }
 
+/// `quantize` (D35): on candle's CPU a dense linear weight `matmul` takes is q8_0, quantized once per load and shared;
+/// `get` stays dense; a weight whose rows are not whole blocks stays dense; and a session not asking shares the load,
+/// its weights dense.
+#[test]
+fn quantize_makes_linear_weights_q8_0_once_per_load() {
+    let scratch = Scratch::new("quantize");
+    let path = scratch.0.join("model.safetensors");
+    let w: Vec<f32> = (0..8 * 64).map(|i| ((i * 37 % 101) as f32 - 50.0) / 50.0).collect();
+    let odd: Vec<f32> = (0..4 * 33).map(|i| i as f32 / 100.0).collect();
+    save_safetensors(
+        &HashMap::from([
+            ("lin", Tensor::from_vec(w, (8, 64), &Device::Cpu).unwrap()),
+            ("odd", Tensor::from_vec(odd, (4, 33), &Device::Cpu).unwrap()),
+        ]),
+        &path,
+    )
+    .unwrap();
+    let files = [path.clone()];
+    let opts = LoadOptions {
+        device: Device::Cpu,
+        quantize: Some(Quantize::Q8_0),
+        ..Default::default()
+    };
+    let sd = load(&files, &opts).unwrap();
+    let dense = load(
+        &files,
+        &LoadOptions {
+            device: Device::Cpu,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(sd.same_load(&dense), "one load, quantizing or not");
+    assert!(
+        matches!(dense.matmul("lin").unwrap(), LinearWeight::Dense(_)),
+        "not asked: dense"
+    );
+    let LinearWeight::Quantized(q) = sd.matmul("lin").unwrap() else {
+        panic!("quantized")
+    };
+    let LinearWeight::Quantized(again) = sd.matmul("lin").unwrap() else {
+        panic!("quantized")
+    };
+    let (QMatMul::QTensor(a), QMatMul::QTensor(b)) = (q.as_qmatmul(), again.as_qmatmul()) else {
+        panic!("a QTensor")
+    };
+    assert!(Arc::ptr_eq(a, b), "quantized once, shared");
+    assert_eq!(a.dtype(), GgmlDType::Q8_0);
+    assert!(
+        matches!(sd.matmul("odd").unwrap(), LinearWeight::Dense(_)),
+        "33 is not a whole block"
+    );
+    assert_eq!(sd.get("lin").unwrap().dims(), [8, 64], "get stays dense");
+    let x = Tensor::from_vec(
+        (0..2 * 64).map(|i| (i as f32 / 64.0).sin()).collect(),
+        (2, 64),
+        &Device::Cpu,
+    )
+    .unwrap();
+    let want = Linear::new(dense.matmul("lin").unwrap(), None).forward(&x).unwrap();
+    let got = Linear::new(sd.matmul("lin").unwrap(), None).forward(&x).unwrap();
+    assert_close(&got, &want, 3e-2, 1e-2, "q8_0 against f32");
+    // a vector is a row of one, as the dense multiply takes it
+    let row = x.narrow(0, 0, 1).unwrap().squeeze(0).unwrap();
+    let one = Linear::new(sd.matmul("lin").unwrap(), None).forward(&row).unwrap();
+    assert_eq!(one.dims(), [8]);
+    assert_close(
+        &one,
+        &got.narrow(0, 0, 1).unwrap().squeeze(0).unwrap(),
+        1e-6,
+        1e-6,
+        "a vector",
+    );
+}
+
 #[test]
 fn pickles_and_bad_files_are_refused() {
     let err = load(&[PathBuf::from("/models/x/pytorch_model.bin")], &LoadOptions::default()).unwrap_err();

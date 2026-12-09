@@ -22,7 +22,8 @@
 //!
 //! `MOQUI_ML_TEST_ENGINE` (`candle`, `burn`), `MOQUI_ML_TEST_DEVICE` (`cpu`, `metal`, and on Burn `vulkan`, `cuda`),
 //! `MOQUI_M0B_DTYPE` (`f32`; on a GPU another is the checkpoint's own, `bf16` here, or `f16` asked for) and
-//! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs. Each test prints
+//! `MOQUI_ML_BENCH_THREADS` (the compute pool; 0 is `ml@threads`' default) choose where it runs, and
+//! `MOQUI_M0B_QUANTIZE` (`q8_0`) how its linear weights multiply. Each test prints
 //! `M0B {...}`, one JSON line of its numbers.
 //!
 //! - `embed`, `rerank`, `asr`, `tts`: load (cold: the first in the process; warm: a second session while the first
@@ -34,7 +35,7 @@
 //! - `sessions`: `MOQUI_M0B_MODEL` opened `MOQUI_M0B_SESSIONS` times, the resident memory after each open and
 //!   `MOQUI_M0B_CALLS` calls on each, then `MOQUI_M0B_LATE` sessions opened after the calls (the weights shared,
 //!   §2.1.4, also once the collector has freed the first sessions' state dicts).
-//! - `legs`: `MOQUI_M0B_LEGS` agent legs in one process, each a Qwen3-ASR stream of a 5.5 s turn fed in real time and a
+//! - `legs`: `MOQUI_M0B_LEGS` agent legs in one process, each a Qwen3-ASR stream of a 9.7 s turn fed in real time and a
 //!   Qwen3-TTS voice speaking at the same time (§2.7's concurrency target).
 
 use std::path::{Path, PathBuf};
@@ -78,6 +79,16 @@ fn scratch(name: &str) -> PathBuf {
 /// The device, the settings that give the dtype, and a label: `cpu f32`, `cpu+accelerate f32`, `metal f32`, `metal
 /// bf16`; on Burn `burn flex f32`, `burn metal bf16`, ….
 fn target() -> (DeviceKind, Value, String) {
+    let (device, mut settings, mut label) = target_dtype();
+    // MOQUI_M0B_QUANTIZE (`q8_0`): ec.ml.load's quantize, the linear weights at 8 bits (candle's CPU)
+    if let Ok(q) = std::env::var("MOQUI_M0B_QUANTIZE") {
+        settings["quantize"] = json!(q);
+        label = format!("{label} {q}");
+    }
+    (device, settings, label)
+}
+
+fn target_dtype() -> (DeviceKind, Value, String) {
     let device = std::env::var("MOQUI_ML_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
     let dtype = std::env::var("MOQUI_M0B_DTYPE").unwrap_or_else(|_| "f32".into());
     let burn = common::test_engine() == moqui_ml::device::Engine::Burn;
@@ -411,31 +422,19 @@ fn audio(path: &Path) -> Vec<f32> {
     moqui_audio::decode::decode_f32(&bytes, 16000, 600).expect("decodes")
 }
 
-/// The fox recording: target/ml-ref/audio/fox16k.wav, or where the reference's audio is not made, its Ogg Opus copy
-/// committed in testdata (the same speech at 16 kbit/s).
-fn fox() -> Vec<f32> {
-    let wav = crate_dir().join("../../target/ml-ref/audio/fox16k.wav");
-    if wav.is_file() {
-        audio(&wav)
-    } else {
-        audio(&crate_dir().join("testdata/fox16k.opus"))
-    }
+/// The reading: testdata/audio/fogg16k.wav, a public domain recording of a sentence (9.7 s; testdata/audio/NOTICE).
+fn fogg() -> Vec<f32> {
+    audio(&crate_dir().join("testdata/audio/fogg16k.wav"))
 }
 
-/// About a minute of speech: fox16k.wav and tts_ryan.wav (resampled) by turns, half a second of silence between (the
-/// fox alone where tts_ryan.wav is not made).
+/// About a minute of speech: fogg16k.wav and tts_ryan.wav (resampled) by turns, half a second of silence between.
 fn minute() -> Vec<f32> {
-    let fox = fox();
-    let ryan_path = crate_dir().join("../../target/ml-ref/audio/tts_ryan.wav");
-    let ryan = if ryan_path.is_file() {
-        audio(&ryan_path)
-    } else {
-        fox.clone()
-    };
+    let fogg = fogg();
+    let ryan = audio(&crate_dir().join("testdata/audio/tts_ryan.wav"));
     let mut pcm = Vec::new();
     let mut turn = 0;
     while pcm.len() < 60 * 16000 {
-        pcm.extend_from_slice(if turn % 2 == 0 { &fox } else { &ryan });
+        pcm.extend_from_slice(if turn % 2 == 0 { &fogg } else { &ryan });
         pcm.extend(std::iter::repeat_n(0.0, 8000));
         turn += 1;
     }
@@ -759,17 +758,17 @@ fn asr() {
         ),
         json!({}),
     );
-    let fox = fox();
-    let fox_s = fox.len() as f64 / 16000.0;
-    transcribe(&session, &fox[..16000]);
+    let fogg = fogg();
+    let fogg_s = fogg.len() as f64 / 16000.0;
+    transcribe(&session, &fogg[..16000]);
     let mut walls = Vec::new();
     let mut text = String::new();
     for _ in 0..3 {
         let started = Instant::now();
-        text = transcribe(&session, &fox).full_text();
+        text = transcribe(&session, &fogg).full_text();
         walls.push(started.elapsed().as_secs_f64());
     }
-    let fox_rtf = median(walls) / fox_s;
+    let fogg_rtf = median(walls) / fogg_s;
     let (outside, calls) = overhead(&log.last());
     let long = minute();
     let long_s = long.len() as f64 / 16000.0;
@@ -777,14 +776,14 @@ fn asr() {
     let long_text = transcribe(&session, &long).full_text();
     let long_rtf = started.elapsed().as_secs_f64() / long_s;
     println!(
-        "  fox: {text:?}\n  minute: {} words",
+        "  fogg: {text:?}\n  minute: {} words",
         long_text.split_whitespace().count()
     );
-    let (partials, _, finish_fast, _) = stream(&session, &fox, false);
-    let (paced_partials, lag, final_ms, paced_text) = stream(&session, &fox, true);
+    let (partials, _, finish_fast, _) = stream(&session, &fogg, false);
+    let (paced_partials, lag, final_ms, paced_text) = stream(&session, &fogg, true);
     println!("  paced stream: {paced_text:?}");
     // the decode steps: each forward's entry after the prefill's
-    transcribe(&steps_session, &fox);
+    transcribe(&steps_session, &fogg);
     let st = log.last();
     let entries = st["steps"].as_array().cloned().unwrap_or_default();
     let (mut step_calls, mut step_native, mut step_wall) = (0.0, 0.0, 0.0);
@@ -802,7 +801,7 @@ fn asr() {
         &spec(id, Mode::Stt, wrapper(&dir, "qwen3_asr.js", Wrap::Peak), s, 2048),
         json!({}),
     );
-    transcribe(&peak_session, &fox);
+    transcribe(&peak_session, &fogg);
     let p = log.last();
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
     let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
@@ -810,8 +809,8 @@ fn asr() {
     report(
         id,
         &label,
-        json!({"rss_loaded_mb": rss_loaded, "rss_end_mb": rss_end, "load_cold_s": cold, "load_warm_s": warm, "fox_s": fox_s, "fox_rtf": fox_rtf, "minute_s": long_s,
-               "minute_rtf": long_rtf, "calls_per_fox": calls, "outside_native": outside,
+        json!({"rss_loaded_mb": rss_loaded, "rss_end_mb": rss_end, "load_cold_s": cold, "load_warm_s": warm, "fogg_s": fogg_s, "fogg_rtf": fogg_rtf, "minute_s": long_s,
+               "minute_rtf": long_rtf, "calls_per_fogg": calls, "outside_native": outside,
                "stream_partials": partials.len(), "partial_mean_ms": mean(&partials), "partial_max_ms": max(&partials),
                "finish_ms": finish_fast, "paced_partial_mean_ms": mean(&paced_partials),
                "paced_partial_max_ms": max(&paced_partials), "paced_max_lag_ms": lag, "turn_final_ms": final_ms,
@@ -901,11 +900,11 @@ fn scope() {
         ),
         json!({}),
     );
-    // MOQUI_M0B_MINUTE=1: the minute of speech (two pieces of up to 35 s) in place of the 5.5 s clip
-    let fox = if std::env::var("MOQUI_M0B_MINUTE").is_ok_and(|v| v == "1") {
+    // MOQUI_M0B_MINUTE=1: the minute of speech (two pieces of up to 35 s) in place of the 9.7 s clip
+    let fogg = if std::env::var("MOQUI_M0B_MINUTE").is_ok_and(|v| v == "1") {
         minute()
     } else {
-        fox()
+        fogg()
     };
     let rss_loaded = rss_mb();
     let mut rss = Vec::new();
@@ -913,7 +912,7 @@ fn scope() {
     let mut peaks = Vec::new();
     let mut after = Vec::new();
     for _ in 0..5 {
-        transcribe(&session, &fox);
+        transcribe(&session, &fogg);
         let m = log.last();
         peaks.push(m["peak"].as_f64().unwrap_or(0.0) / 1048576.0);
         after.push(m["bytes"].as_f64().unwrap_or(0.0) / 1048576.0);
@@ -924,7 +923,7 @@ fn scope() {
         &label,
         json!({"scope": !no_scope, "rounds": 5, "seconds": started.elapsed().as_secs_f64(), "peak_live_mb": peaks,
                "live_after_mb": after,
-               "audio_s": fox.len() as f64 / 16000.0, "rss_loaded_mb": rss_loaded, "rss_after_mb": rss}),
+               "audio_s": fogg.len() as f64 / 16000.0, "rss_loaded_mb": rss_loaded, "rss_after_mb": rss}),
     );
     drop(session);
     engine.shutdown();
@@ -958,13 +957,13 @@ fn legs() {
         768,
     );
     let _ = dir;
-    let fox = fox();
+    let fogg = fogg();
     let mut sessions = Vec::new();
     for _ in 0..legs {
         let a = engine.open(&asr, "m0b", json!({})).expect("asr");
         let t = engine.open(&tts, "m0b", json!({"seed": 7})).expect("tts");
         // warm each once, alone
-        transcribe(&a, &fox[..16000]);
+        transcribe(&a, &fogg[..16000]);
         speak(&t, "Hello.");
         sessions.push((a, t));
     }
@@ -972,12 +971,12 @@ fn legs() {
         let handles: Vec<_> = sessions
             .iter()
             .map(|(a, t)| {
-                let fox = &fox;
+                let fogg = &fogg;
                 let hear = scope.spawn(move || {
                     let mut finals = Vec::new();
                     let mut lags = Vec::new();
                     for _ in 0..2 {
-                        let (_, lag, final_ms, _) = stream(a, fox, true);
+                        let (_, lag, final_ms, _) = stream(a, fogg, true);
                         finals.push(final_ms);
                         lags.push(lag);
                     }
@@ -1069,7 +1068,7 @@ fn sessions() {
         println!("  open {i}: {:?}", started.elapsed());
         rss.push(rss_mb());
     }
-    let fox = fox();
+    let fogg = fogg();
     let calls: usize = std::env::var("MOQUI_M0B_CALLS")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -1085,7 +1084,7 @@ fn sessions() {
             );
         }
         Mode::Stt => {
-            transcribe(s, &fox);
+            transcribe(s, &fogg);
         }
         _ => {
             speak(s, SAY_SHORT);
