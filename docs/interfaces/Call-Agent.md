@@ -127,7 +127,10 @@ bridge moves to the leg's played clock for the room's events.
 | `say.error` | `id`, `error`, `message`: a sentence was not spoken; the rest of the say is not, and no `say.done` follows |
 
 The session's end (`session.end`, the leg leaving, the call ending) cancels the model calls at their next step. On a
-CPU, Qwen3-TTS-0.6B speaks slower than real time, so a long say stalls as it plays; a GPU keeps up for about one leg
+CPU, Qwen3-TTS-0.6B speaks slower than real time; the built-in worker then holds a say's first sentence back at its
+start until enough is made for the rest of the say to play without a gap (its measured speed against the say's
+estimated length, at most its bound of audio ahead, so a very long say may still pause between sentences), and later
+sentences follow on. `say.first_audio`'s `latency_ms` grows by that lead. A barge or a clear drops what is held. A GPU keeps up with no lead: an RTX 5070 Ti (CUDA, bf16) for two legs, Apple's M1 Pro for about one
 ([Built-in models, Performance](../ai/Built-In-Models.md#performance)).
 
 ## In the browser

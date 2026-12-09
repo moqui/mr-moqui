@@ -63,7 +63,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `languages` | Language codes. |
 | `voices` | For `tts`: `id`, and optional `name`, `language`, `gender`. |
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
-| `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. |
+| `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16) and, with none, f32 on Burn's CUDA (bf16 with TF32 drifts its speech). |
 | `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). |
 
 An entry that does not parse or check (an unknown field, a floating revision, a pickle, a path with `..`, a repeated id)
@@ -78,8 +78,8 @@ pinned revision with only the files its script reads:
 | --- | --- | --- | --- |
 | `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
-| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15) |
-| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32) |
+| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights at 8 bits on candle's CPU, a decode step twice as fast with the same transcripts; nothing on a GPU) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: real time on candle's CPU, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -141,8 +141,8 @@ pinned revision with only the files its script reads:
 Tests: `cargo test -p moqui-ml --test qwen3_asr` runs the speech script on a tiny Qwen3-ASR (the checkpoint's names)
 whose text model follows a fixed chain of tokens, for the prompt's layout, the decode's end, the parse, long audio and a
 stream's partials; `-- --ignored --nocapture` runs the real model against `qwen_asr`'s tokens and text
-(`testdata/gen/qwen3_asr.py`), on WAV, 24 kHz and Ogg Opus input (`testdata/fox16k.opus`), and prints the real-time
-factor and a stream's partial latency.
+(`testdata/gen/qwen3_asr.py`), on WAV, 24 kHz and Ogg Opus input (the committed recordings, `testdata/audio/`), and
+prints the real-time factor and a stream's partial latency.
 `cargo test -p moqui-ml --test qwen3_tts` runs the text to speech script on a tiny model with the
 checkpoint's names (voices, frames and their timings, a seed's reproducibility, a stop within one push, the end of
 speech, live tensors flat per frame); `-- --ignored --nocapture` checks the real model against the reference fed the

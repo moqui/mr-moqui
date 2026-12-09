@@ -68,7 +68,9 @@
 //
 // Settings (the catalog's `settings`): `max_new_tokens` (512, the reference's), `max_chunk_seconds` (30), `context`
 // (""), `partial_ms` (1000), `stream_max_seconds` (15), `dtype` (the weights' dtype for ec.ml.load; none: f32 on a
-// CPU), `transformer` (overrides of the text model's config).
+// CPU), `quantize` (ec.ml.load's: `q8_0` multiplies the linear weights at 8 bits on candle's CPU, twice as fast with
+// the same transcripts, plans/Machine-Learning.md D35; the catalog sets it), `transformer` (overrides of the text
+// model's config).
 (() => {
     const ml = ec.ml
     const T = ml.require("lib/transformer.js")
@@ -410,11 +412,19 @@
         return {forced: language_name(o.language), context: model.context}
     }
 
+    /** ec.ml.load's options from the settings: the dtype and the quantization asked for. */
+    function load_options(c) {
+        const o = {}
+        if (c.dtype) o.dtype = c.dtype
+        if (c.quantize) o.quantize = c.quantize
+        return o
+    }
+
     function load(weights, conf) {
         const c = conf || {}
         const json = ml.read_json(file(weights, "config.json"))
         const thinker = json.thinker_config || json
-        const sd = ml.load(file(weights, "model.safetensors"), c.dtype ? {dtype: c.dtype} : {})
+        const sd = ml.load(file(weights, "model.safetensors"), load_options(c))
         const encoder = AE.load(sd, json)
         const text_sd = sd.has("thinker.model.embed_tokens.weight") ? sd.prefix("thinker.") : sd
         const tf = T.load(text_sd, T.config(thinker.text_config || thinker, c.transformer))

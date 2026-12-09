@@ -428,7 +428,7 @@ fn an_agent_leg_on_the_built_in_worker_hears_a_turn_and_answers_a_say() {
 
 /// Acceptance (plans/Machine-Learning.md §3 M6 "Done when", §4 "the voice agent on `local:`"): an agent leg on the
 /// built-in worker, with the real Qwen3-ASR-0.6B bound to `transcribe-live` and Qwen3-TTS-0.6B-CustomVoice to `speak`,
-/// in a call (the bridge, the room's real media on a stand-in driver, a person's leg playing 5.5 s of speech in real
+/// in a call (the bridge, the room's real media on a stand-in driver, a person's leg playing 9.7 s of speech in real
 /// time) produces `turn.final` and answers `say` with audio. It asserts only that; §2.7's targets (first audio within
 /// 500 ms of `say`, `turn.final` within 1 s of the end of the turn, the speech keeping up as it plays) are measured and
 /// printed, not asserted: M0b found CPU text to speech slower than real time (RTF about 1.6; Metal bf16 0.9), so on
@@ -542,8 +542,8 @@ fn acceptance_the_voice_agent_on_local_with_the_qwen3_models() {
     let (commands, events, runner) = run_bridge(room, Box::new(bridge));
     sink_event(&events, "session.ready", Duration::from_secs(10));
 
-    // the person: 5.5 s of speech at 48 kHz, one frame each 20 ms on a fixed schedule
-    let opus = std::fs::read(repo.join("crates/moqui-ml/testdata/fox16k.opus")).expect("the speech file");
+    // the person: 9.7 s of speech at 48 kHz, one frame each 20 ms on a fixed schedule
+    let opus = std::fs::read(repo.join("crates/moqui-ml/testdata/audio/fogg16k.opus")).expect("the speech file");
     let speech = moqui_audio::decode::decode_f32(&opus, 48_000, 30).expect("decoded");
     let mut person = super::super::media::add_pcm_source(room, "PH").expect("a person's leg");
     let mut next = Instant::now();

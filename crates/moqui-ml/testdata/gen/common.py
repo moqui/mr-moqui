@@ -38,3 +38,22 @@ class Fixture:
             f.write("\n")
         size = os.path.getsize(os.path.join(self.dir, "data.bin"))
         print(f"{self.dir}: {len(self.manifest)} entries, {size} bytes of data", file=sys.stderr)
+
+
+def window_audio_encoder(tower):
+    """Qwen3-ASR's audio tower as its flash attention path runs it: attention within windows of n_window_infer frames.
+
+    qwen_asr's encoder works out the windows (`cu_seqlens`) but passes them only to flash attention; on the CPU (sdpa or
+    eager) it attends across the whole input, so past 800 frames (8 s) the reference would not be the model as served.
+    The tower's own `_prepare_attention_mask` gives the windows as a mask."""
+    for layer in tower.layers:
+        attn = layer.self_attn
+        forward = attn.forward
+
+        def windowed(hidden_states, cu_seqlens=None, attention_mask=None, _forward=forward, **kwargs):
+            if attention_mask is None and cu_seqlens is not None:
+                attention_mask = tower._prepare_attention_mask(hidden_states, cu_seqlens)
+            return _forward(hidden_states=hidden_states, cu_seqlens=cu_seqlens, attention_mask=attention_mask, **kwargs)
+
+        attn.forward = windowed
+    return tower

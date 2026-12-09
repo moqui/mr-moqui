@@ -1,6 +1,6 @@
 # The opt-in reference of the speech to text script (framework ml/qwen3_asr.js; plans/Machine-Learning.md §2.1.3,
 # §2.6, D32), made once with the reference environment from the real model and written to
-# testdata/qwen3_asr/reference.json: for target/ml-ref/audio/fox16k.wav (16 kHz) and tts_ryan.wav (24 kHz, resampled
+# testdata/qwen3_asr/reference.json: for testdata/audio/fogg16k.wav (16 kHz) and tts_ryan.wav (24 kHz, resampled
 # by librosa as the reference does), qwen_asr's transcription on the CPU at f32 with greedy decoding (its own default),
 # with the language detected and forced to English: the prompt's token ids (the audio pads as a count), the generated
 # token ids, the raw decoded text, and the parsed language and text.
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import torch
 
-from common import TESTDATA
+from common import TESTDATA, window_audio_encoder
 
 
 def find_up(rel):
@@ -50,9 +50,10 @@ def main():
     model = Qwen3ASRModel.from_pretrained(
         find_up("runtime/models/qwen3-asr-0.6b"), dtype=torch.float32, device_map="cpu", max_new_tokens=512
     )
+    window_audio_encoder(model.model.thinker.audio_tower)
     out = {}
-    for name in ["fox16k.wav", "tts_ryan.wav"]:
-        path = find_up(os.path.join("target/ml-ref/audio", name))
+    for name in ["fogg16k.wav", "tts_ryan.wav"]:
+        path = os.path.join(TESTDATA, "audio", name)
         wav = normalize_audio_input(path)
         entry = {"samples": int(wav.shape[0])}
         for label, language in [("auto", None), ("english", "English")]:
