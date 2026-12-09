@@ -126,7 +126,20 @@ pub fn draw(
         target
     };
     if let Some((y, h)) = target {
-        if y < top {
+        // The first thing to focus has nothing to focus above it, only the screen's header lines: going back up to it
+        // shows them too, as far as it stays in view (Marble's home, whose first link is under its title and text). A
+        // list, tree or component counts at its top only (its first row), so moving up its rows scrolls a row at a time.
+        let first = session.focus().is_some_and(|focus| {
+            session.focus_order().first().is_some_and(|item| item.key == focus.key)
+                && match focus.kind {
+                    FocusKind::List => session.row_at(&focus.key) == 0,
+                    FocusKind::Tree | FocusKind::Component => false,
+                    _ => true,
+                }
+        });
+        if first && y + h <= top + body_rows {
+            top = top.min((y + h).saturating_sub(body_rows).min(y));
+        } else if y < top {
             top = y;
         } else if y + h > top + body_rows {
             top = (y + h).saturating_sub(body_rows);
