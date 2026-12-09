@@ -68,6 +68,7 @@ fn message_input(facade: &EntityFacade, d: &EntityValue, run: &str) -> Result<Op
     else {
         return Ok(None);
     };
+    super::verified_message(facade, &m)?;
     Ok(Some(Input::Message {
         op_key: op_key(&channel_id, &message_id, run),
         channel_id,

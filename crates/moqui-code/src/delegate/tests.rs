@@ -872,3 +872,29 @@ fn lifecycle_pause_close_expire_and_finished_members() {
         Err(Refusal::Closed)
     );
 }
+
+#[test]
+fn channel_messages_are_signed_and_checked_at_intake() {
+    let facade = facade();
+    let key_id = crate::record_sign_tests::enroll_room(&facade, 11);
+    let ch = family(&facade);
+    let id = steer(&facade, &who("P", "c1"), &ch, "A", "signed hello", T)
+        .unwrap()
+        .unwrap();
+    let mut row = facade
+        .find(MESSAGE)
+        .unwrap()
+        .eq("messageId", Value::string(&id))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(text_of(&row, "signingKeyId").as_deref(), Some(key_id.as_str()));
+    assert!(text_of(&row, "signature").is_some());
+    assert_eq!(bodies(&intake(&facade, "A", 1, "t1", T).unwrap()), vec!["signed hello"]);
+    // a changed body is refused at intake and audited
+    row.set("bodyText", Value::string("forged"));
+    row.update(&facade).unwrap();
+    assert!(intake(&facade, "A", 1, "t1", T).is_err());
+    assert_eq!(crate::record_sign_tests::corrupt_changes(&facade), 1);
+}

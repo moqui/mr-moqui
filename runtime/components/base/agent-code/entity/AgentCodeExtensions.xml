@@ -71,6 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="channelToolCallId" type="text-medium"/>
         <field name="inputHash" type="text-medium"/>
         <field name="envelopeHash" type="text-medium"/>
+        <field name="signingKeyId" type="id"><description>The room and spec signer key (plan 07 §6.1).</description></field>
+        <field name="signature" type="text-long"><description>Base64 Ed25519 signature of the envelope hash statement.</description></field>
         <field name="bodyText" type="text-very-long"/>
         <field name="fileRefsJson" type="text-very-long"/>
     </extend-entity>

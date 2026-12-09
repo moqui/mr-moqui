@@ -18,8 +18,8 @@
 //! in the same transaction.
 //!
 //! Each entry stores `envelopeHash`: SHA-256 of `moqui.code.spec.v1` LF RFC 8785 JSON of its immutable fields, and
-//! `bodyHash` of its body. [`verify`] recomputes both on read. The Ed25519 signature over the same envelope waits for
-//! the vault signer role (plan 07 §6.1); `signature` stays empty until then.
+//! `bodyHash` of its body. The room and spec signer (`record_sign`, plan 07 §6.1) signs the envelope hash. [`verify`]
+//! recomputes both hashes and checks the signature on read.
 //!
 //! Reads apply the source ACL rule (plan 06 §7): a viewer sees an entry only when it holds every ACL of the entry;
 //! otherwise the delta gives an ID-only placeholder.
@@ -36,7 +36,7 @@ use sha2::Digest as _;
 use crate::state_lease::{self, Lease};
 use crate::support::{in_tx, int_of, millis_of, stamp, text_of};
 
-const ENTRY: &str = "moqui.agent.code.AgentSpecEntry";
+pub(crate) const ENTRY: &str = "moqui.agent.code.AgentSpecEntry";
 const HEAD: &str = "moqui.agent.code.AgentSpecHead";
 const SCOPE: &str = "moqui.agent.code.AgentSpecScope";
 
@@ -146,12 +146,28 @@ fn envelope_hash(row: &EntityValue) -> String {
     sha256_hex(format!("{DOMAIN}\n{}", moqui_lib::json::canonical(&envelope(row))).as_bytes())
 }
 
-/// Check a stored entry: its body against `bodyHash` and its fields against `envelopeHash`.
-#[must_use]
-pub fn verify(row: &EntityValue) -> bool {
+/// Check a stored entry: its body against `bodyHash`, its fields against `envelopeHash`, and its signature with the
+/// registered key list.
+///
+/// # Errors
+///
+/// A database error.
+pub fn verify(facade: &EntityFacade, row: &EntityValue) -> Result<bool, Error> {
     let body = text_of(row, "bodyText").unwrap_or_default();
-    text_of(row, "bodyHash").as_deref() == Some(sha256_hex(body.as_bytes()).as_str())
-        && text_of(row, "envelopeHash").as_deref() == Some(envelope_hash(row).as_str())
+    let hash = envelope_hash(row);
+    if text_of(row, "bodyHash").as_deref() != Some(sha256_hex(body.as_bytes()).as_str())
+        || text_of(row, "envelopeHash").as_deref() != Some(hash.as_str())
+    {
+        return Ok(false);
+    }
+    crate::record_sign::check(
+        facade,
+        DOMAIN,
+        &text_of(row, "specEntryId").unwrap_or_default(),
+        &hash,
+        text_of(row, "signingKeyId").as_deref(),
+        text_of(row, "signature").as_deref(),
+    )
 }
 
 fn head_of(
@@ -243,6 +259,12 @@ fn insert(facade: &EntityFacade, scope_kind: &str, scope_id: &str, w: &Write<'_>
     row.set("sourceAclIds", Value::string(acl_text(w.acls)));
     row.set("createdDate", stamp(now));
     let hash = envelope_hash(&row);
+    if let Some((key_id, signature)) =
+        crate::record_sign::sign(facade, crate::record_sign::ROOM_SPEC, DOMAIN, &id, &hash)?
+    {
+        row.set("signingKeyId", Value::string(key_id));
+        row.set("signature", Value::string(signature));
+    }
     row.set("envelopeHash", Value::string(hash));
     row.create(facade)?;
 
@@ -478,7 +500,8 @@ pub fn delta(
     let mut next = after;
     for row in rows.iter() {
         let id = text_of(row, "specEntryId").unwrap_or_default();
-        if !verify(row) {
+        if !verify(facade, row)? {
+            crate::record_sign::corrupt(facade, DOMAIN, &id)?;
             return Err(Error::new(format!("spec entry {id} fails verification")));
         }
         let seq = int_of(row, "sequenceNum").unwrap_or_default();

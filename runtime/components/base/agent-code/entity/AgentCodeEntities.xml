@@ -1488,6 +1488,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
 
+    <entity entity-name="AgentSigningKey" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Registered record signing keys (plan 06 §8.1, 07 §6.1). Public keys only; the sign key stays in the vault role. Retired keys verify history; revoked keys verify nothing.</description>
+        <field name="keyId" type="id" is-pk="true"/>
+        <field name="roleEnumId" type="id"><description>AgskRoomSpec or AgskAnchor</description></field>
+        <field name="domainsJson" type="text-long"/>
+        <field name="publicKey" type="text-medium"><description>Base64 of the raw 32-byte Ed25519 public key.</description></field>
+        <field name="statusId" type="id"><description>active, retired, revoked</description></field>
+        <field name="createdDate" type="date-time"/>
+        <field name="retiredDate" type="date-time"/>
+    </entity>
+
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>

@@ -53,6 +53,7 @@ pub mod order_key;
 pub mod person;
 pub mod pr;
 pub mod preview;
+pub mod record_sign;
 pub mod reflink;
 pub mod rollout;
 pub mod run;
@@ -168,6 +169,8 @@ mod limits_tests;
 mod parity_tests;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod record_sign_tests;
 #[cfg(test)]
 mod reflink_tests;
 #[cfg(test)]

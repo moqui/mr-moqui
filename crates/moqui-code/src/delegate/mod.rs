@@ -490,22 +490,57 @@ pub(crate) struct NewMessage<'a> {
     pub now: i64,
 }
 
+/// The hash of a channel message envelope: `moqui.code.channel.v1` LF RFC 8785 JSON of channel, sequence, sender,
+/// sender generation, recipient, intent, reply, body hash and file references.
+fn message_hash(row: &EntityValue) -> String {
+    let envelope = serde_json::json!({
+        "channel": text_of(row, "conversationId"),
+        "seq": int_of(row, "messageSeq"),
+        "from": text_of(row, "runId"),
+        "fromGen": int_of(row, "senderWorkloadGen"),
+        "to": text_of(row, "toRunId"),
+        "intent": text_of(row, "intent"),
+        "replyTo": text_of(row, "replyToMessageId"),
+        "bodyHash": sha256_hex(&text_of(row, "bodyText").unwrap_or_default()),
+        "refs": json_of(row, "fileRefsJson"),
+    });
+    sha256_hex(&format!(
+        "{}\n{}",
+        crate::record_sign::CHANNEL_DOMAIN,
+        moqui_lib::json::canonical(&envelope)
+    ))
+}
+
+/// Check a stored channel message: its envelope hash and its signature. A failed check is recorded as an audit change
+/// and refuses the read.
+///
+/// # Errors
+///
+/// A database error, or a message that fails the check.
+pub(crate) fn verified_message(facade: &EntityFacade, row: &EntityValue) -> Result<(), Error> {
+    let id = text_of(row, "messageId").unwrap_or_default();
+    let hash = message_hash(row);
+    let ok = text_of(row, "envelopeHash").as_deref() == Some(hash.as_str())
+        && crate::record_sign::check(
+            facade,
+            crate::record_sign::CHANNEL_DOMAIN,
+            &id,
+            &hash,
+            text_of(row, "signingKeyId").as_deref(),
+            text_of(row, "signature").as_deref(),
+        )?;
+    if ok {
+        return Ok(());
+    }
+    crate::record_sign::corrupt(facade, crate::record_sign::CHANNEL_DOMAIN, &id)?;
+    Err(Error::new(format!("message {id} fails verification")))
+}
+
 /// Write the message at the channel's next sequence, with its envelope hash, and move the channel sequence on.
 /// The caller holds the channel lock. Returns the message ID and sequence.
 pub(crate) fn write_message(facade: &EntityFacade, m: &NewMessage<'_>) -> Result<(String, i64), Error> {
     let channel_id = text_of(m.channel, "conversationId").unwrap_or_default();
     let seq = int_of(m.channel, "lastMessageSeq").unwrap_or(0) + 1;
-    let envelope = serde_json::json!({
-        "channel": channel_id,
-        "seq": seq,
-        "from": m.from_run,
-        "fromGen": m.from_gen,
-        "to": m.to_run,
-        "intent": m.intent,
-        "replyTo": m.reply_to,
-        "bodyHash": sha256_hex(m.body),
-        "refs": m.refs,
-    });
     let mut row = facade.make_value(MESSAGE)?;
     row.set_sequenced_id_primary(facade)?;
     row.set("conversationId", Value::string(&channel_id));
@@ -522,15 +557,23 @@ pub(crate) fn write_message(facade: &EntityFacade, m: &NewMessage<'_>) -> Result
     }
     row.set("channelToolCallId", Value::string(m.tool_call_id));
     row.set("inputHash", Value::string(m.input_hash));
-    row.set(
-        "envelopeHash",
-        Value::string(sha256_hex(&format!("moqui.code.channel.v1\n{envelope}"))),
-    );
     row.set("bodyText", Value::string(m.body));
     row.set("fileRefsJson", Value::string(m.refs.to_string()));
     row.set("createdDate", stamp(m.now));
-    row.create(facade)?;
     let id = text_of(&row, "messageId").unwrap_or_default();
+    let hash = message_hash(&row);
+    if let Some((key_id, signature)) = crate::record_sign::sign(
+        facade,
+        crate::record_sign::ROOM_SPEC,
+        crate::record_sign::CHANNEL_DOMAIN,
+        &id,
+        &hash,
+    )? {
+        row.set("signingKeyId", Value::string(key_id));
+        row.set("signature", Value::string(signature));
+    }
+    row.set("envelopeHash", Value::string(hash));
+    row.create(facade)?;
     let mut channel = m.channel.clone();
     channel.set("lastMessageSeq", Value::I64(seq));
     channel.set("lastMessageDate", stamp(m.now));

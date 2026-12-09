@@ -564,13 +564,15 @@ pub fn ask_outcome(
                     d.update(facade)?;
                 }
                 if readable {
-                    let body = facade
+                    let reply = facade
                         .find(MESSAGE)?
                         .eq("messageId", Value::string(&reply_id))
                         .disable_authz()
-                        .one()?
-                        .and_then(|m| text_of(&m, "bodyText"))
-                        .unwrap_or_default();
+                        .one()?;
+                    if let Some(m) = &reply {
+                        super::verified_message(facade, m)?;
+                    }
+                    let body = reply.and_then(|m| text_of(&m, "bodyText")).unwrap_or_default();
                     AskOutcome::Reply {
                         message_id: reply_id,
                         body,

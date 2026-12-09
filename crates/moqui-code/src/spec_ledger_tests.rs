@@ -159,7 +159,7 @@ fn the_delta_pages_every_entry_once_hides_ungranted_ones_and_refuses_tampering()
         .one()
         .unwrap()
         .unwrap();
-    assert!(verify(&row));
+    assert!(verify(&facade, &row).unwrap());
     row.set("bodyText", Value::string("changed"));
     row.update(&facade).unwrap();
     assert!(delta(&facade, "root", "W", &viewer, 0, 10, None).is_err());
