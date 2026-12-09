@@ -651,6 +651,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastTestDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
         <field name="enabled" type="text-indicator"/>
+        <field name="scopesJson" type="text-long"/>
+        <field name="generation" type="number-integer"/>
+        <field name="statusId" type="id"><description>active, revoked</description></field>
     </entity>
 
     <entity entity-name="AgentDeviceSession" package="moqui.agent.code" use="transactional" cache="never">
@@ -784,6 +787,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="balanceEnumId" type="id"/>
         <field name="prSharingEnumId" type="id"/>
         <field name="viaEdgeNodeId" type="id"/>
+        <field name="scopesJson" type="text-long"><description>The enrolled RPC scope (plan 02 §3.4): read or delegate.</description></field>
+        <field name="generation" type="number-integer"><description>Moves on each enrollment and revocation; open streams and admissions bind to it.</description></field>
+        <field name="enabled" type="text-indicator"/>
     </entity>
 
     <entity entity-name="AgentLinkedThreadCache" package="moqui.agent.code" use="transactional" cache="never">
@@ -806,6 +812,58 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="purposeEnumId" type="id"><description>device-host, launch</description></field>
         <field name="lastTestDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
+    </entity>
+
+    <!-- IP-4.2 (plan 08 §7, 02 §3.4): host keys, pairing enrollments, request nonces and forwarded receipts. -->
+    <entity entity-name="AgentHostKey" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="hostKeyId" type="id" is-pk="true"/>
+        <field name="hostKindEnumId" type="id"><description>AghkLink or AghkDeviceHost</description></field>
+        <field name="hostId" type="id"/>
+        <field name="publicKey" type="text-medium"><description>Base64 of the raw 32-byte Ed25519 public key.</description></field>
+        <field name="keyHash" type="text-medium"/>
+        <field name="statusId" type="id"><description>AghkActive, AghkNext, AghkRevoked</description></field>
+        <field name="validFromDate" type="date-time"/>
+        <field name="validThruDate" type="date-time"/>
+        <field name="promoteByDate" type="date-time"><description>A next key: the 24 h promotion deadline.</description></field>
+        <field name="enrolledByUserId" type="id"/>
+        <field name="approvedByUserId" type="id"/>
+        <field name="revokedDate" type="date-time"/>
+        <index name="AGHK_HOST"><index-field name="hostKindEnumId"/><index-field name="hostId"/></index>
+    </entity>
+
+    <entity entity-name="AgentHostEnrollment" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="enrollmentId" type="id" is-pk="true"/>
+        <field name="pairingCodeId" type="id"/>
+        <field name="hostKindEnumId" type="id"/>
+        <field name="hostLabel" type="text-long"/>
+        <field name="publicKey" type="text-medium"/>
+        <field name="keyHash" type="text-medium"/>
+        <field name="requestedScopesJson" type="text-long"/>
+        <field name="remoteEnvironmentId" type="id"/>
+        <field name="urlsJson" type="text-very-long"/>
+        <field name="statusId" type="id"><description>pending, approved, denied</description></field>
+        <field name="requestedByUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="hostId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="decidedDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentHostNonce" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="hostKeyId" type="id" is-pk="true"/>
+        <field name="nonce" type="text-medium" is-pk="true"/>
+        <field name="seenDate" type="date-time"/>
+    </entity>
+
+    <entity entity-name="AgentForwardReceipt" package="moqui.agent.code" use="transactional" cache="never">
+        <field name="hostKindEnumId" type="id" is-pk="true"/>
+        <field name="hostId" type="id" is-pk="true"/>
+        <field name="requestId" type="text-medium" is-pk="true"/>
+        <field name="rpc" type="text-medium"/>
+        <field name="requestHash" type="text-medium"/>
+        <field name="statusId" type="id"><description>admitted, completed</description></field>
+        <field name="resultJson" type="text-very-long"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 
     <entity entity-name="ClientPairingCode" package="moqui.security" use="transactional" cache="never">

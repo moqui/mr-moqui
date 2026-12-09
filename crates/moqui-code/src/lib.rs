@@ -24,6 +24,7 @@
 
 pub mod account;
 pub mod automation;
+pub mod link;
 pub mod change;
 pub mod checkpoint;
 pub mod command;
