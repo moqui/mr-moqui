@@ -26,7 +26,9 @@
 //! - Every path is held to `ml@models-location` and `ml@model-roots`, symbolic links resolved.
 //! - [`hand`]: a model an admin adds from disk, and the hash its script is confirmed by.
 //! - [`need`]: the memory a model's weights take at the dtype it runs in, for the engine's admission check.
+//! - [`gguf`]: a GGUF's metadata, for a chat model's working memory.
 
+pub mod gguf;
 pub mod hand;
 pub mod need;
 
