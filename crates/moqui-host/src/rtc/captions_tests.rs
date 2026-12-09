@@ -135,7 +135,7 @@ impl Sim {
 fn captions(out: &[Out]) -> Vec<(String, u64, String)> {
     out.iter()
         .filter_map(|o| match o {
-            Out::Caption { leg, seq, text } => Some((leg.to_string(), *seq, text.clone())),
+            Out::Caption { leg, seq, text, .. } => Some((leg.to_string(), *seq, text.clone())),
             _ => None,
         })
         .collect()
@@ -225,7 +225,7 @@ fn captions_go_out_in_speaker_and_chunk_order_when_they_finish_out_of_order() {
                 audio_level: None,
             }));
         }
-        captioner.tick();
+        captioner.tick(&mut |_| false);
         sim.turn(&mut captioner);
     }
     assert_eq!(
@@ -249,9 +249,9 @@ fn results_wait_for_every_earlier_chunk() {
     let (a, b) = (leg("A"), leg("B"));
     let now = Instant::now();
     let ids = [
-        pipeline.submit(&a, vec![1]),
-        pipeline.submit(&b, vec![2]),
-        pipeline.submit(&a, vec![3]),
+        pipeline.submit(&a, vec![1], true),
+        pipeline.submit(&b, vec![2], true),
+        pipeline.submit(&a, vec![3], true),
     ];
     assert_eq!(pipeline.start(now, usize::MAX).len(), 3);
     pipeline.finish(ids[2], Ok("third".to_string()));
@@ -277,8 +277,8 @@ fn a_provider_timeout_makes_captions_unavailable_once_and_a_late_answer_is_ignor
     });
     let a = leg("A");
     let t0 = Instant::now();
-    let first = pipeline.submit(&a, vec![1]);
-    let second = pipeline.submit(&a, vec![2]);
+    let first = pipeline.submit(&a, vec![1], true);
+    let second = pipeline.submit(&a, vec![2], true);
     assert_eq!(pipeline.start(t0, usize::MAX).len(), 1);
     assert_eq!(pipeline.next_deadline(), Some(t0 + Duration::from_millis(500)));
     pipeline.expire(t0 + Duration::from_millis(499));
@@ -298,7 +298,7 @@ fn a_provider_timeout_makes_captions_unavailable_once_and_a_late_answer_is_ignor
     // a second failure says nothing new; a success brings captions back
     pipeline.finish(second, Err(SpeechError::new("failed", "HTTP 500")));
     assert!(pipeline.drain().is_empty());
-    let third = pipeline.submit(&a, vec![3]);
+    let third = pipeline.submit(&a, vec![3], true);
     pipeline.start(t0 + Duration::from_secs(1), usize::MAX);
     pipeline.finish(third, Ok("back".to_string()));
     assert_eq!(
@@ -308,7 +308,8 @@ fn a_provider_timeout_makes_captions_unavailable_once_and_a_late_answer_is_ignor
             Out::Caption {
                 leg: a.clone(),
                 seq: 3,
-                text: "back".to_string()
+                text: "back".to_string(),
+                ends: true
             }
         ]
     );
@@ -323,12 +324,12 @@ fn backpressure_drops_the_oldest_waiting_chunk_and_marks_its_gap() {
     });
     let (a, b) = (leg("A"), leg("B"));
     let now = Instant::now();
-    let first = pipeline.submit(&a, vec![1]);
+    let first = pipeline.submit(&a, vec![1], true);
     assert_eq!(pipeline.start(now, usize::MAX).len(), 1);
     // the worker is busy: B1 and A2 wait, and B2 pushes B1 out
-    pipeline.submit(&b, vec![2]);
-    pipeline.submit(&a, vec![3]);
-    pipeline.submit(&b, vec![4]);
+    pipeline.submit(&b, vec![2], true);
+    pipeline.submit(&a, vec![3], true);
+    pipeline.submit(&b, vec![4], true);
     assert_eq!(pipeline.dropped(), 1);
     pipeline.finish(first, Ok("a one".to_string()));
     let mut out = pipeline.drain();
@@ -344,18 +345,21 @@ fn backpressure_drops_the_oldest_waiting_chunk_and_marks_its_gap() {
             Out::Caption {
                 leg: a.clone(),
                 seq: 1,
-                text: "a one".to_string()
+                text: "a one".to_string(),
+                ends: true
             },
             Out::Gap { leg: b.clone(), seq: 1 },
             Out::Caption {
                 leg: a.clone(),
                 seq: 2,
-                text: "A 2".to_string()
+                text: "A 2".to_string(),
+                ends: true
             },
             Out::Caption {
                 leg: b.clone(),
                 seq: 2,
-                text: "B 2".to_string()
+                text: "B 2".to_string(),
+                ends: true
             },
         ]
     );
@@ -390,11 +394,19 @@ impl Events for TapReceiver {
     }
 }
 
-/// Records what the loop sends; jobs run on threads of their own.
+/// Lines a voice agent's leg said, waiting for the loop.
+type Said = Arc<Mutex<Vec<(Arc<str>, String)>>>;
+
+/// Records what the loop sends; jobs run on threads of their own. `agents` are voice agents' legs, `said` their lines
+/// waiting, `listening` whether Assist listens, `heard` what the loop handed it.
 #[derive(Default, Clone)]
 struct Recorded {
     frames: Arc<Mutex<Vec<Json>>>,
     stored: Arc<Mutex<Vec<String>>>,
+    agents: Vec<String>,
+    said: Said,
+    listening: bool,
+    heard: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Outside for Recorded {
@@ -415,6 +427,22 @@ impl Outside for Recorded {
 
     fn spawn(&mut self, job: Box<dyn FnOnce() + Send>) {
         std::thread::spawn(job);
+    }
+
+    fn agent(&mut self, leg: &str) -> bool {
+        self.agents.iter().any(|agent| agent == leg)
+    }
+
+    fn said(&mut self) -> Vec<(Arc<str>, String)> {
+        std::mem::take(&mut *lock(&self.said))
+    }
+
+    fn listening(&self) -> bool {
+        self.listening
+    }
+
+    fn heard(&mut self, leg: &str, text: &str) {
+        lock(&self.heard).push((leg.to_string(), text.to_string()));
     }
 }
 
@@ -568,7 +596,7 @@ fn the_node_cap_limits_the_jobs_started_and_frees_a_place_as_each_ends() {
     let mut pipeline = Pipeline::new(&settings());
     let a = leg("A");
     for n in 0..3 {
-        pipeline.submit(&a, vec![n]);
+        pipeline.submit(&a, vec![n], true);
     }
     assert_eq!(pipeline.wanted(), 3);
     assert_eq!(pipeline.start(Instant::now(), 1).len(), 1);
@@ -584,6 +612,7 @@ fn the_notice_says_when_the_text_is_kept() {
         user_id: None,
         provider_label: "Whisper".to_string(),
         local: true,
+        assist: false,
     };
     let property = |name: &str| {
         if name == "calls/captions@retention-days" {
@@ -599,4 +628,143 @@ fn the_notice_says_when_the_text_is_kept() {
     );
     let not_kept = notice_of(&options, false, &property);
     assert!(not_kept.get("stored").is_none(), "{not_kept}");
+}
+
+/// Waits up to two seconds for `done`.
+fn wait_until(done: impl Fn() -> bool) {
+    let waited = Instant::now();
+    while !done() && waited.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Assist in calls (plans/Machine-Learning.md §2.8): a voice agent's leg is never sent to speech to text, though it
+/// speaks over the others; what it said comes as its own caption, kept as the others are.
+#[test]
+fn an_agent_leg_is_not_transcribed_and_its_say_text_is_its_caption() {
+    let (mut tap, receiver) = QueueTap::channel(64, TapKinds::Audio);
+    let recorded = Recorded {
+        agents: vec!["G".to_string()],
+        ..Recorded::default()
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let fake = Arc::new(Fake::new(&[]));
+    let transcriber: Arc<dyn Transcriber> = fake.clone();
+    let thread = {
+        let mut outside = recorded.clone();
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let settings = Settings {
+                store: true,
+                ..settings()
+            };
+            run(&receiver, &mut outside, &transcriber, &settings, &stop);
+        })
+    };
+    let (a, g) = (leg("A"), leg("G"));
+    let mut a_encoder = OpusEncoder::new(VOICE_BITRATE).unwrap();
+    let mut g_encoder = OpusEncoder::new(VOICE_BITRATE).unwrap();
+    // A and the agent both talk for 0.4 s, then both leave
+    for i in 0..20 {
+        send_frame(&mut tap, &mut a_encoder, &a, i, true);
+        send_frame(&mut tap, &mut g_encoder, &g, i, true);
+        std::thread::sleep(STEP);
+    }
+    lock(&recorded.said).push((g.clone(), "It is ten o'clock.".to_string()));
+    tap.on_leave(&a);
+    tap.on_leave(&g);
+    wait_until(|| lock(&recorded.frames).len() >= 2);
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+    assert_eq!(*lock(&fake.calls), 1, "only A's chunk went to speech to text");
+    let mut lines: Vec<(String, u64, String)> = lock(&recorded.frames)
+        .iter()
+        .map(|f| {
+            (
+                f["leg"].as_str().unwrap_or_default().to_string(),
+                f["seq"].as_u64().unwrap_or(0),
+                f["text"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    lines.sort();
+    assert_eq!(
+        lines,
+        vec![
+            ("A".to_string(), 1, "chunk 1".to_string()),
+            ("G".to_string(), 1, "It is ten o'clock.".to_string())
+        ]
+    );
+    let mut stored = lock(&recorded.stored).clone();
+    stored.sort();
+    assert_eq!(stored, vec!["It is ten o'clock.".to_string(), "chunk 1".to_string()]);
+    assert!(lock(&recorded.heard).is_empty(), "nobody listens");
+}
+
+/// What a leg said is its captions joined until one whose chunk ended at a pause; a gap lets it go, and so does a long
+/// talk with no pause.
+#[test]
+fn what_a_leg_said_is_joined_until_a_pause() {
+    let mut hearing = Hearing::default();
+    let (a, b) = (leg("A"), leg("B"));
+    assert_eq!(hearing.caption(&a, "Pip, what is on", false), None);
+    assert_eq!(hearing.caption(&b, "Hello", true).as_deref(), Some("Hello"));
+    assert_eq!(
+        hearing.caption(&a, " my calendar today?", true).as_deref(),
+        Some("Pip, what is on my calendar today?")
+    );
+    assert_eq!(hearing.caption(&a, "Pip, open", false), None);
+    hearing.gap(&a);
+    assert_eq!(hearing.caption(&a, "the orders", true).as_deref(), Some("the orders"));
+    let long = "word ".repeat(300);
+    assert_eq!(hearing.caption(&a, &long, false), None);
+    assert_eq!(hearing.caption(&a, &long, false), None);
+    assert_eq!(
+        hearing.caption(&a, "end", true).as_deref(),
+        Some("end"),
+        "past the bound the start was let go"
+    );
+}
+
+/// While Assist listens a leg's chunks cut at the longest length are joined with the one that ends at its pause, and
+/// what it said is heard once; not listening, nothing is.
+#[test]
+fn while_assist_listens_what_a_leg_said_is_heard_once_it_pauses() {
+    for listening in [true, false] {
+        let (mut tap, receiver) = QueueTap::channel(128, TapKinds::Audio);
+        let recorded = Recorded {
+            listening,
+            ..Recorded::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let transcriber: Arc<dyn Transcriber> = Arc::new(Fake::new(&[]));
+        let thread = {
+            let mut outside = recorded.clone();
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let settings = Settings {
+                    max_chunk: Duration::from_millis(1_500),
+                    ..settings()
+                };
+                run(&receiver, &mut outside, &transcriber, &settings, &stop);
+            })
+        };
+        let a = leg("A");
+        let mut encoder = OpusEncoder::new(VOICE_BITRATE).unwrap();
+        // 2 s of talk (cut at 1.5 s), then a pause of 0.8 s
+        for i in 0..140 {
+            send_frame(&mut tap, &mut encoder, &a, i, i < 100);
+            std::thread::sleep(STEP);
+        }
+        wait_until(|| lock(&recorded.frames).len() >= 2);
+        stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        assert_eq!(lock(&recorded.frames).len(), 2, "two captions");
+        let heard = lock(&recorded.heard).clone();
+        if listening {
+            assert_eq!(heard, vec![("A".to_string(), "chunk 1 chunk 2".to_string())]);
+        } else {
+            assert!(heard.is_empty(), "{heard:?}");
+        }
+    }
 }

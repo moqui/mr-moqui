@@ -282,7 +282,7 @@ fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Op
 
 /// Whether a current member of the room is external: an outside user ([`moqui_core::user::is_external_user`]) or an
 /// external actor of a chat bridge (a member with no userId), whom the agent's replies would reach on their network.
-fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
+pub(crate) fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
     let members = facade
         .find(MEMBER)?
         .eq("chatRoomId", Value::string(room_id))
@@ -328,7 +328,7 @@ fn agent_of_chat_user(facade: &EntityFacade, agent_user_id: &str) -> Result<Opti
         .find_map(|row| text_of(row, "agentId")))
 }
 
-fn display_name(facade: &EntityFacade, user_id: &str) -> String {
+pub(crate) fn display_name(facade: &EntityFacade, user_id: &str) -> String {
     facade
         .find("moqui.security.UserAccount")
         .and_then(|find| find.eq("userId", Value::string(user_id)).disable_authz().one())

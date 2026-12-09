@@ -147,6 +147,18 @@ text is kept. A reader of the entity (the database, entity
 REST for `ADMIN`) reaches them. `stop#Captions` is refused with `captionsOff` once `calls/captions@enabled` is turned
 off, so captions already on then stop only with the call.
 
+**Assist in calls** ([Assist](../ai/Assist.md#assist-in-calls)) listens through captions. Only an admitted host turns
+it on or off (`start#CallAssist`, `stop#CallAssist`) and switches members on (`set#CallAssistDirector`: a
+signed-in, admitted member only, never a guest); turning it on adds Assist's chat user to the call's room as an agent
+member as the host (the room's rules decide) and its voice as an agent leg, and the captions' notice to every leg says
+Assist is listening. The media node hands what each leg said to the internal `hear#CallAssist`, which starts a run
+only for a director (a host, a switched-on member, or with a presenter the presenter's directors) whose words begin with
+their own assistant's name, as that director, on the chat surface in the call's room: their permissions, `AgentUse`,
+quota and approvals hold (a write waits for an approval card in the chat, decided as chat cards are), and a room with an
+external member gets no run, as in chat. Its answer is spoken to every leg, a guest's too, and posted in the room. A
+leg's speech recognized as a director's (the captions attribute it by leg, not by voice) is taken as theirs: someone
+speaking on a director's device is heard as that director. Assist's own leg is never transcribed.
+
 ## Call media
 
 Off unless `media-server@enabled` is true (on `media-server@port`, 10000 by default), and only in a binary with the `rtc` feature (Maximal, Enterprise, Debug). One UDP socket on `media-server@host` (127.0.0.1 by default); browsers are told `media-server@public-address` (the bound address by default; a wildcard bind without it does not start). It carries ICE (STUN) and DTLS-SRTP for every browser leg (`crates/moqui-rtc`, on str0m, ICE-lite). A datagram goes to the peer whose ICE session (its ufrag and password from the SDP exchange over the authenticated socket) accepts it; anything else is dropped. A peer exists only after its leg's `join` was bound by the call services and reached the media node; leaving, a newer generation of the leg, the call's end (`send#MediaControl`) and ICE consent loss remove it. At most 200 rooms and 50 legs a room on a node; SDP over 64 KiB is refused. Media is hop by hop: the SFU decrypts and re-encrypts each stream, except the frames of an end-to-end encrypted call (below), which it forwards as they come. The node registers itself (`CallMediaNode`) every 20 seconds; a call whose node stops registering ends. It starts and stops while the server runs ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC8, `listeners/media.rs`): turned off, or started again for a new port, address or public address, the node registers draining at once (no new call is placed on it), keeps its calls 5 seconds (none with "end connections now", and at the process stop), then closes its UDP and ICE-TCP sockets, removes its row and ends its calls (`expire#Calls`, `CerMediaNodeLost`). Its driver's command channel is one per process and cleared by the stop that owns it, so a frame for a stopped node is answered `noMedia`. `/callws` and the call frames on `/notws` stay mounted while it is off: a call's media may be on another member.

@@ -88,6 +88,8 @@ fn a_chunk_starts_with_the_audio_just_before_the_speech() {
         chunk = chunk.or(chunker.push(None, Duration::from_secs(5)));
     }
     let chunk = chunk.expect("the pause ends the chunk");
+    assert!(chunk.ends, "a chunk cut at a pause ends what was said");
+    let chunk = chunk.samples;
     // 200 ms before, 400 ms of speech, 600 ms of pause, at 16 kHz
     assert_eq!(chunk.len(), PRE_ROLL_SAMPLES + 16 * 1_000);
     assert!(
@@ -100,5 +102,23 @@ fn a_chunk_starts_with_the_audio_just_before_the_speech() {
         chunks.extend(chunker.push(Some(&loud), Duration::from_secs(1)));
     }
     assert_eq!(chunks.len(), 2);
-    assert_eq!(chunks[1].len(), 16_000, "no pre-roll after a cut: {}", chunks[1].len());
+    assert!(
+        chunks.iter().all(|chunk| !chunk.ends),
+        "a chunk cut at the longest length does not end what was said"
+    );
+    assert_eq!(
+        chunks[1].samples.len(),
+        16_000,
+        "no pre-roll after a cut: {}",
+        chunks[1].samples.len()
+    );
+    // the speaker goes on a little, then stops: that chunk ends at the pause
+    for _ in 0..20 {
+        assert_eq!(chunker.push(Some(&loud), Duration::from_secs(1)), None);
+    }
+    let mut last = None;
+    for _ in 0..30 {
+        last = last.or(chunker.push(None, Duration::from_secs(1)));
+    }
+    assert!(last.is_some_and(|chunk| chunk.ends));
 }

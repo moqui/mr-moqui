@@ -173,8 +173,8 @@ enumeration, so the UserAccount screens offer it). The demo user `john.doe` call
   conversation's prompt prefix is frozen when it starts.
 - **Setting it.** Settings › General in the drawer (a text field) and in the terminal (the Name row, Enter), over
   `POST settings` with `kind` `name` ([below](#get-settings-post-settings)); empty goes back to "Assist".
-- **The wake word.** The name is what voice listens for: in a call (Assist in calls, plans/Machine-Learning.md §2.8)
-  and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
+- **The wake word.** The name is what voice listens for: in a call ([Assist in calls](#assist-in-calls),
+  plans/Machine-Learning.md §2.8) and in local continuous listening (§2.10). `name::addressed(heard, name)` answers the request after the name when
   heard text begins with it (after up to two words like "hey"), and `Some("")` for the name alone. It takes speech to
   text's ways with a name: any case and punctuation, accents, the words joined by any space, hyphen or period, a
   doubled last letter ("Pipp"), and one letter off in a word of five or more letters. A word that only begins with the
@@ -1699,6 +1699,43 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
 - **After the first release** ([Future-Plans](../../plans/Future-Plans.md#assist-presenter)): a host's takeover, external
   sites with submit cards, screenshots and image input, voice, unattended runs, the desktop app's browser, tab audio,
   placement on the call's media node, sharp capture and a warm pool.
+
+### Assist in calls
+
+A voice in a call that answers the people directing it (plans/Machine-Learning.md §2.8, D39; it takes over
+Assist-Presenter's voice, AP7). The code: `crates/moqui-llm/src/call_assist.rs` (`hear#CallAssist`, the directors, the
+run and its voice), `CallCaptions.js` (turning it on, the directors' switch), and on the media node
+`crates/moqui-host/src/rtc/captions.rs` (what each leg said) and `rtc/agent.rs` (the agent leg's captions). Tests:
+`call_assist_tests.rs`, `rtc/captions_tests.rs`, `rtc/agent_tests.rs`, `framework/test/CallCaptions.spec.js`, and the
+acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speech models).
+
+- **Turning it on.** A host presses the Assist button in the call (`start#CallAssist`): the captions come on (their
+  provider hears what people say), Assist's chat user joins the call's room as an agent member and the call as a voice
+  agent leg ([Call-Agent, Assist in calls](../interfaces/Call-Agent.md#assist-in-calls)), and every leg is told, in the
+  captions' notice, that Assist is listening. Refused for a member (`notAllowed`), in an end-to-end encrypted call
+  (`encrypted`), with no chat room Assist can join (`noRoom`: none, or a direct room, whose members are fixed), no voice (`calls/agent@url`, `noVoice`) or no Assist agent (`noAssist`).
+  A host turns it off (`stop#CallAssist`); turning the captions off turns it off too.
+- **Directors.** With a live presenter in the call, the presenter's: the hosts and the directors a host named. Without
+  one, the hosts, and each member a host switches on in the people list (the voice icon, `set#CallAssistDirector`,
+  `CallParticipant.assistDirector`). A guest never directs, nor anyone not signed in, nor Assist's own leg.
+- **Hearing.** The captions cut each speaker's audio, so a request is attributed to its leg. A leg's captions are
+  joined until one ends at a pause (a chunk cut at five seconds mid-sentence goes on), and `hear#CallAssist` takes what
+  it said: a request when its person directs and it begins with the name of their own assistant ([The assistant's
+  name](#the-assistants-name): their name, else "Assist"; with several directors each one's assistant answers to its own
+  name). The name alone is answered "Yes?", and that leg's next words within ten seconds are the request. Anything else
+  is ignored.
+- **The run** is the director's own Assist, as a chat mention is: the agent `assist` as the director, on the chat
+  surface, in their conversation in the call's room. So it has their permissions, their quota and the Constitution,
+  needs `AgentUse` (else a line in the chat says so), and does not act in a room with members from outside (as in chat).
+  Its context says it is answering aloud in a call, in a few plain sentences. A write that needs an approval, or a
+  question, is a card in the call's chat on the director's screen ([Chat agent members](#chat-agent-members)), never
+  asked by voice; Assist says only that it put it on their screen.
+- **Speaking.** The run's text is said on the agent leg a sentence or two at a time as the model writes it, Markdown's
+  marks taken off; the answer is also posted in the call's chat. The agent leg's worker hears only for barge-in
+  (`hear` `barge`), so the captions alone run speech to text, and Assist's own words are never transcribed: each say is
+  its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
+- **Not yet.** A phone leg hears no notice that Assist listens (it hears the captions' notice), and the terminal's call
+  screen has no Assist button.
 
 ## Admin screens
 

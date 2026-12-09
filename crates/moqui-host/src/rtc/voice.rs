@@ -20,7 +20,9 @@
 //!   pause of [`PAUSE`] ([`Gate::paused`]) or by its user (a longest chunk or turn). A stretch with less than
 //!   [`MIN_SPEECH`] of speech is not enough ([`Closed::enough`]): a cough, a click.
 //! - [`Chunker`] is captions' use of it ([`super::captions`]): one leg's 48 kHz audio cut into chunks of speech at
-//!   16 kHz, at a pause or at the longest chunk.
+//!   16 kHz, at a pause or at the longest chunk; a [`Chunk`] says which, since what a speaker said runs over chunks
+//!   cut at the longest length until one that ends at a pause (Assist in calls joins them into a request,
+//!   plans/Machine-Learning.md §2.8).
 //! - A chunk or turn starts [`PRE_ROLL`] before the frame that opened the gate: a soft first sound (the "p" of "Pip, …")
 //!   is quieter than the gate and would be cut off, and speech to text then hears another word ("Hip"), which loses
 //!   a wake word most of all (docs/ai/Assist.md "The assistant's name").
@@ -154,6 +156,15 @@ impl Gate {
     }
 }
 
+/// A chunk of one leg's speech at 16 kHz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Chunk {
+    pub samples: Vec<i16>,
+    /// It ended at a pause (or the leg left): the end of what the speaker said. False for a chunk cut at the longest
+    /// length, which the speaker's next chunk goes on from.
+    pub ends: bool,
+}
+
 /// One leg's audio cut into chunks of speech (captions).
 pub(crate) struct Chunker {
     resampler: Resampler,
@@ -177,7 +188,7 @@ impl Chunker {
     }
 
     /// The leg's next 20 ms at 48 kHz (`None`: it sent nothing); a finished chunk at 16 kHz when this frame ends one.
-    pub(crate) fn push(&mut self, pcm: Option<&[i16]>, max_chunk: Duration) -> Option<Vec<i16>> {
+    pub(crate) fn push(&mut self, pcm: Option<&[i16]>, max_chunk: Duration) -> Option<Chunk> {
         let step = self.gate.step(pcm.is_some_and(voiced));
         match pcm {
             Some(pcm) => self.resampler.process(pcm, &mut self.samples),
@@ -189,17 +200,23 @@ impl Chunker {
             self.samples.drain(..over);
             return None;
         }
-        if self.gate.paused() || u128::from(frames_ms(self.gate.frames())) >= max_chunk.as_millis() {
-            return self.finish();
+        let paused = self.gate.paused();
+        if paused || u128::from(frames_ms(self.gate.frames())) >= max_chunk.as_millis() {
+            return self.close(paused);
         }
         None
     }
 
+    /// Ends the chunk as the leg leaves: its samples, when it had enough speech.
+    pub(crate) fn finish(&mut self) -> Option<Chunk> {
+        self.close(true)
+    }
+
     /// Ends the chunk (a pause, the longest chunk, the leg leaving): its samples, when it had enough speech.
-    pub(crate) fn finish(&mut self) -> Option<Vec<i16>> {
+    fn close(&mut self, ends: bool) -> Option<Chunk> {
         let closed = self.gate.close()?;
-        let chunk = std::mem::take(&mut self.samples);
-        closed.enough().then_some(chunk)
+        let samples = std::mem::take(&mut self.samples);
+        closed.enough().then_some(Chunk { samples, ends })
     }
 }
 

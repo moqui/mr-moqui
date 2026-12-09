@@ -940,6 +940,7 @@ fn deliver_signal(message: &TopicMessage) {
                         user_id: Some(text("userId")).filter(|id| !id.is_empty()),
                         provider_label: text("provider"),
                         local: body.get("local").and_then(Json::as_bool).unwrap_or(false),
+                        assist: body.get("assist").and_then(Json::as_bool).unwrap_or(false),
                     };
                     crate::rtc::captions::start(&factory, &room, options);
                     return;
