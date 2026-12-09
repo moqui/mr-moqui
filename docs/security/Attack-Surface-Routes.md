@@ -284,7 +284,7 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 - `/rest/sm`: the receive and consume services of the shipped system message types were not read, so what a message of the wrong type on a remote can do there was not traced.
 - Whether a login by `authUsername` and `authPassword` in the query leaves a session cookie a browser keeps was not traced.
 - `qz_signer` and where the QZ key is kept were not read.
-- What a `gateway` key lets its holder spend or reach at `/llm/v1` beyond the user's session was not read (`crates/moqui-llm/src/gateway.rs`).
+- What a `gateway` key lets its holder spend or reach at `/llm/v1` beyond the user's session was not read (`crates/moqui-llm/src/gateway/mod.rs`).
 - The six token services were not read, nor whether the intake, invitation and call-guest services limit a client themselves.
 - Which transitions pair a shortcut that checks something (with an in-map of its own) with `<actions>` that act, where a post with `_isMulti=true` skips the check, was not surveyed; since SEC-RTE-81 only a shortcut a multi form of its screen posts to is a multi call.
 - `WebrootPublic.qvt.js` and `PublicShell.html.fancy` were not read, so what `/PublicShell` loads for a `tokenRoute` that came as a request parameter was not traced.

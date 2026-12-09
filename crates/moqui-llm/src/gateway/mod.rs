@@ -20,9 +20,11 @@
 //!   `POST /chat/completions` (streaming or not), `POST /responses` and `POST /embeddings` pass a request through to
 //!   the alias's model. An alias (`gateway/alias` in the conf, an `LlmModelAlias` row over it) names a model or a
 //!   feature whose binding it follows; the request's `model` must be one, else 404 `model_not_found`.
-//! - Chat Completions goes only to a `chat-completions` endpoint and Responses only to a `responses` one; embeddings to
-//!   either (their `/v1/embeddings`), or to a model on the built-in engine (the `local` protocol, plans/Machine-Learning.md
-//!   §2.2), which answers in this process with the OpenAI-shaped list ([`local_embeddings`]). The upstream body is the request's allowlisted fields ([`Kind::fields`]; any other
+//! - Chat Completions goes to a `chat-completions` endpoint and Responses to a `responses` one; embeddings to either
+//!   (their `/v1/embeddings`). A model on the built-in engine (the `local` protocol, plans/Machine-Learning.md §2.2)
+//!   answers in this process: embeddings with the OpenAI-shaped list ([`local_embeddings`]), and a chat model both
+//!   Chat Completions and Responses, the request read into the local protocol's chat and its events back into the
+//!   API's answer ([`local_chat`]). The upstream body is the request's allowlisted fields ([`Kind::fields`]; any other
 //!   is 400 `unsupported_parameter`, so nothing the caller sends reaches another API or a base URL), with the model's
 //!   patches over them ([`provider::apply_model_patches`]), `n` only 1, the output limits clamped to the model's
 //!   `max-output`, `model` set to the provider's name, and the endpoint's key and headers; the caller's headers are never
@@ -75,6 +77,8 @@ use moqui_core::context::{Authz, ErrorKind, ExecutionContext, ExecutionContextFa
 use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
+
+mod local_chat;
 
 const LLM_MODEL_ALIAS: &str = "moqui.llm.LlmModelAlias";
 pub(crate) const LLM_API_CLIENT: &str = "moqui.llm.LlmApiClient";
@@ -272,11 +276,12 @@ impl Kind {
     }
 
     /// Whether an endpoint of `protocol` takes this API: embeddings and audio go to the `/v1/...` of an OpenAI-shaped
-    /// server (a `chat-completions` or `responses` endpoint) or to the built-in engine.
+    /// server (a `chat-completions` or `responses` endpoint) or to the built-in engine; chat to an endpoint of its own
+    /// API or to the built-in engine ([`local_chat`]).
     fn takes(self, protocol: ProtocolId) -> bool {
         match self {
-            Kind::Chat => protocol == ProtocolId::ChatCompletions,
-            Kind::Responses => protocol == ProtocolId::Responses,
+            Kind::Chat => matches!(protocol, ProtocolId::ChatCompletions | ProtocolId::Local),
+            Kind::Responses => matches!(protocol, ProtocolId::Responses | ProtocolId::Local),
             Kind::Embeddings | Kind::Transcriptions | Kind::Speech => matches!(
                 protocol,
                 ProtocolId::ChatCompletions | ProtocolId::Responses | ProtocolId::Local
@@ -1511,7 +1516,7 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest, open
             let data: Vec<Json> = aliases(&llm.conf().gateway, &facade)
                 .iter()
                 .filter(|alias| usable(alias))
-                .map(model_json)
+                .map(|alias| model_json(alias, &registry))
                 .collect();
             Answer::Reply(Reply::json(200, &json!({"object": "list", "data": data})))
         }
@@ -1519,7 +1524,7 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest, open
             .iter()
             .find(|alias| alias.name == id && usable(alias))
         {
-            Some(alias) => Answer::Reply(Reply::json(200, &model_json(alias))),
+            Some(alias) => Answer::Reply(Reply::json(200, &model_json(alias, &registry))),
             None => Answer::Reply(not_found(&id)),
         },
         Route::Call(kind) => match call(factory, &facade, &registry, &caller, kind, request, open) {
@@ -1553,8 +1558,22 @@ fn remote_content_url(fields: &Map<String, Json>) -> Option<String> {
     None
 }
 
-fn model_json(alias: &Alias) -> Json {
-    json!({"id": alias.name, "object": "model", "created": 0, "owned_by": "moqui"})
+/// A model of `/models`; a chat model on the built-in engine with its `context_length` when it is known without loading
+/// the model ([`local_chat::known_context`]).
+fn model_json(alias: &Alias, registry: &Registry) -> Json {
+    let mut model = json!({"id": alias.name, "object": "model", "created": 0, "owned_by": "moqui"});
+    if let Ok((target, _)) = alias.target(registry) {
+        let chat = crate::local::is_local(&target)
+            && crate::local::engine_for(&target.model)
+                .ok()
+                .and_then(|engine| engine.mode(&target.model))
+                .as_deref()
+                == Some("chat");
+        if let Some(context) = local_chat::known_context(&target).filter(|_| chat) {
+            model["context_length"] = json!(context);
+        }
+    }
+    model
 }
 
 fn not_found(alias: &str) -> Reply {
@@ -1584,7 +1603,7 @@ fn call(
     open: Open<'_>,
 ) -> Result<Answer, Answer> {
     let llm = super::facade(factory);
-    let prepared = match kind {
+    let mut prepared = match kind {
         Kind::Transcriptions => prepare_transcription(
             request.header("content-type"),
             &request.body,
@@ -1629,6 +1648,40 @@ fn call(
             )));
         }
     }
+    // a chat on the built-in engine: read here, so what it does not take is refused before the call is admitted, with
+    // its output limit (at most the model's context) the reserve's
+    let local_ask = if crate::local::is_local(&target) && matches!(kind, Kind::Chat | Kind::Responses) {
+        if !local_chat::is_chat_model(&target) {
+            return Err(Answer::Reply(invalid(
+                Some("model"),
+                "unsupported_model",
+                &format!("model {} is on the built-in engine and is not a chat model", alias.name),
+            )));
+        }
+        let mut ask = match kind {
+            Kind::Chat => local_chat::read_chat(&prepared.fields, prepared.prompt_chars),
+            _ => local_chat::read_responses(&prepared.fields, prepared.prompt_chars),
+        }
+        .map_err(Answer::Reply)?;
+        let asked = OUTPUT_LIMITS
+            .iter()
+            .filter_map(|key| prepared.fields.get(*key).and_then(Json::as_u64))
+            .max();
+        ask.max_tokens = local_chat::output_limit(asked, &target, local_chat::known_context(&target));
+        ask.thinking = local_chat::thinking(prepared.level, bound_level, &target);
+        for key in OUTPUT_LIMITS {
+            prepared.fields.remove(key);
+        }
+        let key = if kind == Kind::Chat {
+            "max_tokens"
+        } else {
+            "max_output_tokens"
+        };
+        prepared.fields.insert(key.to_string(), json!(ask.max_tokens));
+        Some(ask)
+    } else {
+        None
+    };
     // the reservation lasts the call's time and a minute more, should this node stop before the call ends
     let ttl = Duration::from_secs(llm.conf().gateway.timeout.max(1) + 60);
     let held = admit(
@@ -1662,6 +1715,7 @@ fn call(
                         prepared: &prepared,
                         level,
                         timeout,
+                        local: local_ask.as_ref(),
                     };
                     upstream.run(respond);
                 }
@@ -1954,6 +2008,8 @@ struct Upstream<'a> {
     prepared: &'a Prepared,
     level: Option<ReasoningLevel>,
     timeout: Duration,
+    /// A chat on the built-in engine ([`local_chat`]).
+    local: Option<&'a local_chat::Ask>,
 }
 
 /// What a call left for its `LlmCall` row.
@@ -1977,15 +2033,23 @@ struct Outcome {
 
 impl Upstream<'_> {
     fn run(&self, respond: &mut dyn Respond) {
-        let body = match self.prepared.kind {
-            Kind::Speech => speech_body(self.prepared, self.target),
+        let body = match (self.local, self.prepared.kind) {
+            (Some(ask), _) => {
+                // the conversation's key: the caller's client (or key), so its next turn reuses the kept cache
+                let conversation = match &self.caller.client {
+                    Some(client) => format!("gateway:{}", client.client_id),
+                    None => "gateway".to_string(),
+                };
+                local_chat::body(ask, self.target, &self.caller.user_id, &conversation)
+            }
+            (None, Kind::Speech) => speech_body(self.prepared, self.target),
             // the form's text fields as sent (no api-config: that is a chat model's)
-            Kind::Transcriptions => {
+            (None, Kind::Transcriptions) => {
                 let mut fields = self.prepared.fields.clone();
                 fields.insert("model".to_string(), Json::String(self.target.model.name.clone()));
                 Json::Object(fields)
             }
-            _ => upstream_body(self.prepared, self.target, self.level),
+            (None, _) => upstream_body(self.prepared, self.target, self.level),
         };
         let url = match self.prepared.kind {
             Kind::Embeddings => super::embed::embeddings_url(&self.target.endpoint),
@@ -2010,11 +2074,12 @@ impl Upstream<'_> {
         }
         let started = Instant::now();
         let cancel = respond.gone();
-        let mut outcome = match self.prepared.kind {
-            Kind::Transcriptions => self.transcription(&url, started, &cancel),
-            Kind::Speech => self.speech(&url, &body, respond, started, &cancel),
-            _ if self.prepared.stream => self.stream(&url, &body, respond, started, &cancel),
-            _ => self.whole(&url, &body, started, &cancel),
+        let mut outcome = match (self.local, self.prepared.kind) {
+            (Some(ask), _) => self.local_chat(ask, &body, respond, started, &cancel),
+            (None, Kind::Transcriptions) => self.transcription(&url, started, &cancel),
+            (None, Kind::Speech) => self.speech(&url, &body, respond, started, &cancel),
+            (None, _) if self.prepared.stream => self.stream(&url, &body, respond, started, &cancel),
+            (None, _) => self.whole(&url, &body, started, &cancel),
         };
         record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         record.http_status = outcome.status;
@@ -3196,5 +3261,4 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
 }
 
 #[cfg(test)]
-#[path = "gateway_tests.rs"]
 mod tests;

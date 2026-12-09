@@ -302,6 +302,10 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok()?.context(model, call)
     }
 
+    fn known_context(&self, model: &ModelConf) -> Option<u64> {
+        Self::engine(model).ok()?.known_context(model)
+    }
+
     fn tool_format(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<String> {
         Self::engine(model).ok()?.tool_format(model, request, call)
     }
@@ -378,8 +382,8 @@ pub struct BuiltIn {
     rows: RwLock<Rows>,
     /// When each model was last opened, for its own idle unload.
     used: Mutex<HashMap<String, Instant>>,
-    /// A chat model's tool format (its script's info) by what its session is made of ([`format_key`]).
-    formats: Mutex<HashMap<String, Option<String>>>,
+    /// A chat model's tool format and context (its script's info) by what its session is made of ([`format_key`]).
+    infos: Mutex<HashMap<String, ChatInfo>>,
     fetches: Arc<Mutex<HashMap<String, Fetching>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -421,7 +425,7 @@ impl BuiltIn {
             specs: Mutex::new(HashMap::new()),
             rows: RwLock::new(Arc::new(|_| None)),
             used: Mutex::new(HashMap::new()),
-            formats: Mutex::new(HashMap::new()),
+            infos: Mutex::new(HashMap::new()),
             fetches: Arc::new(Mutex::new(HashMap::new())),
             stopping,
         }
@@ -1191,41 +1195,28 @@ impl LocalEngine for BuiltIn {
     }
 
     /// The script's `info(model).context`: the row's `contextLength` (the `max_tokens` setting) held to the file's
-    /// context length, else the file's. Opens (and so loads) the model.
+    /// context length, else the file's. Opens (and so loads) the model, unless its info is known.
     fn context(&self, model: &ModelConf, call: &Call<'_>) -> Option<u64> {
-        let session = self
-            .session(model, Mode::Chat, Json::Object(serde_json::Map::new()), call)
-            .ok()?;
-        match session.call(Request::Info) {
-            Ok(Response::Info(info)) => info.get("context").and_then(Json::as_u64),
-            _ => None,
-        }
+        self.chat_info(model, &ChatRequest::default(), call)?.context
     }
 
-    /// The script's `info(model).tool_format`, asked once of a session of the model (on the request's affinity, so the
-    /// call goes on to the same one) and kept while the model's spec is the same.
-    fn tool_format(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<String> {
+    /// The context of the model's info once a session told it ([`BuiltIn::chat_info`]), while its spec is the same.
+    fn known_context(&self, model: &ModelConf) -> Option<u64> {
         let key = format_key(&self.spec(model, Mode::Chat).ok()?);
-        if let Some(format) = lock(&self.formats).get(&key) {
-            return format.clone();
-        }
-        let session = self
-            .session_for(
-                model,
-                Mode::Chat,
-                Json::Object(serde_json::Map::new()),
-                call,
-                request.caller.as_deref(),
-                request.affinity.as_deref(),
-            )
-            .ok()?;
-        let Ok(Response::Info(info)) = session.call(Request::Info) else {
-            return None;
-        };
-        let format = info.get("tool_format").and_then(Json::as_str).map(str::to_string);
-        lock(&self.formats).insert(key, format.clone());
-        format
+        lock(&self.infos).get(&key)?.context
     }
+
+    /// The script's `info(model).tool_format` ([`BuiltIn::chat_info`]).
+    fn tool_format(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<String> {
+        self.chat_info(model, request, call)?.tool_format
+    }
+}
+
+/// What a chat model's script says of itself (its `info(model)`), kept per spec.
+#[derive(Clone, Debug, Default)]
+struct ChatInfo {
+    tool_format: Option<String>,
+    context: Option<u64>,
 }
 
 /// What a chat session's info depends on: its model, script, settings and files.
@@ -1241,6 +1232,34 @@ fn format_key(spec: &ModelSpec) -> String {
 }
 
 impl BuiltIn {
+    /// The script's `info(model)` (its tool format and context), asked once of a session of the model (on the request's
+    /// affinity, so the call goes on to the same one) and kept while the model's spec is the same.
+    fn chat_info(&self, model: &ModelConf, request: &ChatRequest, call: &Call<'_>) -> Option<ChatInfo> {
+        let key = format_key(&self.spec(model, Mode::Chat).ok()?);
+        if let Some(info) = lock(&self.infos).get(&key) {
+            return Some(info.clone());
+        }
+        let session = self
+            .session_for(
+                model,
+                Mode::Chat,
+                Json::Object(serde_json::Map::new()),
+                call,
+                request.caller.as_deref(),
+                request.affinity.as_deref(),
+            )
+            .ok()?;
+        let Ok(Response::Info(info)) = session.call(Request::Info) else {
+            return None;
+        };
+        let info = ChatInfo {
+            tool_format: info.get("tool_format").and_then(Json::as_str).map(str::to_string),
+            context: info.get("context").and_then(Json::as_u64).filter(|tokens| *tokens > 0),
+        };
+        lock(&self.infos).insert(key, info.clone());
+        Some(info)
+    }
+
     /// The chat mode (plans/Machine-Learning.md §2.11): one `generate` on a session of the model, its text streamed.
     fn chat_on(
         &self,
@@ -1782,3 +1801,7 @@ mod tests;
 #[cfg(test)]
 #[path = "real_chat_tests.rs"]
 mod real_chat;
+
+#[cfg(test)]
+#[path = "real_gateway_tests.rs"]
+mod real_gateway;

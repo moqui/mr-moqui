@@ -437,6 +437,11 @@ pub trait LocalEngine: Send + Sync {
     fn context(&self, _model: &ModelConf, _call: &Call<'_>) -> Option<u64> {
         None
     }
+
+    /// The context of chat model `model` when the engine already knows it (a call told it), without loading the model.
+    fn known_context(&self, _model: &ModelConf) -> Option<u64> {
+        None
+    }
 }
 
 static ENGINE: OnceLock<Box<dyn LocalEngine>> = OnceLock::new();

@@ -1774,6 +1774,52 @@ pub(crate) fn open_body(
     }
 }
 
+/// Open `call` on `target`'s in-process protocol (the built-in engine, `local`) for a caller that reads the response
+/// itself (the gateway's chat): the endpoint's slot, the protocol's own [`Protocol::open`] on a reader thread that keeps
+/// the slot until it ends, and the response headers waited for as [`open_json`] waits for them. Once `cancel` is set, or
+/// the caller drops the stream, the engine's call is stopped and the slot given back. `None` when `cancel` was set first.
+///
+/// # Errors
+///
+/// Returns the error of a call that could not be opened or got no response headers.
+pub(crate) fn open_in_process(
+    target: &Target,
+    call: &HttpCall,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+) -> Result<Option<OpenedJson>, ProviderError> {
+    let Some(slot) = Slot::acquire(target, cancel, limits.deadline)? else {
+        return Ok(None);
+    };
+    let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
+        deadline.saturating_duration_since(Instant::now())
+    });
+    let protocol = protocol(target.endpoint.protocol);
+    let opener: pump::Opener = {
+        let call = call.clone();
+        let target = target.clone();
+        Box::new(move |abort| {
+            protocol
+                .open(&call, &target, limit, &abort)
+                .map(|opened| (opened.status, opened.headers, opened.reader))
+                .map_err(|error| error.to_string())
+        })
+    };
+    match pump::open(opener, slot, limits, cancel) {
+        pump::Opened::Head {
+            status,
+            headers,
+            stream,
+        } => Ok(Some((status, headers, stream))),
+        pump::Opened::Failed(message) => Err(ProviderError::new(ErrorClass::Server, message)),
+        pump::Opened::Ended(pump::End::Canceled) => Ok(None),
+        pump::Opened::Ended(end) => Err(ProviderError::new(
+            ErrorClass::Timeout,
+            format!("the built-in engine did not start its answer ({end:?})"),
+        )),
+    }
+}
+
 /// Pass decoded events to the assembler and the caller.
 fn deliver(
     events: &mut Vec<ProviderEvent>,
