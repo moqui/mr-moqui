@@ -1374,13 +1374,20 @@
         return qvt.hostEc;
     };
 
+    // The text of a refused actions package: the errors it answered ({errorCode, errors}), else the status.
+    qvt.packageFailure = (err) => {
+        const errors = err && err.json && err.json.errors;
+        const text = Array.isArray(errors) ? errors.join("\n") : errors ? String(errors) : "";
+        return text || (err && err.status ? "Error " + err.status + (err.statusText ? ": " + err.statusText : "") : "Could not load the screen");
+    };
+
     // The component of one use of a static template. Its data is fetched when it is made, so a cached template never shows another request's values.
     qvt.staticComponent = (key, factory, use) => {
         const parameters = use && use.search ? moqui.searchToObj(use.search) : {};
         let render = null;
         return markRaw({
             name: "mStaticScreen",
-            data() { return { pkg: null }; },
+            data() { return { pkg: null, failure: null }; },
             provide() {
                 const scope = rootScope(this, () => this.pkg);
                 this.scopeObj = scope;
@@ -1389,11 +1396,17 @@
             created() { this.mqCache = []; this.loadPackage(); },
             methods: {
                 loadPackage() {
-                    moqui.request(key + "/actions", { params: parameters }).then((result) => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }, moqui.handleLoadError);
+                    moqui.request(key + "/actions", { params: parameters }).then((result) => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }, (err) => {
+                        // a refused package (the screen's guard: its errors, plans/MR-Upgrade-Framework.md, Always-actions errors) shows
+                        // the errors in place, as the merged render writes them, not a spinner that never ends
+                        this.failure = qvt.packageFailure(err);
+                        moqui.handleLoadError(err);
+                    });
                 }
             },
             render() {
                 const h = root.Vue.h;
+                if (this.failure !== null) return h("div", { id: use && use.divId ? use.divId : undefined, class: "q-pa-md text-negative m-screen-refused", role: "alert" }, this.failure);
                 if (this.pkg === null) return h("div", { id: use && use.divId ? use.divId : undefined, class: "spinner" }, [h("div")]);
                 if (render === null) render = factory(root.Vue);
                 return h("div", { id: use && use.divId ? use.divId : undefined }, [render.call(this, this.scopeObj, this.mqCache)]);
