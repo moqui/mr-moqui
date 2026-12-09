@@ -109,7 +109,30 @@ pub fn enqueue(facade: &EntityFacade, spec: &EffectSpec) -> Result<String, Error
     row.set("attemptCount", Value::I64(0));
     row.set("createdDate", stamp(now));
     row.create(facade)?;
+    wake_after_commit(facade);
     Ok(text_of(&row, "effectId").unwrap_or_default())
+}
+
+/// The service that runs one pass of the worker.
+pub const RUN_SERVICE: &str = "org.moqui.code.EffectServices.run#Effects";
+
+/// Start a worker pass on a service worker once the queuing transaction commits, so a command's effect does not wait
+/// for the minute job. A pass that finds the row claimed by another pass does nothing; the job still runs each minute
+/// and picks up what a failed wake left.
+fn wake_after_commit(facade: &EntityFacade) {
+    let start = || {
+        if let Err(err) = moqui_core::service::call::async_call(RUN_SERVICE, &BTreeMap::new()) {
+            tracing::debug!("agent code: no effect pass after the commit, the job runs it: {err}");
+        }
+    };
+    match facade.transactions_for(EFFECT).ok().filter(|tx| tx.in_transaction()) {
+        Some(tx) => {
+            if let Err(err) = tx.on_commit(start) {
+                tracing::debug!("agent code: no effect pass after the commit, the job runs it: {err}");
+            }
+        }
+        None => start(),
+    }
 }
 
 /// The open rows due at `now`, oldest first, less those of a thread whose oldest open row waits in backoff.

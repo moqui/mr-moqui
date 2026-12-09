@@ -76,7 +76,7 @@ mod pipeline {
     use serde_json::{json, Value as Json};
 
     use crate::command::dispatch;
-    use crate::run::{effects, APPROVAL, CANCELED, INPUT, PREPARED, QUEUED, RUN, SUBMITTED, WORKING};
+    use crate::run::{effects, APPROVAL, CANCELED, COMPLETED, INPUT, PREPARED, QUEUED, RUN, SUBMITTED, WORKING};
     use crate::support::text_of;
 
     const USER: &str = "U1";
@@ -218,6 +218,57 @@ mod pipeline {
         )
         .unwrap();
         assert_eq!(status(&facade, &id(&deferred, "runId")), PREPARED);
+    }
+
+    #[test]
+    fn a_steer_after_the_turn_ended_becomes_one_follow_up_run() {
+        let facade = facade();
+        thread(&facade);
+        let first = id(
+            &send(&facade, "c-1", json!({"type": "message.dispatch", "text": "one"})).unwrap(),
+            "runId",
+        );
+        set_status(&facade, &first, WORKING);
+        let steer = send(&facade, "c-2", json!({"type": "message.dispatch", "text": "more"})).unwrap();
+        let effect = crate::effect::Effect {
+            effect_id: "E9".to_string(),
+            effect_type: effects::STEER.to_string(),
+            conversation_id: Some("C1".to_string()),
+            payload: json!({"runId": first, "inputId": id(&steer, "inputId"), "messageId": id(&steer, "messageId")}),
+            attempt: 1,
+        };
+        // while the run is active the outbox tries again
+        assert!(!effects::late_steer(&facade, &effect, &first, &id(&steer, "inputId")).unwrap());
+        set_status(&facade, &first, COMPLETED);
+        for _ in 0..2 {
+            assert!(effects::late_steer(&facade, &effect, &first, &id(&steer, "inputId")).unwrap());
+        }
+        let runs = facade
+            .find(RUN)
+            .unwrap()
+            .order_by("runId", false)
+            .disable_authz()
+            .list()
+            .unwrap();
+        assert_eq!(runs.len(), 2, "one follow-up run, also on a retry");
+        let follow_up = runs
+            .iter()
+            .filter_map(|row| text_of(row, "runId"))
+            .find(|run_id| *run_id != first)
+            .unwrap();
+        assert_eq!(status(&facade, &follow_up), SUBMITTED);
+        let messages = |run_id: &str| {
+            facade
+                .find(crate::run::MESSAGE)
+                .unwrap()
+                .eq("runId", Value::string(run_id))
+                .disable_authz()
+                .list()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(messages(&first), 1, "the steer's message left the ended run");
+        assert_eq!(messages(&follow_up), 1);
     }
 
     #[test]

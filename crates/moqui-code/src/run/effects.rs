@@ -17,10 +17,14 @@
 
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
+use moqui_lib::object::Value;
+use serde_json::json;
 
 use super::supervisor::{self, Started};
+use super::{is_terminal, INPUT, MESSAGE, PART, RUN};
 use crate::driver::Decision;
 use crate::effect::{Effect, EffectHandler};
+use crate::support::{now_millis, stamp, text_of};
 
 pub const START: &str = "harness.run.start";
 pub const STEER: &str = "harness.run.steer";
@@ -58,7 +62,75 @@ fn start(facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {
 }
 
 fn steer(facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {
-    supervisor::global().steer(facade, field(effect, "runId")?, field(effect, "inputId")?)
+    let run_id = field(effect, "runId")?;
+    let input_id = field(effect, "inputId")?;
+    match supervisor::global().steer(facade, run_id, input_id) {
+        Ok(()) => Ok(()),
+        Err(err) => match late_steer(facade, effect, run_id, input_id)? {
+            true => Ok(()),
+            false => Err(err),
+        },
+    }
+}
+
+/// A steer that reaches the node after its turn ended becomes a follow-up message (T3's `EffectWorker`): it starts
+/// a new run now, or after the thread's active run. The command id holds one follow-up per effect, so a retry adds no
+/// second run. The steer's own message moves out of the ended run: the follow-up's message holds the text. Returns
+/// false while the run is still active (its turn is on another node, or not up yet): the outbox tries again.
+pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, input_id: &str) -> Result<bool, Error> {
+    let one = |entity: &str, name: &str, id: &str| {
+        facade
+            .find(entity)
+            .and_then(|find| find.eq(name, Value::string(id)).disable_authz().one())
+    };
+    let Some(run) = one(RUN, "runId", run_id)? else {
+        return Ok(false);
+    };
+    if !is_terminal(&text_of(&run, "statusId").unwrap_or_default()) {
+        return Ok(false);
+    }
+    let Some(mut input) = one(INPUT, "inputId", input_id)? else {
+        return Ok(false);
+    };
+    if text_of(&input, "consumedDate").is_some() {
+        return Ok(true);
+    }
+    let (Some(user_id), Some(thread_id)) = (text_of(&input, "userId"), text_of(&run, "conversationId")) else {
+        return Ok(false);
+    };
+    let mut command = json!({
+        "type": "message.dispatch",
+        "commandId": format!("steer-follow-up-{}", effect.effect_id),
+        "threadId": thread_id,
+        "text": text_of(&input, "messageText").unwrap_or_default(),
+        "dispatchMode": "start_immediately",
+    });
+    if let Some(client_id) = text_of(&input, "clientMessageId") {
+        command["messageId"] = json!(client_id);
+    }
+    let receipt = crate::command::dispatch(facade, &user_id, &command, false)
+        .map_err(|err| Error::new(format!("the late steer's follow-up failed: {err}")))?;
+    if let Some(message_id) = effect.payload.get("messageId").and_then(serde_json::Value::as_str) {
+        let parts = facade
+            .find(PART)?
+            .eq("messageId", Value::string(message_id))
+            .disable_authz()
+            .list()?;
+        for part in parts.iter() {
+            part.delete(facade)?;
+        }
+        if let Some(message) = one(MESSAGE, "messageId", message_id)? {
+            message.delete(facade)?;
+        }
+    }
+    input.set("consumedDate", stamp(now_millis()));
+    input.update(facade)?;
+    tracing::info!(
+        effect = %effect.effect_id,
+        "the steer came after run {run_id} ended: follow-up run {}",
+        receipt.result.get("runId").and_then(serde_json::Value::as_str).unwrap_or("?")
+    );
+    Ok(true)
 }
 
 fn interrupt(facade: &EntityFacade, effect: &Effect) -> Result<(), Error> {

@@ -286,7 +286,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             effects: vec![effect(
                 call,
                 effects::STEER,
-                json!({"runId": run_id, "inputId": input_id}),
+                json!({"runId": run_id, "inputId": input_id, "messageId": message_id}),
             )],
         });
     }
