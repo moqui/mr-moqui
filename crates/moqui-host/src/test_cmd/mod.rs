@@ -1014,9 +1014,22 @@ fn run_with_database(
     }
     order_by_load(components, &fixture.factory);
     // an acceptance spec may use the built-in engine's real models (plans/Machine-Learning.md §4), as a server has them
-    // from ml@models-location; the regression suite keeps to the fake engine, which needs none
+    // from ml@models-location, resolved against the real runtime, not the scratch one the run boots in; the regression
+    // suite keeps to the fake engine, which needs none
     #[cfg(feature = "ml")]
     if args.acceptance {
+        let configured = fixture.factory.conf_setting("ml", "models-location");
+        let real = std::fs::canonicalize(runtime).unwrap_or_else(|_| runtime.to_path_buf());
+        if let Some(models) = acceptance_models_location(&real, &fixture.runtime_dir, &configured) {
+            let models = models.display().to_string();
+            match fixture
+                .factory
+                .set_conf_value("ml@models-location", Some(&models), false)
+            {
+                Ok(_) => tracing::info!("Acceptance specs use the models at {models}"),
+                Err(error) => tracing::warn!("The models of {models} are not given to the acceptance specs: {error}"),
+            }
+        }
         moqui_llm::local::engine::install(&fixture.factory);
     }
     let mut results = Vec::new();
@@ -1319,6 +1332,19 @@ fn print_coverage(
         println!("Service coverage report: {}", path.display());
     }
     Ok(())
+}
+
+/// The models an acceptance run on a scratch runtime uses: `ml@models-location` (empty is `models`) resolved against the
+/// real runtime when it is relative, so a spec finds the checkout's `runtime/models` and not an empty folder of the
+/// scratch runtime. None when the run is on the real runtime or the setting is absolute already.
+#[cfg(any(feature = "ml", test))]
+pub(crate) fn acceptance_models_location(real_runtime: &Path, run_runtime: &Path, configured: &str) -> Option<PathBuf> {
+    let configured = configured.trim();
+    let location = Path::new(if configured.is_empty() { "models" } else { configured });
+    if location.is_absolute() || real_runtime == run_runtime {
+        return None;
+    }
+    Some(real_runtime.join(location))
 }
 
 /// Components in the order the factory loads them, which follows `depends-on`.

@@ -401,6 +401,22 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <field name="retentionUntilDate" type="date-time"/>
         <field name="lastErrorText" type="text-long"/>
+        <!-- its transcript (transcribe#Recording, plans/Machine-Learning.md §2.9): a job of the transcripts' drain, one at a
+            time for a recording, as an export is (CallRecordingExport) -->
+        <field name="transcriptStatusId" type="id"><description>CrxPending (waiting for the transcripts' drain), CrxRunning
+            (transcriptProgress 0 to 1), CrxDone (its CallTranscript rows made: transcriptTurnCount, perhaps none, and
+            transcriptFailedCount stretches or segments not transcribed) or CrxFailed (transcriptReasonCode,
+            transcriptErrorText; stale for one that waited a day or ran past its time limit); empty when never asked</description></field>
+        <field name="transcriptUserId" type="id"><description>Who asked for the transcript: the job runs as them, against
+            their speech quota</description></field>
+        <field name="transcriptRequestedDate" type="date-time"/>
+        <field name="transcriptRunDate" type="date-time"/>
+        <field name="transcriptEndedDate" type="date-time"/>
+        <field name="transcriptProgress" type="number-float"/>
+        <field name="transcriptTurnCount" type="number-integer"/>
+        <field name="transcriptFailedCount" type="number-integer"/>
+        <field name="transcriptReasonCode" type="text-short"/>
+        <field name="transcriptErrorText" type="text-long"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -415,6 +431,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_REC_SESSION"><index-field name="callSessionId"/><index-field name="statusId"/></index>
         <index name="CALL_REC_OWNER"><index-field name="ownerUserId"/><index-field name="startedDate"/></index>
         <index name="CALL_REC_RETENTION"><index-field name="retentionUntilDate"/></index>
+        <index name="CALL_REC_TRANSCRIPT"><index-field name="transcriptStatusId"/><index-field name="transcriptRequestedDate"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Recording Kind" enumTypeId="CallRecordingKind"/>
             <moqui.basic.Enumeration description="Each track and the mixed audio" enumId="CrkPerTrack" enumCode="perTrack" enumTypeId="CallRecordingKind" sequenceNum="1"/>
@@ -431,6 +448,12 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrsPaused" toStatusId="CrsStopped" transitionName="Stop"/>
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrsRecording" toStatusId="CrsFailed" transitionName="Fail"/>
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrsPaused" toStatusId="CrsFailed" transitionName="Fail"/>
+
+            <moqui.basic.StatusType description="Call Recording Transcript" statusTypeId="CallRecordingTranscript"/>
+            <moqui.basic.StatusItem statusId="CrxPending" statusTypeId="CallRecordingTranscript" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="CrxRunning" statusTypeId="CallRecordingTranscript" sequenceNum="2" description="Transcribing"/>
+            <moqui.basic.StatusItem statusId="CrxDone" statusTypeId="CallRecordingTranscript" sequenceNum="3" description="Transcribed"/>
+            <moqui.basic.StatusItem statusId="CrxFailed" statusTypeId="CallRecordingTranscript" sequenceNum="4" description="Failed"/>
         </seed-data>
     </entity>
 
@@ -702,10 +725,13 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CallTranscript" package="moqui.call" use="transactional" cache="never">
         <description>Text transcribed from a call's audio: a live caption kept by the media node (callSessionId and
-            callLegId, with calls/captions@store or while a host keeps a transcript), a segment of a recording (callRecordingId, W5), a voicemail
-            (voicemailId, V2) or a chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a live caption, the speaker's chunk number); speaker
-            is the name shown. A transcript has its source's access policy: only those who may read the recording,
-            voicemail or call reach it. statusId: CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText
+            callLegId: with calls/captions@store, or while the call's hosts keep a transcript and that leg allows it, then
+            with transcriptStartedDate), a turn of a recording (callRecordingId, offsetMs), a voicemail (voicemailId, V2) or a
+            chat voice note (chatAttachmentId: ChatServices.transcribe#VoiceNote). segment orders a source's pieces (for a
+            live caption, the speaker's chunk number); speaker is the name shown. Who reaches them: a kept transcript's rows
+            the call's hosts (its admitted hosts and the owner of its call link; plans/Machine-Learning.md §2.9, D8), a
+            recording's its owner and the call's hosts, a voicemail's or a voice note's whoever may read the voicemail or the
+            message; captions kept by calls/captions@store alone no one (only their expiry). statusId: CtsPending (waiting for the provider), CtsDone, CtsFailed (lastErrorText
             says why; the audio is kept).</description>
         <field name="callTranscriptId" type="id" is-pk="true"/>
         <field name="callSessionId" type="id"/>
@@ -718,6 +744,10 @@ along with this software (see the LICENSE.md file). If not, see
             message); its transcripts are deleted with the file (ChatServices remove#AttachmentFile)</description></field>
         <field name="segment" type="number-integer"/>
         <field name="speaker" type="text-medium"/>
+        <field name="transcriptStartedDate" type="date-time"><description>A live caption kept for the call's transcript:
+            the CallCaptions transcriptStartedDate it was kept under, set only by store#CallTranscript while the transcript
+            was on and that leg allowed it (noticed, not withdrawn, acknowledged under ack-required). The transcript's
+            document reads only these; a caption kept by calls/captions@store alone has none and is never in one</description></field>
         <field name="offsetMs" type="number-integer"><description>A recording's turn: when it was said, from the
             recording's start (CallTranscripts.js transcribe#Recording merges the legs' turns by it)</description></field>
         <field name="statusId" type="id"/>

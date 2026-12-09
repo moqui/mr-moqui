@@ -2617,11 +2617,11 @@
                 return json;
             });
         },
-        // The transcript's notice in words: who keeps it, and why nothing is kept now
+        // The transcript's notice in words: the hosts keep it (D8), who turned it on, and why nothing is kept now
         transcriptText(c) {
             const kept = c && c.transcript;
             if (!kept) return "";
-            const who = t("A transcript of this call is kept by {name}.").replace("{name}", kept.keptBy || t("the host"));
+            const who = t("The hosts of this call keep a transcript of it ({name} turned it on).").replace("{name}", kept.keptBy || t("a host"));
             const mine = c.myTranscript || {};
             if (mine.withdrawn) return who + " " + t("You withdrew your consent: nothing more is kept while you are in the call.");
             if (kept.pauseReason === "withdrawn") return who + " " + t("Nothing is kept now: someone withdrew consent.");
@@ -4291,6 +4291,11 @@
             '<template v-slot:action><q-btn flat no-caps color="positive" :label="t(\'Let in\')" @click="admit(p, true)"></q-btn>' +
             '<q-btn flat no-caps color="negative" :label="t(\'Turn away\')" @click="admit(p, false)"></q-btn></template></q-banner>' +
             '<div v-if="!known && !loading && !offline" class="m-muted">{{t(\'Call not found\')}}</div>' +
+            // an ended call's live transcript, saved by a host while its rows are kept (plans/Machine-Learning.md §2.9, D20)
+            '<q-banner v-if="known && known.status === \'ended\' && known.transcriptSavable" dense rounded class="m-tonal m-call-transcript-ended"><template v-slot:avatar><q-icon name="sym_o_description" color="primary"></q-icon></template>' +
+            '{{t(\'A transcript of this call was kept for its hosts. Save it to Knowledge or your Files before it expires.\')}}' +
+            '<template v-slot:action><q-btn flat no-caps color="primary" icon="sym_o_save" class="m-call-transcript-save-ended" :label="t(\'Save the transcript\')" @click="transcriptSave = true"></q-btn></template></q-banner>' +
+            '<m-transcript-save v-if="known && known.status === \'ended\' && known.transcriptSavable" v-model="transcriptSave" :source="{callSessionId: callSessionId}" :request="transcriptRequest"></m-transcript-save>' +
             // the lobby
             '<div v-if="known && !inThis && canJoin && !keysInShell" class="row q-col-gutter-md">' +
             '<div :class="compactLayout ? \'col-12\' : \'col-12 col-md-7\'"><div style="background:#000;aspect-ratio:16/9;border-radius:8px;overflow:hidden">' +
@@ -4341,7 +4346,7 @@
             // a kept transcript (plans/Machine-Learning.md §2.9): a host keeps one, and saves it where they pick
             '<q-btn v-if="isHost && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
             '<q-toggle :model-value="!!call.captions.transcript" :label="t(\'Keep a transcript\')" class="m-call-transcript-keep" @update:model-value="moquiCall().toggleTranscript()"></q-toggle>' +
-            '<div class="text-caption m-muted q-mb-xs">{{t(\'Everyone in the call is told you keep it.\')}}</div>' +
+            '<div class="text-caption m-muted q-mb-xs">{{t(\'Everyone in the call is told the hosts keep it.\')}}</div>' +
             '<q-btn flat no-caps align="left" icon="sym_o_save" :label="t(\'Save the transcript\')" v-close-popup @click="transcriptSave = true"></q-btn></div></q-menu></q-btn>' +
             '<m-transcript-save v-if="isHost" v-model="transcriptSave" :source="{callSessionId: callSessionId}" :request="transcriptRequest"></m-transcript-save>' +
             '<q-btn round unelevated color="grey-8" icon="sym_o_add_reaction" :aria-label="t(\'React\')"><q-menu><div class="row q-pa-xs">' +

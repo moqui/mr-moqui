@@ -54,8 +54,11 @@
 //! ([`moqui_core::llm_hooks::transcribe`]; an endpoint model or one on the built-in engine, plans/Machine-Learning.md
 //! §2.2). With
 //! `moqui_conf__calls__captions__store=true` each caption is kept as a `CallTranscript` row (`store#CallTranscript`); by default
-//! nothing is stored; so they are while a host keeps a transcript of the call (`startCaptions` with `keep`,
-//! plans/Machine-Learning.md §2.9, whose notice says who keeps it, [`notice_of`]). Speakers are named by
+//! nothing is stored; so they are while the call's hosts keep a transcript of it (`startCaptions` with `keep`,
+//! plans/Machine-Learning.md §2.9, whose notice says who turned it on, [`notice_of`]). The service decides again for
+//! each caption whether it is the transcript's (the leg allows it now) and keeps it otherwise only when this node keeps
+//! every caption (`captionsStore`), so neither a missed `keep: false` nor `calls/captions@store` puts the words of a leg
+//! that withdrew or has not acknowledged in a transcript. Speakers are named by
 //! `get#CaptionSpeaker`. On an edge node (plans/archive/Edge-Node.md §5.4) those two
 //! run on its local node (delegated), and so does transcription (`transcribe#CaptionAudio`, [`DelegatedTranscriber`]),
 //! where the call's rows and the agent runtime's quota are.
@@ -956,6 +959,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                         cap,
                         listening,
                         keeping,
+                        every: settings.store,
                         said: said_rx,
                         hearer: None,
                     };
@@ -1042,6 +1046,9 @@ struct NodeOutside {
     listening: Arc<AtomicBool>,
     /// A transcript is kept now (`startCaptions` with `keep`).
     keeping: Arc<AtomicBool>,
+    /// This node keeps every caption (`calls/captions@store`): told to `store#CallTranscript`, which keeps a caption
+    /// that is not the transcript's only then.
+    every: bool,
     /// What the call's voice agents said ([`said`]).
     said: mpsc::Receiver<(Arc<str>, String)>,
     /// What legs said, to `hear#CallAssist` in order; started with the first.
@@ -1133,6 +1140,7 @@ impl Outside for NodeOutside {
                 ("segment", Value::I64(i64::try_from(seq).unwrap_or(0))),
                 ("speaker", Value::string(speaker.name.clone().unwrap_or_default())),
                 ("text", Value::string(text)),
+                ("captionsStore", Value::Bool(self.every)),
             ],
         );
     }

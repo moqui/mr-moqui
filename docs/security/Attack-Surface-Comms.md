@@ -140,7 +140,9 @@ as `{rtc: 'caption', leg, participant, name, seq, text}`; the text is the provid
 (`crates/moqui-host/src/rtc/captions.rs`). Caption jobs run on the service pool, at most half its workers for all calls
 of the node. The captions thread decodes every browser's Opus and has no `catch_unwind`. A stored caption is a
 `CallTranscript` row with `callSessionId` and `callLegId` and no `callRecordingId` (`store#CallTranscript`, which takes
-only a leg of that call). Only a kept transcript's services read them (below). `expire#Recordings` deletes a live caption (no recording, no voicemail) older
+only a leg of that call). Only a kept transcript's services read them, and only those tagged for it (below): a caption
+kept by `calls/captions@store` alone is read by no service. `expire#Recordings` deletes a live caption (no recording,
+no voicemail, no voice note) older
 than `calls/captions@retention-days` (30; 0 keeps them); other `CallTranscript` rows are deleted by `callRecordingId`
 (a recording's) and by `voicemailId`. The call's participants have no reader of them, and the notice does not say the
 text is kept. A reader of the entity (the database, entity
@@ -151,17 +153,26 @@ off, so captions already on then stop only with the call.
 §2.9). `start#CallTranscript` and `stop#CallTranscript` (the Calls screen's `startCallTranscript`, `stopCallTranscript`) are
 an admitted host's only, past every captions refusal (an encrypted call is `encrypted`); `set#RoomCallTranscript` a room's
 owner's or moderator's, refused for a room whose calls are encrypted. While one is kept the media node stores each
-caption, with the notice naming who keeps it to every leg and, under `calls/transcript@ack-required`, nothing stored
-until every current leg acknowledged. `ack#TranscriptNotice` and `withdraw#TranscriptConsent` are `anonymous-all`: a
+caption, with the notice to every leg that the call's hosts keep it. `store#CallTranscript` holds the policy on the
+server for each caption: it is the transcript's (`transcriptStartedDate`) only while the transcript is kept and not
+paused and that leg was noticed, has not withdrawn (a withdrawal on another leg of its participant or phone number
+counts) and, under `calls/transcript@ack-required`, acknowledged, so neither a media node that missed a `keep: false`
+nor `calls/captions@store` puts a leg's words in a transcript against its answer. `ack#TranscriptNotice` and `withdraw#TranscriptConsent` are `anonymous-all`: a
 signed-in user's own answered leg, or a guest's by its page's credential (`get#GuestState`, admitted only; CallGuest's
 `ackTranscript`, `withdrawTranscript` check the link token first); anyone else gets `notFound`. `ack#LegTranscriptNotice`
-is internal (a phone's DTMF). The kept rows are read only by `get#TranscriptDocument`, `get#TranscriptOptions` and
-`save#Transcript` (`CallTranscriptServices`, the Calls and Recordings screens' `transcriptOptions`, `saveTranscript`), for
-the transcript's keeper and the call's hosts; a recording's (`transcribe#Recording`) for whoever may play it; a file's
+is internal (a phone's DTMF), and one 1 answers only the notice the phone heard last. The tagged rows are read only by
+`get#TranscriptDocument`, `get#TranscriptOptions` and `save#Transcript` (`CallTranscriptServices`, the Calls and
+Recordings screens' `transcriptOptions`, `saveTranscript`), for the call's hosts (admitted hosts and the call link's
+owner), during the call or after it (`get#Call`'s `transcriptSavable`, History's Transcript); a recording's
+(`transcribe#Recording`, a job of the transcripts' drain run as its requester; `claim#`, `run#RecordingTranscript`
+internal, `drain#RecordingTranscripts` only with authorization disabled) for whoever may play it; a file's
 (`transcribe#File`) for whoever may view it (`get#DriveAccess`); anyone else gets `notFound`. A file not WAV or Ogg
 Opus goes to the media helper through `SpeechServices.prepare#SpeechAudio` (internal, `phone-wav` at 16 kHz into
-`runtime/tmp/speech-audio`, removed after). A save writes only where the caller may write (`update#WikiPage`,
-`save#Text`, each checking it), by default the caller's private notes space and personal drive; `save#Transcript`'s
+`runtime/tmp/speech-audio`, removed after); what speech to text reads into memory is held to
+`calls/transcript@max-file-mb` by the file's stat, its type told from its first bytes. A save writes only where the
+caller may write (`update#WikiPage`, `save#Text`, each checking it; a `saveDriveId` the caller may not write is
+`notFound` before any of its paths is probed), by default the caller's private notes space and personal drive, which
+`get#TranscriptOptions` names without making; `save#Transcript`'s
 `document` (a file's transcript as the dialog got it) is the caller's own text into their own page or file. A summary
 goes to the `summarize` binding only when asked, and to a model that is not local only after the dialog said so
 (`summaryNoticeSeen`, else `summaryNotLocal`).

@@ -22,10 +22,11 @@ along with this software (see the LICENSE.md file). If not, see
     (recordingVariant, made by the media helper on demand); where that fails too the page says so and offers the downloads.
     Each file downloads (recordingFile). Export video (a screen share large, or a grid) and Export audio ask the media helper
     for one file saved to the user's own Files (exportRecording); its progress is polled (recordingExports) while it is
-    made, and the saved file downloads (exportFile). Transcribe makes the recording's transcript (transcribeRecording: each
-    person's track to text, merged by time) and opens the save dialog (m-transcript-save, WebrootCall.js: a Knowledge page or
-    a Markdown file, private to the user, plans/Machine-Learning.md §2.9). Delete is for the one who recorded it, after a
-    confirmation that says exports and transcripts already saved stay their owners'. -->
+    made, and the saved file downloads (exportFile). Transcribe asks for the recording's transcript (transcribeRecording: a
+    job that takes each person's track to text, merged by time), shows its progress (recordingTranscript, polled while it is
+    made) and opens the save dialog when it is done (m-transcript-save, WebrootCall.js: a Knowledge page or a Markdown file,
+    private to the user, plans/Machine-Learning.md §2.9); Save the transcript opens it again later. Delete is for the one
+    who recorded it, after a confirmation that says exports and transcripts already saved stay their owners'. -->
 <template><div class="m-call-recordings q-pa-sm column q-gutter-md">
     <div class="row items-center">
         <div class="text-h6">{{t('Recordings')}}</div><q-space></q-space>
@@ -69,8 +70,14 @@ along with this software (see the LICENSE.md file). If not, see
             </div>
             <!-- Transcribe (plans/Machine-Learning.md §2.9): each person's track to text, merged by time, then saved where the user picks -->
             <div v-if="canExport" class="row items-center q-gutter-sm q-mb-sm">
-                <q-btn outline dense no-caps icon="sym_o_description" class="m-recording-transcribe" :label="t('Transcribe')" :loading="transcribing" @click="transcribe"></q-btn>
-                <span v-if="transcribing" class="text-caption m-muted">{{t('Transcribing each person\'s audio; a long call takes a while')}}</span>
+                <q-btn outline dense no-caps icon="sym_o_description" class="m-recording-transcribe" :label="transcriptDone ? t('Transcribe again') : t('Transcribe')"
+                    :disable="transcribing" @click="transcribe"></q-btn>
+                <q-btn v-if="transcriptDone" flat dense no-caps icon="sym_o_save" class="m-recording-transcript-save" :label="t('Save the transcript')" @click="saveOpen = true"></q-btn>
+                <div v-if="transcribing" class="col column m-recording-transcript-progress">
+                    <span class="text-caption m-muted">{{job.state === 'pending' ? t('Waiting to transcribe') : t('Transcribing each person\'s audio') + ' ' + Math.round(job.progress * 100) + '%'}}</span>
+                    <q-linear-progress :value="job.progress" :indeterminate="job.state === 'pending'" rounded></q-linear-progress>
+                </div>
+                <span v-else-if="job.state === 'failed'" class="text-caption text-warning">{{job.errorText || t('The transcript failed')}}</span>
             </div>
             <m-transcript-save v-if="selected" v-model="saveOpen" :source="{callRecordingId: selected.callRecordingId}" :request="request"></m-transcript-save>
             <q-list v-if="exports.length" dense bordered separator class="rounded-borders q-mb-sm">
@@ -137,7 +144,7 @@ module.exports = {
     name: 'Recordings',
     data() {
         return { recordings: [], boardLinks: [], count: 0, page: 0, loaded: false, selectedId: null, periodNum: null, playing: false, position: 0, timer: null,
-            exports: [], exporting: false, exportTimer: null, playbackProblem: false, transcribing: false, saveOpen: false };
+            exports: [], exporting: false, exportTimer: null, playbackProblem: false, job: { state: null }, jobTimer: null, saveOpen: false };
     },
     computed: {
         selected() { return this.recordings.find((r) => r.callRecordingId === this.selectedId) || null; },
@@ -165,6 +172,9 @@ module.exports = {
             return end;
         },
         hasMore() { return this.recordings.length < this.count; },
+        // the selected recording's transcript job: waiting or being made, or done (its document can be saved)
+        transcribing() { return this.job.state === 'pending' || this.job.state === 'running'; },
+        transcriptDone() { return this.job.state === 'done'; },
         // every user listed may read the recording; one still going is exported once it stops
         canExport() { return !!this.selected && this.selected.state !== 'recording' && this.selected.state !== 'paused' && this.selected.periods.length > 0; },
         gridStyle() {
@@ -183,7 +193,7 @@ module.exports = {
         this.plays = { audio: probe('audio', 'audio/ogg; codecs="opus"'), video: probe('video', 'video/webm; codecs="vp8"') };
     },
     mounted() { this.load(); },
-    beforeUnmount() { this.stop(); clearTimeout(this.exportTimer); },
+    beforeUnmount() { this.stop(); clearTimeout(this.exportTimer); clearTimeout(this.jobTimer); },
     methods: {
         t,
         url(name) { return this.$root.basePath + '/' + (this.$root.currentPathList || ['BasicComms', 'Calls', 'Recordings']).join('/') + '/' + name; },
@@ -222,6 +232,9 @@ module.exports = {
             this.playbackProblem = false;
             this.exports = [];
             this.loadExports();
+            clearTimeout(this.jobTimer);
+            this.job = r.transcript || { state: null };
+            if (this.transcribing) this.jobTimer = setTimeout(() => this.loadJob(false), 2000);
             this.$nextTick(() => this.place(0));
         },
         // the user's exports of the selected recording, polled every two seconds while one is being made
@@ -241,17 +254,33 @@ module.exports = {
             const params = { callRecordingId: this.selected.callRecordingId, exportKind: kind, layout: layout || 'screenLarge' };
             this.request('exportRecording', params, 'POST').then(() => { this.exporting = false; this.loadExports(); }, () => { this.exporting = false; });
         },
-        // the recording's transcript made (each leg's track by the batch model, merged by time), then the save dialog
+        // the recording's transcript asked for (a job: each leg's track by the batch model, merged by time), its progress
+        // polled; the save dialog opens when it is done
         transcribe() {
             if (!this.selected || this.transcribing) return;
             const id = this.selected.callRecordingId;
-            this.transcribing = true;
             this.request('transcribeRecording', { callRecordingId: id }, 'POST').then((json) => {
-                this.transcribing = false;
-                if (json.reasonCode || this.selectedId !== id) return;
-                if (json.failedCount) moqui.notifyMessages([{ type: 'warning', message: t('Some of the audio could not be transcribed') }], []);
+                if (json.reasonCode || this.selectedId !== id || !json.transcript) return;
+                this.job = json.transcript;
+                clearTimeout(this.jobTimer);
+                this.jobTimer = setTimeout(() => this.loadJob(true), 2000);
+            }, () => null);
+        },
+        // the job's state every two seconds while it is waiting or made; asked here (opened), the save dialog when it is done
+        loadJob(opened) {
+            clearTimeout(this.jobTimer);
+            const id = this.selectedId;
+            if (!id) return;
+            this.request('recordingTranscript', { callRecordingId: id }).then((json) => {
+                if (this.selectedId !== id || !json.transcript) return;
+                this.job = json.transcript;
+                const r = this.recordings.find((x) => x.callRecordingId === id);
+                if (r) r.transcript = json.transcript;
+                if (this.transcribing) { this.jobTimer = setTimeout(() => this.loadJob(opened), 2000); return; }
+                if (this.job.state !== 'done' || !opened) return;
+                if (this.job.failedCount) moqui.notifyMessages([{ type: 'warning', message: t('Some of the audio could not be transcribed') }], []);
                 this.saveOpen = true;
-            }, () => { this.transcribing = false; });
+            }, () => null);
         },
         exportUrl(x) { return this.url('exportFile') + '?callRecordingExportId=' + encodeURIComponent(x.callRecordingExportId); },
         failed() { this.playbackProblem = true; },

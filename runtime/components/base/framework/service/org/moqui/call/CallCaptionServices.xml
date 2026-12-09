@@ -252,35 +252,29 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="store" noun="CallTranscript" authenticate="false" allow-remote="false">
-        <description>Internal (the media node's captions, with calls/captions@store): a caption kept as a CallTranscript of
-            the call and leg; only for a leg of that call.</description>
+        <description>Internal (the media node's captions, with calls/captions@store or while a transcript is kept): a
+            caption kept as a CallTranscript of the call and leg; only for a leg of that call. It is the call's transcript's
+            (transcriptStartedDate) only while the transcript is kept and this leg allows it now: noticed, not withdrawn
+            (its party's withdrawal on another leg counts), acknowledged under calls/transcript@ack-required, which also
+            holds a media node that missed a keep:false. Otherwise it is kept as no transcript's only with captionsStore
+            (the node's calls/captions@store), else not at all (kept false). As the edge link's user, only for a call whose
+            media is on its edge node.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId" required="true"/>
             <parameter name="segment" type="Long"/>
             <parameter name="speaker"/>
             <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="captionsStore" type="Boolean" default="false"><description>The media node keeps every caption
+                (calls/captions@store)</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="callTranscriptId"/></out-parameters>
-        <actions>
-            <entity-find-one entity-name="moqui.call.CallLeg" value-field="leg" disable-authz="true"/>
-            <if condition="leg == null || leg.callSessionId != callSessionId">
-                <return error="true" message="Leg ${callLegId} is not a leg of call ${callSessionId}"/>
-            </if>
-            <!-- the edge link's delegate user only for a call whose media is on this node's edge node -->
-            <if condition="ec.user.username == '_edge_'">
-                <entity-find-one entity-name="moqui.call.CallSession" value-field="session" disable-authz="true"/>
-                <entity-find-one entity-name="moqui.call.CallMediaNode" value-field="mediaNode" disable-authz="true">
-                    <field-map field-name="instanceId" from="leg.mediaNodeId || session?.mediaNodeId"/></entity-find-one>
-                <if condition="mediaNode?.edgeLinked != 'Y'">
-                    <return error="true" message="The edge node keeps captions only of calls whose media is on it"/>
-                </if>
-            </if>
-            <service-call name="create#moqui.call.CallTranscript" disable-authz="true" out-map="created"
-                    in-map="{callSessionId, callLegId, segment, speaker, statusId: 'CtsDone', text,
-                        createdDate: ec.user.nowTimestamp}"/>
-            <set field="callTranscriptId" from="created.callTranscriptId"/>
-        </actions>
+        <out-parameters>
+            <parameter name="callTranscriptId"/>
+            <parameter name="kept" type="Boolean"/>
+            <parameter name="forTranscript" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('storeCaption', context))</script></actions>
     </service>
     <service verb="hear" noun="CallAssist" type="rust" location="moqui_llm::call_assist::hear_call_assist"
             authenticate="false" allow-remote="false" transaction="ignore">

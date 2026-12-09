@@ -253,8 +253,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="note" noun="PhoneLeg" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): what a phone leg did: answered, failed or busy (it
             never answered: the call ends), ended or canceled (the far end hung up), held or resumed (the far end's hold), ringing
-            (nothing to record), or dtmf: a 1 acknowledges the recording notice when the call's recording asks for that
-            (CallRecordingServices.ack#LegRecordingNotice), other keys are the call's own. A repeat answers as it is.</description>
+            (nothing to record), or dtmf: a 1 acknowledges one notice that waits for it, the call's recording's
+            (CallRecordingServices.ack#LegRecordingNotice) or its kept transcript's (CallCaptionServices.ack#LegTranscriptNotice):
+            the one the phone heard last, and the other's prompt plays again while it still waits; other keys are the
+            call's own. A repeat answers as it is.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId" required="true"/>

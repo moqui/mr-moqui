@@ -2,10 +2,11 @@
 // recording, each person's track spoken by the real text to speech model (Qwen3-TTS, as Ogg Opus, the recorder's format),
 // is transcribed by the real speech to text model (Qwen3-ASR, the batch transcribe binding) leg by leg and merged by
 // time, then saved by its host to their Files and to a Knowledge space; both are private to the host, and the words come
-// back with the right speaker in the right order. Needs runtime/models/qwen3-asr-0.6b and qwen3-tts-0.6b-customvoice at
-// ml@models-location, which the engine reads at boot: moqui_conf__ml__models_location=<a checkout>/runtime/models.
-// Without them it says so and checks nothing (MOQUI_ACCEPT_REQUIRE_MODELS=1 fails instead).
-// Run when asked: moqui_conf__ml__models_location=$PWD/runtime/models ./moq accept framework --spec CallTranscriptSaved
+// back with the right speaker in the right order. Needs qwen3-asr-0.6b and qwen3-tts-0.6b-customvoice at
+// ml@models-location, which an acceptance run resolves against the checkout's runtime (runtime/models by default), not
+// the scratch runtime it boots in. Without them it is reported skipped, with why (MOQUI_ACCEPT_REQUIRE_MODELS=1 fails
+// instead). The transcript is a job of the transcripts' drain: the spec waits for it.
+// Run when asked: ./moq accept framework --spec CallTranscriptSaved
 const P = "ACC_TRANSCRIPT_"
 const HOST = P + "HOST"
 const GUEST = P + "OTHER"
@@ -19,6 +20,17 @@ const SAID = {
     [GUEST]: "Tuesday works for me, and I will bring the seeds.",
 }
 const log = (label, value) => ec.logger.warn("CallTranscriptSaved: " + label + " " + JSON.stringify(value))
+/** The recording's transcript job once it ended (done or failed), or as it is after ten minutes. */
+function transcribed(callRecordingId) {
+    const until = Date.now() + 600000
+    let job = null
+    while (Date.now() < until) {
+        job = sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
+        if (!job || ["CrxDone", "CrxFailed"].includes(job.transcriptStatusId)) break
+        sleep(250)
+    }
+    return job ? {status: job.transcriptStatusId, turnCount: job.transcriptTurnCount, errorText: job.transcriptErrorText} : null
+}
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -73,8 +85,7 @@ spec({
         if (!modelsHere) {
             const why = `${ASR} and ${TTS} are not at ml@models-location (${location})`
             if (System.getProperty("MOQUI_ACCEPT_REQUIRE_MODELS") === "1") throw new Error("CallTranscriptSaved needs its models: " + why)
-            log("SKIPPED", why)
-            return
+            skip(why)
         }
         cleanup()
         for (const userId of [HOST, GUEST]) {
@@ -99,7 +110,6 @@ let made = null
 
 feature("a two-person call's recording is transcribed by the real models, leg by leg and merged by time", {
     when() {
-        if (!modelsHere) return {skipped: true}
         const started = new Date(Date.now() - 600000)
         make("moqui.call.CallSession", {callSessionId: SESSION, kindEnumId: "CskDirect", statusId: "CssEnded", startedByUserId: HOST})
         make("moqui.call.CallRecording", {callRecordingId: REC, callSessionId: SESSION, ownerUserId: HOST, kindEnumId: "CrkPerTrack",
@@ -123,28 +133,30 @@ feature("a two-person call's recording is transcribed by the real models, leg by
         }
         const begun = Date.now()
         made = as(HOST, "org.moqui.call.CallTranscriptServices.transcribe#Recording", {callRecordingId: REC})
+        const job = transcribed(REC)
         const tookMs = Date.now() - begun
         const kept = sys(() => Array.from(ec.entity.find("moqui.call.CallTranscript").condition("callRecordingId", REC).orderBy("segment").list())
             .map(t => ({speaker: t.speaker, offsetMs: t.offsetMs, text: t.text})))
         log("spoken", spoken)
-        log("transcribed", {tookMs, made, kept})
-        return {spoken, made, kept}
+        log("transcribed", {tookMs, made, job, kept})
+        return {spoken, made, job, kept}
     },
     then(out) {
-        out.skipped || out.spoken.HOST.mediaType == "audio/ogg"
-        out.skipped || out.made.errors == ""
-        out.skipped || out.kept.length >= 2
-        out.skipped || out.kept[0].speaker == "Hana Host"
-        out.skipped || out.kept[out.kept.length - 1].speaker == "Omar Other"
-        out.skipped || out.kept[out.kept.length - 1].offsetMs >= 7000
-        out.skipped || /tuesday/i.test(out.kept[0].text)
-        out.skipped || /seed/i.test(out.kept[out.kept.length - 1].text)
+        out.spoken.HOST.mediaType == "audio/ogg"
+        out.made.errors == ""
+        out.made.transcript.state == "pending"
+        out.job.status == "CrxDone"
+        out.kept.length >= 2
+        out.kept[0].speaker == "Hana Host"
+        out.kept[out.kept.length - 1].speaker == "Omar Other"
+        out.kept[out.kept.length - 1].offsetMs >= 7000
+        out.kept[0].text.toLowerCase().includes("tuesday")
+        out.kept[out.kept.length - 1].text.toLowerCase().includes("seed")
     }
 })
 
 feature("the host saves it to their Files and to a Knowledge space, each private to them", {
     when() {
-        if (!modelsHere) return {skipped: true}
         const file = as(HOST, "org.moqui.call.CallTranscriptServices.save#Transcript", {callRecordingId: REC, target: "files"})
         const page = as(HOST, "org.moqui.call.CallTranscriptServices.save#Transcript", {callRecordingId: REC, target: "knowledge"})
         const root = sys(() => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", file.saved.driveId).one().rootLocation)
@@ -159,16 +171,16 @@ feature("the host saves it to their Files and to a Knowledge space, each private
         return {file, page, fileText, pageText, otherFile, space, otherPage}
     },
     then(out) {
-        out.skipped || out.file.errors == ""
-        out.skipped || out.file.saved.path.startsWith("Calls/")
-        out.skipped || out.page.errors == ""
-        out.skipped || out.page.saved.wikiSpaceId == "NOTES_" + HOST
-        out.skipped || /\n00:00:0\d Hana Host: .*tuesday/i.test(out.fileText)
-        out.skipped || /\n00:00:0\d Omar Other: .*seed/i.test(out.fileText)
-        out.skipped || out.fileText.includes("- People: Hana Host, Omar Other")
-        out.skipped || out.pageText.includes("Omar Other: ")
-        out.skipped || out.otherFile.level == 0
-        out.skipped || out.space.restrictView == "Y"
-        out.skipped || out.otherPage == 0
+        out.file.errors == ""
+        out.file.saved.path.startsWith("Calls/")
+        out.page.errors == ""
+        out.page.saved.wikiSpaceId == "NOTES_" + HOST
+        new RegExp("\\n00:00:0\\d Hana Host: .*tuesday", "i").test(out.fileText)
+        new RegExp("\\n00:00:0\\d Omar Other: .*seed", "i").test(out.fileText)
+        out.fileText.includes("- People: Hana Host, Omar Other")
+        out.pageText.includes("Omar Other: ")
+        out.otherFile.level == 0
+        out.space.restrictView == "Y"
+        out.otherPage == 0
     }
 })

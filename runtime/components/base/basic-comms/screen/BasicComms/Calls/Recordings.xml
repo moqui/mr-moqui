@@ -18,9 +18,10 @@ along with this software (see the LICENSE.md file). If not, see
     audio of the whole call as the clock when there is one), each segment played as its web-audio or web-video variant where
     the browser cannot play Ogg Opus or VP8 (recordingVariant); a download of each file; Export video and Export audio
     (export#Recording: made by the media helper, saved to the user's own Files, with its progress polled from
-    recordingExports and the saved file downloaded through exportFile); Transcribe (transcribeRecording: each leg's track to
-    text, merged by time) and the save dialog (transcriptOptions, saveTranscript: a Knowledge page or a Markdown file, private
-    to the user, plans/Machine-Learning.md §2.9); and Delete for the one who recorded it.
+    recordingExports and the saved file downloaded through exportFile); Transcribe (transcribeRecording: a job of the
+    transcripts' drain that takes each leg's track to text, merged by time, its progress polled from recordingTranscript) and
+    the save dialog (transcriptOptions, saveTranscript: a Knowledge page or a Markdown file, private to the user,
+    plans/Machine-Learning.md §2.9); and Delete for the one who recorded it.
     The rows come from org.moqui.call.CallRecordingServices find#Recordings, the files from get#RecordingFile by segment id,
     which refuses anyone who may not read the recording ("not found"), so these transitions run with authorization off as
     the call transitions do. The component is Recordings.qvue next to this file; the terminal twin (RecordingsTui) lists them
@@ -100,21 +101,31 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Transcribe (plans/Machine-Learning.md §2.9): each leg's track to text by the batch binding, merged by time; then the
-        save dialog's transitions, as the call screen's -->
+    <!-- Transcribe (plans/Machine-Learning.md §2.9): a job of the transcripts' drain, each leg's track to text by the batch
+        binding, merged by time, its state and progress polled; then the save dialog's transitions, as the call screen's -->
     <transition name="transcribeRecording">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.transcribe#Recording').parameter('callRecordingId', callRecordingId || '')
-                .disableAuthz().call() || {}
+                .requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
-            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, turnCount: out.turnCount ?? null, failedCount: out.failedCount ?? 0})
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, transcript: out.transcript || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="recordingTranscript" method="get" read-only="true">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.get#RecordingTranscript').parameter('callRecordingId', callRecordingId || '')
+                .requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, transcript: out.transcript || null})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
     <!-- a transcript saved where the host picks (plans/Machine-Learning.md §2.9; CallTranscriptServices, which check who
         may read the call or recording): the save dialog's defaults and the summary's provider, then the save -->
-    <transition name="transcriptOptions" method="get">
+    <transition name="transcriptOptions" method="get" read-only="true">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallTranscriptServices.get#TranscriptOptions').parameters({
                 callSessionId: callSessionId || null, callRecordingId: callRecordingId || null}).requireNewTransaction(true).disableAuthz().call() || {}

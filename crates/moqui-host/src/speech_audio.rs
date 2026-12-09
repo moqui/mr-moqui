@@ -19,6 +19,11 @@
 //! (none installed, `media@enabled` false, a build without the `media` feature) it is refused `notAvailable`, as
 //! phone audio's uploads are (Voicemail.js `convertUpload`). In every build: the helper's part answers not available
 //! where it is not built.
+//!
+//! Speech to text reads what it transcribes into memory, so what it is given is held to a byte cap
+//! (`calls/transcript@max-file-mb`): a file's type is told from its first bytes and its size from its stat, never by
+//! reading it; a WAV or Ogg Opus file over the cap goes through the helper too, whose WAV is cut at the length that fits
+//! (and at `maxSeconds`); one still over it, or with no helper, is refused `tooLarge`.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +45,35 @@ moqui_core::extension::submit! {
 
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, prepare_speech_audio)?;
+    moqui_core::rust_service!(map, drain_recording_transcripts)?;
     Ok(())
+}
+
+/// `drain#RecordingTranscripts`: wakes the drain that makes the call recordings' transcripts
+/// ([`crate::media::drain::TRANSCRIPTS`]), started on a thread of its own when it is not running; answers at once. Only
+/// for a caller with authorization disabled (CallTranscriptServices, after a transcript is asked for, and the hourly
+/// `expire#Recordings`).
+fn drain_recording_transcripts(
+    _parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let factory = moqui_core::context::ExecutionContext::with_current(|ec| {
+        ec.authz_disabled().then(|| std::sync::Arc::clone(ec.factory()))
+    })
+    .flatten();
+    let Some(factory) = factory else {
+        moqui_core::context::ExecutionContext::with_current(|ec| {
+            ec.message().add_error(
+                "The transcripts' drain is woken only by the transcript services (authorization disabled)".to_string(),
+            );
+        });
+        return Ok(BTreeMap::from([(
+            "reasonCode".to_string(),
+            Value::string("notAllowed"),
+        )]));
+    };
+    crate::media::drain::wake_transcripts(&factory);
+    Ok(BTreeMap::new())
 }
 
 /// The rate speech to text hears a recording at.
@@ -51,6 +84,48 @@ pub(crate) const PRESET: &str = "phone-wav";
 const TEMP_ROOT: &str = "runtime://tmp/speech-audio";
 /// The file names read in process when their bytes say WAV or Ogg Opus.
 const IN_PROCESS_EXTENSIONS: [&str; 4] = ["wav", "ogg", "opus", "oga"];
+/// The first bytes read to tell a file's type.
+const HEAD_BYTES: usize = 96;
+/// The bytes a second of the helper's WAV takes: 16-bit mono at [`SPEECH_RATE`].
+const WAV_BYTES_PER_SECOND: u64 = SPEECH_RATE as u64 * 2;
+/// `calls/transcript@max-file-mb` when it is empty or not a number.
+pub(crate) const DEFAULT_MAX_FILE_MB: u64 = 256;
+/// The longest sound made when the caller does not say: four hours.
+const DEFAULT_MAX_SECONDS: u64 = 4 * 3_600;
+
+/// What preparing is held to: the most bytes speech to text is given, and the longest sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Limits {
+    pub max_bytes: u64,
+    pub max_seconds: u64,
+}
+
+impl Limits {
+    /// The cap of `calls/transcript@max-file-mb` (at least 1 MiB) and `max_seconds` (four hours when 0).
+    pub(crate) fn of_setting(max_file_mb: &str, max_seconds: u64) -> Limits {
+        let mb = max_file_mb
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|mb| *mb > 0)
+            .unwrap_or(DEFAULT_MAX_FILE_MB);
+        Limits {
+            max_bytes: mb.saturating_mul(1024 * 1024),
+            max_seconds: if max_seconds == 0 {
+                DEFAULT_MAX_SECONDS
+            } else {
+                max_seconds
+            },
+        }
+    }
+
+    /// The longest sound the helper makes: `max_seconds`, or less when its WAV would pass the cap.
+    fn helper_seconds(self) -> u64 {
+        self.max_seconds
+            .min(self.max_bytes.saturating_sub(64) / WAV_BYTES_PER_SECOND)
+            .max(1)
+    }
+}
 
 /// The audio the caller transcribes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +145,9 @@ pub(crate) struct Refusal {
 
 /// What preparing needs of the server: its files and its media jobs.
 pub(crate) trait Ops {
-    fn read(&self, location: &str) -> Option<Vec<u8>>;
+    /// The size of the file at `location` and its first bytes (at most `max`), the rest not read; none when it is not
+    /// there.
+    fn head(&self, location: &str, max: usize) -> Option<(u64, Vec<u8>)>;
     fn transcode(&self, location: &str, preset: &str, params: &MediaParams, output: &str) -> Result<(), JobError>;
     fn delete(&self, location: &str);
     fn temp_name(&self) -> String;
@@ -97,39 +174,61 @@ fn extension(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The audio of `location` (named `name`) as speech to text reads it: in place when it is WAV or Ogg Opus, else a WAV
-/// the media helper made of it.
-pub(crate) fn prepare(ops: &dyn Ops, location: &str, name: &str) -> Result<Prepared, Refusal> {
+fn too_large(limits: Limits) -> Refusal {
+    Refusal {
+        reason: "tooLarge",
+        text: format!(
+            "The file is too large to transcribe on this server: its sound must fit in {} MB",
+            limits.max_bytes / (1024 * 1024)
+        ),
+    }
+}
+
+/// The audio of `location` (named `name`) as speech to text reads it: in place when it is WAV or Ogg Opus within
+/// `limits`, else a WAV the media helper made of it, cut to fit.
+pub(crate) fn prepare(ops: &dyn Ops, location: &str, name: &str, limits: Limits) -> Result<Prepared, Refusal> {
     let named = if name.trim().is_empty() { location } else { name };
+    // a WAV or Ogg Opus over the cap is made smaller by the helper (16 kHz mono, cut to fit) when there is one
+    let mut over_cap = false;
     if IN_PROCESS_EXTENSIONS.contains(&extension(named).as_str()) {
-        let Some(bytes) = ops.read(location) else {
+        let Some((size, head)) = ops.head(location, HEAD_BYTES) else {
             return Err(Refusal {
                 reason: "notFound",
                 text: "File not found".to_string(),
             });
         };
-        if let Some(media_type) = in_process_type(&bytes) {
-            return Ok(Prepared {
-                location: location.to_string(),
-                media_type,
-                temporary: false,
-            });
+        if let Some(media_type) = in_process_type(&head) {
+            if size <= limits.max_bytes {
+                return Ok(Prepared {
+                    location: location.to_string(),
+                    media_type,
+                    temporary: false,
+                });
+            }
+            over_cap = true;
         }
     }
     let output = format!("{TEMP_ROOT}/{}.wav", ops.temp_name());
     let params = MediaParams {
         sample_rate: Some(SPEECH_RATE),
         loudness: true,
+        start_ms: Some(0),
+        end_ms: Some(limits.helper_seconds().saturating_mul(1_000)),
         ..MediaParams::default()
     };
     match ops.transcode(location, PRESET, &params, &output) {
-        Ok(()) => match ops.read(&output).as_deref().and_then(in_process_type) {
-            Some(media_type) => Ok(Prepared {
+        Ok(()) => match ops.head(&output, HEAD_BYTES) {
+            Some((size, _)) if size > limits.max_bytes => {
+                tracing::warn!("The media helper's WAV of {location} is {size} bytes, over the cap");
+                ops.delete(&output);
+                Err(too_large(limits))
+            }
+            Some((_, head)) if in_process_type(&head).is_some() => Ok(Prepared {
                 location: output,
-                media_type,
+                media_type: in_process_type(&head).unwrap_or("audio/wav"),
                 temporary: true,
             }),
-            None => {
+            _ => {
                 tracing::warn!("The media helper's WAV of {location} does not read as one");
                 ops.delete(&output);
                 Err(Refusal {
@@ -138,6 +237,7 @@ pub(crate) fn prepare(ops: &dyn Ops, location: &str, name: &str) -> Result<Prepa
                 })
             }
         },
+        Err(JobError::NotAvailable(_)) if over_cap => Err(too_large(limits)),
         Err(error) => {
             tracing::info!(
                 "The sound of {location} was not made for speech to text: {}",
@@ -178,9 +278,19 @@ struct HostOps<'a> {
 }
 
 impl Ops for HostOps<'_> {
-    fn read(&self, location: &str) -> Option<Vec<u8>> {
-        match self.factory.resource().location_bytes(location) {
-            Ok(bytes) => bytes,
+    fn head(&self, location: &str, max: usize) -> Option<(u64, Vec<u8>)> {
+        let read = self.factory.resource().open(location).and_then(|opened| match opened {
+            Some(opened) => {
+                let head = opened
+                    .source
+                    .read_at(0, max)
+                    .map_err(moqui_core::context::Error::from)?;
+                Ok(Some((opened.stat.size, head)))
+            }
+            None => Ok(None),
+        });
+        match read {
+            Ok(found) => found,
             Err(error) => {
                 tracing::warn!("Speech audio: {location} was not read: {}", error.message());
                 None
@@ -214,7 +324,8 @@ impl Ops for HostOps<'_> {
 }
 
 /// `prepare#SpeechAudio`: `location` (from a caller with authorization disabled, which checked who may read it) as
-/// `audioLocation` and `mediaType`, `temporary` when the helper made it; else `reasonCode` and `errorText`, no error.
+/// `audioLocation` and `mediaType`, `temporary` when the helper made it, within `calls/transcript@max-file-mb` and
+/// `maxSeconds`; else `reasonCode` and `errorText`, no error.
 fn prepare_speech_audio(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -232,8 +343,13 @@ fn prepare_speech_audio(
     }
     let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .ok_or_else(|| LibError::new("prepare#SpeechAudio needs an execution context"))?;
+    let max_seconds = text("maxSeconds").trim().parse::<u64>().unwrap_or(0);
+    let limits = Limits::of_setting(
+        &moqui_core::context::conf_env::setting("calls/transcript@max-file-mb"),
+        max_seconds,
+    );
     Ok(
-        match prepare(&HostOps { factory: &factory }, &location, &text("fileName")) {
+        match prepare(&HostOps { factory: &factory }, &location, &text("fileName"), limits) {
             Ok(prepared) => BTreeMap::from([
                 ("audioLocation".to_string(), Value::string(prepared.location)),
                 ("mediaType".to_string(), Value::string(prepared.media_type)),

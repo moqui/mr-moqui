@@ -1,17 +1,23 @@
 // Transcripts of calls in Knowledge or Files (plans/Machine-Learning.md §2.9, D7, D8, D20, D36; CallCaptions.js for the
 // live transcript, CallTranscripts.js for the document and the saves): a host keeps a transcript with the recording's
-// notice and consent (each leg's notice, the ack policy, a withdrawal and consent again, a phone's key 1), a room's own
-// setting, an end-to-end encrypted call refused; the document of kept captions and its access; a recording's legs
-// transcribed on the fake engine and merged by time, their rows going with the recording while a saved copy stays; the
-// saves to Knowledge and to Files, private to the host, the summary off by default and refused until the host is told
-// when its model is not local; a file's transcript, WAV and Ogg Opus in process and any other refused without a media
-// helper. The media node's keeping of rows is crates/moqui-host rtc/captions_tests.rs; the helper's route
+// notice and consent (each leg's notice, the ack policy, a withdrawal and consent again, a phone's key 1); a caption is
+// the transcript's only while its leg allows it (store#CallTranscript holds the policy, calls/captions@store never
+// makes one), a withdrawal holds across its party's legs (the recording's too), and one key 1 answers only the notice
+// heard last; a room's own setting, an end-to-end encrypted call refused; the document of the transcript's captions
+// only and its access (the hosts); a recording's legs transcribed by a job on the fake engine and merged by time, one
+// job at a time, a recording with no speech saved all the same, their rows going with the recording while a saved copy
+// stays; the saves to Knowledge and to Files, private to the host, the options a read, a drive the host may not write
+// refused, the summary off by default and refused until the host is told when its model is not local; an ended call's
+// transcript saved from its history; a file's transcript, WAV and Ogg Opus in process, any other refused without a
+// media helper, and one over calls/transcript@max-file-mb refused; a voice note's transcript kept past the captions'
+// retention. The media node's keeping of rows is crates/moqui-host rtc/captions_tests.rs; the helper's route and caps
 // speech_audio_tests.rs; the stretches and the timed decode crates/moqui-audio. No model is downloaded.
 // Run: ./moq test framework --spec CallTranscript
 const P = "TRANSCRIPT_SPEC_"
 const A = P + "A"
 const B = P + "B"
 const C = P + "C"
+const D = P + "D"
 const NODE = "transcript-spec-node"
 const SESSION = "moqui.call.CallSession"
 const LEG = "moqui.call.CallLeg"
@@ -23,6 +29,7 @@ const AWAY = "transcript-spec-summary"
 const REC_SESSION = P + "REC_SESSION"
 const REC = P + "REC"
 const REC_ROOT = "dbresource://moqui/call/recording/" + REC
+const REC2 = P + "REC2"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -101,6 +108,37 @@ function toneWav(parts) {
     samples.forEach((sample, at) => view.setInt16(44 + at * 2, sample, true))
     return bytes
 }
+/** A WAV of silence, 16 kHz mono, seconds long: its samples are zero as made, so a large one costs no loop. */
+function silentWav(seconds) {
+    const length = Math.round(seconds * 16000) * 2
+    const bytes = new Uint8Array(44 + length)
+    const view = new DataView(bytes.buffer)
+    const text = (at, value) => { for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i) }
+    text(0, "RIFF")
+    view.setUint32(4, 36 + length, true)
+    text(8, "WAVEfmt ")
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, 16000, true)
+    view.setUint32(28, 32000, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    text(36, "data")
+    view.setUint32(40, length, true)
+    return bytes
+}
+/** A recording's transcript job, waited for until it ended (done or failed): run here when the drain has not taken it. */
+function transcribed(userId, callRecordingId) {
+    const job = () => sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
+    const claimed = sys(() => call("org.moqui.call.CallTranscriptServices.claim#RecordingTranscript", {}))
+    if (claimed?.callRecordingId == callRecordingId) as(userId, "org.moqui.call.CallTranscriptServices.run#RecordingTranscript", {callRecordingId})
+    const until = Date.now() + 10000
+    while (!["CrxDone", "CrxFailed"].includes(job()?.transcriptStatusId) && Date.now() < until) sleep(20)
+    return job()
+}
+const store = (callLegId, captionsStore, text) => sys(() => call("org.moqui.call.CallCaptionServices.store#CallTranscript",
+    {callSessionId: theCall.callSessionId, callLegId, speaker: "Spec", text: text || "Something said.", captionsStore}))
 const personalDrive = userId => sys(() => ec.service.sync().name("org.moqui.resource.FileServices.ensure#PersonalDrive")
     .parameter("userId", userId).call().driveId)
 const driveRoot = driveId => sys(() => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).one().rootLocation)
@@ -123,8 +161,11 @@ function endAll() {
 function cleanRecording() {
     sys(() => {
         for (const entity of ["moqui.call.CallTranscript", "moqui.call.CallRecordingSegment", "moqui.call.CallRecordingTrack"])
-            ec.entity.find(entity).condition("callRecordingId", REC).deleteAll()
-        ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).deleteAll()
+            ec.entity.find(entity).condition("callRecordingId", "in", [REC, REC2]).deleteAll()
+        ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", "in", [REC, REC2]).deleteAll()
+        const second = ec.resource.getLocationReference("dbresource://moqui/call/recording/" + REC2)
+        if (second.getExists()) for (const file of second.getDirectoryEntries()) file.delete()
+        second.delete()
         ec.entity.find("moqui.call.CallParticipant").condition("callSessionId", REC_SESSION).deleteAll()
         ec.entity.find(SESSION).condition("callSessionId", REC_SESSION).deleteAll()
         const folder = ec.resource.getLocationReference(REC_ROOT)
@@ -142,7 +183,7 @@ let theCall = null
 spec({
     stepwise: true,
     setupSpec() {
-        for (const userId of [A, B, C]) {
+        for (const userId of [A, B, C, D]) {
             if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
                 make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Transcript " + userId.slice(-1), disabled: "N"})
         }
@@ -244,7 +285,122 @@ feature("a phone leg hears the transcript's tone and acknowledges with 1", {
     }
 })
 
-feature("the kept captions make the document, the keeper's and the hosts' only", {
+feature("a caption is the transcript's only while its leg allows it, and a withdrawal holds for the person's next leg", {
+    requires: ["llm"],
+    when() {
+        const legA = legOf(theCall.callSessionId, A)
+        const legB = legOf(theCall.callSessionId, B)
+        return on(() => {
+            const allowed = store(legB.callLegId, false)
+            captions(B, "withdraw#TranscriptConsent", theCall)
+            // the node not told yet (keep:false missed): the service holds the policy; calls/captions@store keeps it as no transcript's
+            const withdrawn = store(legB.callLegId, false)
+            const everyCaption = store(legB.callLegId, true)
+            const paused = store(legA.callLegId, false)
+            // B rejoins on a new leg: the withdrawal holds, nothing of B's is kept
+            sys(() => {
+                const old = ec.entity.find(LEG).condition("callLegId", legB.callLegId).one()
+                old.set("statusId", "ClsLeft")
+                old.update()
+            })
+            const rejoined = make(LEG, {callLegId: P + "B_LEG2", callSessionId: theCall.callSessionId, callParticipantId: legB.callParticipantId,
+                legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
+            sys(() => call("org.moqui.call.CallCaptionServices.note#TranscriptChange", {callSessionId: theCall.callSessionId,
+                change: "legBound", callLegId: rejoined.callLegId}))
+            const carried = rows(CONSENT, {callSessionId: theCall.callSessionId, callLegId: rejoined.callLegId})[0]
+            const heldState = captions(A, "get#CaptionState", theCall)
+            const afterRejoin = store(rejoined.callLegId, false)
+            const again = captions(B, "ack#TranscriptNotice", theCall)
+            const consentedAgain = store(rejoined.callLegId, false)
+            const kept = rows("moqui.call.CallTranscript", {callSessionId: theCall.callSessionId})
+            sys(() => ec.entity.find("moqui.call.CallTranscript").condition("callSessionId", theCall.callSessionId).deleteAll())
+            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}
+        })
+    },
+    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}) {
+        allowed.kept == true
+        allowed.forTranscript == true
+        withdrawn.kept == false
+        everyCaption.kept == true
+        everyCaption.forTranscript == false
+        paused.kept == false
+        carried.withdrawnDate != null
+        heldState.captions.transcript.pauseReason == "withdrawn"
+        afterRejoin.kept == false
+        again.transcript.state == "kept"
+        consentedAgain.forTranscript == true
+        kept.length == 3
+        kept.filter(t => t.transcriptStartedDate != null).length == 2
+    }
+})
+
+feature("one key 1 answers the notice the phone heard last; a recording's withdrawal holds for the person's next leg", {
+    requires: ["llm"],
+    when() {
+        const phone = make("moqui.call.CallParticipant", {callParticipantId: P + "PHONE2", callSessionId: theCall.callSessionId,
+            roleEnumId: "CprMember", admissionStatusId: "CasAdmitted", displayName: "+1 555 0101"})
+        const leg = make(LEG, {callLegId: P + "PHONE2_LEG", callSessionId: theCall.callSessionId, callParticipantId: phone.callParticipantId,
+            legTypeEnumId: "CltPstn", phoneNumber: "+15550101", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
+        return on(() => withConf("calls/recording@enabled", "true", () => withConf("calls/recording@ack-required", "true", () => {
+            sys(() => call("org.moqui.call.CallCaptionServices.note#TranscriptChange", {callSessionId: theCall.callSessionId,
+                change: "legBound", callLegId: leg.callLegId}))
+            const recording = as(A, "org.moqui.call.CallRecordingServices.start#Recording", theCall)
+            const callRecordingId = recording.callRecordingId
+            const recordingConsent = () => rows("moqui.call.CallRecordingConsent", {callRecordingId, callLegId: leg.callLegId})[0]
+            const transcriptConsent = () => rows(CONSENT, {callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0]
+            // the transcript's tone first, the recording's after it
+            sys(() => {
+                for (const [row, secondsAgo] of [[transcriptConsent(), 20], [recordingConsent(), 10]]) {
+                    row.set("noticeDate", new Date(Date.now() - secondsAgo * 1000))
+                    row.update()
+                }
+            })
+            const press = () => sys(() => call("org.moqui.call.VoiceServices.note#PhoneLeg", {callSessionId: theCall.callSessionId,
+                callLegId: leg.callLegId, event: "dtmf", digits: "1"}))
+            press()
+            const first = {recording: recordingConsent(), transcript: transcriptConsent()}
+            press()
+            const second = {recording: recordingConsent(), transcript: transcriptConsent()}
+            sys(() => {
+                const row = ec.entity.find(LEG).condition("callLegId", leg.callLegId).one()
+                row.set("statusId", "ClsLeft")
+                row.update()
+            })
+            // B withdraws from the recording, leaves, and comes back on a new leg
+            const legB = legOf(theCall.callSessionId, B)
+            as(B, "org.moqui.call.CallRecordingServices.ack#RecordingNotice", theCall)
+            as(B, "org.moqui.call.CallRecordingServices.withdraw#RecordingConsent", theCall)
+            sys(() => {
+                const old = ec.entity.find(LEG).condition("callLegId", legB.callLegId).one()
+                old.set("statusId", "ClsLeft")
+                old.update()
+            })
+            const rejoined = make(LEG, {callLegId: P + "B_LEG3", callSessionId: theCall.callSessionId, callParticipantId: legB.callParticipantId,
+                legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
+            sys(() => call("org.moqui.call.CallRecordingServices.note#CallChange", {callSessionId: theCall.callSessionId,
+                change: "legBound", callLegId: rejoined.callLegId}))
+            const carried = rows("moqui.call.CallRecordingConsent", {callRecordingId, callLegId: rejoined.callLegId})[0]
+            const held = sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
+            as(A, "org.moqui.call.CallRecordingServices.stop#Recording", {callRecordingId})
+            sys(() => {
+                for (const entity of ["moqui.call.CallRecordingConsentHistory", "moqui.call.CallRecordingConsent"])
+                    ec.entity.find(entity).condition("callRecordingId", callRecordingId).deleteAll()
+                ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).deleteAll()
+            })
+            return {recording, first, second, carried, held}
+        })))
+    },
+    then({recording, first, second, carried, held}) {
+        recording.errors == ""
+        first.recording.ackMethodEnumId == "CamDtmf"
+        first.transcript.ackDate == null
+        second.transcript.ackMethodEnumId == "CamDtmf"
+        carried.withdrawnDate != null
+        held.pauseReason == "withdrawn"
+    }
+})
+
+feature("the transcript's captions make the document, the hosts' only", {
     when() {
         const at = (seconds) => new Date(Date.now() + seconds * 1000)
         sys(() => {
@@ -252,10 +408,14 @@ feature("the kept captions make the document, the keeper's and the hosts' only",
             session.set("answeredDate", at(-60))
             session.update()
         })
+        const startedDate = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", theCall.callSessionId).one().transcriptStartedDate)
         for (const [seconds, speaker, text] of [[-55, "Transcript A", "Shall we start?"], [-50, "Transcript B", "Yes, the budget first."]]) {
             make("moqui.call.CallTranscript", {callTranscriptId: P + "LIVE" + seconds, callSessionId: theCall.callSessionId,
-                callLegId: null, speaker, text, statusId: "CtsDone", createdDate: at(seconds)})
+                callLegId: null, speaker, text, statusId: "CtsDone", createdDate: at(seconds), transcriptStartedDate: startedDate})
         }
+        // kept by calls/captions@store alone: no transcript's
+        make("moqui.call.CallTranscript", {callTranscriptId: P + "PLAIN", callSessionId: theCall.callSessionId, callLegId: null,
+            speaker: "Transcript B", text: "Not for the transcript.", statusId: "CtsDone", createdDate: at(-45)})
         return {
             mine: transcripts(A, "get#TranscriptDocument", theCall),
             member: transcripts(B, "get#TranscriptDocument", theCall),
@@ -272,6 +432,7 @@ feature("the kept captions make the document, the keeper's and the hosts' only",
         mine.document.includes("\n## Transcript\n")
         mine.document.includes("\n00:00:05 Transcript A: Shall we start?\n")
         mine.document.includes("\n00:00:10 Transcript B: Yes, the budget first.\n")
+        !mine.document.includes("Not for the transcript.")
         // a member who is not a host, and anyone else: the same answer
         member.reasonCode == "notFound"
         stranger.reasonCode == "notFound"
@@ -326,7 +487,7 @@ feature("a room keeps a transcript of its calls from a host's bind; not one whos
     }
 })
 
-feature("a recording's legs are transcribed on the fake engine and merged by time, the speaker by leg", {
+feature("a recording's legs are transcribed by a job on the fake engine and merged by time, the speaker by leg; one job at a time", {
     requires: ["llm"],
     when() {
         bind("transcribe", STT, "fake:stt")
@@ -349,17 +510,39 @@ feature("a recording's legs are transcribed on the fake engine and merged by tim
                 fromDate: new Date(started.getTime() + offset), contentLocation, contentType: "audio/wav", byteSize: 1, processingStatusId: "CrgStored"})
         }
         const stranger = transcripts(C, "transcribe#Recording", {callRecordingId: REC})
-        const made = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
-        const again = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
+        const asked = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
+        const made = transcribed(A, REC)
+        // asked again while a job is made: refused (running, which the drain never claims)
+        sys(() => {
+            const row = ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).one()
+            row.set("transcriptStatusId", "CrxRunning")
+            row.update()
+        })
+        const running = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
+        const seen = transcripts(A, "get#RecordingTranscript", {callRecordingId: REC})
+        sys(() => {
+            const row = ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).one()
+            row.set("transcriptStatusId", "CrxDone")
+            row.update()
+        })
+        const askedAgain = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
+        const again = transcribed(A, REC)
         const kept = sys(() => Array.from(ec.entity.find("moqui.call.CallTranscript").condition("callRecordingId", REC).orderBy("segment").list()))
         const doc = transcripts(B, "get#TranscriptDocument", {callRecordingId: REC})
-        return {stranger, made, again, kept, doc}
+        return {stranger, asked, made, running, seen, askedAgain, again, kept, doc}
     },
-    then({stranger, made, again, kept, doc}) {
+    then({stranger, asked, made, running, seen, askedAgain, again, kept, doc}) {
         stranger.reasonCode == "notFound"
-        made.errors == ""
-        made.turnCount == 3
-        again.turnCount == 3
+        asked.errors == ""
+        asked.transcript.state == "pending"
+        made.transcriptStatusId == "CrxDone"
+        made.transcriptTurnCount == 3
+        made.transcriptProgress == 1
+        made.transcriptUserId == A
+        running.reasonCode == "transcribeRunning"
+        seen.transcript.state == "running"
+        askedAgain.errors == ""
+        again.transcriptTurnCount == 3
         // made again, the rows are replaced, not added to
         kept.length == 3
         kept.map(t => t.speaker).join() == "Transcript A,Transcript B,Transcript A"
@@ -490,5 +673,130 @@ feature("a file's transcript: WAV and Ogg Opus in process, any other refused wit
         mp3.errors.includes("WAV and Ogg Opus")
         stranger.reasonCode == "notFound"
         saved.saved.path == "Spec/talk transcript.md"
+    }
+})
+
+feature("a recording with no speech is transcribed and saved; a drive the host may not write is refused before it is looked at", {
+    requires: ["llm"],
+    when() {
+        bind("transcribe", STT, "fake:stt")
+        const started = new Date(Date.now() - 300000)
+        make("moqui.call.CallRecording", {callRecordingId: REC2, callSessionId: REC_SESSION, ownerUserId: A, kindEnumId: "CrkPerTrack",
+            statusId: "CrsStopped", segmentPeriod: 1, startedDate: started, endedDate: new Date(started.getTime() + 5000)})
+        make("moqui.call.CallRecordingTrack", {callRecordingTrackId: P + "T2", callRecordingId: REC2, trackKindEnumId: "CrtAudio",
+            source: "microphone", callParticipantId: P + "RP_A", callLegId: P + "RL_A", contentType: "audio/wav"})
+        const contentLocation = "dbresource://moqui/call/recording/" + REC2 + "/quiet.wav"
+        sys(() => ec.resource.getLocationReference(contentLocation).putBytes(silentWav(2)))
+        make("moqui.call.CallRecordingSegment", {callRecordingSegmentId: P + "S2", callRecordingId: REC2, callRecordingTrackId: P + "T2",
+            segmentPeriod: 1, segmentSeq: 1, startOffsetMs: 0, durationMs: 2000, fromDate: started, contentLocation, contentType: "audio/wav",
+            byteSize: 1, processingStatusId: "CrgStored"})
+        transcripts(A, "transcribe#Recording", {callRecordingId: REC2})
+        const job = transcribed(A, REC2)
+        const saved = transcripts(A, "save#Transcript", {callRecordingId: REC2, target: "files", filePath: "Spec/quiet.md"})
+        const root = driveRoot(personalDrive(A))
+        const text = sys(() => ec.resource.getLocationReference(root + "/Spec/quiet.md").getText())
+        sys(() => ec.resource.getLocationReference(root + "/Spec/quiet.md").delete())
+        const othersDrive = transcripts(A, "save#Transcript", {callRecordingId: REC2, target: "files", saveDriveId: personalDrive(B),
+            filePath: "Calls/x.md"})
+        const noDrive = transcripts(A, "save#Transcript", {callRecordingId: REC2, target: "files", saveDriveId: P + "NO_DRIVE"})
+        return {job, saved, text, othersDrive, noDrive}
+    },
+    then({job, saved, text, othersDrive, noDrive}) {
+        job.transcriptStatusId == "CrxDone"
+        job.transcriptTurnCount == 0
+        saved.errors == ""
+        saved.saved.path == "Spec/quiet.md"
+        text.includes("Nothing was said")
+        othersDrive.reasonCode == "notFound"
+        noDrive.reasonCode == "notFound"
+        !noDrive.errors.includes("rootLocation")
+    }
+})
+
+feature("the save dialog's options are a read: the notes space is named, not made", {
+    requires: ["llm"],
+    when() {
+        const driveId = personalDrive(D)
+        sys(() => ec.resource.getLocationReference(driveRoot(driveId) + "/talk.wav").putBytes(silentWav(1)))
+        const before = sys(() => ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", "NOTES_" + D).count())
+        const options = transcripts(D, "get#TranscriptOptions", {driveId, path: "talk.wav"})
+        const after = sys(() => ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", "NOTES_" + D).count())
+        sys(() => ec.resource.getLocationReference(driveRoot(driveId) + "/talk.wav").delete())
+        return {before, options, after}
+    },
+    then({before, options, after}) {
+        before == 0
+        options.errors == ""
+        options.options.notesSpaceId == "NOTES_" + D
+        options.options.notesSpaceName == "Notes of Transcript D"
+        after == 0
+    }
+})
+
+feature("a file whose sound is over calls/transcript@max-file-mb is refused before it is read", {
+    requires: ["llm"],
+    when() {
+        bind("transcribe", STT, "fake:stt")
+        const driveId = personalDrive(A)
+        const location = driveRoot(driveId) + "/long.wav"
+        // 40 s of 16 kHz WAV: 1.28 MB
+        sys(() => ec.resource.getLocationReference(location).putBytes(silentWav(40)))
+        const out = withConf("calls/transcript@max-file-mb", "1", () => ({
+            file: withConf("media@enabled", "false", () => transcripts(A, "transcribe#File", {driveId, path: "long.wav"})),
+            audio: sys(() => call("org.moqui.call.SpeechServices.transcribe#Audio", {audioLocation: location, mediaType: "audio/wav", turns: true})),
+        }))
+        sys(() => ec.resource.getLocationReference(location).delete())
+        return out
+    },
+    then({file, audio}) {
+        file.reasonCode == "tooLarge"
+        file.errors.includes("1 MB")
+        audio.reasonCode == "tooLarge"
+    }
+})
+
+feature("a voice note's transcript is not one of the captions that expire", {
+    when() {
+        const old = new Date(Date.now() - 3 * 86400000)
+        make("moqui.call.CallTranscript", {callTranscriptId: P + "NOTE", chatAttachmentId: P + "ATTACH", speaker: "Spec", text: "A voice note.",
+            statusId: "CtsDone", createdDate: old})
+        make("moqui.call.CallTranscript", {callTranscriptId: P + "OLD_CAPTION", callSessionId: theCall.callSessionId, speaker: "Spec",
+            text: "An old caption.", statusId: "CtsDone", createdDate: old})
+        withConf("calls/captions@retention-days", "1", () => sys(() => call("org.moqui.call.CallRecordingServices.expire#RecordingItem", {itemKind: "captions"})))
+        const left = rows("moqui.call.CallTranscript", {callTranscriptId: P + "NOTE"}).length
+        const caption = rows("moqui.call.CallTranscript", {callTranscriptId: P + "OLD_CAPTION"}).length
+        sys(() => ec.entity.find("moqui.call.CallTranscript").condition("callTranscriptId", P + "NOTE").deleteAll())
+        return {left, caption}
+    },
+    then({left, caption}) {
+        left == 1
+        caption == 0
+    }
+})
+
+feature("an ended call's live transcript is saved from its history by a host, while its rows are kept", {
+    when() {
+        as(A, "org.moqui.call.CallServices.end#Call", theCall)
+        const history = as(A, "org.moqui.call.CallServices.find#Calls", {pageSize: 100})
+        const row = Array.from(history.callList || []).find(c => c.callSessionId == theCall.callSessionId) || {}
+        const hostView = as(A, "org.moqui.call.CallServices.get#Call", theCall)
+        const memberView = as(B, "org.moqui.call.CallServices.get#Call", theCall)
+        const saved = transcripts(A, "save#Transcript", Object.assign({target: "files", filePath: "Spec/ended.md"}, theCall))
+        const member = transcripts(B, "save#Transcript", Object.assign({target: "files"}, theCall))
+        const root = driveRoot(personalDrive(A))
+        const text = sys(() => ec.resource.getLocationReference(root + "/Spec/ended.md").getText())
+        sys(() => ec.resource.getLocationReference(root + "/Spec/ended.md").delete())
+        // a call that kept none: no transcript to save
+        const none = transcripts(A, "get#TranscriptDocument", {callSessionId: REC_SESSION})
+        return {row, hostView, memberView, saved, member, text, none}
+    },
+    then({row, hostView, memberView, saved, member, text, none}) {
+        row.transcriptSavable == true
+        hostView.call.transcriptSavable == true
+        memberView.call.transcriptSavable == false
+        saved.errors == ""
+        text.includes("Shall we start?")
+        member.reasonCode == "notFound"
+        none.reasonCode == "notKept"
     }
 })

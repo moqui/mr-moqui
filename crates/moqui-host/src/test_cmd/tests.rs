@@ -640,3 +640,20 @@ fn serve_sees_a_setting_the_user_named_in_any_spelling() {
     assert!(!serve::user_named(selector), "an empty value names nothing");
     moqui_lib::env::clear_property(name);
 }
+
+#[test]
+fn an_acceptance_run_finds_the_models_of_the_real_runtime() {
+    let real = Path::new("/work/checkout/runtime");
+    let scratch = Path::new("/tmp/moqui-test-1/runtime");
+    assert_eq!(
+        acceptance_models_location(real, scratch, ""),
+        Some(PathBuf::from("/work/checkout/runtime/models"))
+    );
+    assert_eq!(
+        acceptance_models_location(real, scratch, "ml/models"),
+        Some(PathBuf::from("/work/checkout/runtime/ml/models"))
+    );
+    // set to a place of its own, or run on the real runtime: as it is
+    assert_eq!(acceptance_models_location(real, scratch, "/data/models"), None);
+    assert_eq!(acceptance_models_location(real, real, ""), None);
+}

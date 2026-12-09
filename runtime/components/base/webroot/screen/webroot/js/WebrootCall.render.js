@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "d6e8351d", make: function (Vue) {
+        "m-call": { hash: "3f796c8a", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -18,6 +18,7 @@
               const _component_q_icon = _resolveComponent("q-icon")
               const _component_q_banner = _resolveComponent("q-banner")
               const _component_m_call_context = _resolveComponent("m-call-context")
+              const _component_m_transcript_save = _resolveComponent("m-transcript-save")
               const _component_m_call_video = _resolveComponent("m-call-video")
               const _component_q_linear_progress = _resolveComponent("q-linear-progress")
               const _component_q_select = _resolveComponent("q-select")
@@ -28,7 +29,6 @@
               const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
               const _component_q_badge = _resolveComponent("q-badge")
               const _component_q_menu = _resolveComponent("q-menu")
-              const _component_m_transcript_save = _resolveComponent("m-transcript-save")
               const _component_m_call_actions = _resolveComponent("m-call-actions")
               const _component_m_ext_actions = _resolveComponent("m-ext-actions")
               const _component_m_avatar = _resolveComponent("m-avatar")
@@ -433,9 +433,48 @@
                       class: "m-muted"
                     }, _toDisplayString(_ctx.t('Call not found')), 1))
                   : _createCommentVNode("", true),
+                (_ctx.known && _ctx.known.status === 'ended' && _ctx.known.transcriptSavable)
+                  ? (_openBlock(), _createBlock(_component_q_banner, {
+                      key: 14,
+                      dense: "",
+                      rounded: "",
+                      class: "m-tonal m-call-transcript-ended"
+                    }, {
+                      avatar: _withCtx(() => [
+                        _createVNode(_component_q_icon, {
+                          name: "sym_o_description",
+                          color: "primary"
+                        })
+                      ]),
+                      action: _withCtx(() => [
+                        _createVNode(_component_q_btn, {
+                          flat: "",
+                          "no-caps": "",
+                          color: "primary",
+                          icon: "sym_o_save",
+                          class: "m-call-transcript-save-ended",
+                          label: _ctx.t('Save the transcript'),
+                          onClick: $event => (_ctx.transcriptSave = true)
+                        }, null, 8, ["label", "onClick"])
+                      ]),
+                      default: _withCtx(() => [
+                        _createTextVNode(_toDisplayString(_ctx.t('A transcript of this call was kept for its hosts. Save it to Knowledge or your Files before it expires.')), 1)
+                      ]),
+                      _: 1
+                    }))
+                  : _createCommentVNode("", true),
+                (_ctx.known && _ctx.known.status === 'ended' && _ctx.known.transcriptSavable)
+                  ? (_openBlock(), _createBlock(_component_m_transcript_save, {
+                      key: 15,
+                      modelValue: _ctx.transcriptSave,
+                      "onUpdate:modelValue": $event => ((_ctx.transcriptSave) = $event),
+                      source: {callSessionId: _ctx.callSessionId},
+                      request: _ctx.transcriptRequest
+                    }, null, 8, ["modelValue", "onUpdate:modelValue", "source", "request"]))
+                  : _createCommentVNode("", true),
                 (_ctx.known && !_ctx.inThis && _ctx.canJoin && !_ctx.keysInShell)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 14,
+                      key: 16,
                       class: "row q-col-gutter-md"
                     }, [
                       _createElementVNode("div", {
@@ -521,19 +560,19 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout)
                   ? (_openBlock(), _createBlock(_component_m_call_presentation, {
-                      key: 15,
+                      key: 17,
                       view: _ctx.known
                     }, null, 8, ["view"]))
                   : _createCommentVNode("", true),
                 (_ctx.inThis && _ctx.known)
                   ? (_openBlock(), _createBlock(_component_m_call_presenter, {
-                      key: 16,
+                      key: 18,
                       view: _ctx.known
                     }, null, 8, ["view"]))
                   : _createCommentVNode("", true),
                 (_ctx.inThis && _ctx.compactLayout && _ctx.known)
                   ? (_openBlock(), _createBlock(_component_m_call_compact, {
-                      key: 17,
+                      key: 19,
                       view: _ctx.known,
                       panel: _ctx.panel || _ctx.float,
                       float: _ctx.float,
@@ -542,7 +581,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && _ctx.mainTile && !(_ctx.moquiCall().shareKind(_ctx.call.stage.kind) && _ctx.call.stage.callLegId !== _ctx.call.legId))
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 18,
+                      key: 20,
                       style: {"height":"60vh"},
                       class: "q-mb-sm"
                     }, [
@@ -631,7 +670,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 19,
+                      key: 21,
                       style: _normalizeStyle(_ctx.gridStyle)
                     }, [
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.stripTiles, (tile) => {
@@ -718,13 +757,13 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && !_ctx.remotes.length)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 20,
+                      key: 22,
                       class: "m-muted"
                     }, _toDisplayString(_ctx.call.phase === 'connected' ? _ctx.t('Waiting for the others') : _ctx.t('Connecting')), 1))
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && (_ctx.call.captions.on || _ctx.call.captions.unavailable))
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 21,
+                      key: 23,
                       class: "m-call-captions q-pa-sm rounded-borders",
                       style: {"background":"rgba(0,0,0,.78)","color":"#fff"},
                       "aria-live": "polite"
@@ -767,7 +806,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 22,
+                      key: 24,
                       class: "row justify-center q-gutter-sm q-mt-sm"
                     }, [
                       (!_ctx.call.settings.pushToTalk)
@@ -933,7 +972,7 @@
                                       class: "m-call-transcript-keep",
                                       "onUpdate:modelValue": $event => (_ctx.moquiCall().toggleTranscript())
                                     }, null, 8, ["model-value", "label", "onUpdate:modelValue"]),
-                                    _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Everyone in the call is told you keep it.')), 1),
+                                    _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Everyone in the call is told the hosts keep it.')), 1),
                                     _withDirectives(_createVNode(_component_q_btn, {
                                       flat: "",
                                       "no-caps": "",
@@ -1217,7 +1256,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.inThis && !_ctx.compactLayout && _ctx.call.participantsOpen && _ctx.known)
                   ? (_openBlock(), _createBlock(_component_q_list, {
-                      key: 23,
+                      key: 25,
                       bordered: "",
                       separator: "",
                       dense: "",
