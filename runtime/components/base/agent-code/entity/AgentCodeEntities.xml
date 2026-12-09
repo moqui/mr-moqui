@@ -732,6 +732,20 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="runId" type="id"/>
     </entity>
 
+    <entity entity-name="AgentImportReceipt" package="moqui.agent.code" use="transactional" cache="never">
+        <description>IP-4.7: one row per imported source item (plan 21 §12). The key is the source environment, kind and ID, so a
+            retry reuses the same destination and never writes twice.</description>
+        <field name="sourceEnvironmentKey" type="text-medium" is-pk="true"/>
+        <field name="sourceKind" type="text-short" is-pk="true"><description>v2_thread, v1_thread, codex_session, claude_session</description></field>
+        <field name="sourceId" type="text-medium" is-pk="true"/>
+        <field name="destinationId" type="id"/>
+        <field name="ownerUserId" type="id"/>
+        <field name="statusId" type="id"><description>committed, skipped</description></field>
+        <field name="reason" type="text-medium"/>
+        <field name="importedDate" type="date-time"/>
+        <field name="detailJson" type="text-very-long"/>
+    </entity>
+
     <entity entity-name="AgentVoiceStream" package="moqui.agent.code" use="transactional" cache="never">
         <field name="grantId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>

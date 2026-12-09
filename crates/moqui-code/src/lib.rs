@@ -49,6 +49,7 @@ pub mod shell;
 pub mod spec_ledger;
 pub mod state_lease;
 pub(crate) mod support;
+pub mod t3import;
 pub mod thread;
 pub mod workroot;
 pub mod worktree;

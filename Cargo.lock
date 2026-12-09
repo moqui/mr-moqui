@@ -7812,6 +7812,7 @@ dependencies = [
  "moqui-core",
  "moqui-db",
  "moqui-lib",
+ "rusqlite",
  "rust_decimal",
  "rustix 1.1.6",
  "serde",
