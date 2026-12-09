@@ -378,8 +378,10 @@ along with this software (see the LICENSE.md file). If not, see
             other audio by the media helper (MediaServices transcode#Media, preset voice-ogg, its loudness made even, EBU
             R128), and read back as the engine reads it. An answer, not an error: reasonCode badAudio (it does not read),
             notAvailable (not a WAV or Ogg Opus and no media helper), mediaFailed (the job did not run: busy, its time
-            limit), with errorText. Only in a build with phone calls (the sip feature): elsewhere the call fails and a WAV
-            or Ogg Opus upload is kept as it is.</description>
+            limit), with errorText. Called in the upload's own transaction (Voicemail.js convertUpload), which holds the
+            uploaded file: no transaction of its own, the minute kept and the helper's queue wait of 5 seconds bound it.
+            Only in a build with phone calls (the sip feature): elsewhere it is not called and a WAV or Ogg Opus upload is
+            kept as it is.</description>
         <in-parameters>
             <parameter name="sourceLocation" required="true"/>
             <parameter name="targetLocation" required="true"/>

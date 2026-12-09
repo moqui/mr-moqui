@@ -1,7 +1,8 @@
 // Phone audio uploads without a media helper (plans/Media.md §2.5 "Phone audio"; Voicemail.js storeGreeting and anyAudio,
 // Ivr.js storePromptFile, which a queue's hold music and position prompt go through too, and convert#GreetingAudio):
-// the rule stays WAV or Ogg Opus and get#AudioUploadRule says so for the screens' help; an MP3 greeting or prompt is
-// refused, a WAV one taken; convert#GreetingAudio answers notAvailable for audio it does not read itself. With a helper
+// the rule stays WAV or Ogg Opus and get#AudioUploadRule says so for the screens' help; an MP3 greeting or prompt and a
+// mu-law WAV are refused, a WAV one kept as Ogg Opus (converted in the upload's transaction, which holds the file);
+// convert#GreetingAudio answers notAvailable for audio it does not read itself. With a helper
 // any audio file is converted through it (voice-ogg, its loudness made even): crates/moqui-host/src/sip/audio_tests.rs.
 // Run: ./moq test framework --spec PhoneAudioUploads
 const A = "PHONE_AUDIO_SPEC_A"
@@ -89,32 +90,43 @@ spec({
     }
 })
 
-feature("with no media helper an upload is WAV or Ogg Opus: an MP3 greeting or prompt is refused, a WAV one taken", {
-    when() {
-        return {
-            rule: voicemail("get#AudioUploadRule"),
-            settings: voicemail("get#VoicemailSettings"),
-            mp3: voicemail("store#VoicemailGreeting", {file: uploadedFile("greeting.mp3", MP3, "audio/mpeg", true)}),
-            prompt: noHelper(() =>
-                ec.resource.script(IVR).execute("storePromptFile", {
-                    file: uploadedFile("prompt.mp3", MP3, "audio/mpeg", true),
-                    folder: "spec-phone-audio"
-                })
-            ),
-            taken: voicemail("store#VoicemailGreeting", {file: uploadedFile("greeting.wav", wav(), "audio/wav", true)})
+feature(
+    "with no media helper an upload is WAV or Ogg Opus: an MP3 greeting or prompt and a mu-law WAV are refused, a WAV one kept as Ogg Opus",
+    {
+        when() {
+            return {
+                rule: voicemail("get#AudioUploadRule"),
+                settings: voicemail("get#VoicemailSettings"),
+                mp3: voicemail("store#VoicemailGreeting", {file: uploadedFile("greeting.mp3", MP3, "audio/mpeg", true)}),
+                prompt: noHelper(() =>
+                    ec.resource.script(IVR).execute("storePromptFile", {
+                        file: uploadedFile("prompt.mp3", MP3, "audio/mpeg", true),
+                        folder: "spec-phone-audio"
+                    })
+                ),
+                // converted in the upload's transaction, which holds the file: a mu-law WAV is refused for what it is
+                muLaw: voicemail("store#VoicemailGreeting", {file: uploadedFile("greeting.wav", muLawWav(), "audio/wav", true)}),
+                taken: voicemail("store#VoicemailGreeting", {file: uploadedFile("greeting.wav", wav(), "audio/wav", true)}),
+                greeting: voicemail("get#VoicemailGreeting")
+            }
+        },
+        then({rule, settings, mp3, prompt, muLaw, taken, greeting}) {
+            rule.anyAudio == false
+            settings.anyAudio == false
+            mp3.reasonCode == "badAudio"
+            mp3.errors.includes("WAV or Ogg Opus")
+            prompt.reasonCode == "badAudio"
+            prompt.errors.includes("WAV or Ogg Opus")
+            muLaw.reasonCode == "badAudio"
+            muLaw.errors.includes("16-bit PCM")
+            taken.errors == ""
+            taken.box.hasGreeting == true
+            // a build with phone calls keeps it as Ogg Opus, which the engine plays
+            taken.converted == ec.factory.hasFeature("sip")
+            !taken.converted || (greeting.contentType == "audio/ogg" && greeting.location.endsWith(".ogg"))
         }
-    },
-    then({rule, settings, mp3, prompt, taken}) {
-        rule.anyAudio == false
-        settings.anyAudio == false
-        mp3.reasonCode == "badAudio"
-        mp3.errors.includes("WAV or Ogg Opus")
-        prompt.reasonCode == "badAudio"
-        prompt.errors.includes("WAV or Ogg Opus")
-        taken.errors == ""
-        taken.box.hasGreeting == true
     }
-})
+)
 
 feature(
     "with no media helper convert#GreetingAudio answers notAvailable for other audio, and badAudio for a WAV it does not read",

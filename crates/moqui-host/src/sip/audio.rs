@@ -67,8 +67,10 @@ fn under(root: &str, location: &str) -> bool {
     })
 }
 
-/// How long an upload waits for a free media helper before it is answered busy.
-const HELPER_WAIT_SECONDS: u64 = 10;
+/// How long an upload waits for a free media helper before it is answered busy (`mediaFailed`). The conversion runs in
+/// the upload's transaction, which holds the uploaded file (Voicemail.js `convertUpload`), so it is kept short: with the
+/// first minute converted, the job itself takes seconds, well inside the transaction's minute.
+const HELPER_WAIT_SECONDS: u64 = 5;
 
 /// Whether `bytes` are what this module reads itself: a WAV, or Ogg with Opus in it (the uploads' rule without the media
 /// helper, Voicemail.js and Ivr.js `audioKind`).

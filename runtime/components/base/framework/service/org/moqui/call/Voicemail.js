@@ -1003,6 +1003,21 @@ function anyAudio() {
   }
 }
 
+/**
+ * convert#GreetingAudio of an upload just written (source, target), in this transaction, which holds the upload (a new
+ * one would not see it): bounded by the minute kept and the media helper's short queue wait, well inside the
+ * transaction's time. converted is its answer, null in a build without phone calls (the sip feature), which keeps a WAV
+ * or Ogg Opus as uploaded; failed when the file could not be stored (its error stays, so the upload fails). Also for
+ * Ivr.js.
+ */
+function convertUpload(p) {
+  if (!ec.factory.hasFeature('sip')) return { converted: null }
+  const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
+    .parameters({ sourceLocation: p.source, targetLocation: p.target }).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { failed: true }
+  return { converted: out }
+}
+
 /** The rule of phone audio uploads, for the screens' help (get#AudioUploadRule): anyAudio. */
 function audioUploads() {
   return { anyAudio: anyAudio() }
@@ -1057,18 +1072,9 @@ function storeGreeting(p) {
   const upload = `${ROOT}/greeting/${box.voicemailBoxId}/upload-${stamp}.${uploadExtension(kind, file.getName())}`
   file.write(upload)
   const target = `${ROOT}/greeting/${box.voicemailBoxId}/greeting-${stamp}.ogg`
-  let converted = null
-  ec.message.pushErrors()
-  try {
-    const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
-      .parameters({ sourceLocation: upload, targetLocation: target }).requireNewTransaction(true).disableAuthz().call() || {}
-    if (!ec.message.hasError()) converted = out
-  } catch (err) {
-    ec.logger.info(`Voicemail greeting of box ${box.voicemailBoxId} kept as uploaded: ${err && err.message ? err.message : err}`)
-  } finally {
-    ec.message.clearErrors()
-    ec.message.popErrors()
-  }
+  const conversion = convertUpload({ source: upload, target })
+  if (conversion.failed) return { reasonCode: 'badAudio' }
+  const converted = conversion.converted
   const refused = conversionRefusal({ converted, kind, anyAudio: any, what: 'A greeting' })
   if (refused) {
     deleteLocation(upload)
@@ -1108,7 +1114,7 @@ function greeting(p) {
 const operations = {
   routing, begin, store, receiveEdge, transcribe, notice, checkPin, phoneAct, findVoicemails, countUnheard, getVoicemail, audio, mark, remove,
   restore, emptyTrash, retryTranscript, expireTrash, expireItem, expirePinFailures, settings, updateSettings, setPin, storeGreeting, deleteGreeting,
-  greeting, audioUploads, conversionRefusal,
+  greeting, audioUploads, conversionRefusal, convertUpload,
 }
 
 function execute(op, parameters) {

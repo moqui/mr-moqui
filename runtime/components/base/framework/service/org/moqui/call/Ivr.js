@@ -437,18 +437,10 @@ function storePromptFile(p) {
   const upload = `${PROMPT_ROOT}/${folder}/upload-${stamp}.${kind || (own ? own[1].toLowerCase() : 'audio')}`
   file.write(upload)
   const target = `${PROMPT_ROOT}/${folder}/prompt-${stamp}.ogg`
-  let converted = null
-  ec.message.pushErrors()
-  try {
-    const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
-      .parameters({ sourceLocation: upload, targetLocation: target }).requireNewTransaction(true).disableAuthz().call() || {}
-    if (!ec.message.hasError()) converted = out
-  } catch (err) {
-    ec.logger.info(`Prompt ${upload} kept as uploaded: ${err && err.message ? err.message : err}`)
-  } finally {
-    ec.message.clearErrors()
-    ec.message.popErrors()
-  }
+  // in this transaction, which holds the upload (Voicemail.js convertUpload)
+  const conversion = voicemail('convertUpload', { source: upload, target })
+  if (conversion.failed) return { reasonCode: 'badAudio' }
+  const converted = conversion.converted || null
   const refused = voicemail('conversionRefusal', { converted, kind, anyAudio: any, what: 'A prompt' })
   if (refused.reasonCode) {
     deleteLocation(upload)
