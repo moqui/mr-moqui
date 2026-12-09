@@ -42,6 +42,11 @@ mod contacts;
 mod content;
 pub mod coverage;
 pub mod define;
+pub mod durable;
+#[cfg(test)]
+mod durable_sim;
+#[cfg(test)]
+mod durable_tests;
 mod eca;
 mod eca_rules;
 mod edge;

@@ -1,0 +1,356 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The fake durable store and destinations (plan 28 §7 `durable_sim`, plan 20 §6 "Use the fake to cover fault
+//! interleavings"). One shared [`Faults`] plan counts every claim, step commit, settle and send, and stops the
+//! process at a chosen point, before or after the operation takes effect.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+use serde_json::Value;
+
+use super::durable::{
+    utc_day, Destinations, Fence, NewRun, Receipt, Refusal, Run, SendError, Settle, Status, StepRecord, StoreError,
+    Writes, DEFAULT_RETRY_BASE_MS,
+};
+
+/// Where the process stops: at operation number `at` (from 0), before or after it takes effect.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Faults {
+    pub(super) count: usize,
+    pub(super) stop: Option<(usize, bool)>,
+}
+
+impl Faults {
+    /// Counts one operation. `Some(after)` when the process stops here.
+    fn tick(&mut self) -> Option<bool> {
+        let n = self.count;
+        self.count += 1;
+        match self.stop {
+            Some((at, after)) if at == n => {
+                self.stop = None;
+                Some(after)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(super) type SharedFaults = Rc<RefCell<Faults>>;
+
+#[derive(Default)]
+pub(super) struct MemStore {
+    pub(super) clock: i64,
+    pub(super) origin: String,
+    pub(super) runs: BTreeMap<String, Run>,
+    pub(super) steps: HashMap<String, Vec<StepRecord>>,
+    /// (scope, request key) to (run, input hash).
+    pub(super) receipts: HashMap<(String, String), (String, String)>,
+    pub(super) epoch_floor: HashMap<String, String>,
+    /// The database rows that database steps write: counters.
+    pub(super) table: HashMap<String, i64>,
+    pub(super) faults: SharedFaults,
+    next_id: u64,
+}
+
+impl MemStore {
+    pub(super) fn new(clock: i64, faults: SharedFaults) -> Self {
+        Self {
+            clock,
+            origin: "cell-a".into(),
+            faults,
+            ..Self::default()
+        }
+    }
+
+    fn stop(&self) -> Option<bool> {
+        self.faults.borrow_mut().tick()
+    }
+
+    fn check(&self, fence: &Fence) -> Result<(), StoreError> {
+        let run = self.runs.get(&fence.job_run_id).ok_or(StoreError::Fenced)?;
+        let held = run.status == Status::Running
+            && run.generation == fence.generation
+            && run.member.as_deref() == Some(fence.member.as_str())
+            && run.lease_expires > self.clock;
+        if held {
+            Ok(())
+        } else {
+            Err(StoreError::Fenced)
+        }
+    }
+}
+
+impl super::durable::Store for MemStore {
+    fn now(&self) -> i64 {
+        self.clock
+    }
+
+    fn start(&mut self, new: NewRun) -> Result<Receipt, Refusal> {
+        let req = &new.request;
+        let key = (req.scope.clone(), req.request_key.clone());
+        if let Some((id, hash)) = self.receipts.get(&key) {
+            return if *hash == new.input_hash {
+                Ok(Receipt {
+                    job_run_id: id.clone(),
+                    epoch: new.key_day.clone(),
+                })
+            } else {
+                Err(Refusal::RequestKeyReused)
+            };
+        }
+        let today = utc_day(self.clock);
+        let floor = self.epoch_floor.get(&req.scope).cloned().unwrap_or_default();
+        let open = if floor > today { floor } else { today };
+        if new.key_day < open {
+            return Err(Refusal::HistoryExpired);
+        }
+        if new.key_day > open {
+            return Err(Refusal::BadRequestKey);
+        }
+        self.epoch_floor.insert(req.scope.clone(), open);
+        let same_key = |r: &&Run| r.scope == req.scope && r.business_key == req.business_key;
+        if self.runs.values().filter(same_key).any(|r| !r.status.terminal()) {
+            return Err(Refusal::BusinessKeyOpen);
+        }
+        // failedOnly: a new run only after a failed one
+        if let Some(last) = self.runs.values().filter(same_key).max_by_key(|r| r.job_run_id.clone()) {
+            if last.status != Status::Failed {
+                return Err(Refusal::BusinessKeyClosed);
+            }
+        }
+        self.next_id += 1;
+        let id = format!("R{:06}", self.next_id);
+        let run = Run {
+            job_run_id: id.clone(),
+            service: req.service.clone(),
+            digest: new.digest.clone(),
+            scope: req.scope.clone(),
+            business_key: req.business_key.clone(),
+            request_key: req.request_key.clone(),
+            input_hash: new.input_hash.clone(),
+            params: req.params.clone(),
+            origin: self.origin.clone(),
+            status: Status::Queued,
+            generation: 0,
+            attempt: 0,
+            next_due: self.clock,
+            lease_expires: 0,
+            member: None,
+            deadline: req.deadline,
+            retry_base_ms: req.retry_base_ms.unwrap_or(DEFAULT_RETRY_BASE_MS),
+            delays: Vec::new(),
+            result: None,
+            reason: None,
+            claims: 0,
+        };
+        self.runs.insert(id.clone(), run);
+        self.receipts.insert(key, (id.clone(), new.input_hash));
+        Ok(Receipt {
+            job_run_id: id,
+            epoch: new.key_day,
+        })
+    }
+
+    fn claim(
+        &mut self,
+        member: &str,
+        digests: &HashSet<String>,
+        lease_ms: i64,
+    ) -> Result<Option<(Run, Vec<StepRecord>)>, StoreError> {
+        let now = self.clock;
+        // Filter by due date and digest before the fetch limit (one), so parked runs cannot starve ready ones
+        let due = self.runs.values().find(|r| {
+            digests.contains(&r.digest)
+                && match r.status {
+                    Status::Queued | Status::Waiting => r.next_due <= now,
+                    Status::Running => r.lease_expires <= now,
+                    _ => false,
+                }
+        });
+        let Some(id) = due.map(|r| r.job_run_id.clone()) else {
+            return Ok(None);
+        };
+        let stop = self.stop();
+        if stop == Some(false) {
+            return Err(StoreError::Crashed);
+        }
+        let run = self.runs.get_mut(&id).ok_or(StoreError::Fenced)?;
+        let charge = run.status != Status::Waiting;
+        if charge && run.attempt >= super::durable::MAX_ATTEMPTS {
+            run.status = Status::Failed;
+            run.reason = Some(format!("retry exhausted after {} attempts", run.attempt));
+            run.member = None;
+            return Ok(None);
+        }
+        if charge {
+            run.attempt += 1;
+        }
+        run.generation += 1;
+        run.status = Status::Running;
+        run.member = Some(member.to_string());
+        run.lease_expires = now + lease_ms;
+        run.claims += 1;
+        let out = (run.clone(), self.steps.get(&id).cloned().unwrap_or_default());
+        if stop == Some(true) {
+            return Err(StoreError::Crashed);
+        }
+        Ok(Some(out))
+    }
+
+    fn put_step(&mut self, fence: &Fence, step: StepRecord, writes: Writes) -> Result<(), StoreError> {
+        let stop = self.stop();
+        if stop == Some(false) {
+            return Err(StoreError::Crashed);
+        }
+        self.check(fence)?;
+        let journal = self.steps.entry(fence.job_run_id.clone()).or_default();
+        let len = journal.len();
+        match journal.get_mut(step.seq) {
+            Some(slot) => *slot = step,
+            None if step.seq == len => journal.push(step),
+            None => return Err(StoreError::Fenced),
+        }
+        for (key, delta) in writes.0 {
+            *self.table.entry(key).or_default() += delta;
+        }
+        if stop == Some(true) {
+            return Err(StoreError::Crashed);
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self, fence: &Fence, settle: Settle) -> Result<(), StoreError> {
+        let stop = self.stop();
+        if stop == Some(false) {
+            return Err(StoreError::Crashed);
+        }
+        self.check(fence)?;
+        let run = self.runs.get_mut(&fence.job_run_id).ok_or(StoreError::Fenced)?;
+        match settle {
+            Settle::Done(value) => {
+                run.status = Status::Done;
+                run.result = Some(value);
+            }
+            Settle::Failed(reason) => {
+                run.status = Status::Failed;
+                run.reason = Some(reason);
+            }
+            Settle::Stuck(reason) => {
+                run.status = Status::Stuck;
+                run.reason = Some(reason);
+            }
+            Settle::Wait { due } => {
+                run.status = Status::Waiting;
+                run.next_due = due;
+            }
+            Settle::Retry { due, delay, reason } => {
+                run.status = Status::Queued;
+                run.next_due = due;
+                run.delays.push(delay);
+                run.reason = Some(reason);
+            }
+        }
+        // The generation stays; the lock is released with the run update
+        run.member = None;
+        run.lease_expires = 0;
+        if stop == Some(true) {
+            return Err(StoreError::Crashed);
+        }
+        Ok(())
+    }
+
+    fn repair(&mut self, job_run_id: &str) -> bool {
+        match self.runs.get_mut(job_run_id) {
+            Some(run) if run.status == Status::Stuck => {
+                run.status = Status::Queued;
+                run.next_due = self.clock;
+                run.reason = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn run(&self, job_run_id: &str) -> Option<Run> {
+        self.runs.get(job_run_id).cloned()
+    }
+
+    fn steps(&self, job_run_id: &str) -> Vec<StepRecord> {
+        self.steps.get(job_run_id).cloned().unwrap_or_default()
+    }
+}
+
+/// Fake broker destinations: each one deduplicates by operation key or not, and counts applied effects.
+#[derive(Default)]
+pub(super) struct SimDest {
+    pub(super) dedup: HashMap<String, bool>,
+    pub(super) applied: HashMap<String, u32>,
+    pub(super) sends: HashMap<String, u32>,
+    pub(super) by_key: HashMap<String, Value>,
+    /// Answers to give before the real one, per destination.
+    pub(super) script: HashMap<String, Vec<SendError>>,
+    pub(super) faults: SharedFaults,
+}
+
+impl SimDest {
+    pub(super) fn new(faults: SharedFaults, dests: &[(&str, bool)]) -> Self {
+        Self {
+            dedup: dests.iter().map(|(d, x)| ((*d).to_string(), *x)).collect(),
+            faults,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn applied(&self, dest: &str) -> u32 {
+        self.applied.get(dest).copied().unwrap_or(0)
+    }
+}
+
+impl Destinations for SimDest {
+    fn dedups(&self, dest: &str) -> bool {
+        self.dedup.get(dest).copied().unwrap_or(false)
+    }
+
+    fn send(&mut self, dest: &str, op_key: &str, input: &Value) -> Result<Value, SendError> {
+        let stop = self.faults.borrow_mut().tick();
+        if stop == Some(false) {
+            return Err(SendError::Crashed);
+        }
+        *self.sends.entry(dest.to_string()).or_default() += 1;
+        if let Some(next) = self.script.get_mut(dest).filter(|s| !s.is_empty()).map(|s| s.remove(0)) {
+            if next == SendError::Lost {
+                // Applied, and the reply is lost
+                *self.applied.entry(dest.to_string()).or_default() += 1;
+                self.by_key
+                    .insert(op_key.to_string(), serde_json::json!({"dest": dest, "input": input}));
+            }
+            return Err(next);
+        }
+        let value = if let (true, Some(stored)) = (self.dedups(dest), self.by_key.get(op_key)) {
+            stored.clone()
+        } else {
+            *self.applied.entry(dest.to_string()).or_default() += 1;
+            let value = serde_json::json!({"dest": dest, "input": input});
+            self.by_key.insert(op_key.to_string(), value.clone());
+            value
+        };
+        if stop == Some(true) {
+            return Err(SendError::Crashed);
+        }
+        Ok(value)
+    }
+}
