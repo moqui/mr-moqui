@@ -354,6 +354,11 @@ pub enum Node {
         /// The key that opens it (`shortcut`).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         shortcut: String,
+        /// It stays open after a form in it saves (`keep-open`), the form started again but for the `keep-values` fields.
+        #[serde(default, rename = "keepOpen", skip_serializing_if = "std::ops::Not::not")]
+        keep_open: bool,
+        #[serde(default, rename = "keepValues", skip_serializing_if = "Vec::is_empty")]
+        keep_values: Vec<String>,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -478,6 +483,9 @@ pub enum Node {
         /// The list whose selected rows it posts: a row-selection action's form with no dialog, drawn after its list.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         list: String,
+        /// The name of its `focus-field`: the field the cursor goes back to when its submit answers with this screen.
+        #[serde(default, rename = "focusField", skip_serializing_if = "String::is_empty")]
+        focus_field: String,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -587,6 +595,11 @@ pub enum Node {
         /// The key that opens it (`shortcut`).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         shortcut: String,
+        /// It stays open after a form in it saves (`keep-open`), the form started again but for the `keep-values` fields.
+        #[serde(default, rename = "keepOpen", skip_serializing_if = "std::ops::Not::not")]
+        keep_open: bool,
+        #[serde(default, rename = "keepValues", skip_serializing_if = "Vec::is_empty")]
+        keep_values: Vec<String>,
         #[serde(default)]
         c: Vec<Node>,
     },

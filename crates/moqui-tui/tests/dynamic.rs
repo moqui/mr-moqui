@@ -530,3 +530,210 @@ fn a_search_of_min_length_zero_asks_as_it_opens_and_one_without_waits_for_a_lett
     session.run_now(&link);
     assert_eq!(options(&link).len(), 1);
 }
+
+const ENTRY_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/lines", "title": "Lines" },
+  "focus": "LF.product",
+  "c": [
+    { "t": "dialog", "id": "AddLine", "title": "Add a line", "button": "Add line", "keepOpen": true, "keepValues": ["partyId"],
+      "c": [
+        { "t": "form", "id": "LF", "name": "LF", "transitionUrl": "/lines/add", "c": [
+          { "t": "field", "id": "LF.party", "name": "partyId", "title": "Party", "w": { "kind": "textLine", "value": "" } },
+          { "t": "field", "id": "LF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+        ] }
+      ] },
+    { "t": "dialog", "id": "Once", "title": "Add once", "button": "Add once",
+      "c": [
+        { "t": "form", "id": "OF", "name": "OF", "transitionUrl": "/lines/add", "c": [
+          { "t": "field", "id": "OF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+        ] }
+      ] },
+    { "t": "dynamicDialog", "id": "Quick", "url": "/quick", "button": "Quick", "title": "Quick add", "keepOpen": true }
+  ]
+}"#;
+
+const QUICK_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/quick" },
+  "c": [
+    { "t": "form", "id": "QF", "name": "QF", "transitionUrl": "/quick/add", "c": [
+      { "t": "field", "id": "QF.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } }
+    ] }
+  ]
+}"#;
+
+/// F7 (plans/MR-Upgrade-Framework.md): a keep-open dialog stays after a save, its form started again but for the
+/// keep-values fields, the first field focused, the message shown and the screen loaded again (not the answer's screen);
+/// a dynamic one asks for its body again; a dialog without it still closes.
+#[test]
+fn a_keep_open_dialog_stays_after_a_save_with_its_form_started_again() {
+    let (mut session, link) = started("/lines", &[ENTRY_JSON, QUICK_JSON]);
+    let mut answer = TransitionOutcome::saved("Line added");
+    answer.screen_url = "/lines/Line?lineId=L1".to_string();
+    link.answer_transition("/lines/add", answer);
+    link.answer_transition("/quick/add", TransitionOutcome::saved("Quick added"));
+    let levels = |link: &FakeLink| {
+        calls(link)
+            .into_iter()
+            .filter_map(|call| match call {
+                LinkCall::Level { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    focus(&mut session, &link, "AddLine");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.dialogs_open(), ["AddLine"]);
+    assert_eq!(session.focus_id(), "LF.party");
+    typed(&mut session, &link, "P1");
+    press(&mut session, &link, Key::Tab);
+    typed(&mut session, &link, "WIDGET");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last(),
+        Some(&(
+            "/lines/add".to_string(),
+            map(&[("partyId", "P1"), ("productId", "WIDGET")])
+        ))
+    );
+    assert_eq!(session.dialogs_open(), ["AddLine"], "the dialog stays");
+    assert_eq!((session.buffer("LF.party"), session.buffer("LF.product")), ("P1", ""));
+    assert_eq!(
+        session.focus_id(),
+        "LF.product",
+        "the form's focus-field, for the next entry"
+    );
+    assert!(session.message().contains("Line added"));
+    assert_eq!(session.path(), "/lines", "the answer's screen is not gone to");
+    assert!(
+        levels(&link).iter().filter(|path| path.as_str() == "/lines").count() >= 2,
+        "the screen loads again"
+    );
+    assert!(!levels(&link).iter().any(|path| path.starts_with("/lines/Line")));
+
+    // a dialog without keep-open closes after its save, as before
+    press(&mut session, &link, Key::Escape);
+    focus(&mut session, &link, "Once");
+    press(&mut session, &link, Key::Enter);
+    typed(&mut session, &link, "GADGET");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+
+    // a dynamic one: its body asked for again, its field empty and focused
+    let fragments = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Fragment { url, .. } if url == "/quick"))
+            .count()
+    };
+    focus(&mut session, &link, "Quick");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.focus_id(), "Quick/QF.product");
+    typed(&mut session, &link, "BOLT");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["Quick"]);
+    assert_eq!(fragments(&link), 2);
+    assert_eq!(session.buffer("Quick/QF.product"), "");
+    assert_eq!(session.focus_id(), "Quick/QF.product");
+}
+
+const ENTRY_ROW_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/order", "title": "Order" },
+  "focus": "ER.product",
+  "c": [
+    { "t": "form", "id": "Note", "name": "Note", "transitionUrl": "/order/note", "c": [
+      { "t": "field", "id": "Note.text", "name": "text", "title": "Note", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "Note.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } }
+    ] },
+    { "t": "form", "id": "ER", "name": "ER", "transitionUrl": "/order/add", "focusField": "productId", "c": [
+      { "t": "field", "id": "ER.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "ER.quantity", "name": "quantity", "title": "Quantity", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "ER.add", "name": "add", "title": "Add", "w": { "kind": "submit", "text": "Add" } }
+    ] },
+    { "t": "dialog", "id": "ReviewDialog", "title": "Review", "button": "Review", "c": [
+      { "t": "form", "id": "RF", "name": "RF", "transitionUrl": "/order/post", "c": [
+        { "t": "field", "id": "RF.post", "name": "post", "title": "Post", "w": { "kind": "submit", "text": "Post" } }
+      ] }
+    ] }
+  ]
+}"#;
+
+/// The entry row (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a form's submit answered with this
+/// screen puts the cursor back in the form's focus-field when the screen comes; another form's submit on the same screen
+/// leaves the cursor where it was.
+#[test]
+fn a_submit_answered_with_this_screen_puts_the_cursor_back_in_its_focus_field() {
+    let (mut session, link) = started("/order", &[ENTRY_ROW_JSON]);
+    let mut added = TransitionOutcome::saved("Line added");
+    added.screen_url = "/order".to_string();
+    link.answer_transition("/order/add", added);
+    let mut noted = TransitionOutcome::saved("Noted");
+    noted.screen_url = "/order".to_string();
+    link.answer_transition("/order/note", noted);
+    focus(&mut session, &link, "ER.product");
+    typed(&mut session, &link, "WIDGET");
+    focus(&mut session, &link, "ER.add");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last().map(|(url, _)| url.as_str()),
+        Some("/order/add")
+    );
+    assert_eq!(session.focus_id(), "ER.product", "the cursor back in the entry row");
+    assert_eq!(session.buffer("ER.product"), "");
+    // the other form's save reloads the same screen and keeps the cursor on its button
+    focus(&mut session, &link, "Note.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last().map(|(url, _)| url.as_str()),
+        Some("/order/note")
+    );
+    assert_eq!(session.focus_id(), "Note.save");
+}
+
+/// A transition's answer that names a dialog (`_openDialog`, a "Review" step handing back what to review) opens it on
+/// the screen it shows, as the browser does; so does a link to the screen with it; the screen's reloads do not.
+#[test]
+fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
+    let (mut session, link) = started("/order", &[ENTRY_ROW_JSON]);
+    assert!(session.dialogs_open().is_empty());
+    let mut review = TransitionOutcome::saved("");
+    review.screen_url = "/order".to_string();
+    review.parameters = map(&[("_openDialog", "ReviewDialog"), ("previewId", "PV1")]);
+    link.answer_transition("/order/note", review);
+    focus(&mut session, &link, "Note.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    assert_eq!(session.focus_id(), "RF.post");
+    // closed, the screen loaded again with the same parameters stays without it
+    press(&mut session, &link, Key::Escape);
+    session.reload();
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    // a dialog the screen does not have is no dialog
+    session.navigate("/order?_openDialog=Nothing", true);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    session.navigate("/order?_openDialog=ReviewDialog", true);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    // an entry row's answer that opens a dialog leaves the cursor in the dialog, not behind it in the row's field
+    press(&mut session, &link, Key::Escape);
+    let mut added = TransitionOutcome::saved("");
+    added.screen_url = "/order".to_string();
+    added.parameters = map(&[("_openDialog", "ReviewDialog")]);
+    link.answer_transition("/order/add", added);
+    focus(&mut session, &link, "ER.add");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    assert_eq!(session.focus_id(), "RF.post");
+}

@@ -439,12 +439,14 @@ $closeChildren();
         if ($made && !$made.getDisableLink()) {
             const $title = String(ec.resource.expand("Order ${orderId}") || "");
             const $confirm = String("") !== "false";
+            const $barKeys = {};
             for (const $tr of $bar.transitions) {
                 const $to = $tr.toStatusId == null ? "" : String($tr.toStatusId);
                 if (!$to) continue;
                 const $label = $tr.label == null || $tr.label === "" ? $to : String($tr.label);
                 const $link = {t:"link",id:$uid($barId + "." + $to),text:$label,url:$made.cloneUrlInstance().addParameter("statusId", $to).getUrlWithParams() || "",method:"post",kind:"hidden-form-link",btnType:$tr.isNext ? "primary" : ($tr.isDanger ? "danger" : "")};
                 if ($confirm) $link.confirm = $label + ($title ? ": " + $title : "") + "?";
+                if (Object.prototype.hasOwnProperty.call($barKeys, $to)) $link.shortcut = $barKeys[$to];
                 if ($writes($made)) $link.writes = true;
                 $emit($link);
             }

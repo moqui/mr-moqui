@@ -38,3 +38,17 @@ fn the_kept_keys_say_what_they_do() {
     keys.dedup();
     assert_eq!(keys.len(), count, "each key once");
 }
+
+#[test]
+fn a_status_bars_shortcuts_are_status_and_key_pairs() {
+    assert_eq!(
+        pairs("OrderApproved:a, OrderCompleted: F ,:x, nokey"),
+        vec![
+            Some(("OrderApproved", "a")),
+            Some(("OrderCompleted", " F ")),
+            None,
+            Some(("nokey", ""))
+        ]
+    );
+    assert_eq!(pairs(" "), Vec::<Option<(&str, &str)>>::new());
+}

@@ -1301,6 +1301,19 @@ along with this software (see the LICENSE.md file). If not, see
             The key that opens the dialog, as on link: one character, from anywhere on the screen (or in the dialog this one is
             in), while focus is not in a text field. Left out in a form-list row.
         </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="keep-open" type="boolean" default="false"><xs:annotation><xs:documentation>
+            The dialog stays open after a form in it submits without errors, to enter several records in a row (a run of lines,
+            payments or contacts). The form starts again with its first values (but the fields in keep-values), its first field (or
+            focus-field) takes the focus, the answer's message shows, and the screen behind loads again so its list shows the new
+            record (only the dynamic-container that the form's background-reload-id names, when it has one). The screen the
+            transition answers with is not gone to, and a background-hide-id naming this dialog does not close it. Esc or the close
+            button ends the run. The browser and the terminal; plain html has no dialogs that stay. See docs/ui/Qvt-Client.md
+            (Dialogs that stay open) and docs/ui/TUI.md (Dialogs).
+        </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="keep-values" type="xs:string"><xs:annotation><xs:documentation>
+            With keep-open: the fields (names, comma separated) whose values stay as the user left them for the next entry, such
+            as the party or the date of a run of entries. The others go back to their first values.
+        </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <xs:element name="dynamic-dialog" substitutionGroup="StandaloneFields"><xs:annotation>
@@ -1325,6 +1338,19 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="shortcut" type="xs:string"><xs:annotation><xs:documentation>
             The key that opens the dialog, as on link: one character, from anywhere on the screen (or in the dialog this one is
             in), while focus is not in a text field. Left out in a form-list row.
+        </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="keep-open" type="boolean" default="false"><xs:annotation><xs:documentation>
+            The dialog stays open after a form in it submits without errors, to enter several records in a row (a run of lines,
+            payments or contacts). The form starts again with its first values (but the fields in keep-values), its first field (or
+            focus-field) takes the focus, the answer's message shows, and the screen behind loads again so its list shows the new
+            record (only the dynamic-container that the form's background-reload-id names, when it has one). The screen the
+            transition answers with is not gone to, and a background-hide-id naming this dialog does not close it. Esc or the close
+            button ends the run. The browser and the terminal; plain html has no dialogs that stay. See docs/ui/Qvt-Client.md
+            (Dialogs that stay open) and docs/ui/TUI.md (Dialogs).
+        </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="keep-values" type="xs:string"><xs:annotation><xs:documentation>
+            With keep-open: the fields (names, comma separated) whose values stay as the user left them for the next entry, such
+            as the party or the date of a run of entries. The others go back to their first values.
         </xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="dynamic-container" substitutionGroup="StandaloneFields"><xs:annotation>
@@ -1631,6 +1657,12 @@ along with this software (see the LICENSE.md file). If not, see
             of a change ("Approve: SO10023?"); without it the confirmation is the transition's label.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="confirm" type="boolean" default="true"><xs:annotation><xs:documentation>Whether a change asks
             first. Every status change confirms by the style guide.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="shortcuts" type="xs:string"><xs:annotation><xs:documentation>The screen keys of its buttons
+            (a shortcut, as on a link: one printable character, a capital being the letter with Shift), by the status each
+            moves to: a comma list of status:key pairs, such as OrderApproved:a, OrderCompleted:F. Fixed text, no ${}. A key
+            acts while its button is shown (the status is one the user may move to now), with the button's confirmation; the
+            terminal gives the key to the transition's link. moqui lint --screens reports a key that never acts (reserved,
+            not one character, or taken earlier in the screen).</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>If specified and evaluates to
             false the bar is not rendered.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>CSS classes for the bar.</xs:documentation></xs:annotation></xs:attribute>

@@ -106,6 +106,9 @@ pub struct FormInfo {
     pub dom_id: String,
     /// Its transition is not read-only.
     pub writes: bool,
+    /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
+    /// screen.
+    pub focus_field: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -259,6 +262,8 @@ pub struct Index {
     pub dialogs: BTreeMap<String, String>,
     /// A row action's dialog id to its list.
     pub dialog_lists: BTreeMap<String, String>,
+    /// A dialog that stays open after a save (`keep-open`): its id to the names of the fields that keep their values.
+    pub keep_open: BTreeMap<String, Vec<String>>,
     pub dynamic: BTreeMap<String, DynamicInfo>,
     pub menus: BTreeMap<String, MenuInfo>,
     pub trees: BTreeMap<String, TreeInfo>,
@@ -336,13 +341,18 @@ impl Index {
                     dom_id,
                     writes,
                     list,
+                    focus_field,
                     c,
                     ..
                 } => {
                     let mut fields = Vec::new();
+                    let mut focus = String::new();
                     walk(c, &mut |inner| {
-                        if let Node::Field { id, .. } = inner {
+                        if let Node::Field { id, name, .. } = inner {
                             fields.push(id.clone());
+                            if focus.is_empty() && !focus_field.is_empty() && name == focus_field {
+                                focus = id.clone();
+                            }
                         }
                     });
                     self.forms.insert(
@@ -373,6 +383,7 @@ impl Index {
                             multipart: *multipart,
                             dom_id: dom_id.clone(),
                             writes: *writes,
+                            focus_field: focus,
                         },
                     );
                     let inner = At {
@@ -410,9 +421,12 @@ impl Index {
                     button,
                     list,
                     shortcut,
+                    keep_open,
+                    keep_values,
                     c,
                 } => {
                     self.dialogs.insert(id.clone(), title.clone());
+                    self.add_keep_open(id, *keep_open, keep_values);
                     self.push(id, FocusKind::Dialog, at);
                     let label = if button.trim().is_empty() { title } else { button };
                     self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
@@ -432,10 +446,13 @@ impl Index {
                     button,
                     title,
                     shortcut,
+                    keep_open,
+                    keep_values,
                     c,
                 } => {
                     let shown = if title.is_empty() { button } else { title };
                     self.dialogs.insert(id.clone(), shown.clone());
+                    self.add_keep_open(id, *keep_open, keep_values);
                     self.dynamic.insert(
                         id.clone(),
                         DynamicInfo {
@@ -749,11 +766,14 @@ impl Index {
                             url,
                             button,
                             title,
+                            keep_open,
+                            keep_values,
                             c,
                             ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());
+                            self.add_keep_open(id, *keep_open, keep_values);
                             self.dynamic.insert(
                                 id.clone(),
                                 DynamicInfo {
@@ -775,10 +795,17 @@ impl Index {
                         }
                         // A container-dialog of the row (an Edit per row): its body came with the row; F10 offers it.
                         Node::Dialog {
-                            id, button, title, c, ..
+                            id,
+                            button,
+                            title,
+                            keep_open,
+                            keep_values,
+                            c,
+                            ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());
+                            self.add_keep_open(id, *keep_open, keep_values);
                             self.row_dialogs
                                 .entry((list.id.clone(), row_at))
                                 .or_default()
@@ -845,6 +872,13 @@ impl Index {
             let key = crate::layout::ref_id(id, n + 1);
             self.add_link(LinkInfo::to(&key, &link.text, &link.url), true);
             self.push(&key, FocusKind::Link, at);
+        }
+    }
+
+    /// A `keep-open` dialog, with the names of its `keep-values` fields.
+    fn add_keep_open(&mut self, id: &str, keep_open: bool, keep_values: &[String]) {
+        if keep_open {
+            self.keep_open.insert(id.to_string(), keep_values.to_vec());
         }
     }
 
@@ -1072,6 +1106,7 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         multipart: false,
         dom_id: list.dom_id.clone(),
         writes: list.writes,
+        focus_field: String::new(),
     }
 }
 

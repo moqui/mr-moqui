@@ -29,7 +29,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         },
             "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"text-find","attrs":{},"parent":{"name":"header-field","attrs":{"show-order-by":"case-insensitive"},"parent":{"name":"field","attrs":{"name":"id"},"parent":{"name":"form-list","attrs":{"name":"Rich"}}}}}); } finally { sri.popContext(); } return $t.trim(); },
             "cell": ($m) => {
@@ -66,7 +66,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         },
             "summary": () => {  let $t = ""; sri.pushContext(); try {  $t += $v.valueText({"name":"drop-down","attrs":{},"children":[{"name":"option","attrs":{"key":"A"}}],"parent":{"name":"header-field","attrs":{"container-style":"head"},"parent":{"name":"field","attrs":{"name":"title","align":"center"},"parent":{"name":"form-list","attrs":{"name":"Rich"}}}}}); } finally { sri.popContext(); } return $t.trim(); },
             "cell": ($m) => {
@@ -205,7 +205,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         }},
         {"name": "title", "title": () => ec.l10n.localize("Title"),
                                     "orderBy": "", "dialogAction": false, "findField": true, "dialogField": () => {
@@ -216,7 +216,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         } finally {
             sri.popContext();
         }
-        sri.write("</div>");
+        $v.fieldBoxClose();
         }},
         {"name": "rowId", "title": () => ec.l10n.localize("Row ID"),
                                     "orderBy": "", "dialogAction": false, "findField": false, "dialogField": () => {

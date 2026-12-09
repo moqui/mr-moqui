@@ -213,6 +213,16 @@ fn a_closed_box_keeps_its_fields_out_of_the_focus_until_enter_opens_it() {
     press(&mut session, &link, Key::Enter);
     assert!(session.focus_order().iter().any(|item| item.key == "F.hidden"));
     assert!(!session.is_collapsed("More"));
+    // the screen gone to again shows the box as the user left it (MR-Upgrade §5.4), for the session
+    let path = session.path().to_string();
+    session.navigate(&path, true);
+    session.run_now(&link);
+    assert!(!session.is_collapsed("More"), "remembered open");
+    focus(&mut session, &link, "More");
+    press(&mut session, &link, Key::Enter);
+    session.navigate(&path, true);
+    session.run_now(&link);
+    assert!(session.is_collapsed("More"), "remembered closed");
 }
 
 #[test]

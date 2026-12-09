@@ -304,14 +304,22 @@
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
-        // icon for a link text. New at each render's outermost unit, as displays is.
+        // icon for a link text. New at each render's outermost unit, as displays is. A text whose localization holds a ${
+        // (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row: cached, every row of a list
+        // showed the first row's.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
             if (text.indexOf("${") >= 0) return x(text);
             let found = renderTexts.get(text);
+            if (found === PER_ROW) return x(text);
             if (found === undefined) {
+                if (String(L(text) || "").indexOf("${") >= 0) {
+                    renderTexts.set(text, PER_ROW);
+                    return x(text);
+                }
                 found = x(text);
                 renderTexts.set(text, found);
             }
@@ -1286,7 +1294,8 @@
             w("<m-container-dialog" + A({
                 id, color: quasarColor(xn(at(n, "type") || "primary")) || null, width: at(n, "width") || null, "button-text": buttonText,
                 "button-icon": inCell ? null : buttonIcon, "button-class": inCell ? null : buttonStyle, title: x(at(n, "title")) || buttonText,
-                tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null
+                tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null,
+                "keep-open": at(n, "keep-open") === "true" ? true : null, "keep-values": at(n, "keep-open") === "true" ? xn(at(n, "keep-values")) || null : null
             }) + ">");
             if (inCell) w("<template v-slot:button><q-btn" + A({ dense: true, flat: true, "no-caps": true, class: cls("m-link", buttonStyle), icon: buttonIcon, label: buttonText }) + "></q-btn></template>");
             return true;
@@ -1307,7 +1316,8 @@
             w("<m-dynamic-dialog" + A({
                 id, url: url.getUrlWithParams(), color, width: at(n, "width") || null, "button-text": buttonText, "button-icon": buttonIcon,
                 "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText, "open-dialog": ctx("_openDialog") === id ? true : null,
-                shortcut: keyOf(n) || null
+                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
+                "keep-values": at(n, "keep-open") === "true" ? xn(at(n, "keep-values")) || null : null
             }) + "></m-dynamic-dialog>");
         };
 
@@ -1458,6 +1468,11 @@
             const style = visibleStyle(when);
             const box = big ? "big-row-item" : cls("q-ma-sm", shows ? "m-field-ro" : null, containerStyle || null);
             w("<div" + A(Object.assign({ class: box, ":style": style }, aiOffAttrs(aiOff))) + ">");
+        };
+        // the box closes: a widget after it, outside any box, never draws as text
+        const fieldBoxClose = () => {
+            st.textBox = false;
+            w("</div>");
         };
 
         const rowOpen = (kind, style) => w("<div" + A({ class: cls(kind, xn(style) || null) }) + ">");
@@ -1959,13 +1974,18 @@
             specialRow("first", "first", at(n, "map-first-row"), at(n, "transition-first-row"), cfg.hasFirst);
             specialRow("second", "second", at(n, "map-second-row"), at(n, "transition-second-row"), cfg.hasSecond);
 
+            // the rows' roving tabindex (moqui.listKeys): the list's first row is where Tab lands, the others are focused by the row keys
+            let roving = false;
             for (let i = 0; i < info.count; i++) {
                 sri.startFormListRow(info, i);
                 if (cfg.bufferRows) rowBuf = "";
                 try {
                     st.entry = String(i);
+                    const total = ctx("_moquiRowType") === "total";
                     // in a list with a peek-url the row's index, by which the peek pane finds its key
-                    w('<div class="tr' + (ctx("_moquiRowType") === "total" ? " text-weight-bold m-total-row" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") + ">");
+                    w('<div class="tr' + (total ? " text-weight-bold m-total-row" : "") + '"' + (views && at(n, "peek-url") ? ' data-row="' + i + '"' : "") +
+                        (total ? "" : ' tabindex="' + (roving ? "-1" : "0") + '"') + ">");
+                    if (!total) roving = true;
                     if (rowSel) {
                         w('<div class="td">' + (ids[i] ? '<q-checkbox dense size="sm" :model-value="formProps.checkboxStates[' + i + ']" @update:model-value="(value, event) => { formProps.clickCheckbox(event || {}, ' + i + '); formProps.checkboxStates[' + i + '] = value; }"></q-checkbox>' : "") + "</div>");
                     }
@@ -2046,8 +2066,10 @@
         };
 
         // A list cell for one field. The final row of a multi form has none.
-        const rowCellOpen = (style, align, final, aiOff) => {
-            if (!final) w('<div class="form-group' + (style ? " " + e(style) : "") + (align === "right" ? " text-right" : align === "center" ? " text-center" : "") + '"' + A(aiOffAttrs(aiOff)) + ">");
+        // open: the field is the list's row-open-field, whose link Enter on the row follows (data-row-open, moqui.listKeys)
+        const rowCellOpen = (style, align, final, aiOff, open) => {
+            if (!final) w('<div class="form-group' + (style ? " " + e(style) : "") + (align === "right" ? " text-right" : align === "center" ? " text-center" : "") + '"' +
+                A(aiOffAttrs(aiOff)) + (open ? " data-row-open" : "") + ">");
         };
         const rowCellClose = (final) => {
             if (!final) w("</div>");
@@ -2454,7 +2476,8 @@
                 id: nodeId(n) || null, class: xn(at(n, "style")) || null, ":bar": js_({ current: bar.current, stages: bar.stages, transitions: url ? bar.transitions : [] }),
                 action: url ? url.path : null, ":parameters": url ? js_(url.getParameterMap()) : null,
                 "parameter-name": at(n, "parameter-name") && at(n, "parameter-name") !== "statusId" ? at(n, "parameter-name") : null,
-                title: at(n, "title") ? x(at(n, "title")) : null, ":confirm": xn(at(n, "confirm")) === "false" ? "false" : null
+                title: at(n, "title") ? x(at(n, "title")) : null, ":confirm": xn(at(n, "confirm")) === "false" ? "false" : null,
+                shortcuts: url && !st.inList && at(n, "shortcuts") ? at(n, "shortcuts") : null
             }) + "></m-status-bar>\n");
         };
 
@@ -2507,7 +2530,7 @@
             textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display: displayWidget, displayEntity,
             image, label: labelWidget, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
-            subscreensTabs, subscreensPanel, formOpen, formClose, fieldBox, rowOpen, colOpen, fieldGroup, fieldGroupClose,
+            subscreensTabs, subscreensPanel, formOpen, formClose, fieldBox, fieldBoxClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
             formList, rowCellOpen, rowCellClose, valueText, sectionPaginate, headerCell, stamp,
             accordion: (id, active) => { st.accordion = id; st.accIndex = 0; st.accActive = active; },
             endAccordion: () => { st.accordion = ""; },
@@ -2592,7 +2615,7 @@
                 } finally {
                     sri.popContext();
                 }
-                sri.write("</div>");
+                $v.fieldBoxClose();
             `;
         });
         const hide = attr(field, "hide");
@@ -2711,12 +2734,16 @@
         const isHidden = !!child(sub, "hidden");
         const style = attr(sub, "container-style");
         const align = attr(field, "align");
+        // the list's row-open-field: its cell is marked, so Enter on the row follows its link (moqui.listKeys)
+        const list = field.parent;
+        const openArg = list && list.name === "form-list" && attr(list, "row-open-field") && attr(list, "row-open-field") === attr(field, "name")
+            ? (aiOff(field) ? "" : ", null") + ", true" : "";
         const inner = isHidden ? subWidgets(sub) : !S.cellNeedsContext(sub) ? stampCode(field) + js`
-            $v.rowCellOpen(${style ? noL10n(style) : '""'}, ${lit(align)}, $m === 2${aiOffArg(field)});
+            $v.rowCellOpen(${style ? noL10n(style) : '""'}, ${lit(align)}, $m === 2${aiOffArg(field)}${openArg});
             ${subWidgets(sub)}
             $v.rowCellClose($m === 2);
         ` : stampCode(field) + js`
-            $v.rowCellOpen(${style ? noL10n(style) : '""'}, ${lit(align)}, $m === 2${aiOffArg(field)});
+            $v.rowCellOpen(${style ? noL10n(style) : '""'}, ${lit(align)}, $m === 2${aiOffArg(field)}${openArg});
             sri.pushContext();
             try {
                 ${setCode(sub)}
@@ -2768,7 +2795,7 @@
             } finally {
                 sri.popContext();
             }
-            sri.write("</div>");
+            $v.fieldBoxClose();
         `;
         return `() => {\n${body}}`;
     };

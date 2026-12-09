@@ -285,7 +285,11 @@ the right, where the key picks it. They come after every other layer: a key of t
 `s`, `v`, `o`, `n`, the digits, `g`, `?` and the rest), a list's, a field's or a component's keeps what it does, so a
 shortcut on one never acts, and neither does one typed in a text field. `moqui lint --screens` reports a shortcut that never
 acts: not one character, on a key a client keeps (`moqui_lib::shortcut::RESERVED`), in a form-list row (left out), or the
-second of a key in its scope. The same in both schemes.
+second of a key in its scope. The same in both schemes. A key is the character the terminal sends: Shift+b and Caps Lock
+with b are `B` (a terminal that reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same
+way). The browser differs under Caps Lock, where it reads the letter and the Shift key, so Caps Lock changes no key there
+(Qvt-Client, Keys); what Shift does with Caps Lock to the character a terminal sends is the system's. A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
+to that key.
 
 **Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`
 in `shell-providers`) are read from the shell data, as the browser reads them: a global one (no scope, or `global`) in
@@ -457,6 +461,21 @@ each section starts its own line.
 Leaving a changed form (a link, Back, Ctrl+Q) asks: Stay, Discard or Save. A button or link with a `confirmation` asks
 No or Yes, starting at No.
 
+A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
+with `keep-open` (plans/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
+first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
+the focus, the answer's message is
+on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
+record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
+ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
+A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
+its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
+other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
+"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does; its reloads,
+which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session
+(by the screen's path and the box's id), over its `initial`.
+
 A wizard's Next (and PgDn on a step with no list) posts the step's form, changed or not, so its validation runs, and
 the next step follows the answer; a step with no form goes on at once. The step's form is the first form inside the
 wizard that is not a list's, a row action's or in a dialog, as the browser's `stepForm`.
@@ -577,7 +596,7 @@ the browser.
 A list whose row has no single record to open, where its first link to another screen is not what the row is about,
 names the field whose link opens it: `<form-list row-open-field="context">` (the XSD documents it). Enter and Right on
 the row, and a card or event of its views, open that link; when the field has no link on a row, the row opens as
-without it. The browser does not open rows by a link and ignores it. A label with a `condition` beside such a link (the text shown when
+without it. The browser's row keys open the same link with Enter on a focused row ([Qvt-Client](Qvt-Client.md#the-shell-in-the-client), Keys). A label with a `condition` beside such a link (the text shown when
 there is nothing to link to) adds no line when its condition fails.
 
 A screen's `menu-group` (or its `default-menu-group`) is a heading in the drawer above the first of each run of menu

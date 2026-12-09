@@ -6449,7 +6449,7 @@
               }, 8, ["class"]))
             }
         } },
-        "m-container-dialog": { hash: "594d5cd7", make: function (Vue) {
+        "m-container-dialog": { hash: "99b96184", make: function (Vue) {
             const { renderSlot: _renderSlot, toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, createTextVNode: _createTextVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -6460,7 +6460,8 @@
               return (_openBlock(), _createElementBlock("span", null, [
                 _createElementVNode("span", {
                   onClick: $event => (_ctx.show()),
-                  "data-shortcut": _ctx.shortcut || undefined
+                  "data-shortcut": _ctx.shortcut || undefined,
+                  "data-dialog-id": _ctx.id || undefined
                 }, [
                   _renderSlot(_ctx.$slots, "button", {}, () => [
                     _createVNode(_component_q_btn, {
@@ -6493,8 +6494,9 @@
                         _: 1
                       }))
                     : _createCommentVNode("", true)
-                ], 8, ["onClick", "data-shortcut"]),
+                ], 8, ["onClick", "data-shortcut", "data-dialog-id"]),
                 _createVNode(_component_m_dialog, {
+                  ref: "dialog",
                   modelValue: _ctx.isShown,
                   "onUpdate:modelValue": $event => ((_ctx.isShown) = $event),
                   id: _ctx.id,
@@ -7292,7 +7294,7 @@
               return (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.curComponent), { ref: "screen" }, null, 512))
             }
         } },
-        "m-dynamic-dialog": { hash: "abc6d20f", make: function (Vue) {
+        "m-dynamic-dialog": { hash: "3c64a436", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, withCtx: _withCtx, createVNode: _createVNode, resolveDynamicComponent: _resolveDynamicComponent, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -7308,6 +7310,7 @@
                   label: _ctx.buttonText,
                   class: _normalizeClass(_ctx.moqui.tonalClass(_ctx.color, _ctx.buttonClass)),
                   onClick: $event => (_ctx.isShown = true),
+                  "data-dialog-id": _ctx.id || undefined,
                   "data-shortcut": _ctx.shortcut || undefined,
                   "aria-keyshortcuts": _ctx.shortcut ? _ctx.moqui.keymap.shortcutAria(_ctx.shortcut) : undefined
                 }, {
@@ -7321,7 +7324,7 @@
                       : _createCommentVNode("", true)
                   ]),
                   _: 1
-                }, 8, ["icon", "label", "class", "onClick", "data-shortcut", "aria-keyshortcuts"]),
+                }, 8, ["icon", "label", "class", "onClick", "data-dialog-id", "data-shortcut", "aria-keyshortcuts"]),
                 _createVNode(_component_m_dialog, {
                   ref: "dialog",
                   modelValue: _ctx.isShown,
@@ -8579,7 +8582,7 @@
               }, 8, ["onSubmit", "onReset"]))
             }
         } },
-        "m-form-list": { hash: "972dce78", make: function (Vue) {
+        "m-form-list": { hash: "6f96a952", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, renderSlot: _renderSlot, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -8723,7 +8726,8 @@
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.rowList, (fields, rowIndex) => {
                         return (_openBlock(), _createElementBlock(_Fragment, { key: rowIndex }, [
                           _createElementVNode("div", {
-                            class: _normalizeClass(["tr", {selected:_ctx.selected[rowIndex]}])
+                            class: _normalizeClass(["tr", {selected:_ctx.selected[rowIndex]}]),
+                            tabindex: rowIndex === 0 ? 0 : -1
                           }, [
                             (_ctx.selection)
                               ? (_openBlock(), _createElementBlock("div", {
@@ -8743,7 +8747,7 @@
                               rowIndex: rowIndex,
                               selected: !!_ctx.selected[rowIndex]
                             })
-                          ], 2),
+                          ], 10, ["tabindex"]),
                           (fields.aggregateSubList && fields.aggregateSubList.length)
                             ? (_openBlock(true), _createElementBlock(_Fragment, { key: 0 }, _renderList(fields.aggregateSubList, (subRow, subIndex) => {
                                 return (_openBlock(), _createElementBlock("div", {
@@ -13290,7 +13294,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-status-bar": { hash: "bbb0c182", make: function (Vue) {
+        "m-status-bar": { hash: "161da308", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, mergeProps: _mergeProps, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -13354,8 +13358,21 @@
                             }, { ref_for: true }, item.button, {
                               label: item.label,
                               "data-confirm": item.confirm,
-                              "data-to-status": item.toStatusId
-                            }), null, 16, ["label", "data-confirm", "data-to-status"])
+                              "data-to-status": item.toStatusId,
+                              "data-shortcut": _ctx.keys[item.toStatusId] || undefined,
+                              "aria-keyshortcuts": _ctx.keys[item.toStatusId] ? _ctx.moqui.keymap.shortcutAria(_ctx.keys[item.toStatusId]) : undefined
+                            }), {
+                              default: _withCtx(() => [
+                                (_ctx.keys[item.toStatusId])
+                                  ? (_openBlock(), _createElementBlock("span", {
+                                      key: 0,
+                                      class: "m-kbd m-shortcut",
+                                      "aria-hidden": "true"
+                                    }, _toDisplayString(_ctx.keys[item.toStatusId]), 1))
+                                  : _createCommentVNode("", true)
+                              ]),
+                              _: 2
+                            }, 1040, ["label", "data-confirm", "data-to-status", "data-shortcut", "aria-keyshortcuts"])
                           ]),
                           _: 2
                         }, 1032, ["action", "fields-initial"]))

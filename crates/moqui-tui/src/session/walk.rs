@@ -28,6 +28,10 @@ use crate::nav::Location;
 
 use super::Session;
 
+/// The parameters a list's url takes as it is used, which do not change its rows (the browser writes them with
+/// `replaceState`): the peeked row and the tree's level. They never make a walk stale.
+const CLIENT_STATE: [&str; 2] = ["peekId", "treeLevel"];
+
 /// The open links of the list a record was opened from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordWalk {
@@ -93,10 +97,19 @@ impl RecordWalk {
         })
     }
 
-    /// Whether the walk no longer holds at `location`: neither in it nor its list as it was.
+    /// Whether the walk no longer holds at `location`: neither in it nor its list as it was, the list's client-state
+    /// parameters ([`CLIENT_STATE`]) aside.
     pub fn stale(&self, location: &Location) -> bool {
+        let finds = |location: &Location| {
+            location
+                .parameters
+                .iter()
+                .filter(|(name, _)| !CLIENT_STATE.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
         self.place(location).is_none()
-            && (trimmed(&location.path) != trimmed(&self.list.path) || location.parameters != self.list.parameters)
+            && (trimmed(&location.path) != trimmed(&self.list.path) || finds(location) != finds(&self.list))
     }
 
     /// Where the screen at `location` is: the index of its link, the one the walk is at first.
@@ -281,6 +294,10 @@ mod tests {
         assert!(!walk.stale(&Location::of_url("/apps/app/Orders?statusId=Open")));
         assert!(!walk.stale(&on_items));
         assert!(walk.stale(&Location::of_url("/apps/app/Orders?statusId=Held")));
+        // a peeked row or a tree's level in the list's url is not another find
+        assert!(!walk.stale(&Location::of_url(
+            "/apps/app/Orders?statusId=Open&peekId=O2&treeLevel=2"
+        )));
         assert!(walk.stale(&other));
     }
 

@@ -475,8 +475,8 @@ along with this software (see the LICENSE.md file). If not, see
                 other link of the row; without it the row opens its first link to another screen. The link may post
                 (a hidden-form-link to a transition that reads a notification and redirects to its record): Enter posts
                 it, after its confirmation, and goes where it answers; when the field has none on a row (a condition
-                fails) the row opens as without the attribute. The browser does not open rows by a link, so it ignores this.
-                See docs/ui/TUI.md, Keys.</xs:documentation></xs:annotation>
+                fails) the row opens as without the attribute. The browser's row keys open the same link with Enter on a
+                focused row. See docs/ui/TUI.md, Keys, and docs/ui/Qvt-Client.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>
