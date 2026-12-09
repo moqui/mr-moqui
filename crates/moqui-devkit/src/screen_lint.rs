@@ -738,10 +738,13 @@ fn scan_screen_text(
     scan_plain_screen_links(&root, &mut file);
     scan_form_field_names(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
-    // a template's sections are included into screens: its own anchors and terminal parts are its includers'
-    if root.has_name("screen") && !is_template(&file.path) {
+    // a template's sections are included into screens, which render its browser-only parts in place: they go on the TUI
+    // worklist as its own (no includer's file holds them); its anchors are its includers'
+    if root.has_name("screen") {
         scan_tui(&root, &mut file);
-        scan_anchors(&root, &mut file);
+        if !is_template(&file.path) {
+            scan_anchors(&root, &mut file);
+        }
     }
     Ok(Some(file))
 }

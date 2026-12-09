@@ -3086,3 +3086,34 @@ fn a_shortcut_reaches_the_terminal_with_its_scope() {
         ]
     );
 }
+
+/// The terminal pass (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a `display text=" "` between a list
+/// cell's links adds no line of its own (the cell is its two links on one line); a `field-row-big`'s title is drawn as
+/// its row's label, for fields with no titles of their own.
+#[test]
+fn a_blank_cell_text_adds_no_line_and_a_big_rows_title_is_its_label() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("tui-rows.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let list = nodes(&doc)
+        .into_iter()
+        .find(|node| node.get("t").and_then(Json::as_str) == Some("formList"))
+        .unwrap();
+    let cell = &list["rows"][0]["cells"][0];
+    let parts = cell.as_array().unwrap_or_else(|| panic!("{cell}"));
+    assert_eq!(parts.len(), 2, "two links and no blank line: {cell}");
+    assert!(parts.iter().all(|part| part["t"] == json!("link")), "{cell}");
+    let row = nodes(&doc)
+        .into_iter()
+        .find(|node| node.get("t").and_then(Json::as_str) == Some("row"))
+        .unwrap_or_else(|| panic!("no row in {doc}"));
+    assert_eq!(row["c"][0]["t"], json!("text"), "{row:?}");
+    assert_eq!(row["c"][0]["text"], json!("Card:"), "{row:?}");
+    client_model(&body);
+}
