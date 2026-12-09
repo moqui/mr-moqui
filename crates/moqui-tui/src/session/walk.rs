@@ -59,6 +59,8 @@ pub(crate) struct WalkTurn {
     pub delta: isize,
     pub from: String,
     pub here: String,
+    /// The walk's list when the page was asked for: an answer for another walk (one kept since) is not applied.
+    pub list: Location,
 }
 
 impl RecordWalk {
@@ -244,6 +246,7 @@ impl Session {
         };
         if let Some(walk) = RecordWalk::of_page(&form_list.rows, at, &here, &form_list.paging) {
             self.walk = Some(walk);
+            self.walk_turn = None;
         }
     }
 
@@ -252,6 +255,7 @@ impl Session {
         let here = self.nav.location();
         if self.walk.as_ref().is_some_and(|walk| walk.stale(&here)) {
             self.walk = None;
+            self.walk_turn = None;
         }
     }
 
@@ -285,6 +289,7 @@ impl Session {
                     delta,
                     from: walk.links.get(at).cloned().unwrap_or_default(),
                     here: here.path.clone(),
+                    list: walk.list.clone(),
                 });
                 self.lanes.push(
                     crate::state::Purpose::WalkPage,
@@ -316,7 +321,8 @@ impl Session {
         let Some(turn) = self.walk_turn.take() else {
             return;
         };
-        let Some(walk) = self.walk.as_ref() else {
+        // the walk the page was asked for, still: another one kept since (a row opened from another list) is left as it is
+        let Some(walk) = self.walk.as_ref().filter(|walk| walk.list == turn.list) else {
             return;
         };
         let target = path_of(&turn.from).to_string();
@@ -337,8 +343,9 @@ impl Session {
                 .find_map(|form| RecordWalk::of_other_page(&form.rows, &list, &form.paging, &target, turn.delta))
         });
         let Some(next) = found else {
+            let which = if turn.delta < 0 { "page before" } else { "next page" };
             self.set_message(
-                "The list's next page could not be read; it is on the list.".to_string(),
+                format!("The list's {which} could not be read; it is on the list."),
                 true,
             );
             return;
@@ -543,5 +550,48 @@ mod tests {
         let partial = RecordWalk::of_page(&mixed, 0, &list, &paging(1)).unwrap();
         assert_eq!(partial.size, 0);
         assert_eq!(partial.other_page(1), None);
+    }
+
+    /// A page that comes for a walk no longer current (another list's row opened since) is not applied, and one that does
+    /// not come says which page it was, the one before for `[`.
+    #[test]
+    fn a_page_reply_for_another_walk_is_left_and_a_failure_names_its_page() {
+        let model = crate::model::ScreenModel::from_json(
+            r#"{ "v": 1, "screen": { "path": "/apps/app/Order", "title": "Order" }, "c": [] }"#,
+        )
+        .unwrap();
+        let mut session = Session::new(model);
+        let current = walk();
+        session.walk = Some(current.clone());
+        // a reply asked for another walk's list
+        session.walk_turn = Some(WalkTurn {
+            delta: 1,
+            from: "/apps/app/Order?orderId=O3".to_string(),
+            here: "/apps/app/Order".to_string(),
+            list: Location::of_url("/apps/app/Orders?statusId=Held"),
+        });
+        let page = crate::model::ScreenModel::from_json(
+            r#"{ "v": 1, "screen": { "path": "/apps/app/Orders" }, "c": [ { "t": "formList", "id": "L", "name": "L",
+              "columns": [{ "title": "Order" }], "paging": { "index": 1, "size": 3, "count": 212 },
+              "rows": [ { "cells": [{ "t": "link", "id": "o9", "text": "O9", "url": "/apps/app/Order?orderId=O9" }] } ] } ] }"#,
+        )
+        .unwrap();
+        session.walk_page_reply(Ok(page));
+        assert_eq!(session.walk, Some(current.clone()));
+        assert!(session.walk_turn.is_none());
+        // the page before, not read
+        session.walk_turn = Some(WalkTurn {
+            delta: -1,
+            from: "/apps/app/Order?orderId=O1".to_string(),
+            here: "/apps/app/Order".to_string(),
+            list: current.list.clone(),
+        });
+        session.walk_page_reply(Err(crate::link::LinkError::Missing("/apps/app/Orders".to_string())));
+        assert!(
+            session.message().contains("page before could not be read"),
+            "{}",
+            session.message()
+        );
+        assert_eq!(session.walk, Some(current));
     }
 }
