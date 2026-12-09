@@ -333,10 +333,17 @@ impl Session {
             _ if keep.is_none() && !outcome.screen_url.is_empty() => {
                 let mut location = Location::of_url(&outcome.screen_url);
                 location.parameters.extend(outcome.parameters.clone());
+                self.focus_after_submit(submitted.as_ref(), &location.path);
                 self.request_level(&location.path, location.parameters, Intent::Navigate { history: true });
             }
             // Staying here: the screen again, so it shows what was saved, as the web client does.
-            _ => self.reload(),
+            _ => {
+                if keep.is_none() {
+                    let path = self.path().to_string();
+                    self.focus_after_submit(submitted.as_ref(), &path);
+                }
+                self.reload();
+            }
         }
         // A keep-open dynamic dialog asks for its body again (its form as new, focused when it comes).
         if let Some((id, _)) = &keep {
@@ -352,6 +359,17 @@ impl Session {
             self.set_message(text.clone(), false);
             self.after_level = Some(text);
         }
+    }
+
+    /// A form submitted whose answer is `path`: when that is this screen and the form has a `focus-field`, the cursor
+    /// goes back to that field when the screen arrives (the entry row, plans/MR-Upgrade-Framework.md); else nothing.
+    fn focus_after_submit(&mut self, submitted: Option<&Submitted>, path: &str) {
+        let terminal_path = super::shell::terminal_url(path);
+        let here = path == self.path() || terminal_path == self.path();
+        self.focus_after = submitted
+            .and_then(|done| self.index.forms.get(&done.form))
+            .filter(|form| here && !form.focus_field.is_empty())
+            .map(|form| (self.path().to_string(), form.focus_field.clone()));
     }
 
     /// The edit keys of the fields of a form whose names are among `names` (a keep-open dialog's `keep-values`).

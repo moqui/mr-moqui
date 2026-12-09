@@ -868,10 +868,22 @@ return $out;
         const chars = Array.from(String(attr(node, "shortcut") || "").trim());
         return chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0]) ? chars[0] : "";
     };
+    // The keys of a status-bar's buttons (its shortcuts attribute, "OrderApproved:a, OrderCompleted:F"): {statusId: key}, each
+    // key read as shortcutOf reads one, the text fixed as there; moqui_lib::shortcut::pairs reads it for the lint.
+    const statusShortcutsOf = (node) => {
+        const out = {};
+        String(attr(node, "shortcuts") || "").split(",").forEach((pair) => {
+            const at = pair.indexOf(":");
+            if (at <= 0) return;
+            const chars = Array.from(pair.slice(at + 1).trim());
+            if (chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0])) out[pair.slice(0, at).trim()] = chars[0];
+        });
+        return out;
+    };
 
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, showsOnly: T.showsOnly
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

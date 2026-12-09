@@ -285,7 +285,10 @@ the right, where the key picks it. They come after every other layer: a key of t
 `s`, `v`, `o`, `n`, the digits, `g`, `?` and the rest), a list's, a field's or a component's keeps what it does, so a
 shortcut on one never acts, and neither does one typed in a text field. `moqui lint --screens` reports a shortcut that never
 acts: not one character, on a key a client keeps (`moqui_lib::shortcut::RESERVED`), in a form-list row (left out), or the
-second of a key in its scope. The same in both schemes.
+second of a key in its scope. The same in both schemes. A key is the character the terminal sends: Shift+b and Caps Lock
+with b are `B` (a terminal that reports keys as `CSI u` sends the letter with its Shift and Caps Lock bits, read the same
+way), as the browser matches them. A `status-bar`'s `shortcuts` (`OrderApproved:a`) give the link of each status it moves
+to that key.
 
 **Go-to chords** (F4). The apps' `keymap` keys of the form `g` and one key (`<key keys="g o" label="Orders" screen="..."/>`
 in `shell-providers`) are read from the shell data, as the browser reads them: a global one (no scope, or `global`) in
@@ -464,6 +467,13 @@ the focus, the answer's message is
 on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
 record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
 ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
+A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
+its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
+other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
+"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does; its reloads,
+which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session
+(by the screen's path and the box's id), over its `initial`.
 
 A wizard's Next (and PgDn on a step with no list) posts the step's form, changed or not, so its validation runs, and
 the next step follows the answer; a step with no form goes on at once. The step's form is the first form inside the

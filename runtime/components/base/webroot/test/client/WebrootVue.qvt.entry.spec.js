@@ -1,0 +1,132 @@
+// The record pass fixes of MR Upgrade in a real page (plans/MR-Upgrade-Framework.md, Fixes from the record passes): the keys of
+// dialogs and of a status bar, _openDialog, a box's memory, focus-field and a keep-open dialog's fresh form.
+spec({ server: false, timeout: 60 })
+
+// MR Upgrade, fixes from the record passes (plans/MR-Upgrade-Framework.md): in a real page the keys of a dynamic-dialog, of a
+// container-dialog in a section of a tab panel and of a status-bar's buttons open them as their clicks do; a capital key is the
+// character typed (Shift, or Caps Lock, or a key event of "B" alone), so Caps Lock's b is not the small b's; _openDialog in the
+// screen's query opens the dialog it names as it is made; a box with an id opens as the user left it on that screen.
+feature("the dialogs' and a status bar's keys open them, a capital by the character typed, _openDialog opens one, a box remembers", {
+    expect() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
+        // the dynamic dialog's screen is not served here
+        page.allowProblems(/404/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <div class="row items-center q-gutter-xs">
+              <m-dynamic-dialog id="CloseDialog" url="/close" button-text="Close" shortcut="x"></m-dynamic-dialog>
+              <m-container-dialog id="LowDialog" button-text="Low" shortcut="b"><div id="low-body">low</div></m-container-dialog>
+              <m-status-bar :bar="{current:{statusId:'Open',label:'Open'},stages:[],transitions:[{toStatusId:'Approved',label:'Approve',isNext:true}]}"
+                action="/status" shortcuts="Approved:a, Nope:"></m-status-bar>
+            </div>
+            <q-tab-panels v-model="tab"><q-tab-panel name="one"><div class="section">
+              <m-container-dialog id="BuyingProfileDialog" button-text="Buying profile" shortcut="B"><div id="bp-body">profile</div></m-container-dialog>
+            </div></q-tab-panel></q-tab-panels>
+            <m-container-dialog v-if="asked" id="ReviewDialog" button-text="Review"><div id="review-body">review</div></m-container-dialog>
+            <m-container-box v-if="boxes" id="MoreBox" title="More" :initial-open="false"><div id="more-body">more</div></m-container-box>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QDialog.props.transitionDuration.default=0;
+            window.posted=[];
+            window.fetch=async(url,init)=>{ if(String(url)==='/status'){posted.push(Object.fromEntries(init.body.entries()));return new Response('{}',{status:200});} return new Response('',{status:404}); };
+            localStorage.removeItem('moqui.boxOpen');
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,tab:'one',asked:false,boxes:true,currentPath:'/qapps/app/Supplier',
+                currentParameters:{}};},methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-dialog','m-container-dialog','m-dynamic-dialog','m-status-bar','m-container-box'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            moqui.keymap.screenDoc=document;
+            document.addEventListener('keydown',(e)=>moqui.keymap.handle(e));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!(window.vm && document.querySelector('[data-shortcut="a"]')))
+        assert.deepEqual(page.evaluate(() => moqui.keymap.screenBindings().map((binding) => binding.keys + "=" + binding.label)),
+            ["x=Close", "b=Low", "a=Approve", "Shift+b=Buying profile"])
+        const dialogs = () => page.evaluate(() => document.querySelectorAll('.q-dialog').length)
+        const escape = () => { page.keyboard.press("Escape"); page.waitFor(() => !document.querySelector('.q-dialog')) }
+        page.keyboard.press("x")
+        page.waitFor(() => !!document.querySelector('.q-dialog'))
+        escape()
+        // Shift+b, and a key event of B alone (Caps Lock, an automation's), are B; Shift with Caps Lock is b
+        page.keyboard.press("Shift+B")
+        page.waitFor(() => !!document.getElementById('bp-body'))
+        escape()
+        page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', bubbles: true, cancelable: true })); return true })
+        page.waitFor(() => !!document.getElementById('bp-body'))
+        escape()
+        page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', shiftKey: true, bubbles: true, cancelable: true })); return true })
+        page.waitFor(() => !!document.getElementById('low-body'))
+        escape()
+        assert.equal(dialogs(), 0)
+        // the status bar's button: its key presses it, which posts the status
+        page.keyboard.press("a")
+        page.waitFor(() => posted.length === 1)
+        assert.equal(page.evaluate(() => posted[0].statusId), "Approved")
+        // _openDialog in the screen's query opens the dialog it names as it is made
+        page.evaluate(() => { vm.currentParameters = { _openDialog: 'ReviewDialog' }; vm.asked = true; return true })
+        page.waitFor(() => !!document.getElementById('review-body'))
+        escape()
+        // a box opens as the user left it on this screen
+        assert.equal(page.evaluate(() => !!document.querySelector('#more-body') && document.querySelector('#more-body').offsetParent !== null), false)
+        page.evaluate(() => { document.querySelector('#MoreBox .m-box-toggle').click(); return true })
+        page.evaluate(() => { vm.boxes = false; return true })
+        page.waitFor(() => !document.getElementById('MoreBox'))
+        page.evaluate(() => { vm.boxes = true; return true })
+        page.waitFor(() => !!document.getElementById('more-body') && document.getElementById('more-body').offsetParent !== null)
+        assert.equal(page.evaluate(() => moqui.boxMemory.get('/qapps/app/Supplier', 'MoreBox')), true)
+    },
+})
+
+// The entry row and a keep-open dialog (plans/MR-Upgrade-Framework.md): a form's focus-field naming a drop-down focuses its search
+// input (its name is on a hidden input); after a submit the screen answered with itself, the form drawn again takes the cursor and
+// another form's focus-field does not; a keep-open dialog's form starts again with no Required shown on its emptied fields.
+feature("focus-field reaches a drop-down and comes back to the submitted form only, and a kept-open form starts clean", {
+    expect() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <div v-if="shown" :key="round">
+              <m-form id="NoteForm" action="/note" focus-field="note" :fields-initial="{note:''}" v-slot="form">
+                <m-text-line id="NoteForm_note" name="note" label="Note" v-model="form.fields.note"></m-text-line></m-form>
+              <m-form id="EntryRow" action="/add" focus-field="productId" :fields-initial="{productId:''}" v-slot="form">
+                <m-drop-down id="EntryRow_productId" name="productId" label="Product" v-model="form.fields.productId"
+                    :options="[{value:'W1',label:'Widget'}]"></m-drop-down></m-form>
+            </div>
+            <m-container-dialog id="AddLineDialog" button-text="Add line" keep-open keep-values="partyId" :open-dialog="true">
+              <m-form id="AddLine" action="/line" :fields-initial="{partyId:'',productId:''}" v-slot="form">
+                <m-text-line id="AddLine_partyId" name="partyId" label="Party" v-model="form.fields.partyId"></m-text-line>
+                <m-text-line id="AddLine_productId" name="productId" label="Product" required v-model="form.fields.productId"></m-text-line>
+                <q-btn id="AddLine_add" type="submit" label="Add"></q-btn></m-form>
+            </m-container-dialog>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            Quasar.QDialog.props.transitionDuration.default=0;
+            window.fetch=async()=>new Response(JSON.stringify({messageInfos:['Added']}),{status:200});
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,shown:false,round:0,currentLinkUrl:'/qapps/app/Order',currentParameters:{}};},
+                methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){},reloadSubscreens(){},hideContainer(){},reloadContainer(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-dialog','m-container-dialog','m-text-line','m-drop-down'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        // the keep-open dialog: a save starts its form again with the Required field empty and not marked
+        page.waitFor(() => !!document.getElementById('AddLine_productId'))
+        page.locator('#AddLine_partyId').fill('P1')
+        page.locator('#AddLine_productId').fill('W1')
+        page.locator('#AddLine_add').click()
+        page.waitFor(() => document.getElementById('AddLine_productId').value === '' && document.activeElement && document.activeElement.id)
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 300)))
+        assert.equal(page.evaluate(() => document.querySelectorAll('.q-dialog .q-field--error').length), 0, "no Required on the fresh form")
+        assert.equal(page.evaluate(() => document.getElementById('AddLine_partyId').value), 'P1')
+        page.keyboard.press("Escape")
+        page.waitFor(() => !document.querySelector('.q-dialog'))
+        // a screen gone to: the forms focus their field as they are drawn (the last drawn has it); a drop-down's search input
+        page.evaluate(() => { moqui.formFocus.navigate(); vm.shown = true; return true })
+        page.waitFor(() => !!document.getElementById('EntryRow_productId'))
+        assert.equal(page.evaluate(() => document.activeElement.id), 'EntryRow_productId')
+        // EntryRow submitted, the screen answered with itself: EntryRow drawn again takes the cursor, NoteForm does not
+        page.evaluate(() => { document.getElementById('NoteForm_note').focus(); return true })
+        page.evaluate(() => { moqui.formFocus.submit({ $refs: { qForm: { $el: document.getElementById('EntryRow') } } }); moqui.formFocus.reload(); vm.round++; return true })
+        page.waitFor(() => document.activeElement && document.activeElement.id === 'EntryRow_productId')
+        // another reload of the same screen draws the forms again and takes no focus
+        page.evaluate(() => { document.activeElement.blur(); moqui.formFocus.reload(); vm.round++; return true })
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 200)))
+        assert.equal(page.evaluate(() => document.activeElement === document.body), true)
+    },
+})

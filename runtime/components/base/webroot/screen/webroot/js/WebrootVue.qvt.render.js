@@ -13271,7 +13271,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-status-bar": { hash: "bbb0c182", make: function (Vue) {
+        "m-status-bar": { hash: "161da308", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, mergeProps: _mergeProps, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -13335,8 +13335,21 @@
                             }, { ref_for: true }, item.button, {
                               label: item.label,
                               "data-confirm": item.confirm,
-                              "data-to-status": item.toStatusId
-                            }), null, 16, ["label", "data-confirm", "data-to-status"])
+                              "data-to-status": item.toStatusId,
+                              "data-shortcut": _ctx.keys[item.toStatusId] || undefined,
+                              "aria-keyshortcuts": _ctx.keys[item.toStatusId] ? _ctx.moqui.keymap.shortcutAria(_ctx.keys[item.toStatusId]) : undefined
+                            }), {
+                              default: _withCtx(() => [
+                                (_ctx.keys[item.toStatusId])
+                                  ? (_openBlock(), _createElementBlock("span", {
+                                      key: 0,
+                                      class: "m-kbd m-shortcut",
+                                      "aria-hidden": "true"
+                                    }, _toDisplayString(_ctx.keys[item.toStatusId]), 1))
+                                  : _createCommentVNode("", true)
+                              ]),
+                              _: 2
+                            }, 1040, ["label", "data-confirm", "data-to-status", "data-shortcut", "aria-keyshortcuts"])
                           ]),
                           _: 2
                         }, 1032, ["action", "fields-initial"]))

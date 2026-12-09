@@ -243,6 +243,13 @@ test("a screen's key clicks its element, last of all the keys, and only in the o
         assert.equal(keymap.handle(key("h"), 1000), true);
         assert.equal(keymap.handle(key("R", { shiftKey: true }), 1000), true);
         assert.equal(keymap.handle(key("r"), 1000), false);
+        // a letter typed alone is the character typed: R with no Shift (Caps Lock, an automation's key) is R; Shift with
+        // Caps Lock types r, which is not R; with Ctrl the Shift key counts as before
+        assert.equal(keymap.matches(keymap.parse("Shift+r")[0], key("R")), true);
+        assert.equal(keymap.matches(keymap.parse("Shift+r")[0], key("r", { shiftKey: true })), false);
+        assert.equal(keymap.matches(keymap.parse("r")[0], key("R")), false);
+        assert.equal(keymap.matches(keymap.parse("Mod+Shift+k")[0], key("K", { ctrlKey: true, shiftKey: true })), true);
+        assert.equal(keymap.matches(keymap.parse("Mod+k")[0], key("K", { ctrlKey: true })), true);
         // c is the shell's, g starts its chord, a disabled or hidden element has no key, and a text field keeps its typing
         keymap.handle(key("c"), 2000);
         keymap.handle(key("g"), 3000);

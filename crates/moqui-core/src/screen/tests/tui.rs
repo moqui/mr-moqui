@@ -2238,10 +2238,17 @@ fn a_status_bar_has_its_stages_and_a_link_per_transition() {
     for part in ["setStatus", "entitySyncId=S1", "statusId=EsComplete"] {
         assert!(url.contains(part), "{part} in {url}");
     }
+    // the bar's shortcuts give each link its key by the status it moves to, which the terminal presses as a link's
+    let keys: Vec<&str> = links
+        .iter()
+        .map(|link| link["shortcut"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(keys, ["p", "?", "Q"]);
     let read_only = bar("ReadOnly");
     assert_eq!(stages(read_only).len(), 3);
     assert!(read_only["c"].as_array().unwrap().is_empty(), "{read_only:?}");
     let staged = bar("Staged");
+    assert!(staged["c"][0].get("shortcut").is_none(), "{staged:?}");
     assert_eq!(staged["c"][0]["id"], json!("Staged.EsRunning"));
     assert!(staged["c"][0].get("confirm").is_none(), "{staged:?}");
     let allowed = bar("Allowed");
@@ -2261,6 +2268,17 @@ fn a_status_bar_has_its_stages_and_a_link_per_transition() {
         node,
         moqui_tui::Node::StatusBar { stages, c, .. } if stages.len() == 3 && c.len() == 3
     )));
+    // the terminal's index takes the keys the clients do not keep (? is help, so it never acts)
+    let index = moqui_tui::Index::of([&model]);
+    let keyed: Vec<(char, &str)> = index
+        .shortcuts
+        .iter()
+        .map(|key| (key.key, key.label.as_str()))
+        .collect();
+    assert!(
+        keyed.contains(&('p', "Complete")) && keyed.contains(&('Q', "Error")),
+        "{keyed:?}"
+    );
 }
 
 /// A status-bar's labels title its stages, its text and the link of a transition without a name of its own (its confirmation

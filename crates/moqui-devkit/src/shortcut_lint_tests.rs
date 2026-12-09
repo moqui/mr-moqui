@@ -47,3 +47,30 @@ fn a_shortcut_that_never_acts_is_reported() {
     assert!(found[2].1.contains("one character"), "{found:?}");
     assert!(found[3].1.contains("form-list row"), "{found:?}");
 }
+
+/// A status-bar's keys (shortcuts) are checked as shortcuts in the screen's scope, each pair on its own.
+#[test]
+fn a_status_bars_key_that_never_acts_is_reported() {
+    let text = r#"<screen><widgets>
+    <link url="hold" text="Hold" shortcut="h"/>
+    <status-bar status-id="${statusId}" transition="setStatus" shortcuts="OrderApproved:a, OrderHeld:h, OrderSent:g, OrderDone:F, :z"/>
+</widgets></screen>"#;
+    let file = crate::screen_lint::lint_screen_text(std::path::Path::new("Status.xml"), text)
+        .unwrap()
+        .unwrap();
+    let found: Vec<&str> = file
+        .shortcut_findings
+        .iter()
+        .map(|(_, detail)| detail.as_str())
+        .collect();
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(
+        found[0].contains("status-bar OrderHeld") && found[0].contains("line 2 has the key"),
+        "{found:?}"
+    );
+    assert!(
+        found[1].contains("status-bar OrderSent") && found[1].contains("the clients keep"),
+        "{found:?}"
+    );
+    assert!(found[2].contains("without a status"), "{found:?}");
+}

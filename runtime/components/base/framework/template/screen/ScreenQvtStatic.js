@@ -2508,6 +2508,8 @@
             if (at(n, "parameter-name") && at(n, "parameter-name") !== "statusId") out["parameter-name"] = at(n, "parameter-name");
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             if (at(n, "confirm") === "false") out[":confirm"] = "false";
+            // the keys of its buttons by status (fixed text, as a shortcut; m-status-bar reads the pairs)
+            if (at(n, "shortcuts") && !st.inList) out.shortcuts = at(n, "shortcuts");
             plainAttr(out, "class", at(n, "style"), n);
             w(withCondition(n, "<m-status-bar" + A(out) + "></m-status-bar>\n"));
         };

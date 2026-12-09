@@ -2476,7 +2476,8 @@
                 id: nodeId(n) || null, class: xn(at(n, "style")) || null, ":bar": js_({ current: bar.current, stages: bar.stages, transitions: url ? bar.transitions : [] }),
                 action: url ? url.path : null, ":parameters": url ? js_(url.getParameterMap()) : null,
                 "parameter-name": at(n, "parameter-name") && at(n, "parameter-name") !== "statusId" ? at(n, "parameter-name") : null,
-                title: at(n, "title") ? x(at(n, "title")) : null, ":confirm": xn(at(n, "confirm")) === "false" ? "false" : null
+                title: at(n, "title") ? x(at(n, "title")) : null, ":confirm": xn(at(n, "confirm")) === "false" ? "false" : null,
+                shortcuts: url && !st.inList && at(n, "shortcuts") ? at(n, "shortcuts") : null
             }) + "></m-status-bar>\n");
         };
 

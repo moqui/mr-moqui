@@ -302,6 +302,9 @@ pub struct Session {
     submitted: Option<Submitted>,
     /// A save's message, shown when the screen asked for after it arrives.
     after_level: Option<String>,
+    /// The screen path and the field a form's submit answered with this screen asks the cursor back to (its
+    /// `focus-field`), taken when that screen arrives; another reload keeps the focus where it is.
+    focus_after: Option<(String, String)>,
     keys: KeyMap,
     key_skips: Vec<MergeSkip>,
     /// The key scheme in use, and the one `--keys` (or an agent) asked for, which wins over the shell's.
@@ -361,6 +364,9 @@ pub struct Session {
     tray_tab: usize,
     /// Boxes the user opened or closed.
     collapsed: BTreeMap<String, bool>,
+    /// How the user left each box, by the screen's path and the box's id (`path#id`), for the session: a screen come
+    /// again shows its boxes so (MR-Upgrade §5.4), as the browser keeps them.
+    box_memory: BTreeMap<String, bool>,
     trees: BTreeMap<String, TreeState>,
     components: BTreeMap<String, ComponentState>,
     /// What the screen Back asked for held when it was left, by the id of Back's request: put back when that reply
@@ -427,6 +433,7 @@ impl Session {
             shell: ShellInfo::default(),
             numbering: false,
             go_wait: None,
+            focus_after: None,
             walk: None,
             pushed: false,
             frames: false,
@@ -456,6 +463,7 @@ impl Session {
             extras: Vec::new(),
             tray_tab: 0,
             collapsed: BTreeMap::new(),
+            box_memory: BTreeMap::new(),
             trees: BTreeMap::new(),
             components: BTreeMap::new(),
             back_kept: None,
@@ -2196,6 +2204,25 @@ impl Session {
         self.restoring.clear();
         if let Some(kept) = back {
             self.focus_back(kept.focus);
+        }
+        // a dialog the screen was asked with (`_openDialog`: a transition's answer, a link), opened as the browser opens it;
+        // only when the screen is gone to, not on its reloads, which keep the parameter
+        if navigate {
+            if let Some(id) = parameters
+                .get("_openDialog")
+                .filter(|id| self.index.dialogs.contains_key(*id))
+                .cloned()
+            {
+                self.open_dialog(&id);
+            }
+        }
+        // the entry row: the submitted form's focus-field, when its answer was this screen
+        if let Some((path, field)) = self.focus_after.take() {
+            if path == self.path() {
+                if let Some(at) = self.focus.iter().position(|item| item.node == field) {
+                    self.focus_at = at;
+                }
+            }
         }
         for (id, state) in kept_editors {
             if self.index.components.get(&id).is_some_and(|info| info.name == "code") {

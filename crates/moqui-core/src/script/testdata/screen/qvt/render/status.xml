@@ -7,7 +7,8 @@
     </actions>
     <widgets>
         <!-- the stages of the type, the current one filled; the transitions from it, the next stage primary -->
-        <status-bar id="SyncStatus" status-id="${statusId}" transition="setStatus" title="Sync ${syncId}" parameter-map="{entitySyncId: syncId}"/>
+        <status-bar id="SyncStatus" status-id="${statusId}" transition="setStatus" title="Sync ${syncId}" parameter-map="{entitySyncId: syncId}"
+                shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?"/>
         <!-- read-only: the same stages, no buttons -->
         <status-bar id="ReadOnly" status-id="EsRunning" transition="setStatus" read-only="${!canUpdate}"/>
         <!-- given stages, and a current status off them that ended badly: last, nothing done -->

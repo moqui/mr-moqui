@@ -106,6 +106,8 @@ pub struct FormInfo {
     pub dom_id: String,
     /// Its transition is not read-only.
     pub writes: bool,
+    /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this screen.
+    pub focus_field: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -338,13 +340,18 @@ impl Index {
                     dom_id,
                     writes,
                     list,
+                    focus_field,
                     c,
                     ..
                 } => {
                     let mut fields = Vec::new();
+                    let mut focus = String::new();
                     walk(c, &mut |inner| {
-                        if let Node::Field { id, .. } = inner {
+                        if let Node::Field { id, name, .. } = inner {
                             fields.push(id.clone());
+                            if focus.is_empty() && !focus_field.is_empty() && name == focus_field {
+                                focus = id.clone();
+                            }
                         }
                     });
                     self.forms.insert(
@@ -375,6 +382,7 @@ impl Index {
                             multipart: *multipart,
                             dom_id: dom_id.clone(),
                             writes: *writes,
+                            focus_field: focus,
                         },
                     );
                     let inner = At {
@@ -1097,6 +1105,7 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         multipart: false,
         dom_id: list.dom_id.clone(),
         writes: list.writes,
+        focus_field: String::new(),
     }
 }
 

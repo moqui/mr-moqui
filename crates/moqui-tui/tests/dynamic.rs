@@ -641,3 +641,88 @@ fn a_keep_open_dialog_stays_after_a_save_with_its_form_started_again() {
     assert_eq!(session.buffer("Quick/QF.product"), "");
     assert_eq!(session.focus_id(), "Quick/QF.product");
 }
+
+const ENTRY_ROW_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/order", "title": "Order" },
+  "focus": "ER.product",
+  "c": [
+    { "t": "form", "id": "Note", "name": "Note", "transitionUrl": "/order/note", "c": [
+      { "t": "field", "id": "Note.text", "name": "text", "title": "Note", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "Note.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } }
+    ] },
+    { "t": "form", "id": "ER", "name": "ER", "transitionUrl": "/order/add", "focusField": "productId", "c": [
+      { "t": "field", "id": "ER.product", "name": "productId", "title": "Product", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "ER.quantity", "name": "quantity", "title": "Quantity", "w": { "kind": "textLine", "value": "" } },
+      { "t": "field", "id": "ER.add", "name": "add", "title": "Add", "w": { "kind": "submit", "text": "Add" } }
+    ] },
+    { "t": "dialog", "id": "ReviewDialog", "title": "Review", "button": "Review", "c": [
+      { "t": "form", "id": "RF", "name": "RF", "transitionUrl": "/order/post", "c": [
+        { "t": "field", "id": "RF.post", "name": "post", "title": "Post", "w": { "kind": "submit", "text": "Post" } }
+      ] }
+    ] }
+  ]
+}"#;
+
+/// The entry row (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a form's submit answered with this
+/// screen puts the cursor back in the form's focus-field when the screen comes; another form's submit on the same screen
+/// leaves the cursor where it was.
+#[test]
+fn a_submit_answered_with_this_screen_puts_the_cursor_back_in_its_focus_field() {
+    let (mut session, link) = started("/order", &[ENTRY_ROW_JSON]);
+    let mut added = TransitionOutcome::saved("Line added");
+    added.screen_url = "/order".to_string();
+    link.answer_transition("/order/add", added);
+    let mut noted = TransitionOutcome::saved("Noted");
+    noted.screen_url = "/order".to_string();
+    link.answer_transition("/order/note", noted);
+    focus(&mut session, &link, "ER.product");
+    typed(&mut session, &link, "WIDGET");
+    focus(&mut session, &link, "ER.add");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last().map(|(url, _)| url.as_str()),
+        Some("/order/add")
+    );
+    assert_eq!(session.focus_id(), "ER.product", "the cursor back in the entry row");
+    assert_eq!(session.buffer("ER.product"), "");
+    // the other form's save reloads the same screen and keeps the cursor on its button
+    focus(&mut session, &link, "Note.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(
+        transitions(&link).last().map(|(url, _)| url.as_str()),
+        Some("/order/note")
+    );
+    assert_eq!(session.focus_id(), "Note.save");
+}
+
+/// A transition's answer that names a dialog (`_openDialog`, a "Review" step handing back what to review) opens it on
+/// the screen it shows, as the browser does; so does a link to the screen with it; the screen's reloads do not.
+#[test]
+fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
+    let (mut session, link) = started("/order", &[ENTRY_ROW_JSON]);
+    assert!(session.dialogs_open().is_empty());
+    let mut review = TransitionOutcome::saved("");
+    review.screen_url = "/order".to_string();
+    review.parameters = map(&[("_openDialog", "ReviewDialog"), ("previewId", "PV1")]);
+    link.answer_transition("/order/note", review);
+    focus(&mut session, &link, "Note.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+    assert_eq!(session.focus_id(), "RF.post");
+    // closed, the screen loaded again with the same parameters stays without it
+    press(&mut session, &link, Key::Escape);
+    session.reload();
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    // a dialog the screen does not have is no dialog
+    session.navigate("/order?_openDialog=Nothing", true);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    session.navigate("/order?_openDialog=ReviewDialog", true);
+    session.run_now(&link);
+    assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
+}
