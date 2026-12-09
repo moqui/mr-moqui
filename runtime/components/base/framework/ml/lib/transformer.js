@@ -17,13 +17,16 @@
 // `const T = ec.ml.require('lib/transformer.js')`, and calls:
 //
 // - `config(json, overrides)`: the settings from a checkpoint's `config.json` (Hugging Face's names, transformers v4's
-//   `rope_theta` and `rope_scaling` or v5's `rope_parameters`), with the script's overrides on top. Sliding-window
-//   attention and rope scaling other than linear are refused rather than run wrong. `prefix` (the weight names'
+//   `rope_theta` and `rope_scaling` or v5's `rope_parameters`), or a GGUF's (`sd.config()`, the same names from its
+//   metadata), with the script's overrides on top. Sliding-window attention and rope scaling other than linear and
+//   Llama 3's are refused rather than run wrong. `prefix` (the weight names'
 //   prefix), `embed` (the token embeddings' name under it, `embed_tokens`; `null` for a model fed only embeddings),
 //   `attention_chunk` and `fused` come only from the overrides.
 // - `load(sd, settings)`: the layers from a state dict, by the checkpoint's own weight names, with or without the
 //   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is
-//   `lm_head.weight`, or the token embeddings when `tie_word_embeddings`; `null` when neither is there.
+//   `lm_head.weight`, or the token embeddings when `tie_word_embeddings`; `null` when neither is there. A GGUF's
+//   quantized head stays quantized (its rows for `vocab_rows` dequantized as an embedding's are), and its
+//   `rope_freqs.weight` (Llama 3's scaling as llama.cpp writes it) divides the rotary frequencies.
 // - `pad(rows, {pad_id, side})`: token id rows (`Int32Array`s) as one `(batch, seq)` uint32 id tensor and its uint32
 //   attention mask (1 for a token, 0 for padding), left or right padded.
 // - `forward(model, ids, {inputs_embeds, attention_mask, positions, cache, logits_at, vocab_rows, hidden})`: a prefill
@@ -79,10 +82,18 @@ function config(json, overrides) {
     let scaling = c.rope_scaling || null
     if (!scaling && params.rope_type && params.rope_type !== "default") scaling = params
     let rope_factor = 1
+    let rope_llama3 = null
     if (scaling) {
         const kind = scaling.rope_type || scaling.type
         if (kind === "linear") rope_factor = scaling.factor || 1
-        else if (kind !== "default") throw new Error(`transformer.config: rope scaling '${kind}' is not supported`)
+        else if (kind === "llama3") {
+            rope_llama3 = {
+                factor: num(scaling.factor, 8),
+                low: num(scaling.low_freq_factor, 1),
+                high: num(scaling.high_freq_factor, 4),
+                original: num(scaling.original_max_position_embeddings, 8192)
+            }
+        } else if (kind !== "default") throw new Error(`transformer.config: rope scaling '${kind}' is not supported`)
     }
     const act = c.hidden_act || "silu"
     if (act !== "silu") throw new Error(`transformer.config: activation '${act}' is not supported (silu)`)
@@ -96,6 +107,7 @@ function config(json, overrides) {
         rms_norm_eps: num(c.rms_norm_eps, 1e-6),
         rope_theta: theta,
         rope_factor,
+        rope_llama3,
         tie_word_embeddings: !!c.tie_word_embeddings,
         vocab_size: c.vocab_size,
         prefix: o.prefix,
@@ -142,21 +154,54 @@ function load(sd, settings) {
         })
     }
     const norm = nn.RMSNorm(sd, prefix + "norm", eps)
+    // The output head: lm_head, or the token embeddings when tied. A quantized one (a GGUF's) is multiplied quantized,
+    // and its rows for `vocab_rows` are looked up as an embedding's.
+    const embed_name = prefix + (s.embed || "embed_tokens")
+    const head_name = sd.has("lm_head.weight")
+        ? "lm_head"
+        : embed && (s.tie_word_embeddings || !s.vocab_size)
+          ? embed_name
+          : null
     let lm_head = null
-    if (sd.has("lm_head.weight")) lm_head = sd.get("lm_head.weight")
-    else if (embed && (s.tie_word_embeddings || !s.vocab_size)) lm_head = embed.weight
-    // The rotary frequencies as transformers makes them, in f32: 1 / theta^(2i / head_dim).
+    let head = null
+    if (head_name && sd.is_quantized(head_name + ".weight")) {
+        head = {linear: nn.Linear(sd, head_name), rows: head_name === embed_name ? embed : nn.Embedding(sd, head_name)}
+    } else if (head_name === "lm_head") lm_head = sd.get("lm_head.weight")
+    else if (head_name) lm_head = embed.weight
+    // The rotary frequencies as transformers makes them, in f32: 1 / theta^(2i / head_dim); Llama 3's scaling as
+    // transformers' _compute_llama3_parameters, or a GGUF's own factors (rope_freqs.weight) as llama.cpp divides by them.
     const inv_freq = ec.ml.keep(
         ec.ml.scope(() => {
             const exps = ec.ml.arange(0, s.head_dim, 2, {dtype: "float32"}).div(s.head_dim)
-            return ec.ml
+            let f = ec.ml
                 .full([s.head_dim / 2], s.rope_theta)
                 .pow(exps)
                 .reciprocal()
                 .div(s.rope_factor)
+            if (s.rope_llama3) f = ec.ml.tensor(llama3_frequencies(f.to_array(), s.rope_llama3))
+            else if (sd.has("rope_freqs.weight")) f = f.div(sd.get("rope_freqs.weight").float())
+            return f
         })
     )
-    return {settings: s, embed, layers, norm, lm_head, inv_freq}
+    return {settings: s, embed, layers, norm, lm_head, head, inv_freq}
+}
+
+// Llama 3's rotary scaling of `inv` (a Float32Array) as transformers computes it.
+function llama3_frequencies(inv, r) {
+    const low_wavelen = r.original / r.low
+    const high_wavelen = r.original / r.high
+    const out = new Float32Array(inv.length)
+    for (let i = 0; i < inv.length; i++) {
+        const f = inv[i]
+        const wavelen = (2 * Math.PI) / f
+        if (wavelen < high_wavelen) out[i] = f
+        else if (wavelen > low_wavelen) out[i] = f / r.factor
+        else {
+            const smooth = (r.original / wavelen - r.low) / (r.high - r.low)
+            out[i] = (1 - smooth) * (f / r.factor) + smooth * f
+        }
+    }
+    return out
 }
 
 // Rows of token ids as one id tensor and its mask, padded on `side` with `pad_id`.
@@ -196,6 +241,10 @@ function pick(hidden, at) {
 
 // Logits of `x (…, hidden)`: every token's, or only the token ids in `rows`.
 function logits(model, x, rows) {
+    if (model.head) {
+        if (!rows) return model.head.linear.forward(x)
+        return ec.ml.F.linear(x, model.head.rows.forward(ec.ml.tensor(Uint32Array.from(rows))))
+    }
     if (!model.lm_head) throw new Error("transformer.logits: the checkpoint has no output head")
     let w = model.lm_head
     if (rows) w = w.index_select(0, ec.ml.tensor(Uint32Array.from(rows)))

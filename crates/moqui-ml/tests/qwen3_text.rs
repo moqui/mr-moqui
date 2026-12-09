@@ -648,6 +648,8 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         "qwen3-reranker-0.6b",
         "qwen3-asr-0.6b",
         "qwen3-tts-0.6b-customvoice",
+        "qwen3-1.7b-q8_0",
+        "qwen3-4b-q4_k_m",
     ] {
         assert!(ids.contains(&id), "{id} in {ids:?}");
     }
@@ -665,11 +667,13 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                 format!("https://huggingface.co/{repository}/resolve/{revision}/{}", file.path)
             );
         }
-        assert!(
-            entry.files.iter().any(|f| f.path == "model.safetensors"),
-            "{}",
-            entry.id
-        );
+        // a chat model is its publisher's GGUF, the others safetensors
+        let weights = if entry.mode == Mode::Chat {
+            ".gguf"
+        } else {
+            "model.safetensors"
+        };
+        assert!(entry.files.iter().any(|f| f.path.ends_with(weights)), "{}", entry.id);
         assert_eq!(
             (entry.licence.code.as_str(), entry.licence.weights.as_str()),
             ("Apache-2.0", "Apache-2.0")
@@ -693,6 +697,14 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
     assert_eq!(tts.mode, Mode::Tts);
     assert_eq!(tts.script, "component://framework/ml/qwen3_tts.js");
     assert_eq!(tts.settings["voice"], "ryan");
+    for id in ["qwen3-1.7b-q8_0", "qwen3-4b-q4_k_m"] {
+        let chat = catalog.get(id).expect("a chat model");
+        assert_eq!(
+            (chat.mode, chat.script.as_str()),
+            (Mode::Chat, "component://framework/ml/chat.js")
+        );
+        assert_eq!(chat.settings["max_tokens"], 8192, "{id}: its context");
+    }
 }
 
 // The opt-in tests on the real models.

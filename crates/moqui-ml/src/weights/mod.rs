@@ -18,7 +18,8 @@
 //! - Floating point tensors load at the dtype asked for; with none asked, f32 on the CPU (a bf16 checkpoint is
 //!   converted, as candle computes in f32 there) and each tensor's own dtype on a GPU. Integer tensors stay as they are.
 //! - A GGUF's quantized tensors stay quantized, for [`StateDict::matmul`] (candle's `QMatMul`); its f32, f16 and bf16
-//!   tensors load as the others do.
+//!   tensors load as the others do. A llama, Qwen2 or Qwen3 GGUF's tensors are named as transformers names them, its
+//!   own names answering too, and [`StateDict::config`] gives the `config.json` its metadata stands for (hf.rs).
 //! - With [`LoadOptions::quantize`] on candle's CPU, a safetensors load's dense linear weight that
 //!   [`StateDict::matmul`] takes is quantized (q8_0) at its first use and kept with the load, so every session asking
 //!   for it multiplies it at 8 bits; what `get` gives stays dense, and a session not asking shares the same load
@@ -32,6 +33,7 @@
 
 mod cache;
 mod gguf;
+pub mod hf;
 mod safetensors;
 
 use std::collections::{BTreeMap, HashMap};
@@ -159,6 +161,8 @@ pub(crate) struct Loaded {
     sha256: OnceLock<Vec<String>>,
     /// The linear weights quantized so far, by full name (shared as the load is, by every view asking to quantize).
     quantized: Mutex<HashMap<String, Arc<QTensor>>>,
+    /// A GGUF's own names of the tensors held by transformers' names (hf.rs), each answering as the tensor it names.
+    aliases: BTreeMap<String, String>,
 }
 
 /// A checkpoint's tensors by name, as PyTorch's `state_dict`, seen through an optional prefix. Cheap to clone: the
@@ -231,16 +235,17 @@ fn read_files(files: &[PathBuf], options: &LoadOptions) -> Result<Loaded> {
         let [file] = files else {
             return Err(Error::invalid("load", "a GGUF checkpoint is one file, loaded alone"));
         };
-        let (tensors, meta, dtype) = gguf::read(file, options)?;
+        let read = gguf::read(file, options)?;
         return Ok(Loaded {
-            tensors,
-            meta: Meta::Gguf(meta),
+            tensors: read.tensors,
+            meta: Meta::Gguf(read.meta),
             format: Format::Gguf,
-            dtype,
+            dtype: read.dtype,
             device: options.device.clone(),
             files: files.to_vec(),
             sha256: OnceLock::new(),
             quantized: Mutex::new(HashMap::new()),
+            aliases: read.aliases,
         });
     }
     let shards = safetensors::shard_files(files, options.root.as_deref())?;
@@ -269,6 +274,7 @@ fn read_files(files: &[PathBuf], options: &LoadOptions) -> Result<Loaded> {
         files: shards,
         sha256: OnceLock::new(),
         quantized: Mutex::new(HashMap::new()),
+        aliases: BTreeMap::new(),
     })
 }
 
@@ -295,7 +301,11 @@ impl StateDict {
 
     fn weight_ref(&self, name: &str) -> Result<&Weight> {
         let full = self.full(name);
-        self.loaded.tensors.get(&full).ok_or(Error::NotFound {
+        let found = self.loaded.tensors.get(&full).or_else(|| {
+            let held = self.loaded.aliases.get(&full)?;
+            self.loaded.tensors.get(held)
+        });
+        found.ok_or(Error::NotFound {
             what: "tensor",
             name: full,
         })
@@ -381,10 +391,21 @@ impl StateDict {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.loaded.tensors.contains_key(&self.full(name))
+        let full = self.full(name);
+        self.loaded.tensors.contains_key(&full) || self.loaded.aliases.contains_key(&full)
     }
 
-    /// The names under this view's prefix, the prefix taken off, sorted.
+    /// The `config.json` (transformers' names) a GGUF of a known architecture stands for, from its metadata (hf.rs);
+    /// `None` for a safetensors load or another architecture.
+    pub fn config(&self) -> Option<serde_json::Value> {
+        match &self.loaded.meta {
+            Meta::Gguf(m) => hf::config(m, !self.loaded.tensors.contains_key("lm_head.weight")),
+            Meta::Safetensors(_) => None,
+        }
+    }
+
+    /// The names under this view's prefix, the prefix taken off, sorted (a GGUF's renamed tensors by transformers'
+    /// names only).
     pub fn keys(&self) -> Vec<String> {
         let under = self
             .loaded

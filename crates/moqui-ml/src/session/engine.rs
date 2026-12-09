@@ -235,6 +235,9 @@ impl ModelSpec {
     }
 }
 
+/// How long an open with an affinity waits for its session to finish its last release.
+const AFFINITY_WAIT: Duration = Duration::from_secs(2);
+
 /// How often a waiting caller's [`OpenBounds::give_up`] is asked.
 const GIVE_UP_POLL: Duration = Duration::from_millis(25);
 
@@ -245,6 +248,9 @@ pub struct OpenBounds<'a> {
     pub wait: Option<Duration>,
     /// Asked while the caller waits; true stops the wait, refused as busy (a canceled call).
     pub give_up: Option<&'a (dyn Fn() -> bool + Sync)>,
+    /// An idle session last opened with the same affinity is taken before another (a conversation's next turn goes
+    /// where its key/value cache is kept, plans/Machine-Learning.md §2.11).
+    pub affinity: Option<&'a str>,
 }
 
 impl fmt::Debug for OpenBounds<'_> {
@@ -252,6 +258,7 @@ impl fmt::Debug for OpenBounds<'_> {
         f.debug_struct("OpenBounds")
             .field("wait", &self.wait)
             .field("give_up", &self.give_up.is_some())
+            .field("affinity", &self.affinity)
             .finish()
     }
 }
@@ -339,6 +346,8 @@ struct Slot {
     control: Arc<Control>,
     /// `None` while it loads.
     tx: Option<Sender<ToWorker>>,
+    /// The affinity of the open that last took it (OpenBounds::affinity).
+    affinity: Option<String>,
 }
 
 impl Slot {
@@ -592,14 +601,46 @@ impl Engine {
         if st.shutdown {
             return Err(fail(ErrorKind::Closed("the engine has shut down".to_string())));
         }
+        // A conversation's session still giving its model a fresh state after the last call is waited for (briefly),
+        // not passed over for a new one without its cache.
+        if let Some(affinity) = bounds.affinity {
+            let until = Instant::now() + AFFINITY_WAIT;
+            let releasing = |st: &State| {
+                st.slots.iter().any(|s| {
+                    s.key == key
+                        && s.releasing
+                        && s.affinity.as_deref() == Some(affinity)
+                        && !s.control.dead()
+                        && !s.control.closed()
+                })
+            };
+            while releasing(&st) {
+                let now = Instant::now();
+                if now >= until {
+                    break;
+                }
+                st = inner
+                    .changed
+                    .wait_timeout(st, until - now)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        }
         if st.queued() > 0 || st.busy() + st.reserved >= max || st.holding(caller) >= inner.session_share() {
             st = inner.wait_turn(st, spec, caller, &bounds).map_err(fail)?;
         }
         // A thread is ours from here: take a slot before the lock goes, or give the thread back.
         st.take(caller);
-        if let Some(slot) = st.slots.iter_mut().find(|s| s.reusable(&key)) {
+        let affine = bounds.affinity.and_then(|a| {
+            st.slots
+                .iter()
+                .position(|s| s.reusable(&key) && s.affinity.as_deref() == Some(a))
+        });
+        let reuse = affine.or_else(|| st.slots.iter().position(|s| s.reusable(&key)));
+        if let Some(slot) = reuse.map(|i| &mut st.slots[i]) {
             slot.busy = true;
             slot.caller = Some(caller.to_string());
+            slot.affinity = bounds.affinity.map(str::to_string);
             let (id, tx, control) = (slot.id, slot.tx.clone().expect("reusable"), Arc::clone(&slot.control));
             return Ok(self.session(id, tx, control, spec, caller, options));
         }
@@ -628,6 +669,7 @@ impl Engine {
             charged,
             control: Arc::clone(&control),
             tx: None,
+            affinity: bounds.affinity.map(str::to_string),
         });
         drop(st);
         let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need);

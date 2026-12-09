@@ -2269,6 +2269,8 @@ interface MoquiMlStateDict {
     /** safetensors' `__metadata__`, or a GGUF's keys; one key's value when named. */
     meta(): Record<string, unknown>;
     meta(key: string): unknown;
+    /** The `config.json` (transformers' names) a llama, Qwen2 or Qwen3 GGUF's metadata stands for; else null. */
+    config(): Record<string, unknown> | null;
 }
 
 interface MoquiMlTokenizer {
@@ -2304,6 +2306,23 @@ interface MoquiMlSampleOptions {
 
 interface MoquiMlSampler {
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+}
+
+/** Output held to a JSON schema, or to a tool call, by a mask on a step's logits. */
+interface MoquiMlGrammar {
+    /** Whether the value is complete (only whitespace may follow). */
+    readonly done: boolean;
+    /** The logits `(..., vocab)` with every token the grammar does not allow next at minus infinity. */
+    mask(logits: MoquiTensor): MoquiTensor;
+    /** Takes a token as the next output; false, the state unchanged, when it is not allowed. */
+    accept(id: number): boolean;
+    accept_text(text: string): boolean;
+    reset(): void;
+}
+
+interface MoquiMlGrammarTool {
+    name: string;
+    parameters?: Record<string, unknown> | null;
 }
 
 /** A layer of `ec.ml.nn`. */
@@ -2503,6 +2522,14 @@ interface MoquiMl {
         new (dim?: number, max_len?: number): MoquiMlKVCache;
     };
     Sampler: { new (seed?: number): MoquiMlSampler };
+    Grammar: {
+        new (
+            tokenizer: MoquiMlTokenizer,
+            spec:
+                | { schema: Record<string, unknown> | boolean }
+                | { tools: (MoquiMlGrammarTool | { type?: string; function: MoquiMlGrammarTool })[]; name_key?: string; args_key?: string },
+        ): MoquiMlGrammar;
+    };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
     chat_template(template: string, messages: Record<string, unknown>[], options?: { tools?: unknown[]; add_generation_prompt?: boolean; [extra: string]: unknown }): string;
     // tokens

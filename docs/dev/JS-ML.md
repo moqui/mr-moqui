@@ -40,9 +40,10 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
-| `chat` | `info(model)`, `generate(model, messages, {max_tokens, temperature, stop, tools}, onToken)` |
+| `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` |
 
-A callback that returns `false` ends a `speak` or `generate` loop. The session's interrupt stops a script that does
+A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
+next caller of the session its model (the framework's chat script keeps its conversations' caches there). The session's interrupt stops a script that does
 not return. Wrap each step of a loop in `ec.ml.scope` ([Memory](#memory)).
 
 ```js
@@ -195,7 +196,7 @@ compute, in the same order. `lib/transformer.js` builds one per layer unless its
 
 `ec.ml.load(files, {dtype, device, verify, quantize})` reads one or more `.safetensors` files, a `model.safetensors.index.json`
 or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`, `shape(name)`, `keys()`,
-`prefix(p)`, `meta(key?)`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
+`prefix(p)`, `meta(key?)`, `config()`, and `format`, `dtype`, `device`. A relative name is under the model's directory; an
 absolute one must be inside it too. A session with no model directory opens no file. Loads go through a process-wide cache, so every session shares one copy
 ([moqui-ml](../../crates/moqui-ml/README.md)); floating point loads at float32 on the CPU unless a dtype is asked for.
 The session holds each whole load (not only what its layers use) until it ends, so a script may drop the state dict
@@ -204,6 +205,18 @@ once its layers are made and the layers' weights stay the shared copy
 load in `load()`, not per request.
 A pickle (`.bin`, `.pt`) is refused. `ec.ml.state_dict({name: tensor})` makes one from tensors (tests, derived
 weights).
+
+A GGUF of the `llama`, `qwen2` or `qwen3` architecture reads by transformers' names, as its safetensors would
+(`model.layers.3.self_attn.q_proj.weight` for llama.cpp's `blk.3.attn_q.weight`, `model.embed_tokens.weight`,
+`model.norm.weight`, `lm_head.weight`); its own names answer too, and `keys()` lists transformers'. llama.cpp's
+converter permutes a Llama's query and key rows for its interleaved rotary embedding; they are put back at load, a
+quantized tensor's rows moved whole, so the half style applies as to the safetensors (Qwen2 and Qwen3 are not
+permuted). `config()` gives the `config.json` the metadata stands for: `model_type`, layers, heads, key/value heads,
+`head_dim`, hidden and FFN sizes, `rms_norm_eps`, `rope_theta` and any `rope_scaling` the file names,
+`max_position_embeddings` (the file's context length), `vocab_size`, `tie_word_embeddings` (no `output.weight`), and
+the BOS, EOS and padding ids; `null` for another architecture or a safetensors load. Llama 3's rotary scaling is in a
+GGUF as the factors of `rope_freqs.weight` (kept by that name), which `lib/transformer.js` divides by. A quantized
+weight stays quantized: `nn.Linear` multiplies it so, and `nn.Embedding` looks rows up in it, dequantizing only those.
 
 `quantize: 'q8_0'` multiplies linear weights at 8 bits on candle's CPU, where a decode step is bound by reading its
 weights: a dense matrix of a safetensors load that `nn.Linear` or `nn.DecoderLayer` takes, whose rows are whole blocks
@@ -221,6 +234,20 @@ about twice as fast with the same transcripts; Qwen3-TTS keeps up in real time o
 - `ec.ml.sample(logits, {temperature, top_k, top_p, repetition_penalty, history, seed})`: a token id for `(vocab,)`,
   an array for `(batch, vocab)`; temperature 0 is greedy. Without `seed` it draws from `manual_seed`'s generator;
   `new ec.ml.Sampler(seed).sample(logits, opts)` keeps a generator of its own for a decoding loop.
+- `new ec.ml.Grammar(tokenizer, spec)` holds the output to a JSON schema (`{schema}`) or to a tool call (`{tools:
+  [{name, parameters}], name_key, args_key}`, the tools also as Chat Completions' `{type, function}`; the keys `name`
+  and `arguments` by default, Llama 3's `parameters`): `mask(logits)` gives the logits `(..., vocab)` with every token
+  that cannot continue the value at minus infinity, `accept(id)` and `accept_text(text)` take the output (false, the
+  state unchanged, when not allowed), `done` says the value is complete, `reset()` starts again. A tool call is
+  `{"<name_key>": <one of the names>, "<args_key>": <that tool's parameters>}`. The schema subset: `object` (its
+  `properties` only, each at most once in any order, the `required` ones before the close; one of no `properties` is
+  any object), `array` (`items`, `minItems`, `maxItems`), `string`, `number`, `integer`, `boolean`, `null`, a list of
+  types, `enum` and `const` of any values, `anyOf` and `oneOf`, OpenAPI's `nullable`. Anything else (`$ref`, `allOf`,
+  `pattern`, `format`, lengths, ranges, `additionalProperties`) is not held: that part is any JSON value. At most 12
+  bytes of whitespace in a row between parts, numbers of at most 24 characters, strings of whole UTF-8 characters
+  with JSON's escapes. A special token (one with no text, `<|im_end|>`) is never allowed; a script stops masking once
+  `done`. The mask walks a trie of the vocabulary's token bytes, made once per tokenizer, so a step costs the tokens
+  that can start as the schema allows (inside a free string, every token of plain text passes at once).
 - `ec.ml.chat_template(template, messages, {tools, add_generation_prompt, ...extra})` renders a Hugging Face chat
   template as transformers' `apply_chat_template` does (minijinja with `trim_blocks`, `lstrip_blocks`, loop controls,
   `namespace`, Python's string and dict methods, `raise_exception`, `strftime_now`, and Python's `tojson`). Every
@@ -279,13 +306,14 @@ own names and its `config.json`:
   layer's weights are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
 
 The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
-by the same settings): `config(json, overrides)` from a checkpoint's `config.json`, `load(sd, settings)` by the
+by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
+Llama 3 rotary scaling; a GGUF's `rope_freqs.weight`), `load(sd, settings)` by the
 checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
 logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the
 positions and for the token ids asked. A model fed embeddings instead of token ids (a speech model's talker) passes
 `inputs_embeds` `(batch, seq, hidden)` with `ids` `null`, and names its embeddings with the `embed` override (`null`
-for none). Its header comment is the reference; `ml/qwen3_embed.js`, `ml/qwen3_rerank.js` and `ml/qwen3_tts.js` are
-written on it, and `ml/qwen3_asr.js` on it and `lib/audio_encoder.js` (a prefill over embeddings it makes itself: a
+for none). Its header comment is the reference; `ml/qwen3_embed.js`, `ml/qwen3_rerank.js`, `ml/qwen3_tts.js` and `ml/chat.js` (any of its
+architectures from a published GGUF, unchanged) are written on it, and `ml/qwen3_asr.js` on it and `lib/audio_encoder.js` (a prefill over embeddings it makes itself: a
 view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Built-In-Models.md#the-frameworks-models)).
 
 ## Devices

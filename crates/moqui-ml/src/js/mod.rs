@@ -187,6 +187,7 @@ pub(crate) struct Protos {
     pub tokenizer: ObjectRef,
     pub kv_cache: ObjectRef,
     pub sampler: ObjectRef,
+    pub grammar: ObjectRef,
     /// `ec.ml.nn`'s classes by name, each inheriting `forward` from one base.
     pub modules: Vec<(&'static str, ObjectRef)>,
 }
@@ -438,6 +439,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         tokenizer: new_proto(context)?,
         kv_cache: new_proto(context)?,
         sampler: new_proto(context)?,
+        grammar: new_proto(context)?,
         modules,
     };
     let global = context.global_object()?;

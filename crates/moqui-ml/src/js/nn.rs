@@ -69,6 +69,11 @@ pub(crate) enum Module {
     Embedding {
         weight: Tensor,
     },
+    /// A GGUF's quantized token embeddings, kept quantized: only the rows looked up are dequantized (a candle
+    /// escape: candle's quantized embedding).
+    QEmbedding {
+        weight: std::sync::Arc<candle_core::quantized::QTensor>,
+    },
     LayerNorm {
         weight: Option<Tensor>,
         bias: Option<Tensor>,
@@ -140,7 +145,7 @@ impl Module {
             | Module::RmsNorm { weight, .. }
             | Module::GroupNorm { weight, .. }
             | Module::BatchNorm { weight, .. } => weight.clone(),
-            Module::Lstm(_) | Module::Decoder(_) => None,
+            Module::Lstm(_) | Module::Decoder(_) | Module::QEmbedding { .. } => None,
         }
     }
 
@@ -177,6 +182,18 @@ fn folded_weight(d: &Dict) -> Res<Option<Tensor>> {
         }
     }
     Ok(None)
+}
+
+/// Rows of a quantized embedding by index, in the input's shape, dequantized to f32 (only those rows).
+fn q_embedding(ids: &Tensor, q: &candle_core::quantized::QTensor) -> Res<Tensor> {
+    let e = |e: crate::tensor::Error| Fail::Ml(crate::Error::op("embedding", &[("input", ids)], e));
+    let Some(c) = ids.as_candle() else {
+        return Err(Fail::Type(
+            "embedding: a quantized embedding takes ids on candle's device".to_string(),
+        ));
+    };
+    let rows = q.embedding(c).map_err(crate::tensor::Error::from).map_err(e)?;
+    Tensor::from_candle(rows).map_err(e)
 }
 
 fn required_weight(d: &Dict, prefix: &str, class: &str) -> Res<Tensor> {
@@ -223,8 +240,11 @@ fn make(s: &mut Scope<'_>, class: &str, d: &Dict, prefix: &str, opts: Option<&Ob
             let args = conv_opts(s, opts, 1, &kernel, true, d.opt("bias")?)?;
             Module::ConvTranspose1d { weight, args }
         }
-        "Embedding" => Module::Embedding {
-            weight: required_weight(d, prefix, class)?,
+        "Embedding" => match d.weight("weight") {
+            Ok(Weight::Quantized(q)) => Module::QEmbedding { weight: q },
+            _ => Module::Embedding {
+                weight: required_weight(d, prefix, class)?,
+            },
         },
         "LayerNorm" => {
             let weight = d.opt("weight")?;
@@ -364,6 +384,7 @@ fn forward(s: &mut Scope<'_>, ml: &Ml, m: &Module) -> Res<Value> {
         }
         Module::ConvTranspose1d { weight, args } => conv_transpose_apply(s, &x, weight, args)?,
         Module::Embedding { weight } => embedding(&x, weight)?,
+        Module::QEmbedding { weight } => q_embedding(&x, weight)?,
         Module::LayerNorm {
             weight,
             bias,

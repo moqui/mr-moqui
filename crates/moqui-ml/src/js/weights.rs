@@ -347,6 +347,16 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
             (None, _) => json_to_js(s, &d.meta()),
         }
     })?;
+    func(context, ml, &proto, "config", 0, |s, _| {
+        let d = this_dict(s, "config")?;
+        match &d {
+            Dict::Loaded(sd) => match sd.config() {
+                Some(config) => json_to_js(s, &config),
+                None => Ok(Value::Null),
+            },
+            Dict::Made { .. } => Ok(Value::Null),
+        }
+    })?;
     getter(context, ml, &proto, "format", |s, _| {
         let d = this_dict(s, "format")?;
         string(match &d {
