@@ -19,9 +19,11 @@
 //! the device's model first, then the server's speech, then the browser's where the server's conf allows it.
 //!
 //! The app installs the device's speech once it runs as a client ([`install`]: the framework's model scripts it carries
-//! and its models' directory, the desktop's node's own store) and stops it when it quits ([`shutdown`]). A download is
-//! started only by `speech_models` `download`, which the shell sends after the person agreed to the model's size,
-//! licence and attribution. The commands answer model ids, names, sizes, states and licences, never a path.
+//! and its models' directory, the desktop's node's own store; the Android app's, [`install_speech`] with
+//! `DeviceSpeech::phone`), tells it when it goes to the background and comes back ([`set_foreground`], the phone's) and
+//! stops it when it quits ([`shutdown`]). A download is started only by `speech_models` `download`, which the shell
+//! sends after the person agreed to the model's size, licence and attribution (on the phone, with whether it waits for
+//! an unmetered network: `wifiOnly`). The commands answer model ids, names, sizes, states and licences, never a path.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -41,13 +43,23 @@ pub struct SpeechState {
 /// Manage the device's speech on `app`: the scripts and catalog of `scripts` (the framework's `ml/`), the models in
 /// `models`. Nothing is loaded or fetched until the shell asks.
 pub fn install(app: &AppHandle, scripts: &Path, models: &Path) {
-    let speech = Arc::new(DeviceSpeech::open(scripts, models));
-    tracing::info!(
-        "Speech on this device: {} model(s) offered, kept in {}",
-        speech.models().len(),
-        models.display()
-    );
+    tracing::info!("Speech on this device: models kept in {}", models.display());
+    install_speech(app, DeviceSpeech::open(scripts, models));
+}
+
+/// Manage `speech` on `app`, made by the app (the phone's: `DeviceSpeech::phone`).
+pub fn install_speech(app: &AppHandle, speech: DeviceSpeech) {
+    let speech = Arc::new(speech);
+    tracing::info!("Speech on this device: {} model(s) offered", speech.models().len());
     app.manage(SpeechState { speech });
+}
+
+/// The app came to the front or went to the background (the phone's lifecycle): in the background its models unload
+/// and its calls are refused (`DeviceSpeech::set_foreground`).
+pub fn set_foreground(app: &AppHandle, foreground: bool) {
+    if let Some(state) = app.try_state::<SpeechState>() {
+        state.speech.set_foreground(foreground);
+    }
 }
 
 /// Stop the device's speech with the app: its downloads stop (kept for a resume) and its engine shuts down.
@@ -128,8 +140,9 @@ pub async fn speech_speak(
     .await
 }
 
-/// The device's speech models: `action` `list` (the default), `download` (asked for by the person, with `id`),
-/// `cancel` or `remove` (with `id`). Answers the list after the action ([`models_json`]).
+/// The device's speech models: `action` `list` (the default), `download` (asked for by the person, with `id`; with
+/// `wifiOnly`, on the phone it waits for an unmetered network), `cancel` or `remove` (with `id`). Answers the list after
+/// the action ([`models_json`]).
 #[tauri::command]
 pub async fn speech_models(
     app: AppHandle,
@@ -137,13 +150,14 @@ pub async fn speech_models(
     nonce: Option<String>,
     action: Option<String>,
     id: Option<String>,
+    wifi_only: Option<bool>,
 ) -> Result<Value, String> {
     let speech = shell_speech(&app, &webview, nonce.as_deref())?;
     blocking(move || {
         let id = id.unwrap_or_default();
         match action.as_deref().unwrap_or("list") {
             "list" => {}
-            "download" => speech.download(&id)?,
+            "download" => speech.download(&id, wifi_only.unwrap_or(false))?,
             "cancel" => {
                 speech.cancel(&id);
             }

@@ -3,8 +3,9 @@
 /*
  * moqui.speech: dictation and reading aloud for the apps' shell (plans/Machine-Learning.md §2.10, M9;
  * docs/ui/Desktop-Client.md "Speech"). Each call picks, in order:
- *   1. the device's model: the desktop app's speech on this computer (window.moquiDesktop.speech, the host's
- *      speech_transcribe, speech_speak and speech_models), when a model of the kind is downloaded;
+ *   1. the device's model: the desktop app's speech on this computer, or the Android app's on the phone in a build
+ *      with it (window.moquiDesktop.speech, the host's speech_transcribe, speech_speak and speech_models), when a model
+ *      of the kind is downloaded;
  *   2. the server's speech: its gateway's /llm/v1/audio/transcriptions and /llm/v1/audio/speech (the aliases transcribe
  *      and speak; the app's host adds the account's key as the bearer), when the server's client config says its
  *      gateway is on and takes this account's key, and the server has not refused it this session;
@@ -280,7 +281,9 @@
         maxDictationMs: MAX_DICTATION_MS,
         // the device's models and their changes (the shell's Speech dialog): a download is the person's choice
         models: (refresh) => models(refresh !== false),
-        download: (id) => (host() ? Promise.resolve(host().download(id)).finally(() => models(true)) : Promise.reject(new Error("No speech on this device"))),
+        // options.wifiOnly: on the phone, the download waits for Wi-Fi or another unmetered network (as a map package's)
+        download: (id, options) => (host() ? Promise.resolve(host().download(id, !!(options && options.wifiOnly === true))).finally(() => models(true))
+            : Promise.reject(new Error("No speech on this device"))),
         cancel: (id) => (host() ? Promise.resolve(host().cancel(id)).finally(() => models(true)) : Promise.resolve(null)),
         remove: (id) => (host() ? Promise.resolve(host().remove(id)).finally(() => models(true)) : Promise.resolve(null)),
         // the device has speech in this build

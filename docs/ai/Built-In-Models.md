@@ -56,7 +56,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
-| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. |
+| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder) and `quantize: false` (loaded dense, without the settings' `quantize`). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
 | `notice` | A publisher's request shown with the model (Kyutai's on its voices). |
@@ -78,8 +78,8 @@ pinned revision with only the files its script reads:
 | --- | --- | --- | --- |
 | `qwen3-embedding-0.6b` | `embed` | `qwen3_embed.js` | `task`, `max_tokens` (8192), `batch_tokens` (4096), `dims` |
 | `qwen3-reranker-0.6b` | `classify` | `qwen3_rerank.js` | `task`, `scores_mode`, `max_tokens` (8192), `batch_tokens` (4096) |
-| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights at 8 bits on candle's CPU, a decode step twice as fast with the same transcripts; nothing on a GPU) |
-| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: real time on candle's CPU, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU) |
+| `qwen3-asr-0.6b` | `stt` | `qwen3_asr.js` | `max_new_tokens` (512), `max_chunk_seconds` (30), `context`, `partial_ms` (1000), `stream_max_seconds` (15), `quantize` (q8_0: its linear weights and output head held only at 8 bits on candle's CPU and its token embeddings at bf16, a decode step twice as fast with the same transcripts in about a third of f32's memory; nothing on a GPU) |
+| `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -258,7 +258,10 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    the session lives.
 
 **Weights are shared by every session.** The weight cache keys a load by its files (path, size, modified time and a
-hash of the header), dtype and device, and holds it only while something has it. A session's runtime holds every load
+hash of the header), dtype, device, quantization and prefix (`only`), and holds it only while something has it. A
+quantizing load (`quantize`, candle's CPU) holds its linear weights only at 8 bits and reads each tensor at its first
+use, so it is not shared with a dense load of the same files (plans/Machine-Learning.md D40, in place of D35's one
+shared load). A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
 since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped
@@ -319,7 +322,8 @@ environment name, `moqui_conf__ml__download=auto`):
   call, a user); past either, or after the queue timeout, it is refused as busy. When a thread frees, the modes take turns, and within a mode the caller holding the fewest sessions
   is served, then the one served longest ago.
 - **Admission**, before a load: the model's need (its weights at the dtype it runs in, from the safetensors headers,
-  plus its working memory; only the working memory when the same weights at the same dtype and device are already
+  with `quantize` on candle's CPU as the framework's scripts hold them: linear weights at 8 bits, token and codec tables
+  at the file's dtype, a tied output head at both; plus its working memory; only the working memory when the same weights at the same dtype and device are already
   loaded, since the weight cache shares them for as long as a session of them is loaded) against the free memory less
   what loads under way will take, and `max-memory-mb` less what loaded models hold. A need estimated before a download
   is measured again from the files. Idle models are unloaded to make room; a model that still does not fit is refused
@@ -541,6 +545,37 @@ catalog's settings, `q8_0` on candle's CPU, an AMD Ryzen 9 9900X, 12 cores, Linu
 
 The text came back right in both rounds. A warm read-aloud keeps ahead of its playback, so the shell's pieces play
 without a gap after the first.
+
+## On Android
+
+The Android app built with its `speech` feature (off by default until what it adds to the APK is judged, D40;
+[Mobile-Client, Speech on this device](../ui/Mobile-Client.md#speech-on-this-device)) runs the same engine, catalog
+and store in its own process (`DeviceSpeech::phone`, `phone_config`): the CPU alone, one session thread (a dictation's
+model unloads for a reading's, so both are never in memory), the models held to 60% of the phone's memory (admission
+refuses one over it, as the free memory a phone reports does not count what Android's low-memory killer takes back),
+a model unloaded 2 minutes after its last use, and in the background the engine shut down (a load or call under way
+interrupted) and the allocator's free memory given back to the system (`mallopt(M_PURGE_ALL)`), calls refused there;
+the scripts staged from the app's embedded files and the models in the app's data directory, downloaded only when the
+person agrees, with the choice of unmetered networks only, and a download failed on the network resumed by range a few
+times.
+
+Measured on 2026-12-09 on the moqui-36 emulator with 6 GB of memory (x86_64, Android 16, 4 cores of the same Ryzen 9
+9900X without AVX2 or FMA, so slower than its host and not a phone's figure), offline, through the shell's commands as
+the page calls them (a debug build with `--speech`, its dependencies and moqui-ml optimized as always), the host busy
+with other builds:
+
+| | First call (the model loads) | Warm | Peak resident memory |
+| --- | --- | --- | --- |
+| Dictation: 9.7 s of speech (`fogg16k.wav`) by Qwen3-ASR | 28.0 s (RTF 2.9) | 16.5 s (RTF 1.7) | about 2.4 GB |
+| Read aloud: two sentences (23 words), about 9.5 s of speech, by Qwen3-TTS (`ryan`) | 67.1 s, first audio at 12.5 s | 56.4 s (RTF 5.7), first audio at 2.9 s | about 2.2 GB |
+
+Both transcripts came back right, and both models ran in 6 GB, where before the quantized loads kept only their
+8-bit weights (about 4.6 and 5.1 GB resident) the low-memory killer ended the app as Qwen3-TTS loaded. In the
+background the app's resident memory fell from 2.1 GB to 0.27 GB within seconds; a dictation whose model was loading
+when the app went to the background was refused 1.5 s later and its memory given back. The dictation's step is slower
+here than before the change, as the output head is now multiplied at 8 bits too and this CPU has no AVX2 for candle's
+8-bit kernels (on the desktop's CPU the step went from 21 to 14 ms); a phone's arm64 cores with NEON and dot products
+have them.
 
 ## Hardware
 

@@ -128,3 +128,64 @@ fn a_strided_input_is_made_contiguous() {
         "strided",
     );
 }
+
+/// A few outputs of a layer on the test device (Burn's too): the dense rows selected where the weight is, with the
+/// bias's.
+#[test]
+fn rows_of_a_dense_layer_on_the_test_device() {
+    let layer = on_test(&Linear::dense(random(&[8, 6], 14), Some(random(&[8], 15))));
+    let x = on_test_device(&random(&[2, 6], 16));
+    let all = layer.forward(&x).unwrap();
+    let rows = layer.rows(&[6, 2]).unwrap();
+    assert_eq!(rows.features(), (2, 6));
+    assert!(rows.dense_weight().is_some_and(|w| w.on_device(&test_device())));
+    let picked = rows.forward(&x).unwrap();
+    assert_close(
+        &picked.narrow(1, 0, 1).unwrap(),
+        &all.narrow(1, 6, 1).unwrap(),
+        1e-5,
+        1e-5,
+        "row 6",
+    );
+    assert_close(
+        &picked.narrow(1, 1, 1).unwrap(),
+        &all.narrow(1, 2, 1).unwrap(),
+        1e-5,
+        1e-5,
+        "row 2",
+    );
+    assert!(layer.rows(&[8]).is_err(), "past the last row");
+}
+
+/// candle's f16 form (a GGUF weight with CANDLE_DEQUANTIZE_ALL_F16) keeps its form in its rows: an f32 input gives f32,
+/// as the whole layer does, and the rows' bytes are counted.
+#[test]
+fn rows_of_candles_f16_form_take_an_f32_input() {
+    let w = random(&[8, 32], 17);
+    let f16 = w.to_dtype(DType::F16).unwrap().as_candle().unwrap().clone();
+    let layer = Linear::new(LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(f16))), None);
+    let x = random(&[1, 32], 18);
+    let all = layer.forward(&x).unwrap();
+    let rows = layer.rows(&[7, 0]).unwrap();
+    assert!(matches!(
+        rows.weight,
+        LinearWeight::Quantized(QuantizedWeight(QMatMul::TensorF16(_)))
+    ));
+    assert_eq!(rows.quantized_bytes(), 2 * 32 * 2);
+    let picked = rows.forward(&x).unwrap();
+    assert_eq!(picked.dtype(), DType::F32);
+    assert_close(
+        &picked.narrow(1, 0, 1).unwrap(),
+        &all.narrow(1, 7, 1).unwrap(),
+        1e-6,
+        1e-6,
+        "row 7",
+    );
+    assert_close(
+        &picked.narrow(1, 1, 1).unwrap(),
+        &all.narrow(1, 0, 1).unwrap(),
+        1e-6,
+        1e-6,
+        "row 0",
+    );
+}

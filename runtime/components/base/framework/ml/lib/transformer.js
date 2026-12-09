@@ -22,8 +22,9 @@
 //   prefix), `embed` (the token embeddings' name under it, `embed_tokens`; `null` for a model fed only embeddings),
 //   `attention_chunk` and `fused` come only from the overrides.
 // - `load(sd, settings)`: the layers from a state dict, by the checkpoint's own weight names, with or without the
-//   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is
-//   `lm_head.weight`, or the token embeddings when `tie_word_embeddings`; `null` when neither is there.
+//   `model.` prefix (Qwen3-Embedding has none, Qwen3-Reranker and the causal LMs have it). The output head is an
+//   `nn.Linear` of `lm_head.weight`, or of the token embeddings when `tie_word_embeddings`; `null` when neither is there.
+//   A quantizing load (`quantize`) holds the head at 8 bits and the token embeddings at the file's dtype.
 // - `pad(rows, {pad_id, side})`: token id rows (`Int32Array`s) as one `(batch, seq)` uint32 id tensor and its uint32
 //   attention mask (1 for a token, 0 for padding), left or right padded.
 // - `forward(model, ids, {inputs_embeds, attention_mask, positions, cache, logits_at, vocab_rows, hidden})`: a prefill
@@ -112,7 +113,9 @@ function load(sd, settings) {
     const prefix = s.prefix !== undefined && s.prefix !== null ? s.prefix : sd.has("model.embed_tokens.weight") ? "model." : ""
     const nn = ec.ml.nn
     const eps = {eps: s.rms_norm_eps}
-    const embed = s.embed === null ? null : nn.Embedding(sd, prefix + (s.embed || "embed_tokens"))
+    const embed_name = prefix + (s.embed || "embed_tokens")
+    // the table at the file's dtype in a quantizing load (bf16, half of f32's bytes), its rows given at the load's
+    const embed = s.embed === null ? null : nn.Embedding(sd, embed_name, {hold: "file"})
     const layers = []
     for (let i = 0; i < s.num_hidden_layers; i++) {
         const p = `${prefix}layers.${i}.`
@@ -143,8 +146,8 @@ function load(sd, settings) {
     }
     const norm = nn.RMSNorm(sd, prefix + "norm", eps)
     let lm_head = null
-    if (sd.has("lm_head.weight")) lm_head = sd.get("lm_head.weight")
-    else if (embed && (s.tie_word_embeddings || !s.vocab_size)) lm_head = embed.weight
+    if (sd.has("lm_head.weight")) lm_head = nn.Linear(sd, "lm_head")
+    else if (embed && (s.tie_word_embeddings || !s.vocab_size)) lm_head = nn.Linear(sd, embed_name)
     // The rotary frequencies as transformers makes them, in f32: 1 / theta^(2i / head_dim).
     const inv_freq = ec.ml.keep(
         ec.ml.scope(() => {
@@ -197,9 +200,8 @@ function pick(hidden, at) {
 // Logits of `x (…, hidden)`: every token's, or only the token ids in `rows`.
 function logits(model, x, rows) {
     if (!model.lm_head) throw new Error("transformer.logits: the checkpoint has no output head")
-    let w = model.lm_head
-    if (rows) w = w.index_select(0, ec.ml.tensor(Uint32Array.from(rows)))
-    return ec.ml.F.linear(x, w)
+    const head = rows ? model.lm_head.rows(rows) : model.lm_head
+    return head.forward(x)
 }
 
 function new_cache(model, max_len) {

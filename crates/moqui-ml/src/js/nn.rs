@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
 
-use super::convert::{arg_string, get, get_bool, get_num, opts_at, value_array};
+use super::convert::{arg_string, get, get_bool, get_num, get_string, ints_of, opts_at, value_array};
 use super::functional::{
     conv_apply, conv_transpose_apply, embedding, layer_norm, padding_of, per_dim, rms_norm, ConvArgs,
 };
@@ -32,8 +32,8 @@ use super::weights::{dict_arg, Dict};
 use super::{class, func, getter, Fail, Ml, Res};
 use crate::ops;
 use crate::ops::linear::LinearWeight;
-use crate::tensor::Tensor;
-use crate::weights::Weight;
+use crate::tensor::{DType, Tensor};
+use crate::weights::Hold;
 
 /// The classes of `ec.ml.nn`.
 pub(crate) const CLASSES: &[&str] = &[
@@ -68,6 +68,8 @@ pub(crate) enum Module {
     },
     Embedding {
         weight: Tensor,
+        /// The dtype rows are given at when the table is held at another (`hold: 'file'`).
+        out: Option<DType>,
     },
     LayerNorm {
         weight: Option<Tensor>,
@@ -133,7 +135,7 @@ impl Module {
     fn weight(&self) -> Option<Tensor> {
         match self {
             Module::Linear { dense, .. } => dense.clone(),
-            Module::Conv { weight, .. } | Module::ConvTranspose1d { weight, .. } | Module::Embedding { weight } => {
+            Module::Conv { weight, .. } | Module::ConvTranspose1d { weight, .. } | Module::Embedding { weight, .. } => {
                 Some(weight.clone())
             }
             Module::LayerNorm { weight, .. }
@@ -223,8 +225,29 @@ fn make(s: &mut Scope<'_>, class: &str, d: &Dict, prefix: &str, opts: Option<&Ob
             let args = conv_opts(s, opts, 1, &kernel, true, d.opt("bias")?)?;
             Module::ConvTranspose1d { weight, args }
         }
-        "Embedding" => Module::Embedding {
-            weight: required_weight(d, prefix, class)?,
+        "Embedding" => match get_string(s, opts, "hold")?.as_deref() {
+            // the table as the file holds it (a quantizing load's bf16, half of f32's bytes), rows given at the load's
+            None | Some("load") => Module::Embedding {
+                weight: required_weight(d, prefix, class)?,
+                out: None,
+            },
+            Some("file") if d.has("weight") => {
+                let weight = d.held("weight", Hold::File)?;
+                let out = d.get_dtype("weight")?;
+                Module::Embedding {
+                    out: (out != weight.dtype()).then_some(out),
+                    weight,
+                }
+            }
+            Some("file") => Module::Embedding {
+                weight: required_weight(d, prefix, class)?,
+                out: None,
+            },
+            Some(other) => {
+                return Err(Fail::Type(format!(
+                    "Embedding: hold '{other}' is unknown ('file' or 'load')"
+                )))
+            }
         },
         "LayerNorm" => {
             let weight = d.opt("weight")?;
@@ -363,7 +386,15 @@ fn forward(s: &mut Scope<'_>, ml: &Ml, m: &Module) -> Res<Value> {
             conv_apply(s, &x, weight, args, *n, if *n == 1 { "Conv1d" } else { "Conv2d" })?
         }
         Module::ConvTranspose1d { weight, args } => conv_transpose_apply(s, &x, weight, args)?,
-        Module::Embedding { weight } => embedding(&x, weight)?,
+        Module::Embedding { weight, out } => {
+            let rows = embedding(&x, weight)?;
+            match out {
+                Some(dtype) => rows
+                    .to_dtype(*dtype)
+                    .map_err(|e| crate::Error::op("Embedding", &[("rows", &rows)], e))?,
+                None => rows,
+            }
+        }
         Module::LayerNorm {
             weight,
             bias,
@@ -420,7 +451,7 @@ fn wrap_part(s: &mut Scope<'_>, ml: &Ml, layer: &Layer, t: Tensor) -> Res<Value>
 fn wrap_layer(s: &mut Scope<'_>, d: &Dict, module: Module, proto: &ObjectRef) -> Res<Value> {
     let mut from_dict = HashSet::new();
     for k in d.keys() {
-        if let Ok(Weight::Dense(t)) = d.weight(&k) {
+        for t in d.held_now(&k) {
             from_dict.insert(storage_of(&t).0);
         }
     }
@@ -458,6 +489,36 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef, ba
             None => Ok(Value::Null),
         }
     })?;
+    if let Some(proto) = ml.protos.module("Linear").cloned() {
+        let made = proto.clone();
+        func(context, ml, &proto, "rows", 1, move |s, _| {
+            let m = this_module(s, "Linear.rows")?;
+            let Module::Linear { weight, bias, .. } = &m.module else {
+                return Err(Fail::Type("Linear.rows: the receiver is not a Linear".to_string()));
+            };
+            let arg = s.arg(0);
+            let ids: Vec<u32> = ints_of(s, &arg, "Linear.rows")?
+                .into_iter()
+                .map(|i| u32::try_from(i).map_err(|_| Fail::Type(format!("Linear.rows: row {i} is not an index"))))
+                .collect::<Res<_>>()?;
+            let l = ops::Linear::new(weight.clone(), bias.clone()).rows(&ids)?;
+            let dense = l.dense_weight().cloned();
+            // the rows are the new layer's own, a quantized weight's too
+            let quantized = l.quantized_bytes();
+            let module = Module::Linear {
+                weight: l.weight,
+                dense,
+                bias: l.bias,
+            };
+            let bytes = storages_bytes(module.tensors().iter()) + quantized;
+            let layer = Layer {
+                module,
+                from_dict: HashSet::new(),
+                loaded: false,
+            };
+            Ok(Value::Object(s.new_host_object_sized(layer, Some(&made), bytes)?))
+        })?;
+    }
     for name in CLASSES {
         let name: &'static str = name;
         let Some(proto) = ml.protos.module(name).cloned() else {

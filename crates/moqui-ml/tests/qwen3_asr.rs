@@ -321,6 +321,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
         dir: dir.to_path_buf(),
         files: FILES.iter().map(|f| (*f).to_string()).collect(),
         file_sha256: Vec::new(),
+        file_loads: Vec::new(),
         need: Need {
             weights_bytes: 1 << 20,
             working_bytes: working_mb << 20,

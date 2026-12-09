@@ -15,7 +15,8 @@ publish.workspace = true
 # Android app leaves it out, its USB and Bluetooth radios being the shell's own links (CM10, moqui-mesh's host link).
 # speech: speech to text and text to speech on the device (plans/Machine-Learning.md §2.10, M9, src/speech): the
 # built-in engine (moqui-ml, which brings the script engine) running the framework's model scripts the app carries, its
-# models in a directory the app gives (the desktop's node's store). Off by default; the desktop app turns it on (Android later, D40).
+# models in a directory the app gives (the desktop's node's store). Off by default; the desktop app turns it on, and the
+# Android app with its own `speech` feature, itself off until its APK's size is judged (D40).
 [features]
 mesh = ["dep:moqui-mesh", "moqui-mesh/tcp", "dep:hmac"]
 mesh-serial = ["mesh", "moqui-mesh/serial"]

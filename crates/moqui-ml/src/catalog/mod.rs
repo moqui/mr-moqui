@@ -50,7 +50,9 @@
 //!   `hf download --local-dir` lays it out), its SHA-256 (lower case hex) and size in bytes. Its `url` is given, or
 //!   made from `repository` and `revision` as `https://huggingface.co/<repository>/resolve/<revision>/<path>`; the
 //!   revision is then a 40-hex commit, never a branch. Only safetensors, GGUF and small JSON or text files (the
-//!   tokenizer's, the configs, `merges.txt`, a chat template): a pickle is refused (it is code).
+//!   tokenizer's, the configs, `merges.txt`, a chat template): a pickle is refused (it is code). A weight file may say
+//!   how its script loads it, for the memory need: `only` (the tensors under a name prefix) and `quantize: false`
+//!   (dense, without the entry's `quantize`).
 //! - **`licence`** (`code`, `weights`), **`attribution`** (the credit the licence asks for) and an optional
 //!   **`notice`** (a publisher's request shown with the model) are required reading before a download.
 //! - **`languages`**, **`voices`** (`id`, optional `name`, `language`, `gender`), and for an embedder **`embedding`**
@@ -115,6 +117,36 @@ pub struct ModelFile {
     /// Lower case hex.
     pub sha256: String,
     pub size: u64,
+    /// How the script loads it, for the memory need.
+    #[serde(default, flatten)]
+    pub load: FileLoad,
+}
+
+/// How a model's script loads one of its weight files, for the memory need (store/need.rs): the tensors under `only`,
+/// and with the entry's `quantize` unless `quantize` is false.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileLoad {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<String>,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub quantize: bool,
+}
+
+impl Default for FileLoad {
+    fn default() -> Self {
+        FileLoad {
+            only: None,
+            quantize: true,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +367,10 @@ struct RawFile {
     url: Option<String>,
     sha256: String,
     size: u64,
+    #[serde(default)]
+    only: Option<String>,
+    #[serde(default = "yes")]
+    quantize: bool,
 }
 
 /// The working memory assumed when an entry gives none.
@@ -391,11 +427,19 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
                 ))
             }
         };
+        let weights = matches!(extension(&file.path).as_str(), "safetensors" | "gguf");
+        if !weights && (file.only.is_some() || !file.quantize) {
+            return Err(format!("file '{}': only and quantize are for a weight file", file.path));
+        }
         files.push(ModelFile {
             path: file.path,
             url,
             sha256: file.sha256,
             size: file.size,
+            load: FileLoad {
+                only: file.only,
+                quantize: file.quantize,
+            },
         });
     }
     if raw.licence.code.trim().is_empty() || raw.licence.weights.trim().is_empty() {

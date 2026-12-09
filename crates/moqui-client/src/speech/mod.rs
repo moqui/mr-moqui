@@ -30,6 +30,16 @@
 //!   catalog sets them (Qwen3-ASR and Qwen3-TTS at `q8_0` on candle's CPU; on macOS Metal where `auto` picks it).
 //! - **Calls**: [`DeviceSpeech::transcribe`] takes 16 kHz mono samples and answers the text; [`DeviceSpeech::speak`]
 //!   answers 24 kHz mono samples, which [`wav16`] makes a WAV for the page. The first present model of the mode is used.
+//! - **On the phone** ([`DeviceSpeech::phone`], the Android app's build with speech, [`phone_config`]): the CPU alone,
+//!   one model loaded at a time within [`PHONE_MEMORY_PERCENT`] of the phone's memory, unloaded after
+//!   [`PHONE_IDLE_UNLOAD_MINUTES`], and only while the app is in front ([`DeviceSpeech::set_foreground`]: in the
+//!   background the engine shuts down, a load or call under way interrupted, the allocator's free memory given back to
+//!   the system, and calls are refused). A download the person keeps to unmetered networks waits, and pauses with what
+//!   arrived kept, while the phone's [`Network`] says the network is metered (the map packages' choice,
+//!   docs/ui/Mobile-Client.md); "now" switches one waiting or under way to any network.
+//! - **Downloads** that fail on the network (a cut, a timeout, a server error) go on from where they stopped, by range,
+//!   up to [`DOWNLOAD_RETRIES`] times with a growing wait; a refusal (a 4xx answer) or a file that does not match ends
+//!   one as failed.
 
 mod fetch;
 
@@ -44,6 +54,7 @@ use moqui_ml::device::DeviceKind;
 use moqui_ml::session::{
     Chunk, Engine, EngineConfig, EngineHooks, Event, ModelSpec, Pcm, Request, Response, SessionError,
 };
+use moqui_ml::store::need::HeldOn;
 use moqui_ml::store::{Fetch, Status, Store};
 use serde::Serialize;
 
@@ -63,18 +74,73 @@ pub const SPEAK_RATE: u32 = 24_000;
 /// The caller every session is opened for: the person on this device.
 const CALLER: &str = "device";
 
+/// How often a download kept to unmetered networks asks the [`Network`] again: while it waits, and while it runs.
+const NETWORK_CHECK: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(2)
+};
+
+/// How many times a download that failed on the network goes on from where it stopped before it is failed.
+pub const DOWNLOAD_RETRIES: usize = 4;
+/// The wait before each retry; an attempt that got bytes starts the count again.
+const RETRY_WAITS: [Duration; DOWNLOAD_RETRIES] = if cfg!(test) {
+    [Duration::from_millis(20); DOWNLOAD_RETRIES]
+} else {
+    [
+        Duration::from_secs(5),
+        Duration::from_secs(20),
+        Duration::from_secs(60),
+        Duration::from_secs(120),
+    ]
+};
+
+/// On the phone a model is unloaded this soon after its last use (the desktop keeps one [`IDLE_UNLOAD_MINUTES`]).
+pub const PHONE_IDLE_UNLOAD_MINUTES: u64 = 2;
+/// The share of the phone's memory the models may hold: admission refuses a model over it, as the free memory a phone
+/// reports does not count what Android's low-memory killer would take back. Qwen3-TTS at q8_0 asks about 3.2 GB (its
+/// 1.7 GB of weights and the catalog's 1.5 GB of working memory; about 2.6 GB resident at its peak), so 60% lets a 6 GB
+/// phone read aloud, where 40% would refuse it below 10 GB.
+pub const PHONE_MEMORY_PERCENT: u64 = 60;
+
 /// A download under way or ended, by model id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase", tag = "state")]
 pub enum DownloadState {
-    Downloading { done: u64, total: u64 },
-    Failed { message: String },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+    /// Kept to unmetered networks, on a metered one: it goes on when the network is not.
+    Waiting {
+        done: u64,
+        total: u64,
+    },
+    Failed {
+        message: String,
+    },
     Cancelled,
+}
+
+impl DownloadState {
+    /// Downloading, or waiting to go on: not ended.
+    fn under_way(&self) -> bool {
+        matches!(self, Self::Downloading { .. } | Self::Waiting { .. })
+    }
 }
 
 struct Download {
     state: DownloadState,
     stop: Arc<AtomicBool>,
+    /// Kept to unmetered networks: the person's latest choice, which a download under way reads as it goes.
+    unmetered_only: Arc<AtomicBool>,
+}
+
+/// What the device says of its network, for a download kept to unmetered networks (the phone's: Android's
+/// `ConnectivityManager`).
+pub trait Network: Send + Sync {
+    /// Whether the network now is metered, or there is none: a large download should wait.
+    fn metered(&self) -> bool;
 }
 
 /// A speech model of the catalog as the page sees it: never a path.
@@ -88,7 +154,7 @@ pub struct ModelInfo {
     pub description: Option<String>,
     /// The bytes of its files.
     pub bytes: u64,
-    /// `missing`, `partial`, `present`, `downloading`, `failed` or `cancelled`.
+    /// `missing`, `partial`, `present`, `downloading`, `waiting` (for an unmetered network), `failed` or `cancelled`.
     pub state: &'static str,
     /// Bytes on the device of a partial model, or fetched by a download under way.
     pub done: u64,
@@ -135,8 +201,14 @@ pub struct DeviceSpeech {
     hooks: EngineHooks,
     fetch: Arc<dyn Fetch + Send + Sync>,
     engine: Mutex<Option<Engine>>,
+    /// The engine a move to the background shut down, still ending its sessions' threads: the next engine waits for it.
+    stopping: Mutex<Option<std::thread::JoinHandle<()>>>,
     shut: AtomicBool,
+    /// The app is in the background (the phone's): calls are refused and no engine runs.
+    background: AtomicBool,
     downloads: Mutex<HashMap<String, Download>>,
+    /// The phone's network, for a download kept to unmetered networks; none on the desktop.
+    network: Mutex<Option<Arc<dyn Network>>>,
 }
 
 impl std::fmt::Debug for DeviceSpeech {
@@ -162,6 +234,25 @@ pub fn device_config(models: &Path) -> EngineConfig {
     }
 }
 
+/// The engine's settings on a phone (plans/Machine-Learning.md §2.10): [`device_config`] on the CPU alone, whatever a
+/// GPU the build might find; one session (a dictation's model unloads for a reading's, never both in memory); the
+/// models held to [`phone_memory_mb`] of the phone's memory; unloaded after [`PHONE_IDLE_UNLOAD_MINUTES`].
+pub fn phone_config(models: &Path) -> EngineConfig {
+    EngineConfig {
+        device: DeviceKind::Cpu,
+        max_concurrent: 1,
+        max_memory_mb: phone_memory_mb(moqui_ml::hardware::memory().total_bytes),
+        idle_unload_minutes: PHONE_IDLE_UNLOAD_MINUTES,
+        ..device_config(models)
+    }
+}
+
+/// [`PHONE_MEMORY_PERCENT`] of a phone's `total_bytes` of memory in MiB (Android's `totalMem`, the kernel's
+/// `MemTotal`); 0, no limit beyond the free memory, when it is not known.
+pub fn phone_memory_mb(total_bytes: Option<u64>) -> u64 {
+    total_bytes.map_or(0, |total| total / 100 * PHONE_MEMORY_PERCENT / (1024 * 1024))
+}
+
 impl DeviceSpeech {
     /// The device's speech: the scripts and catalog in `scripts` (the framework's `ml/`), the models in `models`,
     /// downloads over this crate's HTTP client. A catalog that does not read is logged, and no model is offered.
@@ -172,6 +263,24 @@ impl DeviceSpeech {
             EngineHooks::default(),
             Arc::new(HttpFetch::default()),
         )
+    }
+
+    /// The phone's speech ([`DeviceSpeech::open`] with [`phone_config`]): the CPU alone, and the downloads kept to
+    /// unmetered networks asking `network`.
+    pub fn phone(scripts: &Path, models: &Path, network: Arc<dyn Network>) -> DeviceSpeech {
+        let speech = DeviceSpeech::with(
+            scripts,
+            phone_config(models),
+            EngineHooks::default(),
+            Arc::new(HttpFetch::default()),
+        );
+        speech.set_network(network);
+        speech
+    }
+
+    /// The network a download kept to unmetered networks asks (the phone's).
+    pub fn set_network(&self, network: Arc<dyn Network>) {
+        *moqui_lib::sync::lock(&self.network) = Some(network);
     }
 
     /// [`DeviceSpeech::open`] with the engine's settings and hooks and the downloads' fetch given (tests).
@@ -192,8 +301,11 @@ impl DeviceSpeech {
             hooks,
             fetch,
             engine: Mutex::new(None),
+            stopping: Mutex::new(None),
             shut: AtomicBool::new(false),
+            background: AtomicBool::new(false),
             downloads: Mutex::new(HashMap::new()),
+            network: Mutex::new(None),
         }
     }
 
@@ -217,6 +329,10 @@ impl DeviceSpeech {
                 match downloads.get(&entry.id).map(|download| &download.state) {
                     Some(DownloadState::Downloading { done: fetched, .. }) => {
                         state = "downloading";
+                        done = (*fetched).max(done);
+                    }
+                    Some(DownloadState::Waiting { done: fetched, .. }) => {
+                        state = "waiting";
                         done = (*fetched).max(done);
                     }
                     Some(DownloadState::Failed { message: why }) if state != "present" => {
@@ -251,10 +367,9 @@ impl DeviceSpeech {
         let downloads = moqui_lib::sync::lock(&self.downloads);
         self.catalog.models.iter().find(|entry| {
             entry.mode == mode
-                && !matches!(
-                    downloads.get(&entry.id).map(|download| &download.state),
-                    Some(DownloadState::Downloading { .. })
-                )
+                && !downloads
+                    .get(&entry.id)
+                    .is_some_and(|download| download.state.under_way())
                 && self.store.status(entry) == Status::Present
         })
     }
@@ -358,11 +473,18 @@ impl DeviceSpeech {
         request: Request,
         on_chunk: &mut dyn FnMut(Chunk) -> bool,
     ) -> Result<Response, String> {
+        if self.background.load(Ordering::SeqCst) {
+            return Err(IN_BACKGROUND.to_string());
+        }
         let engine = self.engine()?;
         let spec = self.spec(entry, &engine)?;
-        let session = engine
-            .open(&spec, CALLER, serde_json::Value::Null)
-            .map_err(|error| said(&error))?;
+        let opened = engine.open(&spec, CALLER, serde_json::Value::Null);
+        // the app went to the background while the model loaded: the move shut this engine down (the load interrupted),
+        // or the load ended just before; either way the call goes no further
+        if self.background.load(Ordering::SeqCst) {
+            return Err(IN_BACKGROUND.to_string());
+        }
+        let session = opened.map_err(|error| said(&error))?;
         let pending = session.send(request);
         let mut result = None;
         for event in pending {
@@ -375,18 +497,33 @@ impl DeviceSpeech {
                 Event::Done(done) => result = Some(done),
             }
         }
+        drop(session);
+        // a call the move to the background interrupted (its engine shut down) says so, not the engine's words
+        if self.background.load(Ordering::SeqCst) && !matches!(result, Some(Ok(_))) {
+            return Err(IN_BACKGROUND.to_string());
+        }
         match result {
             Some(done) => done.map_err(|error| said(&error)),
             None => Err(format!("The model {} ended without an answer", entry.id)),
         }
     }
 
-    /// The engine, made at the first call. `shut` is read under the engine's lock, which [`Self::shutdown`] takes after
-    /// setting it, so no engine is made after the shutdown took the last one.
+    /// The engine, made at the first call in front. `shut` and `background` are read under the engine's lock, which
+    /// [`Self::shutdown`] and [`Self::set_foreground`] take after setting them, so no engine is made after either took
+    /// the last one. A new engine first waits for one a move to the background is still shutting down, so two never
+    /// hold models at once.
     fn engine(&self) -> Result<Engine, String> {
         let mut engine = moqui_lib::sync::lock(&self.engine);
         if self.shut.load(Ordering::SeqCst) {
             return Err("Speech on this device has stopped".to_string());
+        }
+        if self.background.load(Ordering::SeqCst) {
+            return Err(IN_BACKGROUND.to_string());
+        }
+        if engine.is_none() {
+            if let Some(stopping) = moqui_lib::sync::lock(&self.stopping).take() {
+                let _ = stopping.join();
+            }
         }
         Ok(engine
             .get_or_insert_with(|| Engine::new(self.config.clone(), self.hooks.clone()))
@@ -396,38 +533,43 @@ impl DeviceSpeech {
     /// How the engine runs `entry`: its script in the framework's `ml/`, its files in the store.
     fn spec(&self, entry: &CatalogEntry, engine: &Engine) -> Result<ModelSpec, String> {
         let script = script_of(&self.scripts, &entry.script)?;
-        let cpu = moqui_ml::device::device(engine.config().engine, engine.config().device)
-            .map_or(true, |device| device.is_cpu());
-        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, cpu).map_err(|error| error.to_string())?;
+        let on = HeldOn::on(engine.config().engine, engine.config().device);
+        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, on).map_err(|error| error.to_string())?;
         spec.lib_roots = vec![self.scripts.clone()];
         Ok(spec)
     }
 
     /// Download model `id`'s files on a thread of their own: asked for by the person, never at first use. Its state
-    /// is in [`Self::models`]; a download of it already under way goes on.
+    /// is in [`Self::models`]; a download of it already under way goes on, taking this `unmetered_only` (so "now"
+    /// starts one that was waiting for an unmetered network). With `unmetered_only` (the phone's choice), while the
+    /// [`Network`] says the network is metered it waits, and one under way pauses with what arrived kept.
     ///
     /// # Errors
     ///
     /// No speech model `id`, a cancelled download of it still stopping, or the thread did not start.
-    pub fn download(self: &Arc<Self>, id: &str) -> Result<(), String> {
+    pub fn download(self: &Arc<Self>, id: &str, unmetered_only: bool) -> Result<(), String> {
         let entry = self
             .catalog
             .get(id)
             .cloned()
             .ok_or_else(|| format!("No speech model {id}"))?;
-        let stop = {
+        // only where the device can tell: the desktop has no Network, and its download never waits
+        let network = moqui_lib::sync::lock(&self.network).clone();
+        let (stop, only) = {
             let mut downloads = moqui_lib::sync::lock(&self.downloads);
             if let Some(download) = downloads.get(id) {
-                if matches!(download.state, DownloadState::Downloading { .. }) {
+                if download.state.under_way() {
                     if download.stop.load(Ordering::SeqCst) {
                         return Err(
                             "The model's last download is still stopping; download it again in a moment".to_string(),
                         );
                     }
+                    download.unmetered_only.store(unmetered_only, Ordering::SeqCst);
                     return Ok(());
                 }
             }
             let stop = Arc::new(AtomicBool::new(false));
+            let only = Arc::new(AtomicBool::new(unmetered_only));
             downloads.insert(
                 id.to_string(),
                 Download {
@@ -436,14 +578,18 @@ impl DeviceSpeech {
                         total: entry.download_bytes(),
                     },
                     stop: Arc::clone(&stop),
+                    unmetered_only: Arc::clone(&only),
                 },
             );
-            stop
+            (stop, only)
         };
         let speech = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name("speech-model-download".to_string())
-            .spawn(move || speech.run_download(&entry, &stop));
+            .spawn(move || {
+                let kept = network.as_deref().map(|network| Kept { network, only: &only });
+                speech.run_download(&entry, &stop, kept.as_ref());
+            });
         if let Err(error) = started {
             moqui_lib::sync::lock(&self.downloads).remove(id);
             return Err(format!("The download did not start: {error}"));
@@ -451,20 +597,131 @@ impl DeviceSpeech {
         Ok(())
     }
 
-    fn run_download(&self, entry: &CatalogEntry, stop: &AtomicBool) {
-        let mut progress = |progress: &moqui_ml::store::Progress| {
-            if let Some(download) = moqui_lib::sync::lock(&self.downloads).get_mut(&entry.id) {
-                if let DownloadState::Downloading { done, total } = &mut download.state {
-                    // the bytes already there count as done: the progress is of what this fetch gets
-                    *total = entry.download_bytes();
-                    *done = entry.download_bytes().saturating_sub(progress.total) + progress.done;
+    /// Whether the download by `stop` is to end: cancelled, or the speech shut down.
+    fn stopping(&self, stop: &AtomicBool) -> bool {
+        stop.load(Ordering::SeqCst) || self.shut.load(Ordering::SeqCst)
+    }
+
+    /// Set the download of `id` to `waiting` (true) or `downloading`, its bytes kept.
+    fn set_waiting(&self, id: &str, waiting: bool) {
+        if let Some(download) = moqui_lib::sync::lock(&self.downloads).get_mut(id) {
+            let (DownloadState::Downloading { done, total } | DownloadState::Waiting { done, total }) = download.state
+            else {
+                return;
+            };
+            download.state = if waiting {
+                DownloadState::Waiting { done, total }
+            } else {
+                DownloadState::Downloading { done, total }
+            };
+        }
+    }
+
+    /// Wait while the download is kept to unmetered networks and `kept`'s network says it is metered, as `waiting`,
+    /// asking it every [`NETWORK_CHECK`] (and the person's choice more often): whether the download may go on (false:
+    /// it was cancelled or the speech shut down meanwhile).
+    fn wait_unmetered(&self, entry: &CatalogEntry, stop: &AtomicBool, kept: &Kept<'_>) -> bool {
+        let mut told = false;
+        while kept.metered() {
+            if !told {
+                tracing::info!(
+                    "The speech model {}'s download waits for an unmetered network",
+                    entry.id
+                );
+                self.set_waiting(&entry.id, true);
+                told = true;
+            }
+            let until = Instant::now() + NETWORK_CHECK;
+            while Instant::now() < until && kept.only() {
+                if self.stopping(stop) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        self.set_waiting(&entry.id, false);
+        !self.stopping(stop)
+    }
+
+    /// Wait `wait` before a retry, unless the download is stopped meanwhile: whether it may go on.
+    fn wait_retry(&self, stop: &AtomicBool, wait: Duration) -> bool {
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            if self.stopping(stop) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10).min(wait));
+        }
+        !self.stopping(stop)
+    }
+
+    fn run_download(&self, entry: &CatalogEntry, stop: &AtomicBool, kept: Option<&Kept<'_>>) {
+        let mut retries = 0;
+        let fetched = loop {
+            if let Some(kept) = kept {
+                if !self.wait_unmetered(entry, stop, kept) {
+                    break Ok(Err(moqui_ml::store::StoreError::Cancelled { id: entry.id.clone() }));
                 }
             }
-            !stop.load(Ordering::SeqCst) && !self.shut.load(Ordering::SeqCst)
+            // a metered network seen while it runs pauses it (the store keeps what arrived) and it waits again
+            let mut metered = false;
+            let mut got = false;
+            let mut checked = Instant::now();
+            let mut progress = |progress: &moqui_ml::store::Progress| {
+                got |= progress.file_done > 0;
+                if let Some(download) = moqui_lib::sync::lock(&self.downloads).get_mut(&entry.id) {
+                    if let DownloadState::Downloading { done, total } = &mut download.state {
+                        // the bytes already there count as done: the progress is of what this fetch gets
+                        *total = entry.download_bytes();
+                        *done = entry.download_bytes().saturating_sub(progress.total) + progress.done;
+                    }
+                }
+                if let Some(kept) = kept {
+                    if checked.elapsed() >= NETWORK_CHECK {
+                        checked = Instant::now();
+                        metered = kept.metered();
+                    }
+                }
+                !metered && !self.stopping(stop)
+            };
+            let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.store.fetch(entry, self.fetch.as_ref(), &mut progress)
+            }));
+            if self.stopping(stop) {
+                break fetched;
+            }
+            let Ok(Err(error)) = &fetched else {
+                break fetched;
+            };
+            // paused for a metered network, or cut as Wi-Fi went (a failed request, a metered network now): it waits
+            let cut = kept.is_some_and(|kept| match error {
+                moqui_ml::store::StoreError::Cancelled { .. } => metered,
+                moqui_ml::store::StoreError::Fetch { .. } => kept.metered(),
+                _ => false,
+            });
+            if cut {
+                continue;
+            }
+            // failed on the network: again from where it stopped, a few times, waiting longer each time (a frozen app's
+            // download comes back to a dead connection)
+            if let moqui_ml::store::StoreError::Fetch { message, .. } = error {
+                if got {
+                    retries = 0;
+                }
+                if retries < DOWNLOAD_RETRIES && !fetch::refused(message) {
+                    tracing::info!(
+                        "The speech model {}'s download goes on after a failure ({}): {message}",
+                        entry.id,
+                        retries + 1
+                    );
+                    if self.wait_retry(stop, RETRY_WAITS[retries]) {
+                        retries += 1;
+                        continue;
+                    }
+                }
+            }
+            break fetched;
         };
-        let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.store.fetch(entry, self.fetch.as_ref(), &mut progress)
-        }));
         let state = match fetched {
             Ok(Ok(())) => None,
             Ok(Err(moqui_ml::store::StoreError::Cancelled { .. })) => Some(DownloadState::Cancelled),
@@ -498,7 +755,7 @@ impl DeviceSpeech {
     pub fn cancel(&self, id: &str) -> bool {
         moqui_lib::sync::lock(&self.downloads)
             .get(id)
-            .filter(|download| matches!(download.state, DownloadState::Downloading { .. }))
+            .filter(|download| download.state.under_way())
             .is_some_and(|download| {
                 download.stop.store(true, Ordering::SeqCst);
                 true
@@ -522,11 +779,19 @@ impl DeviceSpeech {
         if self.cancel(id) {
             return Err("The model's download is stopping; remove it again in a moment".to_string());
         }
-        if let Some(engine) = moqui_lib::sync::lock(&self.engine).as_ref() {
-            if engine.loaded().iter().any(|model| model.id == id && model.busy > 0) {
+        let engine = moqui_lib::sync::lock(&self.engine).clone();
+        if let Some(engine) = engine {
+            // a session its call just let go is still resetting its model: a short wait for it, not a refusal
+            let busy = || engine.loaded().iter().any(|model| model.id == id && model.busy > 0);
+            let until = Instant::now() + RELEASE_WAIT;
+            while busy() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if busy() {
                 return Err("The model is in use; remove it again when its dictation or reading ends".to_string());
             }
             engine.unload(id);
+            release_memory();
         }
         moqui_lib::sync::lock(&self.downloads).remove(id);
         let dir = self.store.model_dir(id).map_err(|error| error.to_string())?;
@@ -567,7 +832,92 @@ impl DeviceSpeech {
             engine.shutdown();
         }
     }
+
+    /// The app came to the front (`true`) or went to the background (the phone's lifecycle, plans/Machine-Learning.md
+    /// §2.10: its models run while it is in front). In the background the engine shuts down on a thread of its own (the
+    /// lifecycle runs on the app's main thread): a model loading, a dictation and a reading under way are interrupted,
+    /// every model unloads, and the allocator gives the freed memory back to the system ([`release_memory`]); later
+    /// calls are refused until the app is in front again, when the next call makes a new engine. Downloads go on.
+    pub fn set_foreground(&self, foreground: bool) {
+        self.background.store(!foreground, Ordering::SeqCst);
+        if foreground {
+            return;
+        }
+        let Some(engine) = moqui_lib::sync::lock(&self.engine).take() else {
+            return;
+        };
+        let spawned = std::thread::Builder::new()
+            .name("speech-background".to_string())
+            .spawn(move || {
+                engine.shutdown();
+                drop(engine);
+                release_memory();
+            });
+        match spawned {
+            Ok(handle) => {
+                let earlier = moqui_lib::sync::lock(&self.stopping).replace(handle);
+                // one an earlier move started has ended or ends by itself; it is not waited for here
+                drop(earlier);
+            }
+            Err(error) => tracing::warn!("The speech engine was not shut down in the background: {error}"),
+        }
+    }
+
+    /// Wait for the engine a move to the background is shutting down (tests).
+    #[cfg(test)]
+    fn wait_stopped(&self) {
+        if let Some(stopping) = moqui_lib::sync::lock(&self.stopping).take() {
+            let _ = stopping.join();
+        }
+    }
 }
+
+/// Give the memory the allocator holds free back to the system, after the models unloaded (Android's Scudo keeps freed
+/// pages and large blocks cached, so an app's resident memory need not drop when its models go): `mallopt(M_PURGE_ALL)`
+/// from Android 14, else `M_PURGE`. Elsewhere nothing: glibc and macOS give large blocks back as they are freed.
+pub fn release_memory() {
+    #[cfg(target_os = "android")]
+    {
+        // bionic's <malloc.h>
+        const M_PURGE: std::ffi::c_int = -101;
+        const M_PURGE_ALL: std::ffi::c_int = -104;
+        extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: mallopt takes plain integers; an option the platform does not know answers 0 and changes nothing
+        let purged = unsafe { mallopt(M_PURGE_ALL, 0) == 1 || mallopt(M_PURGE, 0) == 1 };
+        if !purged {
+            tracing::info!("The allocator did not give the speech models' memory back to the system");
+        }
+    }
+}
+
+/// A download kept to unmetered networks: the device's network and the person's choice, which "now" changes.
+struct Kept<'a> {
+    network: &'a dyn Network,
+    only: &'a AtomicBool,
+}
+
+impl Kept<'_> {
+    fn only(&self) -> bool {
+        self.only.load(Ordering::SeqCst)
+    }
+
+    /// Whether the download is to wait: kept to unmetered networks, on a metered one.
+    fn metered(&self) -> bool {
+        self.only() && self.network.metered()
+    }
+}
+
+/// The longest [`DeviceSpeech::remove`] waits for a session its call just let go to finish resetting its model.
+const RELEASE_WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(2)
+};
+
+/// A call while the app is in the background ([`DeviceSpeech::set_foreground`]).
+const IN_BACKGROUND: &str = "Speech on this device runs only while the app is open";
 
 /// The speech models of the framework's `ml/catalog.json` in `scripts`; an entry of another mode or script is left out.
 fn read_catalog(scripts: &Path) -> Catalog {

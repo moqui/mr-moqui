@@ -2261,6 +2261,8 @@ interface MoquiMlStateDict {
     readonly format: "safetensors" | "gguf" | "tensors";
     readonly dtype: string;
     readonly device: string;
+    /** The quantization the load makes of its linear weights (`q8_0` on candle's CPU); `null` elsewhere. */
+    readonly quantize: "q8_0" | null;
     get(name: string): MoquiTensor;
     has(name: string): boolean;
     is_quantized(name: string): boolean;
@@ -2314,6 +2316,11 @@ interface MoquiMlModule {
     forward(x: MoquiTensor): MoquiTensor;
 }
 
+interface MoquiMlLinear extends MoquiMlModule {
+    /** The Linear of only the outputs `ids` (a vocabulary's few rows of an output head); a quantized weight's rows as they are. */
+    rows(ids: MoquiMlNumberList): MoquiMlLinear;
+}
+
 interface MoquiMlLSTM {
     forward(x: MoquiTensor, state?: [MoquiTensor, MoquiTensor]): [MoquiTensor, [MoquiTensor, MoquiTensor]];
 }
@@ -2365,11 +2372,12 @@ interface MoquiMlModuleClass<O, M = MoquiMlModule> {
 }
 
 interface MoquiMlNN {
-    Linear: MoquiMlModuleClass<{}>;
+    Linear: MoquiMlModuleClass<{}, MoquiMlLinear>;
     Conv1d: MoquiMlModuleClass<MoquiMlConvOptions>;
     Conv2d: MoquiMlModuleClass<MoquiMlConvOptions>;
     ConvTranspose1d: MoquiMlModuleClass<MoquiMlConvOptions>;
-    Embedding: MoquiMlModuleClass<{}>;
+    /** `hold: 'file'`: a quantizing load's table at the file's dtype, its rows given at the load's. */
+    Embedding: MoquiMlModuleClass<{ hold?: "file" | "load" }>;
     LayerNorm: MoquiMlModuleClass<{ eps?: number }>;
     RMSNorm: MoquiMlModuleClass<{ eps?: number }>;
     GroupNorm: MoquiMlModuleClass<{ num_groups: number; eps?: number }>;
@@ -2493,7 +2501,7 @@ interface MoquiMl {
     devices(): { name: string; kind: string; default: boolean; compiles: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
-    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0" }): MoquiMlStateDict;
+    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0"; only?: string }): MoquiMlStateDict;
     /** A state dict of tensors (tests, derived weights). */
     state_dict(tensors: Record<string, MoquiTensor>): MoquiMlStateDict;
     /** A shared library of the model scripts (`lib/transformer.js`): its value, run once per runtime. */
