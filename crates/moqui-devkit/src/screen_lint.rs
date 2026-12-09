@@ -301,6 +301,9 @@ pub struct FileReport {
     /// ([`crate::shortcut_lint::across`]) for a key a screen above it on the same page has.
     pub(crate) screen_keys: Vec<(char, u32)>,
     pub(crate) subscreen_locations: Vec<String>,
+    /// It draws its subscreens in itself (`subscreens-active`, `subscreens-panel`), and it is drawn alone (`standalone`).
+    pub(crate) draws_subscreens: bool,
+    pub(crate) standalone: bool,
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
@@ -708,6 +711,8 @@ pub(crate) fn across_files(files: &mut [FileReport]) {
                 path: &file.path,
                 keys: &file.screen_keys,
                 subscreens: &file.subscreen_locations,
+                draws_subscreens: file.draws_subscreens,
+                standalone: file.standalone,
             })
             .collect();
         crate::shortcut_lint::across(&keys)
@@ -772,6 +777,8 @@ fn scan_screen_text(
     if root.has_name("screen") {
         file.screen_keys = crate::shortcut_lint::screen_keys(&root);
         file.subscreen_locations = crate::shortcut_lint::subscreen_locations(&root);
+        file.draws_subscreens = crate::shortcut_lint::draws_subscreens(&root);
+        file.standalone = root.attribute_is("standalone", "true");
     }
     // a template's sections are included into screens, which render its browser-only parts in place: they go on the TUI
     // worklist as its own (no includer's file holds them); its anchors are its includers'

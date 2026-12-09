@@ -89,13 +89,14 @@ fn a_key_a_screen_above_on_the_page_has_is_reported_across_files() {
     write(
         "App.xml",
         r#"<screen><subscreens><subscreens-item name="Shared" location="component://app/screen/Shared.xml"/></subscreens>
-<widgets><link url="home" text="Home" shortcut="m"/></widgets></screen>"#,
+<widgets><link url="home" text="Home" shortcut="m"/><subscreens-active/></widgets></screen>"#,
     );
     write(
         "App/Order.xml",
         r#"<screen><widgets>
     <link url="hold" text="Hold" shortcut="h"/>
     <container-dialog id="EditDialog" button-text="Edit" shortcut="d"><label text="x"/></container-dialog>
+    <subscreens-panel id="OrderTabs" type="tab"/>
 </widgets></screen>"#,
     );
     write(
@@ -113,6 +114,20 @@ fn a_key_a_screen_above_on_the_page_has_is_reported_across_files() {
     write(
         "Shared.xml",
         r#"<screen><widgets><link url="x" text="Mine" shortcut="m"/></widgets></screen>"#,
+    );
+    // drawn alone: its own keys only; and a screen whose parent draws no subscreens (a dialog's screen) is alone too
+    write(
+        "App/Order/Print.xml",
+        r#"<screen standalone="true"><widgets><link url="p" text="Hold print" shortcut="h"/></widgets></screen>"#,
+    );
+    std::fs::create_dir_all(screen.join("App/Dialogs")).unwrap();
+    write(
+        "App/Dialogs.xml",
+        r#"<screen><widgets><link url="d" text="Dialogs" shortcut="q"/></widgets></screen>"#,
+    );
+    write(
+        "App/Dialogs/Pick.xml",
+        r#"<screen><widgets><link url="q" text="Quick" shortcut="q"/></widgets></screen>"#,
     );
     let report = crate::screen_lint::lint_screens(std::slice::from_ref(&screen)).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
