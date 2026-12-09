@@ -15,7 +15,8 @@
 //! Critical errors and kill switches (plan 16 §1).
 //!
 //! - [`ErrorRecord`]: the one error shape of §1.2, with a closed [`ErrorClass`] list.
-//! - [`set_switch`] and [`clear_switch`]: the `AgentKillSwitch` rows of §1.3. Only an [`Actor::Operator`] or the
+//! - [`set_switch`] and [`clear_switch`]: the `AgentKillSwitch` rows of §1.3. Each change appends an
+//!   `ops.switch.set` or `ops.switch.clear` event with actor, reason and generation to the [`crate::audit`] chain. Only an [`Actor::Operator`] or the
 //!   [`Actor::IncidentService`] can change them. An agent actor gets [`OpsRefusal::NotAuthorized`].
 //! - [`admit`] and [`renew`]: each effect needs a [`Permit`]. The most restrictive active switch wins. A permit lives
 //!   at most [`PERMIT_MS`], so a new switch stops an open stream within one second.
@@ -447,6 +448,20 @@ fn put_switch(
     } else {
         row.update(facade)?;
     }
+    crate::audit::append(
+        facade,
+        crate::audit::OPS,
+        "ops.switch.set",
+        &serde_json::json!({
+            "scopeKind": scope.as_str(),
+            "scopeId": id,
+            "actor": by,
+            "reason": reason,
+            "generation": next,
+            "incidentId": incident,
+        }),
+        now,
+    )?;
     Ok(next)
 }
 
@@ -466,6 +481,7 @@ pub fn set_switch(
     let Some(by) = actor.name() else {
         return Ok(Err(OpsRefusal::NotAuthorized));
     };
+    let _audit = crate::audit::stream_lock();
     in_tx(facade, SWITCH, || {
         put_switch(facade, &by, scope, id, reason, None, now).map(Ok)
     })
@@ -487,6 +503,7 @@ pub fn clear_switch(
     let Some(by) = actor.name() else {
         return Ok(Err(OpsRefusal::NotAuthorized));
     };
+    let _audit = crate::audit::stream_lock();
     in_tx(facade, SWITCH, || {
         let next = lock_all(facade)?;
         let Some(mut row) = lock_switch(facade, scope, id)? else {
@@ -512,6 +529,19 @@ pub fn clear_switch(
         row.set("clearedDate", stamp(now));
         row.set("generation", Value::I64(next));
         row.update(facade)?;
+        crate::audit::append(
+            facade,
+            crate::audit::OPS,
+            "ops.switch.clear",
+            &serde_json::json!({
+                "scopeKind": scope.as_str(),
+                "scopeId": id,
+                "actor": by,
+                "generation": next,
+                "incidentId": text_of(&row, "incidentId"),
+            }),
+            now,
+        )?;
         Ok(Ok(next))
     })
 }
@@ -629,6 +659,7 @@ pub fn on_secret_match(
 ) -> Result<Freeze, Error> {
     let hmac = secret_hmac(value);
     let resources = format!("project:{project} run:{run}");
+    let _audit = crate::audit::stream_lock();
     in_tx(facade, SWITCH, || {
         let incident_id = open_incident(
             facade,

@@ -23,6 +23,7 @@
 //! it through the [`moqui_core::extension`] entry below; moqui-host links it under its `code` feature.
 
 pub mod account;
+pub mod audit;
 pub mod automation;
 pub mod backup;
 pub mod budget;
@@ -149,6 +150,8 @@ fn before_shutdown(_factory: &moqui_core::context::ExecutionContextFactory) {
     }
 }
 
+#[cfg(test)]
+mod audit_tests;
 #[cfg(test)]
 mod backup_tests;
 #[cfg(test)]
