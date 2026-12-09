@@ -339,4 +339,32 @@ mod pipeline {
         let err = send(&facade, "c-1", json!({"type": "message.dispatch", "text": "hello"})).unwrap_err();
         assert!(err.starts_with("invalid"), "{err}");
     }
+
+    #[test]
+    fn a_thread_starts_only_in_a_project_the_user_works_in() {
+        let facade = facade();
+        let mut project = facade.make_value("moqui.agent.code.AgentProject").unwrap();
+        project.set("projectId", Value::string("PR1"));
+        project.create(&facade).unwrap();
+        let create = |id: &str| {
+            dispatch(
+                &facade,
+                USER,
+                &json!({"type": "thread.create", "commandId": id, "threadId": id, "projectId": "PR1"}),
+                false,
+            )
+            .map_err(|err| err.code)
+        };
+        // no member row: the project is not there for the user
+        assert_eq!(create("c-none").unwrap_err(), "not_found");
+        let mut member = facade.make_value("moqui.agent.code.AgentProjectMember").unwrap();
+        member.set("projectId", Value::string("PR1"));
+        member.set("userId", Value::string(USER));
+        member.set("roleEnumId", Value::string("AgpmViewer"));
+        member.create(&facade).unwrap();
+        assert_eq!(create("c-viewer").unwrap_err(), "not_found");
+        member.set("roleEnumId", Value::string("AgpmMember"));
+        member.update(&facade).unwrap();
+        assert!(create("c-member").is_ok());
+    }
 }

@@ -26,6 +26,7 @@
 pub mod run;
 pub mod thread;
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -268,6 +269,9 @@ pub fn dispatch(
         .get("threadId")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    // the socket and the service checked AgentCodeUse, and each handler checks that the user owns the thread or is a
+    // member of the project; artifact authz has no rules for these rows and refused every write of a plain user
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut refused = None;
     let ran = in_tx(facade, COMMAND, || {
         match run(facade, user_id, command, kind, &command_id, thread_id.as_deref()) {

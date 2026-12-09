@@ -127,6 +127,11 @@ impl Case {
         project.set("projectId", Value::string(&name));
         project.set("rootLocation", Value::string(root.to_string_lossy()));
         project.create(&facade).unwrap();
+        let mut member = facade.make_value("moqui.agent.code.AgentProjectMember").unwrap();
+        member.set("projectId", Value::string(&name));
+        member.set("userId", Value::string(USER));
+        member.set("roleEnumId", Value::string("AgpmOwner"));
+        member.create(&facade).unwrap();
         let prompts = replay.prompts.clone().into_iter();
         let mut case = Self {
             thread: format!("T-{name}"),

@@ -31,7 +31,7 @@ use crate::shell::{
     interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER, SURFACE,
     TAG,
 };
-use crate::support::{int_of, parse_iso, stamp, text_of};
+use crate::support::{int_of, millis_of, parse_iso, stamp, text_of};
 
 /// The longest tag (T3: 64, one line).
 pub const TAG_MAX: usize = 64;
@@ -334,7 +334,8 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             .find("moqui.agent.code.AgentProject")
             .and_then(|find| find.eq("projectId", Value::string(&project_id)).disable_authz().count())
             .map_err(|err| failed(&err))?;
-        if exists == 0 {
+        if exists == 0 || !may_work_in(call, &project_id)? {
+            // a project the user is not a member of is not there for the user
             return Err(CommandError::not_found(format!("there is no project {project_id}")));
         }
         row.set("projectId", Value::string(project_id));
@@ -392,6 +393,25 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     user.set("readThroughSeq", Value::I64(0));
     user.create(facade).map_err(|err| failed(&err))?;
     upserted(call, &thread_id)
+}
+
+/// Whether the user may start threads in the project: an `AgentProjectMember` row as owner or member (not viewer)
+/// that has not ended (agent-code 02 section 1.1: projects one is a member of).
+fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> {
+    let member = call
+        .facade
+        .find("moqui.agent.code.AgentProjectMember")
+        .and_then(|find| {
+            find.eq("projectId", Value::string(project_id))
+                .eq("userId", Value::string(call.user_id))
+                .disable_authz()
+                .one()
+        })
+        .map_err(|err| failed(&err))?;
+    Ok(member.is_some_and(|member| {
+        text_of(&member, "roleEnumId").as_deref() != Some("AgpmViewer")
+            && millis_of(&member, "thruDate").is_none_or(|thru| thru > call.now)
+    }))
 }
 
 fn archive(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
