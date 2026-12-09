@@ -108,6 +108,24 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistDirector', context))</script></actions>
     </service>
 
+    <service verb="note" noun="AssistLeft" authenticate="false" allow-remote="false">
+        <description>Internal (Calls.js, in its transaction): a call's agent leg closed (its worker gone, a host's removal,
+            a leave, the call's end). When it was Assist's, Assist is off in the call: CallCaptions' Assist fields are
+            cleared, the room membership start#CallAssist added is taken back, everyone's view is told, and after the commit
+            the media node's notice says Assist no longer listens (tell#CaptionsNode). Nothing for another leg.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId" required="true"/>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('assistLeft', context))</script></actions>
+    </service>
+    <service verb="tell" noun="CaptionsNode" authenticate="false" allow-remote="false">
+        <description>Internal (after a commit, note#AssistLeft): the call's media node is told the captions' state again
+            (startCaptions: the notice, and whether Assist listens) when the call goes on with captions on.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('tellNode', context))</script></actions>
+    </service>
+
     <service verb="note" noun="CaptionsLeg" authenticate="false" allow-remote="false">
         <description>Internal (Calls.js, in its transaction): a leg joined a call (a browser's leg bound, a phone answered)
             while its captions are on: its notice is logged (CallCaptionsNotice), and a phone hears it as a prompt (a browser

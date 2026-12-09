@@ -286,10 +286,17 @@ fn a_provider_timeout_makes_captions_unavailable_once_and_a_late_answer_is_ignor
     pipeline.expire(t0 + Duration::from_millis(500));
     assert_eq!(
         pipeline.drain(),
-        vec![Out::Unavailable {
-            reason: "timeout",
-            message: "the provider did not answer in time".to_string()
-        }]
+        vec![
+            Out::Unavailable {
+                reason: "timeout",
+                message: "the provider did not answer in time".to_string()
+            },
+            Out::Silent {
+                leg: a.clone(),
+                ends: true,
+                failed: true
+            }
+        ]
     );
     // the worker is free again; the late answer changes nothing
     pipeline.finish(first, Ok("late".to_string()));
@@ -297,7 +304,15 @@ fn a_provider_timeout_makes_captions_unavailable_once_and_a_late_answer_is_ignor
     assert_eq!(started.len(), 1);
     // a second failure says nothing new; a success brings captions back
     pipeline.finish(second, Err(SpeechError::new("failed", "HTTP 500")));
-    assert!(pipeline.drain().is_empty());
+    assert_eq!(
+        pipeline.drain(),
+        vec![Out::Silent {
+            leg: a.clone(),
+            ends: true,
+            failed: true
+        }],
+        "only what Assist's joining takes"
+    );
     let third = pipeline.submit(&a, vec![3], true);
     pipeline.start(t0 + Duration::from_secs(1), usize::MAX);
     pipeline.finish(third, Ok("back".to_string()));
@@ -706,21 +721,25 @@ fn an_agent_leg_is_not_transcribed_and_its_say_text_is_its_caption() {
 #[test]
 fn what_a_leg_said_is_joined_until_a_pause() {
     let mut hearing = Hearing::default();
+    let now = Instant::now();
     let (a, b) = (leg("A"), leg("B"));
-    assert_eq!(hearing.caption(&a, "Pip, what is on", false), None);
-    assert_eq!(hearing.caption(&b, "Hello", true).as_deref(), Some("Hello"));
+    assert_eq!(hearing.caption(&a, "Pip, what is on", false, now), None);
+    assert_eq!(hearing.caption(&b, "Hello", true, now).as_deref(), Some("Hello"));
     assert_eq!(
-        hearing.caption(&a, " my calendar today?", true).as_deref(),
+        hearing.caption(&a, " my calendar today?", true, now).as_deref(),
         Some("Pip, what is on my calendar today?")
     );
-    assert_eq!(hearing.caption(&a, "Pip, open", false), None);
+    assert_eq!(hearing.caption(&a, "Pip, open", false, now), None);
     hearing.gap(&a);
-    assert_eq!(hearing.caption(&a, "the orders", true).as_deref(), Some("the orders"));
-    let long = "word ".repeat(300);
-    assert_eq!(hearing.caption(&a, &long, false), None);
-    assert_eq!(hearing.caption(&a, &long, false), None);
     assert_eq!(
-        hearing.caption(&a, "end", true).as_deref(),
+        hearing.caption(&a, "the orders", true, now).as_deref(),
+        Some("the orders")
+    );
+    let long = "word ".repeat(300);
+    assert_eq!(hearing.caption(&a, &long, false, now), None);
+    assert_eq!(hearing.caption(&a, &long, false, now), None);
+    assert_eq!(
+        hearing.caption(&a, "end", true, now).as_deref(),
         Some("end"),
         "past the bound the start was let go"
     );
@@ -767,4 +786,134 @@ fn while_assist_listens_what_a_leg_said_is_heard_once_it_pauses() {
             assert!(heard.is_empty(), "{heard:?}");
         }
     }
+}
+
+/// A chunk with no text still ends what the leg said (an empty transcription, the chunker's end after a cut), a failed
+/// one lets it go as a gap does, and what a leg said ends by time once it has been quiet for the pause and a margin
+/// with nothing open or waiting.
+#[test]
+fn what_a_leg_said_ends_with_no_text_on_failure_and_by_time() {
+    let recorded = Recorded::default();
+    let mut speakers = HashMap::new();
+    let mut hearing = Hearing::default();
+    let now = Instant::now();
+    let a = leg("A");
+    let mut send = |hearing: &mut Hearing, out: Out| {
+        send_out(
+            &mut recorded.clone(),
+            &mut speakers,
+            &settings(),
+            out,
+            Some((hearing, now)),
+        );
+    };
+    let caption = |text: &str, ends: bool| Out::Caption {
+        leg: leg("A"),
+        seq: 1,
+        text: text.to_string(),
+        ends,
+    };
+    send(&mut hearing, caption("Pip, what is on", false));
+    send(
+        &mut hearing,
+        Out::Silent {
+            leg: a.clone(),
+            ends: true,
+            failed: false,
+        },
+    );
+    send(&mut hearing, caption("Pip, open", false));
+    send(
+        &mut hearing,
+        Out::Silent {
+            leg: a.clone(),
+            ends: false,
+            failed: true,
+        },
+    );
+    send(&mut hearing, caption("the orders", true));
+    assert_eq!(
+        lock(&recorded.heard).clone(),
+        vec![
+            ("A".to_string(), "Pip, what is on".to_string()),
+            ("A".to_string(), "the orders".to_string()),
+        ],
+        "an empty end ends it; a failed chunk lets the start go"
+    );
+    // by time: not before the flush, not while the leg is busy
+    assert_eq!(hearing.caption(&a, "Pip, close", false, now), None);
+    assert!(hearing.due(now + HEARD_FLUSH - STEP, &|_| false).is_empty());
+    assert!(
+        hearing.due(now + HEARD_FLUSH, &|_| true).is_empty(),
+        "the leg speaks on"
+    );
+    assert_eq!(
+        hearing.due(now + HEARD_FLUSH, &|_| false),
+        vec![(a.clone(), "Pip, close".to_string())]
+    );
+    assert!(hearing.due(now + HEARD_FLUSH * 2, &|_| false).is_empty(), "once");
+
+    // the pipeline: an empty transcription that ends, the end with no audio, and a failure each go out as Silent, in
+    // order, and only the failure says captions are unavailable
+    let mut pipeline = Pipeline::new(&settings());
+    let first = pipeline.submit(&a, b"RIFF".to_vec(), false);
+    pipeline.submit_end(&a);
+    let third = pipeline.submit(&a, b"RIFF".to_vec(), true);
+    assert!(pipeline.holds(&a));
+    pipeline.start(now, usize::MAX);
+    pipeline.finish(first, Ok(" ".to_string()));
+    pipeline.finish(third, Err(SpeechError::new("failed", "HTTP 500")));
+    let out = pipeline.drain();
+    assert_eq!(
+        out.iter()
+            .map(|out| match out {
+                Out::Silent { ends, failed, .. } => format!("silent ends={ends} failed={failed}"),
+                Out::Unavailable { .. } => "unavailable".to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect::<Vec<_>>(),
+        vec![
+            "silent ends=true failed=false",
+            "unavailable",
+            "silent ends=true failed=true"
+        ],
+        "an empty chunk cut at the longest length gives nothing; the end with no audio ends"
+    );
+    assert!(!pipeline.holds(&a));
+}
+
+/// A leg cut at the longest length and then silent: the chunker's end with no audio reaches the joining in order, so
+/// what it said is heard though no chunk ended at a pause.
+#[test]
+fn a_cut_followed_by_silence_is_heard_without_more_speech() {
+    let mut captioner = Captioner::new(&Settings {
+        max_chunk: Duration::from_secs(1),
+        ..settings()
+    });
+    let mut sim = Sim::new(Fake::new(&[]));
+    let a = leg("A");
+    for i in 0..50 {
+        captioner.feed(&a, Some(&tone(i, 8_000.0)));
+        sim.turn(&mut captioner);
+    }
+    for _ in 0..60 {
+        captioner.feed(&a, None);
+        sim.turn(&mut captioner);
+    }
+    let mut recorded = Recorded::default();
+    let mut speakers = HashMap::new();
+    let mut hearing = Hearing::default();
+    for out in std::mem::take(&mut sim.out) {
+        send_out(
+            &mut recorded,
+            &mut speakers,
+            &settings(),
+            out,
+            Some((&mut hearing, sim.now)),
+        );
+    }
+    assert_eq!(
+        lock(&recorded.heard).clone(),
+        vec![("A".to_string(), "chunk 1".to_string())]
+    );
 }

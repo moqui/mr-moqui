@@ -504,3 +504,279 @@ fn the_streamed_answer_is_said_once_a_sentence_at_a_time() {
         "Today Standup at 9:00 See the board or a link a b"
     );
 }
+
+/// With a live presenter the presenter's directors direct (a host, and the directors a host named), not the members
+/// switched on in the people list; once it ends, those again. An agent's participant never directs, a host's role
+/// notwithstanding, and a leg that left is not heard.
+#[test]
+fn the_presenters_directors_direct_while_it_is_live_and_never_an_agent() {
+    let bed = bed("presenter");
+    let _entered = bed.ctx.enter();
+    install();
+    call_with_assist(&bed.facade, "CA5");
+    let facade = &bed.facade;
+    row(
+        facade,
+        "moqui.agent.AgentPresenterSession",
+        &[
+            ("presenterSessionId", "CA5-PS"),
+            ("callSessionId", "CA5"),
+            ("statusId", "AgpnLive"),
+        ],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentPresenterDirector",
+        &[("presenterSessionId", "CA5-PS"), ("userId", "bob"), ("fromDate", "0")],
+    );
+    assert_eq!(
+        asked(&heard(facade, "CA5", "bob", "Assist, next slide.")),
+        Some(("bob", "next slide.")),
+        "a director the host named"
+    );
+    assert_eq!(
+        asked(&heard(facade, "CA5", "ann", "Assist, next slide.")),
+        Some(("ann", "next slide.")),
+        "a host"
+    );
+    assert_eq!(
+        heard(facade, "CA5", "carl", "Pip, next slide."),
+        Heard::Ignored("notDirector"),
+        "switched on in the people list, but the presenter's directors decide"
+    );
+    set(
+        facade,
+        "moqui.agent.AgentPresenterSession",
+        ("presenterSessionId", "CA5-PS"),
+        "statusId",
+        "AgpnEnded",
+    );
+    assert_eq!(
+        heard(facade, "CA5", "bob", "Assist, next slide."),
+        Heard::Ignored("notDirector")
+    );
+    assert_eq!(
+        asked(&heard(facade, "CA5", "carl", "Pip, next slide.")),
+        Some(("carl", "next slide."))
+    );
+    // Assist's own participant, even as a host
+    set(
+        facade,
+        "moqui.call.CallParticipant",
+        ("callParticipantId", &format!("CA5-P-{AGENT_USER}")),
+        "roleEnumId",
+        "CprHost",
+    );
+    let (session, agent) = {
+        let _authz = bed.ctx.disable_authz();
+        (
+            one(facade, "moqui.call.CallSession", "callSessionId", "CA5")
+                .unwrap()
+                .unwrap(),
+            one(
+                facade,
+                "moqui.call.CallParticipant",
+                "callParticipantId",
+                &format!("CA5-P-{AGENT_USER}"),
+            )
+            .unwrap()
+            .unwrap(),
+        )
+    };
+    assert!(!directs(facade, &session, &agent).unwrap());
+    assert_eq!(
+        heard(facade, "CA5", "AG", "Assist, next slide."),
+        Heard::Ignored("notDirector")
+    );
+    // a leg that left
+    set(
+        facade,
+        "moqui.call.CallLeg",
+        ("callLegId", "CA5-ann"),
+        "statusId",
+        "ClsLeft",
+    );
+    assert_eq!(
+        heard(facade, "CA5", "ann", "Assist, next slide."),
+        Heard::Ignored("notListening")
+    );
+}
+
+/// As the edge link's user, a leg is heard only when it is held on the edge node: its own media node, else the call's,
+/// must be the edge node's (edgeLinked).
+#[test]
+fn the_edge_link_hears_only_a_leg_held_on_its_edge_node() {
+    let bed = bed("edge");
+    let _entered = bed.ctx.enter();
+    install();
+    call_with_assist(&bed.facade, "CA6");
+    let facade = &bed.facade;
+    row(
+        facade,
+        "moqui.security.UserAccount",
+        &[("userId", "_EDGE_"), ("username", "_edge_")],
+    );
+    row(
+        facade,
+        "moqui.call.CallMediaNode",
+        &[("instanceId", "CA6-EDGE"), ("edgeLinked", "Y")],
+    );
+    row(
+        facade,
+        "moqui.call.CallMediaNode",
+        &[("instanceId", "CA6-LOCAL"), ("edgeLinked", "N")],
+    );
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user("_edge_").unwrap();
+    }
+    let decided = || decide(facade, "CA6", "CA6-ann", "Assist, what is on today?", Instant::now());
+    assert!(decided().is_err(), "the call's media is on no edge node");
+    set(
+        facade,
+        "moqui.call.CallSession",
+        ("callSessionId", "CA6"),
+        "mediaNodeId",
+        "CA6-EDGE",
+    );
+    assert_eq!(
+        asked(&decided().unwrap()),
+        Some(("ann", "what is on today?")),
+        "the call's media on the edge node"
+    );
+    set(
+        facade,
+        "moqui.call.CallLeg",
+        ("callLegId", "CA6-ann"),
+        "mediaNodeId",
+        "CA6-LOCAL",
+    );
+    assert!(decided().is_err(), "the leg is held on another node");
+    // anyone else is not asked about nodes
+    login("ann");
+    assert_eq!(asked(&decided().unwrap()), Some(("ann", "what is on today?")));
+}
+
+/// In a call whose room has a member from outside, the director's request is still answered aloud (everyone in the
+/// call hears it, D39 audience), but nothing is posted in the room: the run's conversation is not tied to it.
+#[test]
+fn a_room_with_an_outside_member_hears_the_answer_but_gets_no_post() {
+    let bed = bed("outside");
+    let _entered = bed.ctx.enter();
+    install();
+    let room = call_with_assist(&bed.facade, "CA7");
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomMember",
+        &[
+            ("chatRoomId", &room),
+            ("chatActorId", "CA7-EXT"),
+            ("roleEnumId", "CmrMember"),
+        ],
+    );
+    fake::script(&bed.endpoint, vec![fake::Reply::text("It is ten o'clock.")]);
+    login("ann");
+    let parameters = BTreeMap::from([
+        ("callSessionId".to_string(), Value::string("CA7")),
+        ("callLegId".to_string(), Value::string("CA7-ann")),
+        ("text".to_string(), Value::string("Assist, what time is it?")),
+    ]);
+    let out = hear_call_assist(&parameters, &bed.facade).unwrap();
+    assert_eq!(field(&out, "heard"), "request");
+    let run_id = field(&out, "runId");
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert!(observe::settle(&bed.factory, WAIT));
+    let waited = Instant::now();
+    while !lock(&TEST_SAID).iter().any(|(leg, _, _)| leg == "CA7-AG") && waited.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said: Vec<String> = lock(&TEST_SAID)
+        .iter()
+        .filter(|(leg, _, _)| leg == "CA7-AG")
+        .map(|(_, _, text)| text.clone())
+        .collect();
+    assert_eq!(said, vec!["It is ten o'clock.".to_string()], "said aloud");
+    let _authz = bed.ctx.disable_authz();
+    let posted = bed
+        .facade
+        .find("moqui.chat.ChatEvent")
+        .unwrap()
+        .eq("chatRoomId", Value::string(&room))
+        .eq("senderUserId", Value::string(AGENT_USER))
+        .eq("eventTypeEnumId", Value::string("CetMessage"))
+        .count()
+        .unwrap();
+    assert_eq!(posted, 0, "not posted in the room");
+    let run = run::load_run(&bed.facade, &run_id).unwrap().unwrap();
+    let conversation = one(&bed.facade, run::CONVERSATION, "conversationId", &run.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(text(&conversation, "chatRoomId"), "", "the director's own conversation");
+}
+
+/// One run speaks on an agent leg at a time: a second run's lines wait until the first is done, or until it waits on
+/// its director with nothing left to say; a run done with lines left says them first.
+#[test]
+fn one_run_speaks_at_a_time_on_a_leg() {
+    let line = |n: &str| (n.to_string(), n.to_string());
+    let mut floor = Floor::default();
+    floor.enter("A");
+    floor.enter("B");
+    floor.line("B", "B-1".to_string(), "B-1".to_string());
+    assert_eq!(floor.next(), None, "B waits for A");
+    floor.line("A", "A-1".to_string(), "A-1".to_string());
+    floor.line("B", "B-2".to_string(), "B-2".to_string());
+    floor.line("A", "A-2".to_string(), "A-2".to_string());
+    assert_eq!(floor.next(), Some(line("A-1")));
+    assert_eq!(floor.next(), Some(line("A-2")));
+    assert_eq!(floor.next(), None, "A has more to say");
+    // A waits on an approval: its last line, then B
+    floor.line("A", "A-3".to_string(), "A-3".to_string());
+    floor.wait("A");
+    assert_eq!(floor.next(), Some(line("A-3")));
+    assert_eq!(floor.next(), Some(line("B-1")));
+    assert_eq!(floor.next(), Some(line("B-2")));
+    // A goes on after its approval, behind B
+    floor.line("A", "A-4".to_string(), "A-4".to_string());
+    assert_eq!(floor.next(), None, "B's turn until it is done");
+    floor.leave("B");
+    assert_eq!(floor.next(), Some(line("A-4")));
+    floor.leave("A");
+    assert_eq!(floor.next(), None);
+    assert!(floor.is_empty());
+
+    // the leg's sayer: two runs' lines given at once are said run by run
+    let bed = bed("floor");
+    let _entered = bed.ctx.enter();
+    floor_enter(&bed.factory, "FL-AG", "R1");
+    floor_enter(&bed.factory, "FL-AG", "R2");
+    for n in 1..=3 {
+        on_floor("FL-AG", |floor| {
+            floor.line("R2", format!("R2-{n}"), format!("two {n}"));
+            floor.line("R1", format!("R1-{n}"), format!("one {n}"));
+        });
+    }
+    floor_leave("FL-AG", "R2");
+    floor_leave("FL-AG", "R1");
+    let waited = Instant::now();
+    let said = loop {
+        let said: Vec<String> = lock(&TEST_SAID)
+            .iter()
+            .filter(|(leg, _, _)| leg == "FL-AG")
+            .map(|(_, _, text)| text.clone())
+            .collect();
+        if said.len() >= 6 || waited.elapsed() > WAIT {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(said, vec!["one 1", "one 2", "one 3", "two 1", "two 2", "two 3"]);
+    let waited = Instant::now();
+    while lock(&floors().0).contains_key("FL-AG") && waited.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !lock(&floors().0).contains_key("FL-AG"),
+        "the sayer ends with the last turn"
+    );
+}

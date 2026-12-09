@@ -143,9 +143,17 @@ Assist's voice in a call is an agent leg of this kind ([Assist, Assist in calls]
 plans/Machine-Learning.md §2.8). `start#CallAssist` joins Assist's chat user (`_AGENT_ASSIST_`) with
 `sessionOptions` `{hear: "barge"}`, so the worker hears the call only for barge-in while the captions hear each leg,
 no `eventList`, and the host as `principalUserId`. A director's request is answered by their own Assist's run, whose
-text is sent to the leg as `say`s a sentence or two at a time as the model writes it (`say` ids `<runId>-<n>`), plain:
-Markdown's marks are taken off. `calls/agent@url` must be set (`local:` for the built-in worker); an external worker
-gets the same messages.
+text is sent to the leg as `say`s a sentence or two at a time as the model writes it, plain: Markdown's marks are taken
+off. One run's says go to the leg at a time: a second director's wait until the first run is done or waits on its
+director. The name said alone is answered with a `say` of "Yes?" at once. `say` ids:
+
+| Say | Id |
+| --- | --- |
+| A run's answer | `<runId>-<n>`, `n` counting from 1 in the run |
+| "Yes?" to the name alone | `<millis>-name`, the server's clock in milliseconds |
+
+When the leg leaves the call, however it does, Assist is off in the call (`note#AssistLeft`). `calls/agent@url` must
+be set (`local:` for the built-in worker); an external worker gets the same messages.
 
 ## In the browser
 

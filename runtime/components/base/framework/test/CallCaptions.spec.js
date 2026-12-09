@@ -357,18 +357,20 @@ feature("a host lets Assist listen and chooses the members who may ask it, never
                 return guest.callParticipantId
             })
             const guest = captions(A, "set#CallAssistDirector", {callSessionId: id, callParticipantId: guestId, director: true})
+            const stoppedByMember = captions(B, "stop#CallAssist", theCall)
             const stopped = captions(A, "stop#CallAssist", theCall)
-            const afterStop = {row: row(), legs: agentLegs()}
+            const afterStop = {row: row(), legs: agentLegs(),
+                member: sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: "_AGENT_ASSIST_"}).one())}
             const restarted = captions(A, "start#CallAssist", theCall)
             const captionsOff = captions(B, "stop#Captions", theCall)
             const afterCaptionsOff = {row: row(), legs: agentLegs()}
             sys(() => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", guestId).deleteAll())
             return {noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view,
-                host, guest, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}
+                host, guest, stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}
         }))
     },
     then({noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view, host, guest,
-          stopped, afterStop, restarted, captionsOff, afterCaptionsOff}) {
+          stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}) {
         noRoom.reasonCode == "noRoom"
         byMember.reasonCode == "notAllowed"
         noVoice.reasonCode == "noVoice"
@@ -388,13 +390,82 @@ feature("a host lets Assist listen and chooses the members who may ask it, never
         view.call.participants.find(p => p.userId === B).assistDirector == false
         host.reasonCode == "notAllowed"
         guest.reasonCode == "notAllowed"
+        stoppedByMember.reasonCode == "notAllowed"
         stopped.captions.assist == false
         stopped.captions.on == true
         afterStop.row.assistOn == "N"
         afterStop.legs.length == 0
+        afterStop.member.leftDate != null
         restarted.captions.assist == true
         captionsOff.captions.on == false
         afterCaptionsOff.row.assistOn == "N"
         afterCaptionsOff.legs.length == 0
+    }
+})
+
+// Assist's leg is its life in the call: when the leg leaves (its worker gone, a host's removal) Assist is off and the
+// membership it added is taken back; a row left saying it is on with a leg gone is joined again, not "repeated". Assist
+// coming on while captions are on tells every leg again (a notice logged with assist Y), and Assist's own participant
+// is never a director.
+feature("Assist goes off with its leg, starts again with a new one, and tells the legs when it comes on", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const row = () => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())
+        const room = sys(() => ec.entity.find(SESSION).condition("callSessionId", id).one()).chatRoomId
+        const member = () => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: "_AGENT_ASSIST_"}).one())
+        const legOf = (userId) => sys(() => Array.from(ec.entity.find(LEG).condition({callSessionId: id, statusId: "ClsAnswered"}).list())
+            .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === userId))
+        const assistNotices = (callLegId) => sys(() => ec.entity.find("moqui.call.CallCaptionsNotice")
+            .condition({callSessionId: id, callLegId, assist: "Y"}).count())
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            // captions first, then Assist: the legs are told again
+            const captionsOn = captions(A, "start#Captions", theCall)
+            const beforeAssist = assistNotices(legOf(A).callLegId)
+            const started = captions(A, "start#CallAssist", theCall)
+            const afterAssist = assistNotices(legOf(A).callLegId)
+            const agentParticipant = sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: id, userId: "_AGENT_ASSIST_"}).one())
+            const agentDirector = captions(A, "set#CallAssistDirector", {callSessionId: id, callParticipantId: agentParticipant.callParticipantId, director: true})
+            // its worker goes: the media node leaves its leg
+            const firstLeg = row().assistLegId
+            sys(() => ec.service.sync().name("org.moqui.call.CallAgentServices.leave#AgentLeg").parameters({callLegId: firstLeg}).call())
+            ec.message.clearErrors()
+            const afterLeave = {row: row(), member: member(), state: captions(B, "get#CaptionState", theCall)}
+            // started again; then its leg is gone with the row not told (a stale row)
+            const restarted = captions(A, "start#CallAssist", theCall)
+            const secondLeg = row().assistLegId
+            sys(() => {
+                const leg = ec.entity.find(LEG).condition("callLegId", secondLeg).one()
+                leg.set("statusId", "ClsLeft")
+                leg.update()
+            })
+            const rejoined = captions(A, "start#CallAssist", theCall)
+            const afterRejoin = row()
+            const captionsOff = captions(A, "stop#Captions", theCall)
+            return {captionsOn, beforeAssist, started, afterAssist, agentDirector, firstLeg, afterLeave, restarted, secondLeg,
+                rejoined, afterRejoin, captionsOff, memberAfter: member()}
+        }))
+    },
+    then({captionsOn, beforeAssist, started, afterAssist, agentDirector, firstLeg, afterLeave, restarted, secondLeg, rejoined,
+          afterRejoin, captionsOff, memberAfter}) {
+        captionsOn.errors == ""
+        started.errors == ""
+        afterAssist == beforeAssist + 1
+        agentDirector.reasonCode == "notAllowed"
+        firstLeg != null
+        afterLeave.row.assistOn == "N"
+        afterLeave.row.assistLegId == null
+        afterLeave.row.captionsOn == "Y"
+        afterLeave.member.leftDate != null
+        afterLeave.state.captions.assist == false
+        restarted.repeated == false
+        secondLeg != firstLeg
+        rejoined.errors == ""
+        rejoined.repeated == false
+        afterRejoin.assistOn == "Y"
+        afterRejoin.assistLegId != secondLeg
+        captionsOff.captions.on == false
+        memberAfter.leftDate != null
     }
 })

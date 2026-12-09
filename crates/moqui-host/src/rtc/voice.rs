@@ -22,7 +22,10 @@
 //! - [`Chunker`] is captions' use of it ([`super::captions`]): one leg's 48 kHz audio cut into chunks of speech at
 //!   16 kHz, at a pause or at the longest chunk; a [`Chunk`] says which, since what a speaker said runs over chunks
 //!   cut at the longest length until one that ends at a pause (Assist in calls joins them into a request,
-//!   plans/Machine-Learning.md §2.8).
+//!   plans/Machine-Learning.md §2.8). After a chunk cut at the longest length, the speaker's end still comes: with the
+//!   next chunk that ends at a pause, or, when what follows is silence or too short to be a chunk, as an end with no
+//!   samples once the gate has been closed for [`PAUSE`] (or the leg leaves), so a request never waits for the
+//!   speaker's next words.
 //! - A chunk or turn starts [`PRE_ROLL`] before the frame that opened the gate: a soft first sound (the "p" of "Pip, …")
 //!   is quieter than the gate and would be cut off, and speech to text then hears another word ("Hip"), which loses
 //!   a wake word most of all (docs/ai/Assist.md "The assistant's name").
@@ -165,12 +168,27 @@ pub(crate) struct Chunk {
     pub ends: bool,
 }
 
+impl Chunk {
+    /// The end of what the speaker said with no audio of its own: what came after a chunk cut at the longest length
+    /// was silence, or too short to be a chunk.
+    pub(crate) fn end() -> Chunk {
+        Chunk {
+            samples: Vec::new(),
+            ends: true,
+        }
+    }
+}
+
 /// One leg's audio cut into chunks of speech (captions).
 pub(crate) struct Chunker {
     resampler: Resampler,
     /// The chunk so far, at 16 kHz; while the gate is closed, the last [`PRE_ROLL`] of the leg's audio.
     samples: Vec<i16>,
     gate: Gate,
+    /// The last chunk given was cut at the longest length: the speaker's end is still to come.
+    unended: bool,
+    /// The frames since the gate closed, while it stays closed.
+    quiet: u32,
 }
 
 impl Chunker {
@@ -179,12 +197,19 @@ impl Chunker {
             resampler: Resampler::new(moqui_rtc::audio::RATE, SPEECH_RATE),
             samples: Vec::new(),
             gate: Gate::default(),
+            unended: false,
+            quiet: 0,
         }
     }
 
     /// Whether a chunk is open.
     pub(crate) fn is_open(&self) -> bool {
         self.gate.is_open()
+    }
+
+    /// Whether it holds nothing: no chunk open and no end owed after a cut. An idle chunker may be dropped.
+    pub(crate) fn is_idle(&self) -> bool {
+        !self.gate.is_open() && !self.unended
     }
 
     /// The leg's next 20 ms at 48 kHz (`None`: it sent nothing); a finished chunk at 16 kHz when this frame ends one.
@@ -198,8 +223,14 @@ impl Chunker {
             // the pre-roll: the next chunk starts with what came just before it
             let over = self.samples.len().saturating_sub(PRE_ROLL_SAMPLES);
             self.samples.drain(..over);
+            // silence after a chunk cut at the longest length: the speaker ended there
+            self.quiet = self.quiet.saturating_add(1);
+            if u128::from(frames_ms(self.quiet)) >= PAUSE.as_millis() {
+                return self.owed_end();
+            }
             return None;
         }
+        self.quiet = 0;
         let paused = self.gate.paused();
         if paused || u128::from(frames_ms(self.gate.frames())) >= max_chunk.as_millis() {
             return self.close(paused);
@@ -207,16 +238,32 @@ impl Chunker {
         None
     }
 
-    /// Ends the chunk as the leg leaves: its samples, when it had enough speech.
+    /// Ends the chunk as the leg leaves: its samples, when it had enough speech, else the end owed after a cut.
     pub(crate) fn finish(&mut self) -> Option<Chunk> {
         self.close(true)
     }
 
-    /// Ends the chunk (a pause, the longest chunk, the leg leaving): its samples, when it had enough speech.
+    /// Ends the chunk (a pause, the longest chunk, the leg leaving): its samples, when it had enough speech; else, when
+    /// it ends what was said, the end owed after a chunk cut at the longest length.
     fn close(&mut self, ends: bool) -> Option<Chunk> {
-        let closed = self.gate.close()?;
-        let samples = std::mem::take(&mut self.samples);
-        closed.enough().then_some(Chunk { samples, ends })
+        self.quiet = 0;
+        if let Some(closed) = self.gate.close() {
+            let samples = std::mem::take(&mut self.samples);
+            if closed.enough() {
+                self.unended = !ends;
+                return Some(Chunk { samples, ends });
+            }
+        }
+        if ends {
+            self.owed_end()
+        } else {
+            None
+        }
+    }
+
+    /// The end of what was said, when a chunk cut at the longest length still owes one.
+    fn owed_end(&mut self) -> Option<Chunk> {
+        std::mem::take(&mut self.unended).then(Chunk::end)
     }
 }
 

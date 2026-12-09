@@ -19,20 +19,30 @@
 //!   captions up to a pause and hand what the leg said to `hear#CallAssist` ([`hear_call_assist`]). It is a request
 //!   when the leg's person directs Assist in the call ([`directs`]) and it begins with the name of that person's own
 //!   assistant ([`crate::name::wake_name`], [`crate::name::addressed`]); anything else is ignored. The name alone is
-//!   answered "Yes?", and that leg's next words within [`NAME_WAIT`] are the request.
+//!   answered "Yes?", and that leg's next words within [`NAME_WAIT`] are the request. Only an answered leg of a person
+//!   is heard (never an agent's leg), and as the edge link's user only a leg held on that edge node. The name alone is
+//!   remembered in this process ([`named_alone`]): the media node's captions call `hear#CallAssist` for a call one at
+//!   a time and in order, on the node they run on, or for an edge node's call on the local node its link reaches.
 //! - **Directors** (D39). With a live presenter in the call, the presenter's: the call's hosts and the directors a
 //!   host named (`AgentPresenterDirector`). Without one: the call's hosts, and the members a host switched on in the
-//!   people list (`CallParticipant.assistDirector`); a guest never, nor anyone not signed in.
+//!   people list (`CallParticipant.assistDirector`); a guest never, nor anyone not signed in, nor an agent.
+//! - **Audience** (decided 2026-12-09). The answer is said to everyone in the call, guests, phone parties and link
+//!   joiners too: the director chose to ask in front of them, as if they read the answer out themselves, and the
+//!   captions' notice tells every leg that Assist listens. The chat post is another audience: in a room with members
+//!   from outside the organization the answer is said but not posted (the run's conversation is the director's own,
+//!   not tied to the room, so its answer and cards stay in their Assist).
 //! - **The run** is the director's own Assist, as a chat mention is ([`crate::chat`]): the agent `assist` as the
 //!   director, on the chat surface, in their conversation in the call's room, so their permissions, their quota, the
 //!   Constitution and their tools' approvals hold, and an approval or a question is a card in the call's chat on their
 //!   screen, never asked by voice. The answer is posted in the call's chat as the chat surface posts it.
 //! - **Speaking.** The run's text is followed as it streams ([`crate::run::stream::replay_then_follow`]) and said on
 //!   the call's Assist leg (`send#AgentLeg` `say`) a sentence or two at a time, plain (no Markdown), as it comes;
-//!   the agent leg's worker hears only for barge-in (`hear` `barge`), and the captions show what it says.
+//!   the agent leg's worker hears only for barge-in (`hear` `barge`), and the captions show what it says. One run speaks
+//!   on an agent leg at a time ([`Floor`]): a second director's answer waits until the first is said, or until the
+//!   first waits on its director (an approval, a question).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
@@ -115,7 +125,8 @@ pub(crate) struct Request {
     pub name: String,
 }
 
-/// The legs whose person said only the name, and when.
+/// The legs whose person said only the name, and when. In this process only: a call's hearing comes to one node in
+/// order (the module's notes), so a name alone and the words after it are decided on the same node.
 fn named_alone() -> &'static Mutex<HashMap<String, Instant>> {
     static NAMED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     NAMED.get_or_init(|| Mutex::new(HashMap::new()))
@@ -171,8 +182,16 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
     if text(&leg_row, "callSessionId") != call || text(&session, "statusId") == "CssEnded" {
         return Ok(Heard::Ignored("notListening"));
     }
-    // the edge link's delegate user only for a call whose media is on its edge node (as store#CallTranscript)
-    if moqui_core::user::current_username()?.as_deref() == Some("_edge_") {
+    // only a leg in the call now, and never an agent's (its words are its own says)
+    if text(&leg_row, "statusId") != "ClsAnswered" {
+        return Ok(Heard::Ignored("notListening"));
+    }
+    if text(&leg_row, "legTypeEnumId") == "CltAgent" {
+        return Ok(Heard::Ignored("notDirector"));
+    }
+    // the edge link's delegate user only for a leg held on its edge node: the leg's own media node, else the call's
+    // (as store#CallTranscript); what an edge node may still say of such a leg is in Attack-Surface-Cluster-Edge.md
+    if moqui_core::user::current_username()?.as_deref() == Some(moqui_core::edge::delegate::EDGE_USERNAME) {
         let node = Some(text(&leg_row, "mediaNodeId"))
             .filter(|node| !node.is_empty())
             .unwrap_or_else(|| text(&session, "mediaNodeId"));
@@ -232,8 +251,9 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
     }
 }
 
-/// Whether the person of `participant` directs Assist in the call of `session` (D39): signed in, admitted and no
-/// guest; then with a live presenter a host or a director a host named, else a host or a member a host switched on.
+/// Whether the person of `participant` directs Assist in the call of `session` (D39): signed in, admitted, no guest and
+/// no agent (Assist's own participant among them); then with a live presenter a host or a director a host named, else
+/// a host or a member a host switched on.
 ///
 /// # Errors
 ///
@@ -246,6 +266,18 @@ pub(crate) fn directs(facade: &EntityFacade, session: &EntityValue, participant:
         || text(participant, "identityKindEnumId") == "CikGuest"
         || role == "CprGuest"
     {
+        return Ok(false);
+    }
+    let agent_legs = facade
+        .find("moqui.call.CallLeg")?
+        .eq(
+            "callParticipantId",
+            Value::string(text(participant, "callParticipantId")),
+        )
+        .eq("legTypeEnumId", Value::string("CltAgent"))
+        .disable_authz()
+        .count()?;
+    if agent_legs > 0 || chat::is_agent_user(facade, &user)? {
         return Ok(false);
     }
     if role == "CprHost" {
@@ -291,7 +323,8 @@ fn context_of(request: &Request, speaker: &str) -> String {
 }
 
 /// Starts the director's Assist run for `request` and has its answer said on the Assist leg: the run's id, or `None`
-/// when the director may not use the agents or the room has members from outside (said so in the room).
+/// when the director may not use the agents (said so in the room). In a room with members from outside the run's
+/// conversation is not tied to the room, so its answer is said but not posted there.
 ///
 /// # Errors
 ///
@@ -317,20 +350,14 @@ pub(crate) fn start(
         }
         return Ok(None);
     }
-    // nor does Assist act where its words and the data its tools read would reach someone outside (as in chat)
-    if quietly(|| chat::external_members(facade, &request.room))? {
-        if !agent_user.is_empty() {
-            chat::post_line(
-                &request.room,
-                &agent_user,
-                None,
-                "This call's room has members from outside the organization, so I do not act here.",
-            );
-        }
-        return Ok(None);
-    }
-    let conversation_id =
-        quietly(|| chat::conversation_of(facade, &request.room, None, &request.user, name::AGENT_ID))?;
+    // the call hears the answer, whoever is in it (the module's notes, Audience); the room's chat does not when it has
+    // members from outside, whom the post would reach on their network though they are not in the call
+    let posted = !quietly(|| chat::external_members(facade, &request.room))?;
+    let conversation_id = if posted {
+        quietly(|| chat::conversation_of(facade, &request.room, None, &request.user, name::AGENT_ID))?
+    } else {
+        None
+    };
     let client_id = format!("call:{}:{}:{}", request.call, request.leg, run::now_millis());
     let start = run::StartRequest {
         user_id: request.user.clone(),
@@ -345,7 +372,7 @@ pub(crate) fn start(
         ..run::StartRequest::default()
     };
     let started = run::start_run(factory, &start)?;
-    if conversation_id.is_none() && !started.existing && !started.queued {
+    if posted && conversation_id.is_none() && !started.existing && !started.queued {
         chat::tie_conversation(facade, &started, &request.room, None, &request.text);
     }
     // a message given to a run already going is answered there: only what comes after it is said
@@ -374,43 +401,215 @@ fn last_seq(facade: &EntityFacade, run_id: &str) -> Result<i64, Error> {
         .unwrap_or(0))
 }
 
-/// The runs whose answer is being said, so a request given to a run already said is not said twice.
-fn speaking() -> &'static Mutex<HashSet<String>> {
-    static SPEAKING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+/// The runs whose answer is being said, by agent leg and run, so a request given to a run already said is not said
+/// twice.
+fn speaking() -> &'static Mutex<HashSet<(String, String)>> {
+    static SPEAKING: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
     SPEAKING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Follows run `run_id` from event `after` on a thread of its own and says its text on `agent_leg` as it streams.
+/// Follows run `run_id` from event `after` on a thread of its own and says its text on `agent_leg` as it streams, in
+/// its turn on the leg ([`Floor`]).
 fn speak_run(factory: &Arc<ExecutionContextFactory>, run_id: &str, after: i64, agent_leg: &str) {
-    if !lock(speaking()).insert(run_id.to_string()) {
+    let speaker = (agent_leg.to_string(), run_id.to_string());
+    if !lock(speaking()).insert(speaker.clone()) {
         return;
     }
+    floor_enter(factory, agent_leg, run_id);
     let factory = Arc::clone(factory);
     let run_id = run_id.to_string();
-    let agent_leg = agent_leg.to_string();
     let spawned = std::thread::Builder::new()
         .name("moqui-call-assist-voice".to_string())
         .spawn(moqui_core::context::framework_thread({
             let run_id = run_id.clone();
+            let agent_leg = agent_leg.to_string();
+            let speaker = speaker.clone();
             move || {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 let _authz = context.disable_authz();
+                // its turn ends however the following does
+                let _turn = TurnEnd {
+                    agent_leg: agent_leg.clone(),
+                    run_id: run_id.clone(),
+                };
                 let mut reader = VoiceReader {
                     voice: Voice::new(&run_id),
                     factory: Arc::clone(&factory),
+                    run_id: run_id.clone(),
                     agent_leg,
                     until: Instant::now() + SPEAK_FOR,
                 };
                 if let Err(error) = run::stream::replay_then_follow(&factory, &run_id, after, &mut reader) {
                     tracing::error!("Assist in a call: the answer of run {run_id} could not be followed: {error}");
                 }
-                lock(speaking()).remove(&run_id);
+                lock(speaking()).remove(&speaker);
             }
         }));
     if let Err(error) = spawned {
         tracing::error!("Assist in a call: the answer of run {run_id} is not said, the thread did not start: {error}");
-        lock(speaking()).remove(&run_id);
+        lock(speaking()).remove(&speaker);
+        floor_leave(agent_leg, &run_id);
+    }
+}
+
+/// One agent leg's speaking order: the runs whose answers it says, first come first. Only the first run's lines are
+/// said; the others' wait. The first gives way when it is done, or, while it waits on its director (an approval, a
+/// question) with nothing left to say, to the runs behind it (it goes to the back).
+#[derive(Debug, Default)]
+pub(crate) struct Floor {
+    turns: VecDeque<Turn>,
+}
+
+#[derive(Debug)]
+struct Turn {
+    run_id: String,
+    lines: VecDeque<(String, String)>,
+    done: bool,
+    waiting: bool,
+}
+
+impl Floor {
+    fn turn(&mut self, run_id: &str) -> Option<&mut Turn> {
+        self.turns.iter_mut().find(|turn| turn.run_id == run_id)
+    }
+
+    /// Run `run_id` takes its place at the back.
+    pub(crate) fn enter(&mut self, run_id: &str) {
+        if self.turn(run_id).is_none() {
+            self.turns.push_back(Turn {
+                run_id: run_id.to_string(),
+                lines: VecDeque::new(),
+                done: false,
+                waiting: false,
+            });
+        }
+    }
+
+    /// A line of run `run_id` to say, `(id, text)`; it no longer waits on its director.
+    pub(crate) fn line(&mut self, run_id: &str, id: String, text: String) {
+        if let Some(turn) = self.turn(run_id) {
+            turn.lines.push_back((id, text));
+            turn.waiting = false;
+        }
+    }
+
+    /// Run `run_id` waits on its director: once its lines are said, the runs behind it go first.
+    pub(crate) fn wait(&mut self, run_id: &str) {
+        if let Some(turn) = self.turn(run_id) {
+            turn.waiting = true;
+        }
+    }
+
+    /// Run `run_id` has nothing more to say: once its lines are said, its turn is over.
+    pub(crate) fn leave(&mut self, run_id: &str) {
+        if let Some(turn) = self.turn(run_id) {
+            turn.done = true;
+        }
+    }
+
+    /// The next line to say, `(id, text)`: the first run's, else nothing yet.
+    pub(crate) fn next(&mut self) -> Option<(String, String)> {
+        for _ in 0..=self.turns.len() {
+            let front = self.turns.front_mut()?;
+            if let Some(line) = front.lines.pop_front() {
+                return Some(line);
+            }
+            if front.done {
+                self.turns.pop_front();
+            } else if front.waiting && self.turns.len() > 1 {
+                self.turns.rotate_left(1);
+            } else {
+                return None;
+            }
+        }
+        None
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.turns.is_empty()
+    }
+}
+
+/// Each agent leg's [`Floor`], and the signal its sayer waits on.
+fn floors() -> &'static (Mutex<HashMap<String, Floor>>, Condvar) {
+    static FLOORS: OnceLock<(Mutex<HashMap<String, Floor>>, Condvar)> = OnceLock::new();
+    FLOORS.get_or_init(|| (Mutex::new(HashMap::new()), Condvar::new()))
+}
+
+/// A change to `agent_leg`'s floor, its sayer woken.
+fn on_floor(agent_leg: &str, change: impl FnOnce(&mut Floor)) {
+    let (table, signal) = floors();
+    if let Some(floor) = lock(table).get_mut(agent_leg) {
+        change(floor);
+    }
+    signal.notify_all();
+}
+
+/// Run `run_id` takes its turn on `agent_leg`; the leg's sayer starts with the first turn.
+fn floor_enter(factory: &Arc<ExecutionContextFactory>, agent_leg: &str, run_id: &str) {
+    let (table, _) = floors();
+    let mut table = lock(table);
+    if let Some(floor) = table.get_mut(agent_leg) {
+        floor.enter(run_id);
+        return;
+    }
+    let mut floor = Floor::default();
+    floor.enter(run_id);
+    table.insert(agent_leg.to_string(), floor);
+    drop(table);
+    let factory = Arc::clone(factory);
+    let leg = agent_leg.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("moqui-call-assist-say".to_string())
+        .spawn(moqui_core::context::framework_thread(move || say_floor(&factory, &leg)));
+    if let Err(error) = spawned {
+        tracing::error!("Assist in a call: nothing is said on leg {agent_leg}, its thread did not start: {error}");
+        lock(&floors().0).remove(agent_leg);
+    }
+}
+
+fn floor_leave(agent_leg: &str, run_id: &str) {
+    on_floor(agent_leg, |floor| floor.leave(run_id));
+}
+
+/// Ends a run's turn when its following ends, however it does.
+struct TurnEnd {
+    agent_leg: String,
+    run_id: String,
+}
+
+impl Drop for TurnEnd {
+    fn drop(&mut self) {
+        floor_leave(&self.agent_leg, &self.run_id);
+    }
+}
+
+/// The sayer of `agent_leg`: says its floor's lines in turn until no run is left (or the server stops).
+fn say_floor(factory: &Arc<ExecutionContextFactory>, agent_leg: &str) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let (table, signal) = floors();
+    loop {
+        let (id, line) = {
+            let mut guard = lock(table);
+            loop {
+                let Some(floor) = guard.get_mut(agent_leg) else { return };
+                if let Some(line) = floor.next() {
+                    break line;
+                }
+                if floor.is_empty() || factory.is_shutting_down() {
+                    guard.remove(agent_leg);
+                    return;
+                }
+                guard = signal
+                    .wait_timeout(guard, Duration::from_secs(1))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        };
+        say(agent_leg, &id, &line);
     }
 }
 
@@ -620,6 +819,7 @@ fn unlinked(line: &str) -> String {
 struct VoiceReader {
     voice: Voice,
     factory: Arc<ExecutionContextFactory>,
+    run_id: String,
     agent_leg: String,
     until: Instant,
 }
@@ -632,8 +832,17 @@ impl Reader for VoiceReader {
         event_type: &str,
         payload: &Json,
     ) -> Result<Flow, Error> {
-        for (id, line) in self.voice.event(event_type, payload) {
-            say(&self.agent_leg, &id, &line);
+        let lines = self.voice.event(event_type, payload);
+        let waits = matches!(event_type, "approval.requested" | "question.asked");
+        if !lines.is_empty() || waits {
+            on_floor(&self.agent_leg, |floor| {
+                for (id, line) in lines {
+                    floor.line(&self.run_id, id, line);
+                }
+                if waits {
+                    floor.wait(&self.run_id);
+                }
+            });
         }
         Ok(if seq.is_some() && event_type == "run.done" {
             Flow::End

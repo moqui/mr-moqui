@@ -149,15 +149,22 @@ off, so captions already on then stop only with the call.
 
 **Assist in calls** ([Assist](../ai/Assist.md#assist-in-calls)) listens through captions. Only an admitted host turns
 it on or off (`start#CallAssist`, `stop#CallAssist`) and switches members on (`set#CallAssistDirector`: a
-signed-in, admitted member only, never a guest); turning it on adds Assist's chat user to the call's room as an agent
-member as the host (the room's rules decide) and its voice as an agent leg, and the captions' notice to every leg says
-Assist is listening. The media node hands what each leg said to the internal `hear#CallAssist`, which starts a run
-only for a director (a host, a switched-on member, or with a presenter the presenter's directors) whose words begin with
-their own assistant's name, as that director, on the chat surface in the call's room: their permissions, `AgentUse`,
-quota and approvals hold (a write waits for an approval card in the chat, decided as chat cards are), and a room with an
-external member gets no run, as in chat. Its answer is spoken to every leg, a guest's too, and posted in the room. A
-leg's speech recognized as a director's (the captions attribute it by leg, not by voice) is taken as theirs: someone
-speaking on a director's device is heard as that director. Assist's own leg is never transcribed.
+signed-in, admitted member only, never a guest or an agent); turning it on adds Assist's chat user to the call's room as
+an agent member as the host (the room's rules decide), taken out again when Assist goes off if it was not a member
+before, and its voice as an agent leg, and the captions' notice to every leg says Assist is listening (a phone hears the
+captions' notice again). Assist goes off when that leg leaves the call, however it does. The media node hands what
+each leg said to the internal `hear#CallAssist`, which starts a run only for an answered, non-agent leg of a director (a
+host, a switched-on member, or with a presenter the presenter's directors) whose words begin with their own assistant's
+name, as that director, on the chat surface in the call's room: their permissions, `AgentUse`, quota and approvals hold
+(a write waits for an approval card in the chat, decided as chat cards are). **The answer's audience is policy, not an
+oversight:** it is spoken to every leg of the call, guests, phone parties and people who joined by a link included, as
+if the director read it out themselves, since they chose to ask in front of the call and the notice has told every leg
+that Assist listens. What the director's permissions let Assist read can therefore be heard by everyone in the call; a
+director who should not share something does not ask for it there. The chat post keeps chat's rule: in a room with an
+external member the answer is said but not posted, and the run's conversation stays the director's own (its approvals
+and questions in their Assist drawer). A leg's speech recognized as a director's (the captions attribute it by leg, not
+by voice) is taken as theirs: someone speaking on a director's device is heard as that director. Assist's own leg is
+never transcribed.
 
 ## Call media
 

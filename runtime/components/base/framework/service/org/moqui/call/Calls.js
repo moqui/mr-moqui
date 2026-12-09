@@ -594,6 +594,12 @@ function closeLeg(leg, status, reason) {
     }
     recordingChange(leg.callSessionId, 'legLeft', leg.callLegId)
   }
+  // Assist in calls: its leg gone, however (a leave, its worker gone, a host's removal, the call's end), turns it off
+  if (isAgentLeg(leg) && find('moqui.call.CallCaptions').condition({ callSessionId: leg.callSessionId, assistOn: 'Y',
+    assistLegId: leg.callLegId }).count() > 0) {
+    ec.service.sync().name('org.moqui.call.CallCaptionServices.note#AssistLeft')
+      .parameters({ callSessionId: leg.callSessionId, callLegId: leg.callLegId }).disableAuthz().call()
+  }
   if (!isScreenLeg(leg)) endScreenLegsOf(leg.callSessionId, leg.callLegId)
 }
 /**

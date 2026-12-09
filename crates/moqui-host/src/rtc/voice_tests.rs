@@ -122,3 +122,54 @@ fn a_chunk_starts_with_the_audio_just_before_the_speech() {
     }
     assert!(last.is_some_and(|chunk| chunk.ends));
 }
+
+/// After a chunk cut at the longest length the speaker's end still comes when nothing more is said: an end with no
+/// samples once the gate has been closed for the pause, after a click too short to be a chunk, or as the leg leaves;
+/// and only once. A chunker owing an end is not idle.
+#[test]
+fn an_end_follows_a_cut_when_the_rest_is_silence_or_too_short() {
+    let loud = tone(8_000.0, FRAME);
+    let max = Duration::from_secs(1);
+    let cut = |chunker: &mut Chunker| {
+        let mut chunks = Vec::new();
+        for _ in 0..50 {
+            chunks.extend(chunker.push(Some(&loud), max));
+        }
+        assert_eq!(chunks.len(), 1);
+        assert!(!chunks[0].ends);
+    };
+    // silence after the cut
+    let mut chunker = Chunker::new();
+    cut(&mut chunker);
+    assert!(!chunker.is_idle(), "an end is owed");
+    for _ in 0..29 {
+        assert_eq!(chunker.push(None, max), None);
+    }
+    assert_eq!(chunker.push(None, max), Some(Chunk::end()), "30 frames are the pause");
+    assert!(chunker.is_idle());
+    for _ in 0..60 {
+        assert_eq!(chunker.push(None, max), None, "only once");
+    }
+    // a click after the cut: not a chunk, but its pause ends what was said
+    let mut chunker = Chunker::new();
+    cut(&mut chunker);
+    for _ in 0..5 {
+        assert_eq!(chunker.push(Some(&loud), max), None);
+    }
+    let mut ended = Vec::new();
+    for _ in 0..30 {
+        ended.extend(chunker.push(None, max));
+    }
+    assert_eq!(ended, vec![Chunk::end()]);
+    // the leg leaves after the cut
+    let mut chunker = Chunker::new();
+    cut(&mut chunker);
+    assert_eq!(chunker.finish(), Some(Chunk::end()));
+    assert_eq!(chunker.finish(), None);
+    // no cut, no end owed
+    let mut chunker = Chunker::new();
+    for _ in 0..60 {
+        assert_eq!(chunker.push(None, max), None);
+    }
+    assert_eq!(chunker.finish(), None);
+}

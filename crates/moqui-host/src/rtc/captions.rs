@@ -36,7 +36,12 @@
 //! ([`said`]), stored as the others are, when its audio starts on the leg's played clock. While Assist listens
 //! (`startCaptions` with `assist`, and the notice says so), each leg's captions are joined until a chunk that ends at
 //! a pause ([`super::voice::Chunk::ends`]; one cut at the longest length goes on), and what the leg said is handed to
-//! `hear#CallAssist` ([`Hearing`]), which decides whether it is a director's request to their assistant.
+//! `hear#CallAssist` ([`Hearing`]), which decides whether it is a director's request to their assistant. A chunk whose
+//! text is empty still carries its end ([`Out::Silent`]), and so does the end with no audio the chunker gives when a
+//! cut is followed by silence; a chunk that failed lets what the leg said go, as a gap does; and what a leg said ends
+//! by time too, [`HEARD_FLUSH`] after its last caption when the leg has no chunk open or waiting. The calls to
+//! `hear#CallAssist` run one at a time, in order, on a thread of the call's own ([`Hearer`]), so a leg's name alone is
+//! decided before its next words.
 //!
 //! **Backpressure.** A full queue drops its oldest chunk, and that chunk's place in the order goes out as a gap
 //! (`{rtc: 'caption', leg, seq, gap: true}`). **Failure.** A provider error or timeout goes out once as
@@ -69,7 +74,7 @@ use moqui_rtc::audio::FRAME_MS;
 use serde_json::{json, Value as Json};
 
 use super::media::{Kinds, TapEvent};
-use super::voice::{Chunk, Chunker, SPEECH_RATE};
+use super::voice::{Chunk, Chunker, PAUSE, SPEECH_RATE};
 use super::{Command, NoticeKind};
 
 /// The feature whose model transcribes captions; unbound, the `transcribe` model does.
@@ -157,6 +162,8 @@ enum Slot {
     Done(Result<String, SpeechError>),
     /// Dropped by backpressure: a gap.
     Dropped,
+    /// The end of what the leg said, with no audio ([`Pipeline::submit_end`]).
+    End,
 }
 
 /// What goes out, in order.
@@ -172,6 +179,14 @@ pub(crate) enum Out {
     Gap {
         leg: Arc<str>,
         seq: u64,
+    },
+    /// A chunk of `leg` that gives no caption: its text was empty, or it was the end with no audio that follows a chunk
+    /// cut at the longest length, or (`failed`) the provider failed on it. Nothing goes to the legs; Assist's joining
+    /// takes its end ([`Hearing::end`]), and a failed chunk lets what the leg said go, as a gap does.
+    Silent {
+        leg: Arc<str>,
+        ends: bool,
+        failed: bool,
     },
     /// Captions work again after being unavailable.
     Available,
@@ -219,6 +234,27 @@ impl Pipeline {
         let seq = *next;
         *next += 1;
         seq
+    }
+
+    /// The end of what `leg` said with no audio to transcribe ([`Chunk::end`]): it takes its place in the order, done,
+    /// and goes out as [`Out::Silent`] after every earlier chunk.
+    pub(crate) fn submit_end(&mut self, leg: &Arc<str>) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.slots.insert(
+            id,
+            Entry {
+                leg: leg.clone(),
+                seq: 0,
+                ends: true,
+                slot: Slot::End,
+            },
+        );
+    }
+
+    /// Whether a chunk of `leg` waits to go out.
+    pub(crate) fn holds(&self, leg: &Arc<str>) -> bool {
+        self.slots.values().any(|entry| &entry.leg == leg)
     }
 
     /// A chunk of `leg` is cut (`ends`: at a pause): it waits for a worker. When the queue is full the oldest waiting
@@ -312,6 +348,12 @@ impl Pipeline {
                     let text = text.trim().to_string();
                     if !text.is_empty() {
                         out.push(Out::Caption { leg, seq, text, ends });
+                    } else if ends {
+                        out.push(Out::Silent {
+                            leg,
+                            ends,
+                            failed: false,
+                        });
                     }
                 }
                 Slot::Done(Err(error)) => {
@@ -322,8 +364,18 @@ impl Pipeline {
                             message: error.message,
                         });
                     }
+                    out.push(Out::Silent {
+                        leg,
+                        ends,
+                        failed: true,
+                    });
                 }
                 Slot::Dropped => out.push(Out::Gap { leg, seq }),
+                Slot::End => out.push(Out::Silent {
+                    leg,
+                    ends,
+                    failed: false,
+                }),
                 Slot::Waiting | Slot::Running(_) => {}
             }
         }
@@ -371,8 +423,17 @@ impl Captioner {
     }
 
     fn submit(&mut self, leg: &Arc<str>, chunk: &Chunk) {
+        if chunk.samples.is_empty() {
+            self.pipeline.submit_end(leg);
+            return;
+        }
         self.pipeline
             .submit(leg, wav::write(&chunk.samples, SPEECH_RATE), chunk.ends);
+    }
+
+    /// Whether `leg` is speaking now or has a chunk waiting to go out: what it said may yet go on.
+    pub(crate) fn busy(&self, leg: &Arc<str>) -> bool {
+        self.chunkers.get(leg).is_some_and(Chunker::is_open) || self.pipeline.holds(leg)
     }
 
     /// A frame or a leave from the tap. A leg that leaves ends its chunk.
@@ -407,7 +468,7 @@ impl Captioner {
             let audio = self.room.leg_audio(&leg);
             let chunker = self.chunkers.entry(leg.clone()).or_insert_with(Chunker::new);
             let chunk = chunker.push(audio, self.max_chunk);
-            if audio.is_none() && !chunker.is_open() {
+            if audio.is_none() && chunker.is_idle() {
                 self.chunkers.remove(&leg);
             }
             if let Some(chunk) = chunk {
@@ -431,18 +492,23 @@ impl Captioner {
 /// The most of one leg's speech joined while it has not paused: about two minutes of talk. Past it the leg's text is
 /// let go (a request starts with the name, so a long talk with no pause is no request).
 const MAX_HEARD_CHARS: usize = 2_000;
+/// What a leg said ends by time this long after its last caption when the leg has no chunk open or waiting: the
+/// pause, and a margin. The chunker's end after a cut ([`Chunk::end`]) comes first; this is for an end lost.
+pub(crate) const HEARD_FLUSH: Duration = PAUSE.saturating_add(Duration::from_secs(1));
 
 /// Each leg's captions joined until one ends at a pause: what the leg said, for Assist in calls (§2.8). Captions cut a
 /// chunk at the longest length even mid-sentence, so a request is the chunks up to the pause that ends it.
 #[derive(Default)]
 pub(crate) struct Hearing {
-    legs: HashMap<Arc<str>, String>,
+    /// What each leg said so far, and when its last caption came.
+    legs: HashMap<Arc<str>, (String, Instant)>,
 }
 
 impl Hearing {
-    /// A caption of `leg`: what it said, joined, when this caption ends it.
-    pub(crate) fn caption(&mut self, leg: &Arc<str>, text: &str, ends: bool) -> Option<String> {
-        let joined = self.legs.entry(leg.clone()).or_default();
+    /// A caption of `leg` at `now`: what it said, joined, when this caption ends it.
+    pub(crate) fn caption(&mut self, leg: &Arc<str>, text: &str, ends: bool, now: Instant) -> Option<String> {
+        let (joined, at) = self.legs.entry(leg.clone()).or_insert_with(|| (String::new(), now));
+        *at = now;
         if !joined.is_empty() {
             joined.push(' ');
         }
@@ -454,7 +520,30 @@ impl Hearing {
         if !ends {
             return None;
         }
-        self.legs.remove(leg).filter(|said| !said.is_empty())
+        self.end(leg)
+    }
+
+    /// `leg` ended what it said with no text of its own (an empty caption, the end after a cut): what it said, joined.
+    pub(crate) fn end(&mut self, leg: &Arc<str>) -> Option<String> {
+        self.legs
+            .remove(leg)
+            .map(|(said, _)| said)
+            .filter(|said| !said.is_empty())
+    }
+
+    /// What legs said whose last caption is [`HEARD_FLUSH`] old at `now` and that are not `busy` (speaking, or with a
+    /// chunk waiting): ended by time, in leg order.
+    pub(crate) fn due(&mut self, now: Instant, busy: &dyn Fn(&Arc<str>) -> bool) -> Vec<(Arc<str>, String)> {
+        let mut due: Vec<Arc<str>> = self
+            .legs
+            .iter()
+            .filter(|(leg, (_, at))| now.saturating_duration_since(*at) >= HEARD_FLUSH && !busy(leg))
+            .map(|(leg, _)| leg.clone())
+            .collect();
+        due.sort();
+        due.into_iter()
+            .filter_map(|leg| self.end(&leg).map(|said| (leg, said)))
+            .collect()
     }
 
     /// A chunk of `leg` was dropped (a gap): what it said so far is not whole, so it is let go.
@@ -601,7 +690,18 @@ pub(crate) fn run(
             hearing.clear();
         }
         for out in captioner.pipeline.drain() {
-            send_out(outside, &mut speakers, settings, out, listening.then_some(&mut hearing));
+            send_out(
+                outside,
+                &mut speakers,
+                settings,
+                out,
+                listening.then_some((&mut hearing, now)),
+            );
+        }
+        if listening {
+            for (leg, said) in hearing.due(now, &|leg| captioner.busy(leg)) {
+                outside.heard(&leg, &said);
+            }
         }
         // a voice agent's lines: captions of its leg, never heard as requests
         for (leg, text) in outside.said() {
@@ -628,7 +728,7 @@ fn send_out(
     speakers: &mut HashMap<Arc<str>, Speaker>,
     settings: &Settings,
     out: Out,
-    hearing: Option<&mut Hearing>,
+    hearing: Option<(&mut Hearing, Instant)>,
 ) {
     match out {
         Out::Caption { leg, seq, text, ends } => {
@@ -643,12 +743,20 @@ fn send_out(
                 json!({"rtc": "caption", "leg": &*leg, "participant": speaker.participant,
                 "name": speaker.name, "seq": seq, "text": text}),
             );
-            if let Some(said) = hearing.and_then(|hearing| hearing.caption(&leg, &text, ends)) {
+            if let Some(said) = hearing.and_then(|(hearing, now)| hearing.caption(&leg, &text, ends, now)) {
+                outside.heard(&leg, &said);
+            }
+        }
+        Out::Silent { leg, ends, failed } => {
+            let Some((hearing, _)) = hearing else { return };
+            if failed {
+                hearing.gap(&leg);
+            } else if let Some(said) = ends.then(|| hearing.end(&leg)).flatten() {
                 outside.heard(&leg, &said);
             }
         }
         Out::Gap { leg, seq } => {
-            if let Some(hearing) = hearing {
+            if let Some((hearing, _)) = hearing {
                 hearing.gap(&leg);
             }
             let speaker = speakers
@@ -828,6 +936,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                         cap,
                         listening,
                         said: said_rx,
+                        hearer: None,
                     };
                     run(&consumer, &mut outside, &transcriber, &settings, &stop);
                     if consumer.dropped() > 0 {
@@ -912,6 +1021,55 @@ struct NodeOutside {
     listening: Arc<AtomicBool>,
     /// What the call's voice agents said ([`said`]).
     said: mpsc::Receiver<(Arc<str>, String)>,
+    /// What legs said, to `hear#CallAssist` in order; started with the first.
+    hearer: Option<Hearer>,
+}
+
+/// What legs waiting to be heard by `hear#CallAssist` a call holds; past it one is dropped (a warning).
+const HEAR_QUEUE: usize = 16;
+
+/// `hear#CallAssist` for one call's captions, one call at a time in the order the legs said things, on a thread of
+/// its own: a leg's name alone ("Pip.") is decided before its next words, which it makes the request. It ends when the
+/// call's captions do (the sender dropped).
+struct Hearer {
+    sender: mpsc::SyncSender<(String, String)>,
+}
+
+impl Hearer {
+    fn start(factory: &Arc<ExecutionContextFactory>, room: &str, call: &str) -> Option<Hearer> {
+        let (sender, receiver) = mpsc::sync_channel::<(String, String)>(HEAR_QUEUE);
+        let factory = Arc::clone(factory);
+        let owner = moqui_core::edge::media::room_owner(room);
+        let call_id = call.to_string();
+        let spawned = std::thread::Builder::new()
+            .name("moqui-rtc-assist-hear".to_string())
+            .spawn(move || {
+                for (leg, text) in receiver {
+                    let context = factory.new_context();
+                    let _entered = context.enter();
+                    let _authz = context.disable_authz();
+                    let parameters = BTreeMap::from([
+                        ("callSessionId".to_string(), Value::string(&call_id)),
+                        ("callLegId".to_string(), Value::string(&leg)),
+                        ("text".to_string(), Value::string(&text)),
+                    ]);
+                    let heard = moqui_core::edge::owner::with(owner.clone(), || service(HEAR_SERVICE, &parameters));
+                    if let Err(error) = heard {
+                        tracing::warn!(
+                            "Assist in call {call_id}: what leg {leg} said was not heard: {}",
+                            error.message()
+                        );
+                    }
+                }
+            });
+        match spawned {
+            Ok(_) => Some(Hearer { sender }),
+            Err(error) => {
+                tracing::error!("Assist in call {call}: its hearing thread did not start: {error}");
+                None
+            }
+        }
+    }
 }
 
 /// Gives a job's place back when the job ends, or when it is dropped without running (a full pool queue).
@@ -982,16 +1140,26 @@ impl Outside for NodeOutside {
     }
 
     fn heard(&mut self, leg: &str, text: &str) {
-        super::note(
-            &self.factory,
-            &self.room,
-            HEAR_SERVICE,
-            vec![
-                ("callSessionId", Value::string(&self.call)),
-                ("callLegId", Value::string(leg)),
-                ("text", Value::string(text)),
-            ],
-        );
+        if self.hearer.is_none() {
+            self.hearer = Hearer::start(&self.factory, &self.room, &self.call);
+        }
+        let Some(hearer) = &self.hearer else { return };
+        match hearer.sender.try_send((leg.to_string(), text.to_string())) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                tracing::warn!(
+                    "Assist in call {}: what leg {leg} said was dropped, {HEAR_QUEUE} wait to be heard",
+                    self.call
+                );
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                tracing::warn!(
+                    "Assist in call {}: what leg {leg} said was dropped, its hearing ended",
+                    self.call
+                );
+                self.hearer = None;
+            }
+        }
     }
 }
 
