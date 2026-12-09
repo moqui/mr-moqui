@@ -19,19 +19,28 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 
 ## Builds
 
-| Build | Features | Packaged as (H-5) |
-| --- | --- | --- |
-| CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` |
-| candle's CUDA | `cuda` (nvcc on the `PATH`, no newer than the driver: [A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` |
-| Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` |
+| Build | Features | Installed as | `./moq build` |
+| --- | --- | --- | --- |
+| CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
+| candle's CUDA | `cuda` (nvcc on the `PATH`, no newer than the driver: [A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
+| Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
 
-Every build makes one binary, `moqui-ml-helper` (`target/<profile>/moqui-ml-helper`); packaging gives the GPU builds
-their names (plans/ML-Helper.md H-5), which `ml@helper` `auto` looks for beside the server's binary and on the `PATH`.
+Every build makes one binary, `moqui-ml-helper`. `./moq build` builds the CPU one with the package's profile beside
+moqui (`target/<package>/moqui-ml-helper`), and each GPU one asked for in a target directory of its own
+(`target/ml-helper-cuda`, `target/ml-helper-vulkan`), linked beside moqui by its name, which `ml@helper` `auto` looks
+for beside the server's binary and on the `PATH` ([Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers)).
+Archives, the images and the desktop app carry the CPU helper; the GPU ones are optional, installed beside the server's
+binary where the GPU is, with the libraries they load at run time
+([Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process)): the CUDA helper links the
+driver's `libcuda` and the toolkit's `libcudart`, `libcublas`, `libcublasLt` and `libcurand` dynamically; the Vulkan
+helper opens `libvulkan.so.1` and the drivers' ICDs at run time; the CPU helper needs only the C library. Sizes and
+details: [Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers).
 
 ```sh
-cargo build -p moqui-ml-helper                          # the CPU helper, beside target/debug/moqui
-PATH=/usr/local/cuda-13.1/bin:$PATH cargo build --release -p moqui-ml-helper --features cuda
-cargo build --release -p moqui-ml-helper --features burn-vulkan
+./moq build                                             # moqui and the CPU helper, target/release
+PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda   # and moqui-ml-helper-cuda beside them
+./moq build --ml-helper vulkan                          # and moqui-ml-helper-vulkan
+cargo build -p moqui-ml-helper                          # the CPU helper alone, beside target/debug/moqui
 ```
 
 ## Test

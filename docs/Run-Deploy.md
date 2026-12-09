@@ -121,16 +121,19 @@ A binary built with the production runtime in it ([Built-in runtime files](#buil
 deployment: no archive to unpack, and an upgrade is a new binary. On the build machine:
 
 ```sh
-./moq archive --binary --embed-opensearch   # moqui-YYYYMMDD.gz and moqui-YYYYMMDD.sha256
+./moq archive --binary --embed-opensearch   # moqui-YYYYMMDD.gz, moqui-YYYYMMDD.sha256, moqui-YYYYMMDD-ml-helper.gz
 ```
 
 `--binary` builds with `--embed production` (every base and add-on component in `runtime/components`, less tests and
-plans); `--embed-opensearch` and `--embed-chromium` add those programs when the server has none of its own. On the
+plans); `--embed-opensearch` and `--embed-chromium` add those programs when the server has none of its own. The
+built-in engine's helper (local models) is a program of its own, gzipped beside the binary for a package with the
+engine; it goes beside `moqui`. On the
 server, as in [Run one production server](#run-one-production-server) with the binary in place of the archive:
 
 ```sh
 sudo install -d -o moqui -g moqui /opt/moqui /etc/moqui
 gunzip -c moqui-20261114.gz | sudo install -o root -g root -m 755 /dev/stdin /opt/moqui/moqui
+gunzip -c moqui-20261114-ml-helper.gz | sudo install -o root -g root -m 755 /dev/stdin /opt/moqui/moqui-ml-helper
 sudo install -o moqui -g moqui -m 644 moqui-20261114.sha256 /opt/moqui/embedded.sha256
 sudo tee /etc/moqui/environment > /dev/null <<'EOF'
 MOQUI_RUNTIME=/opt/moqui
@@ -223,7 +226,8 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
 - **Package**: Maximal for embedded Postgres, or Enterprise for an external database. Debug, and the default `--release`
   build of Maximal, carry the dev tools (the file watcher, Dev AIDE): they open only on a dev instance, and the server
   warns at start when it finds them on a production one. A production image leaves them out: `./moq build --enterprise`,
-  or Maximal without them (`cargo build --profile release --no-default-features -F maximal -p moqui`)
+  or Maximal without them (`cargo build --profile release --no-default-features -F maximal -p moqui`, with `cargo
+  build --release -p moqui-ml-helper` for the built-in engine's helper beside it)
   ([Packaging](Build-Test.md#packages), SEC-OUT-14). `podman/build.sh` builds the default `--release`, with the dev
   tools: for a production image build Maximal without them first, as above, and then run `podman/build.sh --nobuild`,
   which packs `target/release/moqui` as it is (SEC-OUT-90).
@@ -1965,6 +1969,7 @@ A deploy marker for the dashboards can be posted from the upgrade script ([Monit
 | PDF | Chromium: `./moq chromium-download` into `runtime/chromium`, or `screen-facade/pdf@chromium-path`. The server starts without it, and PDF is unavailable |
 | OpenSearch | [Search](#search) |
 | Outbound mail | SMTP through a `moqui.basic.email.EmailServer` record; every package has it |
+| Local models on a GPU | The built-in engine's CPU helper, `moqui-ml-helper`, comes beside `moqui` in every package with the engine (archives, `--binary`'s `-ml-helper.gz`, the images, the desktop app). A GPU helper is optional and installed beside it: `moqui-ml-helper-cuda` (NVIDIA, candle's CUDA) or `moqui-ml-helper-vulkan` (AMD and Intel, Burn's Vulkan, with `ml@engine` `burn`), built with `./moq build --ml-helper cuda` or `vulkan` where the GPU and its toolkit are ([Build-Test, The ML helpers](Build-Test.md#the-ml-helpers)); what each needs installed to run is in [Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process). `ml@helper` `auto` takes one whose GPU works, else the CPU helper |
 | Inbound mail | IMAP polling, or the SMTP listener behind a gateway ([Mail-Inbound](interfaces/Mail-Inbound.md)); Maximal and Enterprise |
 | A radio running Meshtastic | `mr-gpl-helper`, a separate program under the GPL-3.0 that the server starts as a process (nothing of it is linked; a package carries it only when built with the opt-in `--with-gpl-helper`, with its source offer): on the machine whose node holds the radio. A server built with `./moq build` has it beside `moqui` already ([Build-Test, The GPL helper](Build-Test.md#the-gpl-helper)); a server from a package or an archive, which carries it only when built with `--with-gpl-helper`, gets it with `cargo install --git https://github.com/moqui/mr-gpl-helper` (onto the `PATH`), or by copying an `mr-gpl-helper` binary beside `moqui`. The server looks beside its own executable first, then on the `PATH`; `chat/mesh@helper-command` names another path. Without it the radio's row says it needs mr-gpl-helper installed, and the other radios go on ([Chat-Mesh](interfaces/Chat-Mesh.md#a-radio-running-meshtastic)). Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk |
 | Media processing (video and audio previews, posters, playback variants) | `mr-gpl-helper media`, the same separate GPL-3.0 program with its `media` subcommand, which links FFmpeg (LGPL-3.0 as shipped; nothing of it is linked into moqui): in Maximal and Enterprise (the `media` build feature; not Lite). `./moq build` builds its FFmpeg and the helper with media beside `moqui` ([Build-Test, The GPL helper](Build-Test.md#the-gpl-helper)); an archive or the desktop app carries it only when built with `--with-gpl-helper`, else install it as for the mesh, built with `--features media` against `scripts/build-ffmpeg.sh`'s FFmpeg. Found by `media@helper-command` as the mesh's is. Without it the media services answer `notAvailable` and everything else works; with `media@enabled` on, the readiness check under Needs attention says so, and System › Monitor › Media shows what the helper said (its versions, codecs and hardware, jobs and failures) ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)) |

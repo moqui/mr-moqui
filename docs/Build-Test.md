@@ -41,7 +41,9 @@ Unicode-range Noto faces for the shell.
 
 ```sh
 ./moq build                            # Maximal with the dev tools, target/release/moqui; --lite, --debug or
-                                       # --enterprise for the others; links any component crates in runtime/components/addon
+                                       # --enterprise for the others; links any component crates in runtime/components/addon;
+                                       # the ML helper beside it (target/release/moqui-ml-helper)
+./moq build --ml-helper cuda           # and the optional GPU helpers: cuda (nvcc on the PATH), vulkan
 scripts/pg-payload.sh strip            # once: the Postgres archive the binary embeds, without psql
 cargo build -p moqui                   # Debug, every feature: target/debug/moqui
 cargo build --profile lite --no-default-features -F lite -p moqui     # Lite: target/lite/moqui
@@ -138,6 +140,72 @@ encoders it ships are royalty-free (D22). Without the flag `./moq archive`, `pod
 `--no-gpl-helper`) and the desktop app take moqui alone, and `crates/moqui-embedded/archive-excludes.txt` keeps out a
 copy put in the runtime either way. A server installed from a package without it gets the helper separately
 ([Run-Deploy, Optional services](Run-Deploy.md#optional-services)).
+
+### The ML helpers
+
+The built-in engine runs in `moqui-ml-helper` (`crates/moqui-ml-helper`), a program of this workspace that the server
+starts and supervises ([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)); the server
+links no candle or Burn. `./moq build` of a package with the `ml` feature (Maximal, Debug and Enterprise; not Lite)
+builds it too:
+
+- **The CPU helper**, `moqui-ml-helper` (Metal and Accelerate on macOS), with the package's profile:
+  `cargo build --profile <profile> -p moqui-ml-helper`, so it lands beside moqui at `target/<package>/moqui-ml-helper`,
+  where the server looks first. Of the cargo arguments after `--`, only those that say how cargo runs go to it
+  (`--offline`, `--locked`, `--frozen`, `-j`, `-v`, `-q`, `--timings`, `--keep-going`, `--color`), never the server's
+  features or a package. A failure stops the build. `--no-ml-helper` (or `MOQ_ML_HELPER=0`) skips it.
+- **The GPU helpers**, on request: `--ml-helper cuda` and `--ml-helper vulkan` (either, both, or `cuda,vulkan`; with the
+  default build or with `--no-ml-helper` for a GPU helper alone). A cargo binary has one name, so each is built in a
+  target directory of its own, `target/ml-helper-cuda` and `target/ml-helper-vulkan` (its features would otherwise
+  rebuild the CPU helper's crates each time), and linked beside moqui as `moqui-ml-helper-cuda` (candle's CUDA,
+  `--features cuda`) and `moqui-ml-helper-vulkan` (Burn's Vulkan, `--features burn-vulkan`). `ml@helper` `auto` takes
+  them when their GPU works. A failure stops the build.
+  - **CUDA** needs `nvcc` on the `PATH` (or `NVCC` naming it). The build prints the toolkit's version and the driver's
+    CUDA version (`nvidia-smi`) and refuses a toolkit newer than the driver ([A CUDA build](#a-cuda-build)):
+    `PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda`. Without `nvidia-smi` it warns and builds (set
+    `CUDA_COMPUTE_CAP` for the GPU it will run on). It records the toolkit it built with
+    (`target/ml-helper-cuda/nvcc-used-<profile>`) and cleans `candle-kernels` when the next build has another, so the
+    kernels are compiled again.
+  - **Vulkan** needs no SDK to build; the build warns when this machine has no Vulkan loader (`libvulkan.so.1`), which
+    the helper needs to run ([A Burn build](#a-burn-build)).
+
+Only `./moq build` builds the helpers; `./moq run`, `test` and the other tasks that build moqui first leave them as they
+are, and a helper of another protocol version is refused by the server's handshake until `./moq build` brings it up to
+date. `cargo build -p moqui-ml-helper` (debug, beside `target/debug/moqui`) is the quick one for development.
+
+**What carries it.** `./moq archive` puts the CPU helper beside `moqui` (built first unless `--nobuild`), and `--binary`
+writes it gzipped beside the binary (`moqui-YYYYMMDD-ml-helper.gz`); the images (`podman/build.sh`) carry it beside
+moqui and check that it starts on their base; the desktop bundle stages it as an `externalBin` beside the app and the
+sidecar (Metal on a Mac). The GPU helpers go in none of them: they are optional, built where the GPU and its toolkit
+are and installed beside the server's binary
+([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)). Lite has none: it has no built-in
+engine.
+
+**Sizes** (x86_64 Linux, release, Dec 9, 2026; stripped, and that gzipped with `-9`):
+
+| Program | Stripped | Gzipped |
+|---|---|---|
+| `moqui` (Maximal with the dev tools, no engine since H-4) | 195.9 MiB | 86.5 MiB |
+| `moqui-ml-helper` (CPU) | 17.9 MiB | 6.5 MiB |
+| `moqui-ml-helper-cuda` (toolkit 13.1) | 90.1 MiB | 22.1 MiB |
+| `moqui-ml-helper-vulkan` | 109.0 MiB | 29.8 MiB |
+
+**Run-time needs** (`ldd` and a traced run of the helper's GPU test, Ubuntu 26.04):
+
+- The CPU helper needs only the C library (`libc`, `libm`, `libgcc_s`); on macOS the system's Metal and Accelerate.
+- The CUDA helper links its CUDA libraries dynamically (nothing of CUDA is static in it): the driver's `libcuda.so.1`
+  (and `libnvidia-ml.so.1`, which it opens), and from the toolkit `libcudart.so.13`, `libcublas.so.13`,
+  `libcublasLt.so.13` and `libcurand.so.10`, with `libstdc++`. It has no run path: the loader finds the toolkit's
+  libraries through the `ld.so.conf.d` entries NVIDIA's packages install. Without the driver it does not start at all,
+  and `ml@helper` `auto` passes it over. On Ubuntu and Debian, from NVIDIA's CUDA repository: the driver (its
+  `libnvidia-compute-<version>`), and `cuda-cudart-13-1`, `libcublas-13-1` and `libcurand-13-1` (about 660 MiB, most of
+  it cuBLASLt), the 13.x of the toolkit it was built with or a later 13.x the driver takes; the distribution's own
+  `libcublas12` and `libcudart12` are CUDA 12 and do not serve it. NVRTC is not loaded: candle's kernels are PTX
+  compiled at build time, which the driver compiles when they load.
+- The Vulkan helper links nothing beyond the C library: it opens the Vulkan loader, `libvulkan.so.1` (`libvulkan1`),
+  at run time, which reads the drivers' ICDs (`/usr/share/vulkan/icd.d`): `mesa-vulkan-drivers` for AMD and Intel,
+  NVIDIA's from its driver (`libnvidia-gl-<version>`). Without a loader or an ICD it starts and reports no GPU, and
+  `auto` passes it over.
+
 
 ### Browser libraries of a component
 
@@ -353,7 +421,7 @@ build, with no features of its own.
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
-| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle or Burn (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. The helper is built apart (`cargo build -p moqui-ml-helper`; on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its GPU builds are [A CUDA build](#a-cuda-build) and [A Burn build](#a-burn-build). In Debug too | | yes | yes |
+| `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle or Burn (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. `./moq build` builds the helper beside moqui ([The ML helpers](#the-ml-helpers); on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its GPU builds are [A CUDA build](#a-cuda-build) and [A Burn build](#a-burn-build). In Debug too | | yes | yes |
 | `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/Media.md §2.3): a pool of media helpers (`mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
@@ -384,18 +452,20 @@ engine's GPU builds are the helper's, `moqui-ml-helper` (its `cuda`, [A CUDA bui
 #### A CUDA build
 
 The packages are CPU builds (plans/archive/Machine-Learning.md D19); a server with an NVIDIA GPU runs the engine's CUDA
-helper, its operator's own build where the CUDA toolkit is: `cargo build --release -p moqui-ml-helper --features cuda`,
-installed beside the server's binary as `moqui-ml-helper-cuda` (`ml@helper` `auto` takes it when its GPU works; the
-packaging is [ML-Helper](../plans/ML-Helper.md) H-5's). candle compiles its kernels with the toolkit's
-`nvcc` (found on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build machine has
-(`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the driver compiles when they load.
+helper, its operator's own build where the CUDA toolkit is: `./moq build --ml-helper cuda`, which builds it with
+`--features cuda` in `target/ml-helper-cuda` and links it beside the server's binary as `moqui-ml-helper-cuda`
+([The ML helpers](#the-ml-helpers); `ml@helper` `auto` takes it when its GPU works). candle compiles its kernels with
+the toolkit's `nvcc` (found on the `PATH`, by `NVCC` or `CUDA_HOME`, else `/usr/local/cuda`) for the GPU the build
+machine has (`CUDA_COMPUTE_CAP`, such as `120`, for another), as PTX that the driver compiles when they load.
 
 - **The toolkit must not be newer than the driver.** A driver takes PTX up to its own CUDA version (`nvidia-smi`'s
   "CUDA Version"); toolkit 13.3 PTX on a 13.2 driver is refused (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`). Build with a
   toolkit no newer than the driver, or update the driver. Toolkits install side by side (Ubuntu's
   `cuda-toolkit-13-1` beside 13.3, chosen by `update-alternatives --set cuda /usr/local/cuda-13.1`); put the one to build
-  with first on the `PATH` (`PATH=/usr/local/cuda-13.1/bin:$PATH`), and after a change run `cargo clean -p
-  candle-kernels` so the kernels are compiled again (cargo does not see the toolkit change). The engine tries a kernel
+  with first on the `PATH` (`PATH=/usr/local/cuda-13.1/bin:$PATH`). `./moq build --ml-helper cuda` checks this and
+  refuses a newer toolkit, and cleans `candle-kernels` when the toolkit changed since its last build; a build by hand
+  needs `cargo clean -p candle-kernels` after a change so the kernels are compiled again (cargo does not see the
+  toolkit change). The engine tries a kernel
   when it opens the device: with `ml@device` `cuda` the refusal is the error and says this; with `auto` it is logged
   once and the CPU is used.
 - **Checks.** `cargo test -p moqui-ml --features cuda --lib -- --ignored device::tests::fused_blocks_run_on_cuda` (the
@@ -406,8 +476,9 @@ packaging is [ML-Helper](../plans/ML-Helper.md) H-5's). candle compiles its kern
 #### A Burn build
 
 candle is the engine (`ml@engine` `candle`) of every package: the CPU, Metal on macOS, CUDA in the CUDA helper. The
-Burn engine is a build option of the helper for a GPU candle cannot use, AMD's and Intel's: `cargo build --release -p
-moqui-ml-helper --features burn-vulkan`, installed as `moqui-ml-helper-vulkan`, and `ml@engine` `burn`
+Burn engine is a build option of the helper for a GPU candle cannot use, AMD's and Intel's: `./moq build --ml-helper
+vulkan` (`--features burn-vulkan` in `target/ml-helper-vulkan`), linked beside the server's binary as
+`moqui-ml-helper-vulkan` ([The ML helpers](#the-ml-helpers)), and `ml@engine` `burn`
 (`moqui_conf__ml__engine=burn`). It compiles its kernels at run time through the Vulkan driver, so
 the build needs no SDK on Linux. `ml@device` `auto` takes a discrete GPU, else the CPU (Burn's Flex); an integrated GPU
 (most of Intel's, AMD's APUs) is taken only by name, `vulkan`, as it can be slower than the CPU and short of memory:
