@@ -355,6 +355,14 @@ test("a record opened from a list row walks that list's page: where it is of the
         vm.reLoginShowDialog = () => { asked++; };
         options.methods.reLoginCheckShow.call(vm);
         assert.deepEqual([vm.recordWalk, walk.load(), asked], [null, null, 1]);
+        // and moqui.handleAjaxError's 401 drops the tab's walk before it asks for the sign-in again
+        walk.save(orders);
+        const savedRoot = moqui.webrootVue;
+        moqui.webrootVue = { reLoginCheckShow: () => { asked++; }, addNotify() {} };
+        const warn = console.warn;
+        console.warn = () => {};
+        try { moqui.handleAjaxError({ status: 401 }); } finally { moqui.webrootVue = savedRoot; console.warn = warn; }
+        assert.deepEqual([walk.load(), asked], [null, 2]);
     } finally {
         off();
         walk.save(null);
@@ -676,16 +684,28 @@ test("a keep-open dialog stays after a save, its form started again but for the 
         const form = make({ submitHideId: "AddLineDialog" });
         comp.methods.handleResponse.call(form, { screenUrl: "/qapps/app/Line?lineId=L1", messageInfos: [] });
         assert.deepEqual(log.splice(0), ["focus first", "reload page", "submitted"]);
+        assert.equal(dialog.$root.reloadTarget, true, "a reload of the same URL, which a cached server-static screen makes again");
         assert.deepEqual(form.fields, { partyId: "P1", productId: "", fromDate: "2026-12-09" });
         assert.deepEqual(keep.entries.AddLineDialog.values, { partyId: "P1", fromDate: "2026-12-09" });
+        // what the user types before the page comes again goes with the dialog made anew, as typed
+        form.fields.productId = "W2";
+        keep.leaving(dialog);
+        assert.deepEqual(keep.entries.AddLineDialog.typed, { productId: "W2" });
+        keep.entries = {};
         // a refusal: the dialog as it was
         const refused = make();
         comp.methods.handleResponse.call(refused, { errors: ["no"] });
         assert.deepEqual(log.splice(0), []);
         assert.equal(refused.fields.productId, "W1");
-        // a form with a reload container loads only that
+        // a form with a reload container loads only that, and the dialog stays as it is: nothing kept to open it again
         comp.methods.handleResponse.call(make({ submitReloadId: "Lines" }), {});
         assert.deepEqual(log.splice(0), ["reload Lines", "focus first", "submitted"]);
+        assert.deepEqual(keep.entries, {});
+        // a link's hidden form, or a row form of a list in the dialog, goes where its answer says
+        const linkForm = document.createElement("form");
+        linkForm.className = "m-link-form";
+        comp.methods.handleResponse.call(make({ $refs: { qForm: { $el: linkForm } } }), { screenUrl: "/qapps/app/Line?lineId=L2" });
+        assert.deepEqual(log.splice(0), ["go /qapps/app/Line?lineId=L2", "submitted"]);
         // the dialog made again on that screen opens with the kept values, once; another screen or after 30 s, not
         keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines", 1000);
         const again = { id: "AddLineDialog", $root: { currentLinkUrl: "/qapps/app/Lines" }, isShown: false, keptValues: null };
@@ -693,13 +713,14 @@ test("a keep-open dialog stays after a save, its form started again but for the 
         keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines");
         assert.equal(keep.take("AddLineDialog", "/qapps/app/Other"), null);
         keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines");
+        keep.entries.AddLineDialog.typed = { productId: "W2" };
         assert.equal(keep.reopen(again), true);
-        assert.deepEqual([again.isShown, again.keptValues], [true, { partyId: "P1" }]);
+        assert.deepEqual([again.isShown, again.keptValues, again.keptTyped], [true, { partyId: "P1" }, { productId: "W2" }]);
         assert.equal(keep.reopen(again), false, "taken once");
-        // its form starts with them, for the fields it has
+        // its form starts with them, for the fields it has: the kept as its first values, the typed as typed
         const fresh = { mKeepOpen: again, fields: { partyId: "", productId: "" }, fieldsOriginal: { partyId: "", productId: "" }, validationErrorsInitial: null };
         comp.created.call(fresh);
-        assert.deepEqual([fresh.fields, fresh.fieldsOriginal], [{ partyId: "P1", productId: "" }, { partyId: "P1", productId: "" }]);
+        assert.deepEqual([fresh.fields, fresh.fieldsOriginal], [{ partyId: "P1", productId: "W2" }, { partyId: "P1", productId: "" }]);
         // closed by the user: nothing kept
         keep.put("AddLineDialog", { partyId: "P1" }, "/qapps/app/Lines");
         keep.close(again);

@@ -224,10 +224,13 @@ entering several records in a row. The macros pass `keep-open` and `keep-values`
 which provide themselves as `mKeepOpen` to the forms in them. A form there (`m-form`) whose answer has no errors does not go to
 the answer's `screenUrl` or `redirectUrl`, and a `submit-hide-id` naming the dialog does not close it: `moqui.keepOpen.submitted`
 starts the form again (its first values, but the fields named in `keep-values` as the user left them), focuses its first field
-(the `focus-field` first), shows the answer's message, and loads the screen behind again (`reloadSubscreens`), so its list shows
-the new record; a form with a `submit-reload-id` loads only that container. The screen loading again makes the dialog anew, so
-the dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`; the dialog made with that id on the
-same screen within 30 s takes them (`take`), opens and gives the kept values to its forms (`keptValues`, read in `m-form`'s
+(the `focus-field` first), shows the answer's message, and loads the screen behind again as a reload of the same URL
+(`reloadTarget`, so a cached server-static screen is made again too, and `reloadSubscreens`), so its list shows the new record;
+a form with a `submit-reload-id` loads only that container, and the dialog stays as it is. A link's hidden form
+(`m-link-form`) and a row form of a list in the dialog take no part. The screen loading again makes the dialog anew, so the
+dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`, and as it goes (`beforeUnmount`,
+`leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
+(`take`), opens and gives them to its forms (`keptValues` as first values, `keptTyped` as typed, read in `m-form`'s
 `created`), and a dynamic dialog asks for its screen again. Esc or the close button ends the run (the entry is dropped). Plain
 html ignores the attributes.
 
@@ -532,14 +535,19 @@ declared. Plain html has no such keys.
 (a div table's `.tbody .tr`, not its first, second, last, sub or total rows, nor a tree's) are focusable with a roving
 tabindex: the macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) and `m-form-list` and `m-static-form-list` write `tabindex="0"` on
 the first row and `-1` on the others, a row focused by a click or Tab becomes the one Tab comes back to (the shell's `focusin`,
-`listKeys.rove`), and a key moves the focus. Roving tabindex rather than `aria-activedescendant`: the focus is on the row
+`listKeys.rove`), and a key moves the focus. After a list component draws its rows again (a sort, a page, a fetch) it keeps
+exactly one row at `0` (`listKeys.settle`: the focused row, else the first). A focused row is described by a hidden hint of
+its keys (`aria-describedby`, `labels.listKeysHint`); it has no `aria-selected`, which needs grid roles the div tables do not
+have (the selection check box says it). The focus ring is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on the row
 itself, so the browser scrolls it into view, `:focus-visible` draws its ring (a line above and below its cells), a screen
 reader reads the row, and Tab goes on into its links and fields; the div tables have no grid roles for an active descendant,
 and the Quasar controls in a row take the focus themselves. While a row itself has the focus (never a field or a control in
 it): Up and Down, or `k` and `j`, move to the row before and after; Home and End to the first and last; Enter opens the row
-(the link in the cell of the list's `row-open-field`, which the macros mark `data-row-open`, else its first link to another
-screen, else its first link; with none it edits); `e` edits it (its first field, for a list with a `transition`, else the
-button of its first dialog, `data-dialog-id`); Space selects it (`row-selection`'s check box); `f` goes to the list's find (the
+(the link in the cell of the list's `row-open-field`, which the macros mark `data-row-open`, or that cell's button when the
+link posts, a hidden-form-link, its confirmation asked; else its first link to another screen, a link to this screen's path
+or under it, a transition, not counting; else its first link; with none it edits); `e` edits it (its first field, for a list
+with a `transition`; else its edit dialog, else its edit link, an action whose dialog id or text has the word edit or update,
+`EditDialog`, `Edit_3`, "Update item"; else the button of its first dialog, `data-dialog-id`); Space selects it (`row-selection`'s check box); `f` goes to the list's find (the
 first find field of its head, else its Find Options dialog, `<list>_hdialog`). The keys are tried last of all
 (`moqui.keymap.handle`): after every registered binding (the shell's, an app's keymap, a component's, `[` and `]`) and the
 screen's own keys, so they shadow none, and they never act in a field. The `?` overlay lists them under "A list row" while the

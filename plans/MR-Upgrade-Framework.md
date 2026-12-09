@@ -251,10 +251,25 @@ field" (`WebrootVue.qvt.views.page.js`), "a keep-open dialog stays after a save,
 fields, and the screen behind loads again" and the walk test's peek, tree-level and 401 checks
 (`WebrootVue.qvt.shell.page.js`).
 
+**After review** (same batch).
+
+- F7: the page reload after a save sets `reloadTarget` (a cached server-static screen was kept, so neither the list nor the
+  dialog came again); an entry is left only when the page reloads (not for a `submit-reload-id` container), and what the
+  user types before the dialog is made anew goes with it (`keepOpen.leaving` in the dialogs' `beforeUnmount`, `keptTyped`);
+  a link's hidden form and a list's row forms in the dialog take no part. The terminal focuses the form's `focus-field`,
+  else its first field (`focus_first_field_in_scope`), also for a dynamic dialog's body.
+- F3: `listKeys.settle` in `m-form-list` and `m-static-form-list` (`mounted`, `updated`) keeps exactly one row at
+  tabindex 0 after a sort, a page or a fetch; Enter on a `row-open-field` whose link posts presses its button; a link to
+  this screen's path or under it (a transition) is not "another screen"; `e` prefers the edit dialog, then the edit link
+  (`listKeys.isEditName`: the word edit or update in the dialog id or text); a focused row is described by a hidden hint of
+  the keys (`aria-describedby`), with no `aria-selected` (no grid roles); the focus ring has a transparent outline for forced
+  colors.
+- Tests for the follow-ups: `fields-text.xml` has a box-less display after a shows-only box (not drawn as text);
+  the shell page test runs `moqui.handleAjaxError`'s 401 and sees the walk dropped.
+
 **Left.**
 
-- No grid roles on the div tables: a focused row is a focusable group without `role="row"`.
-- Enter on a row whose open link posts (a hidden-form-link) does nothing in the browser; the terminal posts it.
+- No grid roles on the div tables: a focused row is a focusable group without `role="row"` (and so no `aria-selected`).
 - No "nothing to open" message in the browser (the terminal has one).
 - A form-list's `focus-field` and the focus of its add row after a save (above).
 - A keep-open dialog's reopen after the page reloads shows the dialog's open transition again (a short flicker).

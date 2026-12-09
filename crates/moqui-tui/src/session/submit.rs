@@ -343,9 +343,10 @@ impl Session {
             self.open_dynamic(id);
         }
         self.rebuild_focus();
-        // the first field of the dialog kept open, for the next entry
+        // the first field of the dialog kept open (its focus-field first), for the next entry
         if keep.is_some() {
-            self.focus_first_in_scope();
+            let form = submitted.as_ref().map(|done| done.form.clone());
+            self.focus_first_field_in_scope(form.as_deref());
         }
         if !text.is_empty() {
             self.set_message(text.clone(), false);

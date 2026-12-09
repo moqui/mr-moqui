@@ -866,7 +866,6 @@ impl Index {
         }
     }
 
-    /// A link the screen has. One shown on the screen is numbered for `#`; a menu's item is not, as it is not shown.
     /// A `keep-open` dialog, with the names of its `keep-values` fields.
     fn add_keep_open(&mut self, id: &str, keep_open: bool, keep_values: &[String]) {
         if keep_open {
@@ -874,6 +873,7 @@ impl Index {
         }
     }
 
+    /// A link the screen has. One shown on the screen is numbered for `#`; a menu's item is not, as it is not shown.
     fn add_link(&mut self, link: LinkInfo, numbered: bool) {
         if numbered && !link.disabled && !link.url.is_empty() && !self.links.contains_key(&link.id) {
             self.link_order.push(link.id.clone());

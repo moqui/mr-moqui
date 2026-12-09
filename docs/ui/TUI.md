@@ -459,7 +459,8 @@ No or Yes, starting at No.
 
 A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
 with `keep-open` (plans/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
-first values but those named in `keep-values` (a party, a date), the first field takes the focus, the answer's message is
+first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
+the focus, the answer's message is
 on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
 record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
 ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).

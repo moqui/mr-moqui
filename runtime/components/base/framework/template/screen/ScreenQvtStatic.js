@@ -1152,8 +1152,10 @@
         const containerDialog = (n) => {
             const inCell = st.inList;
             const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null,
-                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null, "keep-values": at(n, "keep-open") === "true" ? at(n, "keep-values") || null : null };
+                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
+            // keep-values: a ${} is bound over the scope, as ScreenQvt.js expands it
+            if (at(n, "keep-open") === "true") plainAttr(out, "keep-values", at(n, "keep-values"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
@@ -1183,8 +1185,9 @@
             const found = sri.staticUrl(at(n, "transition"), "transition");
             const out = { ":url": urlOf(n, found.screenPath || found.path, null, withInline(found, [], !!found.screenPath)), color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null,
                 "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null), shortcut: keyOf(n) || null,
-                "keep-open": at(n, "keep-open") === "true" ? true : null, "keep-values": at(n, "keep-open") === "true" ? at(n, "keep-values") || null : null };
+                "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
+            if (at(n, "keep-open") === "true") plainAttr(out, "keep-values", at(n, "keep-values"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);

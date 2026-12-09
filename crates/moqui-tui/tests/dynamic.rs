@@ -534,6 +534,7 @@ fn a_search_of_min_length_zero_asks_as_it_opens_and_one_without_waits_for_a_lett
 const ENTRY_JSON: &str = r#"{
   "v": 1,
   "screen": { "path": "/lines", "title": "Lines" },
+  "focus": "LF.product",
   "c": [
     { "t": "dialog", "id": "AddLine", "title": "Add a line", "button": "Add line", "keepOpen": true, "keepValues": ["partyId"],
       "c": [
@@ -599,7 +600,11 @@ fn a_keep_open_dialog_stays_after_a_save_with_its_form_started_again() {
     );
     assert_eq!(session.dialogs_open(), ["AddLine"], "the dialog stays");
     assert_eq!((session.buffer("LF.party"), session.buffer("LF.product")), ("P1", ""));
-    assert_eq!(session.focus_id(), "LF.party");
+    assert_eq!(
+        session.focus_id(),
+        "LF.product",
+        "the form's focus-field, for the next entry"
+    );
     assert!(session.message().contains("Line added"));
     assert_eq!(session.path(), "/lines", "the answer's screen is not gone to");
     assert!(

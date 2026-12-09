@@ -449,8 +449,9 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         row(0, '<div class="td"><div class="q-checkbox" id="c0" role="checkbox"></div></div><div class="td"><a href="/qapps/app/Orders?statusId=X">filter</a></div>' +
             '<div class="td"><a href="/qapps/app/Party?partyId=P1">P1</a></div><div class="td"><div class="form-group" data-row-open><a href="/qapps/app/Order?orderId=O1">O1</a></div></div>' +
             '<div class="td"><input id="qty0" type="text"></div>') +
-        row(1, '<div class="td"><div class="q-checkbox" id="c1" role="checkbox"></div></div><div class="td"><a href="/qapps/app/Orders?statusId=Y">filter</a></div>' +
-            '<div class="td"><a href="/qapps/app/Party?partyId=P2">P2</a></div><div class="td"><span data-dialog-id="Edit_1"><button>Edit</button></span></div>') +
+        row(1, '<div class="td"><div class="q-checkbox" id="c1" role="checkbox"></div></div><div class="td"><a href="/qapps/app/Orders/setFlag?orderId=O2">flag</a></div>' +
+            '<div class="td"><a href="/qapps/app/Party?partyId=P2">P2</a></div><div class="td"><span data-dialog-id="Notes_1"><button>Notes</button></span>' +
+            '<span data-dialog-id="Edit_1"><button>Edit</button></span></div>') +
         row(2, '<div class="td"><a href="/qapps/app/Orders?statusId=Z">only a filter</a></div>') +
         '<div class="tr m-total-row"><div class="td">9.00</div></div></div></div></div>';
     document.body.appendChild(host);
@@ -489,12 +490,13 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         assert.equal(keymap.handle(press("End", rows[0]), 1000), true);
         assert.equal(document.activeElement, rows[2]);
         assert.deepEqual(moved, [1, 2, 1, 0, 2]);
-        // Enter: the row-open-field's link; else the first link to another screen; a row of filters alone, its first link
+        // Enter: the row-open-field's link; else the first link to another screen (a transition of this screen is not one); a row of
+        // filters alone, its first link
         keymap.handle(press("Enter", rows[0]), 2000);
         keymap.handle(press("Enter", rows[1]), 2000);
         keymap.handle(press("Enter", rows[2]), 2000);
         assert.deepEqual(clicked.splice(0), ["/qapps/app/Order?orderId=O1", "/qapps/app/Party?partyId=P2", "/qapps/app/Orders?statusId=Z"]);
-        // Space selects; e edits: the row's field, else its dialog; a row with neither, nothing
+        // Space selects; e edits: the row's field, else its edit dialog (by its name, before the first dialog); a row with neither, nothing
         assert.equal(keymap.handle(press(" ", rows[1]), 3000), true);
         assert.equal(keymap.handle(press("e", rows[0]), 3000), true);
         assert.equal(document.activeElement, document.getElementById("qty0"));
@@ -524,9 +526,30 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         shortcut.remove();
         assert.deepEqual(ran, ["c", "]", "screen e"]);
         assert.deepEqual(clicked, []);
-        // a click or Tab that focuses a row makes it the one Tab comes back to
+        // a click or Tab that focuses a row makes it the one Tab comes back to, described by the hidden keys hint
         lk.rove(rows[1]);
         assert.deepEqual(rows.map((el) => el.getAttribute("tabindex")), ["-1", "0", "-1"]);
+        const hint = document.getElementById(rows[1].getAttribute("aria-describedby"));
+        assert.ok(hint && hint.hidden && /Enter opens/.test(hint.textContent));
+        // after a list draws its rows again: exactly one 0, the focused row's, else the first's (a shorter list lost it)
+        rows.forEach((el) => el.setAttribute("tabindex", "0"));
+        rows[2].focus();
+        lk.settle(host);
+        assert.deepEqual(rows.map((el) => el.getAttribute("tabindex")), ["-1", "-1", "0"]);
+        rows[2].blur();
+        rows.forEach((el) => el.setAttribute("tabindex", "-1"));
+        lk.settle(host);
+        assert.deepEqual(rows.map((el) => el.getAttribute("tabindex")), ["0", "-1", "-1"]);
+        // a row-open-field whose link posts (a hidden-form-link's button): Enter presses it
+        const posting = document.createElement("div");
+        posting.innerHTML = '<div class="table q-table"><div class="tbody"><div class="tr" tabindex="0"><div class="td"><a href="/qapps/app/Party?partyId=P9">P9</a></div>' +
+            '<div class="td"><div class="form-group" data-row-open><form class="m-link-form"><button type="submit" id="read-open">Read</button></form></div></div></div></div></div>';
+        host.appendChild(posting);
+        const button = document.getElementById("read-open");
+        button.addEventListener("click", (event) => { event.preventDefault(); clicked.push("read-open"); });
+        assert.equal(lk.openLink(posting.querySelector(".tr"), "/qapps/app/Orders"), button);
+        keymap.handle(press("Enter", posting.querySelector(".tr")), 7000);
+        assert.deepEqual(clicked.splice(0), ["read-open"]);
         // the peek pane follows the row moved (m-list-views), and its own Up and Down leave a focused row to the row keys
         const views = moqui.qvt.components["m-list-views"];
         const peeked = [];

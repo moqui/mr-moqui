@@ -1606,6 +1606,9 @@
             }
         },
         created() { this.searchObj = {}; this.fetchRows(); },
+        // one row of each list the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys)
+        mounted() { listKeys.settle(this.$el); },
+        updated() { listKeys.settle(this.$el); },
         render() {
             const V = root.Vue;
             const h = V.h;
@@ -1959,22 +1962,44 @@
             const at = now === undefined ? Date.now() : now;
             return at - entry.at <= keepOpen.MS && entry.url === String(url || "") ? entry : null;
         },
+        // Whether a form takes part: not a link's hidden form (m-link-form) nor a row form of a list in the dialog.
+        applies(form) {
+            const el = form && form.$refs && form.$refs.qForm ? form.$refs.qForm.$el : null;
+            return !(el && el.closest && (el.classList.contains("m-link-form") || el.closest(".m-link-form, .tbody")));
+        },
         // after a form of the dialog vm submitted without errors: the form starts again with the kept values and the first field
-        // focused, now (a dialog the reload does not make again), and the screen behind loads again (reloadPage false: the form's
-        // background-reload-id container did)
+        // focused, now; with reloadPage (no background-reload-id container) the screen behind loads again as a reload of the same
+        // URL (reloadTarget: a server-static screen is otherwise kept), which makes the dialog anew, so it leaves its entry (put)
         submitted(vm, form, reloadPage) {
             const values = keepOpen.values(form.fields, vm.keepValues);
             const rootVm_ = vm.$root || {};
-            keepOpen.put(vm.id, values, rootVm_.currentLinkUrl);
             form.fieldsOriginal = Object.assign({}, form.fieldsOriginal, values);
             form.fields = Object.assign({}, form.fieldsOriginal);
             form.fieldErrors = {};
             if (vm.$nextTick) vm.$nextTick(() => { const dialog = vm.$refs && vm.$refs.dialog; if (dialog && dialog.focusFirst) dialog.focusFirst(); });
-            if (reloadPage && rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
+            if (!reloadPage) return;
+            keepOpen.put(vm.id, values, rootVm_.currentLinkUrl);
+            vm.keptForm = form;
+            rootVm_.reloadTarget = true;
+            if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
+        },
+        // the dialog goes with the page that loads again: its entry takes what the user typed in the form since the save, which
+        // the dialog made anew puts back (typed: in the fields, not their first values)
+        leaving(vm) {
+            const entry = vm.id ? keepOpen.entries[vm.id] : null;
+            const form = vm.keptForm;
+            vm.keptForm = null;
+            if (!entry || !form || !form.fields) return;
+            const typed = {};
+            Object.keys(form.fields).forEach((name) => {
+                if (!(name in entry.values) && form.fields[name] !== (form.fieldsOriginal || {})[name]) typed[name] = form.fields[name];
+            });
+            entry.typed = typed;
         },
         // a dialog closed by the user: nothing kept for it any more
         close(vm) {
             vm.keptValues = null;
+            vm.keptTyped = null;
             if (vm.id) delete keepOpen.entries[vm.id];
         },
         // a dialog made: open it again when one of its id was kept open on this screen
@@ -1982,6 +2007,7 @@
             const entry = keepOpen.take(vm.id, vm.$root && vm.$root.currentLinkUrl);
             if (!entry) return false;
             vm.keptValues = entry.values;
+            vm.keptTyped = entry.typed || null;
             vm.isShown = true;
             return true;
         }
@@ -2008,13 +2034,16 @@
             '</span>',
         methods: { show() { this.isShown = true; }, hide() { this.isShown = false; }, reload() {}, load() {} },
         watch: { isShown(shown) { if (!shown) keepOpen.close(this); } },
-        created() { this.keptValues = null; },
+        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; },
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
             if (this.openDialog) this.isShown = true;
         },
-        beforeUnmount() { if (this.id) this.$root.removeContainer(this.id, this); }
+        beforeUnmount() {
+            keepOpen.leaving(this);
+            if (this.id) this.$root.removeContainer(this.id, this);
+        }
     });
 
     component("m-dynamic-container", {
@@ -2111,13 +2140,16 @@
                 if (!newShown) keepOpen.close(this);
             }
         },
-        created() { this.keptValues = null; },
+        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; },
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
             if (this.openDialog) this.isShown = true;
         },
-        beforeUnmount() { this.$root.removeContainer(this.id, this); }
+        beforeUnmount() {
+            keepOpen.leaving(this);
+            this.$root.removeContainer(this.id, this);
+        }
     });
 
     component("m-tree-top", {
@@ -2531,6 +2563,9 @@
                 this.fields[name] = kept[name];
                 this.fieldsOriginal[name] = kept[name];
             });
+            // and what the user typed while the screen loaded again, as typed
+            const typed = this.mKeepOpen && this.mKeepOpen.keptTyped;
+            if (typed) Object.keys(typed).forEach((name) => { if (name in this.fields) this.fields[name] = typed[name]; });
         },
         template:
             '<q-form ref="qForm" @submit.prevent="submitForm" @reset.prevent="resetForm" autocapitalize="off" autocomplete="off">' +
@@ -2656,7 +2691,7 @@
                 // the step form of a wizard: the wizard goes where the answer says (docs/ui/Qvt-Client.md, Wizard and stack panels)
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
                 // in a keep-open dialog a good answer leaves the dialog open, its form started again (moqui.keepOpen)
-                const keep = !wizard && this.mKeepOpen && !moqui.responseHasErrors(resp) ? this.mKeepOpen : null;
+                const keep = !wizard && this.mKeepOpen && !moqui.responseHasErrors(resp) && keepOpen.applies(this) ? this.mKeepOpen : null;
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
@@ -3055,7 +3090,10 @@
             this.searchObj = Object.assign({}, this.search || this.$root.currentParameters);
             this.fetchRows();
             moqui.registerScreenForm(this);
+            listKeys.settle(this.$el);
         },
+        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys)
+        updated() { listKeys.settle(this.$el); },
         beforeUnmount() { moqui.unregisterScreenForm(this); }
     });
 
@@ -10254,10 +10292,40 @@
             const table = row && row.closest ? row.closest(".table") : null;
             return table ? recordWalk.rowsOf(table).filter((other) => other.hasAttribute("tabindex") && !other.matches(listKeys.SKIP)) : [];
         },
-        // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows.
+        // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows; and its keys described to a screen reader
+        // (aria-describedby, the hidden hint).
         rove(row) {
             if (!listKeys.rowOf(row)) return;
             listKeys.rowsOf(row).forEach((other) => other.setAttribute("tabindex", other === row ? "0" : "-1"));
+            const hint = listKeys.hint(row.ownerDocument);
+            if (hint) row.setAttribute("aria-describedby", hint.id);
+        },
+        // Exactly one row of each list under el with tabindex 0, after a list component drew its rows again (a sort, a page, a
+        // fetch: rows keyed by their index keep the tabindex the keys set, and a shorter list may have lost the row that had 0):
+        // the focused row, else the first that has 0, else the first.
+        settle(el) {
+            if (!el || !el.querySelectorAll) return;
+            const doc = el.ownerDocument;
+            Array.from(el.querySelectorAll(".table")).forEach((table) => {
+                const rows = recordWalk.rowsOf(table).filter((row) => row.hasAttribute("tabindex") && !row.matches(listKeys.SKIP));
+                if (!rows.length || rows.filter((row) => row.getAttribute("tabindex") === "0").length === 1) return;
+                const pick = rows.find((row) => doc && row === doc.activeElement) || rows.find((row) => row.getAttribute("tabindex") === "0") || rows[0];
+                rows.forEach((row) => row.setAttribute("tabindex", row === pick ? "0" : "-1"));
+            });
+        },
+        // The hidden text a focused row is described by: its keys, in the shell's words.
+        HINT_ID: "m-list-row-keys",
+        hint(doc) {
+            if (!doc || !doc.getElementById || !doc.body) return null;
+            let el = doc.getElementById(listKeys.HINT_ID);
+            if (el) return el;
+            const vm = rootVm();
+            el = doc.createElement("span");
+            el.id = listKeys.HINT_ID;
+            el.hidden = true;
+            el.textContent = (vm && vm.labels && vm.labels.listKeysHint) || "Up and Down move between rows, Enter opens, e edits, Space selects, f finds";
+            doc.body.appendChild(el);
+            return el;
         },
         // Focus a row (the list's current row from now on) and say so with m-row-current, which bubbles.
         focus(row) {
@@ -10270,17 +10338,26 @@
         shown(el) { return !!el && !(el.getClientRects && !el.getClientRects().length); },
         // the elements of the row, not those of a list nested in one of its cells
         own(row, selector) { return Array.from(row.querySelectorAll(selector)).filter((el) => el.closest(".tr") === row); },
-        // The link Enter follows, as the terminal picks it (docs/ui/TUI.md, Enter): the row-open-field's (data-row-open), else the
-        // first link to another screen than here, else the first link.
+        // The link Enter follows, as the terminal picks it (docs/ui/TUI.md, Enter): the row-open-field's (data-row-open: its link,
+        // else the button of a link that posts, a hidden-form-link, whose confirmation still asks), else the first link to another
+        // screen than here, else the first link. A link to here or under it (a transition of this screen) is not another screen.
         openLink(row, here) {
             const links = listKeys.own(row, "a[href]").filter((link) => {
                 const href = link.getAttribute("href") || "";
                 return href && href.charAt(0) !== "#" && href.indexOf("javascript:") !== 0;
             });
-            const named = links.find((link) => link.closest("[data-row-open]"));
-            if (named) return named;
+            const cell = listKeys.own(row, "[data-row-open]")[0];
+            if (cell) {
+                const named = links.find((link) => cell.contains(link)) ||
+                    Array.from(cell.querySelectorAll("button, [role=button]")).find((el) => !el.disabled && listKeys.shown(el));
+                if (named) return named;
+            }
             const path = recordWalk.pathOf(here);
-            return links.find((link) => recordWalk.pathOf(link.getAttribute("href")) !== path) || links[0] || null;
+            const elsewhere = (link) => {
+                const target = recordWalk.pathOf(link.getAttribute("href"));
+                return target !== path && target.indexOf(path + "/") !== 0;
+            };
+            return links.find(elsewhere) || links[0] || null;
         },
         // The fields of the row a user types in (a list with a transition edits its rows in place): enabled, not read only, shown.
         fieldsOf(row) {
@@ -10291,11 +10368,17 @@
                 return listKeys.shown(el);
             });
         },
-        // e: the row's first field, else the opener of its first dialog (m-container-dialog, m-dynamic-dialog: data-dialog-id)
+        // An edit action by its name: a dialog id or a text with the word edit or update (EditDialog, Edit_3, "Edit", "Update item";
+        // not Credit).
+        isEditName(text) { return /\b(edit|update)\b/i.test(String(text || "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.]/g, " ")); },
+        editLike(el) { return listKeys.isEditName(el.getAttribute("data-dialog-id")) || listKeys.isEditName(String(el.textContent || "").trim()); },
+        // e: the row's first field (a list with a transition edits in place); else its edit dialog, else its edit link (editLike);
+        // else the opener of its first dialog (m-container-dialog, m-dynamic-dialog: data-dialog-id)
         edit(row) {
             const field = listKeys.fieldsOf(row)[0];
             if (field) { field.focus(); return true; }
-            const opener = listKeys.own(row, "[data-dialog-id]").find(listKeys.shown);
+            const openers = listKeys.own(row, "[data-dialog-id]").filter(listKeys.shown);
+            const opener = openers.find(listKeys.editLike) || listKeys.own(row, "a[href]").filter(listKeys.shown).find(listKeys.editLike) || openers[0];
             if (opener) { opener.click(); return true; }
             return false;
         },
@@ -11077,7 +11160,7 @@
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
-        listSelect: "Select the row", listFind: "Find in the list",
+        listSelect: "Select the row", listFind: "Find in the list", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
         recordPrevious: "Previous record", recordNext: "Next record", recordOf: "{n} of {total}", recordFirst: "This is the list's first record",
         recordLast: "This is the list's last record", recordFirstOfPage: "This is the first record of the list's page; the page before is on the list",
         recordLastOfPage: "This is the last record of the list's page; the next page is on the list",

@@ -2349,7 +2349,8 @@ fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
 /// F1 (plans/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
 /// `m-field-ro`, and its widgets `compact-text`, which compact density draws as label and value text in columns; an id
 /// field's display is `m-id` (the mono font). A display beside a button, one in a field-row-big and a field with an input
-/// keep their boxes. html draws every display as its label and text already.
+/// keep their boxes, and a box-less widget after a shows-only box is not drawn as text. html draws every display as its
+/// label and text already.
 #[test]
 fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     let out = render_mode("fields-text", "", "qvt", &[]);
@@ -2364,6 +2365,11 @@ fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
+    // a field with no box (a hidden and a display) after a shows-only box is not drawn as text: the box's close ends it
+    let currency = out
+        .find(r#"id="OrderHeader_currencyUomId_display""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!out[currency..].split('>').next().unwrap_or("").contains("compact-text"), "{out}");
     let note = out.find(r#"name="note""#).unwrap_or_else(|| panic!("{out}"));
     let note_box = out[..note].rfind("<div class=").unwrap_or(0);
     assert!(out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#), "{}", &out[note_box..note]);
