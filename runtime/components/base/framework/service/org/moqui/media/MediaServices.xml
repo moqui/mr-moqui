@@ -161,6 +161,25 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="get" noun="MediaPeaks" type="rust" location="moqui_host::media::services::get_media_peaks" transaction="ignore">
+        <description>A waveform of the source's audio for a player: count peaks (16 to 2000, 200 by default; held to
+            that range), each 0 to 255, evenly over the file, and durationMs. Made once for the source's version and its
+            count and kept under media@variant-location like a variant (a keyed name, .json), expired by
+            expire#MediaVariants; made is false when kept (or made by another request it waited for). The same access
+            rules as get#MediaVariant. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="count" type="Integer" default="200"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="peaks" type="List"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <service verb="get" noun="MediaStatus" type="rust" location="moqui_host::media::services::get_media_status">
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's

@@ -27,8 +27,8 @@ pub(crate) mod types;
 use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
-    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PoolStatusView, ProbeResult, StoredMedia,
-    Transcoded, QUEUE_WAIT_SECONDS,
+    JobError, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    StoredMedia, Transcoded, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 
 /// This build has no media jobs.
@@ -120,5 +120,14 @@ pub fn transcode(
     _params: &MediaParams,
     _output_location: &str,
 ) -> Result<Transcoded, JobError> {
+    Err(not_built())
+}
+
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn peaks(_factory: &ExecutionContextFactory, _source: &MediaSource, _count: u32) -> Result<PeaksResult, JobError> {
     Err(not_built())
 }

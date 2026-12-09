@@ -174,6 +174,20 @@ pub struct StoredMedia {
     pub at_ms: Option<u64>,
 }
 
+/// A waveform's peaks of a source (`get#MediaPeaks`): each 0 to 255, evenly over the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeaksResult {
+    pub peaks: Vec<u8>,
+    pub duration_ms: u64,
+    /// Made by this call; false when kept (or made by another call it waited for).
+    pub made: bool,
+}
+
+/// The peaks a caller gets when it names no count, and the fewest and most it may ask for.
+pub const PEAKS_DEFAULT: u32 = 200;
+pub const PEAKS_MIN: u32 = 16;
+pub const PEAKS_MAX: u32 = 2000;
+
 /// A file a transcode made and stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transcoded {

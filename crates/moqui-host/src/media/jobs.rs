@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use moqui_media::proto::{
     Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Thumbnail, Thumbnailed, Transcode,
-    TranscodeParams,
+    TranscodeParams, Waveform,
 };
 
 use super::jobdir::{too_large, JobDir};
@@ -122,6 +122,21 @@ impl Jobs<'_> {
         })?;
         match answer {
             FromHelper::Probed(probed) => Ok(probed.info),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The source's audio as `count` peaks (each 0 to 255, evenly over the file) and its duration.
+    pub(crate) fn waveform(&self, input: SourceInput, count: u32) -> Result<(Vec<u8>, u64), JobError> {
+        let (_dir, answer) = self.run(input, |dir, path| {
+            Command::Waveform(Waveform {
+                dirs: dir.dirs(),
+                input: path,
+                peaks: count,
+            })
+        })?;
+        match answer {
+            FromHelper::Peaks(peaks) => Ok((peaks.peaks, peaks.duration_ms.unwrap_or(0))),
             other => Err(unexpected(&other)),
         }
     }
