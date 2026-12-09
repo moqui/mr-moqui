@@ -103,6 +103,7 @@ fn input_lines_are_stream_json() {
 fn the_parser_maps_each_output_kind() {
     let mut parser = Parser::default();
     parser.user_sent();
+    assert!(parser.parse(ECHO).is_empty(), "the echo of our own line is no event");
     assert_eq!(
         parser.parse(r#"{"type":"system","subtype":"init","session_id":"S","model":"m"}"#),
         vec![
@@ -157,13 +158,44 @@ fn the_parser_maps_each_output_kind() {
     assert!(matches!(parser.parse("not json")[..], [HarnessEvent::Protocol { .. }]));
 }
 
+const ECHO: &str =
+    r#"{"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"x"}]}}"#;
+const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"steered"}"#;
+
+fn ends(events: &[HarnessEvent]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, HarnessEvent::TurnDone { .. }))
+}
+
+#[test]
+fn a_steer_the_cli_took_ends_with_the_turns_one_result() {
+    // Claude CLI 2.1.326: a steer echoed before the result joins the turn; the CLI sends one result for both lines
+    let mut parser = Parser::default();
+    parser.user_sent();
+    parser.parse(ECHO);
+    parser.user_sent();
+    parser.parse(ECHO);
+    assert!(ends(&parser.parse(DONE)));
+}
+
+#[test]
+fn a_steer_not_taken_at_the_result_runs_on_in_the_same_turn() {
+    let mut parser = Parser::default();
+    parser.user_sent();
+    parser.parse(ECHO);
+    parser.user_sent();
+    assert!(!ends(&parser.parse(DONE)), "the steer waits in the CLI and runs next");
+    parser.parse(ECHO);
+    assert!(ends(&parser.parse(DONE)));
+}
+
 #[test]
 fn result_subtypes_map_to_turn_ends() {
     let end = |line: &str, interrupted: bool| {
         let mut parser = Parser {
             interrupt: interrupted.then(|| "I".to_string()),
             open: true,
-            pending: 1,
             ..Parser::default()
         };
         match parser.parse(line).pop() {
@@ -205,6 +237,11 @@ fn result_subtypes_map_to_turn_ends() {
 const TURN: &str = r#"
 echo '{"type":"system","subtype":"init","session_id":"S1","model":"fake"}'
 while read -r line; do
+  # the CLI echoes a user line when it takes it; a steer of a hanging turn waits and is not echoed
+  case "$line" in
+    *'"more"'*) ;;
+    *'"type":"user"'*) echo '{"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"x"}]}}' ;;
+  esac
   case "$line" in
     *'"control_response"'*)
       case "$line" in

@@ -339,6 +339,7 @@ impl Replay {
     fn play(&self, part: Vec<Entry>, input: &Receiver<String>, out: &Sender<Line>, exit: &Sender<ExitStatus>) {
         let mut ids = BTreeMap::new();
         let mut requests = 0usize;
+        let mut echoes = Echoes::default();
         for entry in part {
             match entry {
                 Entry::Emit { frame } => {
@@ -347,15 +348,19 @@ impl Replay {
                         Protocol::Codex => codex_inbound(frame, &ids),
                         Protocol::Claude => claude_inbound(frame, &mut requests),
                     };
+                    let ended = text(&frame, "type") == Some("result");
                     if out.send(Line::Text(frame.to_string())).is_err() {
                         return;
+                    }
+                    if self.protocol == Protocol::Claude && ended {
+                        echoes.turn_ended(out);
                     }
                 }
                 Entry::Expect { label, frame } => {
                     self.update(|state| state.waiting = Some(label.clone()));
                     match self.protocol {
                         Protocol::Codex => self.expect_codex(&label, &frame, input, out, &mut ids),
-                        Protocol::Claude => self.expect_claude(&label, &frame, input, out),
+                        Protocol::Claude => self.expect_claude(&label, &frame, input, out, &mut echoes),
                     }
                     self.update(|state| state.waiting = None);
                 }
@@ -444,7 +449,14 @@ impl Replay {
         }
     }
 
-    fn expect_claude(&self, label: &str, expected: &Value, input: &Receiver<String>, out: &Sender<Line>) {
+    fn expect_claude(
+        &self,
+        label: &str,
+        expected: &Value,
+        input: &Receiver<String>,
+        out: &Sender<Line>,
+        echoes: &mut Echoes,
+    ) {
         let kind = text(expected, "type").unwrap_or_default();
         if kind == "query.open" {
             // checked against the launch arguments
@@ -459,6 +471,9 @@ impl Replay {
                     if want != got {
                         self.diff(format!("{label}: text {got:?}, T3 sent {want:?}"));
                     }
+                    let mut echo = line.clone();
+                    echo["isReplay"] = json!(true);
+                    echoes.offered(echo.to_string(), out);
                     return;
                 }
                 "query.interrupt"
@@ -480,6 +495,34 @@ impl Replay {
                 }
                 _ => self.diff(format!("{label}: the driver sent {} first", short(&line))),
             }
+        }
+    }
+}
+
+/// The CLI's `--replay-user-messages` echoes, which the SDK transcripts do not record. The CLI echoes a user line when it
+/// takes it: at once when no query runs, else after the running query's `result` (T3's steer with `priority: "now"`
+/// ends the first query, then the steer runs as its own query).
+#[derive(Default)]
+struct Echoes {
+    busy: bool,
+    waiting: std::collections::VecDeque<String>,
+}
+
+impl Echoes {
+    fn offered(&mut self, echo: String, out: &Sender<Line>) {
+        if self.busy {
+            self.waiting.push_back(echo);
+        } else {
+            self.busy = true;
+            let _ = out.send(Line::Text(echo));
+        }
+    }
+
+    fn turn_ended(&mut self, out: &Sender<Line>) {
+        self.busy = false;
+        if let Some(echo) = self.waiting.pop_front() {
+            self.busy = true;
+            let _ = out.send(Line::Text(echo));
         }
     }
 }

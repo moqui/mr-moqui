@@ -68,6 +68,7 @@ pub fn launch_args(open: &OpenSession) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-prompt-tool",
         "stdio",
         "--permission-mode",
@@ -135,8 +136,10 @@ pub struct Parser {
     pub interrupt: Option<String>,
     /// A turn is open: it has not been reported done.
     pub open: bool,
-    /// The `result` lines the CLI still owes: one for each user line of a turn, a steer included.
-    pub pending: usize,
+    /// The user lines sent that the CLI has not echoed yet (`--replay-user-messages`). The CLI echoes a line when it
+    /// takes it: a steer echoed before the `result` joined the turn, and that one `result` ends both. A line still not
+    /// echoed at a `result` waits in the CLI and runs next, so the turn goes on.
+    pub unechoed: usize,
     /// The input of each approval that waits, by request id (Claude wants it back on an allow).
     pub waiting: BTreeMap<String, Value>,
     /// The `uuid` of the last assistant line of this turn: the cursor a rollback resumes at.
@@ -178,6 +181,10 @@ impl Parser {
                     self.last_uuid = Some(uuid);
                 }
                 self.assistant(value.get("message").unwrap_or(&Value::Null))
+            }
+            "user" if value.get("isReplay").and_then(Value::as_bool) == Some(true) => {
+                self.unechoed = self.unechoed.saturating_sub(1);
+                Vec::new()
             }
             "user" => tool_results(value.get("message").unwrap_or(&Value::Null)),
             "control_request" => self.control_request(&value),
@@ -267,7 +274,7 @@ impl Parser {
 
     /// A user line was sent: a new turn, or a steer of the open one.
     pub fn user_sent(&mut self) {
-        self.pending += 1;
+        self.unechoed += 1;
         self.open = true;
     }
 
@@ -310,9 +317,8 @@ impl Parser {
         let subtype = value.get("subtype").and_then(Value::as_str).unwrap_or("");
         let is_error = value.get("is_error").and_then(Value::as_bool).unwrap_or(false);
         let detail = text(value, "result");
-        self.pending = self.pending.saturating_sub(1);
-        if !self.open || (self.pending > 0 && self.interrupt.is_none()) {
-            // the late result of an interrupted turn, or of a user line a steer came after
+        if !self.open || (self.unechoed > 0 && self.interrupt.is_none()) {
+            // the late result of an interrupted turn, or a user line still waits in the CLI and runs next
             return events;
         }
         let reason = if self.interrupt.is_some() {
