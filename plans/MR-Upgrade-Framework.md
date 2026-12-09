@@ -467,6 +467,19 @@ never trusted for visibility). The services are `ALL_USERS` without inherited au
 framework spec `HomeWidgets` (5 features, fixtures `test/screen/Home*.xml`: counts as the user, kept a minute, an always-actions
 refusal, kept once a minute, the latest 50, a deleted record and another user's not listed, the terminal's render).
 
+After the second review (same batch): a recent record's visibility was an entity read under a non-inheriting service, which
+a user whose entity access comes from screen grants (Marble's) never passed, and ADMIN passed unfiltered; it is now the
+record's screen rendered as the user (`<path>` then each level above as `<level>.tui`, in a rolled-back transaction) holding
+that record's `context`, so `recent-records` takes `screen-root`; no entity the client named is read, and a refusal's failure
+row is rolled back. The pins count the first 12 within 3 s; the form name in a stored location must be a plain name; the
+caches `moqui.home.pin.counts`, `moqui.home.pin.paths` and `moqui.home.recent.visible` are bounded with an idle expiry
+(MoquiDefaultConf.xml). Recent records keep no credential-like parameter (the terminal model's list and names like token,
+password, resetCode). The recent rows are written with authorization off (the service is every user's, the rows the user's
+own). `UserRecentRecord` has its own section, `viewCount` documented. The spec runs the recent records as a user with only a
+screen grant and an entity filter (on `spec.home.FilteredRecord`, a test entity outside `moqui.*`, which filters never
+narrow): another organization's record, a deleted one, one behind a denied screen and another user's are not listed, and the
+failure rows stay as they were. Fixtures now require authentication, so their screens' authorization applies.
+
 **Left.**
 
 - The palette's Recent is still the tab's history; it could read `get#RecentRecords` too.

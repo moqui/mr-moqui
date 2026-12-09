@@ -276,14 +276,20 @@ user's saved finds whose form is in a screen under `screen-root`, by description
 the count of rows it gives (`org.moqui.ui.HomeServices.get#SavedFindPins`). The count is the list's own `actions/<form>`
 request with the find, rendered as the user from `screen-root` in a transaction of its own that is rolled back, so the
 list's authorization, entity filters and always-actions apply (a refusal is a pin with no count) and a refusal never marks
-the home's transaction; counts are kept 60 s per user, active organization and find. `<recent-records app="my-app"
+the home's transaction (nor keeps its authorization failure row); the first 12 pins are counted, within 3 s; counts are kept
+60 s per user, active organization and find, in bounded caches with an idle expiry (MoquiDefaultConf.xml). A find whose form
+name in its location is not a plain name has no pin. `<recent-records app="my-app" screen-root="component://my-app/screen/MyApp.xml"
 link-base=".."/>`: the records the user last opened in the app, newest first. The shell posts the record of the screen shown
 (`screenRecord`, from its `m-screen-context`) to `/apps/recentRecord` once for each record and screen, with the screen's
-path under the apps root and its parameters (a peek or tree level left out); `note#RecentRecord` keeps it in
+path under the apps root and its parameters (a peek or tree level and any credential-like name left out); `note#RecentRecord` keeps it in
 `moqui.screen.UserRecentRecord` (written again only after a minute, or when its title or screen changed; the latest 50 per
-user). A record is listed only while the user may still read it: `get#RecentRecords` reads its entity by its one primary key
-field as the user, with their authorization and entity filters, when the list is drawn, so a record of another organization
-or one deleted is left out, as is one of an entity with a key of several fields. Each user reads only their own rows.
+user). A record is listed only while its screen still shows it to the user: `get#RecentRecords` renders the screen at its path
+under `screen-root` with its parameters as the user, in the terminal's mode and a transaction rolled back (the screen's own
+authorization, its always-actions, its actions read under the user's entity filters), the leaf and then each level above it on
+its own, and lists the record only when a level has its `context`; a level refused shows nothing. No entity the client named is
+read, so the list is no oracle of what exists; a refusal keeps no authorization failure row. A record of another organization,
+one deleted, or one behind a screen the user may no longer open is left out; the answers are kept 60 s per user and record,
+and one listing's checks take at most 3 s. Each user reads only their own rows.
 
 **A record's band and action rows** (MR-Upgrade §5.4): the style names `m-record-band` (on a `label`, one line of what the
 record is) and `m-action-row` (on a `container` of the record's buttons) have CSS of their own in `WebrootVue.qvt.css`: the band
