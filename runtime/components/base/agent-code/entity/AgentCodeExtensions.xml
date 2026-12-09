@@ -63,6 +63,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="guestMessageId" type="id"/>
         <field name="linkedSenderJson" type="text-very-long"/>
         <field name="outputSchemaJson" type="text-very-long"/>
+        <field name="toRunId" type="id"><description>Agent channel: the one recipient; null for all other members.</description></field>
+        <field name="intent" type="text-short"/>
+        <field name="senderWorkloadGen" type="number-integer"/>
+        <field name="replyToMessageId" type="id"/>
+        <field name="channelToolCallId" type="text-medium"/>
+        <field name="inputHash" type="text-medium"/>
+        <field name="envelopeHash" type="text-medium"/>
+        <field name="bodyText" type="text-very-long"/>
+        <field name="fileRefsJson" type="text-very-long"/>
     </extend-entity>
 
     <extend-entity entity-name="AgentConversation" package="moqui.agent">
@@ -93,6 +102,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostInstanceId" type="id"/>
         <field name="archivedDate" type="date-time"/>
         <field name="deletedDate" type="date-time"/>
+        <field name="conversationKind" type="text-short"><description>Null for a thread; agentChannel for a channel.</description></field>
+        <field name="channelShape" type="text-short"><description>parent-child, peers, pair.</description></field>
+        <field name="channelState" type="text-short"><description>open, paused, closed.</description></field>
+        <field name="ownerEpoch" type="number-integer"/>
+        <field name="grantVersion" type="number-integer"/>
     </extend-entity>
 
     <extend-entity entity-name="AgentRun" package="moqui.agent">

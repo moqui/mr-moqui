@@ -418,6 +418,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id"/>
         <field name="deliveryStatusId" type="id"><description>pending, delivered, acknowledged, disposed</description></field>
         <field name="resultSummary" type="text-very-long"/>
+        <field name="terminalCause" type="text-short"><description>completed, failed, cancelled, lost. The first cause wins.</description></field>
+        <field name="handoffJson" type="text-very-long"><description>The handoff projection (plan 33 §5): typed fields only.</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
     </entity>
@@ -970,5 +972,90 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id"><description>AgeaSealed (local), AgeaPublished (object store, signed).</description></field>
         <field name="publishedDate" type="date-time"/>
         <index name="AGT_ANCHOR_SEQ" unique="true"><index-field name="environmentId"/><index-field name="anchorSeq"/></index>
+    </entity>
+    <entity entity-name="AgentChannelGrant" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One version of the grant on an agent channel (plan 33 §2). An agent or the user proposes it; only the
+            channel owner commits it from the user interface, bound to grantHash and one command receipt.</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="grantVersion" type="number-integer" is-pk="true"/>
+        <field name="grantHash" type="text-medium"><description>SHA-256 of the canonical members, operations, expiry and limits.</description></field>
+        <field name="grantJson" type="text-very-long"/>
+        <field name="state" type="text-short"><description>proposed, active, superseded, closed.</description></field>
+        <field name="proposedBy" type="text-medium"><description>user:ID or run:ID.</description></field>
+        <field name="decisionReceiptId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="decidedDate" type="date-time"/>
+        <field name="launchReceiptId" type="id"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="operations" type="text-medium"><description>Sorted, comma separated, such as agent.send,agent.ask.</description></field>
+        <field name="messageBudget" type="number-integer"/>
+        <field name="usedMessages" type="number-integer"/>
+        <field name="reservedMessages" type="number-integer"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_CHGRANT_RECEIPT"><index-field name="decisionReceiptId"/></index>
+    </entity>
+    <entity entity-name="AgentChannelMember" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One run on an agent channel. reachAcls is the sender's whole reachable data scope; acceptAcls is the
+            approved input scope; rootIds are the mounted roots a file reference can name.</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="role" type="text-short"><description>parent, child, peer.</description></field>
+        <field name="state" type="text-short"><description>active, finished, removed.</description></field>
+        <field name="grantVersion" type="number-integer"/>
+        <field name="workloadGen" type="number-integer"/>
+        <field name="reachAcls" type="text-long"/>
+        <field name="acceptAcls" type="text-long"/>
+        <field name="rootIds" type="text-long"/>
+        <field name="inputCursor" type="number-integer"/>
+        <index name="AGT_CHMEMBER_RUN"><index-field name="runId"/></index>
+    </entity>
+    <entity entity-name="AgentChannelDelivery" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One recipient of one channel message (the mailbox state model of plan 21 §4.10).</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="messageId" type="id" is-pk="true"/>
+        <field name="recipientRunId" type="id" is-pk="true"/>
+        <field name="messageSeq" type="number-integer"/>
+        <field name="intent" type="text-short"><description>inform, wake, reply, handoff.</description></field>
+        <field name="recipientGen" type="number-integer"/>
+        <field name="state" type="text-short"><description>pending, claimed, acknowledged, delivered, disposed, restricted.</description></field>
+        <field name="reason" type="text-short"/>
+        <field name="boundTurnId" type="text-medium"/>
+        <field name="providerOpKey" type="text-medium"/>
+        <field name="updatedDate" type="date-time"/>
+        <index name="AGT_CHDELIVERY_INBOX"><index-field name="recipientRunId"/><index-field name="state"/></index>
+    </entity>
+    <entity entity-name="AgentChannelAsk" package="moqui.agent.code" use="transactional" cache="never">
+        <description>The one outcome of an agent ask, keyed by the ask message. The reply commits here with the reply message.</description>
+        <field name="askId" type="id" is-pk="true"/>
+        <field name="channelId" type="id"/>
+        <field name="askerRunId" type="id"/>
+        <field name="targetRunId" type="id"/>
+        <field name="deadlineDate" type="date-time"/>
+        <field name="state" type="text-short"><description>open, replied, timeout, closed.</description></field>
+        <field name="reason" type="text-short"/>
+        <field name="replyMessageId" type="id"/>
+        <field name="consumed" type="text-indicator"/>
+        <index name="AGT_CHASK_ASKER"><index-field name="askerRunId"/><index-field name="state"/></index>
+    </entity>
+    <entity entity-name="AgentFileClaim" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A coordination claim on one canonical root-relative path. It gives no write authority.</description>
+        <field name="channelId" type="id" is-pk="true"/>
+        <field name="projectId" type="id" is-pk="true"/>
+        <field name="path" type="text-long" is-pk="true"/>
+        <field name="claimId" type="id"/>
+        <field name="holderRunId" type="id"/>
+        <field name="grantVersion" type="number-integer"/>
+        <field name="createdDate" type="date-time"/>
+        <index name="AGT_CLAIM_ID"><index-field name="claimId"/></index>
+    </entity>
+    <entity entity-name="AgentChannelFinding" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A withheld secret in a channel send. Only the HMAC of the matched value is kept.</description>
+        <field name="findingId" type="id" is-pk="true"/>
+        <field name="channelId" type="id"/>
+        <field name="senderRunId" type="id"/>
+        <field name="toolCallId" type="text-medium"/>
+        <field name="valueHmac" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
     </entity>
 </entities>

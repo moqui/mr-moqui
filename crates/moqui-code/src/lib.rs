@@ -28,6 +28,7 @@ pub mod checkpoint;
 pub mod command;
 pub mod compute;
 pub mod cost;
+pub mod delegate;
 pub mod driver;
 pub mod effect;
 pub mod egress;
