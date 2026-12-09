@@ -17,14 +17,34 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
 - **The server links no candle or Burn.** Its `ml` feature is the protocol and moqui-helper's supervisor;
   `scripts/check-packages.sh` checks that the packages' trees hold no candle, Burn or gemm. The desktop and Android apps
   keep the engine in their own process (`moqui_client::speech`).
-- **The helper reads models and scripts, and writes only its caches.** Once configured, before its first session, it
-  holds itself with Landlock (Linux) to reading the models, the components' script libraries and model scripts and the
-  system's files a GPU driver needs, and to writing its kernel cache and the spill directory; no TCP. It writes no core
-  dump. It has no database access, no credentials and no network: a download is the server's.
-- **Found** by `ml@helper`: `auto` takes the CUDA build (`moqui-ml-helper-cuda`), then the Vulkan build
-  (`moqui-ml-helper-vulkan`), when one is installed and its hello reports a working GPU of its kind, else
-  `moqui-ml-helper`; each beside the server's executable, then on the `PATH` (`moqui_helper::lookup`). Any other value
-  is a program used as it is.
+- **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
+  its first session, it holds every one of its threads with Landlock (Linux) to:
+  - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`), the components' script
+    libraries and model scripts, its own executable file (not the directory it is in), the system's libraries (`/usr`,
+    `/lib`, `/lib64`, `/lib32`), a few files of `/etc` (the dynamic linker's `ld.so.*`, `localtime`, and the GPU
+    drivers' `nvidia`, `vulkan`, `glvnd`, `OpenCL`, `drirc`), its own `/proc/self`, `/proc`'s `cpuinfo`, `meminfo`,
+    `stat`, `devices`, `driver/` and two `sys/vm` values, and `/sys`'s `devices`, `bus`, `class`, `dev`, `module` and
+    `fs/cgroup`;
+  - **writing** its kernel cache (the models location's `.kernels`, on Burn) and the spill directory (the runtime's
+    `tmp/ml-helper`), never executing from them;
+  - **the devices** `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/urandom`, `/dev/random` and the GPUs' (`/dev/nvidia*`,
+    `/dev/dri`, `/dev/kfd`), read, written and given ioctls.
+
+  So it cannot read the runtime beside the server's binary (`.env`, `conf/`, `db/seal.json`, a database's files), the
+  rest of `/etc` (`/etc/moqui`), `/opt` or a home directory, nor another process's `/proc` (the server's `environ`,
+  with its `moqui_conf__` settings). It cannot connect or bind TCP, reach an abstract Unix socket or signal a process
+  outside itself (Landlock's scopes), and a seccomp filter refuses every new socket (`socket` and `io_uring_setup`), so
+  it cannot reach a pathname Unix socket (a local Postgres's) or send UDP; on a kernel with Landlock's ABI 9 Landlock
+  refuses a pathname Unix socket too. It writes no core dump. What stays in its reach: the system's libraries and the
+  device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
+  state and sockets it opened at its hello, before it was held. On a kernel without Landlock or seccomp, or on macOS,
+  it reads what its user may: each limit not there is said in its log. A download is the server's.
+- **Found** by `ml@helper`: `auto` takes a GPU build of `ml@engine`'s tensor engine when one is installed and its
+  hello reports a working GPU of its kind and that engine: the CUDA build (`moqui-ml-helper-cuda`, candle's; a Burn CUDA
+  build packaged under that name serves `burn`), then for `burn` the Vulkan build (`moqui-ml-helper-vulkan`, Burn's,
+  never tried for candle, whose sessions would leave its GPU unused), else `moqui-ml-helper`; each beside the server's
+  executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as
+  it is. The choice is made once for the engine, on a thread of its own, and said in the log.
 
 ## Framing
 
@@ -55,13 +75,15 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   the engine's queue and the conversation it is for) answers `opened` with the new session's id in `session`, or
   `failed`. A `cancel` of an open's call gives up its wait (the engine's `give_up`): it answers `failed` busy.
 - **`call`** on a session (a request, its deadline) answers its `chunk`s (speech frames, tokens) as they come, then
-  `done` or `failed`. A session's calls run in the order they came, one at a time. A `cancel` stops the call (and any
-  before it on the session); with `ask` it asks the script to stop and interrupts nothing, so a chat ends with its
-  answer and its kept cache. A cancel that comes before its call started stops it as it starts.
+  `done` or `failed`. A session's calls run in the order they came, one at a time. A `cancel` stops the call and every
+  call of its session before it: the one running now, and each queued one as it starts; with `ask` it asks the script
+  to stop and interrupts nothing, so a chat ends with its answer and its kept cache.
 - **`close`** lets the session go: what it runs is stopped, a call it has not started answers `failed` closed, and the
   engine keeps the model loaded for the next caller.
 - **`ask_fit`** (a model, its need) answers `fit`; **`unload`** (a model) answers `unloaded` with how many sessions
   went; **`ask_status`** answers `status` (the models loaded, the callers waiting by mode, the memory, the devices).
+  These answers, and an `error` for a message not served, go out ahead of the sessions' chunks and answers: a stream
+  the server reads slowly does not hold them back, and they are not dropped while it fills the helper's queue.
 - **`shutdown`**, or the end of its input, shuts the engine down (sessions stopped, their threads waited for, bounded)
   and the helper exits 0.
 
@@ -113,14 +135,25 @@ model's fit, what is loaded and waiting, unload, shut down).
 
 - **Started at need**, at the first open, under moqui-helper's supervisor (`link.rs`, the protocol's layer): the
   scrubbed environment, its own process group, the input written through a bounded queue, the standard error kept as
-  its log; started again with backoff (half a second, doubling to 30 s) when it ends. A helper not installed, refused
-  or ended before its hello makes each open answer why at once.
+  its log; started again with backoff (half a second, doubling to 30 s) when it ends. A helper refused or ended before
+  its hello makes each open answer why at once. A program not found is not started again by itself: each open answers
+  why at once, and the first open a minute later looks for it again. An open waits for the choice of the program (a GPU
+  helper probed) no longer than its own wait, and nothing else waits for it.
+- **What a caller sees**: a helper not found or refused (or the engine off) is a configuration error, the facade's
+  `notBuiltIn`, which a caller does not try again; a helper that ended during a call, was killed as hung or did not
+  start in time is `closed`, the facade's `failed`, which a caller may try again, and the helper is started again for
+  the next open.
 - **The heartbeat**: a status asked every 10 s while it runs; three in a row unanswered take it as hung, and it is
   killed. Every message of the helper counts as an answer. A stream out of step kills it too.
 - **Generations**: each end of the helper starts a new generation; a session of an earlier one answers each call
-  closed and is not closed again. An `opened` whose caller gave up is closed at once.
+  closed and is not closed again. Every message is sent only to a helper that is ready (after its welcome and
+  configure), and a session's only to its own generation, each checked and queued in one step, so none reaches a new
+  run before its welcome or a session there of the same number. An `opened` whose caller gave up is closed at once.
+- **Stop**: a session's stop is a cancel of its last call, which the helper takes for every call of the session up to
+  it: the one running is stopped and those queued behind it stop as they start, as the engine's `Session::stop` does.
 - **Idle exit**: `ml@helper-idle-exit-minutes` after the last session was let go and the last call answered, the
-  helper is told to shut down and stopped; the next open starts another.
+  helper is told to shut down and stopped; the next open starts another. A status, a fit or an unload asked meanwhile
+  holds the stop off while it waits for its answer, but does not start the idle time again.
 - **The Built-in page and `moqui models hardware`** read the helper's hello (`hardware_of`); `moqui models hardware`
   starts the chosen helper to read it (`probe`).
 
@@ -132,5 +165,8 @@ model's fit, what is loaded and waiting, unload, shut down).
   `cargo test -p moqui-ml-helper` drives its loop over pipes with the real engine on tiny weights).
 - `crates/moqui-llm/src/local/remote` (the server's side; `cargo test -p moqui-llm --features ml --lib local::` runs
   the facade's engine tests through the helper's loop in the test's own process), and `crates/moqui-llm/tests/
-  ml_helper.rs` (the built binary: every mode, a cancel, a kill and the start again; `cargo build -p moqui-ml-helper`
-  first, which `cargo test --workspace` does).
+  ml_helper.rs` (the built binary: every mode, a cancel, a kill and the start again, a model outside its reach refused
+  by its sandbox; `cargo build -p moqui-ml-helper` first, which `cargo test --workspace` does; without one built it
+  passes over, and a helper of another version is refused). `MOQUI_ML_HELPER` names a helper built elsewhere, and
+  `MOQUI_ML_HELPER_DEVICE` (`cuda` or `vulkan`) runs tiny weights on that GPU through a helper of that build, under its
+  sandbox.

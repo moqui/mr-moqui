@@ -374,7 +374,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `engine` | The tensor engine: `candle`, the default, or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)), in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options of the helper, in no package, `burn-vulkan` (`moqui-ml-helper-vulkan`) the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). A helper not built with the engine named fails each session's open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
 | `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. On candle: CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names there. `vulkan` is Burn's alone; `cuda:1` and `vulkan:1` name another GPU. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
-| `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name on the `PATH` or its path. |
+| `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
@@ -406,35 +406,42 @@ out-of-memory or a GPU driver fault in the engine is the helper's, and the serve
 protocol, frames of a JSON header and raw samples over its standard input and output, is
 [Ml-Helper](../interfaces/Ml-Helper.md); the desktop and Android apps keep the engine in their own process.
 
-- **Which program** (`ml@helper`). `auto` takes `moqui-ml-helper-cuda` (candle's CUDA), then `moqui-ml-helper-vulkan`
-  (Burn's Vulkan), when one is installed and its hello reports a working GPU of its kind (started, its hello read, its
-  input closed: the GPU opened and its probe run), else `moqui-ml-helper` (the CPU; Metal and Accelerate on macOS).
-  Each is looked for beside the server's own executable, then on the `PATH`. Any other value is a program's name on
-  the `PATH` or its path, used as it is. The choice is made once, at the first start. A helper not found answers each
-  local model's call `notBuiltIn` naming the program and how to install it, at once.
+- **Which program** (`ml@helper`). `auto` takes a GPU helper of `ml@engine`'s tensor engine when one is installed and
+  its hello reports a working GPU of its kind on that engine (started, its hello read, its input closed: the GPU opened
+  and its probe run): `moqui-ml-helper-cuda` (candle's CUDA), then, with `burn`, `moqui-ml-helper-vulkan` (Burn's
+  Vulkan, not tried with candle, which would leave its GPU unused); else `moqui-ml-helper` (the CPU; Metal and
+  Accelerate on macOS). Each is looked for beside the server's own executable, then on the `PATH`. Any other value is
+  a program's name, looked for in the same places, or its path, used as it is. The choice is made once for the
+  engine's settings, at the first open, on a thread of its own: an open waits for it no longer than its own wait, and
+  nothing else waits. A helper not found answers each local model's call `notBuiltIn` naming the program and how to
+  install it, at once, and is looked for again at the first call a minute later, not started again with backoff.
 - **Started at need, stopped when idle.** The helper starts at the first open of a session (not at boot): its hello
   (its versions, engine, build, devices with their memory, and the host's memory) is agreed, and a helper of another
   protocol version is refused, said in the log, and not used until it is replaced. The server then configures it once:
   the engine's settings, the components' script directories and the spill directory (the runtime's `tmp/ml-helper`,
   which a sample payload past 64 MiB crosses through). After `ml@helper-idle-exit-minutes` with no session open and no
-  call it is told to shut down and stopped, and the next call starts it again. The helper runs its own idle unload
-  (`ml@idle-unload-minutes`).
+  call it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness
+  check's status asks do not keep it. The helper runs its own idle unload (`ml@idle-unload-minutes`).
 - **Supervised** as the media helper is: a scrubbed environment (`PATH`, `HOME`, `LANG`, `LC_*`, `RUST_LOG`), a
   process group of its own, its input written through a bounded queue, its standard error kept as its log (the engine's
   own lines, passed on to the server's log, the last five said with an error when it ends); a model script's
   `ec.logger` lines come as messages and are logged with the model's id. The server asks its status every 10 s; three
   in a row unanswered take it as hung, and it is killed.
-- **When it dies** (a crash, a kill, taken as hung), every call in flight answers `notBuiltIn` ("the built-in engine
-  stopped … during the call", with the helper's last log lines), every session it held is closed (a live
-  transcription's next push answers the same), and it is started again with backoff (half a second, doubling to 30 s,
-  back to half a second after a run of a minute). The next call opens its session in the new helper; a model loads
-  there again at its first use.
-- **Confined** (Linux): once configured, before its first session, the helper holds itself with Landlock to reading
-  the models (`ml@models-location`, `ml@model-roots`), the components' script libraries and model scripts and the
-  system's libraries, configuration and device files (`/usr`, `/lib*`, `/etc`, `/opt`, `/proc`, `/sys`, `/dev` with a
-  GPU's ioctls), and to writing only its kernel cache (the models location's `.kernels`) and its spill directory; no TCP.
-  A kernel without Landlock is logged and the helper goes on. It never writes a core dump (every Unix). Its standard
-  output is taken aside for the protocol and pointed at its log, so a library's print cannot break a frame.
+- **When it dies** (a crash, a kill, taken as hung, or it does not start in time), every call in flight answers
+  `failed` ("the built-in engine's helper ended, or is starting again; try again", with the helper's last log lines),
+  which a caller may try again, every session it held is closed (a live transcription's next push answers the same),
+  and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
+  minute). The next call opens its session in the new helper; a model loads there again at its first use.
+- **Confined** (Linux): once configured, before its first session, the helper holds every one of its threads with
+  Landlock to reading the models (`ml@models-location`, `ml@model-roots`), the components' script libraries and model
+  scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
+  `/sys` a CPU or GPU stack reads; to writing only its kernel cache (the models location's `.kernels`) and its spill
+  directory; and to the GPUs' device files. It cannot read the runtime beside the server's binary (`.env`, `conf/`,
+  `db/`), the rest of `/etc`, `/opt` or a home directory, or another process's `/proc`; it makes no TCP connection and
+  no new socket (seccomp), so not a local database's either. The whole list is in
+  [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
+  the helper goes on. It never writes a core dump (every Unix). Its standard output is taken aside for the protocol and
+  pointed at its log, so a library's print cannot break a frame.
 - **The Built-in page and `moqui models hardware`** show this machine's detection with what the helper said of itself:
   what it was built with and the GPUs it opened. `moqui models hardware` starts the helper `ml@helper` chooses to read
   its hello; without one found it shows the detection alone, as a CPU helper would have it. A model's fit mark is the
