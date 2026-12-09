@@ -43,7 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
             once a minute has passed or its title or screen changed, the latest 50 per user kept. screenPath is the screen's
             path under the apps root (its first name the app), screenParameters its parameters (JSON or a map; the client's own
             state and any credential-like name left out: the terminal model's list and names such as token, password,
-            resetCode). An entity that is not defined, or a path that is not of screen names, writes nothing.</description>
+            resetCode). An entity that is not defined, a path that is not of screen names, or one the webroot resolves to a
+            transition or a file, writes nothing.</description>
         <in-parameters>
             <parameter name="recordEntity" required="true"/>
             <parameter name="recordId" required="true"/>
@@ -59,7 +60,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The records the current user last opened in app, newest first, at most limit (10), each one the user may
             still see: its screen, at its path under screenRoot (the app's root) with its parameters, is rendered as the user
             in the terminal's mode (the screen's own authorization, its always-actions, its actions read under the user's
-            entity filters) in a transaction rolled back, and its model must have the context of that record. No entity the
+            entity filters), fenced (nothing it runs may write, call out or send), only as a screen (a path that reaches a
+            transition is never rendered), the leaf then each level above it to 6, in a transaction rolled back, and a level's
+            model must have the context of that record. No entity the
             client named is read, and a refusal's authorization failure row is not kept. Kept 60 s per user and record
             (moqui.home.recent.visible); the checks of one listing take at most 3 s, after which fewer are listed. Each
             {recordEntity, recordId, title, path (under the app's root), parameters, lastViewedDate}. Adds no error.</description>

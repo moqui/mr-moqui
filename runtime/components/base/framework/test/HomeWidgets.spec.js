@@ -138,7 +138,7 @@ feature("the counts are kept a minute; a list whose always-actions refuse the us
     }
 })
 
-feature("a recent record is listed while its screen shows it to the user: not another organization's, one deleted, one behind a denied screen or another user's; a refusal keeps no failure row", {
+feature("a recent record is listed while its screen shows it to the user: not another organization's, one deleted, one behind a denied screen or another user's, nor a stored transition path, which runs nothing; a refusal keeps no failure row", {
     when() {
         ec.user.internalLoginUser("hw.spec")
         try {
@@ -155,6 +155,12 @@ feature("a recent record is listed while its screen shows it to the user: not an
             note("HW5", "homeSpec/Private")
             const undefinedEntity = note("X", "homeSpec/Item", {recordEntity: "no.such.Entity"}).written
             const badPath = note("HW2", "homeSpec/../x").written
+            // a path that is a transition (apps.xml's recentRecord) is refused as it is noted
+            const transitionNoted = note("HW2", "recentRecord").written
+            // one stored anyway (an app not under the webroot) is never rendered: its transition runs nothing
+            asAdmin(() => make(RECENT, {userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1T",
+                appName: "homeSpec", screenPath: "Item/markSeen", screenParameters: JSON.stringify({recordId: "HW1"}), title: "A transition",
+                lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
             // another user's row of the app
             asAdmin(() => make(RECENT, {userId: "EX_JOHN_DOE_NOT", recordEntity: "spec.home.FilteredRecord", recordId: "HW2",
                 appName: "homeSpec", screenPath: "Item/Detail", screenParameters: JSON.stringify({recordId: "HW2"}), title: "Theirs",
@@ -167,17 +173,25 @@ feature("a recent record is listed while its screen shows it to the user: not an
             ec.cache.getCache("moqui.home.recent.visible").clear()
             const after = listed()
             const kept = asAdmin(() => ec.entity.find(RECENT).condition({userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1"}).one())
+            // the render the check uses: screensOnly answers 404 for the transition and runs nothing, as fenced as it is
+            const direct = asAdmin(() => ec.screen.render({rootScreen: ROOT, screenPath: "Item/markSeen", parameters: {recordId: "HW1"},
+                fenced: true, screensOnly: true}).status)
+            ec.message.clearErrors()
+            const marked = asAdmin(() => Number(ec.entity.find("moqui.test.TestEntity").condition("testId", "like", "HWT_%").count()))
             const errors = ec.message.getErrorsString()
-            return {first, again, undefinedEntity, badPath, before, after, failuresBefore, failuresAfter,
+            return {first, again, undefinedEntity, badPath, transitionNoted, marked, direct, before, after, failuresBefore, failuresAfter,
                 parameters: kept?.screenParameters, viewCount: Number(kept?.viewCount), errors}
         } finally {
             ec.message.clearErrors()
             ec.user.internalLoginUser("john.doe")
         }
     },
-    then({first, again, undefinedEntity, badPath, before, after, failuresBefore, failuresAfter, parameters, viewCount, errors}) {
+    then({first, again, undefinedEntity, badPath, transitionNoted, marked, direct, before, after, failuresBefore, failuresAfter, parameters, viewCount, errors}) {
         first === true && again === false
         undefinedEntity === false && badPath === false
+        transitionNoted === false
+        marked === 0
+        direct === 404
         before === "HW1,HW2"
         after === "HW1"
         failuresAfter === failuresBefore

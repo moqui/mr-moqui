@@ -84,7 +84,9 @@ fn the_home_widgets_are_sections_of_links_with_their_attributes_as_literals() {
         .attribute("from")
         .unwrap_or_default();
     assert!(
-        from.contains(r#"get#RecentRecords').parameters({app: "app", screenRoot: "component://app/screen/app.xml", limit: 5})"#),
+        from.contains(
+            r#"get#RecentRecords').parameters({app: "app", screenRoot: "component://app/screen/app.xml", limit: 5})"#
+        ),
         "{from}"
     );
 }

@@ -478,7 +478,11 @@ password, resetCode). The recent rows are written with authorization off (the se
 own). `UserRecentRecord` has its own section, `viewCount` documented. The spec runs the recent records as a user with only a
 screen grant and an entity filter (on `spec.home.FilteredRecord`, a test entity outside `moqui.*`, which filters never
 narrow): another organization's record, a deleted one, one behind a denied screen and another user's are not listed, and the
-failure rows stay as they were. Fixtures now require authentication, so their screens' authorization applies.
+failure rows stay as they were. Fixtures now require authentication, so their screens' authorization applies. After the third review: each check render is fenced and
+may only show a screen (`ec.screen.render`'s new `fenced` and `screensOnly`, the agent render's fence and hold gate, and a
+404 for a transition target; `ec.screen.pathTarget` reads where a path goes), so a stored `Order/updateStatus` never runs:
+the check refuses such a path before it renders, and `note#RecentRecord` refuses one the webroot resolves to a transition.
+The levels checked stop at 6 and at the listing's deadline (a check cut short is not cached).
 
 **Left.**
 

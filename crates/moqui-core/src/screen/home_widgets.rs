@@ -212,7 +212,10 @@ fn recent_records(element: &MNode, location: &str) -> Result<MNode, Error> {
             "app (the name of the app under the apps root) is required, a name",
         )
     })?;
-    if element.attribute("screen-root").is_none_or(|root| root.trim().is_empty()) {
+    if element
+        .attribute("screen-root")
+        .is_none_or(|root| root.trim().is_empty())
+    {
         return Err(problem(
             element,
             location,

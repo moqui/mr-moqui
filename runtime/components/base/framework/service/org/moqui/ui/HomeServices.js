@@ -14,6 +14,8 @@ const COUNT_BUDGET_MS = 3000
 const VISIBLE_SECONDS = 60
 const VISIBLE_CACHE = "moqui.home.recent.visible"
 const VISIBLE_BUDGET_MS = 3000
+// the most levels of a record's path rendered to find its context
+const VISIBLE_LEVELS = 6
 // the records kept per user, and how often one record is written again
 const RECENT_KEEP = 50
 const RECENT_SECONDS = 60
@@ -58,17 +60,19 @@ function pathsUnder(screenRoot) {
     return paths
 }
 
-// A render of path under screenRoot as the user in a transaction of its own that is always rolled back: a refusal (an
-// always-actions error, an authorization failure and the failure row it writes) marks only that transaction, and nothing it
-// does is kept. Returns {status, text}, or null when it failed; messages it added are dropped.
-function renderReadOnly(screenRoot, path, parameters, renderMode) {
+// A render of path under screenRoot as the user, fenced (the read fence, every writing transition held: nothing it runs may
+// write, call a service asynchronously, send or reach outside) and in a transaction of its own that is always rolled back: a
+// refusal (an always-actions error, an authorization failure and the failure row it writes) marks only that transaction.
+// screensOnly refuses a path whose target is a transition. Returns {status, text}, or null when it failed; messages it added
+// are dropped.
+function renderReadOnly(screenRoot, path, parameters, renderMode, screensOnly) {
     let out = null
     ec.message.pushErrors()
     const suspended = ec.transaction.suspend()
     try {
         const began = ec.transaction.begin(null)
         try {
-            const options = {rootScreen: screenRoot, screenPath: path, parameters}
+            const options = {rootScreen: screenRoot, screenPath: path, parameters, fenced: true, screensOnly: !!screensOnly}
             if (renderMode) options.renderMode = renderMode
             const rendered = ec.screen.render(options)
             if (rendered && (rendered.status == null || Number(rendered.status) === 200) && !ec.message.hasError()) {
@@ -98,7 +102,7 @@ function countOf(screenRoot, path, formName, formListFindId) {
     if (kept && Date.now() - kept.at < COUNT_SECONDS * 1000) return kept.count
     let count = null
     // no pageSize: a request's page size is kept as the user's (screen.user.page.size)
-    const out = renderReadOnly(screenRoot, path + "/actions/" + formName, {formListFindId}, null)
+    const out = renderReadOnly(screenRoot, path + "/actions/" + formName, {formListFindId}, null, false)
     try {
         const json = out ? JSON.parse(out.text || "null") : null
         const list = json && typeof json === "object" ? Object.keys(json).find(name => Array.isArray(json[name]) && json[name + "Count"] != null) : null
@@ -170,6 +174,9 @@ function note(p) {
     const where = appPath(p.screenPath)
     if (!userId || !recordEntity || !recordId || !where || !ec.entity.isEntityDefined(recordEntity)) return {written: false}
     const [appName, screenPath] = where
+    // a path the webroot resolves to a transition (or a file) is no record's screen: refused, never kept
+    const target = ec.screen.pathTarget("", "apps/" + appName + (screenPath ? "/" + screenPath : ""))
+    if (target === "transition" || target === "file") return {written: false}
     const title = text(p.recordTitle, 255) || recordId
     const screenParameters = keptParameters(p.screenParameters)
     const now = ec.user.nowTimestamp
@@ -191,7 +198,7 @@ function note(p) {
 // actions), in a transaction rolled back, the level of it that holds a context (the screen's own, else the nearest level above
 // it, each rendered on its own) has a context node of that entity and id; a level refused shows nothing. No entity the client
 // named is read. Kept VISIBLE_SECONDS per user and record.
-function visible(screenRoot, row) {
+function visible(screenRoot, row, until) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
     const key = [ec.user.userId || "", screenRoot, row.recordEntity, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
     const kept = cache.get(key)
@@ -208,17 +215,22 @@ function visible(screenRoot, row) {
     // context is often its header screen's, above the subscreen the user was on
     const names = String(row.screenPath || "").split("/").filter(name => name)
     const levels = [names.join("/")]
-    for (let depth = names.length - 1; depth >= 1; depth--) levels.push(names.slice(0, depth).join("/") + ".tui")
+    for (let depth = names.length - 1; depth >= 1 && levels.length < VISIBLE_LEVELS; depth--) levels.push(names.slice(0, depth).join("/") + ".tui")
     let shown = false
+    // a path that reaches a transition is never rendered (screensOnly refuses one too): only screens show a record
+    if (!names.length || ec.screen.pathTarget(screenRoot, names.join("/")) !== "screen") levels.length = 0
+    let late = false
     for (const path of levels) {
+        // past the listing's time: not shown now, and not kept as an answer
+        if (Date.now() >= until) { late = true; break }
         if (!path) continue
-        const out = renderReadOnly(screenRoot, path, parameters, "tui")
+        const out = renderReadOnly(screenRoot, path, parameters, "tui", true)
         // a level refused (its authorization, its always-actions) shows nothing: the record is not shown
         if (!out) break
         try { shown = find(JSON.parse(out.text || "null")) } catch (err) { shown = false }
         if (shown) break
     }
-    cache.put(key, {at: Date.now(), shown})
+    if (!late) cache.put(key, {at: Date.now(), shown})
     return shown
 }
 
@@ -232,7 +244,7 @@ function recent(p) {
     for (const row of ec.entity.find(RECENT).condition({userId: ec.user.userId, appName: String(p.app)}).orderBy("-lastViewedDate")
         .disableAuthz().list()) {
         if (out.length >= limit || Date.now() >= until) break
-        if (!visible(String(p.screenRoot), row)) continue
+        if (!visible(String(p.screenRoot), row, until)) continue
         let parameters = {}
         try { parameters = JSON.parse(row.screenParameters || "{}") } catch (err) { parameters = {} }
         out.push({recordEntity: row.recordEntity, recordId: row.recordId, title: row.title || row.recordId, path: row.screenPath || "",

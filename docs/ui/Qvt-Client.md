@@ -286,7 +286,10 @@ path under the apps root and its parameters (a peek or tree level and any creden
 user). A record is listed only while its screen still shows it to the user: `get#RecentRecords` renders the screen at its path
 under `screen-root` with its parameters as the user, in the terminal's mode and a transaction rolled back (the screen's own
 authorization, its always-actions, its actions read under the user's entity filters), the leaf and then each level above it on
-its own, and lists the record only when a level has its `context`; a level refused shows nothing. No entity the client named is
+its own, at most 6 levels, and lists the record only when a level has its `context`; a level refused shows nothing. Each render
+is fenced (`ec.screen.render`'s `fenced`: the read fence, every writing transition held, so nothing it runs writes, calls out
+or sends) and may only show a screen (`screensOnly`): a stored path that reaches a transition is never rendered, and
+`note#RecentRecord` refuses one the webroot resolves to a transition (`ec.screen.pathTarget`). No entity the client named is
 read, so the list is no oracle of what exists; a refusal keeps no authorization failure row. A record of another organization,
 one deleted, or one behind a screen the user may no longer open is left out; the answers are kept 60 s per user and record,
 and one listing's checks take at most 3 s. Each user reads only their own rows.

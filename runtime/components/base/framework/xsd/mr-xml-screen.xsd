@@ -1792,7 +1792,8 @@ along with this software (see the LICENSE.md file). If not, see
         context element (record-entity and record-id) is shown, once a minute per record, the latest 50 per user. A record
         is listed only while its screen still shows it to the user: the screen at its path under screen-root, with its
         parameters, is rendered as the user (its authorization, always-actions, and actions under the user's entity
-        filters) and must have that record's context; no entity the client named is read. Read when the screen loads as a
+        filters), fenced and only as a screen (never a transition), and must have that record's context; no entity the
+        client named is read. Read when the screen loads as a
         section of links, so every render mode draws it (org.moqui.ui.HomeServices.get#RecentRecords; docs/ui/Qvt-Client.md,
         Home pins and recent records).</xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="id" type="xs:string" default="RecentRecords"/>

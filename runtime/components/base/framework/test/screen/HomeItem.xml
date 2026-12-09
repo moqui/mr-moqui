@@ -5,6 +5,12 @@
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Item">
     <parameter name="recordId" required="true"/>
+    <!-- a transition any method may run, whose actions leave a mark: a recent record stored with its path is never rendered -->
+    <transition name="markSeen" method="any" require-session-token="false">
+        <actions><entity-make-value entity-name="moqui.test.TestEntity" value-field="mark" map="{testId: 'HWT_' + recordId}"/>
+            <entity-create value-field="mark"/></actions>
+        <default-response type="none"/>
+    </transition>
     <subscreens default-item="Detail">
         <subscreens-item name="Detail" location="component://framework/test/screen/HomeItemDetail.xml"/>
     </subscreens>
