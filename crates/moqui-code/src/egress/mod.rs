@@ -32,8 +32,9 @@
 //! Plan 32 puts the registry in `crates/moqui-host/src/egress/`. It is here, with no transport, until the run channel
 //! exists (decision row 56).
 
-pub mod routes;
 pub mod intake;
+pub mod lease;
+pub mod routes;
 pub mod scan;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -783,7 +784,7 @@ pub fn project(value: &Value, fields: &[&str]) -> Value {
 }
 
 #[cfg(test)]
+mod intake_tests;
+#[cfg(test)]
 #[path = "sec_tests.rs"]
 mod sec_tests;
-#[cfg(test)]
-mod intake_tests;

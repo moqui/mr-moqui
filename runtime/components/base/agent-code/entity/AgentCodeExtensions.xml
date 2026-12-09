@@ -75,6 +75,8 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
 
     <extend-entity entity-name="AgentConversation" package="moqui.agent">
+        <field name="taintJson" type="text-long"><description>Sticky privateRead, untrustedRead and externalCommunication flags with the first evidence of each (plan 05 §1)</description></field>
+        <field name="taintVersion" type="number-integer"/>
         <field name="engineEnumId" type="id"/>
         <field name="projectId" type="id"/>
         <field name="workRootId" type="id"/>
@@ -110,6 +112,8 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
 
     <extend-entity entity-name="AgentRun" package="moqui.agent">
+        <field name="taintJson" type="text-long"><description>Sticky privateRead, untrustedRead and externalCommunication flags with the first evidence of each (plan 05 §1)</description></field>
+        <field name="taintVersion" type="number-integer"/>
         <field name="runOrdinal" type="number-integer"/>
         <field name="providerInstanceId" type="id"/>
         <field name="harnessThreadId" type="id"/>

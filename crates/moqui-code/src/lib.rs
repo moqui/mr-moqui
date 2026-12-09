@@ -63,6 +63,7 @@ pub mod spec_ledger;
 pub mod state_lease;
 pub(crate) mod support;
 pub mod t3import;
+pub mod taint;
 pub mod thread;
 pub mod workroot;
 pub mod worktree;
@@ -168,3 +169,5 @@ mod preview_tests;
 mod reflink_tests;
 #[cfg(test)]
 mod rollout_tests;
+#[cfg(test)]
+mod taint_tests;

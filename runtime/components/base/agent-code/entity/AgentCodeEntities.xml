@@ -267,6 +267,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastCheckedDate" type="date-time"/>
         <field name="hostKindEnumId" type="id"><description>AgentHostKind of the pool that holds it (plan 15 §1.2)</description></field>
         <field name="poolId" type="id"/>
+        <field name="taintJson" type="text-long"/>
+        <field name="taintVersion" type="number-integer"/>
+        <field name="sourceAclsJson" type="text-very-long"><description>Retained source ACLs: a list of reader sets. A reader must be on every one.</description></field>
+        <field name="writeSlotConversationId" type="id"/>
+        <field name="writeSlotGeneration" type="number-integer"/>
+        <field name="writeFence" type="number-integer"/>
     </entity>
 
     <entity entity-name="AgentCodeLaunch" package="moqui.agent.code" use="transactional" cache="never">
@@ -1426,6 +1432,43 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="reasonText" type="text-long"/>
         <field name="ledgerSeq" type="number-integer"/>
     </entity>
+    <entity entity-name="AgentBrokerRoute" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One broker credential route (plan 05 §4). It fixes tenant, cell, broker role, item, field, origin, operation set and approval mode. One active revision.</description>
+        <field name="routeId" type="id" is-pk="true"/>
+        <field name="tenantId" type="id"/>
+        <field name="cellId" type="id"/>
+        <field name="brokerRole" type="text-medium"/>
+        <field name="itemId" type="id"/>
+        <field name="fieldName" type="text-medium"/>
+        <field name="origin" type="text-medium"/>
+        <field name="operationsText" type="text-long"><description>Allowed operation IDs, one per line</description></field>
+        <field name="approvalEnumId" type="id"><description>machine, user</description></field>
+        <field name="revision" type="number-integer"/>
+        <field name="revocationSeq" type="number-integer"/>
+        <field name="enabled" type="text-indicator"/>
+    </entity>
+
+    <entity entity-name="AgentBrokerLease" package="moqui.agent.code" use="transactional" cache="never">
+        <description>A signed vault lease for one broker instance (ask, approve, use, revoke). Keyed for retry by broker instance and request ID.</description>
+        <field name="leaseId" type="id" is-pk="true"/>
+        <field name="brokerInstanceId" type="id"/>
+        <field name="requestId" type="text-medium"/>
+        <field name="routeId" type="id"/>
+        <field name="operationId" type="text-medium"/>
+        <field name="revision" type="number-integer"/>
+        <field name="bindingDigest" type="text-medium"><description>SHA-256 over every resolved route field, the broker instance, the ephemeral key and the run binding</description></field>
+        <field name="ephemeralKey" type="text-medium"/>
+        <field name="userId" type="id"/>
+        <field name="runId" type="id"/>
+        <field name="runGeneration" type="number-integer"/>
+        <field name="statusId" type="id"><description>asked, approved, used, revoked</description></field>
+        <field name="expireDate" type="date-time"/>
+        <field name="approverId" type="id"/>
+        <field name="useCount" type="number-integer"/>
+        <field name="lastUseDate" type="date-time"/>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+
     <entity entity-name="AgentRunCrash" package="moqui.agent.code" use="transactional" cache="never">
         <description>One crashed attempt of a run (plan 16 §1.4). Two distinct attempts quarantine the run.</description>
         <field name="runId" type="id" is-pk="true"/>
