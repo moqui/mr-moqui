@@ -112,3 +112,27 @@ Moved on 2026-12-10, all after v0.1.0 unless a check finds a problem:
   if it does not keep up), the Vulkan helper end to end (TTS on candle's CPU, ASR 1.7B on Vulkan), Burn's Vulkan on a
   discrete AMD GPU and an APU (already there), and the Debian names of the CUDA and Vulkan helpers' dependencies
   (Debian-Packaging §6.3).
+
+**Metal on the Mac, checked 2026-12-10** (the M1 Pro, 32 GB, macOS 27.2; release builds; Testing-Needed's row closed).
+moqui-ml's lib tests failed 72 of 193 on candle's Metal before that day's fixes (an empty tensor and i32 work through the
+host as on CUDA, a contiguous empty view, a real `copy`, a contiguous convolution kernel, no f64, a tensor declaring
+what its layout reaches) and pass after them; Metal's working set as admission reads it is checked by the opt-in
+`metal_refuses_a_load_past_its_working_set`, and the helper's hello reports it (`MOQUI_ML_HELPER_DEVICE=metal`). The
+1.7B models meet their references on Metal: ASR word for word at f32 and bf16, TTS 384/384 teacher forced and 23/23
+greedy at f32, 365/384 at bf16. M0b at bf16 (peak memory by `/usr/bin/time -l`):
+
+| Metal bf16 unless said | RTF | first audio | a frame: talker / predictor / codec | peak |
+| --- | --- | --- | --- | --- |
+| ASR 1.7B | 0.137 (a minute 0.134); a step 25 ms, the turn's final 602 ms | | | 5.8 GB |
+| TTS 1.7B | 1.08 to 1.10 | 156 to 161 ms | 22 / 39 / 25 ms | 5.0 GB |
+| TTS 0.6B | 0.90 | 114 ms | 10 / 37 / 25 ms | 3.0 GB |
+| TTS 0.6B, the CPU at q8_0 (Accelerate) | 0.54 | 101 to 113 ms | 9 / 17 / 16 ms | 3.6 GB |
+| 1 leg, ASR 1.7B and TTS 0.6B on Metal | TTS 1.26 / 1.66 | 114 / 461 ms | | 8.3 GB |
+| 1 leg, ASR 1.7B and TTS 1.7B on Metal | TTS 1.53 / 1.93 | 156 ms | | 10.2 GB |
+| 2 legs, TTS 0.6B / 1.7B on Metal | TTS 1.6 to 6.9 / 3.1 to 7.0; the turn's final about 1.4 / 2.0 s | | | 8.8 / 10.8 GB |
+
+The user's decision (H3): Qwen3-TTS keeps up on the CPU and CUDA alone (`keeps_up_on` `["cpu", "cuda"]` on both
+variants), so on a Mac `qwen3-tts` is the 0.6B on candle's CPU at q8_0 and `qwen3-asr` the 1.7B on Metal. M6 through
+the Mac's helper with the families bound: the turn heard word for word, `turn.final` 313 ms after the speech (the text
+254 ms after the gate closed), first audio 286 ms, RTF 0.56 with no stall. Not measured: more than one leg with the
+TTS on the CPU (M0b's legs put both models on one device), which Testing-Needed keeps.
