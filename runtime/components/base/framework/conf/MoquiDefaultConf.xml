@@ -1201,9 +1201,9 @@
         <bind feature="summarize" reasoning="none"/>
         <bind feature="classify" reasoning="none"/>
         <bind feature="ai-field" reasoning="low"/>
-        <limits max-concurrent-runs="8" run-queue="64" max-steps="40" max-run-seconds="900" user-daily-tokens="2000000"
-                user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300"
-                user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
+        <limits max-concurrent-runs="8" run-queue="64" max-steps="100" user-max-steps="400" max-run-seconds="1800"
+                user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60"
+                heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->

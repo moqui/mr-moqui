@@ -62,6 +62,7 @@ pub mod speech;
 pub mod testkit;
 pub mod tokens;
 pub mod tools;
+pub mod turns;
 pub mod trigger;
 pub mod ui;
 pub mod usage;

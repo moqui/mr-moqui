@@ -41,7 +41,7 @@
     const CLOSED_TYPES = ["hidden", "password", "file"];
     const PAUSED = ["TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"];
     const ENDED = ["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"];
-    const DEFAULT_LIMITS = { maxMessageChars: 16000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
+    const DEFAULT_LIMITS = { maxMessageChars: 64000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
         attachmentTypes: ["text/*", "application/json", "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "application/xml"],
         maxTextActionChars: 8000, maxAudioBytes: 10485760 };
     // the media types a browser leaves empty for some text files, by extension
@@ -108,6 +108,9 @@
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
             settingsName: "Your assistant's name", settingsNameNote: "What you call your assistant. Its replies use it from your next conversation.",
+            contextShort: "this model's window is less than the {n} tokens this assistant needs",
+            settingsTurns: "Turns allowed", settingsTurnsDefault: "Default ({n})",
+            settingsTurnsNote: "The steps a request may take before Assist asks whether to go on. More lets it finish larger tasks, and can cost more.",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
             settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
@@ -1324,8 +1327,9 @@
             const before = String(draft || "");
             return { send: false, draft: before.trim() ? before.replace(/\s+$/, "") + " " + text : text };
         },
-        // The context meter (conversation.context): the percent of the budget used, "warning" (amber) from 80%, and its tooltip
-        // with the tokens used, the budget and the model; null before any model call.
+        // The context meter (conversation.context): the percent of the budget used, "warning" (amber) from 80% or when the
+        // model's window is less than the agent needs (short), and its tooltip with the tokens used, the budget, the model and
+        // that shortfall; null before any model call.
         contextMeter(context) {
             if (!context || typeof context !== "object") return null;
             const used = Number(context.usedTokens) || 0;
@@ -1335,9 +1339,11 @@
             percent = Math.max(0, Math.round(percent));
             const labels = assist.labels;
             const number = (value) => (value.toLocaleString ? value.toLocaleString() : String(value));
-            return { percent, value: Math.min(100, percent), level: percent >= 80 ? "warning" : "normal", used, budget, modelId: context.modelId || "",
+            const short = !!context.short && Number(context.agentWindowTokens) > 0;
+            return { percent, value: Math.min(100, percent), level: percent >= 80 || short ? "warning" : "normal", used, budget, modelId: context.modelId || "", short,
                 tooltip: labels.contextUsed + ": " + number(used) + " / " + number(budget) + " " + labels.tokens + " (" + percent + "%)" +
-                    (context.modelId ? " · " + context.modelId : "") + (context.estimated ? " · " + labels.estimated : "") };
+                    (context.modelId ? " · " + context.modelId : "") + (context.estimated ? " · " + labels.estimated : "") +
+                    (short ? " · " + labels.contextShort.replace("{n}", number(Number(context.agentWindowTokens))) : "") };
         },
         // The response actions an answer shows (GET prompts' responseActions): the builtin download; an app's with a url, but one
         // that requires a record only when the page has one.
@@ -1584,7 +1590,7 @@
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
-        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
+        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
             seq: 0, posting: 0, raced: false },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
@@ -3029,6 +3035,7 @@
             S().settings.open = true;
             S().settings.error = "";
             S().settings.nameError = "";
+            S().settings.turnsError = "";
             return assist.loadSettings();
         },
         // GET settings: only the newest read is taken, and none while a change is in flight (its answer or a read after
@@ -3095,6 +3102,20 @@
                 assist.applyName(json.general && json.general.name);
                 return true;
             }, (err) => { settings.nameError = err.errors; return false; }));
+        },
+        // the General tab: Turns allowed (POST settings kind=turns; empty goes back to the agent's). The bootstrap's maxSteps
+        // follows it.
+        setTurns(value) {
+            const settings = S().settings;
+            settings.turnsError = "";
+            const params = { kind: "turns", value: value ? String(value) : "", agentId: settings.data ? settings.data.agentId : S().agentId };
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => {
+                settings.data = json;
+                const turns = json.general && json.general.turns;
+                const limits = S().bootstrap && S().bootstrap.limits;
+                if (turns && limits) limits.maxSteps = turns.value || turns.default;
+                return true;
+            }, (err) => { settings.turnsError = err.errors; return false; }));
         },
         // the settings answer's name ({value, default}) as the assist agent's in the bootstrap
         applyName(name) {
@@ -4321,6 +4342,17 @@
             canvasOn() { return assist.featureOn("canvas"); },
             nameInfo() { return (this.data.general && this.data.general.name) || null; },
             nameValue() { return this.nameDraft !== null ? this.nameDraft : (this.nameInfo && this.nameInfo.value) || ""; },
+            turnsInfo() { return (this.data.general && this.data.general.turns) || null; },
+            // Default (the agent's), then the choices; a value set another way is kept in the list
+            turnsOptions() {
+                const info = this.turnsInfo;
+                if (!info) return [];
+                const values = (info.choices || []).slice();
+                if (info.value && values.indexOf(info.value) < 0) values.push(info.value);
+                values.sort((a, b) => a - b);
+                return [{ value: 0, label: this.labels.settingsTurnsDefault.replace("{n}", info.default) }]
+                    .concat(values.map((value) => ({ value: value, label: String(value) })));
+            },
             canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
             surfaces() { const names = { drawer: this.labels.settingsSurfaceDrawer, tui: this.labels.settingsSurfaceTui };
                 return ((this.data.general && this.data.general.surfaces) || []).map((surface) => names[surface] || surface).join(", "); }
@@ -4349,6 +4381,7 @@
             },
             setMemory(on) { assist.setMemory(on, "always"); },
             setCanvasExternal(on) { assist.setCanvasExternal(on); },
+            setTurns(value) { assist.setTurns(value); },
             editName(text) { this.nameDraft = text || ""; st().settings.nameError = ""; },
             // saved when it is left or Enter is pressed, if it changed
             saveName() {
@@ -4382,6 +4415,11 @@
                                         ' :label="labels.settingsName" :placeholder="nameInfo.default" maxlength="32" for="m-assist-settings-name"' +
                                         ' :error="!!st.nameError" :error-message="st.nameError"></q-input>' +
                                     '<div class="text-caption m-muted">{{labels.settingsNameNote}}</div></div>' +
+                                '<div v-if="turnsInfo" class="q-mb-md" style="max-width:360px;">' +
+                                    '<q-select dense outlined emit-value map-options :model-value="turnsInfo.value || 0" :options="turnsOptions" :disable="busy"' +
+                                        ' :label="labels.settingsTurns" id="m-assist-settings-turns" @update:model-value="setTurns"' +
+                                        ' :error="!!st.turnsError" :error-message="st.turnsError"></q-select>' +
+                                    '<div class="text-caption m-muted">{{labels.settingsTurnsNote}}</div></div>' +
                                 '<div v-if="memoryOn"><q-toggle :model-value="memory.preference" :label="labels.remember" id="m-assist-settings-memory" @update:model-value="setMemory"></q-toggle></div>' +
                                 '<div class="text-caption m-muted q-ml-xl q-mb-sm">{{labels.memoryNote}}</div>' +
                                 '<div v-if="canvasOn"><q-toggle :model-value="canvasExternal" :label="labels.settingsCanvasExternal" id="m-assist-settings-canvas-external" @update:model-value="setCanvasExternal"></q-toggle></div>' +

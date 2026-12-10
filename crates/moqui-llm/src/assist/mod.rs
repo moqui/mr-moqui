@@ -68,7 +68,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
 }
 
 /// The longest message a turn takes, in characters.
-pub const MAX_MESSAGE_CHARS: usize = 16_000;
+pub const MAX_MESSAGE_CHARS: usize = 64_000;
 /// The longest client id and client message id.
 const MAX_ID_CHARS: usize = 100;
 

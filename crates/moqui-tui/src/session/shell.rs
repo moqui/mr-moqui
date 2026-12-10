@@ -189,6 +189,8 @@ pub enum PromptThen {
     AssistCode(crate::assist::Secret),
     /// The user's name for Assist (Settings › General): `POST settings` with `kind` `name`; empty clears it.
     AssistName,
+    /// The user's Turns allowed (Settings › General): `POST settings` with `kind` `turns`; empty goes back to the agent's.
+    AssistTurns,
 }
 
 /// The shared shell publishes browser links; terminal screens live under the matching apps mount.

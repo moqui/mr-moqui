@@ -404,7 +404,10 @@ pub const FEATURES: [&str; 10] = [
 pub struct LimitsConf {
     pub max_concurrent_runs: u32,
     pub run_queue: u32,
+    /// `limits@max-steps`: a run's steps when its agent sets none; a standard model's tool calls follow it.
     pub max_steps: u32,
+    /// `limits@user-max-steps`: the most steps a user's Turns allowed setting may give a run; 0 is no ceiling.
+    pub user_max_steps: u32,
     pub max_run_seconds: u64,
     /// Tokens per user per day when no `LlmQuota` row applies; 0 is no limit.
     pub user_daily_tokens: u64,
@@ -423,9 +426,10 @@ impl Default for LimitsConf {
         Self {
             max_concurrent_runs: 8,
             run_queue: 64,
-            max_steps: 40,
-            max_run_seconds: 900,
-            user_daily_tokens: 2_000_000,
+            max_steps: 100,
+            user_max_steps: 400,
+            max_run_seconds: 1800,
+            user_daily_tokens: 10_000_000,
             user_daily_cost: Some(Decimal::from(20)),
             approval_ttl_minutes: 30,
             lease_seconds: 60,
@@ -790,6 +794,7 @@ impl LlmConf {
                 max_concurrent_runs: number(&limits, "max-concurrent-runs").unwrap_or(base.max_concurrent_runs),
                 run_queue: number(&limits, "run-queue").unwrap_or(base.run_queue),
                 max_steps: number(&limits, "max-steps").unwrap_or(base.max_steps),
+                user_max_steps: number(&limits, "user-max-steps").unwrap_or(base.user_max_steps),
                 max_run_seconds: number(&limits, "max-run-seconds").unwrap_or(base.max_run_seconds),
                 user_daily_tokens: number(&limits, "user-daily-tokens").unwrap_or(base.user_daily_tokens),
                 user_daily_cost: match attr(&limits, "user-daily-cost") {
