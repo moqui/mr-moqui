@@ -1,10 +1,10 @@
 # Media helper protocol
 
-Media the framework cannot decode itself (video, most audio) is handled by a **helper**: `mr-gpl-helper media`, a
+Media the framework cannot decode itself (video, most audio) is handled by a **helper**: `moqui-gpl-helper media`, a
 program of its own that links FFmpeg and speaks JSON lines to mr-moqui ([plans/Media.md](../../plans/Media.md) §2.2,
 M2). The protocol is mr-moqui's (CC0): `moqui_media::proto` (moqui-media's feature `helper-proto`), which the helper
 links too, so the types have one source. It is defined and tested here against a fake helper of mr-moqui's own; the
-helper's `media` subcommand is in mr-gpl-helper, and the server's side is moqui-host's `media` module
+helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moqui-host's `media` module
 ([the server's side](#the-servers-side)).
 
 Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
@@ -15,16 +15,17 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
 
 - **mr-moqui never links FFmpeg or GPL code.** The helper is a separate process from its own GPL-3.0 repository
   (github.com/moqui/mr-gpl-helper), as the mesh's is ([Mesh-Helper](Mesh-Helper.md#the-boundary)); `./moq build`
-  builds it beside `moqui` ([Build-Test](../Build-Test.md#the-gpl-helper)).
+  builds it beside `moqui`, and the archives and the desktop app carry it there with its source offer
+  ([Build-Test](../Build-Test.md#the-gpl-helper)).
 - **The helper links mr-moqui's protocol crate**, moqui-media with default features off and `helper-proto` on, which
   brings only serde, serde_json and moqui-helper's framing. `./moq build` patches it to the checkout's own
   `crates/moqui-media` once the helper names it.
 - **The server finds the helper** by `media@helper-command`, as the mesh's by `chat/mesh@helper-command`: by default
-  `mr-gpl-helper` beside its own executable, then on the `PATH`; any other value is used as it is
+  `moqui-gpl-helper` beside its own executable, then on the `PATH`; any other value is used as it is
   (`moqui_helper::lookup`).
 - **No request carries an FFmpeg option, a filter or a URL.** An app names a preset; an admin's own preset comes from
   the conf only, in the hello. The helper reads and writes only files under the directories each job declares. It
-  is started as `mr-gpl-helper media --root <dir>` (the option repeats) and on Linux holds itself to its roots with
+  is started as `moqui-gpl-helper media --root <dir>` (the option repeats) and on Linux holds itself to its roots with
   Landlock before it reads the hello (plans/Media.md D27); every job's directories lie inside a root. Landlock cannot
   widen per job, so the server gives each helper of its pool a root of its own, `runtime/tmp/media/w<N>`, makes that
   helper's job directories under it, and copies every source into the job's directory: no helper reaches another
@@ -185,7 +186,7 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   `progress` whose `memory_bytes` is over it; and on macOS the helper's resident memory, read with `sysinfo` each
   second while a job runs). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
   starts it again with backoff; a helper whose caller stopped waiting is not given to another until it is replaced. A
-  helper not installed, refused at its hello, or that ends before its hello (an mr-gpl-helper without the `media`
+  helper not installed, refused at its hello, or that ends before its hello (a moqui-gpl-helper without the `media`
   subcommand) makes the pool unavailable: a job is answered `notAvailable` at once, never left waiting. The pool is
   started at boot when `media@enabled`, and again when what it runs with changes (the helper's program, the workers,
   the limits, the presets).
@@ -300,6 +301,6 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   offsets, tiles by participant, a screen share, an empty period left out, the sound alone), and `cards_tests.rs`: the
   labels and cards drawn (`cargo test -p moqui-host --lib media::`). `runtime/components/base/framework/test/
   RecordingExport.spec.js`: an export's access, quota and no-helper refusals, and the delete.
-- The helper's side is in mr-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
+- The helper's side is in moqui-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
   measure the output: tiles, cards in a gap, the screen share large, the sound alone, cancel, a refused path, and a
   flash in the picture within a frame of its tone in the sound).

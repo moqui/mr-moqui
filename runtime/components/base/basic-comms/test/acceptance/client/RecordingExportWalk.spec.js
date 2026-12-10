@@ -5,7 +5,7 @@
 // a video element, decodes its sound with Web Audio, and reads its frames by seeking and drawing them to a canvas:
 // Ann's tile and the large screen share where they should be, Bob's card before he joins and in his gap, his picture
 // between, Cy (a microphone and no camera) heard and given no tile, and the drift between sound and picture measured where each period's flash meets its tone.
-// Needs a binary with the media feature and the real media helper (mr-gpl-helper with compose; point
+// Needs a binary with the media feature and the real media helper (moqui-gpl-helper with compose; point
 // moqui_conf__media__helper_command at it), and Chromium.
 // Run: ./moq accept basic-comms --spec RecordingExportWalk
 let page = null

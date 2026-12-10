@@ -15,7 +15,7 @@
 //! A radio driven by a helper process (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Mesh-Helper.md): the
 //! [`MeshNetwork`] over [`super::proto`], a [`Layer`] over moqui-helper's supervisor, which starts and watches the
 //! helper as a process of its own. mr-moqui links nothing of the helper's: it starts the program the operator installed
-//! (`mr-gpl-helper meshtastic --serial ...`) and speaks JSON lines to it.
+//! (`moqui-gpl-helper meshtastic --serial ...`) and speaks JSON lines to it.
 //!
 //! - **The process** is moqui-helper's ([`Supervisor`], plans/Media.md §2.3): started with the radio's link on its
 //!   command line ([`HelperLaunch`]), its input written by a thread of its own through a bounded queue

@@ -2,7 +2,7 @@
 // account with a one-time code and unlinked at once, through org.moqui.chat.MeshServices as the screens and the adapter
 // call them; another user cannot unlink it; a radio's TCP host is a local address; admin commands over the mesh are
 // turned on only with a strong sign-in, and the trusted mark only by another holder of MESH_ADMIN_TRUST (CM6); a radio
-// running Meshtastic is saved with its network and says it needs mr-gpl-helper (CM11b). The radio itself (the line
+// running Meshtastic is saved with its network and says it needs moqui-gpl-helper (CM11b). The radio itself (the line
 // grammar, what goes out, delivery) is crates/moqui-channels/src/mesh/tests.rs against fake radios, and
 // tests/meshtastic.rs against a fake helper. Settings, Chat is rendered once,
 // in BasicComms.spec.js (its Mesh section with it), and System, Chat Bridges in BasicCommsBridges.spec.js.
@@ -114,7 +114,7 @@ feature("a radio's TCP host is a loopback or private address unless the conf all
     }
 })
 
-feature("a radio running Meshtastic is saved with its network's bridge and port, and says it needs mr-gpl-helper", {
+feature("a radio running Meshtastic is saved with its network's bridge and port, and says it needs moqui-gpl-helper", {
     when() {
         ec.user.internalLoginUser("john.doe")
         const unknown = call(MESH + ".store#Radio", {
@@ -148,10 +148,11 @@ feature("a radio running Meshtastic is saved with its network's bridge and port,
         unknown.reasonCode == "badNetwork"
         saved.errors == "" && saved.meshRadioId != null
         kinds.typeEnumId == "CbtMeshtastic" && kinds.adapterName == "meshtastic"
-        // the helper is the operator's to install: said when the radio is added and on the radio until it is found
-        warning.includes("needs mr-gpl-helper installed")
+        // the helper comes beside moqui in the packages, or the operator installs it: said when the radio is added and on
+        // the radio until it is found
+        warning.includes("needs moqui-gpl-helper on the server")
         radio.networkEnumId == "MnMeshtastic" && radio.connectionText == "TCP 127.0.0.1:4403"
-        radio.helperName == "mr-gpl-helper" && radio.helperFound == null && radio.directTextMax == 200
+        radio.helperName == "moqui-gpl-helper" && radio.helperFound == null && radio.directTextMax == 200
         listed.networkList.some(network => network.networkEnumId == "MnMeshtastic" && network.port == 4403)
         careOf.keyOffered === false
     }

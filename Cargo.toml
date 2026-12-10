@@ -37,7 +37,7 @@ members = [
     # Helper processes speaking JSON lines: the framing and the supervisor the mesh and media helpers share
     # (plans/Media.md §2.3).
     "crates/moqui-helper",
-    # The media helper's protocol (CC0, which mr-gpl-helper links) and its fake (plans/Media.md §2.2, M2).
+    # The media helper's protocol (CC0, which moqui-gpl-helper links) and its fake (plans/Media.md §2.2, M2).
     "crates/moqui-media",
     # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
     # (plans/archive/Machine-Learning.md §2.1, M5); no framework dependency.
@@ -168,7 +168,7 @@ moqui-mesh = { path = "crates/moqui-mesh", default-features = false }
 # protocol's crate) and the process supervisor (process) the mesh and media helpers share (plans/Media.md §2.3); no
 # framework dependency.
 moqui-helper = { path = "crates/moqui-helper", default-features = false }
-# The media helper's protocol (helper-proto, CC0, which mr-gpl-helper links) and a fake media helper (fake)
+# The media helper's protocol (helper-proto, CC0, which moqui-gpl-helper links) and a fake media helper (fake)
 # (plans/Media.md §2.2, docs/interfaces/Media-Helper.md); no framework dependency.
 moqui-media = { path = "crates/moqui-media", default-features = false }
 # A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
@@ -214,7 +214,7 @@ foldhash = "0.2"
 # The thread's CPU clock for the operation profile (moqui-core telemetry/profile.rs); already in the tree.
 rustix = { version = "1", default-features = false, features = ["std", "time"] }
 # The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,
-# plans/archive/ML-Helper.md §2.1), as mr-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the
+# plans/archive/ML-Helper.md §2.1), as moqui-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the
 # tree.
 landlock = "0.4"
 libc = "0.2"

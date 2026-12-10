@@ -656,7 +656,7 @@ along with this software (see the LICENSE.md file). If not, see
         (crates/moqui-host/src/media/services.rs), which checks ADMIN_OVERVIEW_VIEW itself: a warning when media@enabled
         is on and no media helper answers (not installed, or one without the media subcommand) -->
     <moqui.server.ReadinessProvider providerKey="media.helper" version="1" ownerApp="System" title="Media helper"
-            description="With media processing on, a media helper (mr-gpl-helper media) answers"
+            description="With media processing on, a media helper (moqui-gpl-helper media) answers"
             healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.media.MediaServices.check#MediaReadiness"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="monitorMedia" sequenceNum="147"/>
     <moqui.security.ArtifactGroup artifactGroupId="MediaReadiness" description="Media helper: its readiness check"/>

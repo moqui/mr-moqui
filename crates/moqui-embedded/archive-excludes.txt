@@ -9,7 +9,8 @@ __pycache__
 *~
 postmaster.pid
 target/
-# The GPL helper (mr-gpl-helper, GPL-3.0; docs/Build-Test.md, The GPL helper) is never packaged: ./moq build puts it
-# beside moqui in target/, which nothing here takes, and a copy put in the runtime stays out too.
-mr-gpl-helper
-mr-gpl-helper.exe
+# The GPL helper (moqui-gpl-helper, GPL-3.0; docs/Build-Test.md, The GPL helper) is never built into the binary, and a
+# copy put in the runtime stays out of both: `./moq archive` puts the one ./moq build made beside moqui itself, with
+# its source offer.
+moqui-gpl-helper
+moqui-gpl-helper.exe

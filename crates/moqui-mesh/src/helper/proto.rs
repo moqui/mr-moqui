@@ -13,7 +13,7 @@
  */
 
 //! The mesh helper protocol (plans/archive/Chat-Mesh.md §4.9, docs/interfaces/Mesh-Helper.md): JSON lines between
-//! mr-moqui and a helper process that drives a radio, the first a radio running Meshtastic through mr-gpl-helper.
+//! mr-moqui and a helper process that drives a radio, the first a radio running Meshtastic through moqui-gpl-helper.
 //! mr-moqui writes [`Request`]s (a command and its id); the helper writes [`FromHelper`] lines, the answers to those
 //! ids and the events of the mesh. It mirrors the `MeshNetwork` trait: identity, contacts, direct and channel sends,
 //! the radio's state, and what the mesh says.
@@ -384,7 +384,7 @@ pub struct HelperHello {
     pub id: u64,
     /// The version agreed on ([`negotiate`]).
     pub protocol: u32,
-    /// The helper program and its version (`mr-gpl-helper meshtastic`, `0.1.0`).
+    /// The helper program and its version (`moqui-gpl-helper meshtastic`, `0.1.0`).
     #[serde(default)]
     pub helper: String,
     #[serde(default)]

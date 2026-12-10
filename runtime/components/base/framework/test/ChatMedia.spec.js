@@ -7,7 +7,7 @@
 const A = "CHAT_MEDIA_SPEC_A"
 const MAKE = "org.moqui.chat.ChatServices.make#AttachmentMedia"
 const ATTACHMENT = "moqui.chat.ChatAttachment"
-const NO_HELPER = "/nonexistent/chat-media-spec/mr-gpl-helper"
+const NO_HELPER = "/nonexistent/chat-media-spec/moqui-gpl-helper"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()

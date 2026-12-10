@@ -1529,15 +1529,15 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== end the server's addresses unasked, and its clock ========== -->
     <!-- ========== A radio running Meshtastic (plans/archive/Chat-Mesh.md §4.9, CM11b; docs/interfaces/Chat-Mesh.md) ==========
         A bridge of type CbtMeshtastic (adapter meshtastic) whose MeshRadio (networkEnumId MnMeshtastic) is reached
-        through the helper the operator installed (mr-gpl-helper, GPL-3.0, a process of its own: chat/mesh@helper-command),
+        through the helper the operator installed (moqui-gpl-helper, GPL-3.0, a process of its own: chat/mesh@helper-command),
         never linked. Its registered addresses are MnMeshtastic, externalKey a node's 32-byte public key in hex. What the
         node holding the radio writes of it beyond MeshCore's fields: -->
     <extend-entity entity-name="MeshRadio" package="moqui.chat">
         <field name="helperFound" type="text-indicator"><description>Y: the helper's program was found when the radio was
-            last opened; N: not installed (the radio's lastErrorText says it needs mr-gpl-helper); empty for a radio its
+            last opened; N: not installed (the radio's lastErrorText says it needs moqui-gpl-helper); empty for a radio its
             server drives itself (MeshCore)</description></field>
         <field name="helperVersion" type="text-short"><description>The helper and its version, as its hello said them
-            (mr-gpl-helper meshtastic 0.1.0)</description></field>
+            (moqui-gpl-helper meshtastic 0.1.0)</description></field>
         <field name="regionName" type="text-short"><description>The radio's region by its network's name (US, EU_868), as
             it last said</description></field>
         <field name="presetName" type="text-short"><description>The radio's modem preset by name (LONG_FAST, CUSTOM), as

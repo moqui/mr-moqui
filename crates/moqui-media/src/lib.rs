@@ -14,7 +14,7 @@
 
 //! Media for the framework (plans/Media.md §2.2, M2). No framework dependency.
 //!
-//! - `proto` (feature `helper-proto`): the JSON lines between mr-moqui and the media helper (`mr-gpl-helper media`,
+//! - `proto` (feature `helper-proto`): the JSON lines between mr-moqui and the media helper (`moqui-gpl-helper media`,
 //!   which links FFmpeg), CC0, which the helper links too (docs/interfaces/Media-Helper.md): [`proto::Request`] with
 //!   its [`proto::Command`]s (`hello`, `probe`, `thumbnail`, `transcode`, `compose`, `waveform`, `pcm`, `cancel`,
 //!   `shutdown`), each with its job id and the job's directories ([`proto::JobDirs`]), the built-in and an admin's

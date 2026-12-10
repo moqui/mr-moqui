@@ -502,7 +502,7 @@ pub(crate) fn readiness_of(status: &MediaStatus) -> (&'static str, Option<&'stat
             Some("NO_HELPER"),
             format!(
                 "media@enabled is on but no media helper answers ({}): build it with ./moq build, or put an \
-                 mr-gpl-helper with its media subcommand beside moqui or on the PATH (media@helper-command)",
+                 moqui-gpl-helper with its media subcommand beside moqui or on the PATH (media@helper-command)",
                 pool.reason.unwrap_or_else(|| "not found".to_string())
             ),
         ),

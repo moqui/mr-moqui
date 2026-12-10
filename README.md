@@ -115,8 +115,10 @@ out under `runtime/components/addon/`. The repository, its directory and its `co
 ```
 
 `./moq build` also clones [mr-gpl-helper](https://github.com/moqui/mr-gpl-helper) (GPL-3.0, the program that drives a
-radio running Meshtastic) into `helpers/` and builds it beside `moqui`. It runs as a process of its own and is never
-linked or packaged; `--no-gpl-helper` skips it ([Build-Test](docs/Build-Test.md#the-gpl-helper)).
+radio running Meshtastic and processes media through FFmpeg) into `helpers/` and builds its executable,
+`moqui-gpl-helper`, beside `moqui`. It runs as a process of its own and is never linked; `./moq archive` and the
+desktop app carry it beside `moqui` with its source offer, and `--no-gpl-helper` leaves it out
+([Build-Test](docs/Build-Test.md#the-gpl-helper)).
 
 ## Status
 

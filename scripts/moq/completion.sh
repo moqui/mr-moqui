@@ -350,7 +350,7 @@ complete_task() {
             ;;
         opensearch-download) filter_prefix "$cur" -f --force --cache-only "$OPENSEARCH_VERSION" ;;
         chromium-download) filter_prefix "$cur" --latest --cache-only ;;
-        desktop) filter_prefix "$cur" dev build --release ;;
+        desktop) filter_prefix "$cur" dev build --release --no-gpl-helper ;;
         android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
         test-all | test-apps | test-framework) filter_prefix "$cur" --lite --debug --release --enterprise --nobuild ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
@@ -422,7 +422,7 @@ complete_task() {
             case $cur in
                 -*)
                     filter_prefix "$cur" --lite --debug --release --enterprise --nobuild -c --conf --tgz --with-save --with-tests --with-dev \
-                        --no-data -f --force --binary --embed --embed-opensearch --embed-chromium
+                        --no-data --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
                     ;;
                 *) echo @files ;;
             esac

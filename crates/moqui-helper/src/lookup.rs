@@ -19,8 +19,8 @@
 
 use std::path::Path;
 
-/// The program of mr-moqui's GPL helpers (mr-gpl-helper), every setting's default.
-pub const GPL_HELPER: &str = "mr-gpl-helper";
+/// The program of mr-moqui's GPL helpers (moqui-gpl-helper), every setting's default.
+pub const GPL_HELPER: &str = "moqui-gpl-helper";
 
 /// The helper's program for the configured value `configured` (the setting as read) and the default name `default`:
 /// with the setting empty or the default, `default` beside the server's own executable when it is there, else the name,

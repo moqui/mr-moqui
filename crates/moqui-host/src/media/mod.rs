@@ -13,7 +13,7 @@
  */
 
 //! Media jobs on the server (plans/Media.md §2.3, docs/interfaces/Media-Helper.md "The server's side"): the media
-//! helper, `mr-gpl-helper media` (a separate GPL-3.0 program that links FFmpeg; nothing of it is linked here), driven
+//! helper, `moqui-gpl-helper media` (a separate GPL-3.0 program that links FFmpeg; nothing of it is linked here), driven
 //! over moqui-media's protocol by a pool of helpers on moqui-helper's supervisor ([`pool`]), with each job's directories
 //! ([`jobdir`]), its source copied in and its output stored ([`jobs`], [`resources`]), the variants made
 //! once and kept ([`variant`]), the settings ([`settings`]) and `org.moqui.media.MediaServices` ([`services`]).

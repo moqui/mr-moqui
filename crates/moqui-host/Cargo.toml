@@ -112,7 +112,7 @@ presenter = ["rtc", "llm", "pdf", "dep:url"]
 # Enterprise and Debug; not Lite.
 ml = ["llm", "moqui-llm/ml"]
 # Media jobs (plans/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
-# (`mr-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
+# (`moqui-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
 # supervisor speaking moqui-media's protocol, the job directories, the variants and org.moqui.media.MediaServices;
 # sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
 # services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).

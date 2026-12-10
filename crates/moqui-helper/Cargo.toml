@@ -16,7 +16,7 @@ publish.workspace = true
 [features]
 default = []
 # The framing of a helper protocol (src/proto.rs): bounded lines, the envelope of a typed line and its checks, the
-# version agreement. Light enough for a helper (mr-gpl-helper) to link through a protocol crate.
+# version agreement. Light enough for a helper (moqui-gpl-helper) to link through a protocol crate.
 proto = ["dep:serde", "dep:serde_json"]
 # mr-moqui's side of a helper (src/process): the process started and watched, restarted with backoff, killed with its
 # process group, and the watchdogs a protocol layer picks from.

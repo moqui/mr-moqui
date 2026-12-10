@@ -19,7 +19,7 @@ const GRANTED = [
     F + "upload#Resource",
     "org.moqui.media.MediaServices.get#CachedProbes"
 ]
-const NO_HELPER = "/nonexistent/spec-fpmedia/mr-gpl-helper"
+const NO_HELPER = "/nonexistent/spec-fpmedia/moqui-gpl-helper"
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
@@ -132,7 +132,7 @@ feature("without a media helper a video or audio preview is none and its playbac
         audio.error == "" && audio.kind == "none" && audio.peaks == null
         play.error == "" && play.state == "unavailable" && play.reasonCode == "notAvailable" && play.variantLocation == null
         // a fixed message: nothing of the server's paths or the helper's words
-        !play.message.includes("/") && !play.message.includes("mr-gpl-helper")
+        !play.message.includes("/") && !play.message.includes("moqui-gpl-helper")
         playAudio.error == "" && playAudio.state == "unavailable" && playAudio.reasonCode == "notAvailable"
         notMedia.error == "" && notMedia.state == "unavailable" && notMedia.reasonCode == "unsupported"
         missing.error.includes("File not found")

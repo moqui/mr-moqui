@@ -37,7 +37,7 @@ fn a_wav_or_ogg_opus_is_read_here_and_any_other_audio_goes_to_the_helper() {
 
 #[test]
 fn a_job_that_did_not_make_the_file_is_answered_by_its_reason_with_no_detail() {
-    let none = refusal_of(&JobError::NotAvailable("no mr-gpl-helper at /opt/x".to_string()));
+    let none = refusal_of(&JobError::NotAvailable("no moqui-gpl-helper at /opt/x".to_string()));
     assert_eq!(none.reason, "notAvailable");
     assert!(!none.text.contains('/'), "{}", none.text);
     let bad = refusal_of(&JobError::Helper {

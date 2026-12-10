@@ -76,7 +76,7 @@ impl Ops for Fake {
 
     fn transcode(&self, location: &str, preset: &str, params: &MediaParams, output: &str) -> Result<(), JobError> {
         if !self.helper {
-            return Err(JobError::NotAvailable("no mr-gpl-helper at /opt/x".to_string()));
+            return Err(JobError::NotAvailable("no moqui-gpl-helper at /opt/x".to_string()));
         }
         self.jobs.borrow_mut().push((
             location.to_string(),

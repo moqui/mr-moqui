@@ -13,7 +13,7 @@
  */
 
 //! The media helper protocol (plans/Media.md §2.2, docs/interfaces/Media-Helper.md): JSON lines between mr-moqui and
-//! the media helper, `mr-gpl-helper media`, which links FFmpeg. mr-moqui writes [`Request`]s, each a [`Command`] with
+//! the media helper, `moqui-gpl-helper media`, which links FFmpeg. mr-moqui writes [`Request`]s, each a [`Command`] with
 //! the job id its answers carry; the helper writes [`FromHelper`] lines: the hello, a job's progress, its result or its
 //! typed error.
 //!
@@ -659,7 +659,7 @@ pub struct HelperHello {
     pub job: u64,
     /// The version agreed on ([`negotiate`]).
     pub protocol: u32,
-    /// The helper program and its version (`mr-gpl-helper media`, `0.2.0`).
+    /// The helper program and its version (`moqui-gpl-helper media`, `0.2.0`).
     #[serde(default)]
     pub helper: String,
     #[serde(default)]

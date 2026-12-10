@@ -26,7 +26,8 @@ along with this software (see the LICENSE.md file). If not, see
     address unless chat/mesh@tcp-public-hosts, and anyone on that network can use it); a heard radio put into a room; its
     airtime (CM4): what it spent in the window of what its budget allows, the deliveries waiting and dropped, whether it
     is short now, and the budget's settings (share, window, queue cap). A radio runs MeshCore or Meshtastic (CM11b): one
-    running Meshtastic is driven through mr-gpl-helper, which the operator installs (GPL-3.0, not bundled), and shows
+    running Meshtastic is driven through moqui-gpl-helper (GPL-3.0, a separate program; in the packages beside moqui, or
+    installed by the operator), and shows
     whether the helper was found and its version, the radio's region and preset and its channel and transmit
     utilisation; its key is not kept (the radio keeps it).
     An iMessage bridge (plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md) shows its Mac's health from the bridge's
@@ -165,9 +166,9 @@ along with this software (see the LICENSE.md file). If not, see
                 r.batteryMv ? (Number(r.batteryMv) / 1000).toFixed(2) + ' V' : '', r.firmwareVersion ? L('firmware') + ' ' + r.firmwareVersion : ''].filter((part) => part).join(' · '),
             // a radio driven through a helper (CM11b): the helper found and its version, or that it is needed
             helperLine: !r.helperName ? '' : r.helperFound === false
-                ? ec.resource.expand('Needs ${helper} installed on this server: it was not found. It is GPL-3.0 and not bundled: cargo install --git https://github.com/moqui/mr-gpl-helper, or set chat/mesh@helper-command to its path', '', {helper: r.helperName})
+                ? ec.resource.expand('Needs ${helper} installed on this server: it was not found. It is GPL-3.0 and comes beside moqui in the packages; otherwise cargo install --git https://github.com/moqui/mr-gpl-helper, or set chat/mesh@helper-command to its path', '', {helper: r.helperName})
                 : r.helperVersion ? ec.resource.expand('Driven by ${version}', '', {version: r.helperVersion})
-                : ec.resource.expand('Needs ${helper} installed on this server (GPL-3.0, not bundled); not started yet', '', {helper: r.helperName}),
+                : ec.resource.expand('Needs ${helper} on this server (GPL-3.0, beside moqui in the packages); not started yet', '', {helper: r.helperName}),
             helperColor: r.helperName && r.helperFound !== true ? 'warning' : 'positive',
             utilLine: r.channelUtilPct == null && r.airUtilTxPct == null ? '' : ec.resource.expand('Channel in use ${channel}% · it sent ${sent}% of the last hour', '', {
                 channel: r.channelUtilPct ?? '?', sent: r.airUtilTxPct ?? '?'}),
@@ -294,7 +295,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="h6" text="Mesh radios" style="q-mt-md"/>
             <label type="p" style="m-muted" text="A radio attached to this server carries chat over a mesh when there is no other network: channels mapped to rooms (ch:#name, ch:Public), and people's own radios, which they link in Settings, Chat, Mesh. A radio on TCP has no password: anyone on its network can use it, so keep it on a network you trust."/>
             <label type="p" text="${clockState.clockText}. A radio's clock never goes back." style="text-caption text-warning m-mesh-clock" condition="clockState.unsure"/>
-            <label type="p" style="m-muted" text="A radio running Meshtastic is driven through mr-gpl-helper, a separate program under the GPL-3.0 that you install on this server; it is not bundled. Only a direct message encrypted to this radio's key (firmware 2.5 or later) counts as from a linked radio; a channel's sender is never verified. Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk."/>
+            <label type="p" style="m-muted" text="A radio running Meshtastic is driven through moqui-gpl-helper, a separate program under the GPL-3.0 that comes beside moqui in the packages, or that you install on this server. Only a direct message encrypted to this radio's key (firmware 2.5 or later) counts as from a linked radio; a channel's sender is never verified. Meshtastic® is a registered trademark of Meshtastic LLC. Meshtastic software components are released under various licenses, see GitHub for details. No warranty is provided - use at your own risk."/>
             <section-iterate name="Radios" list="radioList" entry="radio"><widgets>
                 <container-box><box-header title="${radio.name}"/><box-body>
                     <label type="p" text="${radio.statusLine}" style="text-${radio.statusColor} q-mb-xs"/>
@@ -399,7 +400,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
             </widgets></section-iterate>
             <container-dialog id="AddRadioDialog" button-text="Add a radio" icon="sym_o_add" width="560" title="Add a mesh radio">
-                <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000); or a radio running Meshtastic on USB or its network port (4403), which needs mr-gpl-helper installed on this server (GPL-3.0, not bundled: cargo install --git https://github.com/moqui/mr-gpl-helper). Mesh is for the unlicensed bands the radio's firmware uses."
+                <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000); or a radio running Meshtastic on USB or its network port (4403), which needs moqui-gpl-helper on this server (GPL-3.0, beside moqui in the packages; otherwise cargo install --git https://github.com/moqui/mr-gpl-helper). Mesh is for the unlicensed bands the radio's firmware uses."
                         style="text-caption m-muted"/>
                 <form-single name="AddRadio" transition="storeRadio" map="newRadio">
                     <field name="name"><default-field title="Name"><text-line size="30" maxlength="100"/></default-field></field>

@@ -6,7 +6,7 @@
 // any audio file is converted through it (voice-ogg, its loudness made even): crates/moqui-host/src/sip/audio_tests.rs.
 // Run: ./moq test framework --spec PhoneAudioUploads
 const A = "PHONE_AUDIO_SPEC_A"
-const NO_HELPER = "/nonexistent/phone-audio-spec/mr-gpl-helper"
+const NO_HELPER = "/nonexistent/phone-audio-spec/moqui-gpl-helper"
 const IVR = "component://framework/service/org/moqui/call/Ivr.js"
 const MP3 = "ID3\u0004\u0000\u0000\u0000\u0000\u0000\u0000ÿû\u0090D not really an mp3"
 

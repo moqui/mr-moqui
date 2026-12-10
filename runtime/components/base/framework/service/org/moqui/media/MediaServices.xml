@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Media processing (plans/Media.md §2.3; docs/interfaces/Media-Helper.md, "The server's side"): video and audio probed,
-    thumbnailed and transcoded by the media helper, mr-gpl-helper media (a separate GPL-3.0 program that links FFmpeg,
+    thumbnailed and transcoded by the media helper, moqui-gpl-helper media (a separate GPL-3.0 program that links FFmpeg,
     never linked into moqui), from a pool of helpers (the media conf element). Implemented in moqui-host
     (src/media/services.rs) under its media feature; without it (Lite), without a helper, or with media@enabled false,
     every job answers reasonCode notAvailable and everything else works as it does without media.

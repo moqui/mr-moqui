@@ -13,7 +13,7 @@
  */
 
 //! Helper processes speaking JSON lines (plans/Media.md §2.3 "One supervisor"): a program of its own, such as
-//! `mr-gpl-helper`, that mr-moqui starts and talks to over its standard input and output, one JSON object a line. The
+//! `moqui-gpl-helper`, that mr-moqui starts and talks to over its standard input and output, one JSON object a line. The
 //! protocols are mr-moqui's and CC0 (docs/interfaces/Mesh-Helper.md, docs/interfaces/Media-Helper.md); this crate is
 //! what they share. No framework dependency.
 //!

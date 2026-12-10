@@ -51,7 +51,7 @@ pub trait Spawn: Send + Sync {
     ///
     /// The program could not be started (`NotFound` when it is not installed).
     fn spawn(&self, args: &[String]) -> io::Result<HelperProcess>;
-    /// The program, for the log (`mr-gpl-helper`).
+    /// The program, for the log (`moqui-gpl-helper`).
     fn program(&self) -> String;
 }
 

@@ -6,7 +6,7 @@
 // already saved to the owner's Files staying there; an export that fails is marked failed, one that will not end is
 // failed by the hourly job, a user has one export at a time, and a video of more people with a camera than a video
 // lays out is refused (tooManyPeople). The recording's rows are made here; the composing itself is the
-// helper's (mr-gpl-helper tests/media.rs) and the Compose request moqui-host's (src/media/compose_tests.rs).
+// helper's (moqui-gpl-helper tests/media.rs) and the Compose request moqui-host's (src/media/compose_tests.rs).
 // Run: ./moq test framework --spec RecordingExport
 const P = "REC_EXP_"
 const OWNER = P + "OWNER"

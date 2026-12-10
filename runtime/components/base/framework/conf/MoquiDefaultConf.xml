@@ -121,9 +121,9 @@
         session of a registered address; logged at start); any other value is off, logged as an error.
         admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
         number. helper-command (plans/archive/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
-        mr-gpl-helper (GPL-3.0, not bundled; started as a process, never linked). The default, or empty, looks for
-        mr-gpl-helper beside the moqui executable first (where ./moq build puts it), then on the PATH; any other value
-        is used as it is, a name on the PATH or a path. -->
+        moqui-gpl-helper (GPL-3.0, beside moqui in the packages; started as a process, never linked). The default, or
+        empty, looks for moqui-gpl-helper beside the moqui executable first (where ./moq build and the packages put it),
+        then on the PATH; any other value is used as it is, a name on the PATH or a path. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->
@@ -140,7 +140,7 @@
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
         <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"
-                helper-command="mr-gpl-helper"/>
+                helper-command="moqui-gpl-helper"/>
     </chat>
 
     <!-- Texts (C4-SMS; plans/archive/Comms-Framework.md §5.6, docs/interfaces/SMS.md): a number's SMS and MMS go through its
@@ -1373,13 +1373,13 @@
             helper="auto" helper-idle-exit-minutes="30"/>
 
     <!-- Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
-        thumbnailed and transcoded by the media helper, `mr-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
+        thumbnailed and transcoded by the media helper, `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
         (never linked into moqui), through org.moqui.media.MediaServices. Read on each job: a change applies to the next
         one, the helpers started again when what they run with changed. The media build feature (Maximal and Enterprise,
         not Lite); without it, without a helper, or with enabled false, the services answer notAvailable and everything
         else works as it does without media.
         enabled: whether the helpers start; with it on and no helper found, a readiness check under Needs attention says so.
-        helper-command: the helper's program, by default mr-gpl-helper beside the server's own executable (where
+        helper-command: the helper's program, by default moqui-gpl-helper beside the server's own executable (where
         ./moq build puts it), else on the PATH; any other value is used as it is, a name on the PATH or a path (a program
         alone: no arguments are read from it).
         workers: the helpers, each a long-running process that runs one job at a time.
@@ -1409,7 +1409,7 @@
         was built with. For example:
         <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
                 options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
-    <media enabled="true" helper-command="mr-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
+    <media enabled="true" helper-command="moqui-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
             memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
             stream-sessions="4"/>

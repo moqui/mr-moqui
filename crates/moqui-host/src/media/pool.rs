@@ -518,7 +518,7 @@ impl Layer for Worker {
         if not_started {
             state.not_started = Some(match ended {
                 Ended::Exited(_) | Ended::Killed(_) => format!(
-                    "{} before it said hello (an mr-gpl-helper without the media subcommand?)",
+                    "{} before it said hello (a moqui-gpl-helper without the media subcommand?)",
                     ended.reason()
                 ),
                 _ => ended.reason(),

@@ -84,7 +84,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 **Media and machine learning**
 - [Media.md](Media.md): files, photos and recordings the framework can show, play and convert (plan, 2026-12-05,
   built through M4 2026-12-08; its Linux and Windows checks left): HEIC and HEIF by a pure-Rust decoder in the image
-  module; FFmpeg in `mr-gpl-helper`'s `media` subcommand behind a typed protocol and presets; media jobs and variants on
+  module; FFmpeg in `moqui-gpl-helper`'s `media` subcommand behind a typed protocol and presets; media jobs and variants on
   the server; call recordings exported as audio and as a composited video; previews, playback variants and phone audio
   for business media; phases M0a, M0c and M1 to M4. M10, streaming groundwork for mr-home, is in
   [Future-Plans](Future-Plans.md#media).
@@ -142,7 +142,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [iMessage](../docs/interfaces/iMessage.md), [Sync](../docs/interfaces/Sync.md),
   [Mobile-Client](../docs/ui/Mobile-Client.md)), [Chat-Mesh](archive/Chat-Mesh.md) (Mesh, chat over a radio mesh without an IP network: a companion
   radio on a server, a desktop app or a phone over USB, TCP or Bluetooth, MeshCore as one more chat bridge and a radio
-  running Meshtastic through mr-gpl-helper; rooms and direct messages from the mesh's own apps and handhelds,
+  running Meshtastic through moqui-gpl-helper; rooms and direct messages from the mesh's own apps and handhelds,
   registered addresses, outbound policy and an airtime budget, commands over chat and admin commands over a mesh with a
   second-factor unlock, the apps' own radio as a second path for the outbox, LAN-only operation, positions, radio key
   custody and health, rooms that relay between networks; CM0 to CM11 and CM13 to CM16 built without radios 2026-12-01
