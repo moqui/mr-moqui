@@ -496,9 +496,8 @@
         },
         // the rows of a list's grid, and the cells of a row, not those of a list inside a cell nor the +n control
         rowsOf: (table) => Array.from(table.querySelectorAll(".tr")).filter((row) => row.closest(".table") === table),
-        // (a cell by its class, or by the role listKeys.cellRoles gives an m-form-list's slot cell)
-        cellsOf: (row) => Array.from(row.querySelectorAll('.td, .th, [role="gridcell"], [role="columnheader"]'))
-            .filter((cell) => cell.closest(".tr") === row && !cell.classList.contains("m-cols-more")),
+        // (a cell by its class, td or th: an element without one is no table cell in the CSS, whatever its role)
+        cellsOf: (row) => Array.from(row.querySelectorAll(".td, .th")).filter((cell) => cell.closest(".tr") === row && !cell.classList.contains("m-cols-more")),
         // the head row, its cells, the selection cells before the columns, and the rows of as many cells (not a sub-row)
         layout(table) {
             const head = table.querySelector(":scope > .thead > .tr");

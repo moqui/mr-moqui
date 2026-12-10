@@ -1135,7 +1135,8 @@ fits them again; when it goes while it has the focus, the focus goes to the head
 side, which a row's tooltip or expansion would not give, and the control works by keyboard and on a touch screen; the record
 itself (its row's link, or peek beside the list) shows every value too. A list without a header row is not fitted.
 `m-form-list` (a `.qvue`'s list) is fitted by the defaults: its cells are the `.qvue`'s slots, which declare no priority and
-name no fields, so no filter keeps a column of it.
+name no fields, so no filter keeps a column of it; a slot's cell is a column only with the class `td` (`th` in the header), as
+a div table needs.
 
 The terminal does not read `priority`: it lays out a list's columns in order and scrolls a wide one sideways with its first
 column kept (Shift+Right, [TUI](TUI.md)), so every column stays in reach in the order of the titles; leaving some out by
