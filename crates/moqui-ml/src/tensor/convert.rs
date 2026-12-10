@@ -24,6 +24,11 @@ use super::{DType, Device, Error, Result, Tensor, WithDType};
 macro_rules! read {
     ($self:ident, $name:ident) => {
         match $self {
+            // read from a host copy where candle's CUDA would launch a kernel it lacks (an i32 copy)
+            #[cfg(feature = "cuda")]
+            Tensor::Candle(t) if $crate::tensor::cuda_lacks(&[t]) => {
+                Ok(t.to_device(&candle_core::Device::Cpu)?.$name::<T>()?)
+            }
             Tensor::Candle(t) => Ok(t.$name::<T>()?),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) => Ok(t.to_candle_cpu()?.$name::<T>()?),
@@ -36,6 +41,14 @@ impl Tensor {
     #[inline]
     pub fn to_dtype(&self, dtype: DType) -> Result<Tensor> {
         match self {
+            // candle's CUDA casts from or to i32 and i16 on the host (no kernel of either)
+            #[cfg(feature = "cuda")]
+            Tensor::Candle(t)
+                if super::cuda_lacks(&[t])
+                    || (t.device().is_cuda() && matches!(dtype, DType::I32 | DType::I16) && dtype != self.dtype()) =>
+            {
+                super::on_candle_host(&[self], |h| h[0].to_dtype(dtype))
+            }
             Tensor::Candle(t) => Ok(Tensor::Candle(t.to_dtype(dtype.to_candle())?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) if t.is_empty() => super::on_host(&[self], |h| h[0].to_dtype(dtype)),

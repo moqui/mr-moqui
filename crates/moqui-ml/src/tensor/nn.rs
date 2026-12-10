@@ -24,6 +24,8 @@ use super::{Dim, Result, Tensor};
 macro_rules! of_one {
     ($xs:ident, $candle:path, $burn:ident ( $($arg:expr),* )) => {
         match $xs {
+            #[cfg(feature = "cuda")]
+            Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[$xs], |h| $burn(&h[0], $($arg),*)),
             Tensor::Candle(t) => Ok(Tensor::Candle($candle(t, $($arg),*)?)),
             #[cfg(feature = "burn")]
             Tensor::Burn(t) if t.is_empty() => super::on_host(&[$xs], |h| $burn(&h[0], $($arg),*)),
@@ -52,6 +54,12 @@ impl Tensor {
         groups: usize,
     ) -> Result<Tensor> {
         match (self, kernel) {
+            #[cfg(feature = "cuda")]
+            (Tensor::Candle(x), Tensor::Candle(w)) if super::cuda_lacks(&[x, w]) => {
+                super::on_candle_host(&[self, kernel], |h| {
+                    h[0].conv1d(&h[1], padding, stride, dilation, groups)
+                })
+            }
             (Tensor::Candle(x), Tensor::Candle(w)) => {
                 Ok(Tensor::Candle(x.conv1d(w, padding, stride, dilation, groups)?))
             }
@@ -79,6 +87,12 @@ impl Tensor {
         groups: usize,
     ) -> Result<Tensor> {
         match (self, kernel) {
+            #[cfg(feature = "cuda")]
+            (Tensor::Candle(x), Tensor::Candle(w)) if super::cuda_lacks(&[x, w]) => {
+                super::on_candle_host(&[self, kernel], |h| {
+                    h[0].conv2d(&h[1], padding, stride, dilation, groups)
+                })
+            }
             (Tensor::Candle(x), Tensor::Candle(w)) => {
                 Ok(Tensor::Candle(x.conv2d(w, padding, stride, dilation, groups)?))
             }
@@ -107,6 +121,12 @@ impl Tensor {
         groups: usize,
     ) -> Result<Tensor> {
         match (self, kernel) {
+            #[cfg(feature = "cuda")]
+            (Tensor::Candle(x), Tensor::Candle(w)) if super::cuda_lacks(&[x, w]) => {
+                super::on_candle_host(&[self, kernel], |h| {
+                    h[0].conv_transpose1d(&h[1], padding, output_padding, stride, dilation, groups)
+                })
+            }
             (Tensor::Candle(x), Tensor::Candle(w)) => Ok(Tensor::Candle(x.conv_transpose1d(
                 w,
                 padding,
@@ -146,6 +166,8 @@ pub fn softmax<I: Dim>(xs: &Tensor, dim: I) -> Result<Tensor> {
 #[inline]
 pub fn softmax_last_dim(xs: &Tensor) -> Result<Tensor> {
     match xs {
+        #[cfg(feature = "cuda")]
+        Tensor::Candle(t) if super::cuda_lacks(&[t]) => super::on_candle_host(&[xs], |h| softmax_last_dim(&h[0])),
         Tensor::Candle(t) => Ok(Tensor::Candle(candle_nn::ops::softmax_last_dim(t)?)),
         #[cfg(feature = "burn")]
         Tensor::Burn(t) if t.is_empty() => super::on_host(&[xs], |h| softmax_last_dim(&h[0])),
@@ -164,6 +186,10 @@ pub fn log_softmax<I: Dim>(xs: &Tensor, dim: I) -> Result<Tensor> {
 #[inline]
 pub fn rms_norm(xs: &Tensor, alpha: &Tensor, eps: f32) -> Result<Tensor> {
     match (xs, alpha) {
+        #[cfg(feature = "cuda")]
+        (Tensor::Candle(x), Tensor::Candle(a)) if super::cuda_lacks(&[x, a]) => {
+            super::on_candle_host(&[xs, alpha], |h| rms_norm(&h[0], &h[1], eps))
+        }
         (Tensor::Candle(x), Tensor::Candle(a)) => Ok(Tensor::Candle(candle_nn::ops::rms_norm(x, a, eps)?)),
         #[cfg(feature = "burn")]
         (Tensor::Burn(x), Tensor::Burn(a)) if x.is_empty() || a.is_empty() => {
@@ -180,6 +206,10 @@ pub fn rms_norm(xs: &Tensor, alpha: &Tensor, eps: f32) -> Result<Tensor> {
 #[inline]
 pub fn layer_norm(xs: &Tensor, alpha: &Tensor, beta: &Tensor, eps: f32) -> Result<Tensor> {
     match (xs, alpha, beta) {
+        #[cfg(feature = "cuda")]
+        (Tensor::Candle(x), Tensor::Candle(a), Tensor::Candle(b)) if super::cuda_lacks(&[x, a, b]) => {
+            super::on_candle_host(&[xs, alpha, beta], |h| layer_norm(&h[0], &h[1], &h[2], eps))
+        }
         (Tensor::Candle(x), Tensor::Candle(a), Tensor::Candle(b)) => {
             Ok(Tensor::Candle(candle_nn::ops::layer_norm(x, a, b, eps)?))
         }
@@ -208,6 +238,10 @@ pub fn leaky_relu(xs: &Tensor, negative_slope: f64) -> Result<Tensor> {
 #[inline]
 pub fn rope(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
     match (xs, cos, sin) {
+        #[cfg(feature = "cuda")]
+        (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) if super::cuda_lacks(&[x, c, s]) => {
+            super::on_candle_host(&[xs, cos, sin], |h| rope(&h[0], &h[1], &h[2]))
+        }
         (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) => {
             Ok(Tensor::Candle(candle_nn::rotary_emb::rope(x, c, s)?))
         }
@@ -226,6 +260,10 @@ pub fn rope(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
 #[inline]
 pub fn rope_i(xs: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
     match (xs, cos, sin) {
+        #[cfg(feature = "cuda")]
+        (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) if super::cuda_lacks(&[x, c, s]) => {
+            super::on_candle_host(&[xs, cos, sin], |h| rope_i(&h[0], &h[1], &h[2]))
+        }
         (Tensor::Candle(x), Tensor::Candle(c), Tensor::Candle(s)) => {
             Ok(Tensor::Candle(candle_nn::rotary_emb::rope_i(x, c, s)?))
         }

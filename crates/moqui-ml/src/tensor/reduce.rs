@@ -23,6 +23,10 @@ macro_rules! over_dims {
             #[inline]
             pub fn $name<I: Dims>(&self, dims: I) -> Result<Tensor> {
                 match self {
+                    #[cfg(feature = "cuda")]
+                    Tensor::Candle(t) if $crate::tensor::cuda_lacks(&[t]) => {
+                        $crate::tensor::on_candle_host(&[self], |h| h[0].$name(dims))
+                    }
                     Tensor::Candle(t) => Ok(Tensor::Candle(t.$name(dims)?)),
                     #[cfg(feature = "burn")]
                     Tensor::Burn(t) if t.is_empty() => $crate::tensor::on_host(&[self], |h| h[0].$name(dims)),
