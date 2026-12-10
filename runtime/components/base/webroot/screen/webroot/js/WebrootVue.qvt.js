@@ -3286,27 +3286,28 @@
                         '<q-btn v-if="csvButton" dense flat no-caps icon="download" type="a" download :href="csvUrl" label="CSV"></q-btn>' +
                         '<slot name="nav"></slot>' +
                     '</div>' +
-                    '<div class="table q-table" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
-                        '<div v-if="!skipHeader" class="thead">' +
+                    // a grid as the macros' lists (round 3): the .qvue's own cells take their roles after each draw (listKeys.cellRoles)
+                    '<div role="grid" class="table q-table" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
+                        '<div v-if="!skipHeader" role="rowgroup" class="thead">' +
                             '<m-form-link v-if="headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
                                 '<slot name="headerForm" :search="formProps.fields"></slot>' +
                             '</m-form-link>' +
-                            '<div class="tr">' +
-                                '<div v-if="selection" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
+                            '<div role="row" class="tr">' +
+                                '<div v-if="selection" role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
                                 '<slot name="header" :search="searchObj" :sort-by="sortBy" :order-by="orderBy"></slot>' +
                             '</div>' +
                         '</div>' +
-                        '<div class="tbody">' +
+                        '<div role="rowgroup" class="tbody">' +
                             '<template v-for="(fields, rowIndex) in rowList" :key="rowIndex">' +
-                                '<div class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1">' +
-                                    '<div v-if="selection" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
+                                '<div role="row" class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1" :aria-selected="rowIndex === 0 ? \'true\' : \'false\'">' +
+                                    '<div v-if="selection" role="gridcell" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
                                     '<slot name="row" :fields="fields" :row-index="rowIndex" :selected="!!selected[rowIndex]"></slot>' +
                                 '</div>' +
                                 '<template v-if="fields.aggregateSubList && fields.aggregateSubList.length">' +
-                                    '<div v-for="(subRow, subIndex) in fields.aggregateSubList" :key="rowIndex+\'_\'+subIndex" class="tr form-list-sub-row"><slot name="subRow" :row="fields" :sub-row="subRow" :sub-index="subIndex"></slot></div>' +
+                                    '<div v-for="(subRow, subIndex) in fields.aggregateSubList" :key="rowIndex+\'_\'+subIndex" role="row" class="tr form-list-sub-row"><slot name="subRow" :row="fields" :sub-row="subRow" :sub-index="subIndex"></slot></div>' +
                                 '</template>' +
                             '</template>' +
-                            '<div v-if="!rowList.length && !loading" class="tr"><div class="td">No results found</div></div>' +
+                            '<div v-if="!rowList.length && !loading" role="row" class="tr"><div role="gridcell" class="td">No results found</div></div>' +
                         '</div>' +
                     '</div>' +
                     // the page buttons again under a list of more than one page: after the table, not a row squeezed into its first column
@@ -3392,10 +3393,11 @@
             this.searchObj = Object.assign({}, this.search || this.$root.currentParameters);
             this.fetchRows();
             moqui.registerScreenForm(this);
+            listKeys.cellRoles(this.$el);
             listKeys.settle(this.$el);
         },
-        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys)
-        updated() { listKeys.settle(this.$el); },
+        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys); the slots' cells as cells
+        updated() { listKeys.cellRoles(this.$el); listKeys.settle(this.$el); },
         beforeUnmount() { moqui.unregisterScreenForm(this); }
     });
 
@@ -10720,6 +10722,16 @@
                 const grid = other.closest && other.closest('[role="grid"]');
                 if (grid) other.setAttribute("aria-selected", other === current ? "true" : "false");
             });
+        },
+        // The cells of a grid's rows under el that have no role of their own (an m-form-list's, which are a .qvue's slots): a
+        // th, or any cell of the head's row, a columnheader, else a gridcell. Only an element child of a row: a slot's text or
+        // its header find form (outside the head's row) stays as it is.
+        cellRoles(el) {
+            if (!el || !el.querySelectorAll) return;
+            Array.from(el.querySelectorAll('[role="grid"] [role="row"]')).forEach((row) => Array.from(row.children).forEach((cell) => {
+                if (cell.hasAttribute("role")) return;
+                cell.setAttribute("role", cell.classList.contains("th") || !!cell.closest(".thead") ? "columnheader" : "gridcell");
+            }));
         },
         rove(row) {
             if (!listKeys.rowOf(row)) return;

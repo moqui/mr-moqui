@@ -6,7 +6,7 @@ spec({ server: false, timeout: 60 })
 // container-dialog in a section of a tab panel and of a status-bar's buttons open them as their clicks do; a capital key is the
 // character typed (Shift, or Caps Lock, or a key event of "B" alone), so Caps Lock's b is not the small b's; _openDialog in the
 // screen's query opens the dialog it names as it is made; a box with an id opens as the user left it on that screen.
-feature("the dialogs' and a status bar's keys open them, a capital by the character typed, _openDialog opens one, a box remembers", {
+feature("the dialogs' and a status bar's keys open them, a capital by the character typed, _openDialog opens one, a box remembers, a .qvue list is a grid", {
     expect() {
         const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
         // the dynamic dialog's screen is not served here
@@ -24,6 +24,10 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             <m-container-dialog v-if="asked" id="ReviewDialog" button-text="Review"><div id="review-body">review</div></m-container-dialog>
             <m-container-box v-if="boxes" id="MoreBox" title="More" :initial-open="false"><div id="more-body">more</div></m-container-box>
             <m-container-box v-if="boxes" id="KeyBox" memory-key="s1abc" title="Key" :initial-open="false"><div id="key-body">key</div></m-container-box>
+            <m-form-list name="Lines" :rows="[{a:'one'},{a:'two'}]" skip-form selection>
+              <template v-slot:header><div class="th">A</div><div>B</div></template>
+              <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div>x</div></template>
+            </m-form-list>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             Quasar.QDialog.props.transitionDuration.default=0;
@@ -33,7 +37,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0,tab:'one',asked:false,boxes:true,currentPath:'/qapps/app/Supplier',
                 currentParameters:{}};},methods:{getCsrfToken(){},addNotify(){},addContainer(){},removeContainer(){}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-dialog','m-container-dialog','m-dynamic-dialog','m-status-bar','m-container-box'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-dialog','m-container-dialog','m-dynamic-dialog','m-status-bar','m-container-box','m-form-list','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             moqui.keymap.screenDoc=document;
             document.addEventListener('keydown',(e)=>moqui.keymap.handle(e));
             window.vm=moqui.webrootVue=app.mount('#app');
@@ -109,6 +113,22 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
         page.evaluate(() => { document.querySelector('#KeyBox .m-box-toggle').click(); return true })
         assert.equal(page.evaluate(() => moqui.boxMemory.get('s1abc', 'KeyBox')), false)
         assert.equal(page.evaluate(() => moqui.boxMemory.get('/qapps/app/Supplier', 'KeyBox')), null)
+        // a .qvue's list (m-form-list) is a grid as the macros' are: its own parts and the slots' cells by their roles, the row
+        // the keys act on aria-selected as the focus moves
+        const grid = () => page.evaluate(() => {
+            const table = document.getElementById('Lines_table');
+            const roles = (list) => list.map((el) => el.getAttribute('role')).join(',');
+            const rows = Array.from(table.querySelectorAll('.tbody > [role="row"]'));
+            return { grid: table.getAttribute('role'), groups: roles(Array.from(table.children)),
+                head: roles(Array.from(table.querySelectorAll('.thead > [role="row"] > *'))),
+                cells: rows.map((row) => roles(Array.from(row.children))), selected: rows.map((row) => row.getAttribute('aria-selected')).join(',') };
+        })
+        assert.deepEqual(grid(), { grid: 'grid', groups: 'rowgroup,rowgroup', head: 'columnheader,columnheader,columnheader',
+            cells: ['gridcell,gridcell,gridcell', 'gridcell,gridcell,gridcell'], selected: 'true,false' })
+        page.evaluate(() => { document.querySelector('#Lines_table .tbody .tr').focus(); return true })
+        page.keyboard.press("ArrowDown")
+        page.waitFor(() => document.activeElement === document.querySelectorAll('#Lines_table .tbody .tr')[1])
+        assert.equal(grid().selected, 'false,true')
     },
 })
 

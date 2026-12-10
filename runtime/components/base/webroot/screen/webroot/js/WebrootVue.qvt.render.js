@@ -8585,7 +8585,7 @@
               }, 8, ["onSubmit", "onReset"]))
             }
         } },
-        "m-form-list": { hash: "6f96a952", make: function (Vue) {
+        "m-form-list": { hash: "e6943a58", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, renderSlot: _renderSlot, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -8676,6 +8676,7 @@
                     _renderSlot(_ctx.$slots, "nav")
                   ]),
                   _createElementVNode("div", {
+                    role: "grid",
                     class: "table q-table",
                     id: _ctx.idVal+'_table',
                     "data-count": _ctx.paginate && _ctx.paginate.count,
@@ -8685,6 +8686,7 @@
                     (!_ctx.skipHeader)
                       ? (_openBlock(), _createElementBlock("div", {
                           key: 0,
+                          role: "rowgroup",
                           class: "thead"
                         }, [
                           (_ctx.headerForm && !_ctx.headerDialog)
@@ -8703,10 +8705,14 @@
                                 _: 3
                               }, 8, ["name", "id", "action", "fields-initial"]))
                             : _createCommentVNode("", true),
-                          _createElementVNode("div", { class: "tr" }, [
+                          _createElementVNode("div", {
+                            role: "row",
+                            class: "tr"
+                          }, [
                             (_ctx.selection)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 0,
+                                  role: "columnheader",
                                   class: "th m-sel"
                                 }, [
                                   _createVNode(_component_q_checkbox, {
@@ -8725,16 +8731,22 @@
                           ])
                         ]))
                       : _createCommentVNode("", true),
-                    _createElementVNode("div", { class: "tbody" }, [
+                    _createElementVNode("div", {
+                      role: "rowgroup",
+                      class: "tbody"
+                    }, [
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.rowList, (fields, rowIndex) => {
                         return (_openBlock(), _createElementBlock(_Fragment, { key: rowIndex }, [
                           _createElementVNode("div", {
+                            role: "row",
                             class: _normalizeClass(["tr", {selected:_ctx.selected[rowIndex]}]),
-                            tabindex: rowIndex === 0 ? 0 : -1
+                            tabindex: rowIndex === 0 ? 0 : -1,
+                            "aria-selected": rowIndex === 0 ? 'true' : 'false'
                           }, [
                             (_ctx.selection)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 0,
+                                  role: "gridcell",
                                   class: "td m-sel"
                                 }, [
                                   _createVNode(_component_q_checkbox, {
@@ -8750,11 +8762,12 @@
                               rowIndex: rowIndex,
                               selected: !!_ctx.selected[rowIndex]
                             })
-                          ], 10, ["tabindex"]),
+                          ], 10, ["tabindex", "aria-selected"]),
                           (fields.aggregateSubList && fields.aggregateSubList.length)
                             ? (_openBlock(true), _createElementBlock(_Fragment, { key: 0 }, _renderList(fields.aggregateSubList, (subRow, subIndex) => {
                                 return (_openBlock(), _createElementBlock("div", {
                                   key: rowIndex+'_'+subIndex,
+                                  role: "row",
                                   class: "tr form-list-sub-row"
                                 }, [
                                   _renderSlot(_ctx.$slots, "subRow", {
@@ -8770,9 +8783,13 @@
                       (!_ctx.rowList.length && !_ctx.loading)
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 0,
+                            role: "row",
                             class: "tr"
                           }, [
-                            _createElementVNode("div", { class: "td" }, "No results found")
+                            _createElementVNode("div", {
+                              role: "gridcell",
+                              class: "td"
+                            }, "No results found")
                           ]))
                         : _createCommentVNode("", true)
                     ])
