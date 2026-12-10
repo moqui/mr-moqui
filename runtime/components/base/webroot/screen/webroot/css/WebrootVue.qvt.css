@@ -1245,6 +1245,10 @@ body.m-density-compact :is(fieldset, .form-single-field-group):has(> .m-field-ro
 .m-field-text.m-id .m-field-text-value { font-family:var(--m-font-mono); }
 .m-field-text:is(.Integer, .Long, .Double, .BigDecimal, .currency) .m-field-text-value { text-align:right; font-variant-numeric:tabular-nums; }
 
+/* an app home's saved-find pins and recent records (home_widgets.rs): the title, then the links (or None yet) on a line that wraps,
+   apart from each other */
+.m-home-pins, .m-home-recent { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin:4px 8px; }
+
 /* the header's place of a record in the list it was opened from ("3 of 212", [ and ]; moqui.recordWalk) */
 .m-record-walk-text { white-space:nowrap; font-variant-numeric:tabular-nums; font-size:calc(13px * var(--m-fs-small-scale)); opacity:0.85; }
 

@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
-<!-- The HomeWidgets spec's home: the user's pins of HomeRoot's lists, and their recent records of the app homeSpec. -->
+<!-- The HomeWidgets spec's home: the user's pins of HomeRoot's lists, their recent records of the app homeSpec, and pins of
+    nothing. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Home">
     <widgets>
         <saved-find-pins id="Pins" screen-root="component://framework/test/screen/HomeRoot.xml"
                 under="component://framework/test/screen/Home" title="My finds"/>
         <recent-records app="homeSpec" screen-root="component://framework/test/screen/HomeRoot.xml" title="Recent"/>
+        <!-- pins under a location no find has: an empty list, which says None yet under its title -->
+        <saved-find-pins id="NoPins" screen-root="component://framework/test/screen/HomeRoot.xml"
+                under="component://framework/test/screen/NoSuchScreen" title="Nothing pinned"/>
     </widgets>
 </screen>
