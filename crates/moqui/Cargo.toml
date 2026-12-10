@@ -20,18 +20,10 @@ maximal = ["moqui-host/maximal"]
 inbound-smtp = ["moqui-host/inbound-smtp"]
 # Calls (crates/moqui-rtc), in Enterprise, Maximal and Debug.
 rtc = ["moqui-host/rtc"]
-# The built-in machine learning engine (crates/moqui-ml), in Enterprise, Maximal and Debug.
+# The built-in machine learning engine, in Enterprise, Maximal and Debug: run in the helper process moqui-ml-helper
+# (crates/moqui-ml-helper, plans/ML-Helper.md H1), so this binary links no candle or Burn; the GPU builds are the
+# helper's (its cuda and burn-vulkan features, docs/Build-Test.md).
 ml = ["moqui-host/ml"]
-# The built-in engine on NVIDIA GPUs (candle's CUDA; needs the CUDA toolkit), a build option in no package:
-# `./moq build -- --features cuda`.
-cuda = ["moqui-host/cuda"]
-# The built-in engine on Burn (`ml@engine` `burn`): Flex, and CubeCL's CUDA, Vulkan and Metal, build options in no
-# package; `burn-vulkan` the one recommended, for AMD and Intel GPUs: `./moq build -- --features burn-vulkan`
-# (docs/Build-Test.md, A Burn build).
-burn = ["moqui-host/burn"]
-burn-cuda = ["moqui-host/burn-cuda"]
-burn-vulkan = ["moqui-host/burn-vulkan"]
-burn-metal = ["moqui-host/burn-metal"]
 # The Assist presenter (plans/archive/Assist-Presenter.md), in Enterprise and Maximal.
 presenter = ["moqui-host/presenter"]
 # Phone calls (crates/moqui-sip), in Enterprise, Maximal and Debug.

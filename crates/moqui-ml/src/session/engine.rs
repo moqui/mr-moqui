@@ -209,25 +209,7 @@ impl ModelSpec {
         script: PathBuf,
         on: HeldOn,
     ) -> Result<ModelSpec, StoreError> {
-        Ok(ModelSpec {
-            id: entry.id.clone(),
-            mode: entry.mode,
-            script,
-            script_sha256: None,
-            settings: entry.settings.clone(),
-            dir: store.model_dir(&entry.id)?,
-            files: entry.files.iter().map(|f| f.path.clone()).collect(),
-            file_sha256: entry.files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect(),
-            file_loads: entry
-                .weight_files()
-                .filter(|f| f.load != FileLoad::default())
-                .map(|f| (f.path.clone(), f.load.clone()))
-                .collect(),
-            need: store.need(entry, on),
-            dtype: entry.dtype.clone(),
-            device: None,
-            lib_roots: Vec::new(),
-        })
+        moqui_ml_proto::types::ModelSpec::from_catalog(entry, store, script, on).map(ModelSpec::from)
     }
 
     /// Sessions are reused only for the same model, script, settings and device.
@@ -1317,6 +1299,12 @@ impl Session {
 
     /// Sends a request; chunks and the response come back on the [`Pending`], which cannot outlive the session.
     pub fn send(&self, request: Request) -> Pending<'_> {
+        self.send_within(request, self.timeout)
+    }
+
+    /// [`Session::send`] with its own deadline: a helper serving many callers' calls on one session (moqui-ml-helper),
+    /// each with the deadline its caller sent.
+    pub fn send_within(&self, request: Request, timeout: Duration) -> Pending<'_> {
         let (reply, rx) = mpsc::channel();
         let seq = self.control.next_seq();
         self.last_seq.store(seq, Ordering::SeqCst);
@@ -1327,7 +1315,7 @@ impl Session {
                 seq,
                 request,
                 options: self.options.clone(),
-                timeout: self.timeout,
+                timeout,
                 reply: reply.clone(),
             };
             if self.tx.send(message).is_err() {
@@ -1359,6 +1347,16 @@ impl Session {
     pub fn ask_stop(&self) {
         self.control.ask_upto(self.last_seq.load(Ordering::SeqCst));
     }
+
+    /// [`Pending::stop`] of the call numbered `seq` ([`Pending::seq`]), from a thread that does not hold its
+    /// [`Pending`] (a helper's reader, answering a cancel); with `ask`, [`Session::ask_stop`]'s kind of stop.
+    pub fn stop_call(&self, seq: u64, ask: bool) {
+        if ask {
+            self.control.ask_upto(seq);
+        } else {
+            self.control.stop_upto(seq);
+        }
+    }
 }
 
 impl Drop for Session {
@@ -1380,6 +1378,11 @@ impl Pending<'_> {
     /// Stops this call (and none sent after it).
     pub fn stop(&self) {
         self.session.control.stop_upto(self.seq);
+    }
+
+    /// The call's number in its session, for [`Session::stop_call`].
+    pub fn seq(&self) -> u64 {
+        self.seq
     }
 
     /// The response, after any chunks (dropped).

@@ -480,3 +480,105 @@ fn a_helper_keeps_only_the_path_home_locale_and_log_filter_of_the_environment() 
     assert!(seen.iter().any(|line| line.starts_with("PATH=")));
     process.child.kill();
 }
+
+/// A helper of a byte stream: it echoes what it reads, uppercased, until its input closes.
+struct EchoSpawn;
+
+impl Spawn for EchoSpawn {
+    fn spawn(&self, _args: &[String]) -> std::io::Result<HelperProcess> {
+        let (mut stdin_read, stdin_write) = std::io::pipe()?;
+        let (out_read, out_write) = std::io::pipe()?;
+        let out = Arc::new(Mutex::new(Some(out_write)));
+        let exit = Arc::new(Mutex::new(None));
+        let (thread_out, thread_exit) = (Arc::clone(&out), Arc::clone(&exit));
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 16];
+            while let Ok(n @ 1..) = std::io::Read::read(&mut stdin_read, &mut buf) {
+                if let Some(out) = thread_out.lock().unwrap().as_mut() {
+                    let _ = out.write_all(&buf[..n].to_ascii_uppercase());
+                }
+            }
+            thread_out.lock().unwrap().take();
+            thread_exit.lock().unwrap().get_or_insert(Some(0));
+        });
+        Ok(HelperProcess {
+            stdin: Box::new(stdin_write),
+            stdout: Box::new(out_read),
+            stderr: None,
+            child: Box::new(FakeChild { exit, out }),
+        })
+    }
+
+    fn program(&self) -> String {
+        "echo".to_string()
+    }
+}
+
+/// A layer of [`Framing::Bytes`]: its hello is "hi" back as "HI", in whatever pieces the pipe gives.
+struct BytesLayer {
+    link: Arc<Link>,
+    got: Mutex<Vec<u8>>,
+}
+
+impl Layer for BytesLayer {
+    fn args(&self) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    fn framing(&self) -> Framing {
+        Framing::Bytes
+    }
+
+    fn line(&self, line: &str) {
+        panic!("a byte stream has no lines: {line}");
+    }
+
+    fn bytes(&self, bytes: &[u8]) {
+        self.got.lock().unwrap().extend_from_slice(bytes);
+    }
+
+    fn handshake(&self) -> Handshake {
+        if self.link.send_bytes(b"hi\0".to_vec()).is_err() {
+            return Handshake::NoAnswer;
+        }
+        let until = Instant::now() + WAIT;
+        while Instant::now() < until {
+            if self.got.lock().unwrap().as_slice() == b"HI\0" {
+                return Handshake::Ready;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Handshake::NoAnswer
+    }
+
+    fn ended(&self, _ended: &Ended) {}
+}
+
+#[test]
+fn a_byte_stream_helper_is_written_and_read_as_bytes() {
+    let link = Link::new("Bytes helper");
+    let layer = Arc::new(BytesLayer {
+        link: Arc::clone(&link),
+        got: Mutex::new(Vec::new()),
+    });
+    let supervisor = Supervisor::start(
+        link,
+        Arc::clone(&layer) as Arc<dyn Layer>,
+        Arc::new(EchoSpawn),
+        Backoff::new(Duration::from_millis(20), Duration::from_millis(100)),
+        "moqui-test-bytes",
+    );
+    let until = Instant::now() + WAIT;
+    while layer.got.lock().unwrap().as_slice() != b"HI\0" {
+        assert!(Instant::now() < until, "the hello came back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // binary, newlines and all, crosses as it is
+    supervisor.link().send_bytes(vec![b'a', b'\n', 0, 0xff]).unwrap();
+    while layer.got.lock().unwrap().len() < 7 {
+        assert!(Instant::now() < until, "the bytes came back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(layer.got.lock().unwrap()[3..], [b'A', b'\n', 0, 0xff]);
+    supervisor.close();
+}

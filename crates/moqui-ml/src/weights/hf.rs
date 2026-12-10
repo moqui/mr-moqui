@@ -39,8 +39,8 @@ use serde_json::{json, Map, Value as Json};
 use super::Weight;
 use crate::error::{Error, Result};
 
-/// The architectures whose tensors are renamed.
-pub const ARCHITECTURES: [&str; 3] = ["llama", "qwen2", "qwen3"];
+/// The architectures whose tensors are renamed (moqui-ml-meta's, which sizes their chat sessions without the engine).
+pub use moqui_ml_meta::store::gguf::ARCHITECTURES;
 
 /// The parts of a block (`blk.N.<part>`) by transformers' name under `model.layers.N.`.
 const BLOCK_PARTS: [(&str, &str); 11] = [
@@ -195,33 +195,10 @@ fn round_f32(v: f64) -> f64 {
     short.parse().unwrap_or(v)
 }
 
-/// The context a chat script runs a model with when nothing sets one (`ml/chat.js`), and so what its working memory
-/// is measured at.
-pub const DEFAULT_CHAT_CONTEXT: u64 = 8192;
-
-/// The working memory a chat session of the GGUF at `path` needs at `context` tokens: its key/value cache at f32 (a
-/// key and a value per layer, of the key/value heads' size, a token), half again for a buffer as it grows, and 256 MiB
-/// for the rest. `None` when the file is not a GGUF of a known architecture, or its sizes overflow (a crafted file).
-pub fn chat_working_bytes(path: &std::path::Path, context: u64) -> Option<u64> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let content = candle_core::quantized::gguf_file::Content::read(&mut file).ok()?;
-    let meta: BTreeMap<String, Value> = content.metadata.into_iter().collect();
-    let arch = architecture(&meta)?;
-    let n = |k: &str| number(&meta, &format!("{arch}.{k}")).map(|v| v as u64);
-    let layers = n("block_count")?;
-    let heads = n("attention.head_count")?;
-    let kv_heads = n("attention.head_count_kv").unwrap_or(heads);
-    let head_dim = n("attention.key_length").or_else(|| Some(n("embedding_length")? / heads.max(1)))?;
-    let per_token = layers
-        .checked_mul(kv_heads)?
-        .checked_mul(head_dim)?
-        .checked_mul(2 * 4)?;
-    per_token
-        .checked_mul(context)?
-        .checked_mul(3)
-        .map(|b| b / 2)?
-        .checked_add(256 << 20)
-}
+/// The context a chat script runs a model with when nothing sets one, and a chat session's working memory from a
+/// GGUF's metadata: moqui-ml-meta's, which the server reads without the engine (plans/ML-Helper.md §2.1); the tests
+/// here check it against candle's own GGUF writer.
+pub use moqui_ml_meta::store::gguf::{chat_working_bytes, DEFAULT_CHAT_CONTEXT};
 
 /// The tensors of a GGUF of a known architecture by transformers' names, llama's Q and K unpermuted; and the GGUF's
 /// own names as aliases (GGUF name to transformers' name). Another architecture's come back as they are, no aliases.

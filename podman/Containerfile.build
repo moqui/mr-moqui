@@ -67,13 +67,16 @@ RUN groupadd --gid 1000 moqui \
     && mkdir -p /workspace \
     && chown 1000:1000 /workspace
 
-# The runner, and the tree the built-in pipeline of a component tests in (moq, addons.xml, runtime, a built binary).
-COPY moqui /usr/local/bin/moqui
+# The runner, and the tree the built-in pipeline of a component tests in (moq, addons.xml, runtime, a built binary),
+# with the built-in engine's CPU helper beside the binary, where the server looks for it.
+COPY moqui moqui-ml-helper /usr/local/bin/
 COPY --chown=1000:1000 tree /opt/moqui
-RUN chmod 755 /usr/local/bin/moqui \
+RUN chmod 755 /usr/local/bin/moqui /usr/local/bin/moqui-ml-helper \
     && mkdir -p /opt/moqui/target/release \
     && ln -sf /usr/local/bin/moqui /opt/moqui/target/release/moqui \
-    && chown -h 1000:1000 /opt/moqui /opt/moqui/target /opt/moqui/target/release /opt/moqui/target/release/moqui
+    && ln -sf /usr/local/bin/moqui-ml-helper /opt/moqui/target/release/moqui-ml-helper \
+    && chown -h 1000:1000 /opt/moqui /opt/moqui/target /opt/moqui/target/release /opt/moqui/target/release/moqui \
+        /opt/moqui/target/release/moqui-ml-helper
 
 # What a job writes is on the volume: the cargo registry and build caches, the home of its tools.
 ENV MOQUI_HOME=/opt/moqui \

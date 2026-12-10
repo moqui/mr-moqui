@@ -106,9 +106,10 @@ rtc = ["axum", "dep:moqui-rtc", "dep:moqui-audio", "dep:turn-client-proto", "dep
 # Chromium per presenter session behind its own filtering proxy, and the node's side (src/presenter/): the workers it
 # dials, the sessions, the browser tool's provider. In Maximal and Enterprise; not Lite.
 presenter = ["rtc", "llm", "pdf", "dep:url"]
-# The built-in machine learning engine (crates/moqui-ml on candle, plans/archive/Machine-Learning.md §2.1, §2.2, D18): models on the
-# llm-facade's local endpoint (embeddings, classification, speech) answered in this process. In Maximal, Enterprise and
-# Debug; not Lite. Until the engine is wired in, a local model that is not the fake answers notBuiltIn.
+# The built-in machine learning engine (plans/archive/Machine-Learning.md §2.1, §2.2, D18): models on the llm-facade's
+# local endpoint (embeddings, classification, speech, chat) answered by moqui-ml in the helper process moqui-ml-helper
+# (plans/ML-Helper.md H1, H-4), which moqui-llm supervises; this binary links no candle or Burn. In Maximal, Enterprise
+# and Debug; not Lite.
 ml = ["llm", "moqui-llm/ml"]
 # Media jobs (plans/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
 # (`mr-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
@@ -116,14 +117,6 @@ ml = ["llm", "moqui-llm/ml"]
 # sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
 # services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).
 media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo", "dep:ab_glyph", "dep:image"]
-# The built-in engine on NVIDIA GPUs (moqui-llm's cuda), a build option in no package: `./moq build -- --features cuda`.
-cuda = ["ml", "moqui-llm/cuda"]
-# The built-in engine on Burn (moqui-llm's burn, burn-cuda, burn-vulkan and burn-metal; `ml@engine` `burn`), build
-# options in no package; burn-vulkan recommended for AMD and Intel GPUs (docs/Build-Test.md, A Burn build).
-burn = ["ml", "moqui-llm/burn"]
-burn-cuda = ["burn", "moqui-llm/burn-cuda"]
-burn-vulkan = ["burn", "moqui-llm/burn-vulkan"]
-burn-metal = ["burn", "moqui-llm/burn-metal"]
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.
@@ -331,7 +324,7 @@ ipp = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # setsid and dup2 for `moqui serve`. Already in the graph (MIT OR Apache-2.0).
-libc = "0.2"
+libc = { workspace = true }
 # The browser terminal's host sessions (src/term/exec.rs, plans/archive/Terminal-Fancy.md §7.2): a pseudo-terminal, its
 # window size, and the session leader of `moqui term-exec`. A workspace dependency already; these features add no crate.
 rustix = { workspace = true, features = ["pty", "process", "termios", "fs"] }

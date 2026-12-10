@@ -31,7 +31,7 @@ use crate::provider::CancelToken;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::Value;
 use moqui_ml::session::EngineHooks;
-use moqui_ml::store::{Fetch, Sink};
+use moqui_ml_meta::store::{Fetch, Sink};
 
 struct NoFetch;
 
@@ -104,7 +104,12 @@ fn qwen3_1_7b_answers_the_gateways_chat_completions() {
     let scratch = std::env::temp_dir().join(format!("moqui-llm-real-gateway-{}", std::process::id()));
     let sources = Sources::new(&moqui_core::context::framework_dir(), &[], scratch);
     let fetch: Arc<dyn Fetch + Send + Sync> = Arc::new(NoFetch);
-    let engine = BuiltIn::new(&settings, sources, move |_| fetch, EngineHooks::default());
+    let engine = BuiltIn::new(
+        &settings,
+        sources,
+        move |_| fetch,
+        Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
+    );
     if crate::local::set_engine(Box::new(engine)).is_err() {
         println!("an engine of this process's other real-model test is used");
     }

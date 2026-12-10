@@ -156,7 +156,7 @@ fn engine_state() -> Result<Arrives, String> {
     #[cfg(feature = "ml")]
     {
         super::engine::active().map(|engine| {
-            if engine.download() == moqui_ml::session::DownloadPolicy::Never {
+            if engine.download() == moqui_ml_proto::types::DownloadPolicy::Never {
                 Arrives::Copied(engine.store().location().to_path_buf())
             } else {
                 Arrives::Fetched

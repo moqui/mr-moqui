@@ -13,8 +13,9 @@
  */
 
 //! The built-in engine behind the `local` protocol (plans/archive/Machine-Learning.md §2.2, §2.3, §2.6; phase M5a):
-//! [`BuiltIn`] is the [`LocalEngine`] on moqui-ml's [`Engine`], and [`install`] registers it when the server starts.
-//! Reference: docs/ai/Built-In-Models.md, "The engine in the facade".
+//! [`BuiltIn`] is the [`LocalEngine`] on the engine in its helper process ([`super::remote::RemoteEngine`],
+//! plans/ML-Helper.md H-4), and [`install`] registers it when the server starts. Reference: docs/ai/Built-In-Models.md,
+//! "The engine in the facade".
 //!
 //! - **A model on the local endpoint names a catalog id** (`LlmModel.providerModel`, conf `model@name`), such as
 //!   `qwen3-embedding-0.6b`: the entry of that id in the components' catalogs ([`super::models::Sources::catalog`]).
@@ -33,7 +34,8 @@
 //!   thread and is the session's timeout; a cancel ends the wait or stops the request (a watcher polls the token, and is
 //!   woken when the call ends). A first load once started runs to its end, so the model is there for the next call. A
 //!   speech frame the callback refuses stops the request and ends the call with `Ok`. A restart or shutdown during a
-//!   call answers `notBuiltIn`.
+//!   call answers `notBuiltIn`, and so does a call in flight when the helper ends (its next call opens a session in the
+//!   helper started again).
 //! - **A model added by hand or with settings of its own** has an `LlmLocalModel` row ([`super::rows`]), which the
 //!   engine reads by the name through [`Rows`] (the entity cache) at each call. A row with a location is a model added
 //!   from disk (D13): its directory or weight file held to `ml@models-location` and `ml@model-roots` (symbolic links
@@ -60,19 +62,20 @@ use std::time::{Duration, Instant};
 use moqui_lib::sync::{lock, read, write};
 use serde_json::Value as Json;
 
-use moqui_ml::catalog::FileLoad;
-use moqui_ml::catalog::{Catalog, CatalogEntry, Mode};
-use moqui_ml::device::{DeviceKind, Engine as TensorEngine};
-use moqui_ml::session::{
-    self as ml, Chunk, DownloadPolicy, Engine, EngineHooks, ErrorKind, Event, ModelSpec, OpenBounds, Pcm, Request,
-    Response, Session, SessionError,
+use moqui_helper::process::Spawn;
+use moqui_ml_meta::catalog::FileLoad;
+use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
+use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::store::need::{need_of_files_with, HeldOn, Need};
+use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
+use moqui_ml_proto::types::{
+    self as ml, Chunk, DownloadPolicy, ErrorKind, ModelSpec, Pcm, Request, Response, SessionError,
 };
-use moqui_ml::store::need::{held_on, need_of_files_with, HeldOn, Need};
-use moqui_ml::store::{mib, Fetch, Progress, Status, Store, StoreError};
 
 use moqui_core::context::ExecutionContextFactory;
 
 use super::models::{HttpFetch, MlSettings, Sources};
+use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
     Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions,
@@ -122,13 +125,8 @@ pub fn install(factory: &ExecutionContextFactory) {
     } else if settings.enabled {
         let sources = Sources::of_factory(factory);
         let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            BuiltIn::new(
-                &settings,
-                sources,
-                |stop| Arc::new(HttpFetch::stopped_by(stop)),
-                EngineHooks::default(),
-            )
-            .with_rows(rows_of(factory))
+            BuiltIn::new(&settings, sources, |stop| Arc::new(HttpFetch::stopped_by(stop)), None)
+                .with_rows(rows_of(factory))
         }));
         match started {
             Ok(engine) => {
@@ -209,8 +207,8 @@ pub fn active() -> Result<Arc<BuiltIn>, String> {
     }
 }
 
-/// Shuts the engine of this process down as the server stops: its sessions closed and their threads waited for (a
-/// bounded wait, `moqui_ml::session::Engine::shutdown`), so none is still on a GPU when the process exits.
+/// Shuts the engine of this process down as the server stops: its helper told to shut down (its sessions closed and
+/// their threads waited for) and ended, a bounded wait, so none is still on a GPU when the process exits.
 pub fn stop() {
     let active = read(&ACTIVE).as_ref().ok().cloned();
     if let Some(engine) = active {
@@ -369,7 +367,7 @@ fn retried(error: &StoreError) -> bool {
     )
 }
 
-/// The built-in engine: the components' catalogs, the store and moqui-ml's [`Engine`].
+/// The built-in engine: the components' catalogs, the store and the engine in its helper ([`Engine`]).
 pub struct BuiltIn {
     engine: Engine,
     catalog: Catalog,
@@ -378,8 +376,6 @@ pub struct BuiltIn {
     lib_roots: Vec<PathBuf>,
     download: DownloadPolicy,
     fetch: Arc<dyn Fetch + Send + Sync>,
-    /// Where the weights are held (the memory estimate's dtype and quantization).
-    on: HeldOn,
     /// The spec of each catalog model that was ready once, with the fingerprint of the row it was made with.
     specs: Mutex<HashMap<String, (String, ModelSpec)>>,
     /// The `LlmLocalModel` row of a name; none once the engine is shut down (its factory's database let go).
@@ -405,29 +401,37 @@ impl std::fmt::Debug for BuiltIn {
 
 impl BuiltIn {
     /// An engine with `settings`, the models of `sources`' catalogs, downloads by the fetch `fetch` makes from the
-    /// engine's stop flag (set at [`BuiltIn::shutdown`]: a download in flight stops).
+    /// engine's stop flag (set at [`BuiltIn::shutdown`]: a download in flight stops), run in the helper `ml@helper`
+    /// names, or in the one `spawn` starts (a test's).
     pub fn new(
         settings: &MlSettings,
         sources: Sources,
         fetch: impl FnOnce(Arc<AtomicBool>) -> Arc<dyn Fetch + Send + Sync>,
-        hooks: EngineHooks,
+        spawn: Option<Arc<dyn Spawn>>,
     ) -> BuiltIn {
         let config = settings.engine_config();
-        // Burn's kernel cache before its GPU opens (opening one compiles its probe's kernels)
-        if config.engine == moqui_ml::device::Engine::Burn && config.models_location.is_absolute() {
-            moqui_ml::device::set_kernel_cache(&config.models_location.join(".kernels"));
-        }
-        let on = held_on(config.engine, config.device);
+        let catalog = sources.catalog();
+        let lib_roots = sources.lib_roots();
+        let conf = HelperConf {
+            helper: settings.helper.clone(),
+            idle_exit: settings.helper_idle_exit(),
+            lib_roots: lib_roots.clone(),
+            script_roots: script_roots(&sources, &catalog),
+            spill: settings.spill.clone(),
+        };
+        let engine = match spawn {
+            Some(spawn) => Engine::with_spawn(config, conf, spawn),
+            None => Engine::new(config, conf),
+        };
         let stopping = Arc::new(AtomicBool::new(false));
         BuiltIn {
-            catalog: sources.catalog(),
-            lib_roots: sources.lib_roots(),
+            catalog,
+            lib_roots,
             store: settings.store(),
             download: settings.download,
-            engine: Engine::new(config, hooks),
+            engine,
             sources,
             fetch: fetch(Arc::clone(&stopping)),
-            on,
             specs: Mutex::new(HashMap::new()),
             rows: RwLock::new(Arc::new(|_| None)),
             used: Mutex::new(HashMap::new()),
@@ -526,18 +530,13 @@ impl BuiltIn {
     /// What model `name` needs in memory here: a catalog model's files as they are in the store (their catalog sizes
     /// for those not fetched), a model added by hand's files, each at the dtype and on the device its row names.
     pub fn need_of(&self, name: &str) -> Option<Need> {
-        need_for(
-            &self.store,
-            &self.catalog,
-            name,
-            self.row(name).as_ref(),
-            self.engine.config().engine,
-            self.on,
-        )
+        need_for(&self.store, &self.catalog, name, self.row(name).as_ref(), &|device| {
+            self.engine.held_on(device)
+        })
     }
 
     /// The fit mark of model `name` on this machine now (§2.1.4's admission check), when its need is known.
-    pub fn fit_of(&self, name: &str) -> Option<moqui_ml::session::Fit> {
+    pub fn fit_of(&self, name: &str) -> Option<ml::Fit> {
         let need = self.need_of(name)?;
         Some(self.engine.fit(name, &need))
     }
@@ -620,9 +619,9 @@ impl BuiltIn {
         ))
     }
 
-    /// Where the weights are held on `device` (`None`: the engine's own).
+    /// Where the weights are held on `device` (`None`: the engine's own), as the helper's devices are.
     fn held_on_for(&self, device: Option<DeviceKind>) -> HeldOn {
-        held_on_device_of(self.engine.config().engine, device, self.on)
+        self.engine.held_on(device)
     }
 
     /// What a session of `model` in `mode` runs: its catalog entry checked for the mode and its files, with its row's
@@ -652,8 +651,8 @@ impl BuiltIn {
         }
         let failed = |why: String| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id));
         let script = self.sources.script(&entry.script).map_err(failed)?;
-        let mut spec =
-            ModelSpec::from_catalog(entry, &self.store, script, self.on).map_err(|error| failed(error.to_string()))?;
+        let mut spec = ModelSpec::from_catalog(entry, &self.store, script, self.held_on_for(None))
+            .map_err(|error| failed(error.to_string()))?;
         spec.lib_roots.clone_from(&self.lib_roots);
         if let Some(row) = &row {
             spec.settings = merged_settings(&spec.settings, row);
@@ -1037,7 +1036,7 @@ impl LocalEngine for BuiltIn {
             kind,
         };
         match run(&session, &self.stopping, request, call, &mut |_| true)? {
-            Response::Embeddings(vectors) => Ok(vectors),
+            Response::Embeddings { vectors } => Ok(vectors),
             other => Err(unexpected(model, &other)),
         }
     }
@@ -1361,6 +1360,25 @@ impl BuiltIn {
     }
 }
 
+/// The directories of the catalog's model scripts (which the helper may read), each once.
+fn script_roots(sources: &Sources, catalog: &Catalog) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for entry in &catalog.models {
+        let Some(dir) = sources
+            .script(&entry.script)
+            .ok()
+            .and_then(|script| script.parent().map(Path::to_path_buf))
+        else {
+            continue;
+        };
+        if !roots.iter().any(|root| dir.starts_with(root)) {
+            roots.retain(|root| !root.starts_with(&dir));
+            roots.push(dir);
+        }
+    }
+    roots
+}
+
 /// A transcription stream: its session, kept open until it is finished.
 struct Stream {
     session: Session,
@@ -1420,22 +1438,21 @@ fn merged_settings(base: &Json, row: &LocalModelRow) -> Json {
 
 /// What model `name` needs in memory with `store` and `catalog`: a catalog model's files as they are in the store
 /// (their catalog sizes for those not fetched), a model added by hand's files, each at the dtype and on the device its
-/// row names on `engine` (`on`: where the engine's own device holds them), with a model added by hand's working
-/// memory.
+/// row names (`held_on`: where a device holds the weights, `None` the engine's own), with a model added by hand's
+/// working memory.
 pub fn need_for(
     store: &Store,
     catalog: &Catalog,
     name: &str,
     row: Option<&LocalModelRow>,
-    engine: TensorEngine,
-    on: HeldOn,
+    held_on: &dyn Fn(Option<DeviceKind>) -> HeldOn,
 ) -> Option<Need> {
     if let Some(entry) = catalog.get(name) {
-        let mut need = store.need(entry, on);
+        let mut need = store.need(entry, held_on(None));
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
             let present = weight_files(store, entry, true);
             let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
-            let on = held_on_device_of(engine, device_of(row).ok().flatten(), on);
+            let on = held_on(device_of(row).ok().flatten());
             let quantize = quantizes(&merged_settings(&entry.settings, row));
             if need.exact && !present.is_empty() {
                 if let Ok(measured) = need_of_files_with(&present, dtype, on, quantize, need.working_bytes) {
@@ -1447,7 +1464,7 @@ pub fn need_for(
     }
     let row = row.filter(|row| row.is_hand())?;
     let found = store.inspect_hand_model(Path::new(row.location.as_deref()?)).ok()?;
-    let on = held_on_device_of(engine, device_of(row).ok().flatten(), on);
+    let on = held_on(device_of(row).ok().flatten());
     let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
     need_of_files_with(
         &dense_loads(&found.weights),
@@ -1457,12 +1474,6 @@ pub fn need_for(
         working_bytes(row, &found.weights),
     )
     .ok()
-}
-
-/// Where the weights are held on `device` of `engine` (`None`: the engine's own, held `on`); a device that does not
-/// open holds them on the engine's CPU, as a session then runs there.
-pub fn held_on_device_of(engine: TensorEngine, device: Option<DeviceKind>, on: HeldOn) -> HeldOn {
-    device.map_or(on, |kind| held_on(engine, kind))
 }
 
 /// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
@@ -1545,9 +1556,9 @@ pub(crate) fn working_bytes(row: &LocalModelRow, weights: &[PathBuf]) -> u64 {
     if row.mode.as_deref() == Some("chat") {
         let context = row
             .context_length
-            .map_or(moqui_ml::weights::hf::DEFAULT_CHAT_CONTEXT, u64::from);
+            .map_or(moqui_ml_meta::store::gguf::DEFAULT_CHAT_CONTEXT, u64::from);
         let gguf = weights.iter().find(|file| extension(&file.to_string_lossy()) == "gguf");
-        if let Some(bytes) = gguf.and_then(|file| moqui_ml::weights::hf::chat_working_bytes(file, context)) {
+        if let Some(bytes) = gguf.and_then(|file| moqui_ml_meta::store::gguf::chat_working_bytes(file, context)) {
             return bytes;
         }
     }
@@ -1725,19 +1736,25 @@ fn run(
     }
 }
 
-/// A session's error as the facade's: the engine stopping (a restart or shutdown) is not built in now; an interrupt
-/// is the call's timeout or cancel, and so is a wait for a thread past the call's deadline; the rest are the engine's
-/// failures.
+/// A session's error as the facade's: this engine stopping (a restart or shutdown) and a configuration error (the
+/// engine off, its helper not found or refused, a device named that does not open) are not built in, which a caller
+/// does not try again; the helper ending, killed as hung or not started in time is a failure, which a caller may try
+/// again (the helper is started again for its next open); an interrupt is the call's timeout or cancel, and so is a
+/// wait for a thread past the call's deadline; the rest are the engine's failures.
 fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalError {
     if call.cancel.is_some_and(CancelToken::is_canceled) {
         return LocalError::Canceled(format!("the built-in engine's call was canceled: {error}"));
     }
-    if stopping || matches!(error.kind, ErrorKind::Closed(_)) {
+    if stopping {
         return LocalError::NotBuiltIn(format!(
-            "the built-in engine stopped (a restart or shutdown) during the call: {error}"
+            "the built-in engine stopped (a restart or a shutdown) during the call: {error}"
         ));
     }
     match &error.kind {
+        ErrorKind::Config(_) => LocalError::NotBuiltIn(format!("the built-in engine is not available: {error}")),
+        ErrorKind::Closed(_) => LocalError::Failed(format!(
+            "the built-in engine's helper ended, or is starting again; try again: {error}"
+        )),
         ErrorKind::Interrupted(_) => LocalError::Timeout(error.to_string()),
         _ if call.deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
             LocalError::Timeout(format!("the built-in engine's call ran out of time: {error}"))

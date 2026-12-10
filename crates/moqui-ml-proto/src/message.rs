@@ -14,8 +14,8 @@
 
 //! The messages (plans/ML-Helper.md §2.1): an [`Envelope`] of a [`Body`], a call id and a session id, as one frame.
 //!
-//! - **The handshake.** The helper's first message is its [`Hello`] (its protocol versions, version, engine, build,
-//!   devices and host memory). The server reads it with [`read_hello`], which agrees on the version both speak
+//! - **The handshake.** The helper's first message is its [`Hello`] (its protocol versions, version and source
+//!   revision, engine, build, devices and host memory). The server reads it with [`read_hello`], which agrees on the version both speak
 //!   before it reads the rest of the hello, and answers [`Body::Welcome`] with that version, then [`Body::Configure`]
 //!   with the engine's settings; or [`Body::Refused`] ([`refusal`]) and ends the link, and the helper exits with
 //!   [`crate::EXIT_VERSION`]. The hello's `protocol` and its place (`{"body": {"hello": {"protocol": [1, 1], ...}}}`)
@@ -74,8 +74,9 @@ pub enum Body {
     Welcome { protocol: u32 },
     /// Server: the hello is refused, and the link ends.
     Refused { reason: String },
-    /// Server: the engine's settings, after the welcome and at each change.
-    Configure(EngineConfig),
+    /// Server: what the helper runs with, once, after the welcome: the engine's settings and the directories it may
+    /// reach. A change of settings starts another helper.
+    Configure(Configure),
     /// Server, a call: open a session of `spec` for `caller` (`moqui_ml::session::Engine::open_bounded`); `options`
     /// are every call's defaults.
     Open {
@@ -122,6 +123,34 @@ pub enum Body {
     Shutdown,
 }
 
+/// What the helper runs with ([`Body::Configure`]): the engine's settings, and the directories it reads and writes,
+/// which a helper that confines itself (Landlock on Linux) holds itself to before its first session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Configure {
+    pub engine: EngineConfig,
+    /// Where `ec.ml.require` finds script libraries (each component's `ml/`): read.
+    pub lib_roots: Vec<PathBuf>,
+    /// The directories of the components' model scripts: read.
+    pub script_roots: Vec<PathBuf>,
+    /// Where Burn's GPU kernels are compiled to (the models location's `.kernels`): read and written.
+    pub kernel_cache: Option<PathBuf>,
+    /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
+    pub spill: Option<PathBuf>,
+}
+
+impl Configure {
+    /// `engine` with no directories but its own.
+    pub fn of(engine: EngineConfig) -> Configure {
+        Configure {
+            engine,
+            lib_roots: Vec::new(),
+            script_roots: Vec::new(),
+            kernel_cache: None,
+            spill: None,
+        }
+    }
+}
+
 /// The helper's hello.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
@@ -129,6 +158,11 @@ pub struct Hello {
     pub protocol: (u32, u32),
     /// The helper binary's version.
     pub version: String,
+    /// The source revision it was built from (the git commit, as the server's own `moqui version` says it), read after
+    /// the versions are agreed: with [`Hello::version`], its build, which the server compares with its own and warns
+    /// of when they differ (a helper left from an older build). `None` from a helper before it, read as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// The tensor engine its sessions run on.
     pub engine: EngineName,
     /// What it was built with (`moqui_ml_meta::device::BuiltWith::names`).
@@ -145,6 +179,7 @@ impl Hello {
         Hello {
             protocol: PROTOCOL,
             version: version.to_string(),
+            revision: None,
             engine: engine.into(),
             built_with: Vec::new(),
             devices: Vec::new(),

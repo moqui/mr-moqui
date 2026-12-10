@@ -378,7 +378,7 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
         &settings,
         Sources::new(&dir.join("fw"), &[], dir.join("tmp")),
         |_| std::sync::Arc::new(crate::local::models::HttpFetch::default()),
-        EngineHooks::default(),
+        Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
     )
     .with_rows(std::sync::Arc::new(move |name| {
         rows::read(&facade, name).ok().flatten()

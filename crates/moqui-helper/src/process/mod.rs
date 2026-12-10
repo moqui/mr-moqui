@@ -23,6 +23,9 @@
 //!   kept ([`Link::log_tail`], at most [`LOG_LINES`] of at most [`LOG_LINE_MAX`] bytes) and passed to `tracing`, at most
 //!   [`LOG_RATE`] a second. Its environment is the server's `PATH`, `HOME`, `LANG`, `LC_*` and `RUST_LOG` only; it
 //!   leads a process group of its own, killed as one.
+//! - **Framing** ([`Framing`]): JSON lines by default; a protocol that frames a byte stream itself (the machine learning
+//!   helper's length-prefixed frames of JSON and raw samples) reads its output as bytes ([`Layer::bytes`]) and writes
+//!   with [`Link::send_bytes`].
 //! - **The run** ([`Supervisor`]): the layer's arguments made, the process started, the layer's hello
 //!   ([`Layer::handshake`]), then the link watched: the layer's own work each tick ([`Layer::tick`]) and its watchdog
 //!   ([`Layer::hung`]) until the output closes. A program not installed is said as such ([`NOT_INSTALLED`]).
@@ -41,8 +44,8 @@ mod watchdog;
 
 pub use spawn::{CommandSpawn, HelperChild, HelperProcess, Spawn, KEPT_ENV};
 pub use supervise::{
-    Backoff, Ended, Handshake, Layer, Link, SendError, Supervisor, LOG_LINES, LOG_LINE_MAX, LOG_RATE, NOT_INSTALLED,
-    RUN_LASTED, STOP_GRACE, WRITE_QUEUE,
+    Backoff, Ended, Framing, Handshake, Layer, Link, SendError, Supervisor, LOG_LINES, LOG_LINE_MAX, LOG_RATE,
+    NOT_INSTALLED, RUN_LASTED, STOP_GRACE, WRITE_QUEUE,
 };
 pub use watchdog::{HangPolicy, NoAnswerCount, ProgressWatch};
 
