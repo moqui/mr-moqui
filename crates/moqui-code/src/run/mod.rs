@@ -24,6 +24,7 @@ pub mod anchor;
 pub mod batch;
 pub mod chain;
 pub mod effects;
+pub mod lease;
 pub mod mirror;
 pub mod recovery;
 pub mod supervisor;

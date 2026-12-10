@@ -167,6 +167,37 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
     Ok(report)
 }
 
+/// Sweep active harness runs whose lease expired at `now` (including runs owned by another crashed/partitioned
+/// member), fence each stale holder by advancing `leaseGeneration`, and recover the run.
+///
+/// # Errors
+///
+/// A database error.
+pub fn recover_expired(facade: &EntityFacade, node_id: &str, continue_after: bool, now: i64) -> Result<Report, Error> {
+    let mut report = Report::default();
+    let owner = if node_id.is_empty() { "local" } else { node_id };
+    for run in super::lease::expired_runs(facade, now)? {
+        let run_id = text_of(&run, "runId").unwrap_or_default();
+        let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
+        if live(&conversation_id) || start_waits(facade, &run)? {
+            continue;
+        }
+        let Some(gen) = super::lease::claim(facade, &run_id, owner, super::lease::DEFAULT_LEASE_MS, now)? else {
+            continue;
+        };
+        let fresh = facade
+            .find(RUN)?
+            .eq("runId", Value::string(&run_id))
+            .disable_authz()
+            .one()?;
+        if let Some(fresh) = fresh {
+            recover_run(facade, &fresh, continue_after, now, &mut report)?;
+        }
+        let _ = super::lease::release(facade, &run_id, owner, gen)?;
+    }
+    Ok(report)
+}
+
 /// The threads whose queue waits with nothing to start it: a queued top-level run, no held queue, and no active
 /// top-level run. A child run (`parentRunId`) neither holds a queue nor waits in one (plan NC-1).
 ///
@@ -305,6 +336,10 @@ fn recover_run(
         }
         let mut row = run.clone();
         row.set("statusId", Value::string(next));
+        row.set("leaseOwner", Value::Null);
+        row.set("leaseExpireDate", Value::Null);
+        let next_gen = crate::support::int_of(&row, "leaseGeneration").unwrap_or(0) + 1;
+        row.set("leaseGeneration", Value::I64(next_gen));
         if next == INTERRUPTED {
             row.set("endedDate", stamp(now));
             row.set("statusReason", Value::string("restart"));

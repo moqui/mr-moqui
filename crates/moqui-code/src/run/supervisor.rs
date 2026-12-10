@@ -82,6 +82,8 @@ pub enum Started {
 #[derive(Default)]
 struct LiveState {
     target: Option<RunTarget>,
+    lease_gen: Option<i64>,
+    lease_renewed: Option<Instant>,
     interrupt_at: Option<Instant>,
     closed: bool,
 }
@@ -403,6 +405,30 @@ impl Supervisor {
         let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
         let conversation = one(facade, CONVERSATION, "conversationId", &conversation_id)?
             .ok_or_else(|| Error::new(format!("there is no thread {conversation_id}")))?;
+        if !crate::backup::effects_open(facade)? {
+            let text = "restore gate is closed".to_string();
+            fail_run(facade, run_id, "restore_closed", &text)?;
+            return Ok(Started::Failed(text));
+        }
+        let project = text_of(&conversation, "projectId").unwrap_or_default();
+        let provider = text_of(&run, "providerInstanceId")
+            .or_else(|| text_of(&conversation, "providerInstanceId"))
+            .unwrap_or_default();
+        if let Err(denied) = crate::ops::admit(
+            facade,
+            crate::ops::Effect::StartRun,
+            &crate::ops::Target {
+                project,
+                provider,
+                ..Default::default()
+            },
+            run_id,
+            now_millis(),
+        )? {
+            let text = format!("blocked by kill switch {:?}:{}", denied.scope, denied.scope_id);
+            fail_run(facade, run_id, "kill_switch", &text)?;
+            return Ok(Started::Failed(text));
+        }
         let live = match self.live_of(&conversation_id) {
             Some(live) => live,
             None => match self.open(facade, &conversation, &run) {
@@ -433,6 +459,11 @@ impl Supervisor {
         }
         let attempt_seq = attempts + 1;
         let now = now_millis();
+        let owner = super::lease::local_owner();
+        let Some(lease_gen) = super::lease::claim(facade, run_id, &owner, super::lease::DEFAULT_LEASE_MS, now)? else {
+            drop(state);
+            return Ok(Started::Skipped);
+        };
         in_tx(facade, RUN, || {
             let mut attempt = facade.make_value(ATTEMPT)?;
             attempt.set("runId", Value::string(run_id));
@@ -465,6 +496,8 @@ impl Supervisor {
             attempt_seq,
         };
         state.target = Some(target.clone());
+        state.lease_gen = Some(lease_gen);
+        state.lease_renewed = Some(Instant::now());
         state.interrupt_at = None;
         drop(state);
         let sent = {
@@ -492,7 +525,13 @@ impl Supervisor {
                 Ok(Started::Sent { attempt_seq })
             }
             Err(DriverError::TurnActive) => {
-                lock(&live.state).target = None;
+                {
+                    let mut st = lock(&live.state);
+                    st.target = None;
+                    st.lease_gen = None;
+                    st.lease_renewed = None;
+                }
+                let _ = super::lease::release(facade, run_id, &owner, lease_gen);
                 requeue(facade, run_id, &conversation_id)?;
                 Ok(Started::Queued)
             }
@@ -506,7 +545,13 @@ impl Supervisor {
                         detail: Some(text.clone()),
                     },
                 )?;
-                lock(&live.state).target = None;
+                {
+                    let mut st = lock(&live.state);
+                    st.target = None;
+                    st.lease_gen = None;
+                    st.lease_renewed = None;
+                }
+                let _ = super::lease::release(facade, run_id, &owner, lease_gen);
                 Ok(Started::Failed(text))
             }
         }
@@ -928,6 +973,7 @@ impl Supervisor {
             let target = lock(&live.state).target.clone();
             let Some(event) = event else {
                 self.check_unresponsive(facade, live);
+                self.renew_lease(facade, live);
                 continue;
             };
             let exited = matches!(event, HarnessEvent::Exited { .. });
@@ -964,9 +1010,21 @@ impl Supervisor {
                 }
             }
             if ended {
-                let mut state = lock(&live.state);
-                state.target = None;
-                state.interrupt_at = None;
+                let released = {
+                    let mut state = lock(&live.state);
+                    let pair = state
+                        .target
+                        .as_ref()
+                        .map(|t| t.run_id.clone())
+                        .zip(state.lease_gen.take());
+                    state.target = None;
+                    state.lease_renewed = None;
+                    state.interrupt_at = None;
+                    pair
+                };
+                if let Some((run_id, lease_gen)) = released {
+                    let _ = super::lease::release(facade, &run_id, &super::lease::local_owner(), lease_gen);
+                }
             }
             if exited {
                 lock(&live.state).closed = true;
@@ -1024,11 +1082,16 @@ impl Supervisor {
                 detail: Some("unresponsive".into()),
             },
         );
-        {
+        let lease_gen = {
             let mut state = lock(&live.state);
             state.target = None;
+            state.lease_renewed = None;
             state.interrupt_at = None;
             state.closed = true;
+            state.lease_gen.take()
+        };
+        if let Some(lease_gen) = lease_gen {
+            let _ = super::lease::release(facade, &target.run_id, &super::lease::local_owner(), lease_gen);
         }
         lock(&self.live).remove(&live.conversation_id);
         if let Some(session) = live.session().take() {
@@ -1042,6 +1105,52 @@ impl Supervisor {
         );
         self.note_end();
         self.start_next(facade, &live.conversation_id);
+    }
+
+    /// Renew the active harness run's lease every 15 s; if another worker took over, stop the stale turn.
+    fn renew_lease(self: &Arc<Self>, facade: &EntityFacade, live: &Arc<Live>) {
+        let renew_every = Duration::from_millis(u64::try_from(super::lease::RENEW_MS).unwrap_or(15_000));
+        let (run_id, lease_gen) = {
+            let state = lock(&live.state);
+            let (Some(target), Some(gen)) = (&state.target, state.lease_gen) else {
+                return;
+            };
+            if state.lease_renewed.is_some_and(|t| t.elapsed() < renew_every) {
+                return;
+            }
+            (target.run_id.clone(), gen)
+        };
+        let owner = super::lease::local_owner();
+        match super::lease::renew(
+            facade,
+            &run_id,
+            &owner,
+            lease_gen,
+            super::lease::DEFAULT_LEASE_MS,
+            now_millis(),
+        ) {
+            Ok(true) => {
+                lock(&live.state).lease_renewed = Some(Instant::now());
+            }
+            Ok(false) => {
+                tracing::warn!(run_id = %run_id, lease_gen, "harness run lease lost: stopping stale turn");
+                {
+                    let mut state = lock(&live.state);
+                    state.target = None;
+                    state.lease_gen = None;
+                    state.lease_renewed = None;
+                    state.interrupt_at = None;
+                    state.closed = true;
+                }
+                lock(&self.live).remove(&live.conversation_id);
+                if let Some(session) = live.session().take() {
+                    session.stop();
+                }
+            }
+            Err(err) => {
+                tracing::warn!(run_id = %run_id, error = %err, "harness run lease renewal failed");
+            }
+        }
     }
 }
 
