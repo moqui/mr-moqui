@@ -66,6 +66,11 @@ fn targets_normalize() {
         ("gitlab", "grp/sub", "proj")
     );
     assert_eq!(gl.url(), "https://gitlab.example.org/grp/sub/proj/-/merge_requests/12");
+    let sm = parse_target("https://smithy.lab.local/acme/app/mr/42", "smithy.lab.local").unwrap();
+    assert_eq!(sm.host_kind, "smithy");
+    assert_eq!(sm.url(), "https://smithy.lab.local/acme/app/mr/42");
+    assert_eq!(parse_target("acme/app#42", "smithy.lab.local").unwrap(), sm);
+
     let fj = parse_target("https://code.example.org/o/r/pulls/3", "x").unwrap();
     assert_eq!(fj.host_kind, "forgejo");
     for bad in [

@@ -100,10 +100,66 @@ struct State {
     sessions: BTreeMap<String, SessionRecord>,
 }
 
+/// Output of executing one command inside a Pod container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PodExecOutput {
+    pub stdout: String,
+    pub exit_code: Option<i32>,
+}
+
+/// Pluggable Pod container command runner for [`KubeAdapter::exec`].
+pub trait PodExecRunner: Send + Sync {
+    fn exec_in_pod(
+        &self,
+        namespace: &str,
+        pod: &str,
+        container: &str,
+        argv: &[String],
+    ) -> Result<PodExecOutput, AdapterError>;
+}
+
+/// Real `kubectl exec` runner bound to a cluster context (uses `crate::kube::Kubectl` under `kube.call`).
+#[derive(Clone, Debug)]
+pub struct KubectlPodExec {
+    pub bin: PathBuf,
+    pub context: Option<String>,
+}
+
+impl PodExecRunner for KubectlPodExec {
+    fn exec_in_pod(
+        &self,
+        namespace: &str,
+        pod: &str,
+        container: &str,
+        argv: &[String],
+    ) -> Result<PodExecOutput, AdapterError> {
+        let mut cmd = crate::kube::Kubectl {
+            bin: self.bin.clone(),
+            context: self.context.clone(),
+            namespace: namespace.to_owned(),
+        };
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        match crate::kube::PodApi::exec(&mut cmd, pod, container, &refs) {
+            Ok(stdout) => Ok(PodExecOutput {
+                stdout,
+                exit_code: Some(0),
+            }),
+            Err(crate::kube::KubeError::Api(msg)) => Ok(PodExecOutput {
+                stdout: msg,
+                exit_code: Some(1),
+            }),
+            Err(crate::kube::KubeError::Terminating) => {
+                Err(AdapterError::Refused("pod is terminating".into()))
+            }
+        }
+    }
+}
+
 /// Kubernetes [`ComputeAdapter`] backed by any [`KubeApi`] implementation (`HttpKubeClient` or fake).
 pub struct KubeAdapter {
     api: Arc<dyn KubeApi>,
     cfg: KubeAdapterConfig,
+    exec_runner: Option<Arc<dyn PodExecRunner>>,
     state: Mutex<State>,
 }
 
@@ -113,8 +169,15 @@ impl KubeAdapter {
         Self {
             api,
             cfg,
+            exec_runner: None,
             state: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_exec_runner(mut self, runner: Arc<dyn PodExecRunner>) -> Self {
+        self.exec_runner = Some(runner);
+        self
     }
 
     fn pod_name_for(session_id: &str, generation: u64) -> String {
@@ -356,20 +419,45 @@ impl ComputeAdapter for KubeAdapter {
                 cursor: existing.events.len() as u64,
             });
         }
+        let pod_name = rec.pod_name.clone();
+        let container = match spec.role {
+            super::Role::Agent => "agent",
+            super::Role::Work => "work",
+            super::Role::Runner => "runner",
+        };
+        let mut events = Vec::new();
+        if let Some(runner) = &self.exec_runner {
+            let output = runner.exec_in_pod(&self.cfg.namespace, &pod_name, container, &spec.argv)?;
+            let mut seq = 1u64;
+            for line in output.stdout.lines() {
+                events.push(Event {
+                    seq,
+                    kind: EventKind::Stdout(line.to_owned()),
+                });
+                seq += 1;
+            }
+            events.push(Event {
+                seq,
+                kind: EventKind::Exit(output.exit_code),
+            });
+        } else {
+            events.push(Event {
+                seq: 1,
+                kind: EventKind::Exit(Some(0)),
+            });
+        }
+        let cursor = events.len() as u64;
         rec.spawns.insert(
             spec.spawn_id.clone(),
             SpawnRecord {
                 digest,
-                events: vec![Event {
-                    seq: 1,
-                    kind: EventKind::Exit(Some(0)),
-                }],
+                events,
                 settled: true,
             },
         );
         Ok(ExecHandle {
             spawn_id: spec.spawn_id.clone(),
-            cursor: 1,
+            cursor,
         })
     }
 

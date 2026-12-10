@@ -47,7 +47,7 @@ pub const PAGE_MAX: i64 = 100;
 /// A normalized pull request target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    /// `github`, `gitlab`, `forgejo`, `bitbucket` or `moqui`.
+    /// `smithy` (primary, D5), `gitlab`, `forgejo`, `bitbucket` or `github` (read-only external reference).
     pub host_kind: String,
     pub host: String,
     pub owner: String,
@@ -60,6 +60,7 @@ impl Target {
     #[must_use]
     pub fn url(&self) -> String {
         let path = match self.host_kind.as_str() {
+            "smithy" => "mr",
             "gitlab" => "-/merge_requests",
             "forgejo" => "pulls",
             "bitbucket" => "pull-requests",
@@ -108,7 +109,9 @@ impl PrRefusal {
 }
 
 fn host_kind(host: &str) -> &'static str {
-    if host == "github.com" || host.starts_with("github.") {
+    if host.contains("smithy") || host.contains("moqui") {
+        "smithy"
+    } else if host == "github.com" || host.starts_with("github.") {
         "github"
     } else if host.contains("gitlab") {
         "gitlab"
@@ -144,10 +147,10 @@ pub fn parse_target(text: &str, default_host: &str) -> Result<Target, PrRefusal>
     let host = parts.next().ok_or_else(bad)?.to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
     let parts: Vec<&str> = parts.collect();
-    // find the PR marker; GitLab groups can nest, so the repository is the part before it
+    // find the MR/PR marker; Smithy uses `mr`, GitLab groups can nest so the repo is the part before it
     let marker = parts
         .iter()
-        .position(|p| matches!(*p, "pull" | "pulls" | "pull-requests" | "merge_requests"))
+        .position(|p| matches!(*p, "mr" | "pull" | "pulls" | "pull-requests" | "merge_requests"))
         .ok_or_else(bad)?;
     let number: i64 = parts.get(marker + 1).ok_or_else(bad)?.parse().map_err(|_| bad())?;
     let path: Vec<&str> = parts[..marker].iter().copied().filter(|p| *p != "-").collect();
@@ -155,6 +158,7 @@ pub fn parse_target(text: &str, default_host: &str) -> Result<Target, PrRefusal>
         return Err(bad());
     }
     let kind = match parts[marker] {
+        "mr" => "smithy",
         "merge_requests" => "gitlab",
         "pull-requests" => "bitbucket",
         "pulls" => "forgejo",

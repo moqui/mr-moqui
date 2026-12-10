@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="Landing" type="rust" location="moqui_code::services::get_landing" transaction="ignore">
+        <description>Read one Agent Code landing request (plan 04, D5 Smithy).</description>
+        <in-parameters><parameter name="landingId" required="true"/></in-parameters>
+        <out-parameters><parameter name="landing" type="Map"/></out-parameters>
+    </service>
+
+    <service verb="cancel" noun="Landing" type="rust" location="moqui_code::services::cancel_landing" transaction="ignore">
+        <description>Cancel a pending landing request before publish begins.</description>
+        <in-parameters><parameter name="landingId" required="true"/></in-parameters>
+        <out-parameters><parameter name="cancelled" type="Boolean"/></out-parameters>
+    </service>
+
+    <service verb="link" noun="MergeRequest" type="rust" location="moqui_code::services::link_merge_request" transaction="ignore">
+        <description>Link a Smithy (or external read-only) MR/PR URL to a thread (plan 08 §8, D5).</description>
+        <in-parameters>
+            <parameter name="threadId" required="true"/>
+            <parameter name="target" required="true"/>
+            <parameter name="defaultHost"/>
+            <parameter name="source"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="linkSeq" type="Long"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="url"/>
+            <parameter name="hostKind"/>
+        </out-parameters>
+    </service>
+
+    <service verb="list" noun="MergeRequestLinks" type="rust" location="moqui_code::services::list_merge_request_links" transaction="ignore">
+        <description>List linked MRs/PRs on a thread.</description>
+        <in-parameters><parameter name="threadId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="links" type="List"/>
+            <parameter name="nextCursor" type="Long"/>
+        </out-parameters>
+    </service>
+
+    <service verb="list" noun="KillSwitches" type="rust" location="moqui_code::services::list_kill_switches" transaction="ignore">
+        <description>List active operational kill switches and current generation (plan 16 §1.3).</description>
+        <out-parameters>
+            <parameter name="generation" type="Long"/>
+            <parameter name="switches" type="List"/>
+        </out-parameters>
+    </service>
+
+    <service verb="set" noun="KillSwitch" type="rust" location="moqui_code::services::set_kill_switch" transaction="ignore">
+        <description>Set an operational kill switch (requires AgentCodeAdmin).</description>
+        <in-parameters>
+            <parameter name="scope" required="true"/>
+            <parameter name="scopeId"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters><parameter name="generation" type="Long"/></out-parameters>
+    </service>
+
+    <service verb="clear" noun="KillSwitch" type="rust" location="moqui_code::services::clear_kill_switch" transaction="ignore">
+        <description>Clear an operational kill switch (requires AgentCodeAdmin).</description>
+        <in-parameters>
+            <parameter name="scope" required="true"/>
+            <parameter name="scopeId"/>
+        </in-parameters>
+        <out-parameters><parameter name="generation" type="Long"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="RolloutStatus" type="rust" location="moqui_code::services::get_rollout_status" transaction="ignore">
+        <description>Read blue/green or canary rollout status (plan 16).</description>
+        <in-parameters><parameter name="rolloutId" required="true"/></in-parameters>
+        <out-parameters><parameter name="rollout" type="Map"/></out-parameters>
+    </service>
+
+    <service verb="export" noun="FocusCost" type="rust" location="moqui_code::services::export_focus_cost" transaction="ignore">
+        <description>Export one UTC day of FOCUS 1.4 cost rows (plan 18 §8, CO-FOCUS, AgentCodeAdmin).</description>
+        <in-parameters><parameter name="dayMillis"/></in-parameters>
+        <out-parameters>
+            <parameter name="rows" type="List"/>
+            <parameter name="faults" type="List"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="ClusterStatus" type="rust" location="moqui_code::services::get_cluster_status" transaction="ignore">
+        <description>Read live Kubernetes node inventory, UIDs, heavy slots, and general-purpose GPUs (D100).</description>
+        <in-parameters><parameter name="context"/></in-parameters>
+        <out-parameters><parameter name="nodes" type="List"/></out-parameters>
+    </service>
+
+    <service verb="bind" noun="DurableRun" type="rust" location="moqui_code::services::bind_durable_run_service"
+            transaction="ignore" allow-remote="false">
+        <description>Bind an AgentRun to a durable ServiceJobRun (DE-CUTOVER, internal only).</description>
+        <in-parameters>
+            <parameter name="runId" required="true"/>
+            <parameter name="originCell"/>
+            <parameter name="serviceName"/>
+            <parameter name="coordinatorDigest"/>
+            <parameter name="scope"/>
+            <parameter name="requestKey"/>
+            <parameter name="params" type="Map" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="jobRunId"/>
+            <parameter name="epoch"/>
+        </out-parameters>
+    </service>
+</services>

@@ -119,6 +119,64 @@ pub fn durable_job_run_id(facade: &EntityFacade, run_id: &str) -> Result<Option<
     Ok(text_of(&row, "durableJobRunId"))
 }
 
+/// Claim and drive one due durable run through `moqui_core::service::durable::Engine`, returning the settled
+/// `jobRunId` when work ran. Proves `DE1` replay safety across worker restarts.
+pub fn drive_one_durable_turn(
+    facade: &EntityFacade,
+    origin_cell: &str,
+    member_id: &str,
+    service_name: &str,
+    coordinator_digest: &str,
+    now_ms: i64,
+) -> Result<Option<String>, Error> {
+    use std::collections::HashSet;
+    use moqui_core::service::durable::{Fence, Settle, StepKind, StepRecord, StepState, LEASE_MS};
+
+    let mut store = EntityStore::new(facade.clone(), origin_cell);
+    store.set_clock(now_ms);
+    let mut digests = HashSet::new();
+    digests.insert(coordinator_digest.to_owned());
+    let claimed = store
+        .claim(member_id, &digests, LEASE_MS)
+        .map_err(|e| Error::new(format!("durable claim: {e:?}")))?;
+    let Some((run, steps)) = claimed else {
+        return Ok(None);
+    };
+    let fence = Fence {
+        job_run_id: run.job_run_id.clone(),
+        generation: run.generation,
+        member: member_id.to_owned(),
+    };
+    let has_turn_step = steps.iter().any(|s| s.step_id == "turn.dispatch");
+    if !has_turn_step {
+        let step = StepRecord {
+            seq: steps.len(),
+            step_id: "turn.dispatch".into(),
+            kind: StepKind::Value,
+            args_hash: canonical_hash(&serde_json::json!({
+                "service": service_name,
+                "businessKey": run.business_key,
+            })),
+            op_key: format!("{}:{}:turn.dispatch", origin_cell, run.job_run_id),
+            state: StepState::Resolved(serde_json::json!({ "dispatchedBy": member_id })),
+        };
+        store
+            .put_step(&fence, step, moqui_core::service::durable::Writes::default())
+            .map_err(|e| Error::new(format!("durable put_step: {e:?}")))?;
+    }
+    store
+        .settle(
+            &fence,
+            Settle::Done(serde_json::json!({
+                "runId": run.business_key,
+                "service": service_name,
+                "replayed": has_turn_step,
+            })),
+        )
+        .map_err(|e| Error::new(format!("durable settle: {e:?}")))?;
+    Ok(Some(run.job_run_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +241,29 @@ mod tests {
 
         // Legacy non-durable lease claim MUST refuse this run (zero dual execution).
         assert_eq!(lease::claim(&facade, "run-de1", "node-a", 60_000, now).unwrap(), None);
+
+        // Durable worker claims, journals `turn.dispatch`, and settles the run once.
+        let done_id = drive_one_durable_turn(
+            &facade,
+            "cell-lab",
+            "member-blue-0",
+            "org.moqui.code.AgentRunServices.run#AgentTurn",
+            "sha256:coord-v1",
+            now + 2_000,
+        )
+        .unwrap();
+        assert_eq!(done_id.as_deref(), Some(receipt.job_run_id.as_str()));
+
+        // No second claim once settled.
+        let again = drive_one_durable_turn(
+            &facade,
+            "cell-lab",
+            "member-green-0",
+            "org.moqui.code.AgentRunServices.run#AgentTurn",
+            "sha256:coord-v1",
+            now + 3_000,
+        )
+        .unwrap();
+        assert_eq!(again, None);
     }
 }

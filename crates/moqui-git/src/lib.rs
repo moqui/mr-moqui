@@ -54,6 +54,7 @@ pub(crate) mod merge;
 pub(crate) mod mirror;
 pub mod mirror_gate;
 pub(crate) mod ops;
+pub mod publish;
 pub(crate) mod reach;
 pub(crate) mod revwalk;
 pub(crate) mod rules;
