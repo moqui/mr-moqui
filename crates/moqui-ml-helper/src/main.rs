@@ -19,6 +19,8 @@
 use std::io::{Read, Write};
 
 fn main() {
+    // before anything starts a thread or a GPU runtime
+    moqui_ml_helper::hello::set_own_env();
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!(
             "moqui-ml-helper {} (revision {})",

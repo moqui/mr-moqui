@@ -65,3 +65,57 @@ fn auto_tries_the_vulkan_helper_for_auto_and_burn() {
     assert!(has_gpu(&hello(Some(true)), vulkan, false));
     assert!(!has_gpu(&hello(Some(false)), DeviceKind::Cuda(0), true));
 }
+
+/// plans/ML-Helper.md H7: which GPU helper `auto` takes by its hello. With `ml@engine` `auto`, a Vulkan helper of a
+/// discrete GPU that runs each session on its device's engine; not one from before (protocol version 1), which would
+/// run every session on candle; an older CUDA helper, candle's, still. With `candle` or `burn`, a helper of that
+/// engine.
+#[test]
+fn auto_takes_a_helper_by_its_hello() {
+    let hello = |engine: TensorEngine, kind: DeviceKind, protocol: (u32, u32)| {
+        let mut hello = Hello::new("1", engine);
+        hello.protocol = protocol;
+        hello.devices.push(moqui_ml_proto::message::DeviceInfo {
+            kind: kind.into(),
+            name: "a GPU".to_string(),
+            total_bytes: None,
+            free_bytes: None,
+            bf16: None,
+            integrated: matches!(kind, DeviceKind::Vulkan(_)).then_some(false),
+        });
+        hello
+    };
+    let (vulkan, cuda) = (DeviceKind::Vulkan(0), DeviceKind::Cuda(0));
+    let auto = EngineChoice {
+        engine: TensorEngine::Candle,
+        per_device: true,
+    };
+    let candle = EngineChoice {
+        engine: TensorEngine::Candle,
+        per_device: false,
+    };
+    let burn = EngineChoice {
+        engine: TensorEngine::Burn,
+        per_device: false,
+    };
+    let current = moqui_ml_proto::PROTOCOL;
+    assert_eq!(
+        passed_over(&hello(TensorEngine::Burn, vulkan, current), vulkan, auto),
+        None
+    );
+    let older = passed_over(&hello(TensorEngine::Burn, vulkan, (1, 1)), vulkan, auto);
+    assert!(
+        older.as_deref().is_some_and(|why| why.contains("older build")),
+        "{older:?}"
+    );
+    assert_eq!(
+        passed_over(&hello(TensorEngine::Candle, cuda, (1, 1)), cuda, auto),
+        None
+    );
+    assert_eq!(
+        passed_over(&hello(TensorEngine::Burn, vulkan, (1, 1)), vulkan, burn),
+        None
+    );
+    assert!(passed_over(&hello(TensorEngine::Burn, vulkan, current), vulkan, candle).is_some());
+    assert!(passed_over(&hello(TensorEngine::Candle, cuda, current), vulkan, auto).is_some());
+}

@@ -521,6 +521,30 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
     assert!(check_welcome(PROTOCOL.1 + 1).is_err());
 }
 
+/// plans/ML-Helper.md H7: a helper of version 2 runs each session on its device's engine; one of version 1 (from before
+/// it) still speaks, at version 1, and is taken to run every session on the configure's engine.
+#[test]
+fn a_helper_before_version_2_runs_every_session_on_one_engine() {
+    assert_eq!(PROTOCOL, (1, 2));
+    let current = Hello::new("0.0.1", TensorEngine::Burn);
+    assert_eq!(agree(&current), Ok(crate::PER_DEVICE));
+    assert!(runs_per_device(&current));
+    let older = Hello {
+        protocol: (1, 1),
+        ..current.clone()
+    };
+    assert_eq!(agree(&older), Ok(1));
+    assert!(!runs_per_device(&older));
+    // a helper this side refuses runs nothing
+    let newer = Hello {
+        protocol: (PROTOCOL.1 + 1, PROTOCOL.1 + 2),
+        ..current
+    };
+    assert!(!runs_per_device(&newer));
+    // the helper takes a version 1 server's welcome, whose configure has no per_device
+    assert_eq!(check_welcome(1), Ok(1));
+}
+
 /// A hello of another protocol is refused for its versions however the rest of it has changed: a device kind, an
 /// engine and fields this side does not know, a field gone, a field of another kind. At this side's version, a device
 /// or an engine it does not know reads as an open name (the server passes over it), and a hello whose fields do not

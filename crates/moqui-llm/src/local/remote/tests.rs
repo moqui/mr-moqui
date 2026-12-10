@@ -440,6 +440,37 @@ fn a_helpers_devices_say_where_weights_are_held() {
         Some("vulkan:0".to_string())
     );
     assert!(gpu_of(&vulkan, &candle, None, DeviceKind::Auto).is_none());
+    // a helper from before H7 (protocol version 1) runs every session on the configure's engine (candle for auto): its
+    // Vulkan GPU is not one a session opens, and its sessions' weights are candle's CPU's
+    let older = Hello {
+        protocol: (1, 1),
+        ..vulkan.clone()
+    };
+    assert!(per_device(&auto, Some(&vulkan)) && !per_device(&auto, Some(&older)));
+    assert!(per_device(&auto, None), "before a hello, as the conf says");
+    assert_eq!(
+        engine_on(&auto, None, DeviceKind::Vulkan(0), Some(&older)),
+        TensorEngine::Candle
+    );
+    assert!(gpu_of(&older, &auto, None, DeviceKind::Auto).is_none());
+    assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&older)), HeldOn::CandleCpu);
+    // device auto passes over an integrated GPU, as the helper's own auto does; named, it is taken
+    let mut integrated = vulkan.clone();
+    for device in &mut integrated.devices {
+        if device.kind.known() == Some(DeviceKind::Vulkan(0)) {
+            device.integrated = Some(true);
+        }
+    }
+    assert!(gpu_of(&integrated, &auto, None, DeviceKind::Auto).is_none());
+    assert!(gpu_of(&integrated, &burn, None, DeviceKind::Auto).is_none());
+    assert_eq!(
+        held_on(&auto, None, DeviceKind::Auto, Some(&integrated)),
+        HeldOn::CandleCpu
+    );
+    assert_eq!(
+        gpu_of(&integrated, &auto, None, DeviceKind::Vulkan(0)).map(|gpu| gpu.kind.name()),
+        Some("vulkan:0".to_string())
+    );
     // a fit with nothing loaded: past the memory, most of what is free, or within it
     let config = EngineConfig::default();
     let memory = Memory {

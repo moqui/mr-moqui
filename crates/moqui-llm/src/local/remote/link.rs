@@ -524,19 +524,22 @@ impl Layer for Wire {
         }
         if let Some(known) = hello.engine.known() {
             // with ml@engine auto each session takes its device's engine; named, every session runs on it
-            if !self.configure.engine.per_device
+            if !super::per_device(&self.configure.engine, Some(&hello))
                 && known != self.configure.engine.engine
                 && hello
                     .devices
                     .iter()
                     .any(|device| device.kind.known() != Some(moqui_ml_proto::types::DeviceKind::Cpu))
             {
+                let engine = self.configure.engine.engine;
+                let said = if self.configure.engine.per_device {
+                    format!("auto, which this helper of an older build runs as {engine}")
+                } else {
+                    engine.to_string()
+                };
                 tracing::info!(
-                    "{}: its GPU runs on {}, and ml@engine is {}: sessions run on {}'s devices",
+                    "{}: its GPU runs on {known}, and ml@engine is {said}: sessions run on {engine}'s devices",
                     self.link.label(),
-                    known,
-                    self.configure.engine.engine,
-                    self.configure.engine.engine
                 );
             }
         }

@@ -55,7 +55,7 @@ use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::device::BuiltWith;
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
-use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status};
+use moqui_ml_proto::message::{runs_per_device, Body, Configure, DeviceInfo, Envelope, Hello, Status};
 use moqui_ml_proto::types::{
     burn_gpu_note, runs_gpu, session_engine, Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel,
     Mode, ModelSpec, Request, Response, SessionError, TensorEngine,
@@ -817,7 +817,14 @@ pub fn engine_on(
         || BuiltWith::from_names::<&str>(&[]),
         |hello| BuiltWith::from_names(&hello.built_with),
     );
-    session_engine(config.engine, config.per_device, asked, kind, &built)
+    session_engine(config.engine, per_device(config, hello), asked, kind, &built)
+}
+
+/// Whether sessions run each on its device's engine: `ml@engine` `auto`, in a helper that does (its protocol version
+/// [`moqui_ml_proto::PER_DEVICE`] or later; one from before runs every session on `config`'s engine). Before a hello,
+/// as `config` says.
+pub fn per_device(config: &EngineConfig, hello: Option<&Hello>) -> bool {
+    config.per_device && hello.is_none_or(runs_per_device)
 }
 
 /// Where a session on `kind` holds its weights (its model asking `asked`), as `config` runs sessions in the helper
@@ -836,7 +843,8 @@ pub fn held_on(config: &EngineConfig, asked: Option<TensorEngine>, kind: DeviceK
 
 /// The GPU of `hello` a session on `kind` loads on (its model asking `asked`): the one named, or for `auto` the first
 /// GPU there whose session engine runs it ([`engine_on`]: with `ml@engine` `auto` every GPU the helper opened; with
-/// `candle` not Vulkan); none for the CPU or a GPU the hello does not name.
+/// `candle` not Vulkan) and that is not integrated (the helper's `auto` takes an integrated GPU only by name, as it can
+/// be slower than the CPU); none for the CPU or a GPU the hello does not name.
 fn gpu_of<'h>(
     hello: &'h Hello,
     config: &EngineConfig,
@@ -850,7 +858,11 @@ fn gpu_of<'h>(
     };
     match kind {
         DeviceKind::Cpu => None,
-        DeviceKind::Auto => hello.devices.iter().find(runs),
+        DeviceKind::Auto => hello
+            .devices
+            .iter()
+            .filter(|info| info.integrated != Some(true))
+            .find(runs),
         kind => hello
             .devices
             .iter()

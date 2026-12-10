@@ -252,6 +252,13 @@ pub fn agree(hello: &Hello) -> Result<u32, ProtoError> {
     agree_range(hello.protocol)
 }
 
+/// Whether the helper of `hello` runs each session on its device's engine when the configure asks it (`per_device`,
+/// `ml@engine` `auto`): at the version agreed, [`crate::PER_DEVICE`] or later. One before it runs every session on the
+/// configure's engine, and the server takes it so.
+pub fn runs_per_device(hello: &Hello) -> bool {
+    agree(hello).is_ok_and(|version| version >= crate::PER_DEVICE)
+}
+
 fn agree_range(theirs: (u32, u32)) -> Result<u32, ProtoError> {
     moqui_helper::proto::negotiate(PROTOCOL, theirs).ok_or(ProtoError::Version { ours: PROTOCOL, theirs })
 }
