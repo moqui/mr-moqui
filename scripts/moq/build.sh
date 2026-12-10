@@ -560,9 +560,12 @@ fn main() {
 
 # The binary for a package, built first so it is not stale; with --nobuild only when it is not there. With --nobuild
 # and no package option, the newer of the release and debug binaries. Which one is used goes to stderr, with a warning
-# when a Rust source, Cargo.toml or Cargo.lock under crates or runtime/components is newer than it.
+# when a Rust source, Cargo.toml or Cargo.lock under crates or runtime/components is newer than it. When it builds moqui
+# for a package with ml it builds the CPU ML helper beside it too (a cargo no-op when it is fresh), so ./moq run, test
+# and the rest never start a new moqui beside an old helper: unless MOQ_ML_HELPER=0, and always when ML_HELPER_NEEDED
+# (packaging, which puts the helper in).
 moqui_binary() {
-    local package=$1 bin newer
+    local package=$1 bin newer built=
     if [ -n "$OPT_NOBUILD" ] && [ -z "$OPT_PACKAGE" ]; then
         local release debug
         release=$(binary_path release)
@@ -574,11 +577,17 @@ moqui_binary() {
     bin=$(binary_path "$package")
     if [ -z "$OPT_NOBUILD" ]; then
         build_binary "$package"
+        built=1
     elif [ ! -x "$bin" ]; then
         info "$(rel "$bin") is not built, building it" >&2
         build_binary "$package"
+        built=1
     else
         ensure_vault_wasm soft
+    fi
+    if [ -n "$built" ] && package_has_ml "$package" &&
+        { [ "${MOQ_ML_HELPER:-}" != 0 ] || [ -n "${ML_HELPER_NEEDED:-}" ]; }; then
+        build_ml_helper "$package"
     fi
     if [ ! -x "$bin" ] && ! dry_run; then
         die "$(rel "$bin") is not there after the build"
@@ -1091,23 +1100,52 @@ ml_version_newer() {
     [ "$a_major" -gt "$b_major" ] || { [ "$a_major" -eq "$b_major" ] && [ "$a_minor" -gt "$b_minor" ]; }
 }
 
-# What the CUDA helper's build needs, said before cargo runs (docs/Build-Test.md, A CUDA build): nvcc (NVCC, else on
-# the PATH), whose toolkit version is printed with the driver's CUDA version (nvidia-smi), and a toolkit no newer than
-# the driver, whose PTX the driver would refuse. Prints the toolkit's version line, for the build's stamp.
+# The nvcc candle's kernels build with, found as cudaforge (candle-kernels' build) finds it: NVCC when it names a file,
+# nvcc on the PATH, CUDA_HOME/bin/nvcc, CUDA_PATH/bin/nvcc.exe, then the usual install directories (MOQ_TEST_CUDA_DIRS
+# in their place for moq's own tests). Nothing when there is none.
+ml_helper_find_nvcc() {
+    local dir exe=nvcc
+    ! moq_on_windows || exe=nvcc.exe
+    if [ -n "${NVCC:-}" ] && [ -f "$NVCC" ]; then
+        printf '%s\n' "$NVCC"
+        return 0
+    fi
+    command -v nvcc 2>/dev/null && return 0
+    if [ -n "${CUDA_HOME:-}" ] && [ -f "$CUDA_HOME/bin/nvcc" ]; then
+        printf '%s\n' "$CUDA_HOME/bin/nvcc"
+        return 0
+    fi
+    if [ -n "${CUDA_PATH:-}" ] && [ -f "$CUDA_PATH/bin/nvcc.exe" ]; then
+        printf '%s\n' "$CUDA_PATH/bin/nvcc.exe"
+        return 0
+    fi
+    for dir in ${MOQ_TEST_CUDA_DIRS-/usr/local/cuda /opt/cuda /usr/lib/cuda /usr}; do
+        if [ -f "$dir/bin/$exe" ]; then
+            printf '%s\n' "$dir/bin/$exe"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# What the CUDA helper's build needs, said before cargo runs (docs/Build-Test.md, A CUDA build): the nvcc cudaforge will
+# take (ml_helper_find_nvcc), whose toolkit version is printed with the driver's CUDA version (nvidia-smi), and a
+# toolkit no newer than the driver, whose PTX the driver would refuse. Prints the toolkit's version, for the build's
+# stamp: the same toolkit found by another path is the same build.
 ml_helper_cuda_check() {
-    local nvcc=${NVCC:-nvcc} toolkit driver
-    command -v "$nvcc" >/dev/null 2>&1 ||
-        die "--ml-helper cuda needs the CUDA toolkit's nvcc on the PATH (or NVCC naming it), one no newer than the driver's CUDA: PATH=/usr/local/cuda-<version>/bin:\$PATH ./moq build --ml-helper cuda (docs/Build-Test.md, A CUDA build)"
+    local nvcc toolkit driver
+    nvcc=$(ml_helper_find_nvcc) ||
+        die "--ml-helper cuda needs the CUDA toolkit's nvcc, one no newer than the driver's CUDA, found as candle's build finds it: NVCC, the PATH, CUDA_HOME/bin, then /usr/local/cuda/bin: PATH=/usr/local/cuda-<version>/bin:\$PATH ./moq build --ml-helper cuda (docs/Build-Test.md, A CUDA build)"
     toolkit=$("$nvcc" --version 2>/dev/null | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
     [ -n "$toolkit" ] || die "could not read the CUDA toolkit's version from $nvcc --version"
     driver=$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
-    info "CUDA toolkit $toolkit ($(command -v "$nvcc")); the driver's CUDA ${driver:-unknown (no nvidia-smi)}" >&2
+    info "CUDA toolkit $toolkit ($nvcc); the driver's CUDA ${driver:-unknown (no nvidia-smi)}" >&2
     if [ -z "$driver" ]; then
         warn "no nvidia-smi answered: the toolkit is not checked against a driver; its PTX needs a driver of CUDA $toolkit or newer, and with no GPU here candle needs CUDA_COMPUTE_CAP (such as 120) for the one it runs on"
     elif ml_version_newer "$toolkit" "$driver"; then
-        die "the CUDA toolkit ($toolkit, $(command -v "$nvcc")) is newer than the driver's CUDA ($driver), which refuses its PTX (CUDA_ERROR_UNSUPPORTED_PTX_VERSION): put a toolkit no newer than $driver first on the PATH (PATH=/usr/local/cuda-$driver/bin:\$PATH, where it is installed) or update the driver (docs/Build-Test.md, A CUDA build)"
+        die "the CUDA toolkit ($toolkit, $nvcc) is newer than the driver's CUDA ($driver), which refuses its PTX (CUDA_ERROR_UNSUPPORTED_PTX_VERSION): put a toolkit no newer than $driver first on the PATH (PATH=/usr/local/cuda-$driver/bin:\$PATH, where it is installed) or update the driver (docs/Build-Test.md, A CUDA build)"
     fi
-    printf '%s %s\n' "$(command -v "$nvcc")" "$toolkit"
+    printf '%s\n' "$toolkit"
 }
 
 # Whether this machine has a Vulkan loader, which the Vulkan helper loads at run time (its build does not need one):
@@ -1169,7 +1207,8 @@ build_ml_helper_gpu() {
     # candle compiles its kernels with nvcc in candle-kernels' build script, which cargo does not run again when only
     # the toolkit changed: its output is cleaned when the toolkit is not the one the last build of this profile used
     used=$target_dir/nvcc-used-$profile
-    if [ -n "$stamp" ] && [ -f "$used" ] && [ "$(cat "$used" 2>/dev/null)" != "$stamp" ]; then
+    # (the stamp's last word: one of an earlier moq also named nvcc's path)
+    if [ -n "$stamp" ] && [ -f "$used" ] && [ "$(awk '{ print $NF }' "$used" 2>/dev/null)" != "$stamp" ]; then
         info "The CUDA toolkit changed since the last CUDA helper build ($(cat "$used")): cleaning candle-kernels" >&2
         run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" -p candle-kernels >&2 ||
             warn "could not clean candle-kernels in $(rel "$target_dir"); kernels of the old toolkit may be linked"
@@ -1195,17 +1234,39 @@ build_ml_helper_gpu() {
     info "The $kind ML helper is at $(rel "$dest")" >&2
 }
 
-# The CPU helper beside the package $1's moqui, for packaging (./moq archive, the desktop bundle, the images): built
-# first unless --nobuild (OPT_NOBUILD) and it is there; its path. Nothing for a package without ml.
-ml_helper_for_package() {
-    local package=$1 helper
-    package_has_ml "$package" || return 0
-    helper=$ROOT/target/$(package_dir "$package")/$(ml_helper_name cpu)
-    if [ -z "${OPT_NOBUILD:-}" ] || [ ! -f "$helper" ]; then
-        need_cargo >&2
-        build_ml_helper "$package"
-    fi
+# The CPU helper beside the moqui binary $1 (moqui_binary's, which built it with moqui unless --nobuild), for packaging
+# (./moq archive, the desktop bundle): its path, nothing when the package of $1's directory has no ml. One that is not
+# there is refused, never built here: under --nobuild nothing is built, and the helper has to be the one built with
+# that moqui, in its directory, not another package's.
+ml_helper_beside() {
+    local bin=$1 helper
+    package_has_ml "$(basename "$(dirname "$bin")")" || return 0
+    helper=$(dirname "$bin")/$(ml_helper_name cpu)
+    dry_run || [ -f "$helper" ] ||
+        die "there is no ML helper beside $(rel "$bin") ($(rel "$helper")), which a package with the built-in engine carries: build them together (./moq build$([ "$(basename "$(dirname "$bin")")" = release ] || printf ' --%s' "$(basename "$(dirname "$bin")")"), without --no-ml-helper), or drop --nobuild"
     printf '%s\n' "$helper"
+}
+
+# The ML helpers beside the package $1's moqui that this build did not make ($2, the names it made, space separated)
+# and that are older than moqui: a warning for each, since ml@helper auto takes a GPU helper over the CPU one and a
+# helper of an older build than the server says so at its hello (docs/Build-Test.md, The ML helpers). User-built GPU
+# helpers are not removed.
+ml_helper_warn_stale() {
+    local package=$1 made=$2 bin kind name helper how
+    bin=$(binary_path "$package")
+    dry_run || [ ! -f "$bin" ] || {
+        for kind in cpu cuda vulkan; do
+            name=$(ml_helper_name "$kind")
+            helper=$(dirname "$bin")/$name
+            case " $made " in *" $name "*) continue ;; esac
+            [ -f "$helper" ] && [ "$bin" -nt "$helper" ] || continue
+            case $kind in
+                cpu) how="./moq build without --no-ml-helper" ;;
+                *) how="./moq build --ml-helper $kind" ;;
+            esac
+            warn "$(rel "$helper") is older than $(rel "$bin") and was not built now: rebuild it ($how) or remove it"
+        done
+    }
 }
 
 # Add the GPU helpers named in $1 (cuda, vulkan, or both with a comma) to ML_HELPER_GPUS, each once.
@@ -1280,12 +1341,16 @@ task_build() {
     build_binary "$package" ${cargo_args[@]+"${cargo_args[@]}"}
     # the engine's helpers beside moqui, in its profile (plans/ML-Helper.md H-5): the CPU one for a package with ml, and
     # the GPU ones asked for
+    local made=''
     if [ "$ml_helper" != 0 ] && package_has_ml "$package"; then
         build_ml_helper "$package" ${cargo_args[@]+"${cargo_args[@]}"}
+        made=$(ml_helper_name cpu)
     fi
     for kind in $ML_HELPER_GPUS; do
         build_ml_helper_gpu "$package" "$kind" ${cargo_args[@]+"${cargo_args[@]}"}
+        made="$made $(ml_helper_name "$kind")"
     done
+    ml_helper_warn_stale "$package" "$made"
     case $gpl_helper in
         1) build_gpl_helper "${OPT_PACKAGE:-release}" explicit ;;
         '') ! package_has_mesh "${OPT_PACKAGE:-release}" || build_gpl_helper "${OPT_PACKAGE:-release}" '' ;;
@@ -1348,9 +1413,15 @@ server's features. A failure stops the build; --no-ml-helper (or MOQ_ML_HELPER=0
 helpers too, each in a target directory of its own (target/ml-helper-cuda, target/ml-helper-vulkan)
 and linked beside moqui as moqui-ml-helper-cuda (candle's CUDA) and moqui-ml-helper-vulkan (Burn's
 Vulkan), which ml@helper auto takes when their GPU works (docs/Build-Test.md, The ML helpers). The
-CUDA build needs nvcc on the PATH and refuses a toolkit newer than the driver's CUDA (nvidia-smi):
+CUDA build needs nvcc, found as candle's build finds it (NVCC, the PATH, CUDA_HOME/bin, then
+/usr/local/cuda/bin), and refuses a toolkit newer than the driver's CUDA (nvidia-smi):
   PATH=/usr/local/cuda-13.1/bin:\$PATH ./moq build --ml-helper cuda
   ./moq build --ml-helper vulkan
+A helper beside moqui that this build did not make and that is older than moqui is named in a
+warning (a GPU one from an earlier --ml-helper, or the CPU one with --no-ml-helper), with how to
+rebuild it; it is not removed. ./moq run, test and the other tasks that build moqui build the CPU
+helper with it (not with --nobuild or MOQ_ML_HELPER=0), and the server warns at the helper's hello
+when it is of another build.
 
 A build for distribution also strips psql from the bundled Postgres first; see README.md
 (scripts/pg-payload.sh strip, then check).

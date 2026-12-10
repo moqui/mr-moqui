@@ -79,8 +79,7 @@ Contents
             printf '  docs/Run-Deploy.md, Optional services).'
         fi)
 EOF
-        if [ -n "$secrets" ]; then
-            if [ -n "${ARCHIVE_ML_HELPER:-}" ]; then
+        if [ -n "${ARCHIVE_ML_HELPER:-}" ]; then
             cat <<EOF
 
   $(basename "$ARCHIVE_ML_HELPER") is the built-in engine's program (local models), which moqui starts
@@ -88,7 +87,8 @@ EOF
   separately (docs/ai/Built-In-Models.md, The helper process).
 EOF
         fi
-        cat <<EOF
+        if [ -n "$secrets" ]; then
+            cat <<EOF
 
   .env holds the generated secrets of this instance, among them the key of the database's
   encrypted fields. Keep it with the database, and keep this archive private.
@@ -162,9 +162,11 @@ archive_binary() {
     ensure_js
     ensure_vault_wasm
     js_report_fonts || return 1
-    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    # moqui built with its CPU ML helper beside it (ML_HELPER_NEEDED), or under --nobuild the newer binary: the helper is
+    # the one in its directory
+    bin=$(ML_HELPER_NEEDED=1 moqui_binary "${OPT_PACKAGE:-release}") || exit 1
     if [ -n "$helper_out" ]; then
-        helper=$(ml_helper_for_package "${OPT_PACKAGE:-release}") || exit 1
+        helper=$(ml_helper_beside "$bin") || exit 1
     fi
     if dry_run; then
         show_cmd gzip -9 -c "$bin" ">" "$out"
@@ -314,9 +316,10 @@ task_archive() {
     ensure_vault_wasm
     js_report_fonts || return 1
     local bin
-    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
-    # the built-in engine's program beside moqui, for a package with ml (plans/ML-Helper.md H-5): built first, as moqui is
-    ARCHIVE_ML_HELPER=$(ml_helper_for_package "${OPT_PACKAGE:-release}") || exit 1
+    bin=$(ML_HELPER_NEEDED=1 moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    # the built-in engine's program, for a package with ml (plans/ML-Helper.md H-5): the one beside that moqui, which
+    # moqui_binary built with it (under --nobuild, the debug binary's when that is the newer)
+    ARCHIVE_ML_HELPER=$(ml_helper_beside "$bin") || exit 1
 
     # The archive's own files take the place of runtime entries with their names.
     local entry base
@@ -482,8 +485,9 @@ without .zip or .tgz. That directory is a runtime directory with the binary in i
   moqui           the binary of the package asked for (the Maximal package unless --lite, --debug
                   or --enterprise)
   moqui-ml-helper the built-in engine's program (local models), built beside moqui by ./moq build,
-                  in every package but Lite; the GPU helpers (./moq build --ml-helper) are not
-                  put in
+                  in every package but Lite: the one in the binary's directory (with --nobuild, the
+                  debug one when the debug binary is taken), refused when it is not there; the GPU
+                  helpers (./moq build --ml-helper) are not put in
   MoquiConf.xml   the instance conf, merged over the framework defaults: a copy of
                   conf/MoquiProductionConf.xml, or the --conf file
   README.txt      how to run it, the package, and what went in

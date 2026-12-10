@@ -405,7 +405,19 @@ cuda_stubs() {
 cuda_stubs 13.1
 cuda_stubs 13.0
 cuda_stubs 13.3
-check "build --ml-helper cuda needs nvcc" 1 'needs the CUDA toolkit.s nvcc' -- env NVCC="$FIX/no-nvcc" MOQ_DRY_RUN=1 "$M" build --ml-helper cuda
+# the PATH without any directory that has an nvcc, so the lookup's later places are the ones tried
+nonvcc_path=
+for dir in $(printf '%s\n' "$PATH" | tr ':' ' '); do
+    [ -e "$dir/nvcc" ] || nonvcc_path=${nonvcc_path:+$nonvcc_path:}$dir
+done
+check "build --ml-helper cuda needs nvcc" 1 'needs the CUDA toolkit.s nvcc' -- \
+    env -u CUDA_HOME -u CUDA_PATH NVCC="$FIX/no-nvcc" MOQ_TEST_CUDA_DIRS= PATH="$nonvcc_path" MOQ_DRY_RUN=1 "$M" build --ml-helper cuda
+check "build --ml-helper cuda finds nvcc in CUDA_HOME, as candle's build does" 0 "CUDA toolkit 13\.1 \($FIX/cuda-13\.1/bin/nvcc\)" -- \
+    mlh env -u NVCC -u CUDA_PATH CUDA_HOME="$FIX/cuda-13.1" MOQ_TEST_CUDA_DIRS= PATH="$nonvcc_path" "$M" build --ml-helper cuda
+check "build --ml-helper cuda finds nvcc in the usual directories" 0 "CUDA toolkit 13\.0 \($FIX/cuda-13\.0/bin/nvcc\)" -- \
+    mlh env -u NVCC -u CUDA_HOME -u CUDA_PATH MOQ_TEST_CUDA_DIRS="$FIX/no-cuda $FIX/cuda-13.0" PATH="$nonvcc_path" "$M" build --ml-helper cuda
+check "build --ml-helper cuda takes NVCC first" 0 "CUDA toolkit 13\.0 \($FIX/cuda-13\.0/bin/nvcc\)" -- \
+    mlh env NVCC="$FIX/cuda-13.0/bin/nvcc" PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
 check "build --ml-helper cuda says the toolkit and the driver" 0 'CUDA toolkit 13\.1 .*the driver.s CUDA 13\.2' -- \
     mlh env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
 check "build --ml-helper cuda builds it in its own target" 0 \
@@ -431,7 +443,60 @@ check "another toolkit cleans candle's kernels" 0 'cleaning candle-kernels' -- \
 check "cargo cleaned candle's kernels in the CUDA helper's target" 0 \
     "cargo: clean --profile release --target-dir $R/target/ml-helper-cuda -p candle-kernels" -- cat "$R/cargo.log"
 lacks "the same toolkit cleans nothing" 'cleaning candle-kernels' -- env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
-rm -rf "$R/target/ml-helper-cuda" "$R/target/release/moqui-ml-helper-cuda" "$R/cargo.log"
+check "the CUDA helper's stamp is the toolkit's version alone" 0 '^13\.0$' -- cat "$R/target/ml-helper-cuda/nvcc-used-release"
+mkdir -p "$FIX/cuda-other"
+cp -R "$FIX/cuda-13.0/bin" "$FIX/cuda-other/bin"
+lacks "the same toolkit by another path cleans nothing" 'cleaning candle-kernels' -- \
+    env PATH="$FIX/cuda-other/bin:$PATH" "$M" build --ml-helper cuda
+printf '%s 13.0\n' "$FIX/cuda-13.0/bin/nvcc" >"$R/target/ml-helper-cuda/nvcc-used-release"
+lacks "an earlier moq's stamp of the same toolkit cleans nothing" 'cleaning candle-kernels' -- \
+    env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
+rm -rf "$R/target/ml-helper-cuda" "$R/target/release/moqui-ml-helper-cuda" "$R/cargo.log" "$FIX/cuda-other"
+# helpers beside moqui that a build did not make and that are older than moqui are named; a GPU one is not removed
+touch -t 200001010000 "$R/target/release/moqui-ml-helper"
+check "build --no-ml-helper names the older CPU helper" 0 \
+    'target/release/moqui-ml-helper is older than target/release/moqui and was not built now: rebuild it \(./moq build without --no-ml-helper\)' -- \
+    env MOQ_ML_HELPER= "$M" build --no-ml-helper
+lacks "a build that makes the CPU helper does not name it" 'moqui-ml-helper is older' -- env MOQ_ML_HELPER= "$M" build
+printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-cuda"
+touch -t 200001010000 "$R/target/release/moqui-ml-helper-cuda"
+check "build names an older GPU helper and how to rebuild it" 0 \
+    'target/release/moqui-ml-helper-cuda is older than target/release/moqui .*\(./moq build --ml-helper cuda\) or remove it' -- \
+    env MOQ_ML_HELPER= "$M" build
+check "the older GPU helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-cuda"
+lacks "a dry run names no helper" 'is older than' -- mlh "$M" build
+rm -f "$R/target/release/moqui-ml-helper-cuda"
+# run, test and the rest build the CPU helper with moqui (not with --nobuild or MOQ_ML_HELPER=0)
+check "run builds the ML helper with moqui" 0 'cargo build --profile release -p moqui-ml-helper$' -- mlh "$M" run
+check "run --debug builds a debug ML helper" 0 'cargo build --profile dev -p moqui-ml-helper$' -- mlh "$M" run --debug
+lacks "run --nobuild builds no ML helper" 'moqui-ml-helper' -- mlh "$M" run --nobuild
+lacks "run --lite builds no ML helper" 'moqui-ml-helper' -- mlh "$M" run --lite
+lacks "MOQ_ML_HELPER=0 run builds no ML helper" 'moqui-ml-helper' -- env MOQ_ML_HELPER=0 MOQ_DRY_RUN=1 "$M" run
+# the desktop bundle's helper: moqui-ml-helper-<triple>, .exe for a Windows triple, the one beside the release moqui
+mkdir -p "$FIX/rustc-win"
+printf '#!/bin/sh\necho "host: x86_64-pc-windows-msvc"\n' >"$FIX/rustc-win/rustc"
+chmod +x "$FIX/rustc-win/rustc"
+# moq's own functions, run alone: the scripts sourced as moq sources them, with this fixture as the root
+cat >"$FIX/moq-fn.sh" <<'EOF'
+ROOT=$1
+RUNTIME_DIR=$1/runtime
+shift
+for part in core build desktop; do . "$ROOT/scripts/moq/$part.sh" || exit 1; done
+"$@"
+EOF
+check "the desktop bundle stages the ML helper by its triple, .exe on Windows" 0 '' -- \
+    env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
+check "the staged ML helper is the release moqui's" 0 '' -- \
+    cmp "$FIX/desktop-bin/moqui-ml-helper-x86_64-pc-windows-msvc.exe" "$R/target/release/moqui-ml-helper"
+check "the desktop helper's name on Linux" 0 '^moqui-ml-helper-x86_64-unknown-linux-gnu$' -- \
+    bash "$FIX/moq-fn.sh" "$R" desktop_ml_helper_name x86_64-unknown-linux-gnu
+check "the desktop helper's name on macOS" 0 '^moqui-ml-helper-aarch64-apple-darwin$' -- \
+    bash "$FIX/moq-fn.sh" "$R" desktop_ml_helper_name aarch64-apple-darwin
+mv "$R/target/release/moqui-ml-helper" "$FIX/mlh.keep"
+check "the desktop bundle refuses a missing ML helper" 1 'no ML helper beside target/release/moqui' -- \
+    env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
+mv "$FIX/mlh.keep" "$R/target/release/moqui-ml-helper"
+rm -rf "$FIX/desktop-bin"
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \
@@ -1713,6 +1778,26 @@ if have zip && have unzip && have tar && have gzip; then
     for unwanted in clean/db clean/.env opensearch/data; do
         lacks "archive --no-data leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
     done
+    check "archive --no-data readme names the ML helper" 0 'moqui-ml-helper is the built-in engine.s program' -- \
+        unzip -p "$O/clean.zip" clean/README.txt
+    lacks "archive --no-data readme has no .env paragraph" '\.env holds' -- unzip -p "$O/clean.zip" clean/README.txt
+    # --nobuild with a newer debug binary: the helper beside it, never the release one, and nothing built
+    mkdir -p "$R/target/debug"
+    cp "$R/target/release/moqui.keep" "$R/target/debug/moqui"
+    touch "$R/target/debug/moqui"
+    : >"$R/cargo.log"
+    check "archive --nobuild refuses a debug binary with no ML helper beside it" 1 \
+        'no ML helper beside target/debug/moqui \(target/debug/moqui-ml-helper\).*--debug' -- \
+        "$M" archive --nobuild "$O/nb.zip"
+    lacks "archive --nobuild builds no ML helper" 'moqui-ml-helper' -- cat "$R/cargo.log"
+    printf '#!/bin/sh\necho debug ml helper\n' >"$R/target/debug/moqui-ml-helper"
+    chmod +x "$R/target/debug/moqui-ml-helper"
+    check "archive --nobuild takes the debug binary's ML helper" 0 'debug ml helper' -- \
+        sh -c "'$M' archive --nobuild '$O/nb.zip' && unzip -p '$O/nb.zip' nb/moqui-ml-helper"
+    check "archive --binary --nobuild takes the debug binary's ML helper" 0 'debug ml helper' -- \
+        sh -c "mkdir -p '$O/nbbin' && '$M' archive --binary --nobuild '$O/nbbin/nb.gz' && gzip -dc '$O/nbbin/nb-ml-helper.gz'"
+    lacks "archive --nobuild built no ML helper" 'moqui-ml-helper' -- cat "$R/cargo.log"
+    rm -rf "$R/target/debug" "$O/nbbin" "$O/nb.zip"
     check "archive refuses inside runtime" 1 'is inside runtime' -- "$M" archive "$R/runtime/x.zip"
     ln -s "$R" "$FIX/root-link"
     check "archive refuses inside runtime through a symlink" 1 'is inside runtime' -- "$M" archive "$FIX/root-link/runtime/x.zip"

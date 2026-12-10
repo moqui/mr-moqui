@@ -172,6 +172,11 @@ task_desktop() {
     if [ "$command" = dev ] && [ "$(uname -s)" = Linux ]; then
         desktop_dev_sandbox "$app" "$release" ${cargo_args[@]+"${cargo_args[@]}"}
     fi
+    if [ "$command" = dev ] && [ "${MOQ_ML_HELPER:-}" != 0 ]; then
+        # the CPU ML helper beside the dev app's executable (target/debug, or target/release with --release), where its
+        # node looks for it to run local models: a cargo no-op when it is fresh (MOQ_ML_HELPER=0 skips it)
+        build_ml_helper "$([ -n "$release" ] && echo release || echo debug)" ${cargo_args[@]+"${cargo_args[@]}"}
+    fi
     (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
     if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
@@ -727,27 +732,36 @@ stage_desktop_notices() {
 # The moqui binary a bundled desktop app runs as its sidecar node (crates/moqui-desktop/src/node/sidecar.rs), in $1 as
 # moqui-<host triple>, the name bundle.externalBin looks for; the bundle puts it beside the app's executable as moqui,
 # and the .deb installs it as /usr/bin/moqui.
-# It is the Maximal package's binary, the package the app links, built first so it is not stale.
+# It is the Maximal package's binary, the package the app links, built first so it is not stale, with the CPU ML helper
+# beside it (stage_desktop_ml_helper).
 stage_desktop_sidecar() {
     local stage=$1 bin triple
-    bin=$(moqui_binary release) || exit 1
+    bin=$(ML_HELPER_NEEDED=1 moqui_binary release) || exit 1
     triple=$(rustc -vV | sed -n 's/^host: //p')
     [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     run_cmd cp "$bin" "$stage/moqui-$triple" || die "could not stage $(rel "$bin") for the bundle"
 }
 
-# The ML helper (the Maximal package's CPU helper, built first so it is not stale; Metal and Accelerate on macOS) in $1
-# as moqui-ml-helper-<host triple>, the name bundle.externalBin looks for, so the bundle puts it beside the app's
-# executable and the sidecar moqui: the node in either runs the built-in engine in it, found beside its executable.
+# The ML helper (the Maximal package's CPU helper, built with the sidecar by stage_desktop_sidecar; Metal and Accelerate
+# on macOS) in $1 as moqui-ml-helper-<host triple> (.exe on Windows), the name bundle.externalBin looks for, so the
+# bundle puts it beside the app's executable and the sidecar moqui: the node in either runs the built-in engine in it,
+# found beside its executable.
 stage_desktop_ml_helper() {
-    local stage=$1 helper triple suffix=''
-    helper=$(ml_helper_for_package release) || exit 1
+    local stage=$1 helper triple
+    helper=$(ml_helper_beside "$(binary_path release)") || exit 1
     triple=$(rustc -vV | sed -n 's/^host: //p')
     [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
-    ! moq_on_windows || suffix=.exe
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
-    run_cmd cp "$helper" "$stage/moqui-ml-helper-$triple$suffix" || die "could not stage $(rel "$helper") for the bundle"
+    run_cmd cp "$helper" "$stage/$(desktop_ml_helper_name "$triple")" || die "could not stage $(rel "$helper") for the bundle"
+}
+
+# The helper's name in the bundle's staging for the target triple $1: moqui-ml-helper-<triple>, .exe for Windows.
+desktop_ml_helper_name() {
+    case $1 in
+        *-windows-*) printf 'moqui-ml-helper-%s.exe\n' "$1" ;;
+        *) printf 'moqui-ml-helper-%s\n' "$1" ;;
+    esac
 }
 
 # The GPL helper (the Maximal package's, ./moq build --gpl-helper) in $1 as mr-gpl-helper-<host triple>, the name
@@ -969,7 +983,8 @@ configurations 1 and 2). With MOQUI_DESKTOP_NODE=client, or the tray's client it
 the app is a client of a remote server, with its bundled shell in crates/moqui-desktop/shell
 (configuration 3), whose files build stages in the bundle too. dev's sidecar is target/release/moqui, else target/debug/moqui (./moq build);
 build puts the Maximal binary in the bundle, with the built-in engine's CPU helper, moqui-ml-helper
-(Metal on a Mac), beside it and the app. It first writes target/moqui-app, the crate that links
+(Metal on a Mac), beside it and the app; dev builds that helper beside the dev app in target/debug
+(target/release with --release), unless MOQ_ML_HELPER=0. It first writes target/moqui-app, the crate that links
 the framework and the component crates, which the app depends on. It needs the Tauri CLI of the same
 version, from cargo:
 
