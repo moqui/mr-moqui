@@ -432,7 +432,7 @@ test('a tree move confirmation names the row and both parents, and cancellation 
     }finally{moqui.confirmAction=saved}
 });
 
-// F3 (plans/MR-Upgrade-Framework.md): the row keys of a list, on a focused row only and last of all the keys. The rows are a
+// F3 (plans/archive/MR-Upgrade-Framework.md): the row keys of a list, on a focused row only and last of all the keys. The rows are a
 // roving tabindex; Up/Down and j/k move, Home/End, Enter opens the row-open-field's link (else the first to another screen),
 // e edits (its field, else its dialog), Space selects, f goes to the find; the peek pane follows a row moved.
 test("a list's row keys move, open, edit, select and find on a focused row, after every other key and never in a field", () => {
@@ -571,7 +571,7 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
     }
 });
 
-// Round 2 (plans/MR-Upgrade-Framework.md): in a grid (role="grid", as the macros write the lists) the row the keys act on is
+// Round 2 (plans/archive/MR-Upgrade-Framework.md): in a grid (role="grid", as the macros write the lists) the row the keys act on is
 // aria-selected and the others are not, as the focus moves and after a list draws its rows again; Enter on a row with nothing to
 // open or edit says so.
 test("a grid's current row is aria-selected as the focus moves, and Enter on a row with nothing to open says so", () => {

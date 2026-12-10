@@ -1002,6 +1002,18 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:enumeration value="right"/>
             </xs:restriction></xs:simpleType>
         </xs:attribute>
+        <xs:attribute name="priority" type="xs:positiveInteger"><xs:annotation><xs:documentation>
+            For form-list only: how long the browser client keeps this field's column as the list narrows (columns chosen
+            by width, docs/ui/Qvt-Client.md "Lists by width"). 1 is kept longest and never left out; the column of the
+            largest number goes first, and of one number the rightmost first, until the rest fit the list's width; as it
+            widens they come back; a column the list is filtered by stays. A column of several fields takes the smallest
+            of theirs. With none the column's own kind decides: the first column 1; a column of links, buttons, inputs,
+            numbers or statuses 2, and the first column of text that wraps 2; else by its width on one line, an id, a date
+            or a short text 3, a text up to 20rem 4, a longer text 5. The columns are those the list
+            draws, the user's choice (select-columns) applied first, so width leaves out only of what the user chose. The
+            list's header then has a +n control that shows the columns left out. Plain html and the terminal show every
+            column (the terminal scrolls a wide list sideways).
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="aggregate">
             <xs:annotation><xs:documentation>
                 For form-list only. Use to combine rows during render with summary fields (where this is a function), or in

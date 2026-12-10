@@ -771,7 +771,7 @@
     };
 
     // Whether a field's row widgets (default-field, conditional-field; or the sub-node named) take input: a form-list's focus-field
-    // goes to the first row that draws it so (plans/MR-Upgrade-Framework.md, Round 2).
+    // goes to the first row that draws it so (plans/archive/MR-Upgrade-Framework.md, Round 2).
     const INPUT_WIDGETS = ["text-line", "lookup", "scan-input", "text-area", "drop-down", "check", "radio", "date-time", "date-find", "date-period",
         "time-range", "range-find", "text-find", "password", "file"];
     const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))

@@ -398,7 +398,7 @@ $w("]");
     const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
     const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
     // keep-open on a dialog: it stays open after a good submit, its form started again but for the keep-values fields
-    // (plans/MR-Upgrade-Framework.md F7)
+    // (plans/archive/MR-Upgrade-Framework.md F7)
     const keepProp = (node) => {
         if (attr(node, "keep-open") !== "true") return "";
         const names = String(attr(node, "keep-values") || "").split(",").map((name) => name.trim()).filter((name) => name);

@@ -1,6 +1,21 @@
 # MR Upgrade: the framework track
 
-The framework needs of [Marble's upgrade](../runtime/components/addon/mr-marble/plan/MR-Upgrade.md#57-framework-needs)
+Status 2026-12-10: built. F1 to F5 and F7 (round 1, Dec 9), the fixes from Marble's record passes, round 2's loose
+ends (the box memory by its screen, the record walk across pages, the terminal's shell chips and agent keys, the
+cross-file key lint, home pins and recent records), the terminal fixes and the browser check's fixes of Marble's
+validation, and round 3 (Dec 10: the palette's Recent from the server, `m-form-list`'s grid roles and selection, a
+list's columns fitted to its width by priority, list text wrapping where it was cut). F6, F8 and F9 were in the
+framework before. **Archived 2026-12-10**: what was left (a list with no header row and the shown-all state across
+loads, a screen's own files' versions; the terminal's peek and palette walk) is in [Future-Plans](../Future-Plans.md#the-qvt-web-client).
+Known limits, kept as they are and documented in `docs/ui/TUI.md` and `docs/ui/Qvt-Client.md`: under Caps Lock the
+terminal cannot tell Caps Lock with a letter from Shift with it (a terminal sends both alike), so a bound capital wins and
+a small letter's screen key does not act; a button menu's item key acts only while the menu is open (Quasar draws no
+closed menu); an overlay menu over the agent's folded rows losing rows was never reproduced. The webroot client
+suite's feature time (72.6 s on release, Dec 10, of a 53 s budget; master before round 2's browser fixes measured 69.0 s)
+was raised to 73 s with the user's agreement. The Marble side, [MR-Upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md),
+stays open for its tier C ports.
+
+The framework needs of [Marble's upgrade](../../runtime/components/addon/mr-marble/plan/MR-Upgrade.md#57-framework-needs)
 (§5.7, F1 to F9), as they are built in mr-moqui. Each section is one batch: its design, the files, the tests, and what
 is left.
 
@@ -68,11 +83,9 @@ element, last of all the keys, and only in the open dialog while one is open" (`
 
 **Left.**
 
-- Marble's letters (MR-Upgrade §5.4): the assignment is Marble's, one letter an action across records, avoiding
-  `RESERVED`. `[` and `]` are reserved for F5.
 - A shortcut on an item of a button menu acts in the browser only while the menu is open, since Quasar renders a closed
   menu's items nowhere; the terminal matches that (the item's key acts in the menu and in F10).
-- (Round 2 closed: the lint across files, the agent's keys.)
+- (Round 2 closed: the lint across files, the agent's keys. Round 3: Marble's letters are assigned, MR-Upgrade §5.4.)
 
 **Notes for F1 and F5.**
 
@@ -164,10 +177,10 @@ User Accounts: `1 of 195`, `]` to `2 of 195`, `[` back), not kept as a spec.
 
 **Left.**
 
-- Marble's order header still needs its fields as `display` in a `form-single` (or `field-row`s) to get the columns.
 - The terminal's walk starts from a row open only: it has no peek pane, and its palette's provider rows start none (the
   browser's do).
-- (Round 2 closed: across pages, peek's Open full and the palette in the browser, the agent's `[`/`]`.)
+- (Round 2 closed: across pages, peek's Open full and the palette in the browser, the agent's `[`/`]`. Round 3: Marble's
+  order header shows its fields as display text, r2adopt.)
 
 ## F3 and F7
 
@@ -266,9 +279,8 @@ fields, and the screen behind loads again" and the walk test's peek, tree-level 
 
 **Left.**
 
-- `m-form-list` (a `.qvue`'s list, its cells the `.qvue`'s slots) has no grid roles; the macros' lists and
-  `m-static-form-list` do.
-- (Round 2 closed: grid roles and `aria-selected`, "nothing to open", the list's `focus-field` and add row, no flicker.)
+- (Round 2 closed: grid roles and `aria-selected`, "nothing to open", the list's `focus-field` and add row, no flicker.
+  Round 3: `m-form-list`'s grid roles.)
 
 ## Fixes from the record passes
 
@@ -486,13 +498,10 @@ The levels checked stop at 6 and at the listing's deadline (a check cut short is
 
 **Left.**
 
-- The palette's Recent is still the tab's history; it could read `get#RecentRecords` too.
-- Marble's adoption (a later batch, no component change here): the home's `SavedFindsSection` to the widgets above; ids on
-  the record screens' side boxes (the memory needs an id); an entry list's `focus-field` with a `transition-last-row`
-  where an entry row is a form-list; the order header's band and action rows already have their CSS.
 - In the terminal, under Caps Lock the screen's small-letter keys do not act and a letter whose capital is bound acts as
   the capital (above). Its palette rows start no walk, and it has no peek.
-- `m-form-list` has no grid roles.
+- (Round 3 closed: the palette's Recent from `get#ShellRecentRecords`, `m-form-list`'s grid roles; Marble's adoption was
+  Marble's r2adopt.)
 
 ## Round 2 terminal fixes
 
@@ -571,7 +580,7 @@ title. Run: `cargo lint`, `cargo lint-min` clean; `moqui-tui` 396 passed; `moqui
   a box's button menu and the drawer over folded rows, at 132x43, drew whole. The menu and drop-down boxes are placed by
   the anchor's spot in screen rows and flip above it when they do not fit below; the agent folds only rows that are blank
   after the overlays are drawn. A repro (screen, size, keys) is needed.
-- A row of links in a narrow box was read as the box's toolbar (now wrapped and clipped); a body's links already wrap.
+- (Round 3: a row of links in a narrow box is its `box-toolbar`, as declared, and wraps and clips inside the box.)
 
 ## Always-actions errors
 
@@ -599,8 +608,8 @@ the rows of a screen whose path refused the request.
 **After review** (same batch): one helper, `render::send_refusal_if_errors`, for every refusal; the check runs before the
 static package's template is found and the saved find applied; a form's rows and a tree's nodes run the screen's actions
 first (`prepare::run_screen_actions`) and refuse before the form is made; the qvt client shows a refused package's errors
-in place (`qvt.packageFailure`) instead of a spinner. Docs: [Attack-Surface-Routes](../docs/security/Attack-Surface-Routes.md#transitions-every-screen-has),
-[Parity-Diffs](Parity-Diffs.md) (Screen actions transition). Tests added: an ancestor's guard, a pre-actions error, a tree's
+in place (`qvt.packageFailure`) instead of a spinner. Docs: [Attack-Surface-Routes](../../docs/security/Attack-Surface-Routes.md#transitions-every-screen-has),
+[Parity-Diffs](../Parity-Diffs.md) (Screen actions transition). Tests added: an ancestor's guard, a pre-actions error, a tree's
 nodes; tools `AlwaysActionsRefusals` (AutoFind's restricted entity, getGroupList without AgentAdmin); the static page test of
 a refused package.
 
@@ -745,3 +754,211 @@ and touch tap. Typegen golden rewritten (`sri.assetVersion`).
 `Other`, and an `Other` (also a file `loadScript` loads with the client's version, and a `.qvue` source) is answered
 `no-cache` with its `ETag`, so the browser asks again each time and gets a 304 while the bytes are the same. Tests:
 `screen::tests::files` (a mismatched `v`, also on a `.min.` file, is `no-cache` with an `ETag`), gate3's static test.
+
+## Round 3 finishing
+
+Batch `r3fin`, Dec 10, 2026: the palette's Recent from the server, `m-form-list`'s grid roles, and the Left lists checked.
+
+- **The palette's Recent** reads the server's recent records, so the palette, the home's `recent-records` and the terminal
+  agree across tabs and sessions. `/apps/recentRecords` (apps.xml, beside `recentRecord`) answers
+  `HomeServices.get#ShellRecentRecords`: the user's records in every app under the apps root (the transition's own screen),
+  newest first (15), each checked by `visible` as `get#RecentRecords` checks it, with its app's root as the screen root, so
+  the two share `moqui.home.recent.visible`. The app's root is the apps root's subscreen of that name, read with the new
+  `ec.screen.pathLocation(root, path)` (the definitions on the path only; kept 10 minutes in `moqui.home.pin.paths`):
+  `getScreenInfoList(apps, 1)` walks every screen of every app and took 11 s cold on the debug build. Fast opening: the
+  browser asks 3 s after its shell data and again as the palette opens once the answer is a minute old
+  (`shellPalette.recentDue`), in the background, showing what it has; the terminal asks as its palette opens, the same
+  way. While the answer is fresh an open asks nothing, and the server's checks are kept a minute, so no screen is rendered
+  on each open. A record the tab or session shows goes first at once (`recentNoted`; the terminal's `note_recent_record`),
+  and the record of the screen shown is left out, as the history leaves out the screen shown. With no answer yet or an
+  empty one, Recent is the history (the browser's page history, the terminal's screens gone to). Rows: the record's title
+  under its app's title, to its screen with its parameters (the browser's keep the record's entity and id for Assist's @).
+- **`m-form-list` grid roles.** `role="grid"`, `rowgroup`, `row` on its own parts (head, rows, sub rows, the empty row),
+  `columnheader`/`gridcell` on its selection cells, `aria-selected` on the data rows (kept by `listKeys.mark` as for the
+  macros' lists); the `.qvue`'s slot cells get theirs after each draw (`listKeys.cellRoles`: a child of a row with no role,
+  a `th` or a cell of the head's row `columnheader`, else `gridcell`). A header find form (the `headerForm` slot) sits in the
+  head outside its row and has no role; a slot's bare text cannot have one.
+- **Left lists.** Removed as done: Marble's letters (33 Marble screens carry `shortcut`s on the confirmed scheme), Marble's
+  order header as display text and Marble's adoption (r2adopt), the narrow box's toolbar row (it is the screen's
+  `box-toolbar`, which wraps and clips), and this batch's two. Kept: the button menu's item keys, the terminal's walk from
+  peek and palette rows, Caps Lock in the terminal, the overlay fold, and the two cache items (a file served without a
+  version; a later `loadScript` file revalidated with a 304, which is how it works now, not done).
+
+**Files.** `HomeServices.{xml,js}`, `webroot/screen/webroot/apps.xml`; `crates/moqui-core/src/script/host/screen.rs`
+(`pathLocation`), `moqui-host.d.ts` and its golden, `docs/dev/JS-Core-API.md`; `WebrootVue.qvt.js` (`shellPalette.recentRows`,
+`recentDue`, `recentNoted`, `loadRecentRecords`, `paletteRecent`, `noteRecentRecord`, `m-form-list`, `listKeys.cellRoles`)
+and `WebrootVue.qvt.render.js`; `crates/moqui-tui/src/{state.rs,session/mod.rs,session/shell.rs}`. Docs
+`docs/ui/Qvt-Client.md` (The palette's Recent, A list's row keys), `docs/ui/TUI.md`.
+
+**Tests.** Framework spec `HomeWidgets` (the recent feature lists the same records under a fixture apps root,
+`test/screen/HomeApps.xml`, an app not under it none, and `pathLocation`'s app root, unknown name, transition and named
+screen). `moqui-tui` `tests/shell.rs` `the_palettes_recent_is_the_servers_records_else_the_screens_gone_to`. Webroot page
+tests: `WebrootVue.qvt.shell.page.js` "the palette's Recent ..." (rows, the current record left out, the fallback, the
+minute, noted first), `WebrootVue.qvt.page.js` (the m-screen-context test: one ask a minute, the answer taken, a record
+shown first), `WebrootVue.qvt.entry.spec.js` first feature (an `m-form-list` in real Vue and Quasar: the roles of its parts
+and its slot cells, `aria-selected` moving with ArrowDown).
+
+**Run.** `cargo lint` and `cargo lint-min` clean; `cargo test -p moqui-tui` all passed (`tests/shell.rs` 28);
+`cargo test -p moqui-devkit --lib` 328 passed (typegen golden rewritten); `cargo test -p moqui-core --lib script::host` 20
+passed and `client_components_are_precompiled` (rewritten for `m-form-list`); framework spec `HomeWidgets` 5 passed (debug
+build); `moqui test-client webroot --offline` 702 passed, webroot 71.5 s of feature time, as before this batch (over its
+53 s budget; the features added here are pure page tests and checks on an existing page). Measured on the debug build with
+the whole runtime: `pathLocation` of an app 17 ms; `getScreenInfoList(apps, 1)` 11.4 s cold. Prettier was not run (not
+installed in this checkout).
+
+**After review** (same batch).
+
+- **Asked as the palette opens.** The browser no longer asks 3 s after every shell load: it asks as the palette opens (once the
+  answer is a minute old), and a page asks after its shell data only once the palette has been opened in the browser session
+  (`shellPalette.recentUsed`, `sessionStorage`). An answer that comes while the palette is open is shown from its next
+  opening (`recentPending`; the terminal's `recent_pending`), so no row moves under the user; until an answer, Recent is the
+  history. `get#ShellRecentRecords` is `transaction="ignore"`: each check renders in a transaction it rolls back, so a listing
+  holds none open.
+- **The kept checks.** A check the listing's 3 s cut short after a level rendered is kept as not shown for the minute (a slow
+  screen is not rendered on every listing); one cut short before any level rendered is not kept. The key has the active
+  organization.
+- **`pathLocation`** follows a `no-sub-path` wrapper (the screen of the path's last name is at the walked path's length,
+  `minimal_path`, the wrapper's name included); a path that does not resolve is logged; documented as resolving the path as a
+  request does, which may evaluate a `conditional-default`.
+- **`m-form-list` ARIA.** The header find form is before the grid, not in its head's rowgroup. With `selection` the grid is
+  `aria-multiselectable`, the checked rows are `aria-selected` and the row the keys act on is `aria-current`
+  (`listKeys.mark` leaves `aria-selected` alone in such a grid). Space on a row (`listKeys.select`) now gives the focus back to
+  the row: the check box's click took it, and the Space's keyup on the check box (Quasar's own key) unchecked it again, so in
+  a real browser Space checked nothing (the synthetic tests did not see it). The macros' lists keep `aria-selected` on the
+  keys' row: marking their checked rows needs the three renderers and their goldens, left (Left).
+- Tests: `HomeWidgets` "/apps/recentRecords answers 401 without a user, and the user's records of the apps under the root it
+  is on" (the gallery's Detail of an enumeration, through the transition from the webroot) and `pathLocation` through a
+  `no-sub-path` wrapper (fixture `HomeWrap.xml`); the entry spec's m-form-list check now has a header form, a list with and one
+  without selection, and Space pressed on a row; the page tests the session flag and an answer kept for the next opening; the
+  terminal test opens the palette twice.
+
+Run: `cargo lint`, `cargo lint-min` clean; `moqui-tui` all passed; `moqui-devkit --lib` 328; `moqui-core` `script::host` 20 and
+the precompiled components; `HomeWidgets` 6 passed; `moqui test-client webroot --offline` 702 passed (webroot 72.9 s).
+
+**Left.** None: the macros' lists with `row-selection` mark their checked rows (Round 3 tail, below).
+
+## Round 3: lists by width
+
+Batch `r3cols`, Dec 10, 2026: the browser client's lists choose their columns by width and wrap their text, the user's two
+asks after the round 2 browser check (Marble MR-Upgrade §5.3: "a narrower set covers windows under 1280 px"). Docs:
+[Qvt-Client, Lists by width](../../docs/ui/Qvt-Client.md#lists-by-width), Practices-App-Dev Lists, XSD `form-list field@priority`.
+
+- **Columns by width, not named sets.** A form-list `field` takes `priority` (1 kept longest; a column of several fields the
+  smallest of theirs). The client (`moqui.listColumns`, the directive `v-m-columns` that ScreenQvt.js writes on the grid and
+  `m-static-form-list` adds to its own) fits the columns to the list's box (a ResizeObserver): the largest number goes first,
+  of one number the rightmost, and they come back as it widens (24 px of slack against a scroll bar's flip). A fit by the
+  list's own width, not breakpoints, so a narrow list in a wide window, a list beside peek and a short list all get it right,
+  and a list that fits loses nothing. Named sets per breakpoint were not chosen: each list would need several, and they would
+  go stale as columns are added.
+- **A default that needs no declaration.** The first column 1 (never out); buttons, inputs, numbers, statuses and chips 2;
+  then by the column's measured width on one line: up to 10rem (ids, dates, codes, short names) 3, up to 20rem 4, longer text
+  5. A column needs its one-line width, a wrapping one half that (at least 10rem and its longest word), so a long name takes a
+  second line before a column goes. Every list has this today; Marble adds `priority` where the default is wrong (a find's
+  party is a `priority="2"`). Measured once per rows drawn (two layouts, written for every list waiting before any is read),
+  planned again on a resize without measuring.
+- **The user's choice wins**: width leaves out only of the columns drawn, and those are the user's (select-columns, a saved
+  find) when the user chose; `m-static-form-list` takes the priorities by field and reads them over the user's columns.
+- **Hidden values stay reachable** through the header's `+n` control (its title names the columns left out): a click shows
+  every column, the list scrolling sideways, and `−n` fits them again. Chosen over a row tooltip (no touch, no keyboard,
+  one row at a time) and a row expansion (a div table cannot span a row, and it compares nothing): the values of every row
+  are then side by side. The record (its link, peek) shows every value too.
+- **Text wraps.** A list cell's text wraps in both densities; an id (`m-id`), a date (`m-date`, the value classes), an amount
+  or number, a status word (`m-status`, new on a `display-entity` of `StatusItem` in the qvt, static and html macros; chips)
+  and a button keep their line, neither wrapped nor cut. `m-wrap` lets such a field wrap. The round 2 one-line grid, its
+  hover title and tap are gone for plain text: only a field styled `m-clip` (new, opt-in, for a free text in a dense list) is
+  one line, at most 24rem, cut with an ellipsis, whole on hover (`moqui.clippedCell`) or a tap (`moqui.clippedTap`, which no
+  longer took every row for a control because a row has a tabindex). Compact rows read as lines: cells on the baseline, 18 px
+  lines, 24 px a row. Plain html keeps the same tokens on their line and wraps the rest, `m-clip` too.
+- **Not fed by `priority`:** the terminal, which lays out every column in order and scrolls a wide list (Shift+Right), so its
+  order matches the titles; plain html, whose table scrolls; `m-form-list` (a `.qvue`'s list, which r3fin was changing).
+
+**Files.** `WebrootVue.qvt.js` (`moqui.listColumns`, `qvt.columnsDirective` registered in `qvt.start`, `m-static-form-list`
+`columnPriorities` and `columnPriorityList`, the m-clip hover and tap), `WebrootPublic.qvt.js` (the directive),
+`WebrootVue.qvt.css` (the list cells, the measure and `m-col-off` classes, `m-cols-more`, the compact rows), `moqui-html.css`;
+`ScreenQvt.js` (`v-m-columns`, a field's `priority`, `m-sel` on the selection header, `m-status`), `ScreenQvtStatic.js`
+(`:column-priorities`, `m-status`, `m-date`), `ScreenHtml.js` (`m-status`); `mr-xml-form.xsd`.
+
+**Tests.** Page spec `WebrootVue.qvt.fields` "compact fields keep their value inside the box; a list's text wraps and its
+columns fit its width" (rewritten from round 2's one-line feature, one page): at 1600 px nothing is left out and a long
+name wraps while the date, total and status keep one line; at 1100 the m-clip note goes, `+1`; at 640 the date and facility
+too, the customer (declared 2), status, total and button stay; the control shows all and fits again; at 2400 every column is
+back and the names are one line; m-clip's hover title and tap; an `m-wrap` date wraps. `WebrootVue.qvt.static` page: the
+column picker test's `columnPriorityList` over the user's columns (`[4, 2]`, fixture `Static/Items.xml` with priorities).
+
+**Checked live** (debug build, a worktree runtime with every data type loaded, `127.0.0.1:18443`, as `marble.full`, compact,
+the built-in browser). Find Order: nothing left out at 1440 and 1280 (the party and facility names wrap to two lines), the
+facility out at 1024 (`+1`). Find Asset (Available queue): Lot out at 1440, Product and Lot at 1280, Product, Owner Party
+and Lot at 1024. Find Shipment: nothing out at 1440, Customer / Supplier, Ship Method and Picklist at 1024. Find Task: Name
+and Assigned out at 1440 and 1280, Resolution, Parent and Last Updated too at 1024. No list overflowed its box; the control
+showed every column (the list scrolling) and fitted them again; status words, totals and dates stayed on one line. Plain html
+Find Order keeps its statuses and totals on one line. Fixed while checking: the selection column's width was not counted (Find
+Task overflowed by 12 px), the control's title read the sort icons' names, and a density change now measures the lists again.
+
+**For Marble**: with the defaults after review (below) Find Asset's Product, Find Shipment's Customer / Supplier and Find
+Task's Name stay at every width checked; no explicit priority is needed for them.
+
+**Left.** A list without a header row is not fitted (`m-form-list` is, since Round 3 tail). The `+n` cell
+stands in the header row only, so the body rows' separators stop short of it. The column a list leaves out is chosen again
+on each page load (`_mColsAll`, the shown-all state, is kept on the grid element, not across loads).
+
+**Run.** `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-core --lib screen::` 593 passed (goldens rewritten and
+read: `v-m-columns` on each merged grid, `[0,0,0,0,0,0,5]` for the cells fixture's note, `m-sel` on the selection header,
+`:column-priorities` on the static lists); `moqui test-client webroot --offline` 701 features, all passing after the start
+page's app stub got `directive` (75 s of feature time on the debug build on a loaded machine, as round 2's 71.5 s, over the
+53 s budget, under the 1.5× line; the rewritten fields feature takes 0.8 s). Prettier is not installed in this checkout and
+was not run.
+
+**After review** (same batch).
+
+- **Defaults:** a column whose data rows hold a link (`a[href]`, `m-link-text`) is 2, and the first column of wrapping text
+  after the first (a name) is 2; the width tiers 3 to 5 are for the rest (`listColumns.priorities`). A declared priority wins on
+  the first column too. What a column holds is read from data rows, not add rows or the total row.
+- **Filters:** a column one of whose fields has a find parameter (the value, `_from`, `_thru`, `_period`, `_pdate`, in the
+  page's address or the list's `data-list-query`) is never left out; the directive's value is now `{fields, priorities}` and
+  the static list takes `column-names` for its template's columns. With that rule a hidden column never filters, so the `+n`
+  control needs no filter flag.
+- **Dialogs:** widths are layout widths (`offsetWidth`), which a dialog's opening scale does not change.
+- **Content-sized boxes:** the room is read with the grid as wide as it could be (`m-cols-probe`), its container's inner width
+  (a dialog card's max-width), capped by the box that keeps its width: the container, or the box above the highest one that
+  follows its content (inline, table cell, float, `col-auto`). Both are observed.
+- **Scroll:** the probe and a measure put back the scroll places around the lists (the page's, a shown-all list's sideways).
+- **Cost and the control:** a fit that leaves the room, the rows and what is left out unchanged writes nothing; the measure's
+  text signature leaves the control out; the control is kept the head's last cell; when it goes with the focus, the focus goes to
+  the head row. `m-status` matches `StatusItem` by its short name too.
+- **Compact rows:** a row's dense buttons are 20 px on the text's line (Quasar's 2 px margins off), so a row with a checkbox and
+  a button is 24 px.
+- **Lint:** `moqui lint --screens` lists a `priority` on a field outside a form-list, or one that is not a positive integer, with
+  the attributes the XSD does not define (`screen_lint::scan_list_priorities`).
+
+Tests: the static page's pure test of `priorities`, `needOf`, `plan` and `filters`, and `columnsInfo` over the user's columns;
+the fields feature's list has a selection column, a filter that keeps the date, a one-line row that stays 24 px at three widths,
+the shown-all scroll kept across a measure, and a list in a `col-auto` that gets its columns back as its row widens and measures
+the same under `scale(0.01)`; `moqui-devkit` `screen_lint::tests::a_field_priority_is_a_form_list_fields_positive_integer`;
+`moqui-core` the status board test asserts `m-status`, and the cells fixture's date display (`m-date` in the static golden).
+Checked live again at 1440, 1280 and 1024: Find Asset leaves out Lot, then Owner Party and Lot, then Location, Received Date,
+Owner Party, Lot and Asset Type, Product kept; Find Shipment leaves out Est. Ship, Est. Arrival and Ship Method at 1280 (Dir and
+Picklist too at 1024), Customer / Supplier kept; Find Task leaves out Purpose, Resolution and Last Updated at 1280 (Due Date, Est,
+Rem and Actual too at 1024), Name kept; no list overflowed.
+
+Run after review: `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-core --lib screen::` 593 passed (goldens rewritten
+and read: the directive's `{fields, priorities}`, the static `:column-names`, the cells fixture's `dueOn` with `m-date`);
+`cargo test -p moqui-devkit --lib screen_lint` 26 passed; `moqui test-client webroot --offline` 702 passed, 74.1 s of feature
+time (the lints building beside it).
+
+## Round 3 tail
+
+Batch `r3tail`, Dec 10, 2026, after both round 3 batches merged.
+
+- **`m-form-list` fits its columns** (`v-m-columns` on its grid, the directive registered on the component, so a page that
+  registers only it fits too; its selection header was already `m-sel`). Its cells are a `.qvue`'s slots, which declare no
+  priority and name no fields: the defaults decide and no filter keeps a column.
+- **Selection in the macros' lists.** `ScreenQvt.js`, `ScreenQvtStatic.js` and `m-static-form-list`, with `row-selection`, write
+  the grid `aria-multiselectable`, each row's `aria-selected` bound to its check box (`formProps.checkboxStates[i]` in the merged
+  list, `mqSel.checkboxStates[rowIndex]` in the static template, `sel.checkboxStates` in the component) and the first row
+  `aria-current`, which `listKeys.mark` then moves, as r3fin did for `m-form-list`.
+
+Tests: the fields page's m-form-list with selection (narrow, its text column goes with the `+n` control; widened, it is back);
+the static Parity test finds its grid by `aria-multiselectable`; goldens rewritten (gated, extras, Parity). Run: `cargo lint-min`
+clean; `cargo lint` fails only on `crates/moqui-ml/src/device.rs:308` (an unused `objc2_metal::MTLDevice` import from master's
+`ffa34774f`, not this batch's); `cargo test -p moqui-core --lib screen::` 593 passed; `moqui test-client webroot --offline` 703
+passed, 75.6 s of feature time.

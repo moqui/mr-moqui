@@ -250,6 +250,7 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
       "disable-key": "mqDisable_6e8ee364ab4dc5de",
       "list-name": "itemsForEdit",
+      "column-names": [['itemId'],['name'],['go']],
       "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_2e2888dee5ba2b1c'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9c6a5fdf17587e16'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
     }, {
       header: _withCtx((hs) => [
@@ -478,6 +479,7 @@ return function render(_ctx, _cache) {
       "disable-key": "mqDisable_18154e833286d13f",
       "list-name": "itemsForEdit",
       "skip-form": "",
+      "column-names": [['itemId'],['name']],
       "selection-id-field": "itemId",
       "selection-list-mode": false
     }, {
@@ -512,7 +514,8 @@ return function render(_ctx, _cache) {
           role: "row",
           class: _normalizeClass(["tr", {'text-weight-bold m-total-row': _ctx._moquiRowType === 'total'}]),
           tabindex: _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 0 : -1,
-          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : _ctx.rowIndex === 0 ? 'true' : 'false'
+          "aria-selected": _ctx._moquiRowType === 'total' ? undefined : (_ctx.mqSel ? !!_ctx.mqSel.checkboxStates[_ctx.rowIndex] : _ctx.rowIndex === 0) ? 'true' : 'false',
+          "aria-current": _ctx._moquiRowType !== 'total' && _ctx.mqSel && _ctx.rowIndex === 0 ? 'true' : undefined
         }, [
           _createElementVNode("div", {
             role: "gridcell",
@@ -575,7 +578,7 @@ return function render(_ctx, _cache) {
               }, null, 8, ["value"])
             ])
           ])
-        ], 10, ["tabindex", "aria-selected"])
+        ], 10, ["tabindex", "aria-selected", "aria-current"])
       ]),
       selection: _withCtx((mqSelSet) => [
         _createVNode(_component_q_card, { flat: "" }, {
@@ -669,7 +672,8 @@ return function render(_ctx, _cache) {
       disable: _ctx.$scope['mqDisable_2fd76e652ef1d296']!==false,
       "disable-key": "mqDisable_2fd76e652ef1d296",
       "list-name": "orderLines",
-      "skip-form": ""
+      "skip-form": "",
+      "column-names": [['orderId'],['customer']]
     }, {
       header: _withCtx((hs) => [
         _createElementVNode("div", {

@@ -801,7 +801,7 @@ fn a_rooms_frames_go_to_the_sheet_that_joined_its_topic_and_no_other() {
     );
 }
 
-/// Round 2 (plans/MR-Upgrade-Framework.md): a box is remembered by the screen that holds it (its `memory`), so a record
+/// Round 2 (plans/archive/MR-Upgrade-Framework.md): a box is remembered by the screen that holds it (its `memory`), so a record
 /// header's box opened on one of the record's subscreens is open on the next; a box with no `memory` is the screen path's.
 #[test]
 fn a_box_is_remembered_by_the_screen_that_holds_it_across_its_subscreens() {

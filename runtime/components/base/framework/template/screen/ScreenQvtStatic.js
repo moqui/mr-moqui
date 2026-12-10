@@ -897,6 +897,8 @@
             return "$mq.str(" + base + ")";
         };
 
+        // a format of a date or a time (yyyy-MM-dd HH:mm), not of a number (#,##0.00)
+        const dateFormat = (format) => !!format && /[yMdHhms]/.test(format) && !/[#0]/.test(format);
         const displayWidget = (n) => {
             const field = fieldOf(n);
             const name = nameOf(n);
@@ -906,7 +908,9 @@
             const [style, boundStyle] = styleOf(n);
             const out = Object.assign({
                 name, "label-wrapper": labelWrapper || null,
-                class: cls(at(n, "currency-unit-field") ? "currency" : null, !at(n, "text") && !at(n, "currency-unit-field") && /I[dD]$/.test(name) ? "m-id" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
+                // an id (m-id, in the mono font) and a date or time by its format (m-date), which a list cell keeps on their line
+                class: cls(at(n, "currency-unit-field") ? "currency" : null, !at(n, "text") && !at(n, "currency-unit-field") && /I[dD]$/.test(name) ? "m-id" : null,
+                    dateFormat(at(n, "format")) ? "m-date" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (labelWrapper) labelAttr(n, out);
             if (labelWrapper && st.textBox) out["compact-text"] = true;
@@ -940,7 +944,9 @@
             const [style, boundStyle] = styleOf(n);
             const out = Object.assign({
                 name, "label-wrapper": formKind === "form-single" || null,
-                class: cls(align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
+                // a status word (m-status), which a list cell keeps on its line
+                class: cls(/(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style),
+                ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (formKind === "form-single") labelAttr(n, out);
             if (formKind === "form-single" && st.textBox) out["compact-text"] = true;
@@ -1446,6 +1452,19 @@
                 attrs["form-location"] = name;
                 const headerFields = kids(n, "field").filter((f) => { const sub = first(f, "header-field"); return sub && sub.children.filter((x) => x.name !== "set").length; });
                 if (headerFields.length && at(n, "header-dialog") !== "true") attrs[":header-initial"] = "(_ctx, hs) => (" + layeredInitial([hidden, initialOf(headerFields, "header-field", [["orderByField", "hs.orderByField"]])]) + ")";
+            }
+            // the priorities the fields declare for the columns chosen by width (moqui.listColumns): by field for a list whose columns the
+            // component lays out (the user's or the template's), else for each column, the smallest of its fields'
+            const declared = (field) => (Number(at(field, "priority")) > 0 ? Number(at(field, "priority")) : 0);
+            if (columnsMode) {
+                const byField = {};
+                kids(n, "field").forEach((field) => { if (declared(field)) byField[at(field, "name")] = declared(field); });
+                if (Object.keys(byField).length) attrs[":column-priorities"] = js_(byField);
+            } else {
+                const list = cols.map((fields) => fields.reduce((least, field) => (declared(field) && (!least || declared(field) < least) ? declared(field) : least), 0));
+                if (list.some((priority) => priority > 0)) attrs[":column-priorities"] = js_(list);
+                // the field names of each column, by which a find parameter keeps it
+                attrs[":column-names"] = js_(cols.map((fields) => fields.map((field) => at(field, "name"))));
             }
             if (cfg.selection) {
                 if (cfg.selection.condition) attrs[":selection-id-field"] = held(cfg.selection.condition, cfg.selection.node, "condition") + " ? " + sq(cfg.selection.idField) + " : null";
@@ -2261,10 +2280,14 @@
             st.inRow = true;
             // the show-total row, which the component draws after the rows, is bold as the server-merged one is
             // in a list with a peek-url the row's index, by which the peek pane finds its key
-            // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none
+            // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none; the row they act on
+            // is aria-selected, or with selection (the component's checkbox set, mqSel) the checked rows are and that row is aria-current
+            const ariaSelected = cfg.selection
+                ? ' :aria-selected="_moquiRowType === \'total\' ? undefined : (mqSel ? !!mqSel.checkboxStates[rowIndex] : rowIndex === 0) ? \'true\' : \'false\'"' +
+                    ' :aria-current="_moquiRowType !== \'total\' && mqSel && rowIndex === 0 ? \'true\' : undefined"'
+                : ' :aria-selected="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? \'true\' : \'false\'"';
             w('<div role="row" class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") +
-                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1"' +
-                ' :aria-selected="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? \'true\' : \'false\'">');
+                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1"' + ariaSelected + ">");
             if (cfg.selection) w(selectionCell(cfg.selection));
             const formOpened = rowFormOpen(n, cfg, kids(n, "field"), opened);
             columnFieldLists.forEach((fields) => {

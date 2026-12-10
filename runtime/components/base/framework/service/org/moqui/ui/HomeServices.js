@@ -1,4 +1,4 @@
-// An app home's pins and recent records (plans/MR-Upgrade-Framework.md, Round 2; docs/ui/Qvt-Client.md, Home pins and recent
+// An app home's pins and recent records (plans/archive/MR-Upgrade-Framework.md, Round 2; docs/ui/Qvt-Client.md, Home pins and recent
 // records): the user's saved finds with the count each gives, and the records they last opened. CC0 plus patent grant.
 
 // how long a user's pin counts are kept, and the cache they are kept in (Marble's queue rule: per user and active organization)
@@ -58,6 +58,18 @@ function pathsUnder(screenRoot) {
     }
     cache.put(screenRoot, {at: Date.now(), paths})
     return paths
+}
+
+// The root location of the app mounted at name under appsRoot (the apps root's subscreen of that name), null for none: read
+// from the definitions on that path only, kept 10 minutes
+function appRoot(appsRoot, name) {
+    const cache = ec.cache.getCache(PATH_CACHE)
+    const key = "app|" + appsRoot + "|" + name
+    const kept = cache.get(key)
+    if (kept && Date.now() - kept.at < PATH_SECONDS * 1000) return kept.root
+    const root = /^[A-Za-z0-9_.\-]+$/.test(name) ? ec.screen.pathLocation(appsRoot, name) : null
+    cache.put(key, {at: Date.now(), root})
+    return root
 }
 
 // A render of path under screenRoot as the user, fenced (the read fence, every writing transition held: nothing it runs may
@@ -197,10 +209,12 @@ function note(p) {
 // as the user in the terminal's mode (the screen's own authorization, its actions read under its entity filters, its always-
 // actions), in a transaction rolled back, the level of it that holds a context (the screen's own, else the nearest level above
 // it, each rendered on its own) has a context node of that entity and id; a level refused shows nothing. No entity the client
-// named is read. Kept VISIBLE_SECONDS per user and record.
+// named is read. Kept VISIBLE_SECONDS per user, active organization and record; a check the listing's time cut short after a
+// level rendered is kept as not shown for as long (a slow screen is not rendered again on every listing), one cut short before
+// any level rendered is not kept.
 function visible(screenRoot, row, until) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
-    const key = [ec.user.userId || "", screenRoot, row.recordEntity, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
+    const key = [ec.user.userId || "", ec.user.getPreference("ACTIVE_ORGANIZATION") || "", screenRoot, row.recordEntity, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.shown
     let parameters = {}
@@ -220,17 +234,19 @@ function visible(screenRoot, row, until) {
     // a path that reaches a transition is never rendered (screensOnly refuses one too): only screens show a record
     if (!names.length || ec.screen.pathTarget(screenRoot, names.join("/")) !== "screen") levels.length = 0
     let late = false
+    let rendered = 0
     for (const path of levels) {
-        // past the listing's time: not shown now, and not kept as an answer
+        // past the listing's time: not shown now
         if (Date.now() >= until) { late = true; break }
         if (!path) continue
+        rendered++
         const out = renderReadOnly(screenRoot, path, parameters, "tui", true)
         // a level refused (its authorization, its always-actions) shows nothing: the record is not shown
         if (!out) break
         try { shown = find(JSON.parse(out.text || "null")) } catch (err) { shown = false }
         if (shown) break
     }
-    if (!late) cache.put(key, {at: Date.now(), shown})
+    if (!late || rendered > 0) cache.put(key, {at: Date.now(), shown})
     return shown
 }
 
@@ -253,5 +269,25 @@ function recent(p) {
     return {records: out}
 }
 
-function execute(op, p) { return ({pins, note, recent})[op](p) }
+// The records the user last opened in any app under appsRoot that they may still read (the shell's palette), newest first, at
+// most limit, each checked as recent checks it with its app's root as the screen root (so the two share the kept answers):
+// {app, recordEntity, recordId, title, path, parameters, lastViewedDate}. A record of an app not under appsRoot is left out.
+function shellRecent(p) {
+    if (!ec.user.userId || !p.appsRoot) return {records: []}
+    const limit = Math.max(1, Math.min(Number(p.limit) || 15, 50))
+    const out = []
+    const until = Date.now() + VISIBLE_BUDGET_MS
+    for (const row of ec.entity.find(RECENT).condition("userId", ec.user.userId).orderBy("-lastViewedDate").disableAuthz().list()) {
+        if (out.length >= limit || Date.now() >= until) break
+        const screenRoot = appRoot(String(p.appsRoot), String(row.appName))
+        if (!screenRoot || !visible(screenRoot, row, until)) continue
+        let parameters = {}
+        try { parameters = JSON.parse(row.screenParameters || "{}") } catch (err) { parameters = {} }
+        out.push({app: row.appName, recordEntity: row.recordEntity, recordId: row.recordId, title: row.title || row.recordId,
+            path: row.screenPath || "", parameters, lastViewedDate: row.lastViewedDate})
+    }
+    return {records: out}
+}
+
+function execute(op, p) { return ({pins, note, recent, shellRecent})[op](p) }
 ;({execute})

@@ -487,7 +487,7 @@ test("a menu image of type icon is a Quasar icon name for q-icon, or CSS classes
     assert.doesNotMatch(shell, /navHistoryList|screenHistory/);
 });
 
-test("an m-screen-context registers with the root, follows its props and leaves on unmount; the latest one is the screen context, posted once as a recent record", () => {
+test("an m-screen-context registers with the root, follows its props and leaves on unmount; the latest one is the screen context, posted once as a recent record", async () => {
     const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
     const data = options.data();
     assert.deepEqual(data.screenContexts, []);
@@ -530,7 +530,7 @@ test("an m-screen-context registers with the root, follows its props and leaves 
     // the canvas the reach list names is in the shell
     assert.match(qvt.components["m-qapps-root"].template, /<q-page-container id="m-canvas">/);
 
-    // Round 2 browser check (plans/MR-Upgrade-Framework.md): the root's screenRecord watcher posts a record screen's record
+    // Round 2 browser check (plans/archive/MR-Upgrade-Framework.md): the root's screenRecord watcher posts a record screen's record
     // once to /apps/recentRecord, its path under the apps root; the same record and screen again does not, another does
     const posted = [], original = moqui.request;
     moqui.request = (url, opts) => { posted.push({ url, params: opts.params }); return Promise.resolve({}); };
@@ -548,6 +548,28 @@ test("an m-screen-context registers with the root, follows its props and leaves 
             ["ACME-1", "marble/Task/TaskSummary", '{"workEffortId":"ACME-1"}']);
         opened("ACME-2");
         assert.equal(posted.length, 2);
+        // the palette's Recent (round 3): the server's list asked once a minute, its answer taken; a record the tab shows then
+        // goes first at once
+        moqui.request = (url) => { posted.push({ url }); return Promise.resolve({ json: { records: [{ app: "marble", recordEntity: "E",
+            recordId: "9", title: "Nine", path: "Task", parameters: {} }] } }); };
+        posted.length = 0;
+        await root.loadRecentRecords();
+        assert.equal(root.loadRecentRecords(), null);
+        assert.deepEqual(root.recentRecords.map((one) => one.title), ["Nine"]);
+        opened("ACME-3");
+        assert.deepEqual(posted.map((one) => one.url), ["/apps/recentRecords", "/apps/recentRecord"]);
+        assert.deepEqual(root.recentRecords.map((one) => [one.title, one.app, one.path]), [["ACME-3", "marble", "Task/TaskSummary"], ["Nine", "marble", "Task"]]);
+        // an answer that comes while the palette is open waits for its next opening, which also marks the session's palette used
+        const shown = root.recentRecords;
+        Object.assign(root, { paletteOpen: true, recentRecordsAt: 0 });
+        await root.loadRecentRecords();
+        assert.equal(root.recentRecords, shown);
+        assert.deepEqual(root.recentPending.map((one) => one.title), ["Nine"]);
+        root.paletteOpen = false;
+        options.watch.paletteOpen.call(root, true);
+        assert.deepEqual([root.recentRecords.map((one) => one.title), root.recentPending], [["Nine"], null]);
+        assert.equal(sessionStorage.getItem("moqui.palette.used"), "1");
+        sessionStorage.removeItem("moqui.palette.used");
     } finally {
         moqui.request = original;
     }

@@ -1,5 +1,5 @@
 <screen require-authentication="false">
-    <!-- F3 and F7 (plans/MR-Upgrade-Framework.md): a list's rows take the row keys (a roving tabindex, the row-open-field's
+    <!-- F3 and F7 (plans/archive/MR-Upgrade-Framework.md): a list's rows take the row keys (a roving tabindex, the row-open-field's
          cell marked), and a create dialog stays open after a save (keep-open, keep-values) -->
     <transition name="addLine"><actions><set field="added" from="true"/></actions><default-response url="."/></transition>
     <transition name="quickAdd"><default-response type="none"/></transition>

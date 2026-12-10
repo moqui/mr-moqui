@@ -357,14 +357,17 @@
     // A screen's density (the density attribute, in the menu data of the path) wins over the preference: on a handheld screen the
     // body has m-density-handheld and never m-density-compact; leaving it puts the preference back.
     // moqui.densityState.compact is the same, for a component that draws otherwise under compact (m-display and m-field: a field that only
-    // shows a value is label and value text, plans/MR-Upgrade-Framework.md F1).
+    // shows a value is label and value text, plans/archive/MR-Upgrade-Framework.md F1).
     moqui.densityState = root.Vue && root.Vue.reactive ? root.Vue.reactive({ compact: false }) : { compact: false };
     moqui.applyDensity = (value) => {
         moqui.densityPreference = value || "";
         const compact = value === "compact" && moqui.currentScreenDensity !== "handheld";
         const body = root.document && root.document.body;
+        const was = !!(body && body.classList && body.classList.contains("m-density-compact"));
         if (body && body.classList) body.classList.toggle("m-density-compact", compact);
         moqui.densityState.compact = compact;
+        // the lists' columns are measured again at the other density's sizes (moqui.listColumns, defined below)
+        if (was !== compact && moqui.listColumns) moqui.listColumns.tables.forEach((table) => moqui.listColumns.schedule(table, true));
     };
     moqui.densityPreference = "";
     moqui.currentScreenDensity = "";
@@ -380,12 +383,11 @@
         if (body && body.classList) body.classList.toggle("m-density-handheld", density === "handheld");
         moqui.applyDensity(moqui.densityPreference);
     };
-    // Under compact a list's row is one line (MR-Upgrade §5.3; WebrootVue.qvt.css, the compact rules): a cell's text clipped to
-    // its column shows whole on hover, as its title, set as the pointer comes over the text of a cell (.td > .form-group > *)
-    // while it is clipped, and taken off when it no longer is (a row drawn again with other data keeps its elements); a title
-    // of its own stays. The title it has now, or null. The page's one mouseover listener (an element entered, not each move)
-    // returns at once outside compact and outside a list's body.
-    const CLIPPED = ".m-density-compact .q-table .tbody .td > .form-group > *";
+    // A list cell's text wraps (WebrootVue.qvt.css, the list cells). A field that asks to keep its text to one line (style m-clip)
+    // is cut with an ellipsis and shows whole on hover, as its title, set as the pointer comes over it while it is cut and taken
+    // off when it no longer is (a row drawn again with other data keeps its elements); a title of its own stays. The title it has
+    // now, or null. The page's one mouseover listener (an element entered, not each move) returns at once outside an m-clip.
+    const CLIPPED = ".q-table .tbody .td .m-clip";
     moqui.clippedCell = (target) => {
         const item = target && target.closest ? target.closest(CLIPPED) : null;
         if (!item || (item.hasAttribute("title") && !item.hasAttribute("data-m-clipped"))) return item ? item.getAttribute("title") : null;
@@ -398,26 +400,343 @@
         item.removeAttribute("data-m-clipped");
         return null;
     };
-    // A touch screen has no hover: a tap on a clipped text that is not a link or a control opens it whole in its cell
+    // A touch screen has no hover: a tap on a cut m-clip text that is not a link or a control of its cell opens it whole
     // (m-clip-open), and a tap again closes it. A link's tap opens what it links to, whose screen shows the whole text.
     moqui.clippedTap = (target) => {
         const item = target && target.closest ? target.closest(CLIPPED) : null;
-        if (!item || (target.closest && target.closest("a, button, input, select, textarea, [tabindex]") && !item.classList.contains("m-clip-open"))) return false;
+        if (!item) return false;
+        const control = target.closest("a, button, input, select, textarea, [tabindex]");
+        if (control && control.closest(".td") === item.closest(".td") && !item.classList.contains("m-clip-open")) return false;
         if (!item.classList.contains("m-clip-open") && !(item.scrollWidth > item.clientWidth + 1)) return false;
         item.classList.toggle("m-clip-open");
         return true;
     };
     if (root.document && root.document.addEventListener) {
         root.document.addEventListener("mouseover", (event) => {
-            const target = event.target;
-            const body = root.document.body;
-            if (!body || !body.classList.contains("m-density-compact") || !target.closest || !target.closest(".tbody")) return;
-            moqui.clippedCell(target);
+            if (event.target && event.target.closest && event.target.closest(CLIPPED)) moqui.clippedCell(event.target);
         });
         root.document.addEventListener("pointerup", (event) => {
-            if (event.pointerType === "touch" && root.document.body && root.document.body.classList.contains("m-density-compact")) moqui.clippedTap(event.target);
+            if (event.pointerType === "touch") moqui.clippedTap(event.target);
         });
     }
+
+    // Columns chosen by width (docs/ui/Qvt-Client.md, Lists by width). A list (the grid ScreenQvt.js writes with v-m-columns, and
+    // m-static-form-list's) shows the columns that fit its width: as it narrows, the column of the largest priority number goes
+    // first, of one priority the rightmost first, and as it widens they come back; a column the list is filtered by (a find
+    // parameter of one of its fields) is never left out. A column's priority is the one its fields declare (form-list field
+    // priority, 1 kept longest), else: the first column 1, never left out; a column of links, buttons, inputs, numbers or
+    // statuses 2, and the first column of text that wraps (a name) 2; the rest by its width on one line, up to 10rem (an id, a
+    // date, a code) 3, up to 20rem 4, longer text 5. A column needs its width on one line, and one whose text wraps half that,
+    // at least 10rem and at least its narrowest (its longest word, its title), so a long name takes a second line before a
+    // column goes. The columns are those the list draws, with the user's choice (select-columns) already applied by the server:
+    // width only leaves out of what the user chose. The header's +n control (its title names them) shows the columns left out,
+    // the list then scrolling sideways, and fits them again. A list without a header row is left as it is.
+    const listColumns = moqui.listColumns = {
+        // a column left out comes back only with this much more room than it needs, so a scroll bar that comes and goes with the
+        // rows' height does not flip it
+        slack: 24,
+        // the room of the +n control
+        control: 40,
+        // what a data cell holds that keeps its column (priority 2)
+        stays: ".q-btn, .q-field, input:not([type=hidden]), select, textarea, .q-checkbox, .q-toggle, .q-radio, .q-chip, .m-status, " +
+            ".currency, .BigDecimal, .Long, .Integer, .Double, .text-right",
+        links: "a[href], .m-link-text",
+        // The default priority of each column, of {declared, stays, link, wraps, natural} (natural: its width on one line), in order.
+        priorities(columns, rem) {
+            let named = false;
+            return columns.map((column, index) => {
+                const text = index > 0 && column.wraps && !column.stays && !column.link;
+                const first = text && !named;
+                if (text) named = true;
+                if (column.declared > 0) return column.declared;
+                if (index === 0) return 1;
+                if (column.stays || column.link || first) return 2;
+                return column.natural <= 10 * rem ? 3 : column.natural <= 20 * rem ? 4 : 5;
+            });
+        },
+        // the width a column needs, from its width on one line and its narrowest
+        needOf(natural, least, rem) {
+            if (natural <= least + 1) return natural;
+            return Math.min(natural, Math.max(least, 10 * rem, natural / 2));
+        },
+        // The columns to leave out of a room, by index in order: of {priority, need, was, keep} (was: left out now; keep: the list
+        // is filtered by it), the largest priority number first and of one priority the rightmost, until the rest fit; never one
+        // of priority 1 nor one kept. With any left out, the room of the +n control is kept.
+        plan(columns, room) {
+            const need = (column) => column.need + (column.was ? listColumns.slack : 0);
+            const order = columns.map((column, index) => index).filter((index) => columns[index].priority > 1 && !columns[index].keep)
+                .sort((a, b) => columns[b].priority - columns[a].priority || b - a);
+            const leave = (space) => {
+                let total = columns.reduce((sum, column) => sum + need(column), 0);
+                const out = [];
+                for (const index of order) {
+                    if (total <= space) break;
+                    out.push(index);
+                    total -= need(columns[index]);
+                }
+                return out;
+            };
+            let out = leave(room);
+            if (out.length) out = leave(room - listColumns.control);
+            return out.sort((a, b) => a - b);
+        },
+        // Whether a find parameter (a value of the field, or of its range or period) is set for any of the fields.
+        filters(fields, params) {
+            return (fields || []).some((field) => ["", "_from", "_thru", "_period", "_pdate"].some((suffix) => {
+                const value = params.get(field + suffix);
+                return value !== null && value !== undefined && String(value).trim() !== "";
+            }));
+        },
+        // the find parameters of a list: the page's, and the list's own in-place query (m-static-form-list's data-list-query)
+        paramsOf(table) {
+            const params = new URLSearchParams(root.location ? root.location.search : "");
+            const own = table.getAttribute("data-list-query");
+            if (own) new URLSearchParams(own).forEach((value, key) => params.set(key, value));
+            return params;
+        },
+        // the rows of a list's grid, and the cells of a row, not those of a list inside a cell nor the +n control
+        rowsOf: (table) => Array.from(table.querySelectorAll(".tr")).filter((row) => row.closest(".table") === table),
+        // (a cell by its class, td or th: an element without one is no table cell in the CSS, whatever its role)
+        cellsOf: (row) => Array.from(row.querySelectorAll(".td, .th")).filter((cell) => cell.closest(".tr") === row && !cell.classList.contains("m-cols-more")),
+        // the head row, its cells, the selection cells before the columns, and the rows of as many cells (not a sub-row)
+        layout(table) {
+            const head = table.querySelector(":scope > .thead > .tr");
+            if (!head) return null;
+            const heads = listColumns.cellsOf(head);
+            let offset = 0;
+            while (offset < heads.length && heads[offset].classList.contains("m-sel")) offset++;
+            const rows = listColumns.rowsOf(table).map((row) => ({ row, cells: listColumns.cellsOf(row) })).filter((entry) => entry.cells.length === heads.length);
+            return { head, heads, offset, rows };
+        },
+        // the width of each head cell, the selection's first: its layout width, which a transform (a dialog's opening scale) does
+        // not change
+        widths: (lay) => lay.heads.map((cell) => cell.offsetWidth),
+        // Whether a box's width follows its content: an inline or table box, a float, an absolute one, or a flex item that does not
+        // grow from an auto basis (a col-auto).
+        sized(el) {
+            const style = root.getComputedStyle(el);
+            if (!/^(block|flex|grid|flow-root|list-item)$/.test(style.display) || style.float !== "none" || /^(absolute|fixed)$/.test(style.position)) return true;
+            const parent = el.parentElement;
+            if (!parent) return false;
+            const outer = root.getComputedStyle(parent);
+            return /flex$/.test(outer.display) && !/column/.test(outer.flexDirection) && parseFloat(style.flexGrow) === 0 && style.flexBasis === "auto";
+        },
+        // The box a list's room is read from: its q-table__container, unless it or a box above it has a width that follows its content
+        // (a list in a panel's table cell or a col-auto); then the box above the highest such, which keeps its width as columns are
+        // left out. Read once, as the grid is attached.
+        boxOf(table) {
+            const container = table.closest(".q-table__container") || table.parentElement;
+            let box = container;
+            for (let el = container; el && el.parentElement && el !== root.document.body; el = el.parentElement) {
+                if (listColumns.sized(el)) box = el.parentElement;
+            }
+            return box;
+        },
+        // The room a list's grid has, 0 when it is not shown: read while the grid is as wide as it could be (m-cols-probe), its
+        // container's inner width, which a box with a max-width (a dialog's card) then gives, and no more than the inner width of the
+        // box that keeps its width (boxOf), for a container that would grow past it (a col-auto).
+        roomOf(table) {
+            const container = table.closest(".q-table__container") || table.parentElement;
+            const box = table._mColsBox || listColumns.boxOf(table);
+            if (!container || !table.getClientRects().length) return 0;
+            const inner = (el) => {
+                const style = root.getComputedStyle(el);
+                return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+            };
+            return box && box !== container ? Math.min(inner(container), inner(box)) : inner(container);
+        },
+        // a column's title: the text of its head's title, not of the sort links' icons in it
+        titleOf: (cell) => Array.from((cell.querySelector(".form-title") || cell).childNodes)
+            .filter((node) => !(node.nodeType === 1 && node.matches(".form-order-by, .q-icon"))).map((node) => node.textContent || "").join("")
+            .replace(/\s+/g, " ").trim(),
+        // The columns of a measured grid: each one's priority and need (natural and least by column, the selection's left out). What
+        // a column holds is read from its data rows, not the first, second or last (add) rows nor the total row.
+        describe(table, lay, natural, least) {
+            const rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
+            const given = table._mColsDeclared || {};
+            const declared = Array.isArray(given.priorities) ? given.priorities : [];
+            const body = lay.rows.filter((entry) => entry.row !== lay.head && !entry.row.matches(".first, .second, .last, .m-total-row"));
+            const holds = (index, selector) => body.some((entry) => !!entry.cells[lay.offset + index].querySelector(selector));
+            const columns = natural.map((width, index) => ({ declared: Number(declared[index]) || 0, stays: holds(index, listColumns.stays),
+                link: holds(index, listColumns.links), wraps: width > least[index] + 1, natural: width }));
+            const priorities = listColumns.priorities(columns, rem);
+            return columns.map((column, index) => ({ priority: priorities[index], need: listColumns.needOf(column.natural, least[index], rem) }));
+        },
+        // Fits a measured grid to its room: the columns left out are m-col-off in every row, and the head has the +n control while
+        // any is, which shows them all (all: the list scrolls) or fits them again. Nothing is written when the room, the rows and
+        // what is left out are as the last fit left them.
+        apply(table, room, fresh) {
+            const lay = listColumns.layout(table);
+            const columns = table._mCols;
+            if (!lay || !columns || lay.heads.length - lay.offset !== columns.length) return;
+            const was = table._mColsOut || [];
+            const given = table._mColsDeclared || {};
+            const fields = Array.isArray(given.fields) ? given.fields : [];
+            const params = listColumns.paramsOf(table);
+            const out = listColumns.plan(columns.map((column, index) => Object.assign({ was: was.includes(index), keep: listColumns.filters(fields[index], params) }, column)),
+                room - (table._mColsFixed || 0));
+            const key = [room, out.join(","), !!table._mColsAll, lay.rows.length].join(":");
+            if (!fresh && key === table._mColsKey) return;
+            table._mColsKey = key;
+            table._mColsOut = out;
+            table._mColsRoom = room;
+            const off = table._mColsAll ? [] : out;
+            lay.rows.forEach((entry) => columns.forEach((column, index) => entry.cells[lay.offset + index].classList.toggle("m-col-off", off.includes(index))));
+            let more = Array.from(lay.head.children).find((cell) => cell.classList.contains("m-cols-more"));
+            if (!out.length) {
+                if (more) {
+                    // the focus on the control goes to the head row, not to the page's start
+                    if (more.contains(root.document.activeElement)) {
+                        lay.head.setAttribute("tabindex", "-1");
+                        lay.head.focus({ preventScroll: true });
+                    }
+                    more.remove();
+                }
+                return;
+            }
+            if (!more) {
+                more = root.document.createElement("div");
+                more.className = "th m-cols-more";
+                more.setAttribute("role", "columnheader");
+                const button = root.document.createElement("button");
+                button.type = "button";
+                button.className = "m-cols-more-btn";
+                button.addEventListener("click", () => {
+                    table._mColsAll = !table._mColsAll;
+                    listColumns.schedule(table, false);
+                });
+                more.appendChild(button);
+            }
+            // the last cell of the head, also after the client drew its columns again
+            if (lay.head.lastElementChild !== more) lay.head.appendChild(more);
+            const button = more.firstChild;
+            const names = out.map((index) => listColumns.titleOf(lay.heads[lay.offset + index])).filter((name) => name).join(", ");
+            const all = !!table._mColsAll;
+            button.textContent = (all ? "−" : "+") + out.length;
+            const text = all ? "Fit the columns to the width" : "Show the columns left out for the width";
+            button.title = (moqui.l10n ? moqui.l10n.localize(text) : text) + (names ? ": " + names : "");
+            button.setAttribute("aria-label", button.title);
+            button.setAttribute("aria-expanded", all ? "true" : "false");
+        },
+        pending: new Set(),
+        frame: 0,
+        // the grids attached, measured again when the density changes (moqui.applyDensity)
+        tables: new Set(),
+        // Fits a grid in the next frame, measuring it again first when its rows changed (again).
+        schedule(table, again) {
+            if (again) table._mCols = null;
+            listColumns.pending.add(table);
+            if (listColumns.frame) return;
+            const next = root.requestAnimationFrame ? root.requestAnimationFrame.bind(root) : (fn) => root.setTimeout(fn, 16);
+            listColumns.frame = next(() => listColumns.run());
+        },
+        // The grids waiting, together: their rooms read, then each layout a measure needs written for all of them before any is read
+        // (each column on one line, then each at its narrowest), then each fitted. The probe and a measure change the grid's height
+        // for a moment, so the scroll places of the boxes around the grids (and the page's) are put back after them.
+        run() {
+            listColumns.frame = 0;
+            const tables = Array.from(listColumns.pending).filter((table) => table.isConnected);
+            listColumns.pending.clear();
+            if (!tables.length) return;
+            const scrolled = new Map();
+            const keep = (el) => { if (el && !scrolled.has(el) && (el.scrollTop || el.scrollLeft)) scrolled.set(el, [el.scrollTop, el.scrollLeft]); };
+            tables.forEach((table) => { for (let el = table.parentElement; el; el = el.parentElement) keep(el); });
+            keep(root.document.scrollingElement);
+            tables.forEach((table) => table.classList.add("m-cols-probe"));
+            // a grid not laid out as a table (a page without WebrootVue.qvt.css) has no columns to fit: no room
+            const rooms = tables.map((table) => (root.getComputedStyle(table).display === "table" ? listColumns.roomOf(table) : 0));
+            tables.forEach((table) => table.classList.remove("m-cols-probe"));
+            const measured = tables.filter((table, index) => !table._mCols && rooms[index] > 0);
+            const lays = measured.map((table) => listColumns.layout(table));
+            const measure = (mode) => {
+                measured.forEach((table, index) => {
+                    table.classList.remove("m-cols-natural", "m-cols-least");
+                    if (mode && lays[index]) table.classList.add(mode);
+                });
+                return mode ? lays.map((lay) => (lay ? listColumns.widths(lay) : null)) : null;
+            };
+            lays.forEach((lay) => { if (lay) lay.rows.forEach((entry) => entry.cells.forEach((cell) => cell.classList.remove("m-col-off"))); });
+            const natural = measure("m-cols-natural");
+            const least = measure("m-cols-least");
+            measure(null);
+            // the selection column's width is kept out of the room; the others are the columns
+            measured.forEach((table, index) => {
+                const lay = lays[index];
+                if (!lay) return;
+                table._mColsFixed = natural[index].slice(0, lay.offset).reduce((sum, width) => sum + width, 0);
+                table._mCols = listColumns.describe(table, lay, natural[index].slice(lay.offset), least[index].slice(lay.offset));
+            });
+            tables.forEach((table, index) => { if (rooms[index] > 0) listColumns.apply(table, rooms[index], measured.includes(table)); });
+            scrolled.forEach(([top, left], el) => { el.scrollTop = top; el.scrollLeft = left; });
+        },
+        observer: null,
+        // what the measure of a grid's rows depends on: their number and their text, not the +n control's
+        textOf(table) {
+            const more = table.querySelector(":scope > .thead .m-cols-more");
+            return listColumns.rowsOf(table).length + ":" + (table.textContent.length - (more ? more.textContent.length : 0));
+        },
+        // A grid's life (the v-m-columns directive): the box its room is read from observed for its width, its declared priorities
+        // and the fields of its columns kept, and measured again when its rows or their text changed (an update that only typed in
+        // a row's input keeps the measure).
+        attach(table, declared) {
+            if (!table || !table.classList || !table.querySelectorAll || !root.document) return;
+            table._mColsDeclared = declared;
+            table._mColsText = listColumns.textOf(table);
+            listColumns.tables.add(table);
+            const box = listColumns.boxOf(table);
+            if (root.ResizeObserver && box) {
+                if (!listColumns.observer) {
+                    listColumns.observer = new root.ResizeObserver((entries) => entries.forEach((entry) =>
+                        (entry.target._mColsTables || []).forEach((each) => listColumns.schedule(each, false))));
+                }
+                // the container and the box that keeps its width, when that is another
+                const container = table.closest(".q-table__container") || table.parentElement;
+                [container, box].filter((el, index, all) => el && all.indexOf(el) === index).forEach((el) => {
+                    if (!el._mColsTables) {
+                        el._mColsTables = new Set();
+                        listColumns.observer.observe(el);
+                    }
+                    el._mColsTables.add(table);
+                });
+                table._mColsBox = box;
+                table._mColsContainer = container;
+            }
+            listColumns.schedule(table, true);
+            const fonts = root.document.fonts;
+            if (fonts && fonts.status === "loading" && fonts.ready) fonts.ready.then(() => listColumns.schedule(table, true));
+        },
+        changed(table, declared) {
+            if (!table || !table.classList || !table.querySelectorAll) return;
+            if (!table._mColsBox && root.ResizeObserver) { listColumns.attach(table, declared); return; }
+            const text = listColumns.textOf(table);
+            const again = text !== table._mColsText || JSON.stringify(declared) !== JSON.stringify(table._mColsDeclared);
+            table._mColsDeclared = declared;
+            table._mColsText = text;
+            listColumns.schedule(table, again);
+        },
+        detach(table) {
+            if (!table) return;
+            listColumns.pending.delete(table);
+            listColumns.tables.delete(table);
+            [table._mColsContainer, table._mColsBox].forEach((el) => {
+                if (!el || !el._mColsTables) return;
+                el._mColsTables.delete(table);
+                if (!el._mColsTables.size && listColumns.observer) {
+                    listColumns.observer.unobserve(el);
+                    el._mColsTables = null;
+                }
+            });
+            table._mColsBox = null;
+            table._mColsContainer = null;
+        }
+    };
+    // v-m-columns on a list's grid (ScreenQvt.js writes it; m-static-form-list adds it to its grid): its value is {fields, priorities}:
+    // the field names of each column, by which a find parameter keeps it, and the priority each declares (0 for none), or none.
+    qvt.columnsDirective = {
+        mounted(el, binding) { listColumns.attach(el, binding.value); },
+        updated(el, binding) { listColumns.changed(el, binding.value); },
+        unmounted(el) { listColumns.detach(el); }
+    };
     // The appearance (docs/ui/Qvt-Client.md, Appearance): config.appearance is what org.moqui.ui.ShellServices.get#Appearance built
     // for the theme (after its STRT_APPEARANCE_SERVICE extensions): the color schemes, the fonts, the default scheme, the policy and the
     // user's THEME_* values it allows. The scheme shown is the user's, else the theme's default: a style sheet (the apps colorSchemeCss
@@ -1435,7 +1754,7 @@
             methods: {
                 loadPackage() {
                     moqui.request(key + "/actions", { params: parameters }).then((result) => { this.pkg = result.json && moqui.isPlainObject(result.json) ? result.json : {}; }, (err) => {
-                        // a refused package (the screen's guard: its errors, plans/MR-Upgrade-Framework.md, Always-actions errors) shows
+                        // a refused package (the screen's guard: its errors, plans/archive/MR-Upgrade-Framework.md, Always-actions errors) shows
                         // the errors in place, as the merged render writes them, not a spinner that never ends
                         this.failure = qvt.packageFailure(err);
                         moqui.handleLoadError(err);
@@ -1499,7 +1818,11 @@
             views: [Array, String], board: Object, calendar: Object, tree: Object, peek: Object, viewsLocation: String,
             // the list's focus-field, and the rows that draw it in order (first, second, r for the first data row, last): the first
             // that is there takes the cursor as the page is drawn; an add row takes it back after its own save (refocus-field)
-            focusField: String, focusRows: Array },
+            focusField: String, focusRows: Array,
+            // the priorities the fields declare for the columns chosen by width (moqui.listColumns): by field name for a list whose
+            // columns this lays out (defaultColumns), else by column index; and the field names of each column of a list whose
+            // template lays them out
+            columnPriorities: [Object, Array], columnNames: Array },
         data() { return { pkg: null, searchObj: {}, loading: false, generation: 0 }; },
         computed: {
             idVal() { return this.id && this.id.length ? this.id : this.name; },
@@ -1576,6 +1899,22 @@
                 const all = Array.isArray(chosen) && chosen.length ? chosen : this.defaultColumns || [];
                 const sub = this.subFields || [];
                 return all.map((column) => column.filter((field) => !sub.includes(field))).filter((column) => column.length);
+            },
+            // What moqui.listColumns reads of the columns shown: the field names of each, by which a find parameter keeps it, and the
+            // declared priority of each (0 for none), the smallest of its fields'. The columns are the user's when the user chose
+            // them, so width leaves out only of what the user chose.
+            columnsInfo() {
+                const given = this.columnPriorities;
+                const fields = this.defaultColumns ? this.shownColumns() : this.columnNames || [];
+                let priorities = null;
+                if (Array.isArray(given)) priorities = given;
+                else if (given && this.defaultColumns) {
+                    priorities = fields.map((column) => column.reduce((least, field) => {
+                        const priority = Number(given[field]) || 0;
+                        return priority > 0 && (!least || priority < least) ? priority : least;
+                    }, 0));
+                }
+                return { fields, priorities: priorities && priorities.some((priority) => priority > 0) ? priorities : null };
             },
             // The sub-list fields in the user's columns (or each in a column of its own), for the sub-rows of an aggregated list.
             subColumns() {
@@ -1711,12 +2050,15 @@
             const columnsRow = (rowIndex, multiProps) => {
                 const total = !!this.rows[rowIndex] && this.rows[rowIndex]._moquiRowType === "total";
                 const rowClass = total ? "tr text-weight-bold m-total-row" : "tr";
-                // the roving tabindex of the row keys (moqui.listKeys)
+                // the roving tabindex of the row keys (moqui.listKeys); the row they act on is aria-selected, or with selection the checked
+                // rows are and that row is aria-current (an aria-multiselectable grid, as m-form-list's)
                 const tabindex = total ? undefined : rowIndex === 0 ? 0 : -1;
-                if (multiProps || this.skipForm) return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
+                const aria = total ? {} : sel ? { "aria-selected": sel.checkboxStates && sel.checkboxStates[rowIndex] ? "true" : "false", "aria-current": rowIndex === 0 ? "true" : undefined }
+                    : { "aria-selected": rowIndex === 0 ? "true" : "false" };
+                if (multiProps || this.skipForm) return h("div", Object.assign({ role: "row", class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, aria), [selCell(rowIndex)].concat(cellsOf(this.rowScope(rowIndex, formScope, multiProps, null))));
                 const initial = Object.assign({}, this.rowInitial ? this.rowInitial(this.rowScope(rowIndex, formScope, null, null)) : {},
                     { moquiFormName: this.name, pageIndex: String((this.pkg && this.pkg.pageIndex) || 0) });
-                return h("div", { role: "row", class: rowClass, tabindex, "aria-selected": total ? undefined : rowIndex === 0 ? "true" : "false", key: this.generation + "_" + rowIndex }, [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
+                return h("div", Object.assign({ role: "row", class: rowClass, tabindex, key: this.generation + "_" + rowIndex }, aria), [selCell(rowIndex), h(V.resolveComponent("m-form"), { name: this.idVal + "_" + rowIndex, id: this.idVal + "_" + rowIndex, action: this.action, disable: this.disableKey ? this.rows[rowIndex][this.disableKey] !== false : this.disable, fieldsInitial: initial,
                     focusField: rowIndex === 0 && this.focusKind === "r" ? this.focusField : undefined },
                     { default: (formProps) => cellsOf(this.rowScope(rowIndex, formScope, null, formProps)) })]);
             };
@@ -1775,12 +2117,13 @@
             // not have, so a walk of its rows asks for its other pages in that order (recordWalk.listOf)
             const ownQuery = Object.assign({}, this.searchObj);
             delete ownQuery.pageIndex;
-            const table = h("div", { role: "grid", class: "table q-table", id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
+            const table = h("div", { role: "grid", class: "table q-table", "aria-multiselectable": sel ? "true" : undefined, id: this.idVal + "_table", "data-count": page.count, "data-page-index": page.pageIndex, "data-page-size": page.pageSize,
                 "data-list-query": Object.keys(ownQuery).length ? moqui.objToSearch(ownQuery) : undefined }, [
                 this.skipHeader ? null : h("div", { role: "rowgroup", class: "thead" }, [h("div", { role: "row", class: "tr" }, header), subHeader]),
                 h("div", { role: "rowgroup", class: "tbody" }, [specialRow("first"), specialRow("second")].concat(multiForm ? [body] : body, [specialRow("last")]))
             ]);
-            return table;
+            // the columns that fit the list's width (moqui.listColumns), with the priorities the fields declare
+            return V.withDirectives(table, [[qvt.columnsDirective, this.columnsInfo()]]);
             };
             // hideNav is on the screen package. It hides the tools and the page buttons, as the merged nav row does.
             const hideNav = !!(this.mqScope && this.mqScope.hideNav === "true");
@@ -2050,7 +2393,7 @@
         }
     });
 
-    // A dialog that stays open after a successful submit (keep-open on container-dialog and dynamic-dialog; plans/MR-Upgrade-Framework.md
+    // A dialog that stays open after a successful submit (keep-open on container-dialog and dynamic-dialog; plans/archive/MR-Upgrade-Framework.md
     // F7; docs/ui/Qvt-Client.md, Dialogs that stay open). A form in it (m-form, by the mKeepOpen it injects) that submits without errors
     // does not go where the answer says: the dialog's form starts again (its first values, with the fields named in keep-values as the
     // user left them), the first field has the focus, the answer's message shows, and the screen behind loads again so its list shows
@@ -3269,6 +3612,8 @@
             savedFinds: Boolean, selectColumns: Boolean, allButton: Boolean, csvButton: Boolean, textButton: Boolean, pdfButton: Boolean,
             selection: Boolean, selectionField: String, columns: [String, Number] },
         data() { return { rowList: [], paginate: null, searchObj: {}, selected: [], loading: false }; },
+        // the directive here, so a page that registers only this component fits its columns too
+        directives: { "m-columns": qvt.columnsDirective },
         template:
             '<div>' +
                 '<template v-if="!multi && !skipForm">' +
@@ -3286,27 +3631,32 @@
                         '<q-btn v-if="csvButton" dense flat no-caps icon="download" type="a" download :href="csvUrl" label="CSV"></q-btn>' +
                         '<slot name="nav"></slot>' +
                     '</div>' +
-                    '<div class="table q-table" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
-                        '<div v-if="!skipHeader" class="thead">' +
-                            '<m-form-link v-if="headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
-                                '<slot name="headerForm" :search="formProps.fields"></slot>' +
-                            '</m-form-link>' +
-                            '<div class="tr">' +
-                                '<div v-if="selection" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
+                    // a grid as the macros' lists (round 3): the .qvue's own cells take their roles after each draw (listKeys.cellRoles)
+                    // the header find form before the grid: no row of a rowgroup
+                    '<m-form-link v-if="!skipHeader && headerForm && !headerDialog" :name="idVal+\'_header\'" :id="idVal+\'_header\'" :action="$root.currentLinkPath" :fields-initial="searchObj" v-slot:default="formProps">' +
+                        '<slot name="headerForm" :search="formProps.fields"></slot>' +
+                    '</m-form-link>' +
+                    // with selection the checked rows are aria-selected and the keys' row aria-current (listKeys.mark)
+                    // v-m-columns: the columns that fit the list's width (moqui.listColumns), by the defaults (a .qvue's cells declare none)
+                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize" v-m-columns>' +
+                        '<div v-if="!skipHeader" role="rowgroup" class="thead">' +
+                            '<div role="row" class="tr">' +
+                                '<div v-if="selection" role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
                                 '<slot name="header" :search="searchObj" :sort-by="sortBy" :order-by="orderBy"></slot>' +
                             '</div>' +
                         '</div>' +
-                        '<div class="tbody">' +
+                        '<div role="rowgroup" class="tbody">' +
                             '<template v-for="(fields, rowIndex) in rowList" :key="rowIndex">' +
-                                '<div class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1">' +
-                                    '<div v-if="selection" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
+                                '<div role="row" class="tr" :class="{selected:selected[rowIndex]}" :tabindex="rowIndex === 0 ? 0 : -1"' +
+                                        ' :aria-selected="(selection ? !!selected[rowIndex] : rowIndex === 0) ? \'true\' : \'false\'" :aria-current="selection && rowIndex === 0 ? \'true\' : null">' +
+                                    '<div v-if="selection" role="gridcell" class="td m-sel"><q-checkbox dense size="sm" :model-value="!!selected[rowIndex]" @update:model-value="selected[rowIndex] = $event"></q-checkbox></div>' +
                                     '<slot name="row" :fields="fields" :row-index="rowIndex" :selected="!!selected[rowIndex]"></slot>' +
                                 '</div>' +
                                 '<template v-if="fields.aggregateSubList && fields.aggregateSubList.length">' +
-                                    '<div v-for="(subRow, subIndex) in fields.aggregateSubList" :key="rowIndex+\'_\'+subIndex" class="tr form-list-sub-row"><slot name="subRow" :row="fields" :sub-row="subRow" :sub-index="subIndex"></slot></div>' +
+                                    '<div v-for="(subRow, subIndex) in fields.aggregateSubList" :key="rowIndex+\'_\'+subIndex" role="row" class="tr form-list-sub-row"><slot name="subRow" :row="fields" :sub-row="subRow" :sub-index="subIndex"></slot></div>' +
                                 '</template>' +
                             '</template>' +
-                            '<div v-if="!rowList.length && !loading" class="tr"><div class="td">No results found</div></div>' +
+                            '<div v-if="!rowList.length && !loading" role="row" class="tr"><div role="gridcell" class="td">No results found</div></div>' +
                         '</div>' +
                     '</div>' +
                     // the page buttons again under a list of more than one page: after the table, not a row squeezed into its first column
@@ -3392,10 +3742,11 @@
             this.searchObj = Object.assign({}, this.search || this.$root.currentParameters);
             this.fetchRows();
             moqui.registerScreenForm(this);
+            listKeys.cellRoles(this.$el);
             listKeys.settle(this.$el);
         },
-        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys)
-        updated() { listKeys.settle(this.$el); },
+        // one row the one Tab lands on, whatever rows a sort, a page or a fetch left (moqui.listKeys); the slots' cells as cells
+        updated() { listKeys.cellRoles(this.$el); listKeys.settle(this.$el); },
         beforeUnmount() { moqui.unregisterScreenForm(this); }
     });
 
@@ -10114,6 +10465,45 @@
         },
         LIMIT: 5,
         RECENT_LIMIT: 25,
+        // The palette's Recent (round 3): the records the user last opened that they may still see, as the server lists them
+        // (/apps/recentRecords: HomeServices.get#ShellRecentRecords, the check of an app home's recent-records), so the palette
+        // and the home agree across tabs and sessions. Each row is the record's title under its app's title, to its screen under
+        // linkBase with its parameters, and keeps its entity and id (Assist's @); the record of the screen shown (current:
+        // {entity, id}) is left out, as history leaves out the screen shown. With no record (none answered yet, an empty
+        // answer, the shell outside an apps root) the rows are history, the tab's own screens.
+        recentRows(records, apps, linkBase, history, current) {
+            const rows = [];
+            (Array.isArray(records) ? records : []).forEach((record) => {
+                if (!record || !record.app || !record.title) return;
+                if (current && current.entity === record.recordEntity && String(current.id) === String(record.recordId)) return;
+                const app = (apps || []).find((one) => one && one.name === record.app);
+                const query = moqui.objToSearch(moqui.isPlainObject(record.parameters) ? record.parameters : {});
+                const url = (linkBase || "") + "/" + record.app + (record.path ? "/" + record.path : "") + (query ? "?" + query : "");
+                rows.push(Object.assign({ title: String(record.title), subtitle: app ? app.title : String(record.app), url,
+                    image: app ? app.image : null, imageType: app ? app.imageType : null },
+                    record.recordEntity && record.recordId ? { recordEntity: String(record.recordEntity), recordId: String(record.recordId) } : {}));
+            });
+            return rows.length ? rows : (history || []);
+        },
+        // The server's list is asked again only once it is a minute old (RECENT_FRESH_MS), as the palette opens: the server
+        // keeps each record's check a minute too, so opening the palette renders no screen while the answer is fresh.
+        RECENT_FRESH_MS: 60000,
+        recentDue(at, now) { return !at || now - at >= palette.RECENT_FRESH_MS; },
+        // Whether the palette was opened in this browser session (sessionStorage), so a page asks for its Recent before the
+        // palette opens; set with true. No storage: never.
+        recentUsed(set) {
+            try {
+                if (set) root.sessionStorage.setItem("moqui.palette.used", "1");
+                return root.sessionStorage.getItem("moqui.palette.used") === "1";
+            } catch (err) { return false; }
+        },
+        // The records with the one the tab just showed first (once: the same entity and id leave their place), so it is there
+        // before the next ask; none answered yet stays none.
+        recentNoted(records, record) {
+            if (!Array.isArray(records) || !record || !record.app) return records;
+            const same = (one) => one && one.recordEntity === record.recordEntity && String(one.recordId) === String(record.recordId);
+            return [record].concat(records.filter((one) => !same(one))).slice(0, 50);
+        },
         // > is actions only, : screens only, and the prefix of a palette source (@, #, the gallery's ~) the provider groups of
         // the sources with it (the longest prefix that starts the text); otherwise everything is searched. The text after the
         // prefix is trimmed.
@@ -10507,7 +10897,7 @@
     };
     moqui.keymap = keymap;
 
-    // Next and previous record over the list a record was opened from, on [ and ] (plans/MR-Upgrade-Framework.md F5; docs/ui/Qvt-Client.md,
+    // Next and previous record over the list a record was opened from, on [ and ] (plans/archive/MR-Upgrade-Framework.md F5; docs/ui/Qvt-Client.md,
     // Keys). A click on a link in a list row (a div table's .tbody .tr) keeps, for this tab (sessionStorage), the walk of that list: the
     // links at the same place (column and link) in every row of the page shown, the ones to the same screen as the link clicked, in the
     // list's order, with the list's count and page (the table's data-count, data-page-index and data-page-size) for "3 of 212". While the
@@ -10686,7 +11076,7 @@
         if (rootVm() && "recordWalk" in rootVm()) rootVm().recordWalk = null;
     });
 
-    // The row keys of a list (plans/MR-Upgrade-Framework.md F3; docs/ui/Qvt-Client.md, Keys), as the terminal has them. The rows of
+    // The row keys of a list (plans/archive/MR-Upgrade-Framework.md F3; docs/ui/Qvt-Client.md, Keys), as the terminal has them. The rows of
     // a form-list (a div table's .tbody .tr, but not a special, sub or total row, nor a tree's) are focusable with a roving tabindex,
     // which the screen macros and the list components write: the first row 0, the others -1, so Tab reaches a list once and lands on
     // its current row, and a click on a row focuses it. Roving tabindex rather than aria-activedescendant: the focus is on the row
@@ -10712,14 +11102,28 @@
             return table ? recordWalk.rowsOf(table).filter((other) => other.hasAttribute("tabindex") && !other.matches(listKeys.SKIP)) : [];
         },
         // The row the list's Tab goes to: tabindex 0 on it, -1 on the list's other rows, and in a grid (role="grid", the macros')
-        // aria-selected true on it alone, the row the keys act on; and its keys described to a screen reader (aria-describedby,
-        // the hidden hint).
+        // aria-selected true on it alone, the row the keys act on; in a grid whose rows are selected by their check boxes
+        // (aria-multiselectable, an m-form-list with selection) aria-selected is the check and the keys' row is aria-current.
+        // Its keys are described to a screen reader (aria-describedby, the hidden hint).
         mark(rows, current) {
             rows.forEach((other) => {
                 other.setAttribute("tabindex", other === current ? "0" : "-1");
                 const grid = other.closest && other.closest('[role="grid"]');
-                if (grid) other.setAttribute("aria-selected", other === current ? "true" : "false");
+                if (!grid) return;
+                if (grid.getAttribute("aria-multiselectable") !== "true") other.setAttribute("aria-selected", other === current ? "true" : "false");
+                else if (other === current) other.setAttribute("aria-current", "true");
+                else other.removeAttribute("aria-current");
             });
+        },
+        // The cells of a grid's rows under el that have no role of their own (an m-form-list's, which are a .qvue's slots): a
+        // th, or any cell of the head's row, a columnheader, else a gridcell. Only an element child of a row: a slot's text
+        // stays as it is.
+        cellRoles(el) {
+            if (!el || !el.querySelectorAll) return;
+            Array.from(el.querySelectorAll('[role="grid"] [role="row"]')).forEach((row) => Array.from(row.children).forEach((cell) => {
+                if (cell.hasAttribute("role")) return;
+                cell.setAttribute("role", cell.classList.contains("th") || !!cell.closest(".thead") ? "columnheader" : "gridcell");
+            }));
         },
         rove(row) {
             if (!listKeys.rowOf(row)) return;
@@ -10823,6 +11227,8 @@
             const box = listKeys.own(row, ".q-checkbox").find((el) => listKeys.shown(el) && el.getAttribute("aria-disabled") !== "true");
             if (!box) return false;
             box.click();
+            // the click focuses the check box, where the Space's keyup would toggle it back (Quasar's own key): the row keeps the focus
+            if (row.focus) row.focus({ preventScroll: true });
             return true;
         },
         // f: the first find field in the list's head, else the button of its Find Options dialog (the m-container-dialog <list>_hdialog)
@@ -11636,6 +12042,8 @@
                 // the suite shell: shellData (fetched once per page load and after a re-login) and the latest counts; the palette;
                 // the tray's open state, tab, the tabs loaded once and their scroll positions; the quick-create dialog; the ? overlay
                 shellData: null, shellCounts: {}, paletteOpen: false,
+                // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
+                recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
@@ -11819,7 +12227,32 @@
                     this.registerProviderKeys();
                     this.restoreTray();
                     this.loadShellIndicators();
+                    // the palette's Recent, asked anew for this session's user: once the page has settled, only when the palette
+                    // was opened before in this browser session (palette.recentUsed); else as it opens
+                    this.recentRecords = null;
+                    this.recentPending = null;
+                    this.recentRecordsAt = 0;
+                    clearTimeout(this.recentTimer);
+                    if (palette.recentUsed()) this.recentTimer = setTimeout(() => this.loadRecentRecords(), 3000);
                 }, moqui.handleAjaxError);
+            },
+            // The palette's Recent (palette.recentRows): /apps/recentRecords, asked as the palette opens once the answer is a minute
+            // old (palette.recentDue), and a moment after the shell data once the palette has been opened in the session, in the
+            // background: the palette shows the answer it has (else the tab's history) and never waits, and an open renders no
+            // screen on the server while the answer is fresh. An answer that comes while the palette is open waits for its next
+            // opening (recentPending), so no row moves under the user. Only the answer to the last ask is taken; a failure keeps
+            // what was there until the next minute.
+            loadRecentRecords() {
+                const now = Date.now();
+                if (!this.userId || !palette.recentDue(this.recentRecordsAt, now)) return null;
+                this.recentRecordsAt = now;
+                const ask = this.recentAsk = (this.recentAsk || 0) + 1;
+                return moqui.request(this.appRootPath + "/apps/recentRecords").then((result) => {
+                    if (ask !== this.recentAsk) return;
+                    if (!result.json || !Array.isArray(result.json.records)) return;
+                    if (this.paletteOpen) this.recentPending = result.json.records;
+                    else this.recentRecords = result.json.records;
+                }, (err) => { console.info("recent records not read", err && err.status); });
             },
             // The indicators of the server (/shellIndicators: the shell-indicator providers), set as the shell's own: asked
             // when the shell data is, when the notification socket opens again, after the soonest refreshInSeconds they name
@@ -12073,6 +12506,10 @@
                 this.recentRecordKey = key;
                 const parameters = Object.assign({}, this.currentParameters || {});
                 recordWalk.CLIENT_STATE.forEach((name) => { delete parameters[name]; });
+                // first in the palette's Recent at once (the server lists it from its next ask)
+                const names = under.split("/");
+                this.recentRecords = palette.recentNoted(this.recentRecords, { app: names[0], path: names.slice(1).join("/"), parameters,
+                    recordEntity: record.entity, recordId: record.id, title: record.title || record.id });
                 return moqui.request(this.appRootPath + "/apps/recentRecord", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken,
                     recordEntity: record.entity, recordId: record.id, recordTitle: record.title || "", screenPath: under,
                     screenParameters: JSON.stringify(parameters) } }).then(null, (err) => { console.info("recent record not kept", err && err.status); });
@@ -12404,6 +12841,14 @@
         watch: {
             // a screen with a record (its context) is kept as one the user last opened, for an app home's recent-records
             screenRecord(record) { this.noteRecentRecord(record); },
+            // the palette's Recent asked again as it opens, once a minute old
+            // the palette's Recent: an answer that came while it was open is shown from this opening; asked again once a minute old
+            paletteOpen(open) {
+                if (!open) return;
+                palette.recentUsed(true);
+                if (this.recentPending) { this.recentRecords = this.recentPending; this.recentPending = null; }
+                this.loadRecentRecords();
+            },
             // a screen neither in the walk of [ and ] nor its list as it was drops the walk (moqui.recordWalk)
             currentLinkUrl() {
                 if (!recordWalk.stale(this.recordWalk, this.currentLinkPath, this.currentParameters)) return;
@@ -12687,9 +13132,11 @@
                 }));
                 return out;
             },
-            // the screens of this page before the current one, newest first (the palette's Recent)
+            // the palette's Recent: the server's recent records (palette.recentRows), else the screens of this page before the
+            // current one, newest first
             paletteRecent() {
-                return this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                const history = this.navHistoryList.slice(1).map((item) => ({ title: item.title, url: item.pathWithParams, image: item.image, imageType: item.imageType }));
+                return palette.recentRows(this.recentRecords, this.shellApps, this.linkBasePath, history, this.screenRecord);
             },
             // the help: the documents of each level of the path, as a screen's show on its subscreens (a detail screen's on
             // each tab), each sent by its own screen's screenDoc; a title once, where a screen and its tab name one document
@@ -12826,6 +13273,7 @@
             root.removeEventListener("moqui-assist-context", this.onAssistContext);
             clearInterval(this.shellPollTimer);
             clearTimeout(this.indicatorTimer);
+            clearTimeout(this.recentTimer);
             clearTimeout(this.indicatorDebounce);
             clearTimeout(this.leftResizeTimer);
         }
@@ -12956,6 +13404,8 @@
         if (root.Quasar.IconSet && root.Quasar.IconSet.materialSymbolsOutlined) quasarOptions.iconSet = root.Quasar.IconSet.materialSymbolsOutlined;
         app.use(root.Quasar, quasarOptions);
         Object.keys(qvt.components).forEach((name) => app.component(name, qvt.components[name]));
+        // a list's columns chosen by its width (moqui.listColumns)
+        app.directive("m-columns", qvt.columnsDirective);
         qvt.app = app;
         app.config.globalProperties.moqui = moqui;
         // Field rules call $mq. The browser compiler reads this, not the page global.

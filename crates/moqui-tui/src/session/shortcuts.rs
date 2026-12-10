@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The keys a screen and the apps add (docs/ui/TUI.md, Keys; plans/MR-Upgrade-Framework.md F2 and F4): a screen
+//! The keys a screen and the apps add (docs/ui/TUI.md, Keys; plans/archive/MR-Upgrade-Framework.md F2 and F4): a screen
 //! action's `shortcut`, tried after every other layer so it never takes a key of the scheme, a theme, a list, a field
 //! or a component; and the apps' `keymap` go-to chords, `g` then a key.
 

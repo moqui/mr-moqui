@@ -46,6 +46,8 @@ pub enum Purpose {
     Indicators,
     /// A record shown, kept as one the user last opened (`/apps/recentRecord`); its answer is not read.
     RecentRecord,
+    /// The palette's Recent: the records the user last opened that they may still see (`/apps/recentRecords`).
+    RecentRecords,
     /// The page before or after of the list a record walk is over (`[` or `]` past the page).
     WalkPage,
     /// A tree node's children, by tree id and node path.

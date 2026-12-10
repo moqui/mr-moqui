@@ -2544,7 +2544,7 @@ fn run_transition_actions(actions: &Actions) -> Result<(), Error> {
 /// when there are any: an error of the path's always-actions (a record-scope guard's `<return error="true">`), its
 /// pre-actions or the screen's own actions. The render writes the errors in place of the widgets then
 /// (`render_section_of`); the endpoints that read a screen's data without its render (the `actions` transition's
-/// package, form rows and tree nodes, `scanResolve`) refuse with this (plans/MR-Upgrade-Framework.md, Always-actions
+/// package, form rows and tree nodes, `scanResolve`) refuse with this (plans/archive/MR-Upgrade-Framework.md, Always-actions
 /// errors). True when it answered.
 pub(super) fn send_refusal_if_errors() -> bool {
     if !screen_has_error() {

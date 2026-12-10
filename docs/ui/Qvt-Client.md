@@ -221,7 +221,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-chart`, `m-mermaid` | Chart.js 4 and Mermaid 12, loaded on first use. Mermaid 12 lays diagrams out with ELK by default and needs a browser with ES2024 (Safari 17.4 or later, current Chromium and Firefox). `m-chart` takes `config`; `m-mermaid` takes the diagram in its `text` attribute (the compiler condenses the line breaks of slot content), `height` and `config`. Both it and `m-markdown` draw through `moqui.mermaid.run(nodes, config)` (loads Mermaid, `securityLevel: "strict"` unless the config says otherwise, one call at a time). A drawn diagram of either opens in `m-diagram-zoom` from the button in its corner (fit) or a click on it (100% where clicked): the cloned SVG in a dialog nearly the window's size on `m-pan-zoom` (`js/WebrootCode.js`, loaded then), where the wheel zooms at the pointer, a drag pans, and buttons zoom out, to 100%, in and to fit. `m-pan-zoom` takes `wheel-zoom` (a plain wheel zooms, Shift+wheel pans) and `controls` (those buttons), as the Artifact Browser uses it |
 | `m-script`, `m-stylesheet` | `<script>` and `<link>` of a screen's text |
 
-**Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/MR-Upgrade-Framework.md F7), for
+**Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
 entering several records in a row. The macros pass `keep-open` and `keep-values` to `m-container-dialog` and `m-dynamic-dialog`,
 which provide themselves as `mKeepOpen` to the forms in them. A form there (`m-form`) whose answer has no errors does not go to
 the answer's `screenUrl` or `redirectUrl`, and a `submit-hide-id` naming the dialog does not close it: `moqui.keepOpen.submitted`
@@ -263,7 +263,7 @@ so the submit's Required stays. A form-single's text field a `focus-field` put t
 dialog, not a list's row or add row, where the first letter is the entry's) lets
 the screen's keys act while it is empty and untouched (`formFocus.placed`; see Keys).
 
-**A form-list's `focus-field`** (plans/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+**A form-list's `focus-field`** (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
 a first or second row with a transition of its own (`transition-first-row`), else the first data row (its row form's
 `focus-field`, or `name_0` of a multi form), else a last row with its transition (the add row of an entry list); a display in a
 row does not count. A first, second or last row with its transition is an `m-form` of its own (`<list>_last`) whose
@@ -278,7 +278,7 @@ screen as `m-container-box`'s `memory-key` (a short hash of the location of the 
 record header's box, which the record's screen holds, is remembered across the record's subscreens; without it the key is the
 page's path.
 
-**Home pins and recent records** (plans/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
+**Home pins and recent records** (plans/archive/MR-Upgrade-Framework.md, Round 2; `mr-xml-screen.xsd`): two widgets for an app's
 home, which the screen's load writes as a section of links (`screen/home_widgets.rs`), so every mode draws them, the terminal
 as a line of links. `<saved-find-pins screen-root="component://my-app/screen/MyApp.xml" link-base=".." under="..."/>`: the
 user's saved finds whose form is in a screen under `screen-root`, by description, each a link with its `formListFindId` and
@@ -531,7 +531,7 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
   (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch), and the app
   title gives way to the launcher, so a phone header holds menu, launcher, Search, `+`, the tray, Mail, the theme plugins and the account. Badges are `shellCounts.today`, `chat`,
   `email`, `messages` and `notifications` (a number, or a map's `total`); `updates` has no badge. Without a Notifications tab the
-  notify-history menu stays. The screen history is the palette's Recent.
+  notify-history menu stays. The screen history is the palette's Recent while the server lists no recent record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
   name, then the `accountMenuItems` of every app, Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
@@ -557,7 +557,7 @@ topics, `reloadTrayTab`); Esc still closes the tray and never a float; its links
 is kept with the float places and comes back at a load; the tray's open state stays in `sessionStorage`.
 
 **Palette** (`m-shell-palette`, id `m-palette`): a `q-dialog` at the top, Ctrl+K or Cmd+K anywhere but in a rich-text editor (which keeps
-Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent (the screens of this page before the current one) before any text; then Screens (the
+Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent before any text; then Screens (the
 apps' menus by title), Saved finds (the current menu data's), Actions (the apps' `paletteActions`), and the `shellSearch` groups, asked
 250 ms after the text stops changing, each up to five rows with a "more" row to its `moreUrl`. `>` shows the actions alone, `:` the screens
 alone, and a source's prefix (`@`, `#`, `~`) only its sources' groups (`groups` of the request). The current app's switchers, its
@@ -567,6 +567,18 @@ Enter opens the selected row (the first by default), Ctrl+Enter or Cmd+Enter ope
 lead group may still answer, asks the search at once and opens its first row when the answer comes. Each opening starts empty. The
 desktop and mobile shell has the same palette ([Desktop-Client](Desktop-Client.md#bundled-screens-and-app-windows)).
 
+**The palette's Recent** (round 3; `moqui.shellPalette.recentRows`) is the records the user last opened that they may still see, as an
+app home's `recent-records` lists them (Home pins and recent records, above), so the palette and the home agree across tabs, sessions
+and the terminal: `/apps/recentRecords` answers `HomeServices.get#ShellRecentRecords`, the user's records in every app under the apps
+root, newest first (15), each checked with its app's root (the apps root's subscreen of that name) as the screen root, so the two
+share the kept checks. A row is the record's title under its app's title, to its screen with its parameters. The palette never waits
+for it: the shell asks as the palette opens once the answer is a minute old (`recentDue`), in the background, and shows the answer it
+has; a page asks a moment after its shell data only once the palette has been opened in the browser session (`recentUsed`,
+`sessionStorage`). An answer that comes while the palette is open is shown from its next opening, so no row moves under the user.
+While the answer is fresh an open asks nothing, and the server's checks are kept a minute too, so no screen is rendered on each
+open. A record the tab shows goes first at once (`recentNoted`), before the next ask lists it, and the record of the screen shown is
+left out. With no answer yet, or an empty one, Recent is the screens of this page before the current one.
+
 **Keys** (`moqui.keymap`, design §1.7): `registerScope(scope, bindings)` returns the function that takes them back; a binding is
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`
 (1.5 s). A screen's or `.qvue` component's scope is tried before `global`; a text input, select or editable element keeps the single keys it
@@ -575,7 +587,7 @@ dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now
 scope everywhere, another while its app is the current one. The `KEYMAP` user preference (`config.preferences`) changes keys:
 `{"global": {"palette": "Mod+P", "g c": "g x"}}`, by scope, the binding's `action` or else its keys.
 
-**The screen's keys** (`shortcut` on a `link`, `container-dialog`, `dynamic-dialog` or `submit`; plans/MR-Upgrade-Framework.md
+**The screen's keys** (`shortcut` on a `link`, `container-dialog`, `dynamic-dialog` or `submit`; plans/archive/MR-Upgrade-Framework.md
 F2): the screen macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) give the element that is pressed `data-shortcut` and
 `aria-keyshortcuts`, and show the key in the button as a small `m-kbd m-shortcut`; a dialog takes it as its `shortcut`
 property and puts both on its button. A key in a form-list row, or one that is not one character, is left out.
@@ -599,7 +611,7 @@ typed, no click in it, not left and come back to) the screen's keys act there to
 character, when it is a screen key, presses the key; once the user has typed or clicked in it, it types. A field the cursor
 came back to after its own submit (an entry row) and a dialog's field type as always.
 
-**Next and previous record** (`moqui.recordWalk`; plans/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
+**Next and previous record** (`moqui.recordWalk`; plans/archive/MR-Upgrade-Framework.md F5). A click on a link in a list row (a
 div table's `.tbody .tr`, without a modifier) keeps, for the tab (`sessionStorage`), the links at the same place (column
 and link) in every row of the page shown that go to the same screen as the one clicked, in the list's order, with the
 list's count and page (the table's `data-count`, `data-page-index` and `data-page-size`, which `ScreenQvt.js` and the
@@ -621,16 +633,19 @@ and so do a sign-out (`moqui.beforeLogoutHooks`) and a session the server ended 
 and the re-login dialog). A screen needs nothing
 declared. Plain html has no such keys.
 
-**A list's row keys** (`moqui.listKeys`; plans/MR-Upgrade-Framework.md F3), as the terminal has them. The rows of a form-list
+**A list's row keys** (`moqui.listKeys`; plans/archive/MR-Upgrade-Framework.md F3), as the terminal has them. The rows of a form-list
 (a div table's `.tbody .tr`, not its first, second, last, sub or total rows, nor a tree's) are focusable with a roving
 tabindex: the macros (`ScreenQvt.js`, `ScreenQvtStatic.js`) and `m-form-list` and `m-static-form-list` write `tabindex="0"` on
 the first row and `-1` on the others, a row focused by a click or Tab becomes the one Tab comes back to (the shell's `focusin`,
 `listKeys.rove`), and a key moves the focus. After a list component draws its rows again (a sort, a page, a fetch) it keeps
 exactly one row at `0` (`listKeys.settle`: the focused row, else the first). The div tables are grids (round 2):
 `role="grid"` on the table, `rowgroup` on its head and body, `row` on each row, `columnheader` and `gridcell` on the cells, in
-the macros and `m-static-form-list` (`m-form-list`, whose cells are a `.qvue`'s, has none); the row the keys act on, the one at
-tabindex 0, is `aria-selected="true"` and the others `false` (`listKeys.mark`), while the selection check box says what is
-selected. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
+the macros, `m-static-form-list` and `m-form-list` (round 3: its cells are a `.qvue`'s slots, so after each draw
+`listKeys.cellRoles` gives a child of a row with no role its own, a `th` or a cell of the head's row `columnheader`, else
+`gridcell`; its header find form is before the grid); the row the keys act on, the one at tabindex 0, is
+`aria-selected="true"` and the others `false` (`listKeys.mark`). A list with selection (`row-selection` in the macros and
+`m-static-form-list`, `selection` in `m-form-list`) is `aria-multiselectable` instead: its checked rows are `aria-selected`,
+bound to their check boxes, and the row the keys act on is `aria-current`, which `listKeys.mark` moves. A focused row is described by a hidden hint of its keys (`aria-describedby`, `labels.listKeysHint`). The focus ring
 is a transparent outline too, so forced colors draw it. Roving tabindex rather than `aria-activedescendant`: the focus is on
 the row itself, so the browser scrolls it into view, `:focus-visible` draws its ring (a line above and below its cells), a
 screen reader reads the row, and Tab goes on into its links and fields; the Quasar controls in a row take the focus
@@ -748,7 +763,7 @@ the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_L
 tighten the page, boxes, list rows, fields and menu items; anything else is the comfortable default) and the `THEME_*` keys of the
 Appearance below. Another key is only kept.
 
-**Fields as text under compact** (plans/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
+**Fields as text under compact** (plans/archive/MR-Upgrade-Framework.md F1). A form-single field that only shows a value (a
 `display`, a `display-entity`, an anchor `link`; the macros give its box `m-field-ro`) is its label and value as text
 while compact is on (`moqui.densityState.compact`): the macros give its widgets `compact-text`, and `m-display` and
 `m-field` with it draw a `dl` of one `dt`, the
@@ -760,11 +775,11 @@ every display as its label and text already.
 **Fields and list rows under compact.** A field with an input is 34 px with its label and 32 px without (a list's row editor):
 the label small at the top of the box and the value (a text, a date, a drop-down's chosen option) on its own line under it,
 both inside the box (a single drop-down's long option cut on its line beside its search input); a labeled field of a form (not
-a list header's filter) is at least 6rem wide, so a short label over a narrow input is not cut. A form-list's row is one line:
-a cell of one text keeps it on its line, clipped with an ellipsis when the columns do not all fit, whole on hover
-(`moqui.clippedCell` sets its title) and, on a touch screen, on a tap of the text (`moqui.clippedTap`, `m-clip-open`; a link's
-tap opens its record). A cell of several blocks is left as it was; a number and a cell of buttons or inputs keep their width;
-give a field's widget the style `m-wrap` (or `m-wrap-anywhere`) to keep its text on several lines, a long description for one.
+a list header's filter) is at least 6rem wide, so a short label over a narrow input is not cut. A form-list's row is 24 px and
+reads as lines of text: its cells start on the row's first line (`vertical-align: baseline`), every line 18 px, so a row whose
+long name wraps grows a line at a time; a row's dense buttons (20 px, on the text's line) and its selection checkbox fit
+the 24 px. How a list's text wraps, and which columns a narrow list leaves out, is in
+[Lists by width](#lists-by-width).
 
 **A screen's density wins over the preference.** `density="handheld"` on a screen (an app root or any screen; the screens below it
 inherit it) is in that screen's entry of the menu data (`density`), and the root's `screenDensity` is that of the deepest screen of
@@ -1062,6 +1077,70 @@ collapse-quotes="true" dark="auto"/>` (with `id`, `condition` and `style`). The 
 template text, so nothing in a message is compiled; a server-static screen binds them over its data. The html mode cleans the
 HTML on the server (`StringUtilities.cleanHtml`, the safe set without styles) into a frame sandboxed without scripts that loads
 no image but `data:`; the text and print modes write the text (or the HTML's text).
+
+## Lists by width
+
+A form-list in the browser shows the columns that fit its width, and wraps its text rather than cutting it
+(plans/archive/MR-Upgrade-Framework.md, Round 3).
+
+**Text wraps.** A list cell's text wraps: a long name takes a second line, nothing is hidden behind an ellipsis. What reads as
+one token keeps its line whole, neither wrapped nor cut: an id (`m-id`, which the macros give a display of a field named
+`...Id`), a date or a time (`m-date`, a display whose `format` is a date's in a server-static screen; the value classes
+`Timestamp`, `Date`, `Time` in a merged one), a number or an amount (right aligned, `currency`, a number's value class), a
+status word (`m-status`, which the macros give a `display-entity` of `moqui.basic.StatusItem`; a chip) and a button. In the
+field's `style`: `m-wrap` lets such a field wrap after all; `m-clip` keeps a long text to one line of at most
+`--m-clip-width` (24rem), cut with an ellipsis, for a free text in a dense list where a line a row matters more than the text.
+A cut `m-clip` text shows whole on hover (`moqui.clippedCell` sets its title) and, on a touch screen, on a tap of it that is
+not a link (`moqui.clippedTap`, `m-clip-open`); a tap again closes it. Plain html (`moqui-html.css`) keeps the same tokens on
+their line and wraps the rest, `m-clip` too (it has no script to show a cut text).
+
+**Columns by width** (`moqui.listColumns`, the `v-m-columns` directive). ScreenQvt.js writes `v-m-columns` on a list's grid
+(its value `{fields, priorities}`: the field names of each column and the priorities they declare) and `m-static-form-list`
+adds it to its own (from `columnPriorities` and `columnNames`, or the columns it lays out); the shell registers the directive
+(`qvt.columnsDirective`). As the list narrows, the column of the largest priority number goes first, of one priority the
+rightmost first, until the rest fit; as it widens they come back, a column only with 24 px more room than it needs (so a page
+scroll bar that comes and goes with the rows' height does not flip it). A column the list is filtered by (a find parameter of
+one of its fields, its `_from`, `_thru`, `_period` or `_pdate`, in the page's address or the list's in-place query) is never
+left out. A column's priority:
+
+| Priority | Column |
+|---|---|
+| declared | `priority` on a form-list `field` (mr-xml-form.xsd): 1 is kept longest; a column of several fields takes the smallest of theirs; the first column too |
+| 1 | the first column (the record link), never left out |
+| 2 | a column whose data rows hold a link, a button, an input, a number or an amount, a status or a chip; and the first column of text that wraps (a name) |
+| 3 | a column no wider than 10rem on one line: an id, a code, a date, a short name |
+| 4 | a text up to 20rem on one line |
+| 5 | a longer text |
+
+What a column holds is read from its data rows, not the first, second or last (add) rows nor the total row. A column needs its
+width on one line; one whose text wraps needs half that, at least 10rem and at least its narrowest (its longest word, its
+title), so a long name takes a second line before a column goes. The widths are measured once for the rows drawn (each column on
+one line, then each at its narrowest: the classes `m-cols-natural` and `m-cols-least` on the grid for the measure, read as
+layout widths, `offsetWidth`, so a dialog's opening scale does not change them), and again when the rows or their text change
+or the density does; a resize only plans again, and a fit that leaves the room, the rows and the columns left out as they were
+writes nothing. Every list waiting is measured together in the next frame, with each layout written for all of them before it
+is read, and the scroll places around the lists are put back after it. The columns left out are `m-col-off` in every row of as
+many cells as the head (not a sub-row); the selection column's width is kept out of the room.
+
+The room is read while the grid is as wide as it could be (`m-cols-probe`): its `q-table__container`'s inner width, which a
+box with a max-width (a dialog's card) then gives, and no more than the inner width of the box that keeps its width as columns
+are left out: the container, or the box above the highest one whose width follows its content (an inline or table box, a
+float, a `col-auto`), as for a list in a panel's table cell. Both are observed (a ResizeObserver).
+
+The columns are those the list draws: the user's choice (`select-columns`, a saved find's columns) is applied by the server
+before, so width leaves out only of what the user chose, and a column the user did not choose never comes back by width. While
+any column is left out the header row ends in a `+n` control (`m-cols-more`, kept the last cell of the head): its title names
+the columns left out, and a click shows them all, the list then scrolling sideways in its box, until a click on it (now `−n`)
+fits them again; when it goes while it has the focus, the focus goes to the head row. The values of every row are then side by
+side, which a row's tooltip or expansion would not give, and the control works by keyboard and on a touch screen; the record
+itself (its row's link, or peek beside the list) shows every value too. A list without a header row is not fitted.
+`m-form-list` (a `.qvue`'s list) is fitted by the defaults: its cells are the `.qvue`'s slots, which declare no priority and
+name no fields, so no filter keeps a column of it; a slot's cell is a column only with the class `td` (`th` in the header), as
+a div table needs.
+
+The terminal does not read `priority`: it lays out a list's columns in order and scrolls a wide one sideways with its first
+column kept (Shift+Right, [TUI](TUI.md)), so every column stays in reach in the order of the titles; leaving some out by
+priority would make Shift+Right's order differ from the screen's. Plain html shows every column, its table scrolling.
 
 ## List views: board, calendar and tree
 

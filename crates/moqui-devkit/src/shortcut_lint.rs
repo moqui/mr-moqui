@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The screen action keys of `moqui lint --screens` (plans/MR-Upgrade-Framework.md F2): a `shortcut` on a `link`, a
+//! The screen action keys of `moqui lint --screens` (plans/archive/MR-Upgrade-Framework.md F2): a `shortcut` on a `link`, a
 //! `container-dialog`, a `dynamic-dialog` or a `submit`, or a key of a `status-bar`'s `shortcuts`, that never acts. It
 //! is not one character, it takes a key the clients keep ([`moqui_lib::shortcut::RESERVED`]), it is in a form-list row,
 //! where it is left out, or an earlier element of the same scope (the screen, a dialog, a button menu) has the key.

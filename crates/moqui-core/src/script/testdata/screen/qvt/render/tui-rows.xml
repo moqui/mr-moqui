@@ -1,5 +1,5 @@
 <screen require-authentication="false">
-    <!-- the terminal pass (plans/MR-Upgrade-Framework.md, Fixes from the record passes): a blank display between a cell's
+    <!-- the terminal pass (plans/archive/MR-Upgrade-Framework.md, Fixes from the record passes): a blank display between a cell's
          links adds no line; a field-row-big's title is its row's label -->
     <transition name="open"><default-response type="none"/></transition>
     <transition name="save"><default-response type="none"/></transition>

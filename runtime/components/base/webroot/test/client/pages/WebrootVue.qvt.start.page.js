@@ -13,7 +13,7 @@ test("startup sets the session token before mounting and history preserves fragm
     const screenUrl = "/qapps/dev/Artifacts/Refs?artifactId=entity%3AUserAccount&name=User%20Account";
     const vm = { currentLinkUrl: screenUrl, bodyParameters: { draft: "unsaved" },
         setUrl(url, body, done, push) { visits.push({ url, body, done, push }); this.currentLinkUrl = url; } };
-    const app = { use() {}, component() {}, config: { globalProperties: {} }, mount() { mounted = true; return vm; } };
+    const app = { use() {}, component() {}, directive() {}, config: { globalProperties: {} }, mount() { mounted = true; return vm; } };
     window.Vue = { createApp: (options) => { vm.onPopState = options.methods.onPopState.bind(vm); return app; } };
     window.Quasar = {};
     const started = moqui.qvt.start();

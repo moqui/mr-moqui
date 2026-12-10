@@ -1,4 +1,4 @@
-// A screen's guard refuses its data endpoints too (plans/MR-Upgrade-Framework.md, Always-actions errors): Data › Browse ›
+// A screen's guard refuses its data endpoints too (plans/archive/MR-Upgrade-Framework.md, Always-actions errors): Data › Browse ›
 // AutoFind's actions refuse an entity the generic tools may not read (isRestrictedGenericEntity), and its list's rows
 // (`AutoFind/actions/ListEntityValue`, whose form-list has a find of its own) are refused with them, before the form is
 // made; System › LLM's

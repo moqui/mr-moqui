@@ -2057,6 +2057,8 @@ fn a_status_board_has_the_columns_and_flow_of_the_status_type() {
         "'colors':{'EsNotStarted':'grey-7','EsRunning':'primary','EsComplete':'positive','EsOtherError':'negative'}",
         "'columnOrder':['EsComplete','EsRunning']",
         "'statusId':'EsRunning','statusId_display':'Running'",
+        // a status word, which a list cell keeps on its line
+        r#"class="m-status""#,
         // status-flow-id: that flow's transitions are the drag hints, not Default's
         "'statusFlowId':'FastSync'",
         "'flow':{'EsNotStarted':['EsComplete']}",
@@ -2319,7 +2321,7 @@ fn a_shortcut_marks_its_element_and_shows_its_key() {
     assert!(!html.contains(r#"accesskey="x""#), "{html}");
 }
 
-/// F3 and F7 (plans/MR-Upgrade-Framework.md): a list's rows take a roving tabindex (the first 0, the others -1), the cell
+/// F3 and F7 (plans/archive/MR-Upgrade-Framework.md): a list's rows take a roving tabindex (the first 0, the others -1), the cell
 /// of its `row-open-field` is `data-row-open` (Enter on a row follows its link), and a dialog with `keep-open` passes it and
 /// its `keep-values` to its component; one without keep-open passes neither.
 #[test]
@@ -2365,7 +2367,7 @@ fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
     assert_compiles(&["entry".to_string()], std::slice::from_ref(&out));
 }
 
-/// A form-list's `focus-field` (plans/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+/// A form-list's `focus-field` (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
 /// the first data row's form (Counts) or, when only the add row takes input in it, that row's form (Lines); an add row whose
 /// form does not have it comes back to it, or to its first field, after its own save (`refocus-field`).
 #[test]
@@ -2401,7 +2403,7 @@ fn a_list_focus_field_goes_to_the_first_row_that_takes_it_and_an_add_row_comes_b
     assert_compiles(&["entry-list".to_string()], std::slice::from_ref(&out));
 }
 
-/// F1 (plans/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
+/// F1 (plans/archive/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
 /// `m-field-ro`, and its widgets `compact-text`, which compact density draws as label and value text in columns; an id
 /// field's display is `m-id` (the mono font). A display beside a button, one in a field-row-big and a field with an input
 /// keep their boxes, and a box-less widget after a shows-only box is not drawn as text. html draws every display as its

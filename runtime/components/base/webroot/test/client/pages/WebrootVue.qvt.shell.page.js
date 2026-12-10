@@ -98,6 +98,37 @@ test("the groups: Recent before typing; Screens, Saved finds, Actions, then the 
     assert.deepEqual(palette.groups(palette.parse("zzz", sources), Object.assign({}, input, { remote: [] })), []);
 });
 
+test("the palette's Recent: the server's records under their apps' titles to their screens, else the tab's history; a record noted goes first", () => {
+    const history = [{ title: "Tasks", url: "/qapps/Hub/Tasks" }];
+    const records = [{ app: "Hub", recordEntity: "mantle.party.Party", recordId: "P1", title: "Acme", path: "Contacts/ContactDetail",
+        parameters: { partyId: "P1", note: "a b" } }, { app: "Other", recordEntity: "E", recordId: "2", title: "Two", path: "", parameters: {} },
+        { app: "Hub", title: "" }];
+    const rows = palette.recentRows(records, apps, "/qapps", history);
+    assert.deepEqual(rows.map((row) => [row.title, row.subtitle, row.url]), [["Acme", "Hub", "/qapps/Hub/Contacts/ContactDetail?partyId=P1&note=a%20b"],
+        ["Two", "Other", "/qapps/Other"]]);
+    assert.deepEqual([rows[0].recordEntity, rows[0].recordId, rows[0].image], ["mantle.party.Party", "P1", "sym_o_hub"]);
+    // the record of the screen shown is not one to go to
+    assert.deepEqual(palette.recentRows(records, apps, "/qapps", history, { entity: "mantle.party.Party", id: "P1" }).map((row) => row.title), ["Two"]);
+    // none answered yet, or none listed: the tab's history
+    assert.equal(palette.recentRows(null, apps, "/qapps", history), history);
+    assert.equal(palette.recentRows([], apps, "/qapps", history), history);
+    // the group shows them before any text
+    assert.deepEqual(palette.groups(palette.parse("", sources), { recent: rows }).map((group) => group.rows.length), [2]);
+    // asked again once a minute old
+    assert.equal(palette.recentDue(0, 1000), true);
+    assert.equal(palette.recentDue(1000, 60999), false);
+    assert.equal(palette.recentDue(1000, 61000), true);
+    // a page asks before the palette opens only once the palette was opened in the session
+    sessionStorage.removeItem("moqui.palette.used");
+    assert.equal(palette.recentUsed(), false);
+    assert.equal(palette.recentUsed(true), true);
+    sessionStorage.removeItem("moqui.palette.used");
+    // a record the tab shows goes first, once; none answered yet stays none
+    const noted = palette.recentNoted(records, { app: "Hub", recordEntity: "E", recordId: "2", title: "Two", path: "X", parameters: {} });
+    assert.deepEqual(noted.map((record) => [record.title, record.path]), [["Two", "X"], ["Acme", "Contacts/ContactDetail"], ["", undefined]]);
+    assert.equal(palette.recentNoted(null, noted[0]), null);
+});
+
 test("the current app's switcher groups (its sources with a prefix) lead with no prefix; another app's and a prefix keep their place", () => {
     // the lead groups: the current app's prefixed sources only (Comms' Chat rooms; the gallery's ~)
     assert.deepEqual(palette.leadGroups(apps, "Hub"), ["People"]);
@@ -217,7 +248,7 @@ test("the key map runs a binding, a chord within its time, a screen's scope befo
     assert.deepEqual(keymap.scopes, []);
 });
 
-// F2 (plans/MR-Upgrade-Framework.md): the screen's keys are the elements with data-shortcut that are shown and enabled, in the
+// F2 (plans/archive/MR-Upgrade-Framework.md): the screen's keys are the elements with data-shortcut that are shown and enabled, in the
 // open dialog or else outside dialogs; a key is clicked only when no registered binding used it or started a chord with it, and
 // never in a text field.
 test("a screen's key clicks its element, last of all the keys, and only in the open dialog while one is open", () => {
@@ -281,7 +312,7 @@ test("a screen's key clicks its element, last of all the keys, and only in the o
     }
 });
 
-// F5 (plans/MR-Upgrade-Framework.md): a link clicked in a list row keeps the links at its place in every row of the page, those to the
+// F5 (plans/archive/MR-Upgrade-Framework.md): a link clicked in a list row keeps the links at its place in every row of the page, those to the
 // same screen, with the list's count and page; the record shown is found among them (or a subscreen of one), and the shell's own [ and ]
 // go to the one before and after it on the same subscreen, never past the page. A column whose rows link different screens counts the
 // links kept; a screen neither in the walk nor its list as it was drops it.
@@ -711,7 +742,7 @@ test("a form in the quick-create dialog closes it when it submits without errors
     assert.equal(moqui.responseHasErrors("text"), false);
 });
 
-// F7 (plans/MR-Upgrade-Framework.md): a form in a keep-open dialog that saves leaves the dialog open: the answer's screen is not
+// F7 (plans/archive/MR-Upgrade-Framework.md): a form in a keep-open dialog that saves leaves the dialog open: the answer's screen is not
 // gone to and a hide of the dialog does nothing, the form starts again but for the keep-values fields, the first field is focused
 // and the screen behind loads again (only the form's reload container when it names one); the dialog made again on the same
 // screen takes the kept values once, and its forms start with them. A refusal changes nothing.
@@ -1570,7 +1601,7 @@ test("Back layers: what is in front goes first; with the tray open only its laye
     assert.equal(back.closing, false);
 });
 
-// Round 2 (plans/MR-Upgrade-Framework.md): peek's Open full starts a walk of the page's rows by their peek key, of the list with
+// Round 2 (plans/archive/MR-Upgrade-Framework.md): peek's Open full starts a walk of the page's rows by their peek key, of the list with
 // its in-place query (data-list-query) and the table's count and page; a page with a row of no key walks nothing. A keep-open
 // dialog made again by the page's reload opens with no transition until it closes (reopened, m-dialog's instant).
 test("peek's Open full walks the page's rows, and a reopened keep-open dialog shows with no transition", () => {

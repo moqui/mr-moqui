@@ -1,5 +1,5 @@
 <screen require-authentication="false">
-    <!-- A form-list's focus-field and its add row (plans/MR-Upgrade-Framework.md, Round 2): Lines names a field only its last
+    <!-- A form-list's focus-field and its add row (plans/archive/MR-Upgrade-Framework.md, Round 2): Lines names a field only its last
          row takes input in, so that add row has the cursor as the page is drawn; Counts names a field of its rows, so the first
          row's form has it and the add row comes back to it after its own save -->
     <transition name="updateLine"><default-response url="."/></transition>
