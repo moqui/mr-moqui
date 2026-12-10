@@ -1963,6 +1963,8 @@ fn a_status_bar_and_expression_styles_are_bound_in_a_static_template() {
         r#"stages="EsNotStarted,EsRunning,EsComplete""#,
         r#":allowed-status-ids="(['EsComplete'])""#,
         r#"parameter-name="toStatusId""#,
+        // the keys of its buttons, a prop of m-status-bar (its buttons' data-shortcut)
+        r#"shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?""#,
     ] {
         assert!(status.contains(expected), "{expected} in {status}");
     }

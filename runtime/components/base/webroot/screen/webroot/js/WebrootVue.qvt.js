@@ -380,6 +380,44 @@
         if (body && body.classList) body.classList.toggle("m-density-handheld", density === "handheld");
         moqui.applyDensity(moqui.densityPreference);
     };
+    // Under compact a list's row is one line (MR-Upgrade §5.3; WebrootVue.qvt.css, the compact rules): a cell's text clipped to
+    // its column shows whole on hover, as its title, set as the pointer comes over the text of a cell (.td > .form-group > *)
+    // while it is clipped, and taken off when it no longer is (a row drawn again with other data keeps its elements); a title
+    // of its own stays. The title it has now, or null. The page's one mouseover listener (an element entered, not each move)
+    // returns at once outside compact and outside a list's body.
+    const CLIPPED = ".m-density-compact .q-table .tbody .td > .form-group > *";
+    moqui.clippedCell = (target) => {
+        const item = target && target.closest ? target.closest(CLIPPED) : null;
+        if (!item || (item.hasAttribute("title") && !item.hasAttribute("data-m-clipped"))) return item ? item.getAttribute("title") : null;
+        if (item.scrollWidth > item.clientWidth + 1) {
+            item.setAttribute("title", String(item.textContent || "").replace(/\s+/g, " ").trim());
+            item.setAttribute("data-m-clipped", "");
+            return item.getAttribute("title");
+        }
+        item.removeAttribute("title");
+        item.removeAttribute("data-m-clipped");
+        return null;
+    };
+    // A touch screen has no hover: a tap on a clipped text that is not a link or a control opens it whole in its cell
+    // (m-clip-open), and a tap again closes it. A link's tap opens what it links to, whose screen shows the whole text.
+    moqui.clippedTap = (target) => {
+        const item = target && target.closest ? target.closest(CLIPPED) : null;
+        if (!item || (target.closest && target.closest("a, button, input, select, textarea, [tabindex]") && !item.classList.contains("m-clip-open"))) return false;
+        if (!item.classList.contains("m-clip-open") && !(item.scrollWidth > item.clientWidth + 1)) return false;
+        item.classList.toggle("m-clip-open");
+        return true;
+    };
+    if (root.document && root.document.addEventListener) {
+        root.document.addEventListener("mouseover", (event) => {
+            const target = event.target;
+            const body = root.document.body;
+            if (!body || !body.classList.contains("m-density-compact") || !target.closest || !target.closest(".tbody")) return;
+            moqui.clippedCell(target);
+        });
+        root.document.addEventListener("pointerup", (event) => {
+            if (event.pointerType === "touch" && root.document.body && root.document.body.classList.contains("m-density-compact")) moqui.clippedTap(event.target);
+        });
+    }
     // The appearance (docs/ui/Qvt-Client.md, Appearance): config.appearance is what org.moqui.ui.ShellServices.get#Appearance built
     // for the theme (after its STRT_APPEARANCE_SERVICE extensions): the color schemes, the fonts, the default scheme, the policy and the
     // user's THEME_* values it allows. The scheme shown is the user's, else the theme's default: a style sheet (the apps colorSchemeCss
@@ -2662,10 +2700,20 @@
             const el = vm && vm.$refs && vm.$refs.qForm ? vm.$refs.qForm.$el : vm && vm.$el;
             return (el && el.id) || "";
         },
-        submit(vm, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now }; },
+        // again: the answer is the form's screen again (screenAgain: a transition's url="."), whatever its parameters
+        submit(vm, again, now) { formFocus.submitted = { form: formFocus.key(vm), at: now === undefined ? Date.now() : now, again: !!again }; },
         reload(now) { formFocus.reloaded = now === undefined ? Date.now() : now; },
-        // another screen: forms focus their field as they are drawn
-        navigate() { formFocus.submitted = null; formFocus.reloaded = 0; },
+        // another screen: forms focus their field as they are drawn. The first navigation after a submit the server answered with
+        // the form's screen again (screenAgain; its parameters need not be the address's, so setUrl cannot tell it by the URL) is
+        // that screen again, where only the submitted form takes the cursor; any later one, or one after another answer (a copy
+        // landing on its new record, a record walk), is another screen.
+        navigate(now) {
+            const at = now === undefined ? Date.now() : now;
+            const done = formFocus.submitted;
+            if (done && done.again && !done.navigated && at - done.at <= formFocus.MS) { done.navigated = true; formFocus.reloaded = at; return; }
+            formFocus.submitted = null;
+            formFocus.reloaded = 0;
+        },
         // Whether vm is the form just submitted, whose answer was this screen again; once (take) or only asked.
         again(vm, now, take) {
             const at = now === undefined ? Date.now() : now;
@@ -2705,6 +2753,38 @@
             ["input", "mousedown", "blur"].forEach((name) => el.addEventListener(name, leave));
         },
         placed(el) { return !!el && el === formFocus.placedEl && !String(el.value || "").length; },
+        // A field the form focused itself, left without input, shows no error as the cursor leaves it: Quasar validates a field
+        // as it loses the focus, so a required one the user never typed in said Required (a screen key, a click elsewhere).
+        // Quasar's order: its focus-out timeout (set at the DOM focusout, after this blur listener) sets the field unfocused,
+        // whose watcher (the next tick) asks a debounced validation (a timeout of 0, set then). The timeout set in a timeout
+        // this listener sets comes after the first and before the second, so resetValidation there cancels the validation
+        // before it runs: nothing is shown and undone. A submit (Enter in the field, a tap on Submit) or an error already
+        // shown ends this, so a submit's errors stay. vm is the m-form, whose q-form knows the field's component.
+        quiet(vm, el) {
+            if (!el || !el.addEventListener) return;
+            const formEl = vm && vm.$refs && vm.$refs.qForm ? vm.$refs.qForm.$el : null;
+            const done = () => {
+                el.removeEventListener("input", done);
+                el.removeEventListener("blur", blur);
+                if (formEl) formEl.removeEventListener("submit", submit, true);
+            };
+            let submitted = false;
+            const blur = () => {
+                done();
+                const reset = () => {
+                    const fieldEl = el.closest ? el.closest(".q-field") : null;
+                    if (submitted || !fieldEl || fieldEl.classList.contains("q-field--error")) return;
+                    const qForm = vm.$refs.qForm;
+                    const fields = qForm && qForm.getValidationComponents ? qForm.getValidationComponents() : [];
+                    fields.forEach((field) => { if (field && field.$el && field.$el.contains && field.$el.contains(el) && field.resetValidation) field.resetValidation(); });
+                };
+                setTimeout(() => setTimeout(reset));
+            };
+            const submit = () => { submitted = true; done(); };
+            el.addEventListener("input", done);
+            el.addEventListener("blur", blur);
+            if (formEl) formEl.addEventListener("submit", submit, true);
+        },
         // The element to focus for a field name in a form element: a control of that name that is shown (a drop-down's name is
         // on a hidden select, so its search input or its own focus target), by the exact name before one that starts with it
         // (a date range's _from).
@@ -2898,7 +2978,7 @@
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this);
+                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
                     else if (!wizard && !keep && resp.redirectUrl && resp.redirectUrl.length > 0) root.location.href = resp.redirectUrl;
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
@@ -2932,14 +3012,19 @@
                 target.classList.add("default-focus");
                 const after = formFocus.again(this);
                 if (formFocus.drawn(this) && target.focus) {
-                    target.focus();
+                    // as the page is drawn the cursor goes there without scrolling the page: a record screen's entry row far
+                    // down would take the header (the status, the actions) off the screen, and the screen's keys act from the
+                    // placed field (below) wherever it is; in a dialog, or after its own submit, it is scrolled to as usual
+                    const inPage = !after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog"));
+                    target.focus(inPage ? { preventScroll: true } : undefined);
+                    formFocus.quiet(this, target);
                     // put there as the page was drawn: the screen's keys act in it while it is empty and untouched
                     // a form-single's field only: not a list's row or add row (an entry list's add row types its first letter)
-                    if (!after && !(this.mScreen && this.mScreen.containerId) && !(el.closest && el.closest(".q-dialog, .table, .tbody")) && keymap.isText(target)) formFocus.place(target);
+                    if (inPage && !(el.closest && el.closest(".table, .tbody")) && keymap.isText(target)) formFocus.place(target);
                 }
             } else if (this.refocusField && formFocus.again(this, undefined, true)) {
                 const again = formFocus.target(el, this.refocusField) || formFocus.firstControl(el);
-                if (again && again.focus) again.focus();
+                if (again && again.focus) { again.focus(); formFocus.quiet(this, again); }
             }
             el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');
@@ -3024,7 +3109,8 @@
         mounted() {
             if (this.focusField && this.focusField.length > 0) {
                 const target = this.$refs.qForm.$el.querySelector('[name="' + this.focusField + '"]');
-                if (target) { target.classList.add("default-focus"); target.focus(); }
+                // without scrolling the page to it, as m-form's (a find form low on a screen leaves its top where it is)
+                if (target) { target.classList.add("default-focus"); target.focus(target.closest(".q-dialog") ? undefined : { preventScroll: true }); }
             }
             this.$refs.qForm.$el.addEventListener("click", (event) => {
                 const button = event.target.closest && event.target.closest('button[type="submit"], input[type="submit"], input[type="image"]');

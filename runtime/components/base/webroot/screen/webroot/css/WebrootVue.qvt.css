@@ -345,6 +345,8 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 /* a caption: grey-7 in light, grey-5 in dark */
 .m-muted { color:var(--m-text-muted); }
 .m-wrap-anywhere { overflow-wrap:anywhere; }
+/* a field whose text may take several lines where a list keeps its rows to one (compact) */
+.m-wrap { overflow-wrap:break-word; }
 /* the tonal tint of .m-btn-tonal on a q-chip or q-badge, a status chip: the tint follows the text color, so the variants are the
    text-<color> classes (class="m-tonal text-positive"; not color=, whose bg-* class would cover the tint); primary without one */
 .q-chip.m-tonal, .q-badge.m-tonal { color:var(--m-link); background:color-mix(in srgb, currentColor 12%, transparent); }
@@ -1191,9 +1193,46 @@ body.m-density-compact .m-container-box .q-card__section--vert { padding:4px 8px
 body.m-density-compact .q-table--dense .q-table .th, body.m-density-compact .q-table--dense .q-table .td { padding:2px 6px; }
 body.m-density-compact .q-table--dense .q-table .thead .tr, body.m-density-compact .q-table--dense .q-table .tbody .tr,
     body.m-density-compact .q-table--dense .q-table .tbody .td { height:24px; }
+/* compact: a list's row is one line (MR-Upgrade §5.3). A cell's text stays on its line and, when the columns do not all fit, is
+   clipped with an ellipsis, and shows whole on hover (moqui.clippedCell sets its title): the cell is a grid of minmax(0,
+   max-content) columns side by side (its one widget and the &nbsp; a conditional field writes beside a link), so it has no
+   min-content width and its column may shrink. Only a cell of one widget: one of several (stacked blocks, a field row) is left
+   as it was. A number (right aligned, or a number field's display) is never cut, nor a cell of buttons or inputs: each keeps
+   its width on one line. A field whose style is m-wrap (or m-wrap-anywhere), or a pre, wraps as it did. On a touch screen,
+   where there is no hover, a tap on a clipped text that is not a link shows it whole (m-clip-open). */
+body.m-density-compact .q-table .tbody .td > .form-group:has(> :only-child):not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox,
+        .q-toggle, .q-radio, .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) {
+    display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, max-content); justify-content:start; }
+body.m-density-compact .q-table .tbody .td > .form-group:has(> :only-child):not(.text-right):not(:has(.q-btn, .q-field, input, textarea, select, .q-checkbox,
+        .q-toggle, .q-radio, .text-right, .currency, .BigDecimal, .Long, .Integer, .Double, .m-wrap, .m-wrap-anywhere, pre)) > * {
+    min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+body.m-density-compact .q-table .tbody .td > .form-group > .m-clip-open { white-space:normal !important; overflow-wrap:anywhere; }
+body.m-density-compact .q-table .tbody .td > .form-group.text-center, body.m-density-compact .q-table .tbody .td.text-center > .form-group { justify-content:center; }
+body.m-density-compact .q-table .tbody .td > .form-group:is(.text-right, :has(.text-right, .currency, .BigDecimal, .Long, .Integer, .Double)):not(:has(.m-wrap, .m-wrap-anywhere)),
+    body.m-density-compact .q-table .tbody .td .q-btn { white-space:nowrap; }
+/* compact fields: 34 px with a label, 32 without (a list's row editor). The label sits small at the top of the box (always floated:
+   the fields are stack-label) and the value on its own line under it, both inside the box, whether the value is an input's text, a
+   date or a drop-down's chosen option (q-select is auto-height: its control-container takes the label's room, not the native's
+   padding; a single select's chosen option is cut with an ellipsis beside its search input rather than pushing it to a second
+   line). A field that grows (a select with chips, a text area) keeps its minimum and grows. A labeled field of a form (not a
+   list header's filter) is at least wide enough for a short label (Quantity over a five-character input) rather than cutting
+   it. */
 body.m-density-compact .q-field--dense .q-field__control, body.m-density-compact .q-field--dense .q-field__marginal { height:32px; min-height:32px; }
-body.m-density-compact .q-field--readonly.q-textarea--autogrow .q-field__control { height:auto; }
-body.m-density-compact .q-field--dense.q-field--labeled .q-field__native { padding-top:12px; }
+body.m-density-compact .q-field--dense.q-field--labeled .q-field__control,
+    body.m-density-compact .q-field--dense.q-field--labeled .q-field__marginal { height:34px; min-height:34px; }
+body.m-density-compact .q-field--dense :is(.q-field__native, .q-field__prefix, .q-field__suffix) { padding-top:4px; padding-bottom:4px; line-height:24px; }
+body.m-density-compact .q-field--dense.q-field--labeled :is(.q-field__native, .q-field__prefix, .q-field__suffix) { padding-top:14px; padding-bottom:2px; line-height:18px; }
+body.m-density-compact .q-field--dense .q-field__label { top:2px; font-size:13px; line-height:15px; }
+body.m-density-compact .q-field--dense.q-field--float .q-field__label { transform:scale(.8); max-width:125%; }
+body.m-density-compact .q-field--dense.q-field--labeled:not(:is(.thead, .th, form[id$="_header"]) *) { min-width:6rem; }
+body.m-density-compact .q-field--dense:is(.q-field--auto-height, .q-textarea) .q-field__control { height:auto; }
+body.m-density-compact .q-field--dense.q-field--auto-height .q-field__native { min-height:32px; padding-top:0; padding-bottom:0; line-height:18px; }
+body.m-density-compact .q-field--dense.q-field--auto-height .q-field__input { min-height:18px; line-height:18px; }
+body.m-density-compact .q-field--dense.q-select--single .q-field__native { flex-wrap:nowrap; }
+body.m-density-compact .q-field--dense.q-field--labeled:is(.q-field--auto-height, .q-textarea) .q-field__control-container { padding-top:14px; }
+body.m-density-compact .q-field--dense.q-field--labeled.q-field--auto-height .q-field__native { min-height:18px; padding-bottom:2px; }
+body.m-density-compact .q-field--dense.q-textarea .q-field__native { padding-top:4px; line-height:18px; }
+body.m-density-compact .q-field--dense.q-field--labeled.q-textarea .q-field__native { min-height:18px; padding-top:0; padding-bottom:2px; }
 body.m-density-compact .q-item { min-height:32px; padding:4px 12px; }
 body.m-density-compact .q-list--dense > .q-item, body.m-density-compact .q-item--dense { min-height:28px; padding:2px 12px; }
 body.m-density-compact .q-mb-md { margin-bottom:8px; }
@@ -1209,6 +1248,10 @@ body.m-density-compact :is(fieldset, .form-single-field-group):has(> .m-field-ro
 .m-field-text-value { margin:0; min-width:0; white-space:pre-line; overflow-wrap:anywhere; }
 .m-field-text.m-id .m-field-text-value { font-family:var(--m-font-mono); }
 .m-field-text:is(.Integer, .Long, .Double, .BigDecimal, .currency) .m-field-text-value { text-align:right; font-variant-numeric:tabular-nums; }
+
+/* an app home's saved-find pins and recent records (home_widgets.rs): the title, then the links (or None yet) on a line that wraps,
+   apart from each other */
+.m-home-pins, .m-home-recent { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin:4px 8px; }
 
 /* the header's place of a record in the list it was opened from ("3 of 212", [ and ]; moqui.recordWalk) */
 .m-record-walk-text { white-space:nowrap; font-variant-numeric:tabular-nums; font-size:calc(13px * var(--m-fs-small-scale)); opacity:0.85; }

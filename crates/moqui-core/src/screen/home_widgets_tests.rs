@@ -74,6 +74,9 @@ fn the_home_widgets_are_sections_of_links_with_their_attributes_as_literals() {
         .unwrap()
         .children_named("label");
     assert_eq!(title[0].attribute("text").as_deref(), Some("My finds"));
+    // under the title, "None yet" while the list is empty (no heading with nothing under it)
+    assert_eq!(title[1].attribute("text").as_deref(), Some("None yet"));
+    assert_eq!(title[1].attribute("condition").as_deref(), Some("!PinsList?.length"));
     let recent = node.first_named("widgets").unwrap().children_named("section");
     assert_eq!(recent[0].attribute("name").as_deref(), Some("RecentRecords"));
     let from = recent[0]
