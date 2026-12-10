@@ -1,0 +1,76 @@
+resource "talos_machine_secrets" "cell" {
+  talos_version = var.talos_version
+}
+
+locals {
+  kubelet_patch = yamlencode({
+    machine = {
+      nodeLabels = {
+        "moqui.org/pool" = var.pool
+      }
+      kubelet = {
+        extraConfig = {
+          podPidsLimit         = 4096
+          singleProcessOOMKill = true
+          memorySwap           = { swapBehavior = "NoSwap" }
+          systemReserved       = { memory = "2Gi" }
+          kubeReserved         = { memory = "1Gi" }
+          evictionHard = {
+            "memory.available"  = "1Gi"
+            "nodefs.available"  = "10%"
+            "imagefs.available" = "15%"
+          }
+          evictionSoft = {
+            "memory.available" = "2Gi"
+          }
+          evictionSoftGracePeriod = {
+            "memory.available" = "30s"
+          }
+        }
+      }
+      files = var.enable_gpu_cdi ? [
+        {
+          path        = "/etc/cri/conf.d/20-moqui-cdi.part"
+          op          = "create"
+          permissions = 420
+          content     = "[plugins.\"io.containerd.cri.v1.runtime\"]\n  enable_cdi = true\n"
+        }
+      ] : []
+    }
+    cluster = {
+      network = {
+        cni = { name = "none" }
+      }
+      proxy = {
+        disabled = true
+      }
+    }
+  })
+}
+
+data "talos_machine_configuration" "controlplane" {
+  cluster_name       = var.cluster_name
+  cluster_endpoint   = var.cluster_endpoint
+  machine_type       = "controlplane"
+  machine_secrets    = talos_machine_secrets.cell.machine_secrets
+  kubernetes_version = var.kubernetes_version
+  talos_version      = var.talos_version
+  config_patches     = [local.kubelet_patch]
+}
+
+data "talos_machine_configuration" "worker" {
+  cluster_name       = var.cluster_name
+  cluster_endpoint   = var.cluster_endpoint
+  machine_type       = "worker"
+  machine_secrets    = talos_machine_secrets.cell.machine_secrets
+  kubernetes_version = var.kubernetes_version
+  talos_version      = var.talos_version
+  config_patches     = [local.kubelet_patch]
+}
+
+data "talos_client_configuration" "cell" {
+  cluster_name         = var.cluster_name
+  client_configuration = talos_machine_secrets.cell.client_configuration
+  endpoints            = var.control_plane_ips
+  nodes                = concat(var.control_plane_ips, var.worker_ips)
+}
