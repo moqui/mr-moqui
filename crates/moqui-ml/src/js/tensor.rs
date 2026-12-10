@@ -121,7 +121,8 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
         #[cfg(feature = "burn")]
         Tensor::Burn(b) => return b.storage(),
     };
-    let (storage, _) = c.storage_and_layout();
+    #[cfg_attr(not(all(feature = "metal", target_vendor = "apple")), allow(unused_variables))]
+    let (storage, layout) = c.storage_and_layout();
     let address = &*storage as *const candle_core::Storage as usize;
     let bytes = match &*storage {
         candle_core::Storage::Cpu(cpu) => {
@@ -157,10 +158,24 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
             };
             n * t.dtype().size_in_bytes()
         }
-        // a Metal buffer's whole length: what the tensor keeps alive there, which candle rounds up to a power of two
-        // (and may hand out a larger pooled buffer), so a tensor on Metal declares at least its own bytes
+        // on Metal the elements its layout reaches (an expand declares its base, a narrow up to its own end): candle
+        // hides a Metal storage's element count, and its buffer's length is no measure of the tensor (candle rounds a
+        // buffer up to a power of two and hands out a larger idle one from its pool, which the pool holds anyway)
         #[cfg(all(feature = "metal", target_vendor = "apple"))]
-        candle_core::Storage::Metal(metal) => metal.buffer().length(),
+        candle_core::Storage::Metal(_) => {
+            let reach = if t.elem_count() == 0 {
+                0
+            } else {
+                let last: usize = layout
+                    .dims()
+                    .iter()
+                    .zip(layout.stride())
+                    .map(|(&dim, &stride)| (dim - 1) * stride)
+                    .sum();
+                layout.start_offset() + last + 1
+            };
+            reach * t.dtype().size_in_bytes()
+        }
         _ => bytes_of(t),
     };
     (address, bytes)
