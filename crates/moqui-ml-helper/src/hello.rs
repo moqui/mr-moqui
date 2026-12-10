@@ -64,6 +64,7 @@ pub fn devices(found: &Hardware) -> Vec<DeviceInfo> {
         total_bytes: found.memory.total_bytes,
         free_bytes: found.memory.available_bytes,
         bf16: None,
+        integrated: None,
     }];
     let built = device::built_with();
     let engine = match gpu_engine(&built) {
@@ -122,6 +123,7 @@ fn opened(engine: Engine, kind: DeviceKind, gpu: Option<&Gpu>) -> Option<DeviceI
                 total_bytes: measured.and_then(|m| m.total_bytes).or(total),
                 free_bytes: measured.and_then(|m| m.available_bytes).or(free),
                 bf16: Some(device.supports_bf16()),
+                integrated: Some(device::is_integrated_gpu(&device)),
             })
         }
         Err(error) => {

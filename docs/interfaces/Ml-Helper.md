@@ -1,7 +1,7 @@
 # Machine learning helper protocol
 
 The server runs the built-in machine learning engine in a **helper**: `moqui-ml-helper`, a program of mr-moqui's own
-(CC0, `crates/moqui-ml-helper`) that links the engine (moqui-ml on candle, Burn in its Vulkan build) and speaks
+(CC0, `crates/moqui-ml-helper`) that links the engine (moqui-ml on candle, with Burn too in its Vulkan build) and speaks
 length-prefixed frames to the server over its standard input and output ([plans/ML-Helper.md](../../plans/ML-Helper.md)
 §2.1, H1, H-4). One engine per helper, many sessions over the one connection. The protocol is `moqui_ml_proto`, which
 both sides link, so the types have one source; the engine's own types convert to and from it in `moqui_ml::wire`. The
@@ -39,11 +39,13 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
   state and sockets it opened at its hello, before it was held. On a kernel without Landlock or seccomp, or on macOS,
   it reads what its user may: each limit not there is said in its log. A download is the server's.
-- **Found** by `ml@helper`: `auto` takes a GPU build of `ml@engine`'s tensor engine when one is installed and its
-  hello reports a working GPU of its kind and that engine: the CUDA build (`moqui-ml-helper-cuda`, candle's; a Burn CUDA
-  build packaged under that name serves `burn`), then for `burn` the Vulkan build (`moqui-ml-helper-vulkan`, Burn's,
-  never tried for candle, whose sessions would leave its GPU unused), else `moqui-ml-helper`; each beside the server's
-  executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as
+- **Found** by `ml@helper`: `auto` takes a GPU build when one is installed and its hello reports a working GPU of its
+  kind: the CUDA build (`moqui-ml-helper-cuda`, candle's), then the Vulkan build (`moqui-ml-helper-vulkan`, Burn's) for
+  a GPU its hello says is not integrated, else `moqui-ml-helper`. With `ml@engine` `auto` (the default) the helper
+  runs each session on the engine its device needs, so the Vulkan build's CPU sessions are candle's (plans/ML-Helper.md
+  H7); with `ml@engine` `candle` or `burn` only a build whose GPU runs on that engine is taken (a Burn CUDA build
+  packaged under the CUDA name serves `burn`; the Vulkan build is never tried for candle, whose sessions would leave its
+  GPU unused). Each is looked for beside the server's executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as
   it is. The choice is made once for the engine, on a thread of its own, and said in the log.
 
 ## Framing
@@ -69,8 +71,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
 - **The version is 1.** A new device or engine name reads (kept as it came, passed over by a server that does not know
   it); a changed message is a new version. Fields and messages added since (H-6: `ask_place`/`placed` and its `note`, a
-  device's `bf16`, an admission refusal's `gpu`) are optional on both sides, so a helper and a server of version 1 from before
-  them still speak.
+  device's `bf16`, an admission refusal's `gpu`; H-7: the configure's `per_device`, a spec's `engine`, a device's
+  `integrated`) are optional on both sides, so a helper and a server of version 1 from before them still speak: a
+  helper before H-7 runs every session on `ml@engine`'s engine, and a configure without `per_device` means that.
 
 ## Calls
 
@@ -106,7 +109,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 | --- | --- | --- |
 | `hello` | helper | versions, version, revision, engine, built with, devices, memory |
 | `welcome` / `refused` | server | the version agreed / why |
-| `configure` | server, once | the engine's settings (`ml@*` and the engine's own bounds), the lib and script directories, the kernel cache, the spill directory |
+| `configure` | server, once | the engine's settings (`ml@*` and the engine's own bounds; `per_device` for `ml@engine` `auto`), the lib and script directories, the kernel cache, the spill directory |
 | `open` → `opened` | server → helper | spec, caller, options, bounds → the session's id |
 | `call` → `chunk`…, `done` / `failed` | server → helper | request, deadline → frames, tokens; the response or the error |
 | `cancel` (`ask`) | server | the call it stops |

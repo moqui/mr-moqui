@@ -227,6 +227,7 @@ fn the_engine_s_types_round_trip() {
         need: need(),
         dtype: None,
         device: Some(DeviceKind::Cpu),
+        engine: None,
         lib_roots: vec![PathBuf::from("/ml")],
     };
     let give_up = || false;

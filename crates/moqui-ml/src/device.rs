@@ -54,6 +54,42 @@ pub fn device(engine: Engine, kind: DeviceKind) -> Result<Device> {
     }
 }
 
+/// The device a session on `kind` opens (plans/ML-Helper.md H7): of `asked` when its model names an engine (a row's
+/// `burn-cpu`); of `engine` alone unless `per_device` (`ml@engine` `candle` or `burn`); else (`auto`) of the engine its
+/// device needs (`moqui_ml_proto::types::session_engine`): the CPU on candle's, where q8_0's quantizing loads are,
+/// whatever this binary's other backends; a GPU on the engine this binary runs it on, `engine`'s first where both do;
+/// `auto` the best GPU of either engine (`engine`'s first), else candle's CPU.
+pub fn session_device(engine: Engine, per_device: bool, asked: Option<Engine>, kind: DeviceKind) -> Result<Device> {
+    if let Some(asked) = asked {
+        return device(asked, kind);
+    }
+    if !per_device {
+        return device(engine, kind);
+    }
+    if kind == DeviceKind::Auto {
+        let other = match engine {
+            Engine::Candle => Engine::Burn,
+            Engine::Burn => Engine::Candle,
+        };
+        let gpu = [engine, other]
+            .into_iter()
+            .find_map(|engine| device(engine, DeviceKind::Auto).ok().filter(|d| !d.is_cpu()));
+        return Ok(gpu.unwrap_or(Device::Cpu));
+    }
+    let on = moqui_ml_proto::types::session_engine(engine.into(), true, None, kind, &built_with());
+    device(on.into(), kind)
+}
+
+/// Whether `device` is an integrated GPU (Burn's Vulkan tells; the others are taken as not).
+pub fn is_integrated_gpu(device: &Device) -> bool {
+    #[cfg(feature = "burn")]
+    if let Device::Burn(burn) = device {
+        return burn.is_integrated_gpu();
+    }
+    let _ = device;
+    false
+}
+
 fn candle_device(kind: DeviceKind) -> Result<Device> {
     match kind {
         DeviceKind::Cpu => Ok(Device::Cpu),

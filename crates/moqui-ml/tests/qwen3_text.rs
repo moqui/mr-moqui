@@ -172,6 +172,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, settings: Value, work
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }

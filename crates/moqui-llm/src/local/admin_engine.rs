@@ -81,9 +81,9 @@ impl Here {
         }
         // as the engine would: the row's device, dtype and working memory (on the CPU: no helper has said what GPUs
         // it has)
-        let (engine, device) = (self.settings.engine, self.settings.device);
-        let need = engine::need_for(&self.store, &self.catalog, name, row, &|kind| {
-            remote::held_on(engine, kind.unwrap_or(device), &[])
+        let (config, device) = (self.settings.engine_config(), self.settings.device);
+        let need = engine::need_for(&self.store, &self.catalog, name, row, &|kind, asked| {
+            remote::held_on(&config, asked, kind.unwrap_or(device), None)
         })?;
         let memory = hardware::memory();
         Some(FitReport {

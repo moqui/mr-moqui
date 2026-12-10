@@ -303,4 +303,28 @@ fn a_family_groups_variants_of_one_mode() {
     let plain = Catalog::parse(&catalog(vec![entry("plain", serde_json::json!({}))]), "test").expect("parses");
     let plain = plain.get("plain").expect("plain");
     assert!(plain.family.is_none() && plain.for_cpu() && plain.for_gpu());
+    assert!(plain.keeps_up_on(Some("vulkan")) && plain.keeps_up_on(Some("cpu")));
+}
+
+/// `keeps_up_on` (plans/ML-Helper.md H3, H7): the device classes a variant keeps up on, as `dtype_on` names them.
+#[test]
+fn a_variant_names_the_device_classes_it_keeps_up_on() {
+    let text = catalog(vec![
+        entry(
+            "tts-large",
+            serde_json::json!({"family": "tts", "keeps_up_on": ["cpu", "cuda", "metal", "metal"]}),
+        ),
+        entry("tts-odd", serde_json::json!({"family": "tts", "keeps_up_on": ["rocm"]})),
+    ]);
+    let parsed = Catalog::parse(&text, "test").expect("parses");
+    assert_eq!(parsed.problems.len(), 1, "{:?}", parsed.problems);
+    assert!(
+        parsed.problems[0].message.contains("burn-cuda"),
+        "{:?}",
+        parsed.problems
+    );
+    let large = parsed.get("tts-large").expect("large");
+    assert_eq!(large.keeps_up_on, ["cpu", "cuda", "metal"]);
+    assert!(large.keeps_up_on(Some("cuda")) && large.keeps_up_on(Some("cpu")) && large.keeps_up_on(None));
+    assert!(!large.keeps_up_on(Some("vulkan")) && !large.keeps_up_on(Some("burn-cpu")));
 }

@@ -206,6 +206,10 @@ pub struct DeviceInfo {
     /// a helper before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bf16: Option<bool>,
+    /// Whether it is an integrated GPU (Burn's Vulkan tells; `ml@helper` `auto` takes the Vulkan helper only for a
+    /// discrete one); absent is unknown, and from a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrated: Option<bool>,
 }
 
 /// What a helper holds and waits on.

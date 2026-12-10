@@ -103,6 +103,7 @@ fn spec(scratch: &Scratch, id: &str, mode: Mode, script: &str, need_mb: u64) -> 
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: Vec::new(),
     }
 }
@@ -1269,4 +1270,90 @@ fn an_affinity_finds_the_session_that_served_it_among_several() {
     // a goes back to the second (it once went to the first: the second remembered only d)
     let a = open("u2", "a");
     assert_eq!(id(&a), second);
+}
+
+/// A script that loads a linear weight with q8_0 and says which engine its device is of and whether the load quantized.
+const WHERE: &str = r"
+function load(weights, conf) {
+  const sd = ec.ml.load(weights.files['m.safetensors'], {quantize: 'q8_0'});
+  const d = ec.ml.devices().find((d) => d.default);
+  ec.logger.info('on ' + d.engine + ' ' + d.name + ' quantize ' + sd.quantize);
+  return {};
+}
+function embed(model, texts) { return texts.map(() => new Float32Array(3)); }
+;({load, embed})
+";
+
+/// plans/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing at q8_0,
+/// whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not quantize,
+/// and the two never share a session or a load.
+#[test]
+fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_flex() {
+    use crate::tensor::{Device as TensorDevice, Tensor};
+    let scratch = Scratch::new("session-engine");
+    let log = Log::default();
+    let engine = Engine::new(
+        EngineConfig {
+            engine: crate::tensor::Engine::Burn,
+            per_device: true,
+            ..config()
+        },
+        log.hooks(None),
+    );
+    let mut model = spec(&scratch, "where", Mode::Embed, WHERE, 1);
+    let weights: Vec<f32> = (0..4 * 32).map(|i| (i % 7) as f32 / 7.0).collect();
+    crate::tensor::save_safetensors(
+        &std::collections::HashMap::from([(
+            "lin.weight",
+            Tensor::from_vec(weights, (4, 32), &TensorDevice::Cpu).expect("a tensor"),
+        )]),
+        model.dir.join("m.safetensors"),
+    )
+    .expect("written");
+    model.files.push("m.safetensors".to_string());
+    let candle = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    embed(&candle, &["x"]).expect("embeds");
+    assert!(
+        log.lines()
+            .iter()
+            .any(|line| line.ends_with("on candle cpu quantize q8_0")),
+        "{:?}",
+        log.lines()
+    );
+    let flex = ModelSpec {
+        engine: Some(crate::tensor::Engine::Burn),
+        ..model.clone()
+    };
+    if cfg!(feature = "burn") {
+        let burn = engine.open(&flex, "b", serde_json::json!({})).expect("opens on Flex");
+        embed(&burn, &["x"]).expect("embeds");
+        assert!(
+            log.lines()
+                .iter()
+                .any(|line| line.ends_with("on burn cpu quantize null")),
+            "{:?}",
+            log.lines()
+        );
+        assert_eq!(
+            engine.loaded()[0].busy + engine.loaded()[0].idle,
+            2,
+            "two sessions, not one shared"
+        );
+    } else {
+        let error = engine
+            .open(&flex, "b", serde_json::json!({}))
+            .expect_err("no burn here");
+        assert!(matches!(error.kind, ErrorKind::Config(_)), "{error}");
+    }
+    // ml@engine burn (not auto): the CPU is Flex
+    let fixed = Engine::new(
+        EngineConfig {
+            engine: crate::tensor::Engine::Burn,
+            per_device: false,
+            ..config()
+        },
+        log.hooks(None),
+    );
+    let opened = fixed.open(&model, "c", serde_json::json!({}));
+    assert_eq!(opened.is_ok(), cfg!(feature = "burn"));
 }

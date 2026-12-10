@@ -318,6 +318,7 @@ fn spec(id: &str, mode: Mode, script: PathBuf, dir: &Path, files: &[&str], setti
         },
         dtype: None,
         device: None,
+        engine: None,
         lib_roots: vec![ml_dir()],
     }
 }

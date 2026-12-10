@@ -523,7 +523,9 @@ impl Layer for Wire {
             warn_build_once(self.link.label(), &hello, &difference);
         }
         if let Some(known) = hello.engine.known() {
-            if known != self.configure.engine.engine
+            // with ml@engine auto each session takes its device's engine; named, every session runs on it
+            if !self.configure.engine.per_device
+                && known != self.configure.engine.engine
                 && hello
                     .devices
                     .iter()

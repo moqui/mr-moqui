@@ -15,7 +15,9 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   their general paths (Burn's own convolution and, where it gives the same answer, its attention), `slice_assign`
   writes a key/value cache's buffer in place, and a GGUF is dequantized at load.
 
-- `src/device.rs`: the engine (`ml@engine`, candle or burn) and its devices as built: on candle the CPU, Metal and
+- `src/device.rs`: the engines (candle, burn) and their devices as built, and `session_device`, the device a session
+  opens on its device's engine (`ml@engine` `auto`, plans/ML-Helper.md H7: the CPU on candle's in any build) or on one
+  engine (`candle`, `burn`): on candle the CPU, Metal and
   CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA, Vulkan and Metal (features
   `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`. `gpu_memory`: a GPU's free and total memory for
   admission (candle's CUDA and Metal by their own reading, Burn's GPUs estimated; plans/ML-Helper.md H-6).

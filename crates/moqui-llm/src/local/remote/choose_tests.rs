@@ -33,9 +33,35 @@ fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// plans/ML-Helper.md H7: with `ml@engine` `auto` the Vulkan helper is tried too (its CPU sessions are candle's), for
+/// a discrete GPU; with `candle` it is not (its GPU would go unused).
 #[test]
-fn auto_tries_the_vulkan_helper_only_for_burn() {
-    let names = |engine| candidates(engine).iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    assert_eq!(names(TensorEngine::Candle), [CUDA_HELPER]);
-    assert_eq!(names(TensorEngine::Burn), [CUDA_HELPER, VULKAN_HELPER]);
+fn auto_tries_the_vulkan_helper_for_auto_and_burn() {
+    let names = |engine, per_device| {
+        candidates(EngineChoice { engine, per_device })
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(TensorEngine::Candle, true), [CUDA_HELPER, VULKAN_HELPER]);
+    assert_eq!(names(TensorEngine::Candle, false), [CUDA_HELPER]);
+    assert_eq!(names(TensorEngine::Burn, false), [CUDA_HELPER, VULKAN_HELPER]);
+    let hello = |integrated| {
+        let mut hello = Hello::new("1", TensorEngine::Burn);
+        hello.devices.push(moqui_ml_proto::message::DeviceInfo {
+            kind: DeviceKind::Vulkan(0).into(),
+            name: "a GPU".to_string(),
+            total_bytes: None,
+            free_bytes: None,
+            bf16: None,
+            integrated,
+        });
+        hello
+    };
+    let vulkan = DeviceKind::Vulkan(0);
+    assert!(has_gpu(&hello(Some(false)), vulkan, true));
+    assert!(!has_gpu(&hello(Some(true)), vulkan, true));
+    assert!(!has_gpu(&hello(None), vulkan, true));
+    assert!(has_gpu(&hello(Some(true)), vulkan, false));
+    assert!(!has_gpu(&hello(Some(false)), DeviceKind::Cuda(0), true));
 }

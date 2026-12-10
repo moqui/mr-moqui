@@ -200,6 +200,7 @@ impl Bed {
             need: Need::default(),
             dtype: None,
             device: None,
+            engine: None,
             lib_roots: Vec::new(),
         }
     }

@@ -116,6 +116,7 @@ fn spec(dir: &Path, id: &str, mode: Mode, script: &str) -> ModelSpec {
         },
         dtype: None,
         device: Some(DeviceKind::Cpu),
+        engine: None,
         lib_roots: Vec::new(),
     }
 }
@@ -156,6 +157,7 @@ impl Server {
                 total_bytes: None,
                 free_bytes: None,
                 bf16: None,
+                integrated: None,
             }]),
         };
         let helper = std::thread::spawn(move || serve(to_read, from_write, options));

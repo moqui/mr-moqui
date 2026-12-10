@@ -163,6 +163,7 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, options: Opt
     let engine = Engine::new(configure.engine.clone().into(), hooks);
     tracing::info!(
         engine = %configure.engine.engine,
+        per_device = configure.engine.per_device,
         device = %configure.engine.device.name(),
         "the engine is ready"
     );

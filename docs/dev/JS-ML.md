@@ -334,14 +334,15 @@ view of the model whose `embed.forward` gives them) ([Built-In-Models](../ai/Bui
 
 ## Devices
 
-`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, default, accelerate, compiles}`;
+`ec.ml.devices()` lists the devices this binary can compute on, each `{name, kind, engine, default, accelerate,
+compiles}` (`engine`: `candle` or `burn`);
 the session's is `default`, and `accelerate` is true for candle's CPU in an Accelerate build. `compiles` is true for a
 device that compiles its kernels at run time (Burn's GPUs: CubeCL compiles each new kernel on first use, and on Metal
 autotunes it, kept on disk under the models location's `.kernels`), where a model's load runs its common shapes once
 so its first call is not the slow one. The hardware detection may add to
 each entry.
 
-The devices are of the session's tensor engine, `ml@engine` ([Built-in models](../ai/Built-In-Models.md#the-engine-and-its-settings)):
+The devices are of the session's tensor engine, the engine its device needs (`ml@engine` `auto`: candle's on the CPU, Burn's on Vulkan; [Built-in models](../ai/Built-In-Models.md#sessions-on-their-devices-engine)):
 on candle `cpu`, `metal` and `cuda`; on Burn `cpu` (its Flex backend), `cuda`, `vulkan` (`vulkan:1` for the second
 discrete GPU) and `metal` (CubeCL's, through wgpu's Metal). A script reads the same on either: the dtypes (a comparison gives `uint8`), the results within each
 operation's tolerance (Burn's CUDA multiplies f32 matrices in TF32, about 7e-4 times the square root of the inner

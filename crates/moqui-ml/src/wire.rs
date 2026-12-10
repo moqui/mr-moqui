@@ -97,6 +97,7 @@ impl From<EngineConfig> for w::EngineConfig {
             max_memory_mb: c.max_memory_mb,
             idle_unload_minutes: c.idle_unload_minutes,
             engine: c.engine.into(),
+            per_device: c.per_device,
             device: c.device,
             isolation: c.isolation.into(),
             queue_depth: c.queue_depth,
@@ -123,6 +124,7 @@ impl From<w::EngineConfig> for EngineConfig {
             max_memory_mb: c.max_memory_mb,
             idle_unload_minutes: c.idle_unload_minutes,
             engine: c.engine.into(),
+            per_device: c.per_device,
             device: c.device,
             isolation: c.isolation.into(),
             queue_depth: c.queue_depth,
@@ -152,6 +154,7 @@ impl From<ModelSpec> for w::ModelSpec {
             need: s.need,
             dtype: s.dtype,
             device: s.device,
+            engine: s.engine.map(Into::into),
             lib_roots: s.lib_roots,
         }
     }
@@ -172,6 +175,7 @@ impl From<w::ModelSpec> for ModelSpec {
             need: s.need,
             dtype: s.dtype,
             device: s.device,
+            engine: s.engine.map(Into::into),
             lib_roots: s.lib_roots,
         }
     }

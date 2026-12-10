@@ -129,6 +129,7 @@ fn device_report(device: &Device) -> serde_json::Value {
         return report(device);
     }
     let current = crate::device::device_name(device);
+    let engine = device.engine().to_string();
     let built = crate::device::built_with();
     let backends: &[(&str, bool)] = match device.engine() {
         crate::tensor::Engine::Candle => &[("cpu", built.cpu), ("metal", built.metal), ("cuda", built.cuda)],
@@ -152,6 +153,7 @@ fn device_report(device: &Device) -> serde_json::Value {
         list.push(serde_json::json!({
             "name": full,
             "kind": name,
+            "engine": engine,
             "default": current == full,
             "accelerate": name == "cpu" && built.accelerate && device.engine() == crate::tensor::Engine::Candle,
             // Burn's GPUs compile their kernels at run time (a model warms its common shapes at load)
@@ -164,6 +166,7 @@ fn device_report(device: &Device) -> serde_json::Value {
         list.push(serde_json::json!({
             "name": current,
             "kind": kind,
+            "engine": engine,
             "default": true,
             "accelerate": false,
             "compiles": !device.is_cpu() && device.engine() == crate::tensor::Engine::Burn,

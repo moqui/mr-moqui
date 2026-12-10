@@ -128,7 +128,7 @@ mod built_in {
     /// The hardware with the hello of the helper `ml@helper` chooses (started and asked); the detection alone, said
     /// on standard error, when none answers.
     fn hardware(settings: &MlSettings) -> Hardware {
-        let chosen = remote::choose(&settings.helper, settings.engine);
+        let chosen = remote::choose(&settings.helper, settings.engine_choice());
         let hello = match chosen.hello {
             Some(hello) => Some(hello),
             None => match remote::probe(&chosen.program) {
@@ -215,7 +215,7 @@ mod built_in {
         if names.is_empty() {
             return String::new();
         }
-        let chosen = remote::choose(&models.settings.helper, models.settings.engine);
+        let chosen = remote::choose(&models.settings.helper, models.settings.engine_choice());
         let gpu = chosen.hello.as_ref().and_then(|hello| {
             let kind = match models.settings.device {
                 DeviceKind::Cpu => return None,
@@ -255,7 +255,10 @@ mod built_in {
                     format!("{} ({devices})", m.id)
                 })
                 .collect();
-            let here = match engine::family_choice(&members, &models.store, models.settings.engine, gpu) {
+            let config = models.settings.engine_config();
+            let hello = chosen.hello.as_ref();
+            let engine_of = |kind| remote::engine_on(&config, None, kind, hello);
+            let here = match engine::family_choice(&members, &models.store, &engine_of, gpu) {
                 Some((entry, device)) => format!("{} on {}", entry.id, device.name()),
                 None => "none (no variant is downloaded)".to_string(),
             };

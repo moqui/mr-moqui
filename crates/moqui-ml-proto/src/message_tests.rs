@@ -69,6 +69,7 @@ fn config() -> EngineConfig {
         max_memory_mb: 16_384,
         idle_unload_minutes: 15,
         engine: TensorEngine::Burn,
+        per_device: true,
         device: DeviceKind::Vulkan(1),
         isolation: Isolation::InProcess,
         queue_depth: 32,
@@ -106,6 +107,7 @@ fn spec() -> ModelSpec {
         need: need(),
         dtype: Some("bf16".to_string()),
         device: Some(DeviceKind::Cuda(0)),
+        engine: Some(TensorEngine::Burn),
         lib_roots: vec![PathBuf::from("/srv/moqui/runtime/components/base/framework/ml")],
     }
 }
@@ -257,6 +259,7 @@ fn every_message_round_trips() {
         total_bytes: Some(24_564 << 20),
         free_bytes: Some(23_000 << 20),
         bf16: Some(true),
+        integrated: None,
     };
     let memory = Memory {
         total_bytes: Some(64 << 30),
@@ -766,4 +769,74 @@ fn a_spill_does_not_follow_a_link_at_its_name() {
     let error = spill_into(b"samples", [link].into_iter()).unwrap_err();
     assert!(matches!(error, ProtoError::File { .. }), "{error}");
     assert_eq!(std::fs::read(&target).expect("reads"), b"keep");
+}
+
+/// plans/ML-Helper.md H7: with `per_device` each session runs on the engine its device needs, the CPU on candle's;
+/// without, on `ml@engine`'s; a model's own engine first.
+#[test]
+fn a_session_runs_on_the_engine_its_device_needs() {
+    use moqui_ml_meta::device::BuiltWith;
+
+    use crate::types::session_engine;
+    let vulkan = BuiltWith::from_names(&["cpu", "burn", "burn-vulkan"]);
+    let cuda = BuiltWith::from_names(&["cpu", "cuda"]);
+    let both = BuiltWith::from_names(&["cpu", "cuda", "burn", "burn-cuda"]);
+    let (candle, burn) = (TensorEngine::Candle, TensorEngine::Burn);
+    // auto: the CPU on candle's in a Burn build too, Vulkan on Burn's, CUDA on the engine this build runs it on
+    assert_eq!(session_engine(candle, true, None, DeviceKind::Cpu, &vulkan), candle);
+    assert_eq!(session_engine(burn, true, None, DeviceKind::Cpu, &vulkan), candle);
+    assert_eq!(session_engine(candle, true, None, DeviceKind::Vulkan(0), &vulkan), burn);
+    assert_eq!(session_engine(burn, true, None, DeviceKind::Cuda(0), &cuda), candle);
+    let burn_cuda = BuiltWith::from_names(&["cpu", "burn-cuda"]);
+    assert_eq!(
+        session_engine(candle, true, None, DeviceKind::Cuda(0), &burn_cuda),
+        burn
+    );
+    // a GPU both engines run here: ml@engine's
+    assert_eq!(session_engine(candle, true, None, DeviceKind::Cuda(0), &both), candle);
+    assert_eq!(session_engine(burn, true, None, DeviceKind::Cuda(0), &both), burn);
+    // ml@engine candle or burn: every session on it, Burn's CPU (Flex) included
+    assert_eq!(session_engine(burn, false, None, DeviceKind::Cpu, &vulkan), burn);
+    assert_eq!(
+        session_engine(candle, false, None, DeviceKind::Vulkan(0), &vulkan),
+        candle
+    );
+    // a row's burn-cpu
+    assert_eq!(session_engine(candle, true, Some(burn), DeviceKind::Cpu, &vulkan), burn);
+}
+
+#[test]
+fn a_rows_device_may_name_burns_engine() {
+    use crate::types::parse_device;
+    assert_eq!(parse_device("cpu"), Ok((DeviceKind::Cpu, None)));
+    assert_eq!(parse_device(" vulkan:1 "), Ok((DeviceKind::Vulkan(1), None)));
+    assert_eq!(
+        parse_device("burn-cpu"),
+        Ok((DeviceKind::Cpu, Some(TensorEngine::Burn)))
+    );
+    assert_eq!(parse_device("Flex"), Ok((DeviceKind::Cpu, Some(TensorEngine::Burn))));
+    assert_eq!(
+        parse_device("burn-cuda:1"),
+        Ok((DeviceKind::Cuda(1), Some(TensorEngine::Burn)))
+    );
+    assert!(parse_device("burn-auto").is_err());
+    assert!(parse_device("burn-tpu").is_err());
+    assert!(parse_device("tpu").is_err());
+}
+
+/// A server's configure and spec from before the per-session engines (no `per_device`, no `engine`) read as every
+/// session on `ml@engine` and on the device's engine.
+#[test]
+fn a_configure_and_a_spec_from_before_the_session_engines_read() {
+    let mut old = serde_json::to_value(config()).expect("JSON");
+    old.as_object_mut().expect("an object").remove("per_device");
+    let read: EngineConfig = serde_json::from_value(old).expect("reads");
+    assert!(!read.per_device);
+    let mut old = serde_json::to_value(spec()).expect("JSON");
+    old.as_object_mut().expect("an object").remove("engine");
+    let read: ModelSpec = serde_json::from_value(old).expect("reads");
+    assert_eq!(read.engine, None);
+    let mut none = spec();
+    none.engine = None;
+    assert!(serde_json::to_value(&none).expect("JSON").get("engine").is_none());
 }
