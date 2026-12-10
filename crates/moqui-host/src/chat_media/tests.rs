@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The media of chat files (plans/Media.md §2.5 "Chat") over a fake of the resources and the media jobs: with a helper,
+//! The media of chat files (plans/archive/Media.md §2.5 "Chat") over a fake of the resources and the media jobs: with a helper,
 //! a video's poster and size, a sound's waveform from the helper, AMR and 3GP given a playable variant, Safari's voice
 //! note made Ogg Opus; in process, a WebM voice note remuxed with its peaks; without a helper only what is read in
 //! process, and the file as it came; a poster past the day's bytes left out.

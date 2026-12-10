@@ -635,6 +635,15 @@ apply_run_env() {
     done
 }
 
+# A target directory of its own ($1) for a helper's cargo build, made with the cache directory tag cargo writes in one
+# it makes itself: cargo clean -p refuses a target directory without it, and moq makes this one before cargo runs.
+cargo_target_dir() {
+    run_cmd mkdir -p "$1" || return 1
+    dry_run || [ -f "$1/CACHEDIR.TAG" ] || printf '%s\n' 'Signature: 8a477f597d28d172789f06886806bc55' \
+        '# This file is a cache directory tag created by cargo.' \
+        '# For information about cache directory tags see https://bford.info/cachedir/' >"$1/CACHEDIR.TAG"
+}
+
 # ========== the GPL helper ==========
 
 # moqui-gpl-helper (GPL-3.0), the program the server starts as a process of its own for a radio running Meshtastic
@@ -1021,7 +1030,7 @@ build_gpl_helper() {
             ;;
     esac
     info "Building the GPL helper ($(rel "$dir")) against $(rel "$ROOT/crates/moqui-mesh")" >&2
-    run_cmd mkdir -p "$target_dir" || { gpl_helper_failed "$explicit" "could not create $(rel "$target_dir")"; return 0; }
+    cargo_target_dir "$target_dir" || { gpl_helper_failed "$explicit" "could not create $(rel "$target_dir")"; return 0; }
     # Only a tracked lock with no changes of its own is put back; one with changes is left as the build writes it.
     if dry_run; then
         restore=1
@@ -1283,7 +1292,7 @@ build_ml_helper_gpu() {
         cuda) stamp=$(ml_helper_cuda_check) || exit 1 ;;
         vulkan) ml_helper_vulkan_check ;;
     esac
-    run_cmd mkdir -p "$target_dir" || die "could not create $(rel "$target_dir")"
+    cargo_target_dir "$target_dir" || die "could not create $(rel "$target_dir")"
     # candle compiles its kernels with nvcc in candle-kernels' build script, which cargo does not run again when only
     # the toolkit changed: its output is cleaned when the toolkit is not the one the last build of this profile used
     used=$target_dir/nvcc-used-$profile

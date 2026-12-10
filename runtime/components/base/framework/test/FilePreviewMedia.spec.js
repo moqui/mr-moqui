@@ -1,4 +1,4 @@
-// Video and audio in Files (plans/Media.md §2.5 "Files", M3): get#Preview's video and audio kinds, get#PlaybackVariant,
+// Video and audio in Files (plans/archive/Media.md §2.5 "Files", M3): get#Preview's video and audio kinds, get#PlaybackVariant,
 // list#Folder's durations from the probe cache only, and upload#Resource's variants at upload, as they are without a
 // media helper (none at media@helper-command): a preview answers kind none as before and a variant notAvailable, each
 // with no error; a listing shows no duration and never runs a job; an upload is not held up. Access: a file the caller

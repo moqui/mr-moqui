@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The probe cache and the failure marks (plans/Media.md §2.5 "Files"), kept beside the variants under
+//! The probe cache and the failure marks (plans/archive/Media.md §2.5 "Files"), kept beside the variants under
 //! `media@variant-location` as `<first two>/<key>.json`, each key a variant's (the source's location, its version and
 //! what), so a new version starts again and the daily sweep expires them with the variants.
 //!

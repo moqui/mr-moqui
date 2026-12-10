@@ -1,4 +1,4 @@
-// The media of chat files without a media helper (org.moqui.chat.ChatServices make#AttachmentMedia, plans/Media.md §2.5
+// The media of chat files without a media helper (org.moqui.chat.ChatServices make#AttachmentMedia, plans/archive/Media.md §2.5
 // "Chat"): a WAV voice note keeps its file and gets its length and waveform from the server itself; a video and an AMR
 // file get no poster or variant and stay as they came, while get#Attachment names the variant a player may ask for;
 // nothing in an encrypted room; the poster and variant go with their file. With a helper (posters, variants, Safari's

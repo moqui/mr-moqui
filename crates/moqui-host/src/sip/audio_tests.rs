@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Phone audio uploads (plans/Media.md §2.5 "Phone audio"): which files are converted here and which go to the media
+//! Phone audio uploads (plans/archive/Media.md §2.5 "Phone audio"): which files are converted here and which go to the media
 //! helper, and what an upload is answered when the helper did not make the file.
 
 use super::{helper_refused, in_process, refusal_of, route, Refusal, Route};

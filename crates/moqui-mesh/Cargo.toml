@@ -32,7 +32,7 @@ helper-proto = ["dep:serde", "dep:serde_json", "dep:moqui-helper", "moqui-helper
 helper = ["helper-proto", "moqui-helper/process"]
 
 [dependencies]
-# The helper protocol's framing and the helper's supervisor (plans/Media.md §2.3), shared with the media helper.
+# The helper protocol's framing and the helper's supervisor (plans/archive/Media.md §2.3), shared with the media helper.
 moqui-helper = { workspace = true, optional = true }
 serialport = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

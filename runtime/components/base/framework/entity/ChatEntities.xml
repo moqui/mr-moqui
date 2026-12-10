@@ -1556,7 +1556,7 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
     <!-- ========== end a radio running Meshtastic ========== -->
 
-    <!-- ========== Renditions of files a browser cannot show (plans/Media.md §2.1) ========== -->
+    <!-- ========== Renditions of files a browser cannot show (plans/archive/Media.md §2.1) ========== -->
     <extend-entity entity-name="ChatAttachment" package="moqui.chat">
         <field name="renditionLocation" type="text-medium"><description>A JPEG of a HEIC or HEIF photo, beside the file
             as (file name).jpg (ChatServices make#AttachmentRendition): upright, sRGB, at most 2560 px a side, no EXIF.
@@ -1565,7 +1565,7 @@ along with this software (see the LICENSE.md file). If not, see
             the uploader's chat@attachment-daily-bytes</description></field>
     </extend-entity>
 
-    <!-- ========== Sounds and videos of chat files (plans/Media.md §2.5 "Chat") ========== -->
+    <!-- ========== Sounds and videos of chat files (plans/archive/Media.md §2.5 "Chat") ========== -->
     <extend-entity entity-name="ChatAttachment" package="moqui.chat">
         <field name="durationMs" type="number-integer"><description>A sound's or a video's length (ChatServices
             make#AttachmentMedia)</description></field>

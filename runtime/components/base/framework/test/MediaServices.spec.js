@@ -1,4 +1,4 @@
-// org.moqui.media.MediaServices (plans/Media.md §2.3, M2; docs/interfaces/Media-Helper.md "The server's side"): each
+// org.moqui.media.MediaServices (plans/archive/Media.md §2.3, M2; docs/interfaces/Media-Helper.md "The server's side"): each
 // service checks the caller's view access to the source first, as FileServices get#Preview does, so a file the caller
 // cannot view is "File not found" whatever else holds; a location is taken only from a caller with authorization
 // disabled; and with no media helper (none at media@helper-command, or media@enabled false, or a build without the

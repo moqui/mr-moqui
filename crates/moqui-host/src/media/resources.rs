@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A media job's files through the resource facade (plans/Media.md §2.2 "Files in and out"): a source on the local
+//! A media job's files through the resource facade (plans/archive/Media.md §2.2 "Files in and out"): a source on the local
 //! disk (`file://`, `runtime://`, a component's file) is copied from its file; any other (`dbresource://`, `git://`, a
 //! version of a file) is read through the facade a window at a time; either way into the job's directory, at most
 //! `media@max-input-mb` (the helper reads nothing outside its root). Outputs are stored through the facade, streamed

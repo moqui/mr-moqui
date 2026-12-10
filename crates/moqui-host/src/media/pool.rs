@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The pool of media helpers (plans/Media.md §2.2 "Processes", §2.3): `media@workers` long-running helpers, each a
+//! The pool of media helpers (plans/archive/Media.md §2.2 "Processes", §2.3): `media@workers` long-running helpers, each a
 //! [`Layer`] over moqui-helper's [`Supervisor`] speaking [`moqui_media::proto`], one job at a time each; a bounded queue
 //! of callers waiting for one (`media@queue`; past it a job is refused [`JobError::Busy`]); and per job a time limit, a
 //! progress watchdog ([`ProgressWatch`], armed before the request is written) and a memory limit, any of which, or a

@@ -82,16 +82,16 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
-- [Media.md](Media.md): files, photos and recordings the framework can show, play and convert (plan, 2026-12-05,
-  built through M4 2026-12-08; its Linux and Windows checks left): HEIC and HEIF by a pure-Rust decoder in the image
-  module; FFmpeg in `moqui-gpl-helper`'s `media` subcommand behind a typed protocol and presets; media jobs and variants on
-  the server; call recordings exported as audio and as a composited video; previews, playback variants and phone audio
-  for business media; phases M0a, M0c and M1 to M4. M10, streaming groundwork for mr-home, is in
-  [Future-Plans](Future-Plans.md#media).
 - [ML-Burn-Engine.md](ML-Burn-Engine.md): the built-in engine on Burn beside candle (plan, 2026-12-07; B1 to B5 and
   BE1 to BE10): `ec.ml` on Burn's Flex, Vulkan, CUDA and Metal, measured against candle; candle stays the default
   engine and Burn's backends are build options (BE5); Burn's main tracked on the branch `burn-update-0-23` (BE10);
   open: `ring` under `burn-cuda`, admission's estimate on a GPU.
+- Media is built: [Media](archive/Media.md) (M0a to M4, 2026-12-05 to 2026-12-10) is archived, with HEIC and HEIF read
+  by a pure-Rust decoder in the image module, FFmpeg in the GPL helper's `media` subcommand (`moqui-gpl-helper`) behind
+  a typed protocol and presets, media jobs and variants, call recordings exported as audio and video, and previews,
+  playback variants and phone audio for business media; the packages carry the helper and the source release its
+  source (D30). Its checks ran on macOS arm64 and Linux x86-64; what is after it (aarch64, Windows, hardware video, the
+  codec-patent read, M10's streaming) is in [Future-Plans](Future-Plans.md#media).
 - The built-in engine's helper binaries are built: [ML-Helper](archive/ML-Helper.md) (H-0 to H-7, 2026-12-09 to
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones, each session
   on its device's engine, the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live

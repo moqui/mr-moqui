@@ -1,6 +1,6 @@
 /target
 # Helper programs in repositories of their own, cloned and built by ./moq build: helpers/mr-gpl-helper (GPL-3.0, started
-# as a process, never linked or packaged; docs/Build-Test.md, The GPL helper)
+# as a process, never linked; the packages carry its executable, moqui-gpl-helper; docs/Build-Test.md, The GPL helper)
 /helpers/
 # Cargo's output of a crate built on its own (crates/moqui-mobile and crates/moqui-desktop are outside the workspace,
 # so cargo there writes crates/<crate>/target), and any other build output directory; the tracked-files test in
@@ -144,3 +144,6 @@ Desktop.ini
 /runtime/components/base/webroot/screen/webroot/.libs-*
 /.npm-cache/
 /runtime/components/base/webroot/build/fonts/selected.txt
+# ./moq source-archive's output under its default name, which a run in the checkout leaves at its top (the next run
+# needs a clean checkout).
+/mr-moqui-source.tar.gz

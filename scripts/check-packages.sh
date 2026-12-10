@@ -43,7 +43,7 @@ run -p moqui-host --no-default-features --features lan --all-targets "$@"
 run -p moqui-host --no-default-features --features presenter --all-targets "$@"
 # the built-in machine learning engine alone (ml, with llm; plans/archive/Machine-Learning.md D18)
 run -p moqui-host --no-default-features --features ml --all-targets "$@"
-# media processing alone (media: the media helpers' pool on moqui-helper and moqui-media; plans/Media.md §2.3)
+# media processing alone (media: the media helpers' pool on moqui-helper and moqui-media; plans/archive/Media.md §2.3)
 run -p moqui-host --no-default-features --features media --all-targets "$@"
 # the agent runtime and its tests without the engine (the workspace lint builds it with ml, as the host does)
 run -p moqui-llm --all-targets "$@"

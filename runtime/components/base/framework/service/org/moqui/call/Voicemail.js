@@ -990,7 +990,7 @@ function audioKind(head) {
 
 /**
  * Whether a phone audio upload (a greeting; an IVR prompt or a queue's audio, Ivr.js storePromptFile) may be any audio file
- * (plans/Media.md §2.5 "Phone audio"): a media helper answers (MediaServices get#MediaStatus), which convert#GreetingAudio
+ * (plans/archive/Media.md §2.5 "Phone audio"): a media helper answers (MediaServices get#MediaStatus), which convert#GreetingAudio
  * converts it through to Ogg Opus with its loudness made even. Without one only WAV (16-bit PCM) and Ogg Opus, as before.
  */
 function anyAudio() {

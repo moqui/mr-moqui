@@ -1,5 +1,5 @@
 // A call recording's export and playback variants (org.moqui.call.CallRecordingServices export#Recording,
-// get#RecordingVariant; plans/Media.md §2.4, M4): the recording's access rule holds (its owner and the call's hosts may
+// get#RecordingVariant; plans/archive/Media.md §2.4, M4): the recording's access rule holds (its owner and the call's hosts may
 // export, anyone else gets "not found"); a full personal drive refuses an export up front (quotaFull); with no media
 // helper an export is refused notAvailable and a playback variant answers notAvailable, so the page offers the files;
 // compose#Recording is only for a caller that checked access; and deleting the recording removes its exports, a file

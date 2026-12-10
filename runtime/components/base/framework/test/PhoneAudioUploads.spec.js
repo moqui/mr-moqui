@@ -1,4 +1,4 @@
-// Phone audio uploads without a media helper (plans/Media.md §2.5 "Phone audio"; Voicemail.js storeGreeting and anyAudio,
+// Phone audio uploads without a media helper (plans/archive/Media.md §2.5 "Phone audio"; Voicemail.js storeGreeting and anyAudio,
 // Ivr.js storePromptFile, which a queue's hold music and position prompt go through too, and convert#GreetingAudio):
 // the rule stays WAV or Ogg Opus and get#AudioUploadRule says so for the screens' help; an MP3 greeting or prompt and a
 // mu-law WAV are refused, a WAV one kept as Ogg Opus (converted in the upload's transaction, which holds the file);

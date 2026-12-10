@@ -652,7 +652,7 @@ along with this software (see the LICENSE.md file). If not, see
             description="Each feature bound to a model on the built-in engine has its model in a catalog and downloaded"
             healthGroupEnumId="AdmHgBusiness" scopeEnumId="AdmScInstance" serviceName="org.moqui.agent.AgentAdminServices.check#LocalModelReadiness"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="llmModels" sequenceNum="146"/>
-    <!-- The media helper (plans/Media.md §2.3), org.moqui.media.MediaServices.check#MediaReadiness
+    <!-- The media helper (plans/archive/Media.md §2.3), org.moqui.media.MediaServices.check#MediaReadiness
         (crates/moqui-host/src/media/services.rs), which checks ADMIN_OVERVIEW_VIEW itself: a warning when media@enabled
         is on and no media helper answers (not installed, or one without the media subcommand) -->
     <moqui.server.ReadinessProvider providerKey="media.helper" version="1" ownerApp="System" title="Media helper"

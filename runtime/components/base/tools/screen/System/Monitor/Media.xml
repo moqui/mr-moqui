@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
-<!-- Monitor › Media (plans/Media.md §2.3, docs/tools/Monitoring.md "Media"): the media helpers' state from
+<!-- Monitor › Media (plans/archive/Media.md §2.3, docs/tools/Monitoring.md "Media"): the media helpers' state from
     org.moqui.media.MediaServices.get#MediaStatus: whether a helper answers, its versions, codecs and hardware, the jobs
     running and waiting, and the last failures. Read only; the settings are the conf's media element. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Media" default-menu-index="19" default-menu-group="Health" menu-image="sym_o_movie" menu-image-type="icon">

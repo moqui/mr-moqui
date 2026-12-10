@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Media for the framework (plans/Media.md §2.2, M2). No framework dependency.
+//! Media for the framework (plans/archive/Media.md §2.2, M2). No framework dependency.
 //!
 //! - `proto` (feature `helper-proto`): the JSON lines between mr-moqui and the media helper (`moqui-gpl-helper media`,
 //!   which links FFmpeg), CC0, which the helper links too (docs/interfaces/Media-Helper.md): [`proto::Request`] with

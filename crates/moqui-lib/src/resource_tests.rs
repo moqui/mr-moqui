@@ -70,7 +70,7 @@ fn memory_tree_finds_children_under_a_matching_directory() {
         ("icon.bmp", "image/bmp"),
         // a map archive, binary so never compressed (is_text_content_type)
         ("us.pmtiles", "application/vnd.pmtiles"),
-        // media most browsers cannot play: Files previews them and plays a web variant (plans/Media.md §2.5)
+        // media most browsers cannot play: Files previews them and plays a web variant (plans/archive/Media.md §2.5)
         ("Holiday.MKV", "video/x-matroska"),
         ("old.avi", "video/x-msvideo"),
         ("talk.wmv", "video/x-ms-wmv"),

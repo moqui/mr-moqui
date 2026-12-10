@@ -2629,7 +2629,7 @@ along with this software (see the LICENSE.md file). If not, see
             (rows, sheetNames, sheetName, truncated); a text file its first 4000 characters (text); a video's poster frame
             (previewLocation, a JPEG of at least 320 px a side by MediaServices make#Thumbnail) with durationMs and its width
             and height; an audio file's durationMs and 200 waveform peaks (0 to 255, get#MediaPeaks). Video and audio need
-            the media helper (plans/Media.md §2.5): without one, or when its job fails, they are kind none as before, with no
+            the media helper (plans/archive/Media.md §2.5): without one, or when its job fails, they are kind none as before, with no
             error, and only what was got whole is kept. kind is image, pdf, spreadsheet, text, video, audio or none. Records
             the open in the user's recent files. View permission. No transaction, so no connection is held while the PDF
             engine or the media helper works.</description>

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! mr-moqui's side of a helper process (plans/Media.md §2.3 "One supervisor", moved from moqui-mesh's
+//! mr-moqui's side of a helper process (plans/archive/Media.md §2.3 "One supervisor", moved from moqui-mesh's
 //! `helper::network`, plans/archive/Chat-Mesh.md §4.9 CM11b): one supervisor that every helper protocol plugs into as a
 //! [`Layer`].
 //!

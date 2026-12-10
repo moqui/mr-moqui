@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where a helper's program is found (docs/interfaces/Mesh-Helper.md "The boundary", plans/Media.md §2.3): a conf
+//! Where a helper's program is found (docs/interfaces/Mesh-Helper.md "The boundary", plans/archive/Media.md §2.3): a conf
 //! setting names it (`chat/mesh@helper-command`, `media@helper-command`), by default the helper's own name. The default
 //! is looked for beside the server's own executable first, where `./moq build` puts it, then on the `PATH`. The caller
 //! reads the setting, so this module needs no framework.

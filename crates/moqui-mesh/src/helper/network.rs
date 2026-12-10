@@ -17,7 +17,7 @@
 //! helper as a process of its own. mr-moqui links nothing of the helper's: it starts the program the operator installed
 //! (`moqui-gpl-helper meshtastic --serial ...`) and speaks JSON lines to it.
 //!
-//! - **The process** is moqui-helper's ([`Supervisor`], plans/Media.md §2.3): started with the radio's link on its
+//! - **The process** is moqui-helper's ([`Supervisor`], plans/archive/Media.md §2.3): started with the radio's link on its
 //!   command line ([`HelperLaunch`]), its input written by a thread of its own through a bounded queue
 //!   ([`WRITE_QUEUE`]: a helper that does not read fills the queue, never a caller's thread or a lock, and a full queue
 //!   counts as no answer), its output read a bounded line at a time, its standard error kept as the radio's log lines

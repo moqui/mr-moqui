@@ -2886,7 +2886,7 @@ along with this software (see the LICENSE.md file). If not, see
                         const location = `${chatRoot}/${chatRoomId}/${copy.chatAttachmentId}/${file.fileName || 'file'}`
                         try { ec.resource.getLocationReference(location).putStream(stream) } finally { stream.close() }
                         // a sound's length and waveform go with the copy; a video's poster or a variant is made again beside it
-                        // after the commit (make#AttachmentMedia, plans/Media.md §2.5)
+                        // after the commit (make#AttachmentMedia, plans/archive/Media.md §2.5)
                         const remake = !!(file.posterLocation || file.variantLocation)
                         copy.setFields({chatRoomId: chatRoomId, location: location, fileName: file.fileName ?? null, contentType: file.contentType ?? null,
                             fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp,
@@ -2957,7 +2957,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (mentionIds.length && sender) { const blockers = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockersOf', {senderUserId: sender, userIdList: mentionIds}).userIdList || []); mentionIds = mentionIds.filter((id) => !blockers.has(id)) }
 
             // an encrypted room's files are opaque: their names and types are in the ciphertext. A sound's or video's media
-            // made by now (make#AttachmentMedia, plans/Media.md §2.5) go with the message: its length, waveform, poster
+            // made by now (make#AttachmentMedia, plans/archive/Media.md §2.5) go with the message: its length, waveform, poster
             const mediaOf = (row) => Object.assign({}, row.durationMs != null ? {durationMs: Number(row.durationMs)} : {},
                 row.peaks ? {peaks: row.peaks} : {}, row.posterLocation ? {poster: true} : {}, row.variantLocation ? {variant: true} : {},
                 row.mediaWidth != null && row.mediaHeight != null ? {width: Number(row.mediaWidth), height: Number(row.mediaHeight)} : {})
@@ -3924,10 +3924,10 @@ along with this software (see the LICENSE.md file). If not, see
             row.setFields({chatRoomId: chatRoomId, location: location, fileName: fileName, contentType: contentType, fileSize: fileSize,
                 uploadedByUserId: me, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
-            // a HEIC photo gets a JPEG rendition the room shows (plans/Media.md §2.1); it never fails the upload
+            // a HEIC photo gets a JPEG rendition the room shows (plans/archive/Media.md §2.1); it never fails the upload
             if (!sealed && (/^image\/hei[cf]/i.test(contentType) || /\.hei[cf]$/i.test(name)))
                 ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
-            // a sound's or a video's media (plans/Media.md §2.5 "Chat"); never failing the upload
+            // a sound's or a video's media (plans/archive/Media.md §2.5 "Chat"); never failing the upload
             if (!sealed && ec.factory.hasFeature('chat-media') && (/^(audio|video)\//i.test(contentType) || /\.(mp3|m4a|aac|ogg|opus|oga|wav|flac|amr|weba|webm|mp4|m4v|mov|mkv|avi|3gp|3g2)$/i.test(name))) {
                 const MEDIA = 'org.moqui.chat.ChatServices.make#AttachmentMedia'
                 ec.message.pushErrors()
@@ -3965,7 +3965,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="make" noun="AttachmentRendition" type="rust" location="moqui_core::service::chat_rendition::make_attachment_rendition"
             allow-remote="false">
         <description>Internal: the JPEG rendition of a chat file that is a HEIC or HEIF photo, which most browsers cannot
-            show (plans/Media.md §2.1), kept beside it as (file name).jpg and recorded as its renditionLocation: upright,
+            show (plans/archive/Media.md §2.1), kept beside it as (file name).jpg and recorded as its renditionLocation: upright,
             in sRGB, at most 2560 px a side, with no EXIF. get#Attachment gives it for the room to show; the file downloads
             as it came. Its bytes (renditionSize) count against the uploader's chat@attachment-daily-bytes. None for a file
             of an encrypted room, one that has one, or one that is not a HEIC; none past the uploader's bytes left today, or
@@ -3977,7 +3977,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="make" noun="AttachmentMedia" type="rust" location="moqui_host::chat_media::make_attachment_media"
             allow-remote="false" transaction="ignore">
-        <description>Internal: the media of a chat file that is a sound or a video (plans/Media.md §2.5 "Chat"), recorded on
+        <description>Internal: the media of a chat file that is a sound or a video (plans/archive/Media.md §2.5 "Chat"), recorded on
             its row: a sound's durationMs and its waveform (peaks: 64, each 0 to 255, as base64), a video's durationMs,
             mediaWidth, mediaHeight and poster (a JPEG of a frame from its first seconds, beside it as (file
             name).poster.jpg), and for AMR audio or 3GP video (what MMS brings) a variant a browser plays (the media
@@ -4434,7 +4434,7 @@ along with this software (see the LICENSE.md file). If not, see
                     senderUserId: event.senderUserId ?? null, senderName: event.senderUserId ? names[event.senderUserId] || event.senderUserId : null,
                     sentDate: toMillis(event.sentDate), threadRootEventSeq: event.threadRootEventSeq != null ? Number(event.threadRootEventSeq) : null}
                 if (!sealed && row.renditionLocation) file.rendition = true
-                // a sound's or video's media (make#AttachmentMedia, plans/Media.md §2.5)
+                // a sound's or video's media (make#AttachmentMedia, plans/archive/Media.md §2.5)
                 if (!sealed) {
                     if (row.durationMs != null) file.durationMs = Number(row.durationMs)
                     if (row.peaks) file.peaks = row.peaks

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A media helper's resident memory (plans/Media.md §2.2 "Processes"): on Linux the helper holds itself to its limit
+//! A media helper's resident memory (plans/archive/Media.md §2.2 "Processes"): on Linux the helper holds itself to its limit
 //! (`setrlimit`), so nothing is read; on macOS, which enforces no address-space limit, the pool reads the helper's
 //! resident memory while a job runs and ends a helper past its limit. A trait, so the tests give a figure of their own.
 

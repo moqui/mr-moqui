@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The drains of long jobs on call recordings, none of which runs on a service worker: the exports (plans/Media.md
+//! The drains of long jobs on call recordings, none of which runs on a service worker: the exports (plans/archive/Media.md
 //! §2.4; docs/interfaces/Call-Recording.md, Export and playback), which can take as long as their recording and more,
 //! and the transcripts (plans/archive/Machine-Learning.md §2.9), which take each leg's track of a recording
 //! (`transcribe#Recording`) or the sound of a file in Files (`transcribe#File`) through speech to text. Each drain is one

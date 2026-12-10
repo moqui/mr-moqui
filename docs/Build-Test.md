@@ -458,19 +458,19 @@ build, with no features of its own.
 | `imap` | host (`moqui-mail`) | Inbound mail: `poll#EmailServer`, the mail client's sync, IDLE, rules and import (includes `smtp`) | | yes | yes |
 | `git` | host (`moqui-git`) | `git://` locations, git drives, `org.moqui.git.GitServices`, the git server over HTTP and SSH, LFS | | yes | yes |
 | `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`), file previews and elFinder thumbnails: jpg, png, gif, tiff, webp and bmp, read and written | yes | yes | yes |
-| `heic` | core (`heifer`, `moxcms`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
+| `heic` | core (`heifer`, `moxcms`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/archive/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
 | `ml` | host (`moqui-llm`'s `ml`; includes `llm`) | The built-in machine learning engine ([Machine-Learning](../plans/archive/Machine-Learning.md) §2.2, D18): models on the `llm-facade`'s `local` endpoint (embeddings, classification, speech, chat) answered by the engine in its helper process, `moqui-ml-helper` ([ML-Helper](../plans/archive/ML-Helper.md) H1, [Ml-Helper](interfaces/Ml-Helper.md)): the server links the helper protocol and its supervisor, never candle or Burn (`scripts/check-packages.sh` checks the trees). Without this feature a local model that is not the fake engine answers `notBuiltIn`; the fake engine (a model named `fake` or `fake:…`) answers in every build. `./moq build` builds the helper beside moqui ([The ML helpers](#the-ml-helpers); on macOS it always has `accelerate` and `metal`, the system's own frameworks, and `ml@device` `auto` picks Metal); its GPU builds are [A CUDA build](#a-cuda-build) and [A Burn build](#a-burn-build). In Debug too | | yes | yes |
-| `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/Media.md §2.3): a pool of media helpers (`moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
+| `media` | host (`moqui-media`, `moqui-helper`, `sysinfo`) | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side), plans/archive/Media.md §2.3): a pool of media helpers (`moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg, never linked) on moqui-helper's supervisor, their jobs' directories, the variants, and `org.moqui.media.MediaServices`; it starts only when `media@enabled` is true. Without it (Lite, D23) the services check the caller's access and answer `notAvailable` | | yes | yes |
 | `http`, `cluster-tls` | core | Remote REST, `http` locations, the OpenSearch client; the cluster certificate | yes | yes | yes |
 
 `mail` is `smtp` and `imap` together. The browser build has none of the core features, and no framework crate.
 
 The helper crates have features of their own, in no package: `moqui-helper`'s `proto` (the line framing and version
 agreement a helper protocol shares) and `process` (the supervisor of a helper process: the mesh's and the media
-helper's, plans/Media.md §2.3), which `moqui-mesh`'s `helper-proto` and `helper` and the host's `media` turn on; and
+helper's, plans/archive/Media.md §2.3), which `moqui-mesh`'s `helper-proto` and `helper` and the host's `media` turn on; and
 `moqui-media`'s `helper-proto` (the media helper's protocol, CC0, which moqui-gpl-helper links and the host's `media`
 turns on) and `fake` (a fake media helper for tests, [Media-Helper](interfaces/Media-Helper.md)).
 `scripts/check-packages.sh` lints each, and the host with `media` alone.
@@ -655,6 +655,8 @@ It is also the release of everything the packages carry beside `moqui`, for audi
   again). An offline build takes the tarballs from there.
 - **The ML helper**, `crates/moqui-ml-helper`, a workspace member: its crates are in the workspace's vendored set, the
   optional ones of its GPU builds (`--ml-helper cuda`, `vulkan`) included, which still need their toolkits installed.
+  No build script of theirs downloads anything. The `burn-cuda` feature, which no `./moq build` option takes, does:
+  cubecl-llvm's `tracel-llvm-bundler` fetches an LLVM bundle, so it does not build offline.
 
 `vendor/revisions.txt` records each tree's revision, the helper's among them. With no `.git`, an offline build takes
 `MOQUI_BUILD_REVISION` from it, so the server, the ML helper's hello and the GPL helper's build record name the

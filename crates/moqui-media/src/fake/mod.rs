@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A fake media helper of mr-moqui's own (plans/Media.md §4): the helper's side of [`crate::proto`] over in-memory
+//! A fake media helper of mr-moqui's own (plans/archive/Media.md §4): the helper's side of [`crate::proto`] over in-memory
 //! pipes, started in place of the helper's process through moqui-helper's [`Spawn`], so the server's side is tested with
 //! no helper installed and no FFmpeg. It answers as docs/interfaces/Media-Helper.md says a helper does, from what the
 //! test set ([`FakeMediaConfig`]): canned probes and thumbnails, progress as a job goes, and the failures the server

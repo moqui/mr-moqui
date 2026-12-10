@@ -1,4 +1,4 @@
-# Media for the framework (plans/Media.md §2.2, M2): the protocol between mr-moqui and the media helper, the `media`
+# Media for the framework (plans/archive/Media.md §2.2, M2): the protocol between mr-moqui and the media helper, the `media`
 # subcommand of moqui-gpl-helper that links FFmpeg (feature `helper-proto`, CC0, which the helper links too, so the types
 # have one source; docs/interfaces/Media-Helper.md), and a fake media helper for tests (feature `fake`). The server's
 # side of the helper is a layer over moqui-helper's supervisor. No framework dependency.

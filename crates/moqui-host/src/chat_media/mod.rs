@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The media of chat files (plans/Media.md §2.5 "Chat"), `org.moqui.chat.ChatServices.make#AttachmentMedia`: a
+//! The media of chat files (plans/archive/Media.md §2.5 "Chat"), `org.moqui.chat.ChatServices.make#AttachmentMedia`: a
 //! sound's length and waveform, a video's length, size and poster, a variant a browser plays of AMR audio or 3GP video
 //! (MMS, docs/interfaces/SMS.md), and a voice note kept as Ogg Opus with its peaks (docs/tools/Comms.md).
 //!

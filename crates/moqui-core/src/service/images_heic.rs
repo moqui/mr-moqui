@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! HEIC and HEIF read for the image module (plans/Media.md §2.1), on heifer: the primary image, or the first image of a
+//! HEIC and HEIF read for the image module (plans/archive/Media.md §2.1), on heifer: the primary image, or the first image of a
 //! sequence, decoded to 8-bit RGBA with its alpha, upright and in sRGB. Read only: nothing here writes a HEIC.
 //!
 //! - The size is read first (`heifer::read_info`: for a single image the smaller of its `ispe` and its coded stream's,

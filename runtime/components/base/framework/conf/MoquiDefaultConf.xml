@@ -1372,7 +1372,7 @@
             max-memory-mb="0" idle-unload-minutes="30" engine="auto" device="auto" isolation="in-process"
             helper="auto" helper-idle-exit-minutes="30"/>
 
-    <!-- Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
+    <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
         thumbnailed and transcoded by the media helper, `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
         (never linked into moqui), through org.moqui.media.MediaServices. Read on each job: a change applies to the next
         one, the helpers started again when what they run with changed. The media build feature (Maximal and Enterprise,

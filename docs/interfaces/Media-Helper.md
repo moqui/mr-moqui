@@ -1,7 +1,7 @@
 # Media helper protocol
 
 Media the framework cannot decode itself (video, most audio) is handled by a **helper**: `moqui-gpl-helper media`, a
-program of its own that links FFmpeg and speaks JSON lines to mr-moqui ([plans/Media.md](../../plans/Media.md) §2.2,
+program of its own that links FFmpeg and speaks JSON lines to mr-moqui ([plans/archive/Media.md](../../plans/archive/Media.md) §2.2,
 M2). The protocol is mr-moqui's (CC0): `moqui_media::proto` (moqui-media's feature `helper-proto`), which the helper
 links too, so the types have one source. It is defined and tested here against a fake helper of mr-moqui's own; the
 helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moqui-host's `media` module
@@ -26,14 +26,14 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
 - **No request carries an FFmpeg option, a filter or a URL.** An app names a preset; an admin's own preset comes from
   the conf only, in the hello. The helper reads and writes only files under the directories each job declares. It
   is started as `moqui-gpl-helper media --root <dir>` (the option repeats) and on Linux holds itself to its roots with
-  Landlock before it reads the hello (plans/Media.md D27); every job's directories lie inside a root. Landlock cannot
+  Landlock before it reads the hello (plans/archive/Media.md D27); every job's directories lie inside a root. Landlock cannot
   widen per job, so the server gives each helper of its pool a root of its own, `runtime/tmp/media/w<N>`, makes that
   helper's job directories under it, and copies every source into the job's directory: no helper reaches another
   helper's jobs or any other directory of the server. It has no database access, no credentials and no network.
 
 ## The supervisor
 
-The server's side of either helper is a layer over one supervisor, moqui-helper's `process` (plans/Media.md §2.3): the
+The server's side of either helper is a layer over one supervisor, moqui-helper's `process` (plans/archive/Media.md §2.3): the
 process started with the server's `PATH`, `HOME`, `LANG`, `LC_*` and `RUST_LOG` only, in a process group of its own;
 its input written by a thread of its own through a bounded queue; its output read a bounded line at a time; its
 standard error kept as its log; started again with backoff when it ends, and killed with its group when the layer's
@@ -98,7 +98,7 @@ mr-moqui to the helper, each with its `job`:
 - **`params`** of a transcode are typed and each optional: `max_width` and `max_height` (a box, the aspect kept, never
   scaled up), `video_kbps`, `audio_kbps`, `start_ms` and `end_ms` (a trim), `web_format` (`webm` or `mp4`, for
   `web-video` and `web-audio`), `sample_rate` (8 to 192 kHz, `phone-wav`'s), `loudness` (EBU R128, phone audio).
-- **`compose`** lays out a call recording (plans/Media.md §2.4): each period's `duration_ms`, `layout` (`grid`, or
+- **`compose`** lays out a call recording (plans/archive/Media.md §2.4): each period's `duration_ms`, `layout` (`grid`, or
   `screen_large`: a screen share large, the cameras in a strip on the right; a grid where the period has no share) and
   `segments`, each with its `input`, `kind` (`camera`, `screen`, `audio`, or `mix`: the mixed sound, the video's
   sound), `name`, `participant` (segments with the same participant are one tile: a person's camera, cut or not, and
@@ -219,7 +219,7 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   and read again on every open; the mark is kept like a variant (its keyed name with `failed` and what was asked) and
   swept with them. `get#MediaVariant` with `keptOnly` runs no job: the variant kept, or `preparing` (being made here),
   `notReady`, or why it cannot be made (`moqui_host::media::variant_state`).
-- **Files** (`FileServices.xml`, plans/Media.md §2.5): `get#Preview` answers a video's poster (`make#Thumbnail`, at least
+- **Files** (`FileServices.xml`, plans/archive/Media.md §2.5): `get#Preview` answers a video's poster (`make#Thumbnail`, at least
   320 px), duration and size and an audio file's duration and 200 peaks, kept under `runtime://tmp/preview` as the
   other kinds; without a helper, or when a job fails, kind `none` with no error. `get#PlaybackVariant` answers the
   state of the `web-video` or `web-audio` variant of a file a browser cannot play (`ready` with its location,

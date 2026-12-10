@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A call recording as the helper's `compose` request (plans/Media.md §2.4, docs/interfaces/Media-Helper.md
+//! A call recording as the helper's `compose` request (plans/archive/Media.md §2.4, docs/interfaces/Media-Helper.md
 //! `compose`): its periods in order, each segment placed at its `startOffsetMs`, a person's camera one tile (by
 //! participant, its cuts together), a screen share its own, the mix the sound; and for each tile the pictures the
 //! server draws ([`super::cards`]): a label of the segment's name and a card of the person. Microphones are not sent:

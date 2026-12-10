@@ -956,7 +956,7 @@ function expireItem(p) {
   throw new Error('Unknown call recording cleanup item ' + p.itemKind)
 }
 
-// ---------- exports and playback variants (plans/Media.md §2.4) ----------
+// ---------- exports and playback variants (plans/archive/Media.md §2.4) ----------
 
 const EXPORT = 'moqui.call.CallRecordingExport'
 const EXPORT_ACTIVE = ['CrePending', 'CreRunning']

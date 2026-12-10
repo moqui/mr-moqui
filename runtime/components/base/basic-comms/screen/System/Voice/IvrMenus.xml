@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
-        // which files an audio upload takes, for its help (plans/Media.md §2.5 "Phone audio")
+        // which files an audio upload takes, for its help (plans/archive/Media.md §2.5 "Phone audio")
         anyAudio = !!ec.service.sync().name('org.moqui.call.VoicemailServices.get#AudioUploadRule').disableAuthz().call()?.anyAudio
         const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters || {}).requireNewTransaction(true).disableAuthz().call() || {}
         const menus = Array.from(call('org.moqui.call.IvrServices.find#IvrMenus').menuList || [])

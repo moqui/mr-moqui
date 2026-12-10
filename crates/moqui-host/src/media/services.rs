@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.media.MediaServices` (plans/Media.md §2.3 "Services"; MediaServices.xml has each one's contract): a
+//! `org.moqui.media.MediaServices` (plans/archive/Media.md §2.3 "Services"; MediaServices.xml has each one's contract): a
 //! probe, a thumbnail, a transcode, a variant, the status and the readiness check. The same file in a build with the
 //! `media` feature and without it (`media_off.rs`, whose jobs all answer not available).
 //!

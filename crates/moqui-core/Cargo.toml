@@ -104,7 +104,7 @@ web-push = ["http", "dep:p256", "dep:hkdf", "dep:aes-gcm"]
 cluster-tls = ["dep:rcgen"]
 # org.moqui.impl.ImageServices (convert#Image) and elFinder thumbnails.
 image = ["dep:image"]
-# HEIC and HEIF read, never written, by the image module (service/images_heic.rs, plans/Media.md §2.1).
+# HEIC and HEIF read, never written, by the image module (service/images_heic.rs, plans/archive/Media.md §2.1).
 heic = ["image", "dep:heifer", "dep:heifer-isobmff", "dep:moxcms"]
 # The xlsx render mode, org.moqui.resource.SpreadsheetServices and moqui_core::workbook: calamine reads, the IronCalc
 # engine writes and calculates (plans/archive/IronCalc-DB.md).

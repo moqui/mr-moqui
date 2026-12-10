@@ -156,7 +156,7 @@ feature) decodes it and keeps it as Ogg Opus under `dbresource://moqui/call/voic
 browser plays and the engine decodes for callers. A build without phone calls keeps the upload as it is. Use the
 default greeting removes it.
 
-With the media helper ([Media-Helper](Media-Helper.md); plans/Media.md §2.5 "Phone audio") an upload may be any audio
+With the media helper ([Media-Helper](Media-Helper.md); plans/archive/Media.md §2.5 "Phone audio") an upload may be any audio
 file (MP3, M4A, FLAC, AMR, ...; still at most 10 MB): `convert#GreetingAudio` gives what it does not read itself to the
 helper (`transcode#Media`, preset `voice-ogg` with its loudness made even, EBU R128, the first minute kept), reads the
 Ogg Opus back as the engine will, and keeps it; a file that is not sound is `badAudio`, a job that did not run (busy,

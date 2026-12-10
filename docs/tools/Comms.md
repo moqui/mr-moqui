@@ -103,7 +103,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   the links of the messages it has opened. **Voice notes:** with no text in the message box, its Send button is a
   microphone; a tap records (the time shows, with Cancel and Send; ten minutes at most, then it is sent), and Send sends
   it alone as a sound file (text typed meanwhile stays in the box), which plays in the message and in Voice. The server
-  keeps it as Ogg Opus with its waveform and length (`make#AttachmentMedia`, plans/Media.md §2.5): a WebM (Chrome's) is
+  keeps it as Ogg Opus with its waveform and length (`make#AttachmentMedia`, plans/archive/Media.md §2.5): a WebM (Chrome's) is
   remuxed in process during the upload, never re-encoded, and Ogg Opus (Firefox's default) is kept; Safari's MP4 (AAC) is
   converted by the media helper's `voice-ogg` after the upload (the message plays it as it came until then), and stays
   as it came without a helper. A recording over 15 minutes is kept as an ordinary sound. `transcribe#VoiceNote` reads

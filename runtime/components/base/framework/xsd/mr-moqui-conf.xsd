@@ -2080,7 +2080,7 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
 
     <xs:element name="media">
-        <xs:annotation><xs:documentation>Media processing (plans/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md):
+        <xs:annotation><xs:documentation>Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md):
             video and audio probed, thumbnailed and transcoded by the media helper (moqui-gpl-helper media, a separate
             GPL-3.0 program that links FFmpeg) through org.moqui.media.MediaServices. Read on each job. Without the media
             build feature (Lite), without a helper, or with enabled false, the services answer notAvailable.</xs:documentation></xs:annotation>
@@ -2120,7 +2120,7 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:complexType>
     </xs:element>
     <xs:element name="preset">
-        <xs:annotation><xs:documentation>An admin's own media preset (plans/Media.md §2.2): FFmpeg's options, set in the
+        <xs:annotation><xs:documentation>An admin's own media preset (plans/archive/Media.md §2.2): FFmpeg's options, set in the
             conf only, never from a request; it names no input or output, and is held to the codecs the helper was built
             with and to the job's directories.</xs:documentation></xs:annotation>
         <xs:complexType>

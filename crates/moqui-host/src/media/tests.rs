@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The media jobs on moqui-media's fake helper (`cargo test -p moqui-host --lib media`, plans/Media.md §4): the queue,
+//! The media jobs on moqui-media's fake helper (`cargo test -p moqui-host --lib media`, plans/archive/Media.md §4): the queue,
 //! the time, progress and memory limits, a crash and the restart, a helper not installed or not speaking the
 //! protocol, an output outside the work directory, the job directories removed, and the variants made once; and, opt in,
 //! a real probe and thumbnail with the built helper.
@@ -1059,7 +1059,7 @@ fn the_settings_take_their_defaults_and_bounds() {
     );
 }
 
-/// The built helper, opt in (plans/Media.md §4): `MOQUI_GPL_HELPER=<moqui-gpl-helper built with --features media> cargo
+/// The built helper, opt in (plans/archive/Media.md §4): `MOQUI_GPL_HELPER=<moqui-gpl-helper built with --features media> cargo
 /// test -p moqui-host --lib media::tests::a_real_helper -- --ignored`. A second of tone as WAV is probed, and a
 /// thumbnail made of `MOQUI_MEDIA_FIXTURE` (a small video, such as the helper repository's
 /// `tests/fixtures/media/clip.webm`), else of a one-frame PNG this test writes.
@@ -1329,7 +1329,7 @@ fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time
 
 /// What a source's makers keep (a probe, a poster, a variant in its web format, peaks, a failure mark) is all named by
 /// `kept_locations` and taken away by `forget`'s removal, a link removed and never followed, and another source's kept
-/// files stay (plans/Media.md §2.5 "Chat": a chat file's derived files leave nothing in the media cache).
+/// files stay (plans/archive/Media.md §2.5 "Chat": a chat file's derived files leave nothing in the media cache).
 #[test]
 fn forgetting_a_source_takes_away_what_was_kept_of_it_and_nothing_else() {
     use super::{

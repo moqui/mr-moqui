@@ -279,7 +279,7 @@ pub struct MediaSettingsView {
     pub variant_days: u64,
 }
 
-/// What a part of a recording is, as a composed video lays it (plans/Media.md §2.4).
+/// What a part of a recording is, as a composed video lays it (plans/archive/Media.md §2.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PartKind {
     /// A person's camera: a tile.

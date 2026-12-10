@@ -7,7 +7,7 @@ build option ([ML-Burn-Engine](../ML-Burn-Engine.md), BE5). **Archived 2026-12-0
 the CPU's repacked weights in admission; the leftovers of §2.11, §6 and §7) is in [Future-Plans, Machine
 learning](../Future-Plans.md#machine-learning), and the checks this machine cannot run (a real arm64 phone, the
 desktop's bundles, Assist with real people and a real cluster) in [Testing-Needed](../Testing-Needed.md). This is the
-machine learning half of the first pass of 2026-12-05; the other half is [Media](../Media.md). It was split, corrected and
+machine learning half of the first pass of 2026-12-05; the other half is [Media](Media.md). It was split, corrected and
 widened the same day after a review against the code. The direction and the decisions of §5 are the user's of
 2026-12-05:
 
@@ -303,7 +303,7 @@ D10.
   and unloads after `ml@idle-unload-minutes`.
 - **A failure stays in its session.** Each session runs under `catch_unwind`, with the script's deadline.
 - **A process of its own, later** (D14). The FFmpeg helper is a separate process so that a crash ends a job
-  and not the server ([Media §2.2](../Media.md#22-the-media-helper-ffmpeg-in-mr-gpl-helper)). The engine starts in
+  and not the server ([Media §2.2](Media.md#22-the-media-helper-ffmpeg-in-moqui-gpl-helper)). The engine starts in
   process, which is the simple way and the only way on a phone. Its session interface is shaped as messages from the
   start (open, push, a chunk back, stop), and a model script needs nothing from the server, so `ml@isolation`
   `worker` can later run the engine in a child process of the same binary (`moqui ml-worker`) for a server with large
@@ -705,7 +705,7 @@ a voice in a call, with or without the presenter's stage.
   (`transcribe`). It needs no media helper: the tracks are Ogg Opus.
 - **Made from a file.** "Transcribe" on an audio or video file in Files does the same for one track. WAV and Ogg Opus
   are read in process; any other format goes through the media helper
-  ([Media §2.5](../Media.md#25-general-business-media), built), as phone audio's uploads do; without a helper only WAV
+  ([Media §2.5](Media.md#25-general-business-media), built), as phone audio's uploads do; without a helper only WAV
   and Ogg Opus are taken.
 - **The document:**
   - the call, room, date and duration, and the people;
@@ -818,7 +818,7 @@ little: small models in full (D41), large ones as far as the measurements justif
 
 M0b first; M5 before M5a; M5a before M5b and M11; M5b before M6 to M9; after M6, M7, M8, M9 and M11 in that order
 (D37). The order of the engine's users is embeddings and classification, then speech, then chat (D24). The ids are those of the first pass, with M5a and M11 added; M0a, M0c and
-M1 to M4 are in [Media](../Media.md#3-phases), and M10 in [Future-Plans](../Future-Plans.md#media). Each phase's commit has
+M1 to M4 are in [Media](Media.md#3-phases), and M10 in [Future-Plans](../Future-Plans.md#media). Each phase's commit has
 its own regression tests (§4), and `./moq test-framework` runs once at the end of a batch.
 
 | Phase | What | Done when |
@@ -859,7 +859,7 @@ its own regression tests (§4), and `./moq test-framework` runs once at the end 
 ## 5. Decisions
 
 The numbers are those of the first pass, with D12 to D20, D24 to D26 and D29 added; D1, D2, D4, D5, D21 to D23, D27 and
-D28 are in [Media](../Media.md#5-decisions).
+D28 are in [Media](Media.md#5-decisions).
 
 | # | Decision | Whose |
 | --- | --- | --- |

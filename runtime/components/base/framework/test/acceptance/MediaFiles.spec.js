@@ -1,4 +1,4 @@
-// MediaFiles (plans/Media.md §2.5 "Files", §4 Acceptance, M3): business media in Files with the real media helper. A small
+// MediaFiles (plans/archive/Media.md §2.5 "Files", §4 Acceptance, M3): business media in Files with the real media helper. A small
 // WebM (VP8 and Opus) and an MP3 are uploaded to a drive with media@variants-at-upload on, with a Matroska copy of the
 // WebM that a browser may not play; get#Preview answers the video's poster (a JPEG), duration and size and the audio's
 // duration and waveform peaks; get#PlaybackVariant answers notReady until a start makes the web-video (WebM) and

@@ -388,7 +388,7 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     merge_entity_facade(base, over);
     merge_database_list(base, over);
     merge_edge(base, over);
-    // media processing (plans/Media.md §2.3), with an admin's presets by name
+    // media processing (plans/archive/Media.md §2.3), with an admin's presets by name
     base.merge_child_with_child_key(over, "media", "preset", keys(&["media", "preset"]), None);
     // the mail client, with this deployment's OAuth client at each provider by its id
     base.merge_child_with_child_key(

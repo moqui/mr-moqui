@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Media jobs on the server (plans/Media.md §2.3, docs/interfaces/Media-Helper.md "The server's side"): the media
+//! Media jobs on the server (plans/archive/Media.md §2.3, docs/interfaces/Media-Helper.md "The server's side"): the media
 //! helper, `moqui-gpl-helper media` (a separate GPL-3.0 program that links FFmpeg; nothing of it is linked here), driven
 //! over moqui-media's protocol by a pool of helpers on moqui-helper's supervisor ([`pool`]), with each job's directories
 //! ([`jobdir`]), its source copied in and its output stored ([`jobs`], [`resources`]), the variants made
@@ -59,7 +59,7 @@ pub use types::{
     StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
-// a call recording composed into one video or its sound (plans/Media.md §2.4), and its playback variants removed
+// a call recording composed into one video or its sound (plans/archive/Media.md §2.4), and its playback variants removed
 pub use compose::compose;
 pub use cards::FONT_LICENSE;
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Opus out of a WebM (plans/Media.md §2.5): a recorder's live file (a Segment and Clusters of unknown size, no lacing)
+//! Opus out of a WebM (plans/archive/Media.md §2.5): a recorder's live file (a Segment and Clusters of unknown size, no lacing)
 //! and a muxer's (known sizes, a BlockGroup, Xiph and EBML lacing) read to the same packets, written as Ogg Opus that
 //! decodes to the tone it was, its OpusHead kept; what is not a WebM, has no Opus track or is cut short.
 

@@ -16,7 +16,7 @@
 //! Groovy on ImageIO and TwelveMonkeys did, here on the `image` crate.
 //!
 //! Formats read and written: jpg (jpeg), png, gif, tiff (tif), webp (written lossless), and bmp. Read only, with the
-//! `heic` feature: heic and heif, the first image of a sequence too ([`heic`], plans/Media.md §2.1); a HEIC is never
+//! `heic` feature: heic and heif, the first image of a sequence too ([`heic`], plans/archive/Media.md §2.1); a HEIC is never
 //! the format written, which is then jpg, or png for an image with alpha. Java also had wbmp, and SVG input through
 //! batik; those are not here. An image is read upright: as its EXIF orientation says, and for a HEIC as its `irot` and
 //! `imir` say.
@@ -802,7 +802,7 @@ pub(crate) struct Rendition {
     pub(crate) height: u32,
 }
 
-/// A JPEG of the image in `bytes` for a browser that cannot show its format (a HEIC in chat, plans/Media.md §2.1):
+/// A JPEG of the image in `bytes` for a browser that cannot show its format (a HEIC in chat, plans/archive/Media.md §2.1):
 /// decoded within the input limits in the concurrency slot, upright, in sRGB, on white where it has alpha, its longest
 /// side at most `max_side`, and with no EXIF or other metadata, as rich-text uploads carry none (SEC-CLI-96). It waits
 /// at most [`RENDITION_SLOT_WAIT`] for a slot, and is refused when none comes free.

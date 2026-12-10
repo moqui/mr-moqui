@@ -1,4 +1,4 @@
-// A call recording exported as one video and played in Chromium (plans/Media.md §2.4 and §3, M4's "done when"): on the
+// A call recording exported as one video and played in Chromium (plans/archive/Media.md §2.4 and §3, M4's "done when"): on the
 // recording of test/acceptance/RecordingExportFixtures (three people, two periods, a screen share in the second),
 // john.doe asks Recordings for Export video; the media helper composes it (WebM, VP9 and Opus, 1280 x 720) and it is
 // saved to his Files, the page showing its progress and then its Download. The page then fetches the file, plays it in
@@ -80,6 +80,8 @@ spec({
     requires: ["media"],
     setupSpec() {
         page = browser.newPage({user: "john.doe", timeout: 60})
+        // the people of a recording with no photo of their own answer 404, as in the other walks
+        page.allowProblems(/userPhoto\?userId=/)
     }
 })
 

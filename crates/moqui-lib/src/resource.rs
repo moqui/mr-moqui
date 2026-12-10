@@ -262,7 +262,7 @@ pub fn content_type_for_name(filename: &str) -> Option<&'static str> {
         "webp" => "image/webp",
         "tif" | "tiff" => "image/tiff",
         "bmp" => "image/bmp",
-        // a phone's photos: read by the image module (plans/Media.md §2.1), shown by few browsers
+        // a phone's photos: read by the image module (plans/archive/Media.md §2.1), shown by few browsers
         "heic" => "image/heic",
         "heif" => "image/heif",
         "svg" => "image/svg+xml",
@@ -277,7 +277,7 @@ pub fn content_type_for_name(filename: &str) -> Option<&'static str> {
         "aac" => "audio/aac",
         "mp4" | "m4v" => "video/mp4",
         "mov" => "video/quicktime",
-        // media most browsers cannot play, which Files plays through a web variant (plans/Media.md §2.5)
+        // media most browsers cannot play, which Files plays through a web variant (plans/archive/Media.md §2.5)
         "mkv" => "video/x-matroska",
         "avi" => "video/x-msvideo",
         "wmv" => "video/x-ms-wmv",
