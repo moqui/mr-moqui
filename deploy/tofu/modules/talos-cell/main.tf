@@ -3,6 +3,13 @@ resource "talos_machine_secrets" "cell" {
 }
 
 locals {
+  # Pascal (sm_61: GTX 1080 / GTX 1060) requires proprietary 580-LTS extensions; nvidia-open drops Pascal.
+  gpu_talos_extensions = var.enable_gpu_cdi ? (
+    var.gpu_driver_flavor == "open"
+    ? ["siderolabs/nvidia-open-gpu-kernel-modules-production", "siderolabs/nvidia-container-toolkit-production"]
+    : ["siderolabs/nonfree-kmod-nvidia-lts", "siderolabs/nvidia-container-toolkit-lts"]
+  ) : []
+
   kubelet_patch = yamlencode({
     machine = {
       nodeLabels = {

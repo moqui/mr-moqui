@@ -32,6 +32,12 @@ variable "enable_gpu_cdi" {
   description = "Enable containerd CDI for general-purpose GPU scheduling on any workload (D100)."
 }
 
+variable "gpu_driver_flavor" {
+  type        = string
+  default     = "nonfree-lts"
+  description = "NVIDIA Talos extension flavor: 'nonfree-lts' (580-LTS proprietary, required for Pascal sm_61 GTX 1080/1060) or 'open' (Turing+ only)."
+}
+
 variable "control_plane_ips" {
   type        = list(string)
   description = "IP addresses of control-plane nodes."
