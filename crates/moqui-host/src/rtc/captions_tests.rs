@@ -828,7 +828,9 @@ fn while_assist_listens_what_a_leg_said_is_heard_once_it_pauses() {
             send_frame(&mut tap, &mut encoder, &a, i, i < 100);
             std::thread::sleep(STEP);
         }
-        wait_until(|| lock(&recorded.frames).len() >= 2);
+        // listening, what it said is heard with the second caption or, when a slow run cuts the chunks otherwise, by
+        // time once the leg has paused: waited for, not just the captions
+        wait_until(|| lock(&recorded.frames).len() >= 2 && (!listening || !lock(&recorded.heard).is_empty()));
         stop.store(true, Ordering::Release);
         thread.join().unwrap();
         assert_eq!(lock(&recorded.frames).len(), 2, "two captions");
