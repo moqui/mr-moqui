@@ -1,0 +1,55 @@
+{
+  "cacheHit": 0.892,
+  "invented": 0,
+  "passAt1": 0.939,
+  "profile": "claude-fable",
+  "runs": 3,
+  "tasks": {
+    "dev/a-reader-may-not-try-proposed-text": {
+      "passAt1": 1.0,
+      "tokens": 46698
+    },
+    "dev/add-a-data-statement-s-field-to-the-model-with-its-link-and-tag": {
+      "passAt1": 1.0,
+      "tokens": 182333
+    },
+    "dev/add-a-field-through-the-site-and-show-it": {
+      "passAt1": 1.0,
+      "tokens": 217224
+    },
+    "dev/add-a-list-column": {
+      "passAt1": 1.0,
+      "tokens": 170461
+    },
+    "dev/analyse-a-story-against-the-existing-system": {
+      "passAt1": 1.0,
+      "tokens": 622246
+    },
+    "dev/draft-a-screen-outline-from-gap-activities": {
+      "passAt1": 1.0,
+      "tokens": 138957
+    },
+    "dev/find-where-a-service-is-used": {
+      "passAt1": 1.0,
+      "tokens": 24234
+    },
+    "dev/fix-a-reported-bug-in-a-service": {
+      "passAt1": 1.0,
+      "tokens": 55395
+    },
+    "dev/interview-the-expert-user-for-a-story": {
+      "passAt1": 0.333,
+      "tokens": 139147
+    },
+    "dev/try-a-service-as-a-proposal-defines-it": {
+      "passAt1": 1.0,
+      "tokens": 49616
+    },
+    "dev/write-a-spec-from-a-try": {
+      "passAt1": 1.0,
+      "tokens": 94984
+    }
+  },
+  "tokens": 158299,
+  "wrongCalls": 0.061
+}

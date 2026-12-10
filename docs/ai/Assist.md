@@ -217,7 +217,9 @@ model and reports them by role, so a model can be chosen for the work an agent d
   balanced-tier model answers as well as a thorough one, at about half its cost; a fast one now and then misses the
   cause of a change or the chart.
 - **Development** (Dev Assist, at medium reasoning): a thorough-tier model. A balanced one makes more first-pass
-  mistakes (a change set proposed again, a rule of the story missed), and higher reasoning gains it little. A whole
+  mistakes (a change set proposed again, a rule of the story missed), and higher reasoning gains it little. The most
+  capable model is the most reliable here, at about twice the cost of the next; it is no better at navigation or
+  analysis. A whole
   requirement in one conversation, from the interview to tested code, passes 128k of context, so a model with a large
   window and its prompt cache matter more than the price a token.
 
