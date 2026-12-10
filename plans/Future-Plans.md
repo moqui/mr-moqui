@@ -509,6 +509,18 @@ archived plan:
 - **Later and not in scope** (§7): an agent with a vault's lease that signs in to an external site, more than one
   presenter in a call or one in a call nobody started, presenting into another meeting service, the iOS app.
 
+## The qvt web client
+
+- **`WebrootVue.qvt.js` split into modules.** The browser client is one source file of about 13,000 lines (900 KB,
+  `runtime/components/base/webroot/screen/webroot/js/`), loaded by `qapps.xml` and the desktop shell's
+  `crates/moqui-desktop/shell/index.html`, its version (`?v=`) and the service worker's cache keyed to its content. A
+  change anywhere sends the whole file again: in a fetch each changed version travels nearly whole (236 to 289 KB
+  compressed), so a push of four commits that touch it is about 1 MB (2026-12-10, Marble's round 2 browser fixes). Split
+  it by concern (the shell and navigation, forms and fields, lists and their views, dialogs and boxes, the screen context
+  and focus, Assist and calls' parts) into files loaded in order, or built into one served file from those sources,
+  keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
+  (230 KB) by the same lines.
+
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
 
