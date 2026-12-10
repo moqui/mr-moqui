@@ -18,9 +18,10 @@
 //! the dev-aide. Events are gathered until `debounce-ms` (300) pass without one, so an editor's write and rename is one
 //! change. A write the dev-aide's save already reloaded is not reloaded again.
 //!
-//! Each directory is watched on its own, not recursively, so `.git`, `target`, `node_modules` and the like are never
-//! watched; a directory created later is watched when it appears. A directory that cannot be watched is logged and the
-//! others go on.
+//! On Linux and Windows each directory is watched on its own, not recursively, so `.git`, `target`, `node_modules` and
+//! the like are never watched; a directory created later is watched when it appears. On macOS each tree is one recursive
+//! watch, whose events under those directories are dropped as they come ([`RECURSIVE`]). A directory that cannot be
+//! watched is logged and the others go on.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -46,10 +47,19 @@ const SKIPPED: &[&str] = &[
     "__pycache__",
 ];
 
+/// Whether a tree is one recursive watch, its skipped directories' events dropped (macOS), or a watch a directory (the
+/// others, which never hear of a skipped directory). FSEvents holds a descriptor on each ancestor of every watched root
+/// (notify's `kFSEventStreamCreateFlagWatchRoot`): a root a directory, the 988 of a dev runtime held 14,673, and past
+/// macOS's `OPEN_MAX` (10,240) the server could start no helper (`posix_spawn`'s dup2 of its pipes: EBADF). A tree a
+/// root holds a dozen of them.
+const RECURSIVE: bool = cfg!(target_os = "macos");
+
 /// The running watcher; the factory keeps it, and it stops when the factory is gone.
 pub struct DevWatcher {
     watcher: Mutex<notify::RecommendedWatcher>,
     watched: Mutex<BTreeSet<PathBuf>>,
+    /// The trees watched recursively ([`RECURSIVE`]).
+    roots: Mutex<Vec<PathBuf>>,
 }
 
 /// The startup report's name for the watcher.
@@ -96,6 +106,7 @@ pub(crate) fn watch(factory: &Arc<ExecutionContextFactory>, debounce: Duration) 
     let dev = Arc::new(DevWatcher {
         watcher: Mutex::new(watcher),
         watched: Mutex::new(BTreeSet::new()),
+        roots: Mutex::new(Vec::new()),
     });
     let started = std::time::Instant::now();
     let mut trees: Vec<PathBuf> = factory
@@ -158,6 +169,17 @@ impl DevWatcher {
                 }
             }
             let mut pending = trees.to_vec();
+            if RECURSIVE {
+                let mut roots = lock(&self.roots);
+                for dir in std::mem::take(&mut pending) {
+                    if roots.iter().any(|root| dir.starts_with(root)) || !dir.is_dir() {
+                        continue;
+                    }
+                    watched.insert(dir.clone());
+                    ops.push(PathOp::watch_recursive(&dir));
+                    roots.push(dir);
+                }
+            }
             while let Some(dir) = pending.pop() {
                 if !watched.insert(dir.clone()) {
                     continue;
@@ -176,6 +198,9 @@ impl DevWatcher {
                 }
             }
         }
+        if ops.is_empty() {
+            return;
+        }
         let mut watcher = lock(&self.watcher);
         while !ops.is_empty() {
             let Err(err) = watcher.update_paths(std::mem::take(&mut ops)) else {
@@ -192,6 +217,24 @@ impl DevWatcher {
             );
             ops = err.remaining;
         }
+    }
+}
+
+impl DevWatcher {
+    /// Whether `dir` is in a recursively watched tree: a new directory there needs no watch of its own.
+    fn covered(&self, dir: &Path) -> bool {
+        lock(&self.roots).iter().any(|root| dir.starts_with(root))
+    }
+
+    /// Whether `dir` is, or is in, a skipped directory of a recursively watched tree (whose events are dropped).
+    fn in_skipped(&self, dir: &Path) -> bool {
+        lock(&self.roots)
+            .iter()
+            .filter_map(|root| dir.strip_prefix(root).ok())
+            .any(|rest| {
+                rest.components()
+                    .any(|part| part.as_os_str().to_str().is_some_and(|name| SKIPPED.contains(&name)))
+            })
     }
 }
 
@@ -220,16 +263,25 @@ fn run(
                 if matches!(event.kind, EventKind::Access(_)) {
                     continue;
                 }
+                let created = matches!(event.kind, EventKind::Create(_));
                 for path in event.paths {
                     if path.is_dir() {
-                        // A new directory: watch it and what is in it, and take its files as changed.
-                        if !skipped(&path) && !lock(&dev.watched).contains(&path) {
+                        if skipped(&path) || dev.in_skipped(&path) {
+                            continue;
+                        }
+                        // A new directory: watch it and what is in it (in a recursive tree, already watched, when it
+                        // is created), and take its files as changed.
+                        if dev.covered(&path) {
+                            if created {
+                                collect_files(&path, &mut changed);
+                            }
+                        } else if !lock(&dev.watched).contains(&path) {
                             dev.watch_tree(&path);
                             collect_files(&path, &mut changed);
                         }
                         continue;
                     }
-                    if !ignored_name(&path) {
+                    if !ignored_name(&path) && !path.parent().is_some_and(|dir| dev.in_skipped(dir)) {
                         changed.insert(path);
                     }
                 }
@@ -324,6 +376,11 @@ mod tests {
         assert!(!ignored_name(Path::new("/x/a.xml")));
     }
 
+    /// The descriptors this process has open (macOS and Linux list them in /dev/fd), 0 where it cannot tell.
+    fn open_descriptors() -> usize {
+        std::fs::read_dir("/dev/fd").map_or(0, |entries| entries.count())
+    }
+
     /// A component's directories are watched in one batch: on macOS a watch call per directory rebuilt the FSEvents
     /// stream each time, and the 266 directories of a dev runtime took 40 s before the server listened.
     #[test]
@@ -339,18 +396,33 @@ mod tests {
         let dev = DevWatcher {
             watcher: Mutex::new(notify::recommended_watcher(sender).unwrap()),
             watched: Mutex::new(BTreeSet::new()),
+            roots: Mutex::new(Vec::new()),
         };
+        let descriptors = open_descriptors();
         let started = Instant::now();
         dev.watch_tree(&root);
         let took = started.elapsed();
         let watched = lock(&dev.watched).len();
+        let held = open_descriptors().saturating_sub(descriptors);
+        let skipped_dir = dev.in_skipped(&root.join("d0/node_modules/x"));
+        let covered = dev.covered(&root.join("d3/e4/new"));
         drop(dev);
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(
-            watched,
-            1 + 20 + 20 * 15,
-            "the root, its directories and theirs, not node_modules"
-        );
+        if RECURSIVE {
+            assert_eq!(watched, 1, "the tree is one watch");
+            assert!(
+                skipped_dir && covered,
+                "its node_modules' events are dropped, a new directory in it is covered"
+            );
+        } else {
+            assert_eq!(
+                watched,
+                1 + 20 + 20 * 15,
+                "the root, its directories and theirs, not node_modules"
+            );
+        }
+        // FSEvents holds each watched root's ancestors: a root a directory held thousands, past what a spawn can use
+        assert!(held < 100, "watching the tree holds {held} descriptors");
         assert!(
             took < Duration::from_secs(5),
             "watching {watched} directories took {took:?}"

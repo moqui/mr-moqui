@@ -482,7 +482,10 @@ On a dev instance a Save reloads exactly what the file defines: its services (th
 screen, the ECA rule set of its kind, its REST API or skill, and its entities (the model relinked, the missing columns
 added: no restart). A file that does not parse keeps its previous definitions loaded and shows as a problem. A change
 from outside the app (another editor, an agent in a terminal) reloads the same way through the framework's file watcher
-(`dev-reload`, `enabled` and `debounce-ms` in the conf), so the open tabs take it.
+(`dev-reload`, `enabled` and `debounce-ms` in the conf), so the open tabs take it. It watches each directory of the
+components on Linux and Windows, and each component's tree as one recursive watch on macOS, where FSEvents holds a
+descriptor on every ancestor of each watched path: a watch per directory held thousands, and the server could no longer
+start a helper.
 
 Some changes wait for a restart: a part of the conf not applied live, a `component.xml`, a component not loaded live, a
 Rust change. The Overview's and the Workspace's banner then has **Restart** (`restart#Server`, for `DEV_AIDE` or
