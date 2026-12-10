@@ -56,6 +56,7 @@ moqui-client → moqui-lib
 | `moqui-browser` | The browser host: a wasm32 worker on SQLite and fetch. |
 | `moqui-client` | The client of a remote server for the desktop and mobile apps: accounts, device keys, sign-in, the request proxy, the host-held sockets and the offline answers. No framework, no Tauri, no async API; builds for Android. Their shared Tauri glue is `crates/moqui-client-tauri`, outside the workspace as the apps are. |
 | `moqui` | The binary: the CLI and the build packages and their features ([Packaging](../Build-Test.md#packages)). |
+| `moqui-release` | The release tools `./moq release-*` run (the audit, the release test report, setting the version, tagging; [Build-Test, Releasing](../Build-Test.md#releasing)): a binary of its own, on no framework crate and linked into nothing. |
 
 Component crates (`example`, `dev-aide`) are workspace members that the binary links under its `devtools` feature. An
 add-on component's crate, a `Cargo.toml` beside its `component.xml`, is not a member: `./moq build` links it through a

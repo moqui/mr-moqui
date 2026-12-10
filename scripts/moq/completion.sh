@@ -357,6 +357,16 @@ complete_task() {
         accept) filter_prefix "$cur" $(spec_components test/acceptance "${COMPONENT_SETS[@]}") --spec --junit \
             --lite --debug --release --enterprise --nobuild ;;
         accept-all) filter_prefix "$cur" --junit --lite --debug --release --enterprise --nobuild ;;
+        release-audit) filter_prefix "$cur" --version ;;
+        release-test)
+            case $prev in
+                --dir) echo @dirs; return ;;
+                --skip) filter_prefix "$cur" $RELEASE_TEST_STEPS; return ;;
+            esac
+            filter_prefix "$cur" --version --skip --dir --lite --debug --release --enterprise --nobuild
+            ;;
+        release-version) filter_prefix "$cur" --check $(component_names_local) ;;
+        release-tag) filter_prefix "$cur" --version --push --sign ;;
         autodoc)
             case $prev in
                 --out | --templates | --project | --java) echo @dirs; return ;;
