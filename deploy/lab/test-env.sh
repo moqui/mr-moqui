@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # End-to-end kind test environment bootstrap and verification (D90, D101).
 #
-#   deploy/lab/test-env.sh up [small|full]   boot kind cluster, install Helm chart + policies + quotas, load session image
-#   deploy/lab/test-env.sh verify            run helm lint, smoke, admission (incl. D100 GPU), PoC session Pod, and quota checks
-#   deploy/lab/test-env.sh status            print cluster nodes, pods, policies, and helm release state
+#   deploy/lab/test-env.sh up [small|full]   boot kind cluster, load real control/postgres/session images, install Helm + policies + quotas
+#   deploy/lab/test-env.sh images            rebuild & load localhost/moqui-control:lab, postgres, and localhost/moqui-session:poc
+#   deploy/lab/test-env.sh verify            run full verification (repo checks, smoke, live Postgres/control/egress/capacity HTTP, 70 admission + D100 GPU, quotas, 24 PoC pods, live kind Rust tests)
+#   deploy/lab/test-env.sh status            print cluster nodes, pods, leases, policies, and helm release state
 #   deploy/lab/test-env.sh down              tear down the kind test cluster
-#
-# Defaults to the `small` single-node profile on a shared dev host; pass `full` for the 1+3 multi-zone topology.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 versions="$root/deploy/helm/moqui/versions.yaml"
 cluster="${LAB_CLUSTER:-moqui-lab}"
 profile="${2:-small}"
+control_image="localhost/moqui-control:lab"
+pg_src_image="docker.io/library/postgres@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336"
+pg_image="localhost/moqui-pg:lab"
+bins="${POC_BINS:-$root/target/debug}"
 export KIND_EXPERIMENTAL_PROVIDER="${KIND_EXPERIMENTAL_PROVIDER:-podman}"
 
 pin() {
@@ -52,19 +55,43 @@ ensure_cluster() {
     fi
 }
 
+load_control_images() {
+    local ctx
+    ctx="$(mktemp -d)"
+    trap 'rm -rf "$ctx"' RETURN
+    for b in moqui-lab-control moqui-egress moqui-capacity; do
+        [[ -x "$bins/$b" ]] || { echo "test-env: missing $bins/$b; run cargo build first" >&2; exit 1; }
+        strip -o "$ctx/$b" "$bins/$b"
+    done
+    podman build -q --build-arg BASE="$(pin fedora-minimal image)@$(pin fedora-minimal digest)" \
+        -f "$root/deploy/lab/Containerfile.control" -t "$control_image" "$ctx" >/dev/null
+    podman save -q "$control_image" -o "$ctx/control.tar"
+    "$kind_bin" load image-archive "$ctx/control.tar" --name "$cluster"
+    echo "test-env: $control_image loaded"
+
+    if podman image exists "$pg_src_image"; then
+        printf 'FROM %s\nLABEL moqui.lab=postgres\n' "$pg_src_image" > "$ctx/Containerfile.pg"
+        podman build -q -f "$ctx/Containerfile.pg" -t "$pg_image" "$ctx" >/dev/null
+        podman save -q "$pg_image" -o "$ctx/pg.tar"
+        "$kind_bin" load image-archive "$ctx/pg.tar" --name "$cluster"
+        echo "test-env: $pg_image loaded"
+    fi
+
+    if [[ -x "$bins/code-exec" && -x "$bins/moqui-sh" ]]; then
+        "$root/deploy/poc/poc.sh" image
+    fi
+}
+
 install_chart() {
     echo "test-env: linting Helm chart"
     "$helm_bin" lint "$root/deploy/helm/moqui" -f "$root/deploy/helm/moqui/values-lab.yaml"
     echo "test-env: installing/upgrading Helm release moqui into moqui-system"
-    # Pre-create namespaces if not present so Helm owns them cleanly via server-side apply/adopt
     helm upgrade --install moqui "$root/deploy/helm/moqui" \
         -f "$root/deploy/helm/moqui/values-lab.yaml" \
         --namespace moqui-system --create-namespace \
         --force-conflicts \
-        --wait --timeout 120s
-    # Apply the ValidatingAdmissionPolicies from deploy/admission/
+        --wait --timeout 180s
     kubectl apply -f "$root/deploy/admission/runner-pods.yaml" -f "$root/deploy/admission/nodes.yaml" >/dev/null
-    # Apply generated ResourceQuotas/LimitRanges mapped to moqui-<ns>
     sed -e 's/^  namespace: runners$/  namespace: moqui-runners/' \
         -e 's/^  namespace: verify$/  namespace: moqui-verify/' \
         -e 's/^  namespace: devices$/  namespace: moqui-devices/' \
@@ -72,13 +99,92 @@ install_chart() {
     echo "test-env: Helm chart, admission policies, and quotas applied"
 }
 
-load_poc_image() {
-    local bins="${POC_BINS:-$root/target/debug}"
-    if [[ -x "$bins/code-exec" && -x "$bins/moqui-sh" ]]; then
-        "$root/deploy/poc/poc.sh" image
-    else
-        echo "test-env: binaries not built yet at $bins; skipping PoC image build (run cargo build -p moqui-code --bins)"
-    fi
+verify_live_services() {
+    echo "test-env: === 3b. Live Postgres, mr-moqui, moqui-egress & moqui-capacity checks ==="
+    # 1. PostgreSQL 18 live query
+    kubectl exec -n moqui-system moqui-pg-0 -- psql -U moqui -d moqui -tAc "SELECT 1" | grep -qx "1"
+    echo "PASS PostgreSQL 18 in moqui-system answers SELECT 1"
+
+    # 2. Live moqui-capacity Lease holder verification
+    local holder
+    holder="$(kubectl get lease -n moqui-system moqui-capacity-leader -o jsonpath='{.spec.holderIdentity}' 2>/dev/null || true)"
+    [[ "$holder" == moqui-capacity-* ]] || { echo "FAIL moqui-capacity-leader holder=[$holder]" >&2; exit 1; }
+    echo "PASS moqui-capacity live pod holds Lease/moqui-capacity-leader ($holder)"
+
+    # 3. Live HTTP probes against mr-moqui-blue & moqui-egress via ephemeral local port-forwards
+    local pf_ctl pf_eg
+    kubectl port-forward -n moqui-system svc/mr-moqui 18080:8080 >/dev/null 2>&1 &
+    pf_ctl=$!
+    kubectl port-forward -n moqui-system svc/moqui-egress 18443:8443 >/dev/null 2>&1 &
+    pf_eg=$!
+    trap 'kill "$pf_ctl" "$pf_eg" 2>/dev/null || true' RETURN
+
+    python3 - <<'PY'
+import json, time, urllib.request, urllib.error
+
+def wait_ok(url):
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(url, timeout=2) as r:
+                return r.status, json.loads(r.read().decode())
+        except Exception:
+            time.sleep(0.25)
+    raise SystemExit(f"FAIL timeout reaching {url}")
+
+def post(url, payload):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+st, body = wait_ok("http://127.0.0.1:18080/readyz")
+assert st == 200 and body["ready"] is True and body["postgres"] == "reachable", body
+print("PASS mr-moqui /readyz confirms PostgreSQL reachable")
+
+st, desc = wait_ok("http://127.0.0.1:18080/.well-known/moqui/agent-code")
+assert st == 200 and desc["protocol"] == 1 and "nvidia.com/gpu" in desc["gpuResources"], desc
+print("PASS mr-moqui /.well-known/moqui/agent-code descriptor served")
+
+st, cl = wait_ok("http://127.0.0.1:18080/v1/cluster/status")
+assert st == 200 and len(cl["nodes"]) >= 1 and cl["nodes"][0]["heavy"] == "1", cl
+print("PASS mr-moqui /v1/cluster/status reads live K8s Node UID & moqui.org/heavy=1")
+
+st, eg = wait_ok("http://127.0.0.1:18443/readyz")
+assert st == 200 and eg["ready"] is True and "smithy.mr.view" in eg["operations"], eg
+assert not any(o.startswith("gh.") for o in eg["operations"]), eg
+print("PASS moqui-egress /readyz lists Smithy routes and zero gh.* routes")
+
+st, res = post("http://127.0.0.1:18443/v1/cli", {
+    "caller": {"runId": "lab-e2e", "attempt": 1},
+    "labAutoGrant": True,
+    "operation": "smithy.mr.view",
+    "args": {"repo": "acme/app", "number": 7},
+})
+assert st == 200 and res["ok"] is True and res["result"]["number"] == 7 and "unregisteredExtra" not in res["result"], res
+print("PASS moqui-egress POST /v1/cli smithy.mr.view returns projected fields only")
+
+st, gh = post("http://127.0.0.1:18443/v1/cli", {
+    "caller": {"runId": "lab-e2e", "attempt": 1},
+    "labAutoGrant": True,
+    "operation": "gh.pr.view",
+    "args": {"repo": "acme/app", "number": 7},
+})
+assert st == 403 and gh["ok"] is False, (st, gh)
+print("PASS moqui-egress POST /v1/cli refuses dropped gh.pr.view (D5)")
+
+st, okp = post("http://127.0.0.1:18443/v1/provider/complete", {"prompt": "check smithy", "costMicros": 250})
+assert st == 200 and okp["ok"] is True and okp["usage"]["costMicros"] == 250, (st, okp)
+print("PASS moqui-egress POST /v1/provider/complete answers with fixture completion + usage")
+
+st, leak = post("http://127.0.0.1:18443/v1/provider/complete", {"prompt": "leak lab-fixture-smithy-tok-7f8a9b0c", "costMicros": 100})
+assert st == 403 and leak["error"] == "withheld_secret_in_intake", (st, leak)
+print("PASS moqui-egress D77 intake scan withholds held broker token")
+PY
+    kill "$pf_ctl" "$pf_eg" 2>/dev/null || true
+    trap - RETURN
 }
 
 verify() {
@@ -90,17 +196,16 @@ verify() {
     echo "test-env: === 2. Lab smoke check ==="
     "$root/deploy/lab/lab.sh" smoke
 
-    echo "test-env: === 3. Helm release & pods ready ==="
+    echo "test-env: === 3. Helm release & real pods ready ==="
     kubectl wait --for=condition=Ready pod -n moqui-system -l app.kubernetes.io/part-of=mr-moqui --timeout=120s
     kubectl get pods -n moqui-system -o wide
+    verify_live_services
 
     echo "test-env: === 4. ValidatingAdmissionPolicy checks (incl. D100 GPU) ==="
-    # Pause quotas/limitranges briefly so ValidatingAdmissionPolicy fixtures (which omit CPU fields) test policies directly.
     kubectl delete limitrange,resourcequota agent-code-limits -n moqui-runners --ignore-not-found >/dev/null
     kubectl delete limitrange,resourcequota agent-code-limits -n moqui-verify --ignore-not-found >/dev/null
     kubectl delete job verify-owner -n moqui-verify --ignore-not-found >/dev/null
     "$root/deploy/admission/check.sh" check
-    # Re-apply Helm chart and quotas so Helm-managed RBAC/ConfigMap/Services/Quotas/LimitRanges stay active.
     install_chart
 
     echo "test-env: === 4b. ResourceQuota & LimitRange enforcement ==="
@@ -116,12 +221,10 @@ verify() {
     fi
 
     echo "test-env: === 5. PoC session Pod checks (H4 / SEC-01 / revoke) ==="
-    if [[ -x "${POC_BINS:-$root/target/debug}/moqui-kube" ]]; then
+    if [[ -x "$bins/moqui-kube" ]]; then
         "$root/deploy/poc/poc.sh" clean >/dev/null 2>&1 || true
         "$root/deploy/poc/poc.sh" check
         "$root/deploy/poc/poc.sh" clean >/dev/null 2>&1 || true
-    else
-        echo "test-env: skipping poc.sh check (moqui-kube binary missing)"
     fi
 
     echo "test-env: === 6. Live kind Rust integration tests (moqui-kube, KubeAdapter, Smithy CI kube) ==="
@@ -136,8 +239,7 @@ verify() {
 
 status() {
     kubectl get nodes -o wide
-    kubectl get ns moqui-system moqui-runners moqui-verify moqui-devices 2>/dev/null || true
-    kubectl get pods,svc,resourcequota,limitrange,networkpolicy -n moqui-system -o wide 2>/dev/null || true
+    kubectl get pods,svc,lease -n moqui-system -o wide 2>/dev/null || true
     kubectl get resourcequota,limitrange,networkpolicy -n moqui-runners 2>/dev/null || true
     kubectl get validatingadmissionpolicy 2>/dev/null || true
     helm list -n moqui-system 2>/dev/null || true
@@ -147,9 +249,12 @@ case "${1:-}" in
     up)
         ensure_cluster
         "$root/deploy/lab/lab.sh" smoke
+        load_control_images
         install_chart
-        load_poc_image
         status
+        ;;
+    images)
+        load_control_images
         ;;
     verify)
         verify
@@ -161,7 +266,7 @@ case "${1:-}" in
         "$root/deploy/lab/lab.sh" down
         ;;
     *)
-        sed -n '2,8p' "$0" >&2
+        sed -n '2,9p' "$0" >&2
         exit 2
         ;;
 esac

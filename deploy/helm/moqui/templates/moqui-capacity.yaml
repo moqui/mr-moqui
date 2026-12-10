@@ -27,6 +27,11 @@ spec:
       containers:
         - name: capacity
           image: {{ .Values.capacity.image }}
+          imagePullPolicy: {{ .Values.capacity.imagePullPolicy | default "IfNotPresent" }}
+          {{- if .Values.capacity.command }}
+          command:
+            {{- toYaml .Values.capacity.command | nindent 12 }}
+          {{- end }}
           env:
             - name: MOQUI_ENV
               value: {{ .Values.env | quote }}

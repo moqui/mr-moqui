@@ -371,10 +371,10 @@ fn live_kind_moqui_kube_and_capacity() {
     let cfg = KubeConfig::detect(Some("kind-moqui-lab")).expect("detect kind-moqui-lab kubeconfig");
     let api = HttpKubeClient::new(cfg).expect("build HttpKubeClient");
 
-    // 1. Live Node UID read and capacity reconcile (acquires/renews Lease + advertises moqui.org/heavy).
+    // 1. Live Node UID read and capacity reconcile (acquires/renews a test Lease + advertises moqui.org/heavy).
     let cap_cfg = CapacityConfig {
         namespace: "moqui-system".into(),
-        lease_name: "moqui-capacity-leader".into(),
+        lease_name: "moqui-capacity-live-test".into(),
         holder_identity: "moqui-capacity-live-test".into(),
         lease_duration_secs: 15,
         heavy_slots: 1,

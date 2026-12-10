@@ -25,6 +25,16 @@ path = "src/exec/moqui_sh_main.rs"
 name = "moqui-kube"
 path = "src/kube/moqui_kube_main.rs"
 
+# The real moqui-egress HTTP broker binary (plan 05, 32, D5, D77).
+[[bin]]
+name = "moqui-egress"
+path = "src/egress/egress_main.rs"
+
+# The real lab control-plane HTTP server for kind test-env verification (plan 01, 16, D101).
+[[bin]]
+name = "moqui-lab-control"
+path = "src/lab_control_main.rs"
+
 [dependencies]
 moqui-core = { workspace = true }
 moqui-kube = { workspace = true }

@@ -44,18 +44,37 @@ spec:
       containers:
         - name: egress
           image: {{ .Values.egress.image }}
+          imagePullPolicy: {{ .Values.egress.imagePullPolicy | default "IfNotPresent" }}
+          {{- if .Values.egress.command }}
+          command:
+            {{- toYaml .Values.egress.command | nindent 12 }}
+          {{- end }}
           ports:
             - name: https
               containerPort: {{ .Values.egress.port }}
           env:
             - name: MOQUI_ENV
               value: {{ .Values.env | quote }}
+            - name: MOQUI_EGRESS_PORT
+              value: {{ .Values.egress.port | quote }}
             - name: MOQUI_EGRESS_FIXTURE_PROVIDERS
               value: {{ .Values.egress.fixtureProviders | quote }}
             - name: MOQUI_SMITHY_BASE_URL
               value: {{ .Values.smithy.baseUrl | quote }}
             - name: MOQUI_CONTROL_PLANE_URL
               value: "http://mr-moqui.{{ .Values.namespaces.system }}.svc.cluster.local:{{ .Values.controlPlane.httpPort }}"
+          {{- if not .Values.egress.standInMode }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: https
+            periodSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+            periodSeconds: 10
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

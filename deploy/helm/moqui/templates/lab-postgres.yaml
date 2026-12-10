@@ -1,0 +1,69 @@
+{{- if .Values.labPostgres.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: moqui-pg-rw
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-pg
+spec:
+  selector:
+    app.kubernetes.io/name: moqui-pg
+  ports:
+    - name: postgres
+      port: {{ .Values.database.port }}
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: moqui-pg
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-pg
+spec:
+  serviceName: moqui-pg-rw
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: moqui-pg
+  template:
+    metadata:
+      labels:
+        {{- include "moqui.labels" . | nindent 8 }}
+        app.kubernetes.io/name: moqui-pg
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: {{ .Values.labPostgres.image }}
+          imagePullPolicy: Never
+          ports:
+            - name: postgres
+              containerPort: {{ .Values.database.port }}
+          env:
+            - name: POSTGRES_USER
+              value: moqui
+            - name: POSTGRES_PASSWORD
+              value: lab-moqui-pg
+            - name: POSTGRES_DB
+              value: {{ .Values.database.name | quote }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "moqui", "-d", {{ .Values.database.name | quote }}]
+            initialDelaySeconds: 3
+            periodSeconds: 3
+          resources:
+            {{- toYaml .Values.labPostgres.resources | nindent 12 }}
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: pgdata
+          emptyDir:
+            sizeLimit: 1Gi
+{{- end }}

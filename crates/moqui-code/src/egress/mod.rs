@@ -36,6 +36,7 @@ pub mod intake;
 pub mod lease;
 pub mod routes;
 pub mod scan;
+pub mod server;
 pub mod vault_issuer;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};

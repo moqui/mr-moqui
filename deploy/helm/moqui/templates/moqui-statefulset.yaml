@@ -67,6 +67,11 @@ spec:
       containers:
         - name: moqui
           image: {{ .Values.controlPlane.image }}
+          imagePullPolicy: {{ .Values.controlPlane.imagePullPolicy | default "IfNotPresent" }}
+          {{- if .Values.controlPlane.command }}
+          command:
+            {{- toYaml .Values.controlPlane.command | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.controlPlane.httpPort }}

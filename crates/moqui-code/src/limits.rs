@@ -152,6 +152,15 @@ pub const PODMAN_CALL: EntryPoint = EntryPoint {
     enforcer: "compute.PodmanAdapter",
 };
 
+/// The `moqui-egress` and lab control-plane HTTP listeners ([`crate::egress::server`]): concurrent sockets and max
+/// HTTP request bytes.
+pub const EGRESS_SERVER: EntryPoint = EntryPoint {
+    id: "egress.server",
+    resource: "broker",
+    dimensions: &["connections", "request-bytes"],
+    enforcer: "egress.Server",
+};
+
 pub const ENTRY_POINTS: &[EntryPoint] = &[
     HOST_SPAWN,
     HOST_OUTPUT,
@@ -165,6 +174,7 @@ pub const ENTRY_POINTS: &[EntryPoint] = &[
     LABNOTES_INDEX,
     WORKSPACE_CLONE,
     PODMAN_CALL,
+    EGRESS_SERVER,
 ];
 
 /// The enforcers that exist. A row that names another one disables its entry point.
@@ -173,6 +183,7 @@ pub const ENFORCERS: &[&str] = &[
     "exec.CodeExec",
     "kube.Kubectl",
     "egress.Intake",
+    "egress.Server",
     "labnotes.Index",
     "reflink.Clone",
     "compute.PodmanAdapter",
