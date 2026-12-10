@@ -590,11 +590,14 @@ fn work_crosses_the_link_once_and_in_order_and_survives_a_cut() {
     moqui_core::edge::replica::disable(&facade(&local));
     write_group(&local, "EDGE_T_UNNOTED", Some("Not noted"), false);
     let dialer = start();
+    // the row and the new epoch, waited for together: the cut dialer's full send (the wiped edge node's, just above)
+    // can still deliver a page after the cut, read after the unnoted write, under its old epoch; `cut` waits for the
+    // edge node's down connection only, and `stop` does not wait for the up connection's last batch. The new link's
+    // full send under a new epoch then follows.
     wait_until(
         Duration::from_secs(10),
-        "the full send after the notes were lost",
-        || replica(&edge, "EDGE_T_UNNOTED").as_deref() == Some("Not noted"),
+        "the full send under a new epoch after the notes were lost",
+        || replica(&edge, "EDGE_T_UNNOTED").as_deref() == Some("Not noted") && cursor_epoch(&edge) != epoch,
     );
-    assert_ne!(cursor_epoch(&edge), epoch, "a new epoch");
     dialer.stop();
 }
