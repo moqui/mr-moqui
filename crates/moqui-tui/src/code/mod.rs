@@ -227,5 +227,78 @@ pub fn cli_threads(state: &Value) -> String {
         .collect()
 }
 
+/// Pure renderer for the Smithy landing queue panel (plan 14 C6, D5).
+#[must_use]
+pub fn landing_panel(landings: &[Value], width: usize) -> Vec<String> {
+    let mut lines = vec![fit("Landing Queue (Smithy)", width)];
+    if landings.is_empty() {
+        lines.push(fit("  No landing requests.", width));
+        return lines;
+    }
+    for row in landings {
+        let id = text(row, "landingId").unwrap_or("?");
+        let st = text(row, "status").unwrap_or("unknown");
+        let attempt = row.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+        let commit = text(row, "candidateCommit").unwrap_or("-");
+        let short_commit = if commit.len() > 8 { &commit[..8] } else { commit };
+        lines.push(fit(&format!("  {id}  [{st}]  att={attempt}  {short_commit}"), width));
+    }
+    lines
+}
+
+/// Pure renderer for linked Smithy merge requests on a thread (plan 08 §8, D5).
+#[must_use]
+pub fn mr_links_panel(links: &[Value], width: usize) -> Vec<String> {
+    let mut lines = vec![fit("Linked Merge Requests", width)];
+    if links.is_empty() {
+        lines.push(fit("  No linked merge requests.", width));
+        return lines;
+    }
+    for link in links {
+        let key = text(link, "displayKey").unwrap_or("?");
+        let host = text(link, "hostKind").unwrap_or("smithy");
+        let state = text(link, "state").unwrap_or("open");
+        let watched = if link.get("watch").is_some_and(|w| !w.is_null()) {
+            " [watching]"
+        } else {
+            ""
+        };
+        lines.push(fit(&format!("  {key} ({host}) {state}{watched}"), width));
+    }
+    lines
+}
+
+/// Pure renderer for Kubernetes cluster nodes, heavy slots, general-purpose GPUs (D100), and kill switches (C6).
+#[must_use]
+pub fn cluster_panel(nodes: &[Value], switches: &[Value], width: usize) -> Vec<String> {
+    let mut lines = vec![fit("Cluster & Operations", width)];
+    if nodes.is_empty() {
+        lines.push(fit("  No cluster nodes reported.", width));
+    } else {
+        for n in nodes {
+            let name = text(n, "name").unwrap_or("?");
+            let ready = if n.get("ready").and_then(Value::as_bool) == Some(true) {
+                "Ready"
+            } else {
+                "NotReady"
+            };
+            let heavy = text(n, "heavy").unwrap_or("0");
+            let gpus = n.get("gpus").and_then(Value::as_u64).unwrap_or(0);
+            lines.push(fit(&format!("  {name}  {ready}  heavy={heavy}  gpu={gpus}"), width));
+        }
+    }
+    if switches.is_empty() {
+        lines.push(fit("  Kill switches: none active", width));
+    } else {
+        for sw in switches {
+            let scope = text(sw, "scope").unwrap_or("?");
+            let id = text(sw, "scopeId").unwrap_or("*");
+            let reason = text(sw, "reason").unwrap_or("");
+            lines.push(fit(&format!("  SWITCH {scope}:{id} ({reason})"), width));
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests;

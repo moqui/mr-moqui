@@ -27,7 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
     <div class="column no-wrap q-pr-sm" style="width: 260px; border-right: 1px solid var(--m-border, rgba(127,127,127,.25))">
         <div class="row items-center q-mb-sm">
             <div class="text-subtitle2 col">{{t('Threads')}}</div>
-            <q-btn dense flat no-caps icon="sym_o_view_kanban" :label="t('Board')" id="CodeBoardOpen" @click="boardOpen = !boardOpen"></q-btn>
+            <q-btn dense flat no-caps icon="sym_o_view_kanban" :label="t('Board')" id="CodeBoardOpen" @click="kernelOpen = false; boardOpen = !boardOpen"></q-btn>
+            <q-btn dense flat no-caps icon="sym_o_dns" :label="t('Kernel')" id="CodeKernelOpen" @click="boardOpen = false; kernelOpen = !kernelOpen; if (kernelOpen) loadKernel()"></q-btn>
             <q-btn dense flat no-caps icon="sym_o_add" :label="t('New')" id="CodeNewThread" @click="newOpen = true"></q-btn>
         </div>
         <q-list dense class="col scroll" id="CodeThreadList">
@@ -56,6 +57,42 @@ along with this software (see the LICENSE.md file). If not, see
                         </q-card-section>
                     </q-card>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col column no-wrap q-pl-md scroll" v-else-if="kernelOpen" id="CodeKernelPanel">
+        <div class="row items-center q-mb-sm">
+            <div class="text-h6 col">{{t('Kernel & Cluster')}}</div>
+            <q-btn dense flat no-caps icon="sym_o_refresh" :label="t('Refresh')" @click="loadKernel"></q-btn>
+        </div>
+        <div class="row q-col-gutter-md">
+            <div class="col-12 col-md-6">
+                <q-card flat bordered class="q-pa-sm">
+                    <div class="text-subtitle2 q-mb-xs">{{t('Smithy Merge Requests')}}</div>
+                    <div class="row q-gutter-xs q-mb-sm" v-if="threadId">
+                        <q-input v-model="mrTarget" dense outlined class="col" :placeholder="t('owner/repo#7 or Smithy MR URL')"></q-input>
+                        <q-btn dense unelevated no-caps color="primary" :label="t('Link')" :disable="!mrTarget.trim()" @click="linkMr"></q-btn>
+                    </div>
+                    <div v-if="!mrLinks.length" class="text-caption m-muted">{{t('No linked merge requests.')}}</div>
+                    <div v-for="link in mrLinks" :key="link.linkSeq" class="text-caption q-py-xs">
+                        <strong>{{link.displayKey}}</strong> ({{link.hostKind}}) · {{link.state}}
+                    </div>
+                </q-card>
+            </div>
+            <div class="col-12 col-md-6">
+                <q-card flat bordered class="q-pa-sm">
+                    <div class="text-subtitle2 q-mb-xs">{{t('Cluster Nodes & GPUs (D100)')}}</div>
+                    <div v-if="!clusterNodes.length" class="text-caption m-muted">{{t('No Kubernetes nodes reported.')}}</div>
+                    <div v-for="n in clusterNodes" :key="n.name" class="text-caption q-py-xs">
+                        <strong>{{n.name}}</strong> · {{n.ready ? 'Ready' : 'NotReady'}} · heavy={{n.heavy || 0}} · gpu={{n.gpus || 0}}
+                    </div>
+                    <div class="text-subtitle2 q-mt-sm q-mb-xs">{{t('Active Kill Switches')}}</div>
+                    <div v-if="!killSwitches.length" class="text-caption m-muted">{{t('None active.')}}</div>
+                    <div v-for="sw in killSwitches" :key="sw.scope + ':' + sw.scopeId" class="text-caption text-negative">
+                        {{sw.scope}}:{{sw.scopeId}} — {{sw.reason}}
+                    </div>
+                </q-card>
             </div>
         </div>
     </div>
@@ -259,7 +296,8 @@ module.exports = {
     data() {
         return {
             socket: null, socketState: 'closed', retries: 0, nextId: 10, pending: {},
-            threads: [], board: [], boardOpen: false, threadId: null, view: null, draft: '', error: '',
+            threads: [], board: [], boardOpen: false, kernelOpen: false, mrTarget: '', mrLinks: [], clusterNodes: [], killSwitches: [],
+            threadId: null, view: null, draft: '', error: '',
             newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default', worktree: false },
             shellState: AgentCodeSync.newShell(), threadState: null, offlineSince: null, closing: false
         };
@@ -439,6 +477,25 @@ module.exports = {
             this.$q.dialog({ title: this.t('Roll back?'), cancel: true, persistent: true,
                 message: this.t('The work root files and the agent thread go back. The later turns are hidden.') })
                 .onOk(() => this.command('checkpoint.rollback', { threadId: this.threadId, turnCount: turns }).catch(() => {}));
+        },
+        callService(name, params) {
+            return fetch('/rest/s1/' + name, {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(params || {})
+            }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+        },
+        loadKernel() {
+            this.callService('org.moqui.code.KernelServices.list#KillSwitches', {}).then(r => { this.killSwitches = r.switches || []; });
+            this.callService('org.moqui.code.KernelServices.get#ClusterStatus', {}).then(r => { this.clusterNodes = r.nodes || []; });
+            if (this.threadId) {
+                this.callService('org.moqui.code.KernelServices.list#MergeRequestLinks', { threadId: this.threadId }).then(r => { this.mrLinks = r.links || []; });
+            }
+        },
+        linkMr() {
+            if (!this.threadId || !this.mrTarget.trim()) return;
+            this.callService('org.moqui.code.KernelServices.link#MergeRequest', { threadId: this.threadId, target: this.mrTarget.trim() })
+                .then(() => { this.mrTarget = ''; this.loadKernel(); });
         }
     }
 };

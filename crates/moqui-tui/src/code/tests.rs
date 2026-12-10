@@ -18,7 +18,10 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use super::{board, cli_threads, groups, header, thread, thread_list, threads, NO_PROJECT};
+use super::{
+    board, cli_threads, cluster_panel, groups, header, landing_panel, mr_links_panel, thread, thread_list, threads,
+    NO_PROJECT,
+};
 use crate::layout::display_width;
 
 fn vectors() -> Vec<Value> {
@@ -176,4 +179,32 @@ fn the_board_groups_match_the_shared_twin_vector() {
         .map(|(project, cards)| json!({"project": project, "threads": cards.iter().map(|c| c["id"].clone()).collect::<Vec<_>>()}))
         .collect();
     assert_eq!(Value::Array(got), vector["expect"]);
+}
+
+#[test]
+fn kernel_panels_render_smithy_landings_mrs_and_cluster_gpus() {
+    let landings = vec![json!({
+        "landingId": "land-1",
+        "status": "AglrVerifying",
+        "attempt": 2,
+        "candidateCommit": "abcdef1234567890"
+    })];
+    let l_lines = landing_panel(&landings, 60);
+    assert_eq!(l_lines[0], "Landing Queue (Smithy)");
+    assert!(l_lines[1].contains("land-1") && l_lines[1].contains("abcdef12"));
+
+    let mrs = vec![json!({
+        "displayKey": "acme/app#42",
+        "hostKind": "smithy",
+        "state": "open",
+        "watch": {"until": "merged"}
+    })];
+    let m_lines = mr_links_panel(&mrs, 60);
+    assert!(m_lines[1].contains("acme/app#42 (smithy) open [watching]"));
+
+    let nodes = vec![json!({"name": "reddesktop", "ready": true, "heavy": "1", "gpus": 2})];
+    let switches = vec![json!({"scope": "cell", "scopeId": "*", "reason": "drill"})];
+    let c_lines = cluster_panel(&nodes, &switches, 60);
+    assert!(c_lines[1].contains("reddesktop") && c_lines[1].contains("gpu=2"));
+    assert!(c_lines[2].contains("SWITCH cell:* (drill)"));
 }
