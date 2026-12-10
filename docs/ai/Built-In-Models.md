@@ -417,7 +417,9 @@ protocol, frames of a JSON header and raw samples over its standard input and ou
   install it, at once, and is looked for again at the first call a minute later, not started again with backoff.
 - **Started at need, stopped when idle.** The helper starts at the first open of a session (not at boot): its hello
   (its versions, engine, build, devices with their memory, and the host's memory) is agreed, and a helper of another
-  protocol version is refused, said in the log, and not used until it is replaced. The server then configures it once:
+  protocol version is refused, said in the log, and not used until it is replaced. One of the same protocol but
+  another build (its version or the commit it was built from not the server's: a helper left from an older build) is
+  used, and the log warns of it once, with how to rebuild it. The server then configures it once:
   the engine's settings, the components' script directories and the spill directory (the runtime's `tmp/ml-helper`,
   which a sample payload past 64 MiB crosses through). After `ml@helper-idle-exit-minutes` with no session open and no
   call it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness
@@ -442,6 +444,24 @@ protocol, frames of a JSON header and raw samples over its standard input and ou
   [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
   the helper goes on. It never writes a core dump (every Unix). Its standard output is taken aside for the protocol and
   pointed at its log, so a library's print cannot break a frame.
+- **Installing and choosing a helper.** The CPU helper, `moqui-ml-helper`, comes beside `moqui` wherever the server has
+  the engine: `./moq build` builds it with the package's profile, and `./moq archive` (and `--binary`'s
+  `-ml-helper.gz`), the images and the desktop app carry it (Metal on a Mac). The GPU helpers are optional, built where
+  the GPU and its toolkit are (`./moq build --ml-helper cuda` or `vulkan`,
+  [Build-Test, The ML helpers](../Build-Test.md#the-ml-helpers)) and copied beside the server's binary; `ml@helper`
+  `auto` then takes one whose GPU works:
+  - `moqui-ml-helper-cuda`, for an NVIDIA GPU with `ml@engine` `candle` (the default), the fastest on NVIDIA.
+    It needs the NVIDIA driver and, from NVIDIA's CUDA repository, the CUDA 13 runtime libraries it links:
+    `cuda-cudart-13-1`, `libcublas-13-1` and `libcurand-13-1` on Ubuntu and Debian (`libcudart.so.13`,
+    `libcublas.so.13`, `libcublasLt.so.13`, `libcurand.so.10`; about 660 MiB), of the toolkit it was built with or a
+    later 13.x; the distribution's CUDA 12 packages do not serve it. A driver older than the toolkit refuses its kernels
+    ([A CUDA build](../Build-Test.md#a-cuda-build)).
+  - `moqui-ml-helper-vulkan`, for an AMD or Intel GPU, with `ml@engine` `burn` (`moqui_conf__ml__engine=burn`).
+    It needs the Vulkan loader (`libvulkan1`) and the GPU's Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel;
+    NVIDIA's comes with its driver); it links nothing else. On NVIDIA prefer the CUDA helper, several times faster.
+  A GPU helper whose GPU does not open (no driver, no runtime libraries, a driver older than its kernels) is passed
+  over for the CPU helper, logged; with `ml@device` naming the GPU, a model that cannot open it fails instead of
+  running on the CPU.
 - **The Built-in page and `moqui models hardware`** show this machine's detection with what the helper said of itself:
   what it was built with and the GPUs it opened. `moqui models hardware` starts the helper `ml@helper` chooses to read
   its hello; without one found it shows the detection alone, as a CPU helper would have it. A model's fit mark is the

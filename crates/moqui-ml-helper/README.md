@@ -19,19 +19,23 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 
 ## Builds
 
-| Build | Features | Packaged as (H-5) |
-| --- | --- | --- |
-| CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` |
-| candle's CUDA | `cuda` (nvcc on the `PATH`, no newer than the driver: [A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` |
-| Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` |
+| Build | Features | Installed as | `./moq build` |
+| --- | --- | --- | --- |
+| CPU (Metal and Accelerate on macOS) | none | `moqui-ml-helper` | always, for a package with `ml` |
+| candle's CUDA | `cuda` ([A CUDA build](../../docs/Build-Test.md#a-cuda-build)) | `moqui-ml-helper-cuda` | `--ml-helper cuda` |
+| Burn's Vulkan | `burn-vulkan` ([A Burn build](../../docs/Build-Test.md#a-burn-build)) | `moqui-ml-helper-vulkan` | `--ml-helper vulkan` |
 
-Every build makes one binary, `moqui-ml-helper` (`target/<profile>/moqui-ml-helper`); packaging gives the GPU builds
-their names (plans/ML-Helper.md H-5), which `ml@helper` `auto` looks for beside the server's binary and on the `PATH`.
+Every build makes one binary, `moqui-ml-helper`, which `./moq build` puts beside moqui under its name. Where each is
+built, what the packages carry, sizes and what each needs at run time:
+[Build-Test, The ML helpers](../../docs/Build-Test.md#the-ml-helpers); installing one and how the server chooses:
+[Built-in models, The helper process](../../docs/ai/Built-In-Models.md#the-helper-process). Its hello carries its
+version and the commit it was built from (`build.rs`), which the server compares with its own.
 
 ```sh
-cargo build -p moqui-ml-helper                          # the CPU helper, beside target/debug/moqui
-PATH=/usr/local/cuda-13.1/bin:$PATH cargo build --release -p moqui-ml-helper --features cuda
-cargo build --release -p moqui-ml-helper --features burn-vulkan
+./moq build                                             # moqui and the CPU helper, target/release
+PATH=/usr/local/cuda-13.1/bin:$PATH ./moq build --ml-helper cuda   # and moqui-ml-helper-cuda beside them
+./moq build --ml-helper vulkan                          # and moqui-ml-helper-vulkan
+cargo build -p moqui-ml-helper                          # the CPU helper alone, beside target/debug/moqui
 ```
 
 ## Test

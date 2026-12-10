@@ -56,14 +56,17 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 
 ## Versions
 
-- **The helper speaks first: its `hello`**, its protocol versions (lowest, highest), its version, the tensor engine its
-  GPU runs on (an open name), what it was built with, the devices it computes on (the CPU first, then each GPU it
-  opened and probed, with its name and memory where known) and the host's memory.
+- **The helper speaks first: its `hello`**, its protocol versions (lowest, highest), its version, the source revision
+  it was built from (`revision`: the git commit, or `MOQUI_BUILD_REVISION`, as the server's own; left out by a helper
+  from before it, which reads as unknown), the tensor engine its GPU runs on (an open name), what it was built with,
+  the devices it computes on (the CPU first, then each GPU it opened and probed, with its name and memory where known)
+  and the host's memory.
 - **The server reads the versions first** (`read_hello`: their place is the same in every version), so a helper of
   another version is refused for its versions however the rest of its hello changed: the server answers `refused` with
   why, says it in its log, and does not use that program until the backoff's longest wait; the helper exits with code
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
-  one of its own, then `configure`.
+  one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
+  build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
 - **The version is 1.** A new device or engine name reads (kept as it came, passed over by a server that does not know
   it); a changed message is a new version.
 
@@ -91,7 +94,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 
 | Body | From | Carries |
 | --- | --- | --- |
-| `hello` | helper | versions, version, engine, built with, devices, memory |
+| `hello` | helper | versions, version, revision, engine, built with, devices, memory |
 | `welcome` / `refused` | server | the version agreed / why |
 | `configure` | server, once | the engine's settings (`ml@*` and the engine's own bounds), the lib and script directories, the kernel cache, the spill directory |
 | `open` → `opened` | server → helper | spec, caller, options, bounds → the session's id |

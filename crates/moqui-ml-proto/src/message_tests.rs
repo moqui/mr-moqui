@@ -252,6 +252,7 @@ fn every_message_round_trips() {
         Body::Hello(Hello {
             protocol: (1, 3),
             version: "0.0.1".to_string(),
+            revision: Some("4644703bb0c1".to_string()),
             engine: EngineName::Candle,
             built_with: vec!["cpu".to_string(), "cuda".to_string()],
             devices: vec![device.clone()],
@@ -534,6 +535,8 @@ fn a_hello_is_agreed_on_its_versions_before_the_rest_of_it_reads() {
     assert_eq!(agreed, PROTOCOL.1);
     assert_eq!(hello.engine, EngineName::Other("onnx".to_string()));
     assert_eq!(hello.engine.known(), None);
+    // a helper from before the hello carried its revision: unknown, and written back without one
+    assert_eq!(hello.revision, None);
     assert_eq!(EngineName::from(TensorEngine::Burn).known(), Some(TensorEngine::Burn));
     assert_eq!(hello.devices[0].kind.known(), Some(DeviceKind::Cpu));
     assert_eq!(hello.devices[1].kind, DeviceName::Other("rocm:0".to_string()));

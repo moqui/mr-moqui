@@ -22,13 +22,23 @@ use std::sync::{Arc, Mutex};
 use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
 use moqui_ml::session::EngineHooks;
 
-/// Starts the helper's loop in this process with `hooks`.
+/// Starts the helper's loop in this process with `hooks`, of this build.
 pub(crate) fn in_process(hooks: EngineHooks) -> Arc<dyn Spawn> {
-    Arc::new(InProcess { hooks })
+    in_process_of(hooks, moqui_ml_helper::REVISION)
+}
+
+/// Starts the helper's loop in this process with `hooks`, saying it was built from the source `revision`: one other than
+/// the server's stands for a helper left from another build.
+pub(crate) fn in_process_of(hooks: EngineHooks, revision: &str) -> Arc<dyn Spawn> {
+    Arc::new(InProcess {
+        hooks,
+        revision: revision.to_string(),
+    })
 }
 
 struct InProcess {
     hooks: EngineHooks,
+    revision: String,
 }
 
 struct Child {
@@ -52,6 +62,7 @@ impl Spawn for InProcess {
         let thread_exit = Arc::clone(&exit);
         let options = moqui_ml_helper::Options {
             version: moqui_ml_helper::VERSION.to_string(),
+            revision: self.revision.clone(),
             confine: false,
             hooks: Some(self.hooks.clone()),
             devices: Some(vec![moqui_ml_proto::message::DeviceInfo {

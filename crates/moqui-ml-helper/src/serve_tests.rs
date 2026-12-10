@@ -147,6 +147,7 @@ impl Server {
         let (from, from_write) = std::io::pipe().unwrap();
         let options = Options {
             version: "test".to_string(),
+            revision: "test-revision".to_string(),
             confine: false,
             hooks: None,
             devices: Some(vec![DeviceInfo {
@@ -170,6 +171,9 @@ impl Server {
         };
         assert_eq!(hello.protocol, moqui_ml_proto::PROTOCOL);
         assert_eq!(hello.devices.len(), 1);
+        // its build: the version and the source revision it was started with
+        assert_eq!(hello.version, "test");
+        assert_eq!(hello.revision.as_deref(), Some("test-revision"));
         server.send(Envelope::new(Body::Welcome { protocol: 1 }));
         let mut engine = EngineConfig {
             models_location: server.dir.clone(),
@@ -481,6 +485,7 @@ fn a_refused_hello_or_another_version_exits_with_the_version_code() {
         let (mut from, from_write) = std::io::pipe().unwrap();
         let options = Options {
             version: "test".to_string(),
+            revision: "test-revision".to_string(),
             confine: false,
             hooks: None,
             devices: Some(Vec::new()),

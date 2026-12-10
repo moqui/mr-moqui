@@ -14,8 +14,8 @@
 
 //! The messages (plans/ML-Helper.md §2.1): an [`Envelope`] of a [`Body`], a call id and a session id, as one frame.
 //!
-//! - **The handshake.** The helper's first message is its [`Hello`] (its protocol versions, version, engine, build,
-//!   devices and host memory). The server reads it with [`read_hello`], which agrees on the version both speak
+//! - **The handshake.** The helper's first message is its [`Hello`] (its protocol versions, version and source
+//!   revision, engine, build, devices and host memory). The server reads it with [`read_hello`], which agrees on the version both speak
 //!   before it reads the rest of the hello, and answers [`Body::Welcome`] with that version, then [`Body::Configure`]
 //!   with the engine's settings; or [`Body::Refused`] ([`refusal`]) and ends the link, and the helper exits with
 //!   [`crate::EXIT_VERSION`]. The hello's `protocol` and its place (`{"body": {"hello": {"protocol": [1, 1], ...}}}`)
@@ -158,6 +158,11 @@ pub struct Hello {
     pub protocol: (u32, u32),
     /// The helper binary's version.
     pub version: String,
+    /// The source revision it was built from (the git commit, as the server's own `moqui version` says it), read after
+    /// the versions are agreed: with [`Hello::version`], its build, which the server compares with its own and warns
+    /// of when they differ (a helper left from an older build). `None` from a helper before it, read as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// The tensor engine its sessions run on.
     pub engine: EngineName,
     /// What it was built with (`moqui_ml_meta::device::BuiltWith::names`).
@@ -174,6 +179,7 @@ impl Hello {
         Hello {
             protocol: PROTOCOL,
             version: version.to_string(),
+            revision: None,
             engine: engine.into(),
             built_with: Vec::new(),
             devices: Vec::new(),

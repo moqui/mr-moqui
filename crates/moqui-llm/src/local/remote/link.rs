@@ -30,6 +30,42 @@ use moqui_ml_proto::message::{discard, read_hello, refusal, Body, Configure, Env
 
 use super::{HEARTBEAT, HEARTBEATS_MISSED};
 
+/// This server's version, which a helper's hello is compared with (with its revision, moqui-core's `GIT_REVISION`).
+pub(super) const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Why the helper of `hello` is not of this server's build (its `version` and source `revision`): a warning that names
+/// both and how to rebuild the helper, or none when they agree. A hello without a revision (a helper from before the
+/// hello carried one) is of an unknown revision. Not a refusal: the protocol versions decide whether the helper is used.
+pub(super) fn build_difference(hello: &Hello, version: &str, revision: &str) -> Option<String> {
+    let theirs = hello.revision.as_deref().unwrap_or("unknown");
+    if hello.version == version && theirs == revision {
+        return None;
+    }
+    Some(format!(
+        "the ML helper is of another build than this server: the helper {} (revision {theirs}), the server {version} \
+         (revision {revision}). It is used, since its protocol agrees, but it runs its own build's engine: build it \
+         with the server (./moq build, with --ml-helper cuda or vulkan for a GPU helper; cargo build -p \
+         moqui-ml-helper for a development build), or install the one built with this server beside it",
+        hello.version
+    ))
+}
+
+/// Logs `difference` of the helper `label` said `hello` once a process: not again at each start of the same build.
+fn warn_build_once(label: &str, hello: &Hello, difference: &str) {
+    static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let key = format!(
+        "{label}|{}|{}",
+        hello.version,
+        hello.revision.as_deref().unwrap_or("unknown")
+    );
+    let mut warned = lock(&WARNED);
+    if !warned.contains(&key) {
+        warned.push(key);
+        drop(warned);
+        tracing::warn!("{label}: {difference}");
+    }
+}
+
 /// What a call's channel gets: a message of its call, or the helper's end.
 pub(super) enum Reply {
     Message(Box<Envelope>),
@@ -475,13 +511,17 @@ impl Layer for Wire {
         }
         let devices: Vec<String> = hello.devices.iter().map(|device| device.kind.name()).collect();
         tracing::info!(
-            "{}: ready (version {}, {} engine, built with {}, devices {})",
+            "{}: ready (version {}, revision {}, {} engine, built with {}, devices {})",
             self.link.label(),
             hello.version,
+            hello.revision.as_deref().unwrap_or("unknown"),
             hello.engine.as_str(),
             hello.built_with.join(", "),
             devices.join(", ")
         );
+        if let Some(difference) = build_difference(&hello, SERVER_VERSION, moqui_core::build_info::GIT_REVISION) {
+            warn_build_once(self.link.label(), &hello, &difference);
+        }
         if let Some(known) = hello.engine.known() {
             if known != self.configure.engine.engine
                 && hello

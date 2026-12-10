@@ -244,6 +244,14 @@ impl RemoteEngine {
         &self.inner.config
     }
 
+    /// How the helper that runs (or the one chosen) is of another build than this server, its version or source
+    /// revision, as the log warns once: none when they agree or there was no hello yet.
+    pub fn build_difference(&self) -> Option<String> {
+        self.hello().and_then(|hello| {
+            link::build_difference(&hello, link::SERVER_VERSION, moqui_core::build_info::GIT_REVISION)
+        })
+    }
+
     /// The hello of the helper that runs, or of the one chosen, once there was one.
     pub fn hello(&self) -> Option<Hello> {
         if let Some(hello) = lock(&self.inner.run).as_ref().and_then(|run| run.wire.hello()) {

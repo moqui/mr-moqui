@@ -28,7 +28,7 @@ use moqui_ml_proto::message::{write_message, Body, DeviceInfo, Envelope, Hello};
 use moqui_ml_proto::types::{EmbedKind, TensorEngine};
 use serde_json::json;
 
-use super::in_process::in_process;
+use super::in_process::{in_process, in_process_of};
 use super::*;
 
 const EMBED: &str = r"
@@ -143,6 +143,58 @@ fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
             ..
         })
     ));
+}
+
+/// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,
+/// since its protocol agrees, and its difference names both builds and how to rebuild it.
+#[test]
+fn a_helper_of_another_build_is_used_and_said_to_differ() {
+    let scratch = Scratch::new("build");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process(EngineHooks::default()),
+    );
+    assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
+    let hello = engine.hello().expect("its hello");
+    assert_eq!(hello.revision.as_deref(), Some(moqui_ml_helper::REVISION));
+    assert_eq!(engine.build_difference(), None, "the same build");
+    engine.shutdown();
+
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process_of(EngineHooks::default(), "0123456789abcdef-older"),
+    );
+    assert_eq!(
+        embed(&engine, &scratch.spec()),
+        vec![vec![3.0, 1.0]],
+        "used all the same"
+    );
+    let difference = engine.build_difference().expect("another build");
+    assert!(difference.contains("revision 0123456789abcdef-older"), "{difference}");
+    assert!(
+        difference.contains(&format!("revision {}", moqui_core::build_info::GIT_REVISION)),
+        "{difference}"
+    );
+    assert!(
+        difference.contains("./moq build"),
+        "says how to rebuild it: {difference}"
+    );
+    engine.shutdown();
+
+    // a hello from before the revision was in it is of an unknown one; another version differs however the revision is
+    let mut old = Hello::new(link::SERVER_VERSION, TensorEngine::Candle);
+    let difference = link::build_difference(&old, link::SERVER_VERSION, "abc").expect("unknown differs");
+    assert!(difference.contains("revision unknown"), "{difference}");
+    old.revision = Some("abc".to_string());
+    assert_eq!(link::build_difference(&old, link::SERVER_VERSION, "abc"), None);
+    old.version = "0.0.0-older".to_string();
+    let difference = link::build_difference(&old, link::SERVER_VERSION, "abc").expect("another version");
+    assert!(
+        difference.contains("the helper 0.0.0-older (revision abc)"),
+        "{difference}"
+    );
 }
 
 /// A helper that says a hello of `protocol` and reads its input to its end.

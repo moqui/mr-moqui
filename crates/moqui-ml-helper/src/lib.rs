@@ -37,3 +37,7 @@ pub use serve::{serve, Options};
 
 /// This helper's version, as its hello says it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The source revision this helper was built from (build.rs: `MOQUI_BUILD_REVISION`, else the git commit, else
+/// `unknown`), as its hello says it, which the server compares with its own.
+pub const REVISION: &str = env!("MOQUI_ML_HELPER_REVISION");
