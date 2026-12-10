@@ -24,8 +24,9 @@ use crate::components::Line;
 use crate::forms::FocusKind;
 use crate::keys::Action;
 use crate::layout::{
-    display_width, dotted_label, frame_with, layout_levels, truncate_width, Breakpoints, FormLine, Frame, Inline,
-    LabelMode, LaidBox, LaidCol, LaidField, LaidList, LaidOut, LaidStatus, LaidTree, Piece, TreeMark, WidthClass,
+    display_width, dotted_label, frame_with, layout_levels, parts_height, truncate_width, Breakpoints, FormLine, Frame,
+    Inline, LabelMode, LaidBox, LaidCol, LaidField, LaidList, LaidOut, LaidStatus, LaidTree, Part, Piece, TreeMark,
+    WidthClass,
 };
 use crate::model::{Cell, Node, Widget};
 use crate::session::{DrawerRow, Session};
@@ -125,7 +126,20 @@ pub fn draw(
         target
     };
     if let Some((y, h)) = target {
-        if y < top {
+        // The first thing to focus has nothing to focus above it, only the screen's header lines: going back up to it
+        // shows them too, as far as it stays in view (Marble's home, whose first link is under its title and text). A
+        // list, tree or component counts at its top only (its first row), so moving up its rows scrolls a row at a time.
+        let first = session.focus().is_some_and(|focus| {
+            session.focus_order().first().is_some_and(|item| item.key == focus.key)
+                && match focus.kind {
+                    FocusKind::List => session.row_at(&focus.key) == 0,
+                    FocusKind::Tree | FocusKind::Component => false,
+                    _ => true,
+                }
+        });
+        if first && y + h <= top + body_rows {
+            top = top.min((y + h).saturating_sub(body_rows).min(y));
+        } else if y < top {
             top = y;
         } else if y + h > top + body_rows {
             top = (y + h).saturating_sub(body_rows);
@@ -657,9 +671,17 @@ fn find_in(piece: &Piece, id: &str, session: &Session, y: usize) -> Option<(usiz
         }
         Piece::Row(placed) => placed.iter().find_map(|item| find_in(&item.piece, id, session, y)),
         Piece::Box(laid) => {
-            let mut at = y + 1 + usize::from(!laid.toolbar.is_empty());
-            if laid.toolbar.iter().any(|item| item.id() == id) || laid.id == id {
+            let mut at = y + 1 + laid.toolbar.len();
+            if laid.id == id {
                 return Some((y, 2));
+            }
+            // a toolbar button: the box's top down to its line
+            if let Some(line) = laid
+                .toolbar
+                .iter()
+                .position(|line| line.iter().any(|item| item.id() == id))
+            {
+                return Some((y, 2 + line));
             }
             for piece in &laid.body {
                 if let Some(found) = find_in(piece, id, session, at) {
@@ -678,10 +700,14 @@ fn find_in(piece: &Piece, id: &str, session: &Session, y: usize) -> Option<(usiz
                     FormLine::Text(text) => text.lines.len(),
                     FormLine::Buttons(_) | FormLine::Group(_) => 1,
                     FormLine::Link(link) => link.height(),
+                    FormLine::Parts(parts) => parts_height(parts),
                 };
                 let found = match line {
                     FormLine::Field(field) => field.id == id,
                     FormLine::Cells(cells) => cells.iter().any(|(_, field)| field.id == id),
+                    FormLine::Parts(parts) => parts
+                        .iter()
+                        .any(|(_, part)| matches!(part, Part::Field(field) if field.id == id)),
                     FormLine::Buttons(items) => items.iter().any(|item| item.id() == id),
                     FormLine::Link(link) => link.link.id() == id,
                     FormLine::Text(_) | FormLine::Group(_) => false,
@@ -877,12 +903,12 @@ fn draw_box(paint: &mut Painter, session: &Session, laid: &LaidBox, x: u16, y: u
     }
     let inner_x = x + 2;
     let mut at = y + 1;
-    if !laid.toolbar.is_empty() {
-        draw_inline(paint, session, &laid.toolbar, inner_x, at);
-        at += 1;
-    }
     let right = paint.right;
     paint.right = (x + laid.w).saturating_sub(1).min(right);
+    for line in &laid.toolbar {
+        draw_inline(paint, session, line, inner_x, at);
+        at += 1;
+    }
     for piece in &laid.body {
         draw_piece(paint, session, piece, inner_x, at);
         at += piece.height();
@@ -953,6 +979,29 @@ fn draw_form_line(paint: &mut Painter, session: &Session, line: &FormLine, x: u1
                 );
             }
             text.lines.len()
+        }
+        FormLine::Parts(parts) => {
+            for (part_x, part) in parts {
+                let at = x + part_x;
+                let room = usize::from(paint.right.saturating_sub(at));
+                match part {
+                    Part::Label { text, label_width } => {
+                        let label = dotted_label(text, label_width + 2);
+                        paint.text(at, y, &label, Look::role(Role::Text), label_width + 2);
+                        let colon = at + u16::try_from(label_width + 2).unwrap_or(0);
+                        paint.text(colon, y, ":", Look::role(Role::Muted), 1);
+                    }
+                    Part::Text(text) => {
+                        paint.text(at, y, text, Look::role(Role::Text), room);
+                    }
+                    Part::Field(field) => {
+                        paint.target(Target::Focus(field.id.clone()), |paint| {
+                            draw_field(paint, session, field, at, y)
+                        });
+                    }
+                }
+            }
+            parts_height(parts)
         }
     }
 }

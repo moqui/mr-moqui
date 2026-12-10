@@ -698,7 +698,8 @@ fn fixed_key(press: &KeyPress) -> bool {
 
 impl KeyPress {
     /// A chord as the theme's key bindings and the agent mode name it: `F10`, `Enter`, `Ctrl+K`, `Alt+M`, `Shift+Tab`,
-    /// a single character. Case does not matter in the names.
+    /// a single character. Case does not matter in the names; a letter alone keeps its case (`L`, and `Shift+L`, is the
+    /// capital), and with Ctrl or Alt it does not matter.
     pub fn parse(chord: &str) -> Option<Self> {
         parse_chord(chord)
     }
@@ -724,26 +725,36 @@ fn parse_chord(chord: &str) -> Option<KeyPress> {
             "alt" => alt = true,
             "ctrl" => ctrl = true,
             "shift" => shift = true,
-            other => {
+            _ => {
                 if key.is_some() {
                     return None;
                 }
-                key = Some(parse_key(other)?);
+                key = Some(parse_key(part)?);
             }
         }
     }
-    Some(KeyPress {
-        key: key?,
-        alt,
-        ctrl,
-        shift,
-    })
+    let mut key = key?;
+    // A letter is the character a terminal sends: `L` and `Shift+L` are the capital, as a plain byte brings it (so a
+    // screen's capital key is pressable); with Ctrl or Alt the letter's case does not matter, as in `Ctrl+K`.
+    if let Key::Char(ch) = key {
+        if ch.is_alphabetic() {
+            if ctrl || alt {
+                key = Key::Char(ch.to_lowercase().next().unwrap_or(ch));
+            } else if shift {
+                key = Key::Char(ch.to_uppercase().next().unwrap_or(ch));
+                shift = false;
+            }
+        }
+    }
+    Some(KeyPress { key, alt, ctrl, shift })
 }
 
 fn parse_key(name: &str) -> Option<Key> {
     if name.chars().count() == 1 {
         return name.chars().next().map(Key::Char);
     }
+    let name = name.to_ascii_lowercase();
+    let name = name.as_str();
     Some(match name {
         "esc" | "escape" => Key::Escape,
         "enter" => Key::Enter,

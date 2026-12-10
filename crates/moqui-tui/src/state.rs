@@ -190,6 +190,9 @@ pub struct Edits {
     originals: BTreeMap<String, String>,
     dirty: BTreeSet<String>,
     marks: BTreeMap<String, String>,
+    /// The values the client chose for the screen to start with ([`Self::set_start`]), by key: the server's value it
+    /// replaced and the chosen one. A reload that keeps the edits keeps them while the server still sends that value.
+    starts: BTreeMap<String, (String, String)>,
 }
 
 impl Edits {
@@ -205,6 +208,21 @@ impl Edits {
         }
         self.buffers.insert(key.to_string(), value);
         self.marks.remove(key);
+    }
+
+    /// A value the screen starts with that the client chose (a drop-down's first choice): the buffer and its original,
+    /// so it is not an edit. A dirty key keeps its edit.
+    pub fn set_start(&mut self, key: &str, value: String) {
+        if self.dirty.contains(key) {
+            return;
+        }
+        let replaced = self.starts.get(key).map_or_else(
+            || self.originals.get(key).cloned().unwrap_or_default(),
+            |(replaced, _)| replaced.clone(),
+        );
+        self.starts.insert(key.to_string(), (replaced, value.clone()));
+        self.originals.insert(key.to_string(), value.clone());
+        self.buffers.insert(key.to_string(), value);
     }
 
     pub fn is_dirty(&self, key: &str) -> bool {
@@ -231,6 +249,17 @@ impl Edits {
         let old_dirty = std::mem::take(&mut self.dirty);
         self.buffers.clone_from(&fresh);
         self.originals = fresh;
+        if keep {
+            // a start the client chose stays while the server still sends the value it replaced
+            self.starts
+                .retain(|key, (replaced, _)| self.originals.get(key).is_some_and(|value| value == replaced));
+            for (key, (_, value)) in &self.starts {
+                self.originals.insert(key.clone(), value.clone());
+                self.buffers.insert(key.clone(), value.clone());
+            }
+        } else {
+            self.starts.clear();
+        }
         if keep {
             for key in old_dirty {
                 if let Some(value) = old.get(&key) {

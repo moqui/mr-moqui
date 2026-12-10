@@ -81,12 +81,12 @@ fn login_elements(login: &crate::session::Login) -> &'static [(&'static str, &'s
 pub const AGENT_HELP: &str =
     "Commands (an element is its id, its number from `elements`, as #3, or whole words of its label):
   look                     the screen again
-  key <chord>...           keys: F10 Enter Esc Tab Shift+Tab Up Down PgDn Space Ctrl+K Alt+M F4 ...; a screen key (key h)
+  key <chord>...           keys: F10 Enter Esc Tab Shift+Tab Up Down PgDn Space Ctrl+K Alt+M F4 ...; a screen key (key h, key H)
   key [ | key ]            the record before or after this one in the list it was opened from (n of m: `help`)
   type <text>              characters as typed; \\r is Enter, \\t is Tab
   go <path[?query]>        go to a screen
   focus <element>          move the focus to an element
-  set <element> <value>    replace a field's value; a drop-down takes a choice's value or label
+  set <element> <value>    replace a field's value; a drop-down or radio takes a choice's value or label
   do <element>             focus an element and press Enter: a button, link, list row, menu (a check or radio is set)
   do Find [list]           open a list's find fields (set them, then do Find again to filter)
   find <text>              move to the text on the screen, a list row's included (as /)
@@ -387,6 +387,8 @@ impl<L: ScreenLink> Agent<L> {
     }
 
     fn type_text(&mut self, text: &str) {
+        // characters as typed: never a screen key, even in a field a focus-field placed
+        self.view.session_mut().forget_placed();
         for ch in text.chars() {
             let key = match ch {
                 '\r' | '\n' => Key::Enter,
@@ -555,6 +557,7 @@ impl<L: ScreenLink> Agent<L> {
                 }
                 Ok(())
             }
+            Some(FocusKind::Radio) => self.choose_radio(&key, &value),
             _ => Err(format!("{key} is not a field to set; use do or key")),
         }
     }
@@ -562,9 +565,17 @@ impl<L: ScreenLink> Agent<L> {
     /// A drop-down's choice, as a person makes it: F4, the text to narrow the list, Enter. Then the value it took is
     /// checked against what was asked.
     fn choose(&mut self, key: &str, wanted: &str) -> Result<(), String> {
+        let before = self.session().overlays().len();
         self.press(KeyPress::plain(Key::F(4)));
         if !matches!(self.session().top_overlay(), Some(Overlay::DropDown(_))) {
+            // whatever F4 opened instead is closed again, so no list is left open
+            if self.session().overlays().len() > before {
+                self.press(KeyPress::plain(Key::Escape));
+            }
             return Err(format!("{key} did not open its choices"));
+        }
+        if self.session().is_multi_choice(key) {
+            return self.choose_many(key, wanted);
         }
         self.type_text(wanted);
         let choices = self.session().dropdown_choices();
@@ -587,6 +598,57 @@ impl<L: ScreenLink> Agent<L> {
         } else {
             Err(format!("{key} took {took:?}, not {wanted:?}"))
         }
+    }
+
+    /// A multiple drop-down's choices, with its list open: `wanted` is values or labels separated by commas (empty for
+    /// none), each found among its choices, then the list is closed and they are its value. Enter in its list toggles
+    /// nothing, so the one-choice way would choose nothing (or the wrong one) and leave it as it was.
+    fn choose_many(&mut self, key: &str, wanted: &str) -> Result<(), String> {
+        let choices = self.session().dropdown_choices();
+        let mut values = Vec::new();
+        for part in wanted.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+            let lower = part.to_lowercase();
+            let found = choices.iter().find(|choice| choice.value == part).or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.label.trim().to_lowercase() == lower)
+            });
+            match found {
+                Some(choice) => values.push(choice.value.clone()),
+                None => {
+                    self.press(KeyPress::plain(Key::Escape));
+                    return Err(format!("no choice of {key} is {part:?}"));
+                }
+            }
+        }
+        self.press(KeyPress::plain(Key::Escape));
+        self.view.session_mut().set_buffer(key, values.join(","));
+        self.settle();
+        Ok(())
+    }
+
+    /// A radio's option, by its value or its label (ignoring case), chosen as a person does: Right until it is on.
+    fn choose_radio(&mut self, key: &str, wanted: &str) -> Result<(), String> {
+        let choices = self.session().index().choices(key).to_vec();
+        let lower = wanted.trim().to_lowercase();
+        let Some(choice) = choices.iter().find(|choice| choice.value == wanted).or_else(|| {
+            choices
+                .iter()
+                .find(|choice| choice.label.trim().to_lowercase() == lower)
+        }) else {
+            let options: Vec<&str> = choices.iter().map(|choice| choice.label.as_str()).collect();
+            return Err(format!(
+                "no option of {key} is {wanted:?}; its options are {}",
+                options.join(", ")
+            ));
+        };
+        for _ in 0..=choices.len() {
+            if self.session().buffer(key) == choice.value {
+                return Ok(());
+            }
+            self.press(KeyPress::plain(Key::Right));
+        }
+        Err(format!("{key} took {:?}, not {wanted:?}", self.session().buffer(key)))
     }
 
     fn item(&self, key: &str) -> Option<&FocusItem> {

@@ -1035,8 +1035,10 @@ fn an_unsaved_leave_stays_until_discard() {
     assert!(!session.is_dirty("description"));
 }
 
+/// A value the new options do not hold goes; the drop-down may not be empty, so it takes the first choice, as the
+/// browser's does (round 2 terminal fixes).
 #[test]
-fn one_country_change_fetches_states_once_and_clears_a_missing_value() {
+fn one_country_change_fetches_states_once_and_a_missing_value_becomes_the_first_choice() {
     let model = ScreenModel::from_json(GEO_JSON).unwrap();
     let link = FakeLink::from_json(&[GEO_JSON]).unwrap();
     let canada = BTreeMap::from([("countryGeoId".to_string(), "CAN".to_string())]);
@@ -1065,7 +1067,7 @@ fn one_country_change_fetches_states_once_and_clears_a_missing_value() {
         .collect();
     assert_eq!(options.len(), 2);
     assert_eq!(options[1], ("/states".to_string(), canada));
-    assert_eq!(session.buffer("state"), "");
+    assert_eq!(session.buffer("state"), "ON");
     let Some(Widget::DropDown { options, .. }) = session.field_widget("state") else {
         panic!("drop-down");
     };
@@ -1946,4 +1948,60 @@ fn a_capital_nothing_takes_acts_as_its_letter_and_a_bound_capital_keeps_its_own(
     );
     assert_eq!(KeyPress::plain(Key::Char('h')).capital_alone(), None);
     assert_eq!(KeyPress::with_alt(Key::Char('H')).capital_alone(), None);
+}
+
+fn placed_json(form_name: &str, kind: &str) -> String {
+    format!(
+        r#"{{
+  "v": 1,
+  "screen": {{ "path": "/apps/app/Product", "title": "Product" }},
+  "focus": "P.price",
+  "c": [
+    {{ "t": "link", "id": "hold", "text": "Hold", "url": "/apps/app/Hold", "shortcut": "h" }},
+    {{ "t": "form", "id": "P", "name": "{form_name}", "kind": "{kind}", "transitionUrl": "/apps/app/Product/storePrice", "c": [
+      {{ "t": "field", "id": "P.price", "name": "price", "title": "New price", "w": {{ "kind": "textLine", "value": "" }} }}
+    ] }}
+  ]
+}}"#
+    )
+}
+
+/// Round 2 terminal fixes: the field a form-single's `focus-field` put the cursor in as the screen came takes the
+/// screen's keys while it is empty and untouched (Edit Product's New price), as the browser's; once typed in, or in a
+/// list's add row (a form of kind `row`), a letter is typed.
+#[test]
+fn a_screen_key_acts_in_the_untouched_field_a_focus_field_placed() {
+    let went = |form_name: &str, kind: &str, keys: &str| {
+        let json = placed_json(form_name, kind);
+        let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+        let mut session = Session::start("/apps/app/Product");
+        session.run_now(&link);
+        assert_eq!(session.focus_id(), "P.price");
+        for ch in keys.chars() {
+            session.press(&KeyPress::plain(Key::Char(ch)), &link);
+        }
+        let held = link
+            .calls()
+            .iter()
+            .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/apps/app/Hold"));
+        (held, session.buffer("P.price").to_string())
+    };
+    assert_eq!(went("NewSalesPrice", "single", "h"), (true, String::new()));
+    assert_eq!(went("NewSalesPrice", "single", "1h"), (false, "1h".to_string()));
+    assert_eq!(went("Lines_last", "row", "h"), (false, "h".to_string()));
+}
+
+/// Round 2 terminal fixes, after review: a theme's `STRT_TUI_KEYS` capital is the capital (the chord keeps the letter's
+/// case, as the agent's `key` reads it), `shift+` a letter is its capital, and with Ctrl case does not matter.
+#[test]
+fn a_theme_keys_capital_is_the_capital() {
+    let (map, skipped) = merge_keys(
+        &KeyMap::classic(),
+        &[("refresh", "R"), ("view", "shift+w"), ("find-text", "ctrl+K")],
+    );
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(map.action(&KeyPress::plain(Key::Char('R'))), Some(Action::Refresh));
+    assert_ne!(map.action(&KeyPress::plain(Key::Char('r'))), Some(Action::Refresh));
+    assert_eq!(map.action(&KeyPress::plain(Key::Char('W'))), Some(Action::View));
+    assert_eq!(map.action(&KeyPress::with_ctrl(Key::Char('k'))), Some(Action::FindText));
 }

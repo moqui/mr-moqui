@@ -737,3 +737,157 @@ fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
     assert_eq!(session.dialogs_open(), ["ReviewDialog"]);
     assert_eq!(session.focus_id(), "RF.post");
 }
+
+const FIRST_CHOICE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/first", "title": "First" },
+  "c": [ { "t": "form", "id": "I", "name": "I", "transitionUrl": "/first/save", "c": [
+    { "t": "field", "id": "I.type", "name": "itemTypeEnumId", "title": "Item Type",
+      "w": { "kind": "dropDown", "value": "", "options": [ { "value": "ItemFee", "label": "Fee" }, { "value": "ItemTax", "label": "Tax" } ] } },
+    { "t": "field", "id": "I.blank", "name": "blank", "title": "May be blank",
+      "w": { "kind": "dropDown", "value": "", "allowEmpty": true, "options": [ { "value": "A", "label": "A" } ] } },
+    { "t": "field", "id": "I.manual", "name": "manual", "title": "Chosen by hand",
+      "w": { "kind": "dropDown", "value": "", "requiredManualSelect": true,
+             "options": [ { "value": "A", "label": "A" }, { "value": "B", "label": "B" } ] } },
+    { "t": "field", "id": "I.manualOne", "name": "manualOne", "title": "Only one",
+      "w": { "kind": "dropDown", "value": "", "requiredManualSelect": true, "options": [ { "value": "A", "label": "A" } ] } },
+    { "t": "field", "id": "I.account", "name": "glAccountId", "title": "Account",
+      "w": { "kind": "dropDown", "value": "", "optionsUrl": "/first/accounts", "dependsOn": { "itemTypeEnumId": "itemTypeEnumId" } } },
+    { "t": "field", "id": "I.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes: a drop-down with no value takes its first choice where the browser's does: one that may not
+/// be empty, from its own options as the screen comes, and a dynamic one that depends on another field from the options
+/// it asks for then (its one choice); not one that may be empty, nor a required manual select of more than one. The
+/// value is where the screen starts, not an edit, and the save posts it.
+#[test]
+fn a_drop_down_with_no_value_takes_its_first_choice_as_the_browser_does() {
+    let link = FakeLink::from_json(&[FIRST_CHOICE_JSON]).unwrap();
+    link.answer_options(
+        "/first/accounts",
+        map(&[("itemTypeEnumId", "ItemFee")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/first");
+    session.run_now(&link);
+    assert_eq!(session.buffer("I.type"), "ItemFee");
+    assert_eq!(session.buffer("I.blank"), "");
+    assert_eq!(session.buffer("I.manual"), "");
+    assert_eq!(session.buffer("I.manualOne"), "A");
+    assert_eq!(session.buffer("I.account"), "400000");
+    assert!(!session.any_dirty(), "a value the screen starts with is no edit");
+    focus(&mut session, &link, "I.save");
+    press(&mut session, &link, Key::Enter);
+    session.run_now(&link);
+    let (url, fields) = transitions(&link).pop().expect("the save posts");
+    assert_eq!(url, "/first/save");
+    assert_eq!(fields.get("itemTypeEnumId").map(String::as_str), Some("ItemFee"));
+    assert_eq!(fields.get("glAccountId").map(String::as_str), Some("400000"));
+}
+
+const SEARCH_LABEL_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/label", "title": "Label" },
+  "c": [ { "t": "form", "id": "L", "name": "L", "transitionUrl": "/label/save", "c": [
+    { "t": "field", "id": "L.org", "name": "orgId", "title": "Org", "w": { "kind": "textLine", "value": "O1" } },
+    { "t": "field", "id": "L.party", "name": "partyId", "title": "Party",
+      "w": { "kind": "dropDown", "value": "P2", "options": [ { "value": "P2", "label": "P2" } ], "optionsUrl": "/label/parties",
+             "serverSearch": true, "allowEmpty": true, "dependsOn": { "orgId": "orgId" } } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes: a server-search drop-down whose value the render could not label (its lookup needs the
+/// field it depends on) asks for that value as its term as the screen comes, as the browser's does, so it shows the
+/// value's label before anything is searched, and keeps its value.
+#[test]
+fn a_search_drop_down_shows_its_values_label_before_a_search() {
+    let link = FakeLink::from_json(&[SEARCH_LABEL_JSON]).unwrap();
+    link.answer_options(
+        "/label/parties",
+        map(&[("orgId", "O1"), ("term", "P2"), ("pageIndex", "0")]),
+        vec![Choice {
+            value: "P2".into(),
+            label: "Beta Company".into(),
+        }],
+    );
+    let mut session = Session::start("/label");
+    session.run_now(&link);
+    assert_eq!(session.buffer("L.party"), "P2");
+    let label = session
+        .index()
+        .choices("L.party")
+        .iter()
+        .find(|choice| choice.value == "P2")
+        .map(|choice| choice.label.clone());
+    assert_eq!(label.as_deref(), Some("Beta Company"));
+    assert!(!session.any_dirty());
+}
+
+/// Round 2 terminal fixes, after review: a reload that keeps the edits (F5, a parent's level, a save's answer) neither
+/// asks for a start load's options again nor loses the value it chose or its label, so a save after it posts the value.
+#[test]
+fn a_reload_keeps_a_start_loads_value_and_asks_once() {
+    let link = FakeLink::from_json(&[FIRST_CHOICE_JSON]).unwrap();
+    link.answer_options(
+        "/first/accounts",
+        map(&[("itemTypeEnumId", "ItemFee")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/first");
+    session.run_now(&link);
+    let asked = |link: &FakeLink| {
+        calls(link)
+            .iter()
+            .filter(|call| matches!(call, LinkCall::Options { url, .. } if url == "/first/accounts"))
+            .count()
+    };
+    assert_eq!(asked(&link), 1);
+    press(&mut session, &link, Key::F(5));
+    session.run_now(&link);
+    assert_eq!(asked(&link), 1, "a reload asks no more");
+    assert_eq!(session.buffer("I.account"), "400000");
+    assert_eq!(session.buffer("I.type"), "ItemFee");
+    assert!(session
+        .index()
+        .choices("I.account")
+        .iter()
+        .any(|choice| choice.label == "Fees"));
+    assert!(!session.any_dirty());
+}
+
+const OLD_VALUE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/old", "title": "Old" },
+  "c": [ { "t": "form", "id": "O", "name": "O", "transitionUrl": "/old/save", "c": [
+    { "t": "field", "id": "O.org", "name": "orgId", "title": "Org", "w": { "kind": "textLine", "value": "O1" } },
+    { "t": "field", "id": "O.account", "name": "glAccountId", "title": "Account",
+      "w": { "kind": "dropDown", "value": "OLD", "options": [ { "value": "OLD", "label": "OLD" } ],
+             "optionsUrl": "/old/accounts", "dependsOn": { "orgId": "orgId" } } }
+  ] } ]
+}"#;
+
+/// Round 2 terminal fixes, after review: a start load whose options lack the value replaces it as the screen's starting
+/// value (here with the first choice), so the screen is not changed by it.
+#[test]
+fn a_start_load_that_drops_a_value_leaves_the_screen_unchanged() {
+    let link = FakeLink::from_json(&[OLD_VALUE_JSON]).unwrap();
+    link.answer_options(
+        "/old/accounts",
+        map(&[("orgId", "O1")]),
+        vec![Choice {
+            value: "400000".into(),
+            label: "Fees".into(),
+        }],
+    );
+    let mut session = Session::start("/old");
+    session.run_now(&link);
+    assert_eq!(session.buffer("O.account"), "400000");
+    assert!(!session.any_dirty());
+}
