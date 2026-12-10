@@ -29,6 +29,7 @@
 //! [`process::ProcessAdapter`], the `PoC` process host. It reports tier `T0`, so [`place`] never admits it for
 //! live work; it runs the fixtures and `EN-CONF`.
 
+pub mod kube;
 pub mod podman;
 pub mod process;
 

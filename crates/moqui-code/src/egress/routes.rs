@@ -12,9 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The registered operations for `gh`, `acli` and `aws` (plan 32 §3, IP-0.8), and the map from a CLI line to one of
-//! them. A line with no mapping is held: [`map_cli`] names the missing operation, and review adds the mapping. No
-//! operation reads, prints or mints a credential, and none sends a request the agent built.
+//! The registered operations for Smithy (`moqui`), `acli` and `aws` (plan 32 §3, D5, IP-0.8), and the map from a CLI
+//! line to one of them. `gh` is dropped (D5) and has no route. A line with no mapping is held: [`map_cli`] names the
+//! missing operation, and review adds the mapping. No operation reads, prints or mints a credential, and none sends a
+//! request the agent built.
 
 use serde_json::{json, Map, Value};
 
@@ -26,10 +27,11 @@ const fn arg(name: &'static str, kind: Kind, required: bool) -> Arg {
 
 const REPO_NUMBER: &[Arg] = &[arg("repo", Kind::Repo, true), arg("number", Kind::Number, true)];
 
-fn gh_pr_view(a: &Args) -> Vec<String> {
+fn smithy_mr_view(a: &Args) -> Vec<String> {
     let repo = a.str("repo");
     vec![
-        "pr".into(),
+        "smithy".into(),
+        "mr".into(),
         "view".into(),
         a.num("number"),
         "--repo".into(),
@@ -39,10 +41,11 @@ fn gh_pr_view(a: &Args) -> Vec<String> {
     ]
 }
 
-fn gh_pr_list(a: &Args) -> Vec<String> {
+fn smithy_mr_list(a: &Args) -> Vec<String> {
     let state = if a.has("state") { a.str("state") } else { "open" };
     vec![
-        "pr".into(),
+        "smithy".into(),
+        "mr".into(),
         "list".into(),
         "--repo".into(),
         a.str("repo").into(),
@@ -55,8 +58,9 @@ fn gh_pr_list(a: &Args) -> Vec<String> {
     ]
 }
 
-fn gh_issue_view(a: &Args) -> Vec<String> {
+fn smithy_issue_view(a: &Args) -> Vec<String> {
     vec![
+        "smithy".into(),
         "issue".into(),
         "view".into(),
         a.num("number"),
@@ -67,9 +71,10 @@ fn gh_issue_view(a: &Args) -> Vec<String> {
     ]
 }
 
-fn gh_pr_comment(a: &Args) -> Vec<String> {
+fn smithy_mr_comment(a: &Args) -> Vec<String> {
     vec![
-        "pr".into(),
+        "smithy".into(),
+        "mr".into(),
         "comment".into(),
         a.num("number"),
         "--repo".into(),
@@ -104,45 +109,45 @@ fn s3_list(a: &Args) -> Vec<String> {
 
 const REGISTRY: &[Operation] = &[
     Operation {
-        id: "gh.pr.view",
-        tool: Tool::Gh,
+        id: "smithy.mr.view",
+        tool: Tool::Smithy,
         effect: Effect::Read,
         args: REPO_NUMBER,
-        run: Run::Json(gh_pr_view),
+        run: Run::Json(smithy_mr_view),
         fields: &["number", "title", "state", "author.login", "url", "isDraft"],
         retry: true,
         cost: 1,
     },
     Operation {
-        id: "gh.pr.list",
-        tool: Tool::Gh,
+        id: "smithy.mr.list",
+        tool: Tool::Smithy,
         effect: Effect::Read,
         args: &[arg("repo", Kind::Repo, true), arg("state", Kind::State, false)],
-        run: Run::Json(gh_pr_list),
+        run: Run::Json(smithy_mr_list),
         fields: &["[].number", "[].title", "[].state", "[].url"],
         retry: true,
         cost: 1,
     },
     Operation {
-        id: "gh.issue.view",
-        tool: Tool::Gh,
+        id: "smithy.issue.view",
+        tool: Tool::Smithy,
         effect: Effect::Read,
         args: REPO_NUMBER,
-        run: Run::Json(gh_issue_view),
+        run: Run::Json(smithy_issue_view),
         fields: &["number", "title", "state", "author.login", "url"],
         retry: true,
         cost: 1,
     },
     Operation {
-        id: "gh.pr.comment",
-        tool: Tool::Gh,
+        id: "smithy.mr.comment",
+        tool: Tool::Smithy,
         effect: Effect::Write,
         args: &[
             arg("repo", Kind::Repo, true),
             arg("number", Kind::Number, true),
             arg("body", Kind::Text, true),
         ],
-        run: Run::Url(gh_pr_comment, "https://github.com/"),
+        run: Run::Url(smithy_mr_comment, "https://smithy."),
         fields: &["url"],
         retry: false,
         cost: 1,
@@ -180,7 +185,7 @@ const REGISTRY: &[Operation] = &[
     },
     Operation {
         id: "auth.status",
-        tool: Tool::Gh,
+        tool: Tool::Smithy,
         effect: Effect::Read,
         args: &[arg("tool", Kind::Tool, true)],
         run: Run::Status,
@@ -210,16 +215,17 @@ pub struct Unmapped {
     pub reason: &'static str,
 }
 
-/// Lines that read, print, mint or forward a credential, or send a request the agent built. They never get a route.
+/// Lines that read, print, mint or forward a credential, send a request the agent built, or invoke dropped hosts (`gh`).
+/// They never get a route.
 const NO_ROUTE: &[&[&str]] = &[
-    &["gh", "auth", "token"],
-    &["gh", "auth", "login"],
-    &["gh", "auth", "refresh"],
-    &["gh", "auth", "setup-git"],
-    &["gh", "api"],
-    &["gh", "config"],
-    &["gh", "secret"],
-    &["gh", "extension"],
+    &["gh"],
+    &["moqui", "auth", "token"],
+    &["moqui", "auth", "login"],
+    &["moqui", "auth", "refresh"],
+    &["moqui", "smithy", "api"],
+    &["moqui", "config"],
+    &["moqui", "secret"],
+    &["moqui", "vault"],
     &["aws", "configure"],
     &["aws", "sts"],
     &["aws", "sso"],
@@ -293,32 +299,32 @@ pub fn map_cli(words: &[&str]) -> Result<(&'static str, Value), Unmapped> {
     if NO_ROUTE.iter().any(|prefix| words.starts_with(prefix)) {
         return Err(Unmapped {
             command: head(3),
-            reason: "no route: it reads or forwards a credential or a raw request",
+            reason: "no route: it reads or forwards a credential, a raw request, or a dropped host",
         });
     }
     let unmapped = || Unmapped {
-        command: head(3),
+        command: head(4),
         reason: "no registered operation for this command and its flags",
     };
     let rest = |n: usize| parse(words.get(n..).unwrap_or_default());
     let mapped = match words {
-        ["gh", "pr", "view", ..] => rest(3)
+        ["moqui", "smithy", "mr", "view", ..] => rest(4)
             .and_then(|f| f.only(&["repo"], &["json"]))
             .and_then(|(pos, named)| {
                 let [n] = pos.as_slice() else { return None };
-                Some(("gh.pr.view", json!({"repo": named.get("repo")?, "number": number(n)})))
+                Some(("smithy.mr.view", json!({"repo": named.get("repo")?, "number": number(n)})))
             }),
-        ["gh", "issue", "view", ..] => rest(3)
+        ["moqui", "smithy", "issue", "view", ..] => rest(4)
             .and_then(|f| f.only(&["repo"], &["json"]))
             .and_then(|(pos, named)| {
                 let [n] = pos.as_slice() else { return None };
                 Some((
-                    "gh.issue.view",
+                    "smithy.issue.view",
                     json!({"repo": named.get("repo")?, "number": number(n)}),
                 ))
             }),
-        ["gh", "pr", "list", ..] => {
-            rest(3)
+        ["moqui", "smithy", "mr", "list", ..] => {
+            rest(4)
                 .and_then(|f| f.only(&["repo", "state"], &["json"]))
                 .and_then(|(pos, named)| {
                     if !pos.is_empty() {
@@ -328,19 +334,19 @@ pub fn map_cli(words: &[&str]) -> Result<(&'static str, Value), Unmapped> {
                     if let Some(state) = named.get("state") {
                         args["state"] = state.clone();
                     }
-                    Some(("gh.pr.list", args))
+                    Some(("smithy.mr.list", args))
                 })
         }
-        ["gh", "pr", "comment", ..] => rest(3)
+        ["moqui", "smithy", "mr", "comment", ..] => rest(4)
             .and_then(|f| f.only(&["repo", "body"], &[]))
             .and_then(|(pos, named)| {
                 let [n] = pos.as_slice() else { return None };
                 Some((
-                    "gh.pr.comment",
+                    "smithy.mr.comment",
                     json!({"repo": named.get("repo")?, "number": number(n), "body": named.get("body")?}),
                 ))
             }),
-        ["gh", "auth", "status"] => Some(("auth.status", json!({"tool": "gh"}))),
+        ["moqui", "auth", "status"] => Some(("auth.status", json!({"tool": "moqui"}))),
         ["acli", "jira", "auth", "status"] => Some(("auth.status", json!({"tool": "acli"}))),
         ["acli", "jira", "workitem", "view", tail @ ..] => {
             // `--json` is a switch with no value here; the registry fixes the result fields

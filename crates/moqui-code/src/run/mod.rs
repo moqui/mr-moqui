@@ -23,6 +23,7 @@
 pub mod anchor;
 pub mod batch;
 pub mod chain;
+pub mod durable_bridge;
 pub mod effects;
 pub mod lease;
 pub mod mirror;

@@ -36,6 +36,7 @@ pub mod intake;
 pub mod lease;
 pub mod routes;
 pub mod scan;
+pub mod vault_issuer;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -45,10 +46,10 @@ use moqui_lib::sigv4::{hex, hmac, sha256_hex};
 use moqui_lib::sync::lock;
 use serde_json::{json, Map, Value};
 
-/// A CLI the broker runs for an agent.
+/// A CLI the broker runs for an agent (`moqui` for Smithy, `acli` for Jira, `aws` for S3; `gh` is dropped per D5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tool {
-    Gh,
+    Smithy,
     Acli,
     Aws,
 }
@@ -58,7 +59,7 @@ impl Tool {
     #[must_use]
     pub fn program(self) -> &'static str {
         match self {
-            Self::Gh => "gh",
+            Self::Smithy => "moqui",
             Self::Acli => "acli",
             Self::Aws => "aws",
         }
@@ -66,7 +67,7 @@ impl Tool {
 
     fn parse(name: &str) -> Option<Self> {
         match name {
-            "gh" => Some(Self::Gh),
+            "moqui" | "smithy" => Some(Self::Smithy),
             "acli" => Some(Self::Acli),
             "aws" => Some(Self::Aws),
             _ => None,
@@ -87,7 +88,7 @@ pub enum Effect {
 /// or a second command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// `owner/name`, a GitHub repository.
+    /// `owner/name`, a Smithy repository.
     Repo,
     /// A positive whole number below 10^9.
     Number,
@@ -97,11 +98,11 @@ pub enum Kind {
     Bucket,
     /// An S3 key prefix.
     Prefix,
-    /// A GitHub item state: `open`, `closed`, `merged` or `all`.
+    /// A Smithy merge request or issue state: `open`, `closed`, `merged` or `all`.
     State,
     /// Free text up to 4000 characters, such as a comment body. It is passed as one `--flag=value` element.
     Text,
-    /// A tool name: `gh`, `acli` or `aws`.
+    /// A tool name: `moqui` (Smithy), `acli` or `aws`.
     Tool,
 }
 
@@ -319,13 +320,12 @@ impl Exec for Spawn {
 
 /// The fixed environment of every tool run. `HOME` is an empty directory the broker owns, so no stored sign-in is
 /// found.
-const BASE_ENV: [(&str, &str); 7] = [
+const BASE_ENV: [(&str, &str); 6] = [
     ("PATH", "/usr/local/bin:/usr/bin:/bin"),
     ("HOME", "/var/empty"),
     ("LANG", "C.UTF-8"),
     ("NO_COLOR", "1"),
-    ("GH_PROMPT_DISABLED", "1"),
-    ("GH_NO_UPDATE_NOTIFIER", "1"),
+    ("MOQUI_NO_PROMPT", "1"),
     ("AWS_PAGER", ""),
 ];
 
