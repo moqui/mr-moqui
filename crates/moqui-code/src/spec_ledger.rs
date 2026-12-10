@@ -27,6 +27,7 @@
 use std::collections::BTreeSet;
 
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -194,22 +195,50 @@ fn entry(facade: &EntityFacade, id: &str) -> Result<Option<EntityValue>, Error> 
         .one()
 }
 
+fn ensure_scope(facade: &EntityFacade, scope_kind: &str, scope_id: &str) -> Result<(), Error> {
+    if facade
+        .find(SCOPE)?
+        .eq("scopeKind", Value::string(scope_kind))
+        .eq("scopeId", Value::string(scope_id))
+        .disable_authz()
+        .one()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let tx = facade.transactions_for(SCOPE)?;
+    let _ = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut row = facade.make_value(SCOPE)?;
+        row.set("scopeKind", Value::string(scope_kind));
+        row.set("scopeId", Value::string(scope_id));
+        row.set("lastSequence", Value::I64(0));
+        row.create(facade)
+    });
+    Ok(())
+}
+
 /// The next sequence of a scope, under the scope row lock.
 fn next_sequence(facade: &EntityFacade, scope_kind: &str, scope_id: &str) -> Result<i64, Error> {
-    let row = facade
+    let mut row = match facade
         .find(SCOPE)?
         .eq("scopeKind", Value::string(scope_kind))
         .eq("scopeId", Value::string(scope_id))
         .for_update(true)
         .disable_authz()
-        .one()?;
-    let Some(mut row) = row else {
-        let mut row = facade.make_value(SCOPE)?;
-        row.set("scopeKind", Value::string(scope_kind));
-        row.set("scopeId", Value::string(scope_id));
-        row.set("lastSequence", Value::I64(1));
-        row.create(facade)?;
-        return Ok(1);
+        .one()?
+    {
+        Some(row) => row,
+        None => {
+            ensure_scope(facade, scope_kind, scope_id)?;
+            facade
+                .find(SCOPE)?
+                .eq("scopeKind", Value::string(scope_kind))
+                .eq("scopeId", Value::string(scope_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+                .ok_or_else(|| Error::new(format!("spec scope {scope_kind}/{scope_id} was not created")))?
+        }
     };
     let next = int_of(&row, "lastSequence").unwrap_or_default() + 1;
     row.set("lastSequence", Value::I64(next));
@@ -326,6 +355,7 @@ pub fn append(
     if req.body.len() > BODY_MAX || req.short_text.len() > SHORT_MAX || req.short_text.contains('\n') {
         return Ok(Err(SpecRefusal::TooLarge));
     }
+    ensure_scope(facade, &req.scope_kind, &req.scope_id)?;
     in_tx(facade, ENTRY, || {
         if !fenced(facade, req, lease, now)? {
             return Ok(Err(SpecRefusal::StaleLease));
@@ -409,6 +439,7 @@ pub fn retract(
     let Some(spec_id) = req.spec_id.clone() else {
         return Ok(Err(SpecRefusal::Conflict { head: None }));
     };
+    ensure_scope(facade, &req.scope_kind, &req.scope_id)?;
     in_tx(facade, ENTRY, || {
         if !fenced(facade, req, lease, now)? {
             return Ok(Err(SpecRefusal::StaleLease));

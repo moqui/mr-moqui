@@ -24,6 +24,7 @@
 use std::collections::BTreeSet;
 
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -208,33 +209,56 @@ fn live_docs(facade: &EntityFacade, scope_kind: &str, scope_id: &str) -> Result<
         .into_values())
 }
 
-/// Lock the scope index (create it at revision 0) and move it on. Returns the new revision.
+fn ensure_index(facade: &EntityFacade, scope_kind: &str, scope_id: &str, now: i64) -> Result<(), Error> {
+    if facade
+        .find(INDEX)?
+        .eq("scopeKind", Value::string(scope_kind))
+        .eq("scopeId", Value::string(scope_id))
+        .disable_authz()
+        .one()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let tx = facade.transactions_for(INDEX)?;
+    let _ = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut row = facade.make_value(INDEX)?;
+        row.set("scopeKind", Value::string(scope_kind));
+        row.set("scopeId", Value::string(scope_id));
+        row.set("revision", Value::I64(0));
+        row.set("updatedDate", stamp(now));
+        row.create(facade)
+    });
+    Ok(())
+}
+
+/// Lock the scope index (already ensured before the transaction) and move it on.
 fn bump_index(facade: &EntityFacade, scope_kind: &str, scope_id: &str, now: i64) -> Result<i64, Error> {
-    let row = facade
+    let mut row = match facade
         .find(INDEX)?
         .eq("scopeKind", Value::string(scope_kind))
         .eq("scopeId", Value::string(scope_id))
         .for_update(true)
         .disable_authz()
-        .one()?;
-    let (mut row, exists) = match row {
-        Some(row) => (row, true),
+        .one()?
+    {
+        Some(row) => row,
         None => {
-            let mut row = facade.make_value(INDEX)?;
-            row.set("scopeKind", Value::string(scope_kind));
-            row.set("scopeId", Value::string(scope_id));
-            row.set("revision", Value::I64(0));
-            (row, false)
+            ensure_index(facade, scope_kind, scope_id, now)?;
+            facade
+                .find(INDEX)?
+                .eq("scopeKind", Value::string(scope_kind))
+                .eq("scopeId", Value::string(scope_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+                .ok_or_else(|| Error::new(format!("memory index {scope_kind}/{scope_id} was not created")))?
         }
     };
     let next = int_of(&row, "revision").unwrap_or_default() + 1;
     row.set("revision", Value::I64(next));
     row.set("updatedDate", stamp(now));
-    if exists {
-        row.update(facade)?;
-    } else {
-        row.create(facade)?;
-    }
+    row.update(facade)?;
     Ok(next)
 }
 
@@ -275,6 +299,7 @@ pub fn save(facade: &EntityFacade, req: &Save<'_>, now: i64) -> Result<Result<Sa
     if !found.is_empty() {
         return Ok(Err(MemoryRefusal::Lint(found)));
     }
+    ensure_index(facade, req.scope_kind, req.scope_id, now)?;
     in_tx(facade, DOC, || {
         let index_revision = bump_index(facade, req.scope_kind, req.scope_id, now)?;
         let live = live_docs(facade, req.scope_kind, req.scope_id)?;
@@ -362,6 +387,7 @@ pub fn delete(
     expected: i64,
     now: i64,
 ) -> Result<Result<i64, MemoryRefusal>, Error> {
+    ensure_index(facade, scope_kind, scope_id, now)?;
     in_tx(facade, DOC, || {
         let index_revision = bump_index(facade, scope_kind, scope_id, now)?;
         let Some(mut row) = facade

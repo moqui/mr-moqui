@@ -256,6 +256,9 @@ pub struct Pass {
 ///
 /// When the claim itself fails.
 pub fn run_due(facade: &EntityFacade, owner: &str) -> Result<Pass, Error> {
+    if !crate::backup::effects_open(facade)? {
+        return Ok(Pass::default());
+    }
     let effects = claim(facade, owner, now_millis())?;
     let mut pass = Pass::default();
     for effect in effects {

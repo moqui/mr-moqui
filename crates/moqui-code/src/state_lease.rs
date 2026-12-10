@@ -21,6 +21,7 @@
 //! Time is the server's clock.
 
 use moqui_core::entity::EntityFacade;
+use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
@@ -70,6 +71,28 @@ fn lock(facade: &EntityFacade, kind: &str, id: &str) -> Result<Option<moqui_core
         .one()
 }
 
+fn ensure_row(facade: &EntityFacade, kind: &str, id: &str) -> Result<(), Error> {
+    if facade
+        .find(LEASE)?
+        .eq("resourceKind", Value::string(kind))
+        .eq("resourceId", Value::string(id))
+        .disable_authz()
+        .one()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let tx = facade.transactions_for(LEASE)?;
+    let _ = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut row = facade.make_value(LEASE)?;
+        row.set("resourceKind", Value::string(kind));
+        row.set("resourceId", Value::string(id));
+        row.set("generation", Value::I64(0));
+        row.create(facade)
+    });
+    Ok(())
+}
+
 /// Acquire the lease on a resource for `holder` at server time `now`. A free or expired lease moves to the next
 /// generation. The current holder of an active lease gets its token again.
 ///
@@ -83,16 +106,14 @@ pub fn acquire(
     holder: &str,
     now: i64,
 ) -> Result<Result<Lease, LeaseRefusal>, Error> {
+    ensure_row(facade, kind, id)?;
     in_tx(facade, LEASE, || {
-        let Some(mut row) = lock(facade, kind, id)? else {
-            let mut row = facade.make_value(LEASE)?;
-            row.set("resourceKind", Value::string(kind));
-            row.set("resourceId", Value::string(id));
-            row.set("holderId", Value::string(holder));
-            row.set("generation", Value::I64(1));
-            row.set("expireDate", stamp(now + LEASE_MS));
-            row.create(facade)?;
-            return Ok(Ok(token(kind, id, holder, 1, now + LEASE_MS)));
+        let mut row = match lock(facade, kind, id)? {
+            Some(row) => row,
+            None => {
+                ensure_row(facade, kind, id)?;
+                lock(facade, kind, id)?.ok_or_else(|| Error::new(format!("state lease {kind}/{id} was not created")))?
+            }
         };
         let generation = int_of(&row, "generation").unwrap_or_default();
         let expire = millis_of(&row, "expireDate").unwrap_or_default();

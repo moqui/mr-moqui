@@ -17,16 +17,27 @@
 //! The in-memory entity driver takes snapshots and has no `SELECT ... FOR UPDATE` row locks. This integration test
 //! boots embedded PostgreSQL and races concurrent threads behind a barrier against four lock-guarded invariants:
 //!
-//! 1. `CO-BUDGET`: 6 threads race to reserve `$0.60` on one `$1.00` budget; exactly 1 wins and 5 get `Exhausted`.
-//! 2. `run::lease::claim`: 6 workers race to claim an unleased (and then expired) harness run; exactly 1 wins each
+//! 1. Full DDL verification: `check_all_tables()` creates all framework + all 112 `agent-code` tables, indexes, and
+//!    extensions on real PostgreSQL with zero DDL errors.
+//! 2. `CO-BUDGET`: 6 threads race to reserve `$0.60` on one `$1.00` budget; exactly 1 wins and 5 get `Exhausted`.
+//! 3. `run::lease::claim`: 6 workers race to claim an unleased (and then expired) harness run; exactly 1 wins each
 //!    round and `leaseGeneration` advances strictly by 1.
-//! 3. `audit::append`: 6 threads append to one initialized audit stream without any process mutex; PostgreSQL row
-//!    locks serialize all 6 appends into a valid contiguous hash chain.
-//! 4. `device::open`: 6 threads race to claim a brand-new device slot; locking the host row prevents PK conflicts,
+//! 4. `audit::append`: 6 threads append concurrently to a BRAND-NEW uninitialized audit stream without any process
+//!    mutex; `ForceNew` head creation + PostgreSQL row locks serialize all 6 appends into a valid hash chain `1..=6`.
+//! 5. `ops::set_switch`: 6 threads race on an EMPTY `AgentKillSwitch` table; serializing on `AgentAuditStream("ops")`
+//!    produces strictly monotonic global generations `1..=6` and an unbroken `"ops"` audit chain.
+//! 6. `landing::enqueue`: 6 threads race to enqueue onto a BRAND-NEW target queue; `ForceNew` queue creation +
+//!    PostgreSQL row locks serialize all 6 enqueues with contiguous `queueSeq` `1..=6`.
+//! 7. `state_lease::acquire`: 6 holders race to acquire a BRAND-NEW state lease; `ForceNew` seed row + PostgreSQL
+//!    row locks produce 1 win at generation 1 and 5 `Busy` refusals.
+//! 8. `memory::save`: 6 writers race to create distinct docs in a BRAND-NEW memory scope; `ForceNew` index row +
+//!    PostgreSQL row locks produce contiguous `index_revision` `1..=6` with 0 PK conflicts.
+//! 9. `device::open`: 6 threads race to claim a brand-new device slot; locking the host row prevents PK conflicts,
 //!    exactly 1 wins and 5 get `Busy`.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "code"))]
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
@@ -34,7 +45,11 @@ use std::time::Duration;
 use moqui_code::audit;
 use moqui_code::budget::{self, BudgetSpec, Charge, Key, ReserveRefusal};
 use moqui_code::device::{self, OpenRefusal, OpenSpec, Platform};
+use moqui_code::landing::{self, EnqueueSpec, Enqueued, Evidence};
+use moqui_code::memory::{self, Save};
+use moqui_code::ops::{self, Actor, SwitchScope};
 use moqui_code::run::lease;
+use moqui_code::state_lease::{self, LeaseRefusal};
 use moqui_core::driver::DbDriver;
 use moqui_core::entity::EntityFacade;
 use moqui_core::transaction::{PoolConfig, TransactionAttribute};
@@ -79,24 +94,7 @@ fn open_code_facade(dir: &std::path::Path) -> (EmbeddedCluster, EntityFacade) {
         "postgres",
     )
     .unwrap();
-    facade
-        .check_tables(&[
-            "moqui.entity.SequenceValueItem",
-            "moqui.basic.EnumerationType",
-            "moqui.basic.Enumeration",
-            "moqui.basic.StatusType",
-            "moqui.basic.StatusItem",
-            "moqui.agent.AgentConversation",
-            "moqui.agent.AgentRun",
-            "moqui.agent.code.AgentBudget",
-            "moqui.agent.code.AgentCostReservation",
-            "moqui.agent.code.AgentAuditStream",
-            "moqui.agent.code.AgentAuditEvent",
-            "moqui.agent.code.AgentDeviceHost",
-            "moqui.agent.code.AgentDeviceSlot",
-            "moqui.agent.code.AgentDeviceSession",
-        ])
-        .unwrap();
+    facade.check_all_tables().unwrap();
     let mut st = facade.make_value("moqui.basic.StatusType").unwrap();
     st.set("statusTypeId", Value::string("AgentRun"));
     st.create(&facade).unwrap();
@@ -121,6 +119,10 @@ fn agent_code_row_locks_serialize_concurrent_postgres_races() {
     race_co_budget(&facade);
     race_harness_run_lease(&facade);
     race_audit_stream(&facade);
+    race_ops_switches(&facade);
+    race_landing_queue(&facade);
+    race_state_lease(&facade);
+    race_memory_scope(&facade);
     race_device_slot(&facade);
 
     drop(facade);
@@ -223,15 +225,8 @@ fn race_harness_run_lease(facade: &EntityFacade) {
 }
 
 fn race_audit_stream(facade: &EntityFacade) {
-    // Seed event 1 so the stream head row exists, then race CALLERS threads WITHOUT stream_lock() to prove
-    // PostgreSQL's SELECT ... FOR UPDATE on AgentAuditStream serializes the hash chain across connections.
-    let tx = facade.transactions_for("moqui.agent.code.AgentAuditStream").unwrap();
-    tx.run(TransactionAttribute::ForceNew, None, || {
-        audit::append(facade, "pg-race", "seed", &json!({"n": 0}), T0)?;
-        Ok(())
-    })
-    .unwrap();
-
+    // Race CALLERS threads on a BRAND-NEW uninitialized stream WITHOUT stream_lock() to prove ForceNew head creation
+    // + PostgreSQL SELECT ... FOR UPDATE serialize all concurrent appends from sequence 1 into an unbroken chain.
     let barrier = Arc::new(Barrier::new(CALLERS));
     let handles: Vec<_> = (0..CALLERS)
         .map(|i| {
@@ -250,15 +245,163 @@ fn race_audit_stream(facade: &EntityFacade) {
 
     let mut seqs: Vec<i64> = handles.into_iter().map(|h| h.join().unwrap()).collect();
     seqs.sort_unstable();
-    let expected: Vec<i64> = (2..=(CALLERS as i64 + 1)).collect();
+    let expected: Vec<i64> = (1..=(CALLERS as i64)).collect();
     assert_eq!(
         seqs, expected,
-        "all concurrent appends must receive contiguous sequences"
+        "all concurrent appends must receive contiguous sequences 1..=N"
     );
     assert_eq!(
         audit::verify(facade, "pg-race").unwrap(),
         None,
         "hash chain must verify unbroken after concurrent Postgres appends"
+    );
+}
+
+fn race_ops_switches(facade: &EntityFacade) {
+    // Race CALLERS threads setting distinct kill switches on an initially EMPTY AgentKillSwitch table.
+    let barrier = Arc::new(Barrier::new(CALLERS));
+    let handles: Vec<_> = (0..CALLERS)
+        .map(|i| {
+            let f = facade.clone();
+            let bar = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let actor = Actor::Operator(format!("ops-{i}"));
+                let scope_id = format!("model-{i}");
+                bar.wait();
+                ops::set_switch(&f, &actor, SwitchScope::Model, &scope_id, "pg race", T0 + i as i64)
+                    .unwrap()
+                    .unwrap()
+            })
+        })
+        .collect();
+
+    let mut gens: Vec<i64> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    gens.sort_unstable();
+    let expected: Vec<i64> = (1..=(CALLERS as i64)).collect();
+    assert_eq!(
+        gens, expected,
+        "global switch generations must be strictly contiguous 1..=N"
+    );
+    assert_eq!(
+        audit::verify(facade, audit::OPS).unwrap(),
+        None,
+        "ops audit chain must verify unbroken after concurrent switch updates"
+    );
+}
+
+fn race_landing_queue(facade: &EntityFacade) {
+    // Race CALLERS threads enqueueing onto a BRAND-NEW (repository, targetRef) landing queue.
+    let barrier = Arc::new(Barrier::new(CALLERS));
+    let handles: Vec<_> = (0..CALLERS)
+        .map(|i| {
+            let f = facade.clone();
+            let bar = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let key = format!("pg-land-key-{i}");
+                let spec = EnqueueSpec {
+                    project_id: "pg-p1",
+                    conversation_id: "pg-c1",
+                    work_root_id: "pg-wr1",
+                    user_id: "u1",
+                    repository_id: "pg-repo-new",
+                    target_ref: "refs/heads/main",
+                    request_key: &key,
+                    policy_source: "protected",
+                    evidence: Evidence {
+                        checkpoint_id: format!("ck-{i}"),
+                        tree_hash: format!("tree-{i}"),
+                        ownership_digest: format!("own-{i}"),
+                        operation_ids: vec![format!("op-{i}")],
+                        patch_bytes: 128,
+                    },
+                    expire_ms: T0 + DAY,
+                };
+                bar.wait();
+                match landing::enqueue(&f, &spec, T0 + i as i64).unwrap().unwrap() {
+                    Enqueued::New(id) => id,
+                    other => panic!("expected new landing request, got {other:?}"),
+                }
+            })
+        })
+        .collect();
+
+    let mut seqs: Vec<i64> = handles
+        .into_iter()
+        .map(|h| {
+            let id = h.join().unwrap();
+            landing::load(facade, &id).unwrap().queue_seq
+        })
+        .collect();
+    seqs.sort_unstable();
+    let expected: Vec<i64> = (1..=(CALLERS as i64)).collect();
+    assert_eq!(
+        seqs, expected,
+        "concurrent brand-new landing enqueues must receive contiguous queue_seq 1..=N"
+    );
+}
+
+fn race_state_lease(facade: &EntityFacade) {
+    // Race CALLERS holders to acquire a BRAND-NEW state lease -> exactly 1 wins at generation 1, rest get Busy.
+    let barrier = Arc::new(Barrier::new(CALLERS));
+    let handles: Vec<_> = (0..CALLERS)
+        .map(|i| {
+            let f = facade.clone();
+            let bar = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                bar.wait();
+                state_lease::acquire(&f, "spec-scope", "pg-scope-new", &format!("run:{i}"), T0).unwrap()
+            })
+        })
+        .collect();
+
+    let mut won = 0usize;
+    let mut busy = 0usize;
+    for h in handles {
+        match h.join().unwrap() {
+            Ok(token) => {
+                assert_eq!(token.generation, 1);
+                won += 1;
+            }
+            Err(LeaseRefusal::Busy { .. }) => busy += 1,
+            other => panic!("unexpected state_lease outcome: {other:?}"),
+        }
+    }
+    assert_eq!(won, 1, "exactly one holder may win a brand-new state lease");
+    assert_eq!(busy, CALLERS - 1);
+}
+
+fn race_memory_scope(facade: &EntityFacade) {
+    // Race CALLERS writers creating distinct docs in a BRAND-NEW memory scope -> contiguous index revisions 1..=N.
+    let barrier = Arc::new(Barrier::new(CALLERS));
+    let handles: Vec<_> = (0..CALLERS)
+        .map(|i| {
+            let f = facade.clone();
+            let bar = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let text =
+                    format!("---\nslug: doc-{i}\ntitle: Doc {i}\nsummary: Summary for doc {i}\n---\n\nBody {i}.\n");
+                let acls = BTreeSet::new();
+                let req = Save {
+                    scope_kind: "root",
+                    scope_id: "pg-mem-new",
+                    doc_id: None,
+                    expected: 0,
+                    text: &text,
+                    user_id: "u1",
+                    source_acl_ids: &acls,
+                };
+                bar.wait();
+                memory::save(&f, &req, T0 + i as i64).unwrap().unwrap().index_revision
+            })
+        })
+        .collect();
+
+    let mut revs: Vec<i64> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    revs.sort_unstable();
+    let expected: Vec<i64> = (1..=(CALLERS as i64)).collect();
+    assert_eq!(
+        revs, expected,
+        "concurrent saves into a brand-new memory scope must receive contiguous index revisions 1..=N"
     );
 }
 
