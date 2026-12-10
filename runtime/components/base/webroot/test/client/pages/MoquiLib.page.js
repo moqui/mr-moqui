@@ -219,10 +219,19 @@ test("loadScript: a failed load rejects every waiter and a later call tries agai
 });
 
 // MR Upgrade round 2 (plans/MR-Upgrade-Framework.md, Round 2 browser check): a browser kept a day-old WebrootVue.qvt.js after
-// an upgrade, as the footer's scripts had no ?v=. A script or style sheet of this server loaded later gets the page's version.
+// an upgrade, as the footer's scripts had no ?v=. A script or style sheet of this server loaded later gets the page's version,
+// the client's (WebrootVue.qvt.js's content version).
 test("a script or style sheet of this server loaded later gets the page's ?v=, and one with a query or of another site does not", async () => {
     const saved = moqui.assetVersion;
+    const client = document.createElement("script");
+    client.type = "text/x-not-run";
+    client.src = "/js/WebrootVue.qvt.js?v=0123456789abcdef";
     try {
+        document.head.appendChild(client);
+        assert.equal(moqui.pageAssetVersion(), "0123456789abcdef");
+        moqui.assetVersion = null;
+        assert.equal(moqui.versionedAsset("/js/WebrootMap.js"), "/js/WebrootMap.js?v=0123456789abcdef");
+        client.remove();
         moqui.assetVersion = "";
         assert.equal(moqui.versionedAsset("/js/WebrootCode.js"), "/js/WebrootCode.js");
         moqui.assetVersion = "18f3a";
@@ -236,6 +245,7 @@ test("a script or style sheet of this server loaded later gets the page's ?v=, a
         const script = await moqui.loadScript("/files/component/webroot/test/client/pages/load-ok.js");
         assert.equal(script.getAttribute("src"), "/files/component/webroot/test/client/pages/load-ok.js?v=18f3a");
     } finally {
+        client.remove();
         moqui.assetVersion = saved;
         moqui.scriptLoads.clear();
     }
