@@ -820,10 +820,7 @@ installed in this checkout).
 Run: `cargo lint`, `cargo lint-min` clean; `moqui-tui` all passed; `moqui-devkit --lib` 328; `moqui-core` `script::host` 20 and
 the precompiled components; `HomeWidgets` 6 passed; `moqui test-client webroot --offline` 702 passed (webroot 72.9 s).
 
-**Left.**
-
-- The macros' lists with `row-selection` (`ScreenQvt.js`, `ScreenQvtStatic.js`, `m-static-form-list`) keep `aria-selected` on
-  the row the keys act on rather than on the checked rows.
+**Left.** None: the macros' lists with `row-selection` mark their checked rows (Round 3 tail, below).
 
 ## Round 3: lists by width
 
@@ -885,8 +882,7 @@ Task overflowed by 12 px), the control's title read the sort icons' names, and a
 **For Marble**: with the defaults after review (below) Find Asset's Product, Find Shipment's Customer / Supplier and Find
 Task's Name stay at every width checked; no explicit priority is needed for them.
 
-**Left.** `m-form-list` (a `.qvue`'s client list) is not fitted: its grid line is the one r3fin gives its roles, so it is a
-small follow-up after both merge. A list without a header row is not fitted. The `+n` cell
+**Left.** A list without a header row is not fitted (`m-form-list` is, since Round 3 tail). The `+n` cell
 stands in the header row only, so the body rows' separators stop short of it. The column a list leaves out is chosen again
 on each page load (`_mColsAll`, the shown-all state, is kept on the grid element, not across loads).
 
@@ -933,3 +929,21 @@ Run after review: `cargo lint`, `cargo lint-min` clean; `cargo test -p moqui-cor
 and read: the directive's `{fields, priorities}`, the static `:column-names`, the cells fixture's `dueOn` with `m-date`);
 `cargo test -p moqui-devkit --lib screen_lint` 26 passed; `moqui test-client webroot --offline` 702 passed, 74.1 s of feature
 time (the lints building beside it).
+
+## Round 3 tail
+
+Batch `r3tail`, Dec 10, 2026, after both round 3 batches merged.
+
+- **`m-form-list` fits its columns** (`v-m-columns` on its grid, the directive registered on the component, so a page that
+  registers only it fits too; its selection header was already `m-sel`). Its cells are a `.qvue`'s slots, which declare no
+  priority and name no fields: the defaults decide and no filter keeps a column.
+- **Selection in the macros' lists.** `ScreenQvt.js`, `ScreenQvtStatic.js` and `m-static-form-list`, with `row-selection`, write
+  the grid `aria-multiselectable`, each row's `aria-selected` bound to its check box (`formProps.checkboxStates[i]` in the merged
+  list, `mqSel.checkboxStates[rowIndex]` in the static template, `sel.checkboxStates` in the component) and the first row
+  `aria-current`, which `listKeys.mark` then moves, as r3fin did for `m-form-list`.
+
+Tests: the fields page's m-form-list with selection (narrow, its text column goes with the `+n` control; widened, it is back);
+the static Parity test finds its grid by `aria-multiselectable`; goldens rewritten (gated, extras, Parity). Run: `cargo lint-min`
+clean; `cargo lint` fails only on `crates/moqui-ml/src/device.rs:308` (an unused `objc2_metal::MTLDevice` import from master's
+`ffa34774f`, not this batch's); `cargo test -p moqui-core --lib screen::` 593 passed; `moqui test-client webroot --offline` 703
+passed, 75.6 s of feature time.
