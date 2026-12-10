@@ -38,3 +38,12 @@ test("a text's one-time code adds a Copy action that opens its message to copy i
     assert.equal(notificationOf({ kind: "message", snippet: "Hi", link: "/qapps" }).options.actions, undefined);
     assert.equal(notificationOf({ kind: "message", otp: { code: "<b>" } }).options.actions, undefined, "a code is digits only");
 });
+test("a versioned file is kept only when its v names its content, and its new version drops the copies of the others", () => {
+    const answer = (control) => Object.defineProperty(new Response("x", { status: 200, headers: { "Cache-Control": control } }), "type", { value: "basic" });
+    assert.equal(keepableFor(get("/js/WebrootVue.qvt.js?v=0123456789abcdef"), answer("public, max-age=31536000, immutable")), true);
+    assert.equal(keepableFor(get("/js/WebrootCode.js?v=0123456789abcdef"), answer("max-age=86400, must-revalidate, public")), false);
+    assert.equal(keepableFor(get("/libs/quasar/quasar.js"), answer("max-age=86400, must-revalidate, public")), true);
+    const keys = ["/js/WebrootVue.qvt.js?v=aaaa", "/js/WebrootVue.qvt.js?v=bbbb", "/js/MoquiLib.js?v=aaaa", "/libs/a.js"].map((path) => origin + path);
+    assert.deepEqual(otherVersions(keys, origin + "/js/WebrootVue.qvt.js?v=bbbb"), [origin + "/js/WebrootVue.qvt.js?v=aaaa"]);
+    assert.deepEqual(otherVersions(keys, origin + "/js/Other.js?v=cccc"), []);
+});
