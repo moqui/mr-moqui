@@ -3274,3 +3274,25 @@ fn a_rows_field_is_titled_as_its_column_and_a_manual_select_is_marked() {
     let kind = field_named(&doc, "kind");
     assert_eq!(kind["w"]["requiredManualSelect"], json!(true), "{kind:?}");
 }
+
+/// Round 2 terminal fixes, after review: qvt's render gives a drop-down with no value its first option only as the
+/// browser's m-drop-down does when mounted: a `required-manual-select` of more than one option is left for the user.
+#[test]
+fn a_qvt_manual_select_of_several_options_is_left_empty() {
+    let xml = format!(
+        r#"<screen require-authentication="false"><actions><script>{ROWS}</script></actions><widgets>
+            <form-list name="Picks" list="rows" skip-form="true">
+                <field name="several"><default-field><drop-down required-manual-select="true">
+                    <option key="SevA" text="Several A"/><option key="SevB" text="Several B"/></drop-down></default-field></field>
+                <field name="single"><default-field><drop-down required-manual-select="true">
+                    <option key="OneA" text="One A"/></drop-down></default-field></field>
+                <field name="plain"><default-field><drop-down>
+                    <option key="PlainA" text="Plain A"/><option key="PlainB" text="Plain B"/></drop-down></default-field></field>
+            </form-list>
+        </widgets></screen>"#
+    );
+    let body = render_in("manual-select", "qvt", &xml).body_text();
+    assert!(!body.contains(r#"model-value="SevA""#), "{body}");
+    assert!(body.contains(r#"model-value="OneA""#), "{body}");
+    assert!(body.contains(r#"model-value="PlainA""#), "{body}");
+}
