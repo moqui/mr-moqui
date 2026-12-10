@@ -190,7 +190,7 @@ pub struct CallRecord {
     pub model_id: String,
     pub endpoint_id: String,
     /// The model's name at its provider; on the built-in engine, the model the call opened (a family's variant,
-    /// plans/ML-Helper.md H-6: [`CallRecord::opened`]).
+    /// plans/archive/ML-Helper.md H-6: [`CallRecord::opened`]).
     pub provider_model: String,
     pub protocol: String,
     pub source: CallSource,

@@ -108,8 +108,8 @@ rtc = ["axum", "dep:moqui-rtc", "dep:moqui-audio", "dep:turn-client-proto", "dep
 presenter = ["rtc", "llm", "pdf", "dep:url"]
 # The built-in machine learning engine (plans/archive/Machine-Learning.md §2.1, §2.2, D18): models on the llm-facade's
 # local endpoint (embeddings, classification, speech, chat) answered by moqui-ml in the helper process moqui-ml-helper
-# (plans/ML-Helper.md H1, H-4), which moqui-llm supervises; this binary links no candle or Burn. In Maximal, Enterprise
-# and Debug; not Lite.
+# (plans/archive/ML-Helper.md H1, H-4), which moqui-llm supervises; this binary links no candle or Burn. In Maximal,
+# Enterprise and Debug; not Lite.
 ml = ["llm", "moqui-llm/ml"]
 # Media jobs (plans/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
 # (`mr-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's

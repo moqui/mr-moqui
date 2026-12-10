@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Frames (plans/ML-Helper.md §2.1): an 8-byte prefix, the header's length and the payload's (each a little-endian
-//! u32), then the header (one JSON object) and the payload (raw bytes, samples as little-endian f32 or i16). A header
-//! is at most [`MAX_HEADER`] bytes and a payload at most [`MAX_PAYLOAD`]; a longer one is refused before a byte of it
-//! is written or read (the reader then cannot find the next frame, and the link ends). A stream that ends inside a
-//! frame is [`ProtoError::Truncated`], never a wait for bytes that will not come; one that ends between frames is the
-//! end.
+//! Frames (plans/archive/ML-Helper.md §2.1): an 8-byte prefix, the header's length and the payload's (each a
+//! little-endian u32), then the header (one JSON object) and the payload (raw bytes, samples as little-endian f32 or
+//! i16). A header is at most [`MAX_HEADER`] bytes and a payload at most [`MAX_PAYLOAD`]; a longer one is refused before
+//! a byte of it is written or read (the reader then cannot find the next frame, and the link ends). A stream that ends
+//! inside a frame is [`ProtoError::Truncated`], never a wait for bytes that will not come; one that ends between frames
+//! is the end.
 
 use std::io::{self, Read, Write};
 

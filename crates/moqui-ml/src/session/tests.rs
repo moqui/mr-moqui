@@ -362,7 +362,7 @@ const FAST_TTS: &str = r"
 ";
 
 /// A caller slower than the script holds the script back: at most reply::CHUNKS_QUEUED frames wait, none is dropped,
-/// and the stream ends with every frame in order (plans/ML-Helper.md H-6).
+/// and the stream ends with every frame in order (plans/archive/ML-Helper.md H-6).
 #[test]
 fn a_slow_caller_keeps_the_frames_waiting_bounded_and_gets_every_one() {
     let scratch = Scratch::new("fast-tts");
@@ -1284,8 +1284,8 @@ function embed(model, texts) { return texts.map(() => new Float32Array(3)); }
 ;({load, embed})
 ";
 
-/// plans/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing at
-/// q8_0, whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not
+/// plans/archive/ML-Helper.md H7: with `ml@engine` `auto` (`per_device`) a CPU session runs on candle's CPU, quantizing
+/// at q8_0, whatever `engine` says; a model asking for Burn's CPU (its row's `burn-cpu`) runs on Flex, which does not
 /// quantize, and the two never share a session or a load.
 #[test]
 fn a_cpu_session_runs_on_candle_whatever_the_engine_unless_its_model_asks_for_flex() {

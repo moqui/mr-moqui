@@ -129,7 +129,7 @@ task_desktop() {
         # MOQ_PACKAGE_GPL_HELPER=1; off until plans/Media.md open point 1 is settled), its source offer in the notices
         local external='"../../target/desktop-bin/moqui"'
         # the built-in engine's CPU helper (Metal on a Mac) beside the app's executable and the sidecar, where the node
-        # in either looks for it (plans/ML-Helper.md H-5)
+        # in either looks for it (plans/archive/ML-Helper.md H-5)
         stage_desktop_ml_helper "$ROOT/target/desktop-bin"
         external="$external,\"../../target/desktop-bin/moqui-ml-helper\""
         if gpl_helper_packaged "$with_gpl_helper"; then

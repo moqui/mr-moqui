@@ -19,7 +19,7 @@
 //! client and store as the server's (moqui-llm `local::models`). In builds with the `ml` feature. `hardware` is this
 //! machine's detection (moqui-ml-meta's) with what the engine's helper says of itself: the helper `ml@helper` chooses
 //! is started and its hello read (what it was built with, the GPUs it opened); without one found, the detection alone,
-//! as a CPU helper would have it (plans/ML-Helper.md §2.1).
+//! as a CPU helper would have it (plans/archive/ML-Helper.md §2.1).
 
 use moqui_lib::error::Error;
 
@@ -201,9 +201,9 @@ mod built_in {
         Ok(())
     }
 
-    /// The catalog's families (plans/ML-Helper.md §2.2, H-6), each variant with its devices, and what a binding of the
-    /// family would open here with nothing loaded: on the GPU the helper `ml@helper` chooses reports (a GPU helper
-    /// probed), else on the CPU.
+    /// The catalog's families (plans/archive/ML-Helper.md §2.2, H-6), each variant with its devices, and what a binding
+    /// of the family would open here with nothing loaded: on the GPU the helper `ml@helper` chooses reports (a GPU
+    /// helper probed), else on the CPU.
     fn families(models: &Models) -> String {
         let mut names: Vec<&str> = models
             .catalog

@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The messages (plans/ML-Helper.md §2.1): an [`Envelope`] of a [`Body`], a call id and a session id, as one frame.
+//! The messages (plans/archive/ML-Helper.md §2.1): an [`Envelope`] of a [`Body`], a call id and a session id, as one
+//! frame.
 //!
 //! - **The handshake.** The helper's first message is its [`Hello`] (its protocol versions, version and source
 //!   revision, engine, build, devices and host memory). The server reads it with [`read_hello`], which agrees on the version both speak
@@ -108,7 +109,8 @@ pub enum Body {
     /// Helper: the fit.
     Fit(Fit),
     /// Server, a call: how the model `spec` would fit now and where, on the device it would load on at the dtype it
-    /// loads at there (plans/ML-Helper.md H-6). A helper before it answers `error`, and the server asks `AskFit`.
+    /// loads at there (plans/archive/ML-Helper.md H-6). A helper before it answers `error`, and the server asks
+    /// `AskFit`.
     AskPlace { spec: Box<ModelSpec> },
     /// Helper: the fit, the device and its memory.
     Placed(FitReport),

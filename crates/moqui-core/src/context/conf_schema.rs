@@ -363,7 +363,7 @@ pub static CATALOG: &[Unit] = &[
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
     // the built-in engine, started with the agent runtime from these settings (plans/archive/Machine-Learning.md
-    // §2.1.4), in its helper process (ml@helper, ml@helper-idle-exit-minutes; plans/ML-Helper.md §2.1)
+    // §2.1.4), in its helper process (ml@helper, ml@helper-idle-exit-minutes; plans/archive/ML-Helper.md §2.1)
     single("ml", Class::Restart("the built-in engine is started at boot")),
     // media processing (plans/Media.md §2.3): read at each job, the helpers started again when what they run with
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello

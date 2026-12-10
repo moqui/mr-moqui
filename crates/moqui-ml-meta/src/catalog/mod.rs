@@ -61,15 +61,16 @@
 //!   **`working_memory_mb`**: the working memory a session needs beyond its weights at the default context. A weight
 //!   file may say what its script loads it at where that is not `ec.ml.load`'s own rule (the dtype asked, else f32 on
 //!   a CPU and the file's on a GPU): `dtype` (always), `dtype_instead` (a dtype asked to the one loaded) and
-//!   `dtype_on` (with none asked, on a device class: `burn-cuda`), for the memory need on a GPU (plans/ML-Helper.md
-//!   H-6).
-//! - **`family`** and **`devices`** (plans/ML-Helper.md §2.2, H-6): the models of one family (`qwen3-asr`) are
+//!   `dtype_on` (with none asked, on a device class: `burn-cuda`), for the memory need on a GPU
+//!   (plans/archive/ML-Helper.md H-6).
+//! - **`family`** and **`devices`** (plans/archive/ML-Helper.md §2.2, H-6): the models of one family (`qwen3-asr`) are
 //!   variants of one model a binding may name by the family, resolved when a session opens: a variant for the GPU
 //!   (`devices` `["gpu"]` before one that also runs on a CPU) when the helper has one and it fits, else one for the
 //!   CPU. `devices` absent is both. A family is not a model's id, and its variants share a mode. **`keeps_up_on`**
-//!   (device classes as `dtype_on` names them; absent is every one): where a variant keeps up live (plans/ML-Helper.md
-//!   H3, H7): a family passes over it on a device of another class (Qwen3-TTS on Burn's Vulkan is slower than real
-//!   time), unless that leaves the family nothing. A binding of the model's own id runs it anywhere.
+//!   (device classes as `dtype_on` names them; absent is every one): where a variant keeps up live
+//!   (plans/archive/ML-Helper.md H3, H7): a family passes over it on a device of another class (Qwen3-TTS on Burn's
+//!   Vulkan is slower than real time), unless that leaves the family nothing. A binding of the model's own id runs it
+//!   anywhere.
 //!
 //! An entry that does not parse or check is logged and skipped, and the rest are kept (failure tolerance); a file that
 //! is not JSON or has no `models` array is an error.
@@ -272,7 +273,8 @@ pub struct CatalogEntry {
     pub dtype: Option<String>,
     /// Working memory a session needs beyond the weights, in bytes.
     pub working_bytes: u64,
-    /// The family it is a variant of (plans/ML-Helper.md §2.2): a binding naming the family resolves to a variant.
+    /// The family it is a variant of (plans/archive/ML-Helper.md §2.2): a binding naming the family resolves to a
+    /// variant.
     pub family: Option<String>,
     /// The devices it is meant for among its family's variants; empty is both.
     pub devices: Vec<DeviceHint>,

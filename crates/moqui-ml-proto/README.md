@@ -1,10 +1,11 @@
 # moqui-ml-proto
 
 The protocol between the server and a helper process that hosts the built-in machine learning engine
-([ML-Helper](../../plans/ML-Helper.md) §2.1, H-3): one engine per helper, many sessions over its standard input and
-output. No candle: the server links it without the engine, the helper ([moqui-ml-helper](../moqui-ml-helper/README.md))
-with it, and [moqui-ml](../moqui-ml/README.md)'s `wire` module converts the engine's own types to and from these. The
-protocol's page is [Ml-Helper](../../docs/interfaces/Ml-Helper.md).
+([ML-Helper](../../plans/archive/ML-Helper.md) §2.1, H-3): one engine per helper, many sessions over its standard input
+and output. No candle: the server links it without the engine, the helper
+([moqui-ml-helper](../moqui-ml-helper/README.md)) with it, and [moqui-ml](../moqui-ml/README.md)'s `wire` module
+converts the engine's own types to and from these. The protocol's page is
+[Ml-Helper](../../docs/interfaces/Ml-Helper.md).
 
 - `src/frame.rs`: frames of an 8-byte prefix (the header's and the payload's lengths, little-endian u32), a JSON header
   of at most 16 MiB and a raw payload of at most 64 MiB; read and written over `std::io::Read` and `Write`, or fed as
@@ -15,7 +16,7 @@ protocol's page is [Ml-Helper](../../docs/interfaces/Ml-Helper.md).
   need, file loads, device names and memory are [moqui-ml-meta](../moqui-ml-meta/README.md)'s. Numbers cross finite: a
   NaN as 0, an infinity as the largest finite number of its sign (JSON has neither). A helper's engine and devices are
   open names: one this side does not know reads and is kept as it came. `session_engine` is the rule of which engine a
-  session runs on (`ml@engine` `auto`: its device's; plans/ML-Helper.md H7), which both sides apply.
+  session runs on (`ml@engine` `auto`: its device's; plans/archive/ML-Helper.md H7), which both sides apply.
 - `src/message.rs`: the envelope (a call id, a session id, a body), the bodies (the hello and its answer, configure with
   the directories the helper may reach, open, call, chunk, done, failed, cancel, close, fit, unload, status, log, error,
   shutdown), and the version agreement. The server reads the hello's `protocol` first (`read_hello`; its place is the

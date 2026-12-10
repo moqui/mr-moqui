@@ -139,7 +139,7 @@ sha256_line() {
 # ./moq archive --binary [file]: the binary alone, gzipped, with the runtime built in (--embed production unless another
 # level is asked for), and beside it the checksums of its parts and of the .gz (moqui embedded checksum), which the
 # binary checks at startup when the file is put where it looks; for a package with ml, the built-in engine's CPU helper
-# gzipped beside it as <name>-ml-helper.gz (plans/ML-Helper.md H-5). $1 the file name, $2 force.
+# gzipped beside it as <name>-ml-helper.gz (plans/archive/ML-Helper.md H-5). $1 the file name, $2 force.
 archive_binary() {
     local file=$1 force=$2 out sums bin default helper='' helper_out=''
     need_tool gzip
@@ -317,8 +317,8 @@ task_archive() {
     js_report_fonts || return 1
     local bin
     bin=$(ML_HELPER_NEEDED=1 moqui_binary "${OPT_PACKAGE:-release}") || exit 1
-    # the built-in engine's program, for a package with ml (plans/ML-Helper.md H-5): the one beside that moqui, which
-    # moqui_binary built with it (under --nobuild, the debug binary's when that is the newer)
+    # the built-in engine's program, for a package with ml (plans/archive/ML-Helper.md H-5): the one beside that moqui,
+    # which moqui_binary built with it (under --nobuild, the debug binary's when that is the newer)
     ARCHIVE_ML_HELPER=$(ml_helper_beside "$bin") || exit 1
 
     # The archive's own files take the place of runtime entries with their names.

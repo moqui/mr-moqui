@@ -1046,9 +1046,9 @@ build_gpl_helper() {
 # ========== the ML helpers ==========
 
 # moqui-ml-helper (crates/moqui-ml-helper), the built-in engine's program, which a package with the ml feature starts
-# and supervises (plans/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the CPU helper (Metal and Accelerate on
-# macOS) beside every such package's moqui, and on request the GPU builds, moqui-ml-helper-cuda (candle's CUDA) and
-# moqui-ml-helper-vulkan (Burn's Vulkan), which ml@helper auto looks for beside it.
+# and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the CPU helper (Metal and
+# Accelerate on macOS) beside every such package's moqui, and on request the GPU builds, moqui-ml-helper-cuda (candle's
+# CUDA) and moqui-ml-helper-vulkan (Burn's Vulkan), which ml@helper auto looks for beside it.
 
 # Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
 package_has_ml() {
@@ -1339,8 +1339,8 @@ task_build() {
         die "--ml-helper: the $(package_name "$package") package has no built-in engine (ml), which the ML helpers are for"
     fi
     build_binary "$package" ${cargo_args[@]+"${cargo_args[@]}"}
-    # the engine's helpers beside moqui, in its profile (plans/ML-Helper.md H-5): the CPU one for a package with ml, and
-    # the GPU ones asked for
+    # the engine's helpers beside moqui, in its profile (plans/archive/ML-Helper.md H-5): the CPU one for a package with
+    # ml, and the GPU ones asked for
     local made=''
     if [ "$ml_helper" != 0 ] && package_has_ml "$package"; then
         build_ml_helper "$package" ${cargo_args[@]+"${cargo_args[@]}"}

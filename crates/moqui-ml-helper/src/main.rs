@@ -13,7 +13,7 @@
  */
 
 //! `moqui-ml-helper`: the built-in machine learning engine as a process the server starts and talks to over its
-//! standard input and output (plans/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md). It takes no arguments but
+//! standard input and output (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md). It takes no arguments but
 //! `--version`; everything it runs with comes in the server's configure.
 
 use std::io::{Read, Write};

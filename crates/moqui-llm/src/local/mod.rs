@@ -87,8 +87,8 @@ pub struct Call<'a> {
     pub opened: Option<&'a Opened>,
 }
 
-/// The model an engine call opened its session of: a family's variant (plans/ML-Helper.md H-6), told back so that the
-/// call's `LlmCall` row names the model that answered it, not the family.
+/// The model an engine call opened its session of: a family's variant (plans/archive/ML-Helper.md H-6), told back so
+/// that the call's `LlmCall` row names the model that answered it, not the family.
 #[derive(Debug, Default)]
 pub struct Opened(Mutex<Option<String>>);
 
@@ -491,8 +491,8 @@ pub trait LocalEngine: Send + Sync {
         None
     }
 
-    /// The model `name` resolved to when a session of it last opened: a family's variant (plans/ML-Helper.md §2.2,
-    /// H-6); `None` for a model's own id or a name no session has opened.
+    /// The model `name` resolved to when a session of it last opened: a family's variant (plans/archive/ML-Helper.md
+    /// §2.2, H-6); `None` for a model's own id or a name no session has opened.
     fn resolved(&self, _name: &str) -> Option<String> {
         None
     }

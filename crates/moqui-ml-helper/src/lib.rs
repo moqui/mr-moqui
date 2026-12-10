@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in machine learning engine in a helper process (plans/ML-Helper.md §2.1, H1, H-4;
+//! The built-in machine learning engine in a helper process (plans/archive/ML-Helper.md §2.1, H1, H-4;
 //! docs/interfaces/Ml-Helper.md): one `moqui_ml::session::Engine`, many sessions, over the process's standard input
 //! and output in moqui-ml-proto's frames. The server (moqui-llm's `local::remote`) starts it, supervises it and talks to
 //! it; desktop and Android keep the engine in their own process.

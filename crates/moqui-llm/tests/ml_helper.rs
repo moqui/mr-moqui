@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The engine in the built `moqui-ml-helper` binary (plans/ML-Helper.md H-4, "Done when"): the server's
+//! The engine in the built `moqui-ml-helper` binary (plans/archive/ML-Helper.md H-4, "Done when"): the server's
 //! `RemoteEngine` starts it (held by Landlock to this test's directories on Linux), and through it a session opens,
 //! a stream transcribes (pushes, the partial of an empty push, its finish), speech comes back as frames of samples,
 //! texts embed, a chat streams its tokens, a call is canceled in the middle, and a helper killed during a call fails

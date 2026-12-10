@@ -418,8 +418,8 @@ fn a_helpers_devices_say_where_weights_are_held() {
     );
     assert_eq!(held_on(&burn, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(&burn, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::Cpu);
-    // ml@engine auto (plans/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a row's
-    // burn-cpu on Flex
+    // ml@engine auto (plans/archive/ML-Helper.md H7): the Vulkan GPU on Burn, the CPU on candle's, which quantizes; a
+    // row's burn-cpu on Flex
     assert_eq!(held_on(&auto, None, DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(&auto, None, DeviceKind::Vulkan(0), Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(&auto, None, DeviceKind::Cpu, Some(&vulkan)), HeldOn::CandleCpu);

@@ -521,8 +521,8 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
     assert!(check_welcome(PROTOCOL.1 + 1).is_err());
 }
 
-/// plans/ML-Helper.md H7: a helper of version 2 runs each session on its device's engine; one of version 1 (from before
-/// it) still speaks, at version 1, and is taken to run every session on the configure's engine.
+/// plans/archive/ML-Helper.md H7: a helper of version 2 runs each session on its device's engine; one of version 1
+/// (from before it) still speaks, at version 1, and is taken to run every session on the configure's engine.
 #[test]
 fn a_helper_before_version_2_runs_every_session_on_one_engine() {
     assert_eq!(PROTOCOL, (1, 2));
@@ -795,8 +795,8 @@ fn a_spill_does_not_follow_a_link_at_its_name() {
     assert_eq!(std::fs::read(&target).expect("reads"), b"keep");
 }
 
-/// plans/ML-Helper.md H7: with `per_device` each session runs on the engine its device needs, the CPU on candle's;
-/// without, on `ml@engine`'s; a model's own engine first.
+/// plans/archive/ML-Helper.md H7: with `per_device` each session runs on the engine its device needs, the CPU on
+/// candle's; without, on `ml@engine`'s; a model's own engine first.
 #[test]
 fn a_session_runs_on_the_engine_its_device_needs() {
     use moqui_ml_meta::device::BuiltWith;

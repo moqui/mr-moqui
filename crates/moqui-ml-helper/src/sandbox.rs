@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The helper's limits on itself (plans/ML-Helper.md §2.1, "The helper is confined"; docs/interfaces/Ml-Helper.md,
-//! The boundary), each through a safe API and each logged, never fatal, when the system does not have it (as
-//! mr-gpl-helper's media helper does).
+//! The helper's limits on itself (plans/archive/ML-Helper.md §2.1, "The helper is confined";
+//! docs/interfaces/Ml-Helper.md, The boundary), each through a safe API and each logged, never fatal, when the system
+//! does not have it (as mr-gpl-helper's media helper does).
 //!
 //! - **No core dump** ([`no_core_dumps`], every Unix): a crash does not write the weights or a caller's text to disk.
 //! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, every thread of the
@@ -128,8 +128,8 @@ fn reach_built(configure: &Configure, exe: Option<&Path>, built: &BuiltWith) -> 
     let system: Vec<PathBuf> = LIBRARIES.iter().chain(SYSTEM).map(PathBuf::from).collect();
     let mut write = Vec::new();
     // the kernel cache is Burn's GPU kernels': made and written only when sessions may run on Burn's GPU, with
-    // ml@engine burn, or with auto (each session on its device's engine, plans/ML-Helper.md H7) in a helper built with
-    // one of Burn's GPU backends (the Vulkan helper's GPU sessions)
+    // ml@engine burn, or with auto (each session on its device's engine, plans/archive/ML-Helper.md H7) in a helper
+    // built with one of Burn's GPU backends (the Vulkan helper's GPU sessions)
     let burn = configure.engine.engine == moqui_ml_proto::types::TensorEngine::Burn
         || (configure.engine.per_device && (built.burn_cuda || built.burn_vulkan || built.burn_metal));
     let kernel_cache = configure.kernel_cache.as_ref().filter(|_| burn);

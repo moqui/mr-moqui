@@ -1,12 +1,13 @@
 # The built-in engine in helper binaries
 
-Status 2026-12-09: planned, nothing built. The user's decisions of 2026-12-09 (H1 to H6), from four items of
-[Future-Plans, Machine learning](Future-Plans.md#machine-learning) looked at again: the built-in engine leaves the
-server for separate helper binaries, the live speech path runs on a GPU with the 1.7B variants, a cheaper end to a
-live turn's speech to text, and the gateway's cache key for built-in chat. What came before is
-[Machine-Learning](archive/Machine-Learning.md) (archived; the engine, its models and its users, M0b to M11) and
-[ML-Burn-Engine](ML-Burn-Engine.md) (open; the engine on Burn). Desktop and Android keep the engine in their own
-process (`moqui_client::speech`); this plan is the server's.
+Status: **built H-0 to H-7, 2026-12-09 to 2026-12-10, and archived 2026-12-10**; what is left is in [Future-Plans,
+Machine learning](../Future-Plans.md#machine-learning) and [Testing-Needed](../Testing-Needed.md) (§5 below). As first
+written (2026-12-09): The user's decisions of 2026-12-09 (H1 to H6), from four items of [Future-Plans, Machine
+learning](../Future-Plans.md#machine-learning) looked at again: the built-in engine leaves the server for separate helper
+binaries, the live speech path runs on a GPU with the 1.7B variants, a cheaper end to a live turn's speech to text, and
+the gateway's cache key for built-in chat. What came before is [Machine-Learning](Machine-Learning.md)
+(archived; the engine, its models and its users, M0b to M11) and [ML-Burn-Engine](../ML-Burn-Engine.md) (open; the engine
+on Burn). Desktop and Android keep the engine in their own process (`moqui_client::speech`); this plan is the server's.
 
 ## 1. What is there
 
@@ -21,7 +22,7 @@ process (`moqui_client::speech`); this plan is the server's.
   out-of-memory or a GPU driver fault in the engine is the server's; the weights and a CUDA context live as long as
   the server.
 - **Helpers already.** The media helper (`crates/moqui-helper`, `crates/moqui-media`, the pool in
-  `crates/moqui-host/src/media/pool.rs`, [Media-Helper](../docs/interfaces/Media-Helper.md)) and the GPL helper
+  `crates/moqui-host/src/media/pool.rs`, [Media-Helper](../../docs/interfaces/Media-Helper.md)) and the GPL helper
   (`helpers/mr-gpl-helper`): supervised processes with a scrubbed environment, restarts with backoff, watchdogs, a
   version handshake and a lookup beside the server's binary.
 - **GPUs.** `ml@device` `auto` picks CUDA in a `cuda` build, a discrete Vulkan GPU in a `burn-vulkan` build, Metal on a
@@ -85,7 +86,7 @@ reply matches. Another conversation, however alike its start, cannot reach a cac
 | H-4 | **Done 2026-12-09** (merged 9beb557bf). `moqui-ml-helper` (a reader thread, a thread per session running its calls in order, a writer with a control queue drained before the data queue; a cancel stops the named call and those before it) confined by Landlock (all threads; read: the configured model, lib and script directories, its own file, the system libraries and the `/etc`, `/proc` and `/sys` entries drivers read; write: the spill directory and Burn's kernel cache; the GPU devices) and seccomp (no new sockets), checked on the CPU, candle CUDA and Burn Vulkan builds. The server's `RemoteEngine` on moqui-helper's supervisor in a byte-stream mode: started at the first open, the program chosen once off the lock (`ml@helper` `auto`: the CUDA helper for candle, the Vulkan one for Burn, when its hello reports its GPU), restarts with backoff, a status heartbeat, calls in flight answered `failed` (retried) when it dies, a missing helper answered at once and looked for again after a minute, idle exit by `ml@helper-idle-exit-minutes` (status and fit asks do not hold it up). The server's `ml` feature links no candle, Burn or gemm, and its GPU features moved to the helper. M6 through the helper (CPU, q8_0, release, alone, one run): the turn's text 170 ms after the gate closed, TTS RTF 0.74, no stalls. Open for H-6: the engine's event channel from a script to its session's forwarding thread is unbounded, so a slow server does not slow a script (76,000 frames piled up in 3.7 s in one test) | The server builds without candle; the helper's integration test (with a restart) and M6's acceptance test pass through it |
 | H-5 | **Done 2026-12-09** (merged 62aca850f). `./moq build` (and `run`, `test`, `desktop dev`, every task that builds moqui with the engine) builds the CPU helper beside the server, `--no-ml-helper`/`MOQ_ML_HELPER=0` skip it; `--ml-helper cuda|vulkan` builds `moqui-ml-helper-cuda`/`-vulkan` in target directories of their own (CUDA refuses a toolkit newer than the driver and finds nvcc as cudaforge does); a helper beside moqui that this build did not make and is older is named; `./moq archive`, the desktop bundle (an externalBin) and the podman images carry the CPU helper from beside the binary they ship; the helper's hello carries its version and source revision, and the server warns once about a helper of another build. x86_64 release, stripped/gzipped: the server (Maximal with dev tools) 195.9/86.5 MiB (202.4/88.1 at B5, with candle and other changes since), the CPU helper 17.9/6.5, the CUDA helper 90.1/22.1 (toolkit 13.1; it needs the driver and the toolkit's cudart, cuBLAS, cuBLASLt and cuRAND, about 660 MiB, from NVIDIA's repository), the Vulkan helper 109.0/29.8 (libvulkan1 and an ICD, Mesa's for AMD and Intel). Debian-Packaging §6.3 lists the helper packages | `./moq build` makes the CPU helper; the CUDA and Vulkan helpers build; sizes recorded |
 | H-6 | **Done 2026-12-10** (merged 6e1682e80). Admission reads a GPU's free memory under its lock after any wait (candle CUDA `cuMemGetInfo`, Metal's working set, Burn's GPUs the hello's figure less CubeCL's pools, said so in the fit text), at the dtype a file loads at there (the catalog's per-file `dtype`, `dtype_instead`, `dtype_on`; bf16 at f32 on a GPU without it), unloading idle sessions only when that makes the room; `ml@max-memory-mb` counts the host's part. Catalog `family` and `devices`: a family resolves per session, its GPU variants first (each variant's own row device kept), then the CPU ones; it falls back on admission and on an out-of-memory load, not on busy; each `LlmCall` names the variant it opened. `calls/agent@local-legs` and `ml@max-concurrent` take `auto` (2 legs per 16 GB, within 90% of the GPU with the speech families' and the call agent's chat model's needs). A call's chunks wait at most 64 deep in the engine (a slow reader slows the script; a stop still ends it). candle's CUDA runs the operations it has no kernels for on the host (moqui-ml's lib tests: 192 pass on CUDA). Open: the server's side of a stream is unbounded (needs flow control in the protocol); Metal's memory reading compiled only on macOS | A load past the GPU's memory is refused; a family falls back to its CPU variant |
-| H-7 | 1.7B speech as the GPU default | The 1.7B real tests pass on candle CUDA and Burn Vulkan (and Metal, on the Mac); M0b and legs numbers here |
+| H-7 | **Done 2026-12-10** (7036b5a5e; merged 110df9b70). Each session on its device's engine (`ml@engine auto`, the default: a CPU session on candle's CPU at q8_0 in any helper, a GPU session on its GPU's engine; `candle` and `burn` as before; a row may ask for Burn's), protocol 2 (a version-1 helper runs everything on `ml@engine`'s engine and is not taken for `auto`'s Vulkan), the helper's CUDA in PCI order. Catalog `qwen3-asr-1.7b` and `qwen3-tts-1.7b-customvoice`, the families' GPU variants, and `keeps_up_on` (the device classes a variant keeps up live on: Qwen3-TTS `cpu`, `cuda`, `metal`), so on the Vulkan helper `qwen3-tts` is the 0.6B on candle's CPU and `qwen3-asr` the 1.7B on the GPU (H7); where nothing keeps up a family passes over its GPU-only variants. The real tests and their references take the model; both 1.7B models meet theirs on candle CUDA and Burn Vulkan. Candle CUDA bf16, RTX 5070 Ti: ASR 1.7B RTF 0.024, a step 6.4 ms, the turn's final 62 ms, 4.8 GB of GPU memory; TTS 1.7B RTF 0.245, first audio 25 ms (per frame: talker 5.1, code predictor 12.5, codec 1.9 ms), 4.5 GB; legs (ASR and TTS each) 1: TTS RTF 0.24, 2: 0.55–0.64, 3: 0.82–0.97, 4: 1.37–1.56 (does not keep up), so `auto`'s 2 per 16 GB holds. Through the CUDA helper with the families bound: M6 heard its turn word for word, the text 0 ms after the gate closed, first audio 150 ms, RTF 0.27, no stalls; Assist in a call woke on its name and not on an aside, first audio 159 ms. Burn Vulkan on the same card: ASR 1.7B RTF about 0.1, TTS 1.7B 2.1 (0.6B 1.85) | The 1.7B real tests pass on candle CUDA and Burn Vulkan (and Metal, on the Mac); M0b and legs numbers here |
 
 ## 4. Decisions
 
@@ -98,3 +99,16 @@ reply matches. Another conversation, however alike its start, cannot reach a cac
 | H5 | A live turn ends with the partial taken at the pause's onset; shorter encoder windows wait | The user's, 2026-12-09 |
 | H6 | The gateway's built-in chat reuses a kept cache only for a prompt that starts with its whole previous prompt | The user's, 2026-12-09 |
 | H7 | One helper runs each session on the engine its device needs: a Vulkan (Burn) helper runs a family's CPU variant on candle's CPU at q8_0, so live text to speech there is the 0.6B on candle's CPU (RTF 0.79) while speech to text is the 1.7B on the GPU. The Ryzen's integrated GPU's numbers (2 compute units) are no guide to AMD's discrete GPUs or APUs | The user's, 2026-12-10 |
+
+## 5. What is left
+
+Moved on 2026-12-10, all after v0.1.0 unless a check finds a problem:
+- To [Future-Plans, Machine learning](../Future-Plans.md#machine-learning): Burn's Vulkan against candle's CUDA on the
+  same card (TTS 1.7B RTF 2.1 against 0.24, ASR 0.1 against 0.024: Burn's per-operation dispatch, ML-Burn-Engine §5);
+  the server's side of a stream bounded (flow control in the protocol; the engine's side holds 64 chunks a call);
+  the CPU's repacked weights in admission (already there).
+- To [Testing-Needed](../Testing-Needed.md): Metal on a Mac (the 1.7B real tests, M0b `asr`, `tts` and `legs`, M6
+  through the helper; Metal's GPU memory reading, compiled only on macOS; drop `metal` from TTS 1.7B's `keeps_up_on`
+  if it does not keep up), the Vulkan helper end to end (TTS on candle's CPU, ASR 1.7B on Vulkan), Burn's Vulkan on a
+  discrete AMD GPU and an APU (already there), and the Debian names of the CUDA and Vulkan helpers' dependencies
+  (Debian-Packaging §6.3).

@@ -2,11 +2,12 @@
 
 The server runs the built-in machine learning engine in a **helper**: `moqui-ml-helper`, a program of mr-moqui's own
 (CC0, `crates/moqui-ml-helper`) that links the engine (moqui-ml on candle, with Burn too in its Vulkan build) and speaks
-length-prefixed frames to the server over its standard input and output ([plans/ML-Helper.md](../../plans/ML-Helper.md)
-§2.1, H1, H-4). One engine per helper, many sessions over the one connection. The protocol is `moqui_ml_proto`, which
-both sides link, so the types have one source; the engine's own types convert to and from it in `moqui_ml::wire`. The
-server's side is moqui-llm's `local::remote` ([the server's side](#the-servers-side)); what an operator sets is in
-[Built-in models, The helper process](../ai/Built-In-Models.md#the-helper-process).
+length-prefixed frames to the server over its standard input and output
+([plans/archive/ML-Helper.md](../../plans/archive/ML-Helper.md) §2.1, H1, H-4). One engine per helper, many sessions
+over the one connection. The protocol is `moqui_ml_proto`, which both sides link, so the types have one source; the
+engine's own types convert to and from it in `moqui_ml::wire`. The server's side is moqui-llm's `local::remote` ([the
+server's side](#the-servers-side)); what an operator sets is in [Built-in models, The helper
+process](../ai/Built-In-Models.md#the-helper-process).
 
 Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#versions) · [calls](#calls) ·
 [messages](#messages) · [samples](#samples) · [errors and the end](#errors-and-the-end) ·
@@ -42,12 +43,12 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
 - **Found** by `ml@helper`: `auto` takes a GPU build when one is installed and its hello reports a working GPU of its
   kind: the CUDA build (`moqui-ml-helper-cuda`, candle's), then the Vulkan build (`moqui-ml-helper-vulkan`, Burn's) for
   a GPU its hello says is not integrated, else `moqui-ml-helper`. With `ml@engine` `auto` (the default) the helper
-  runs each session on the engine its device needs, so the Vulkan build's CPU sessions are candle's (plans/ML-Helper.md
-  H7; a Vulkan build of protocol version 1, from before, is not taken); with `ml@engine` `candle` or `burn` only a
-  build whose GPU runs on that engine is taken (a Burn CUDA build packaged under the CUDA name serves `burn`; the Vulkan
-  build is never tried for candle, whose sessions would leave its GPU unused). Each is looked for beside the server's
-  executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same places; a path is used as
-  it is. The choice is made once for the engine, on a thread of its own, and said in the log.
+  runs each session on the engine its device needs, so the Vulkan build's CPU sessions are candle's
+  (plans/archive/ML-Helper.md H7; a Vulkan build of protocol version 1, from before, is not taken); with `ml@engine`
+  `candle` or `burn` only a build whose GPU runs on that engine is taken (a Burn CUDA build packaged under the CUDA name
+  serves `burn`; the Vulkan build is never tried for candle, whose sessions would leave its GPU unused). Each is looked
+  for beside the server's executable, then on the `PATH` (`moqui_helper::lookup`). A name is looked for in the same
+  places; a path is used as it is. The choice is made once for the engine, on a thread of its own, and said in the log.
 
 ## Framing
 
@@ -73,8 +74,8 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **The versions are 1 and 2** (each side speaks both). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`)
-  are optional on both sides. **Version 2** (H-7, plans/ML-Helper.md H7) is a helper that runs each session on its
-  device's engine when the configure's `per_device` says so (`ml@engine` `auto`), with a spec's `engine` and a
+  are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) is a helper that runs each session on
+  its device's engine when the configure's `per_device` says so (`ml@engine` `auto`), with a spec's `engine` and a
   device's `integrated`, all optional. At version 1 (a helper from before) the server takes `per_device` as off: every
   session on the configure's engine, a device's engine, GPU and a family's order as before H7, and `ml@helper` `auto`
   does not take a Vulkan helper of version 1 for `ml@engine` `auto` (it would run every session on candle). A helper

@@ -1,13 +1,13 @@
 # moqui-ml-meta
 
 What the built-in machine learning engine knows of its models and the machine, without the engine itself
-([ML-Helper](../../plans/ML-Helper.md) §2.1, H-3): no candle and no Burn, so the server can read them when the engine
-runs in a helper process. [moqui-ml](../moqui-ml/README.md) depends on it and re-exports each module at its old path
-(`moqui_ml::catalog`, `moqui_ml::store`, `moqui_ml::hardware`, `moqui_ml::device::DeviceKind`).
+([ML-Helper](../../plans/archive/ML-Helper.md) §2.1, H-3): no candle and no Burn, so the server can read them when the
+engine runs in a helper process. [moqui-ml](../moqui-ml/README.md) depends on it and re-exports each module at its old
+path (`moqui_ml::catalog`, `moqui_ml::store`, `moqui_ml::hardware`, `moqui_ml::device::DeviceKind`).
 
 - `src/catalog`: a component's `ml/catalog.json`, its models and their files at pinned revisions, a weight file's dtype
   rules, and the families a binding may name (`family`, `devices`, and `keeps_up_on`, the device classes a variant
-  keeps up on; plans/ML-Helper.md H-6, H7).
+  keeps up on; plans/archive/ML-Helper.md H-6, H7).
 - `src/store`: the models under `ml@models-location` in `hf download`'s layout, listed, verified, fetched through the
   host's `Fetch` (resumed, hash-checked) and removed; a model added by hand and its confirmed script; `need.rs`, a
   model's memory need from its safetensors headers (where a device holds the weights, `HeldOn`, is moqui-ml's to say,

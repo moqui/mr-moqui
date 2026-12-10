@@ -263,9 +263,9 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
     );
 }
 
-/// On a GPU a file counts at the dtype its script loads it at there (plans/ML-Helper.md H-6): the file's own, its
-/// rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16 on
-/// a GPU without it.
+/// On a GPU a file counts at the dtype its script loads it at there (plans/archive/ML-Helper.md H-6): the file's own,
+/// its rules' (an f16 asked loaded at f32, f32 on Burn's CUDA with none asked, a codec always at f32), and f32 for bf16
+/// on a GPU without it.
 #[test]
 fn a_gpu_need_counts_the_dtype_the_script_loads_at() {
     let scratch = Scratch::new("need-gpu");

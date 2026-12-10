@@ -13,8 +13,8 @@
  */
 
 //! Hardware detection (plans/archive/Machine-Learning.md §2.4): `moqui_ml_meta::hardware`, which has no candle
-//! (plans/ML-Helper.md §2.1), at its old path, with [`detect`] for this binary: what it was built with, and in a metal
-//! build the Metal device candle opens.
+//! (plans/archive/ML-Helper.md §2.1), at its old path, with [`detect`] for this binary: what it was built with, and in
+//! a metal build the Metal device candle opens.
 
 pub use moqui_ml_meta::hardware::*;
 

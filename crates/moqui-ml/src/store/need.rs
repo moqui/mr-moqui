@@ -13,7 +13,7 @@
  */
 
 //! What a model needs in memory: `moqui_ml_meta::store::need` (the weights' sizes from their files' headers), and
-//! where a device holds them, which needs the device opened (plans/ML-Helper.md §2.1).
+//! where a device holds them, which needs the device opened (plans/archive/ML-Helper.md §2.1).
 
 pub use moqui_ml_meta::store::need::*;
 

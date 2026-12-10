@@ -254,8 +254,8 @@ impl Limits {
     }
 }
 
-/// `calls/agent@local-legs` `auto`: what the built-in engine's helper's GPU serves (plans/ML-Helper.md H-6), with the
-/// agent's `chat` model when it is on that GPU; 1 on a CPU.
+/// `calls/agent@local-legs` `auto`: what the built-in engine's helper's GPU serves (plans/archive/ML-Helper.md H-6),
+/// with the agent's `chat` model when it is on that GPU; 1 on a CPU.
 #[cfg(feature = "ml")]
 fn auto_legs(chat: Option<&str>) -> usize {
     moqui_llm::local::engine::auto_legs(chat)

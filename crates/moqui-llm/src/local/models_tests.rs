@@ -74,7 +74,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     );
     assert!(defaults.engine_config().per_device);
     assert_eq!(defaults.isolation, Isolation::InProcess);
-    // the helper (plans/ML-Helper.md §2.1): auto, stopped 30 minutes after its last session and call
+    // the helper (plans/archive/ML-Helper.md §2.1): auto, stopped 30 minutes after its last session and call
     assert_eq!(defaults.helper, "auto");
     assert_eq!(
         defaults.helper_idle_exit(),

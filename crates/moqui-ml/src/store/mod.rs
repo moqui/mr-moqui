@@ -13,8 +13,8 @@
  */
 
 //! The model store (plans/archive/Machine-Learning.md §2.3): `moqui_ml_meta::store`, which has no candle
-//! (plans/ML-Helper.md §2.1), at its old path, with [`need`]'s functions that open a device to say where weights are
-//! held on it.
+//! (plans/archive/ML-Helper.md §2.1), at its old path, with [`need`]'s functions that open a device to say where
+//! weights are held on it.
 
 pub use moqui_ml_meta::store::*;
 

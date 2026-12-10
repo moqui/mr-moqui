@@ -152,7 +152,7 @@ The `.env` file is generated state, not configuration, so it stays in `/var/lib`
 - With the `ml` feature (the project apt repository's full feature set; in the archive track once candle's crates are
   packaged) `moqui` adds Depends: `moqui-ml-helper (= ${binary:Version})` (the server and its helper refuse each other
   across protocol versions, and the server warns about a helper of another build) and Suggests:
-  `moqui-ml-helper-cuda`, `moqui-ml-helper-vulkan` ([ML-Helper](ML-Helper.md), H1).
+  `moqui-ml-helper-cuda`, `moqui-ml-helper-vulkan` ([ML-Helper](archive/ML-Helper.md), H1).
 - `moqui-ml-helper` (Architecture: any): `/usr/bin/moqui-ml-helper`, the built-in engine's CPU program (candle), which
   the server starts beside its own binary or from the `PATH`. Depends: `${shlibs:Depends}` (libc only), `${misc:Depends}`.
 - `moqui-ml-helper-cuda` (Architecture: amd64 arm64; contrib, project apt repository only; not installed by default):

@@ -288,7 +288,7 @@ impl Voices for Bound {
 }
 
 /// `target` as a call's `LlmCall` row names it: with the model the call opened on the built-in engine (a family's
-/// variant, plans/ML-Helper.md H-6), else as bound.
+/// variant, plans/archive/ML-Helper.md H-6), else as bound.
 fn as_opened(target: &Target, opened: &Opened) -> Target {
     let mut target = target.clone();
     if let Some(model) = opened.model() {

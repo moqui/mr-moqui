@@ -269,7 +269,7 @@ pub(crate) fn parse_nvidia_smi(text: &str, cuda: bool) -> Vec<Gpu> {
 }
 
 /// The legs of live speech (a stream's session and a voice's) a GPU of `total` bytes serves at once by its compute: two
-/// per 16 GB, at least one (plans/ML-Helper.md §2.2: two kept up on a 16 GB RTX 5070 Ti; H-7 measures again).
+/// per 16 GB, at least one (plans/archive/ML-Helper.md §2.2: two kept up on a 16 GB RTX 5070 Ti; H-7 measures again).
 pub fn legs_per_gpu(total: u64) -> usize {
     const EIGHT_GIB: u64 = 8 << 30;
     usize::try_from(total.saturating_add(EIGHT_GIB / 2) / EIGHT_GIB)

@@ -33,8 +33,8 @@ fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// plans/ML-Helper.md H7: with `ml@engine` `auto` the Vulkan helper is tried too (its CPU sessions are candle's), for
-/// a discrete GPU; with `candle` it is not (its GPU would go unused).
+/// plans/archive/ML-Helper.md H7: with `ml@engine` `auto` the Vulkan helper is tried too (its CPU sessions are
+/// candle's), for a discrete GPU; with `candle` it is not (its GPU would go unused).
 #[test]
 fn auto_tries_the_vulkan_helper_for_auto_and_burn() {
     let names = |engine, per_device| {
@@ -66,9 +66,9 @@ fn auto_tries_the_vulkan_helper_for_auto_and_burn() {
     assert!(!has_gpu(&hello(Some(false)), DeviceKind::Cuda(0), true));
 }
 
-/// plans/ML-Helper.md H7: which GPU helper `auto` takes by its hello. With `ml@engine` `auto`, a Vulkan helper of a
-/// discrete GPU that runs each session on its device's engine; not one from before (protocol version 1), which would
-/// run every session on candle; an older CUDA helper, candle's, still. With `candle` or `burn`, a helper of that
+/// plans/archive/ML-Helper.md H7: which GPU helper `auto` takes by its hello. With `ml@engine` `auto`, a Vulkan helper
+/// of a discrete GPU that runs each session on its device's engine; not one from before (protocol version 1), which
+/// would run every session on candle; an older CUDA helper, candle's, still. With `candle` or `burn`, a helper of that
 /// engine.
 #[test]
 fn auto_takes_a_helper_by_its_hello() {

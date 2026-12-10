@@ -306,7 +306,8 @@ fn a_family_groups_variants_of_one_mode() {
     assert!(plain.keeps_up_on(Some("vulkan")) && plain.keeps_up_on(Some("cpu")));
 }
 
-/// `keeps_up_on` (plans/ML-Helper.md H3, H7): the device classes a variant keeps up on, as `dtype_on` names them.
+/// `keeps_up_on` (plans/archive/ML-Helper.md H3, H7): the device classes a variant keeps up on, as `dtype_on` names
+/// them.
 #[test]
 fn a_variant_names_the_device_classes_it_keeps_up_on() {
     let text = catalog(vec![

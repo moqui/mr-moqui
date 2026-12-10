@@ -406,8 +406,17 @@ branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved h
   [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
   by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
   keeps only the tiles once made.
-- **Moved to [ML-Helper](ML-Helper.md) on 2026-12-09** (H1 to H6): ASR's cheaper end of a turn, the live path on a
-  GPU with the 1.7B speech variants, the engine in helper binaries, and the gateway's cache key.
+- **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
+  helper, optional candle CUDA and Burn Vulkan ones), each session on its device's engine, the 1.7B speech models as
+  the GPU default, GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
+- **Burn's Vulkan against candle's CUDA on the same card.** On the RTX 5070 Ti, Qwen3-TTS 1.7B speaks at RTF 2.1
+  through Burn's Vulkan against 0.24 on candle's CUDA, and ASR 1.7B runs at 0.1 against 0.024: Burn's per-operation
+  dispatch on decode loops ([ML-Burn-Engine](ML-Burn-Engine.md) §5, BE8; Burn's main, BE10, moved the GPU work but
+  is host-bound). Live speech on AMD and Intel GPUs waits on it; until then their TTS runs on candle's CPU (ML-Helper
+  H7).
+- **The server's side of a helper's stream bounded.** The engine holds a call's chunks to 64 (a slow reader slows
+  the script), but the server's link queues each call's chunks without a bound; bounding it needs credit-based flow
+  control in the helper protocol ([Ml-Helper](../docs/interfaces/Ml-Helper.md)).
 - **Hardware detection on Windows** beyond logical cores and SIMD features (§2.4, M5a).
 - **Diarization**: several people around one microphone (D36); each leg is one speaker today.
 - **Captions in an end-to-end encrypted call**, made on each device from its own microphone and shared in the

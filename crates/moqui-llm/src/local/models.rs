@@ -80,7 +80,7 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
-    /// `ml@engine`: `auto` (the default: each session on the engine its device needs, plans/ML-Helper.md H7) is
+    /// `ml@engine`: `auto` (the default: each session on the engine its device needs, plans/archive/ML-Helper.md H7) is
     /// candle with `per_device`; `candle` or `burn` (plans/ML-Burn-Engine.md §2) every session on it.
     pub engine: Engine,
     /// `ml@engine` `auto`.
@@ -88,7 +88,7 @@ pub struct MlSettings {
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
-    /// (plans/ML-Helper.md §2.1).
+    /// (plans/archive/ML-Helper.md §2.1).
     pub helper: String,
     /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call; 0 never.
     pub helper_idle_exit_minutes: u64,
@@ -196,7 +196,7 @@ impl MlSettings {
                 .collect(),
             download,
             threads: usize::try_from(number("threads", 0)).unwrap_or(0),
-            // `auto` (0) is the helper's to compute from its device (plans/ML-Helper.md H-6)
+            // `auto` (0) is the helper's to compute from its device (plans/archive/ML-Helper.md H-6)
             max_concurrent: if text("max-concurrent").eq_ignore_ascii_case("auto") {
                 0
             } else {

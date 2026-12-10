@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The engine's types as they cross (plans/ML-Helper.md §2.1): mirrors of `moqui_ml::session`'s requests, responses,
-//! chunks and errors and of its engine's settings, model spec and open bounds, field for field, which `moqui_ml::wire`
-//! converts to and from. Samples (PCM in, speech frames and embeddings out) are left out of the JSON (`serde(skip)`)
-//! and cross as the frame's payload (`message::Envelope::to_frame`).
+//! The engine's types as they cross (plans/archive/ML-Helper.md §2.1): mirrors of `moqui_ml::session`'s requests,
+//! responses, chunks and errors and of its engine's settings, model spec and open bounds, field for field, which
+//! `moqui_ml::wire` converts to and from. Samples (PCM in, speech frames and embeddings out) are left out of the JSON
+//! (`serde(skip)`) and cross as the frame's payload (`message::Envelope::to_frame`).
 //!
 //! Enums are serde's externally tagged form (`{"embed": {...}}`), which reads without buffering: serde's internally
 //! tagged and untagged forms buffer numbers in a way serde_json's `arbitrary_precision` (on in mr-moqui's workspace)
@@ -221,8 +221,8 @@ pub struct Refusal {
     pub available: Option<u64>,
     pub limit: Option<u64>,
     pub held: u64,
-    /// The GPU it would load on, whose memory `need` is of (plans/ML-Helper.md H-6); absent on a CPU, and from a
-    /// helper before it.
+    /// The GPU it would load on, whose memory `need` is of (plans/archive/ML-Helper.md H-6); absent on a CPU, and from
+    /// a helper before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<Box<OnGpu>>,
 }
@@ -367,12 +367,12 @@ impl std::fmt::Display for TensorEngine {
     }
 }
 
-/// Which tensor engine a session runs on (`ml@engine`, plans/ML-Helper.md H7): with `per_device` (`auto`, the conf's
-/// default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are) in any
-/// build, Vulkan on Burn's, CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build with
-/// Burn's alone; `engine` where it has both); else (`candle`, `burn`) every session on `engine`, Burn's CPU being Flex.
-/// A model's own engine (`asked`: its row's `burn-cpu`) comes first. `auto` is resolved to a device first; here it
-/// answers `engine`.
+/// Which tensor engine a session runs on (`ml@engine`, plans/archive/ML-Helper.md H7): with `per_device` (`auto`, the
+/// conf's default) each session on the engine its device needs: the CPU on candle's (where q8_0's quantizing loads are)
+/// in any build, Vulkan on Burn's, CUDA and Metal on the engine this build runs them on (candle's, or Burn's in a build
+/// with Burn's alone; `engine` where it has both); else (`candle`, `burn`) every session on `engine`, Burn's CPU being
+/// Flex. A model's own engine (`asked`: its row's `burn-cpu`) comes first. `auto` is resolved to a device first; here
+/// it answers `engine`.
 pub fn session_engine(
     engine: TensorEngine,
     per_device: bool,
@@ -410,7 +410,7 @@ pub fn runs_gpu(engine: TensorEngine, kind: DeviceKind) -> bool {
 
 /// A model's device as its `LlmLocalModel` row names it: a device name ([`DeviceKind::parse`]), or one of Burn's named
 /// with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU; `burn-cuda`, `burn-metal`,
-/// with an ordinal as `cuda:1`), which asks for that engine whatever `ml@engine` says (plans/ML-Helper.md H7).
+/// with an ordinal as `cuda:1`), which asks for that engine whatever `ml@engine` says (plans/archive/ML-Helper.md H7).
 ///
 /// # Errors
 ///

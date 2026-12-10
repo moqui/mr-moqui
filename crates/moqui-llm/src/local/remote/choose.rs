@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which helper program runs the engine (`ml@helper`, plans/ML-Helper.md §2.1, H7): `auto` takes a GPU helper that is
-//! installed and whose hello reports a working GPU of its kind, CUDA first, then Vulkan, else the CPU helper. With
+//! Which helper program runs the engine (`ml@helper`, plans/archive/ML-Helper.md §2.1, H7): `auto` takes a GPU helper
+//! that is installed and whose hello reports a working GPU of its kind, CUDA first, then Vulkan, else the CPU helper.
+//! With
 //! `ml@engine` `auto` (each session on its device's engine) the Vulkan helper is taken for a discrete GPU, since its
 //! CPU sessions run on candle's CPU as the CPU helper's do (a Vulkan helper from before, protocol version 1, is not:
 //! it would run every session on candle, its GPU unused); with `candle` or `burn` only a helper whose GPU runs on that

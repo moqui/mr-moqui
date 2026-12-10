@@ -806,7 +806,7 @@ impl FromHost for Vec<Tensor> {
     }
 }
 
-/// What candle's CUDA kernels lack (plans/ML-Helper.md H-0): candle builds them for u8, u32, i64 and the floats, not for
+/// What candle's CUDA kernels lack (plans/archive/ML-Helper.md H-0): candle builds them for u8, u32, i64 and the floats, not for
 /// i32 or i16 (a reduction, a fill, a cast or an index over one is "named symbol not found"), and it refuses a launch
 /// over no elements ("invalid argument"). An operation with such an operand, all of its operands on one CUDA device,
 /// runs on candle's CPU over host copies ([`on_candle_host`]) and its result is moved back: an i32 or i16 tensor on

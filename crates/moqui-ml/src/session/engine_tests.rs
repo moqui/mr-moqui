@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Admission on a GPU (plans/ML-Helper.md H-6): the arithmetic on the engine's own state, with a GPU's placement made
-//! here (the GPU itself is the CUDA check at the end, opt-in).
+//! Admission on a GPU (plans/archive/ML-Helper.md H-6): the arithmetic on the engine's own state, with a GPU's
+//! placement made here (the GPU itself is the CUDA check at the end, opt-in).
 
 use super::*;
 

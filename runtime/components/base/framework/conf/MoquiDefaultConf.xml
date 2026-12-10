@@ -1343,7 +1343,7 @@
 
     <!-- The built-in engine (plans/archive/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md), the models of
         the local endpoint: each a catalog model of a component's ml/catalog.json, run in a helper process the server
-        starts at the first use and supervises (moqui-ml-helper, plans/ML-Helper.md §2.1). Read once at
+        starts at the first use and supervises (moqui-ml-helper, plans/archive/ML-Helper.md §2.1). Read once at
         boot. enabled false answers notBuiltIn for every local model. models-location is the store (relative to the
         runtime), model-roots a comma list of other directories a model may be added from by hand, which should hold
         model files and nothing else (an admin of the Built-in page sees the files there, and a model's script reads its
@@ -1356,7 +1356,7 @@
         session threads (auto: on a GPU helper two for each live leg it serves, two per 16 GB, and two more, at least
         4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
         idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
-        engine: auto by default, each session on the engine its device needs (plans/ML-Helper.md H7: the CPU on
+        engine: auto by default, each session on the engine its device needs (plans/archive/ML-Helper.md H7: the CPU on
         candle's, with its q8_0 loads, in any helper; Vulkan on Burn's; CUDA and Metal on the engine the helper runs
         them on), or candle or burn for every session (plans/ML-Burn-Engine.md; burn needs a helper built with the burn
         feature, and burn-cuda or burn-vulkan for its GPUs; its CPU is Flex). device is cpu, metal, cuda, vulkan or

@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Device names and build flags (plans/archive/Machine-Learning.md §2.1.4, `ml@device`; plans/ML-Helper.md §2.1): which
-//! device a caller asks for ([`DeviceKind`]) and what a binary was built with ([`BuiltWith`]). Opening a device is
+//! Device names and build flags (plans/archive/Machine-Learning.md §2.1.4, `ml@device`; plans/archive/ML-Helper.md
+//! §2.1): which device a caller asks for ([`DeviceKind`]) and what a binary was built with ([`BuiltWith`]). Opening a
+//! device is
 //! `moqui_ml::device`'s, which re-exports these.
 
 use std::fmt;
@@ -70,8 +71,8 @@ impl DeviceKind {
         }
     }
 
-    /// A model's device as its row names it (plans/ML-Helper.md H7): a name [`DeviceKind::parse`] reads, or one of
-    /// Burn's named with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU;
+    /// A model's device as its row names it (plans/archive/ML-Helper.md H7): a name [`DeviceKind::parse`] reads, or one
+    /// of Burn's named with its engine as the catalog's device classes are (`burn-cpu`, also `flex`: Burn's CPU;
     /// `burn-cuda`, `burn-metal`, with an ordinal as `cuda:1`), which asks for the `burn` engine (the second value).
     pub fn parse_with_engine(text: &str) -> Result<(Self, Option<&'static str>), DeviceError> {
         let trimmed = text.trim();

@@ -12,12 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A call's way back to its caller (plans/ML-Helper.md H-6): its events on a channel, with at most [`CHUNKS_QUEUED`]
-//! chunks (speech frames, tokens) waiting for the caller at once. A script's `onFrame` or `onToken` past that waits
-//! for the caller to take one, so a slow caller (the helper's writer behind a server reading slowly) slows the script
-//! rather than letting its frames pile up in memory; none is dropped. The wait asks the session's control every few
-//! milliseconds, so a stop, a close or the call's deadline still ends it, and a caller that let the call go ends it too.
-//! The answer itself (`Event::Done`) never waits.
+//! A call's way back to its caller (plans/archive/ML-Helper.md H-6): its events on a channel, with at most
+//! [`CHUNKS_QUEUED`] chunks (speech frames, tokens) waiting for the caller at once. A script's `onFrame` or `onToken`
+//! past that waits for the caller to take one, so a slow caller (the helper's writer behind a server reading slowly)
+//! slows the script rather than letting its frames pile up in memory; none is dropped. The wait asks the session's
+//! control every few milliseconds, so a stop, a close or the call's deadline still ends it, and a caller that let the
+//! call go ends it too. The answer itself (`Event::Done`) never waits.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvError, Sender};

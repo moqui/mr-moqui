@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A GGUF's metadata, read without the engine (plans/ML-Helper.md §2.1): the server sizes a chat model added by hand
-//! from it (plans/archive/Machine-Learning.md §2.11, "Adding one") while the engine runs in a helper. Only the
+//! A GGUF's metadata, read without the engine (plans/archive/ML-Helper.md §2.1): the server sizes a chat model added by
+//! hand from it (plans/archive/Machine-Learning.md §2.11, "Adding one") while the engine runs in a helper. Only the
 //! key/value header is read, each length bounded by the file's size, so a crafted file is refused rather than read
 //! past its end or into memory it does not have; the tensors are never read.
 

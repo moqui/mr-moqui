@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The built-in engine in a helper process (plans/ML-Helper.md §2.1, H1, H-4; docs/interfaces/Ml-Helper.md):
+//! The built-in engine in a helper process (plans/archive/ML-Helper.md §2.1, H1, H-4; docs/interfaces/Ml-Helper.md):
 //! [`RemoteEngine`] has the surface [`super::engine::BuiltIn`] used of moqui-ml's engine (open a session within its
 //! bounds, a session's calls streamed and stopped, a model's fit, what is loaded and waiting, unload, shut down), and
 //! runs the engine in `moqui-ml-helper`, over moqui-ml-proto's frames, supervised as the media helper is
@@ -288,7 +288,7 @@ impl RemoteEngine {
         )
     }
 
-    /// The engine a session on `kind` runs on in this helper (plans/ML-Helper.md H7; [`engine_on`]).
+    /// The engine a session on `kind` runs on in this helper (plans/archive/ML-Helper.md H7; [`engine_on`]).
     pub fn engine_on(&self, asked: Option<TensorEngine>, kind: DeviceKind) -> TensorEngine {
         engine_on(&self.inner.config, asked, kind, self.hello().as_ref())
     }
@@ -391,9 +391,9 @@ impl RemoteEngine {
         fit_unloaded(&self.inner.config, need, hardware::memory())
     }
 
-    /// How `spec` would fit now and where, with its budget (plans/ML-Helper.md H-6): the running helper's answer (on
-    /// the device it would load on, at the dtype it loads at there); a helper before `AskPlace` answers its fit
-    /// alone; with no helper running, the same check with nothing loaded against the GPU its last hello named (its
+    /// How `spec` would fit now and where, with its budget (plans/archive/ML-Helper.md H-6): the running helper's
+    /// answer (on the device it would load on, at the dtype it loads at there); a helper before `AskPlace` answers its
+    /// fit alone; with no helper running, the same check with nothing loaded against the GPU its last hello named (its
     /// free memory then), else this machine's memory. Never starts one.
     pub fn fit_report(&self, spec: &ModelSpec) -> FitReport {
         if let Some(Body::Placed(report)) = self.ask(Body::AskPlace {
@@ -806,7 +806,7 @@ pub struct EngineChoice {
 
 /// The engine a session on `kind` runs on, its model asking `asked` (a row's `burn-cpu`), with `config`'s `ml@engine`,
 /// in the helper whose hello is `hello` (none yet: as a build of no GPU): `moqui_ml_proto::types::session_engine`
-/// (plans/ML-Helper.md H7).
+/// (plans/archive/ML-Helper.md H7).
 pub fn engine_on(
     config: &EngineConfig,
     asked: Option<TensorEngine>,

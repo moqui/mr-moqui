@@ -13,8 +13,8 @@
  */
 
 //! The protocol between the server and a helper process that hosts the built-in machine learning engine
-//! (plans/ML-Helper.md §2.1, H-3): one `moqui_ml::session::Engine` per helper, many sessions over one connection (the
-//! helper's standard input and output).
+//! (plans/archive/ML-Helper.md §2.1, H-3): one `moqui_ml::session::Engine` per helper, many sessions over one
+//! connection (the helper's standard input and output).
 //!
 //! - [`frame`]: length-prefixed frames, each a JSON header and a raw binary payload, read and written over
 //!   `std::io::Read` and `Write` or fed as bytes arrive ([`frame::FrameDecoder`]). Not JSON lines: an 80 ms frame of
@@ -41,9 +41,9 @@ pub use message::{read_message, write_message, Body, Envelope, Hello};
 /// The exit code of a helper whose protocol versions do not meet the server's (every helper protocol's).
 pub use moqui_helper::proto::EXIT_VERSION;
 
-/// The protocol versions this side speaks, `(lowest, highest)`. Version 2 (plans/ML-Helper.md H7) runs each session
-/// on its device's engine when the configure says `per_device` ([`PER_DEVICE`]); a helper of version 1 runs every
-/// session on the configure's engine, as the server then takes it to.
+/// The protocol versions this side speaks, `(lowest, highest)`. Version 2 (plans/archive/ML-Helper.md H7) runs each
+/// session on its device's engine when the configure says `per_device` ([`PER_DEVICE`]); a helper of version 1 runs
+/// every session on the configure's engine, as the server then takes it to.
 pub const PROTOCOL: (u32, u32) = (1, 2);
 
 /// The first protocol version whose helper runs each session on its device's engine (`ml@engine` `auto`,

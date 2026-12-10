@@ -24,10 +24,10 @@
 //! (a tensor no script reads is counted too, and a script that holds its tensors otherwise is not seen); before a
 //! download it is the files' sizes, and marked as an estimate.
 //!
-//! On a GPU (plans/ML-Helper.md H-6) a file counts at the dtype its script loads it at there ([`LoadOn`]): the model's
-//! dtype through the file's rules (`FileLoad::dtype_for`: Qwen3-TTS's f16 at f32, and with none asked f32 on Burn's
-//! CUDA), else the file's own, or f32 for a bf16 file on a GPU that does not compute in bf16 (NVIDIA's Vulkan). A GGUF
-//! counts at its size, which is what candle's CUDA holds; Burn dequantizes one at load, which this does not see.
+//! On a GPU (plans/archive/ML-Helper.md H-6) a file counts at the dtype its script loads it at there ([`LoadOn`]): the
+//! model's dtype through the file's rules (`FileLoad::dtype_for`: Qwen3-TTS's f16 at f32, and with none asked f32 on
+//! Burn's CUDA), else the file's own, or f32 for a bf16 file on a GPU that does not compute in bf16 (NVIDIA's Vulkan).
+//! A GGUF counts at its size, which is what candle's CUDA holds; Burn dequantizes one at load, which this does not see.
 
 use std::collections::BTreeSet;
 use std::fs::File;

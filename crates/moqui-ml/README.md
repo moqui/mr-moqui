@@ -2,9 +2,9 @@
 
 The machine learning engine's native core ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.1, §2.1.1,
 phase M5): a tensor engine and the small set of native operations model scripts call through `ec.ml`. No framework
-dependency, so the server's engine helper ([moqui-ml-helper](../moqui-ml-helper/README.md), plans/ML-Helper.md H1), the
-desktop app and the Android app link it; the server itself does not. Functions take and give `tensor::Tensor`s with
-PyTorch's layouts and meaning; an `Error` names the operation, its operands' shapes and dtypes, and why.
+dependency, so the server's engine helper ([moqui-ml-helper](../moqui-ml-helper/README.md), plans/archive/ML-Helper.md
+H1), the desktop app and the Android app link it; the server itself does not. Functions take and give `tensor::Tensor`s
+with PyTorch's layouts and meaning; an `Error` names the operation, its operands' shapes and dtypes, and why.
 
 - `src/tensor`: the one tensor type the crate uses ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md) §2): `Tensor`,
   `DType`, `Device` and the shape vocabulary with candle's names and semantics, an engine enum of candle's arm and,
@@ -16,11 +16,11 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   writes a key/value cache's buffer in place, and a GGUF is dequantized at load.
 
 - `src/device.rs`: the engines (candle, burn) and their devices as built, and `session_device`, the device a session
-  opens on its device's engine (`ml@engine` `auto`, plans/ML-Helper.md H7: the CPU on candle's in any build) or on one
-  engine (`candle`, `burn`): on candle the CPU, Metal and
+  opens on its device's engine (`ml@engine` `auto`, plans/archive/ML-Helper.md H7: the CPU on candle's in any build) or
+  on one engine (`candle`, `burn`): on candle the CPU, Metal and
   CUDA (features `metal`, `cuda`, `accelerate`; never `mkl`), on Burn Flex, CUDA, Vulkan and Metal (features
   `burn`, `burn-cuda`, `burn-vulkan`, `burn-metal`); and `auto`. `gpu_memory`: a GPU's free and total memory for
-  admission (candle's CUDA and Metal by their own reading, Burn's GPUs estimated; plans/ML-Helper.md H-6).
+  admission (candle's CUDA and Metal by their own reading, Burn's GPUs estimated; plans/archive/ML-Helper.md H-6).
 - `src/weights`: safetensors (single, or sharded through `model.safetensors.index.json`) and GGUF into a `StateDict`
   (`get`, `prefix`, `has`, `keys`, `meta`, `matmul`). Floating point tensors load at f32 on the CPU unless a dtype is
   asked for; GGUF's quantized tensors stay quantized for `QMatMul`. A quantizing load (`quantize`, candle's CPU) reads
@@ -53,7 +53,7 @@ PyTorch's layouts and meaning; an `Error` names the operation, its operands' sha
   holds a model's weights (`held_on`), and `src/hardware.rs` this binary's `detect` (its build, and in a metal build the
   Metal device).
 - `src/wire.rs`: the session's and engine's types to and from the helper protocol's
-  ([moqui-ml-proto](../moqui-ml-proto/README.md), plans/ML-Helper.md §2.1).
+  ([moqui-ml-proto](../moqui-ml-proto/README.md), plans/archive/ML-Helper.md §2.1).
 - `src/js`: `ec.ml` and `ec.logger` on a model script's runtime.
 - `src/audio`: `rfft`/`irfft`, `stft`/`istft` (real and imaginary tensors), `hann_window`, `mel_filterbank` (HTK and
   Slaney), `mel_spectrogram` and `whisper_log_mel` (Qwen3-ASR's features).

@@ -14,8 +14,8 @@
 
 //! The built-in engine behind the `local` protocol (plans/archive/Machine-Learning.md §2.2, §2.3, §2.6; phase M5a):
 //! [`BuiltIn`] is the [`LocalEngine`] on the engine in its helper process ([`super::remote::RemoteEngine`],
-//! plans/ML-Helper.md H-4), and [`install`] registers it when the server starts. Reference: docs/ai/Built-In-Models.md,
-//! "The engine in the facade".
+//! plans/archive/ML-Helper.md H-4), and [`install`] registers it when the server starts. Reference:
+//! docs/ai/Built-In-Models.md, "The engine in the facade".
 //!
 //! - **A model on the local endpoint names a catalog id** (`LlmModel.providerModel`, conf `model@name`), such as
 //!   `qwen3-embedding-0.6b`: the entry of that id in the components' catalogs ([`super::models::Sources::catalog`]).
@@ -45,7 +45,7 @@
 //!   `settingsJson`, `contextLength` as the script's `max_tokens`, `device`, `dtype` (the memory need measured again at
 //!   it), and `idleUnloadMinutes`, which unloads an idle model sooner than `ml@idle-unload-minutes` ([`install`]'s
 //!   reaper looks every 30 s).
-//! - **A family** (plans/ML-Helper.md §2.2, H-6): a model on the local endpoint may name a catalog family
+//! - **A family** (plans/archive/ML-Helper.md §2.2, H-6): a model on the local endpoint may name a catalog family
 //!   (`qwen3-asr`) in place of a model's id. Each session resolves it from the helper's GPUs ([`family_order`]): with
 //!   a GPU, the variants meant for one (those for a GPU alone first) on it, each passed over when it does not fit the
 //!   GPU's memory and, when it does not open there ([`fallback_of`]: not fitting, the device failing, its load out of
@@ -421,7 +421,7 @@ pub struct BuiltIn {
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
 type AutoKey = (String, Option<u64>, Option<String>);
 
-/// What a family resolved to when a session of it last opened (plans/ML-Helper.md §2.2, H-6).
+/// What a family resolved to when a session of it last opened (plans/archive/ML-Helper.md §2.2, H-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
     /// The variant's catalog id.
@@ -435,10 +435,10 @@ pub struct Resolved {
 /// A family's variants in the order a session tries them, each with the device it opens on: with a GPU, the variants
 /// meant for a GPU, those for a GPU alone first, on it; then the variants meant for a CPU on the CPU (every variant when
 /// none is, so a family always has one there). A variant whose `keeps_up_on` leaves out a device's class (its engine
-/// there, `engine_of`, and its kind) is passed over on it (plans/ML-Helper.md H3, H7: Qwen3-TTS does not keep up on
-/// Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on the Vulkan helper, whose CPU is Flex),
-/// the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then on the
-/// CPU, as before `keeps_up_on`), said once in the log.
+/// there, `engine_of`, and its kind) is passed over on it (plans/archive/ML-Helper.md H3, H7: Qwen3-TTS does not keep
+/// up on Burn's Vulkan). When that leaves the family nothing (`ml@engine` `burn` on the Vulkan helper, whose CPU is
+/// Flex), the variants for a GPU alone are passed over and the rest kept in their order (the smaller on the GPU, then
+/// on the CPU, as before `keeps_up_on`), said once in the log.
 pub fn family_order<'a>(
     members: &[&'a CatalogEntry],
     gpu: Option<DeviceKind>,
@@ -466,7 +466,8 @@ pub fn family_order<'a>(
     if !kept.is_empty() || order.is_empty() {
         return kept;
     }
-    // nothing keeps up live here: not the biggest and slowest first, but the smaller variants (plans/ML-Helper.md H3)
+    // nothing keeps up live here: not the biggest and slowest first, but the smaller variants
+    // (plans/archive/ML-Helper.md H3)
     let mut classes: Vec<&str> = order.iter().filter_map(|(_, device)| class(*device)).collect();
     classes.dedup();
     let family = order[0].0.family.as_deref().unwrap_or(&order[0].0.id);
@@ -574,8 +575,8 @@ impl BuiltIn {
         }
     }
 
-    /// `calls/agent@local-legs` `auto` (plans/ML-Helper.md §2.2, H-6): on the helper's GPU, two legs per 16 GB of it
-    /// (`legs_per_gpu`), and no more than the GPU holds at the speech families' GPU variants and the call agent's
+    /// `calls/agent@local-legs` `auto` (plans/archive/ML-Helper.md §2.2, H-6): on the helper's GPU, two legs per 16 GB
+    /// of it (`legs_per_gpu`), and no more than the GPU holds at the speech families' GPU variants and the call agent's
     /// `chat` model when it is on that GPU (their weights once and each leg's working memory, within 90% of it); 1 on a
     /// CPU helper, or when no helper has said what it has within [`AUTO_WAIT`] (it is started for it when none has).
     /// Kept for the GPU and the chat model it was worked out for: a leg's start after the first does not wait for the
@@ -616,8 +617,8 @@ impl BuiltIn {
                 .find_map(|m| m.family.as_deref());
             let Some(family) = family else { continue };
             let members = self.catalog.family(family);
-            // the family's first choice here; one that keeps to the CPU (Qwen3-TTS on Burn's Vulkan, plans/ML-Helper.md
-            // H7) serves one leg in real time, as a CPU helper does
+            // the family's first choice here; one that keeps to the CPU (Qwen3-TTS on Burn's Vulkan,
+            // plans/archive/ML-Helper.md H7) serves one leg in real time, as a CPU helper does
             match family_order(&members, gpu.kind.known(), &engine_of).into_iter().next() {
                 Some((_, DeviceKind::Cpu)) => return 1,
                 Some((entry, device)) => {
@@ -767,8 +768,8 @@ impl BuiltIn {
         self.fit_report(name).map(|report| report.fit)
     }
 
-    /// The fit of model `name` now and where (plans/ML-Helper.md H-6): on the device it would load on, its need there
-    /// and that memory's free and total bytes. A family's is its variant's ([`BuiltIn::variant_of`]).
+    /// The fit of model `name` now and where (plans/archive/ML-Helper.md H-6): on the device it would load on, its need
+    /// there and that memory's free and total bytes. A family's is its variant's ([`BuiltIn::variant_of`]).
     pub fn fit_report(&self, name: &str) -> Option<ml::FitReport> {
         let spec = self.spec_named(name)?;
         Some(self.engine.fit_report(&spec))
@@ -1195,11 +1196,11 @@ impl BuiltIn {
         Ok(session)
     }
 
-    /// A session of family `model.name` (plans/ML-Helper.md §2.2, H-6): its variants tried in [`family_order`] on the
-    /// GPU the helper says it has, each on its row's own device when it names one ([`family_plan`]), each GPU variant
-    /// passed over when it would not fit the GPU's memory or does not open there ([`fallback_of`]: it does not fit,
-    /// the device fails to open, its load runs out of the GPU's memory), logged once per model; what it resolved to is
-    /// kept ([`BuiltIn::resolution`]). The last failure answers when none opens.
+    /// A session of family `model.name` (plans/archive/ML-Helper.md §2.2, H-6): its variants tried in [`family_order`]
+    /// on the GPU the helper says it has, each on its row's own device when it names one ([`family_plan`]), each GPU
+    /// variant passed over when it would not fit the GPU's memory or does not open there ([`fallback_of`]: it does not
+    /// fit, the device fails to open, its load runs out of the GPU's memory), logged once per model; what it resolved
+    /// to is kept ([`BuiltIn::resolution`]). The last failure answers when none opens.
     fn family_session(
         &self,
         model: &ModelConf,
@@ -1948,7 +1949,7 @@ pub(crate) fn device_of(row: &LocalModelRow) -> Result<Option<DeviceKind>, Strin
     row_device(row).map(|(device, _)| device)
 }
 
-/// A row's device and the engine it asks for (`burn-cpu`: Burn's Flex; plans/ML-Helper.md H7), as
+/// A row's device and the engine it asks for (`burn-cpu`: Burn's Flex; plans/archive/ML-Helper.md H7), as
 /// `moqui_ml_proto::types::parse_device` reads them.
 pub(crate) fn row_device(row: &LocalModelRow) -> Result<(Option<DeviceKind>, Option<ml::TensorEngine>), String> {
     let Some(text) = row.device.as_deref() else {

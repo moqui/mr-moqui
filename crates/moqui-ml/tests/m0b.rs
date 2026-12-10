@@ -39,9 +39,9 @@
 //!   Qwen3-TTS voice speaking at the same time (§2.7's concurrency target).
 //!
 //! The speech models are `MOQUI_ML_ASR_MODEL` and `MOQUI_ML_TTS_MODEL` (a directory of `runtime/models`, as the real
-//! tests take them: `qwen3-asr-1.7b`, `qwen3-tts-1.7b-customvoice`; plans/ML-Helper.md H-7), else the 0.6B ones, found
-//! in the nearest `runtime/models` above this crate (a worktree's tests find the main checkout's). On CUDA the reports
-//! add the GPU memory this process holds (`nvidia-smi`) after the first load and at the end.
+//! tests take them: `qwen3-asr-1.7b`, `qwen3-tts-1.7b-customvoice`; plans/archive/ML-Helper.md H-7), else the 0.6B
+//! ones, found in the nearest `runtime/models` above this crate (a worktree's tests find the main checkout's). On CUDA
+//! the reports add the GPU memory this process holds (`nvidia-smi`) after the first load and at the end.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

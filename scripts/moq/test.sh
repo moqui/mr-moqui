@@ -454,7 +454,8 @@ task_accept_all() {
         screen::generate::tests::every_screens_widgets_generate_the_same_on_both_engines
     # the voice agent on local: with the real speech models (plans/archive/Machine-Learning.md M6), and the assistant's
     # name heard through them (docs/ai/Assist.md); each skips without the models. A process each: the engine is
-    # registered once a process. The engine runs in the workspace's helper binary (plans/ML-Helper.md H-4), built first.
+    # registered once a process. The engine runs in the workspace's helper binary (plans/archive/ML-Helper.md H-4),
+    # built first.
     suite "the ML helper for the voice agent" cargo build -p moqui-ml-helper
     suite "the voice agent on local:" cargo test -p moqui-host --lib -- --ignored --nocapture --exact \
         rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models

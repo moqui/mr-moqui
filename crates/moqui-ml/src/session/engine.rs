@@ -31,9 +31,9 @@
 //!   will take, and `max_memory_mb` less what loaded models hold on the host. Idle sessions are unloaded to make room
 //!   when that makes it fit; if it would not fit with them gone, none is unloaded and it is refused with the numbers.
 //!   The free memory is read at admission, after any wait for a thread.
-//! - **On a GPU** (plans/ML-Helper.md H-6, closing plans/ML-Burn-Engine.md §7's open item) the weights and the working
-//!   memory are the GPU's: the need is measured at the dtype the script loads at there (the files' dtype rules, f32 for
-//!   bf16 on a GPU without it: [`crate::store::need::LoadOn`]) and checked against the GPU's free memory
+//! - **On a GPU** (plans/archive/ML-Helper.md H-6, closing plans/ML-Burn-Engine.md §7's open item) the weights and the
+//!   working memory are the GPU's: the need is measured at the dtype the script loads at there (the files' dtype rules,
+//!   f32 for bf16 on a GPU without it: [`crate::store::need::LoadOn`]) and checked against the GPU's free memory
 //!   ([`crate::device::gpu_memory`]) less what loads under way on it will take, while the host still covers the
 //!   session's working memory (its script's heap, staging). An idle session on the same GPU unloaded for room counts as
 //!   freed there. A GPU's weights do not count against `max_memory_mb`, which bounds the host.
@@ -109,8 +109,8 @@ pub struct EngineConfig {
     /// `ml@engine`: the tensor engine every session's device is of (plans/ML-Burn-Engine.md §2); with `per_device`,
     /// the one a GPU both engines run here is taken on.
     pub engine: crate::tensor::Engine,
-    /// `ml@engine` `auto` (plans/ML-Helper.md H7): each session on the engine its device needs, the CPU on candle's
-    /// whatever the build ([`device::session_device`]).
+    /// `ml@engine` `auto` (plans/archive/ML-Helper.md H7): each session on the engine its device needs, the CPU on
+    /// candle's whatever the build ([`device::session_device`]).
     pub per_device: bool,
     pub device: DeviceKind,
     pub isolation: Isolation,

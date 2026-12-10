@@ -1,8 +1,8 @@
 # The protocol between the server and a helper process that hosts the built-in machine learning engine
-# (plans/ML-Helper.md §2.1, H-3): the messages (the engine's requests, responses, streamed frames and tokens, errors,
-# the model spec and the engine's settings; a hello with the helper's devices, memory and version; status, logs and
-# cancels) and their framing, length-prefixed frames of a JSON header and a raw binary payload. No candle: the server
-# links it without the engine, and moqui-ml converts its own types to and from these (moqui_ml::wire).
+# (plans/archive/ML-Helper.md §2.1, H-3): the messages (the engine's requests, responses, streamed frames and tokens,
+# errors, the model spec and the engine's settings; a hello with the helper's devices, memory and version; status, logs
+# and cancels) and their framing, length-prefixed frames of a JSON header and a raw binary payload. No candle: the
+# server links it without the engine, and moqui-ml converts its own types to and from these (moqui_ml::wire).
 
 [package]
 name = "moqui-ml-proto"

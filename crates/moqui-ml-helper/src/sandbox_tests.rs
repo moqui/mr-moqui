@@ -104,8 +104,8 @@ fn a_burn_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// With `ml@engine` `auto` (plans/ML-Helper.md H7) the configure says candle with `per_device`, and a Vulkan helper's
-/// GPU sessions still run on Burn: it writes its kernel cache; a helper with no Burn GPU backend does not.
+/// With `ml@engine` `auto` (plans/archive/ML-Helper.md H7) the configure says candle with `per_device`, and a Vulkan
+/// helper's GPU sessions still run on Burn: it writes its kernel cache; a helper with no Burn GPU backend does not.
 #[test]
 fn an_auto_helper_with_a_burn_gpu_writes_its_kernel_cache() {
     let dir = scratch("auto");

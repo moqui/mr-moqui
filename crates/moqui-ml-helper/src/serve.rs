@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The helper's life (plans/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md): the hello and its answer, the configure,
-//! then the server's messages until its input ends.
+//! The helper's life (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md): the hello and its answer, the
+//! configure, then the server's messages until its input ends.
 //!
 //! - **Threads.** The calling thread reads the server's messages and never waits on a call. An open runs on a thread
 //!   of its own (it may wait in the engine's queue, or load a model); each open session has a thread that runs its

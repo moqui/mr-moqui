@@ -1,8 +1,8 @@
-# The built-in machine learning engine in a helper process (plans/ML-Helper.md §2.1, H1, H-4): one moqui-ml engine,
-# many sessions over its standard input and output in moqui-ml-proto's frames, so the server links no candle or Burn
-# and a crash, an out-of-memory or a GPU driver fault in the engine is the helper's. The server starts and supervises it
-# (moqui-llm's local::remote); desktop and Android keep the engine in their own process. A library (`serve`, which the
-# tests run in their own process) and the binary.
+# The built-in machine learning engine in a helper process (plans/archive/ML-Helper.md §2.1, H1, H-4): one moqui-ml
+# engine, many sessions over its standard input and output in moqui-ml-proto's frames, so the server links no candle or
+# Burn and a crash, an out-of-memory or a GPU driver fault in the engine is the helper's. The server starts and
+# supervises it (moqui-llm's local::remote); desktop and Android keep the engine in their own process. A library
+# (`serve`, which the tests run in their own process) and the binary.
 
 [package]
 name = "moqui-ml-helper"

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The helper's link, the protocol's [`Layer`] over moqui-helper's supervisor (plans/ML-Helper.md §2.1;
+//! The helper's link, the protocol's [`Layer`] over moqui-helper's supervisor (plans/archive/ML-Helper.md §2.1;
 //! docs/interfaces/Ml-Helper.md): its output framed as it is read and each message routed to the call it answers, its
 //! hello agreed and answered, its configure sent, its heartbeat (a status asked every [`super::HEARTBEAT`], hung after
 //! [`super::HEARTBEATS_MISSED`] in a row unanswered), and its end failing every call in flight.

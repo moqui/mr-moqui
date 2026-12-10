@@ -892,7 +892,8 @@ fn a_rows_device_or_dtype_keeps_the_models_quantize_in_its_need() {
     }
 }
 
-/// The scratch's catalog with a family of two speech variants (plans/ML-Helper.md H-6): `tiny-tts` for a CPU and a GPU,
+/// The scratch's catalog with a family of two speech variants (plans/archive/ML-Helper.md H-6): `tiny-tts` for a CPU
+/// and a GPU,
 /// `tiny-tts-gpu` for a GPU alone, both run by the tiny speech script.
 fn family_catalog(scratch: &Scratch) {
     family_catalog_of(scratch, &["tiny-tts", "tiny-tts-gpu"]);
@@ -1036,7 +1037,7 @@ fn on_candle(_: DeviceKind) -> ml::TensorEngine {
     ml::TensorEngine::Candle
 }
 
-/// `ml@engine auto` in a Vulkan helper (plans/ML-Helper.md H7): the GPU is Burn's, the CPU candle's.
+/// `ml@engine auto` in a Vulkan helper (plans/archive/ML-Helper.md H7): the GPU is Burn's, the CPU candle's.
 fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
     match kind {
         DeviceKind::Vulkan(_) => ml::TensorEngine::Burn,
@@ -1044,9 +1045,9 @@ fn on_vulkan_helper(kind: DeviceKind) -> ml::TensorEngine {
     }
 }
 
-/// The framework's speech families (plans/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on Burn's
-/// Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech goes to
-/// the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
+/// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on candle's CUDA the 1.7B variants first; on
+/// Burn's Vulkan, where Qwen3-TTS does not keep up (its variants keep up on candle's classes alone), text to speech
+/// goes to the 0.6B on candle's CPU while speech to text keeps the 1.7B on the GPU; with no GPU, the 0.6B on the CPU.
 #[test]
 fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1096,9 +1097,9 @@ fn a_family_passes_over_a_variant_on_an_engine_it_does_not_keep_up_on() {
     );
 }
 
-/// plans/ML-Helper.md H3: where no variant keeps up live (`ml@engine` `burn`, every device Burn's, Flex included: an
-/// existing Vulkan deployment's, or a Burn CUDA helper's), the family does not take its biggest and slowest first but
-/// its smaller variants as before `keeps_up_on`: the 0.6B on the GPU, then on the CPU.
+/// plans/archive/ML-Helper.md H3: where no variant keeps up live (`ml@engine` `burn`, every device Burn's, Flex
+/// included: an existing Vulkan deployment's, or a Burn CUDA helper's), the family does not take its biggest and
+/// slowest first but its smaller variants as before `keeps_up_on`: the 0.6B on the GPU, then on the CPU.
 #[test]
 fn a_family_that_keeps_up_nowhere_passes_over_its_variants_for_a_gpu_alone() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -27,7 +27,7 @@ use crate::tensor::{self, DType, Device, Tensor};
 
 use crate::error::{Error, Result};
 
-/// The device names and the build flags are moqui-ml-meta's, which has no candle (plans/ML-Helper.md §2.1).
+/// The device names and the build flags are moqui-ml-meta's, which has no candle (plans/archive/ML-Helper.md §2.1).
 pub use moqui_ml_meta::device::{BuiltWith, DeviceError, DeviceKind};
 
 /// What this binary was built with.
@@ -54,7 +54,8 @@ pub fn device(engine: Engine, kind: DeviceKind) -> Result<Device> {
     }
 }
 
-/// The device a session on `kind` opens (plans/ML-Helper.md H7): of `asked` when its model names an engine (a row's
+/// The device a session on `kind` opens (plans/archive/ML-Helper.md H7): of `asked` when its model names an engine (a
+/// row's
 /// `burn-cpu`); of `engine` alone unless `per_device` (`ml@engine` `candle` or `burn`); else (`auto`) of the engine its
 /// device needs (`moqui_ml_proto::types::session_engine`): the CPU on candle's, where q8_0's quantizing loads are,
 /// whatever this binary's other backends; a GPU on the engine this binary runs it on, `engine`'s first where both do;
@@ -285,7 +286,7 @@ pub fn set_kernel_cache(dir: &std::path::Path) {
     let _ = dir;
 }
 
-/// What a GPU has free now and in all, for admission (plans/ML-Helper.md H-6): candle's CUDA by its driver
+/// What a GPU has free now and in all, for admission (plans/archive/ML-Helper.md H-6): candle's CUDA by its driver
 /// (`cuMemGetInfo`, for the whole device, other processes' use included); candle's Metal by its working set
 /// (`recommendedMaxWorkingSetSize` less what the device has allocated; compiled only on macOS); Burn's GPUs, whose
 /// runtimes say nothing of the device's free memory, an estimate: what the system reported free when the helper looked

@@ -469,7 +469,7 @@ fn an_agent_leg_on_the_built_in_worker_hears_a_turn_and_answers_a_say() {
 /// is registered once a process):
 /// `cargo test -p moqui-host --lib -- --ignored --nocapture --exact rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models`.
 /// `MOQUI_ACCEPT_ASR_MODEL` and `MOQUI_ACCEPT_TTS_MODEL` bind others (a model's id or a family's, `qwen3-asr` and
-/// `qwen3-tts`: the 1.7B variants on a GPU, plans/ML-Helper.md H-7); what a family resolved to is printed.
+/// `qwen3-tts`: the 1.7B variants on a GPU, plans/archive/ML-Helper.md H-7); what a family resolved to is printed.
 #[cfg(feature = "ml")]
 #[test]
 #[ignore = "acceptance: needs runtime/models/qwen3-asr-0.6b and runtime/models/qwen3-tts-0.6b-customvoice"]

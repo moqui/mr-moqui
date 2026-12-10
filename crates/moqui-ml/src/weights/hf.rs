@@ -196,8 +196,8 @@ fn round_f32(v: f64) -> f64 {
 }
 
 /// The context a chat script runs a model with when nothing sets one, and a chat session's working memory from a
-/// GGUF's metadata: moqui-ml-meta's, which the server reads without the engine (plans/ML-Helper.md §2.1); the tests
-/// here check it against candle's own GGUF writer.
+/// GGUF's metadata: moqui-ml-meta's, which the server reads without the engine (plans/archive/ML-Helper.md §2.1); the
+/// tests here check it against candle's own GGUF writer.
 pub use moqui_ml_meta::store::gguf::{chat_working_bytes, DEFAULT_CHAT_CONTEXT};
 
 /// The tensors of a GGUF of a known architecture by transformers' names, llama's Q and K unpermuted; and the GGUF's

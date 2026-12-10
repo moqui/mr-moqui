@@ -221,7 +221,7 @@ fn valid_hand_id(id: &str) -> bool {
 
 /// A device name as a row gives it, read as the engine reads it (`DeviceKind::parse_with_engine`): `cpu`,
 /// `metal`, `metal:1`, `cuda`, `cuda:1`, `vulkan`, `vulkan:1`, `auto`, and Burn's named with its engine (`burn-cpu`,
-/// Flex; `burn-cuda`, `burn-metal`; plans/ML-Helper.md H7).
+/// Flex; `burn-cuda`, `burn-metal`; plans/archive/ML-Helper.md H7).
 fn valid_device(text: &str) -> bool {
     !text.trim().is_empty() && moqui_ml_meta::device::DeviceKind::parse_with_engine(text).is_ok()
 }
