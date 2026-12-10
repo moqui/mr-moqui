@@ -64,7 +64,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
-| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder) and `quantize: false` (loaded dense, without the settings' `quantize`). |
+| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"burn-cuda": "f32"}`; the classes are `cpu`, `cuda`, `metal` for candle and `burn-cpu`, `burn-cuda`, `vulkan`, `burn-metal` for Burn). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
 | `notice` | A publisher's request shown with the model (Kyutai's on its voices). |
@@ -73,6 +73,8 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
 | `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16) and, with none, f32 on Burn's CUDA (bf16 with TF32 drifts its speech). |
 | `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). |
+| `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
+| `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
 
 An entry that does not parse or check (an unknown field, a floating revision, a pickle, a path with `..`, a repeated id)
 is logged and skipped, and the others are kept. A file that is not JSON, or has no `models` array, is an error.
@@ -368,7 +370,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `models-location`, `model-roots` | The store (relative to the runtime, or absolute), and a comma list of other directories a model may be added from by hand. A model root holds model files and nothing else: the Built-in page lists and measures what is there, and a model's script may read any file in its model's directory. |
 | `download` | `ask`, `auto` or `never` (above). |
 | `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
-| `max-concurrent` | Session threads, busy or idle. |
+| `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
 | `engine` | The tensor engine: `candle`, the default, or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)), in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options of the helper, in no package, `burn-vulkan` (`moqui-ml-helper-vulkan`) the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). A helper not built with the engine named fails each session's open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
@@ -388,6 +390,18 @@ environment name, `moqui_conf__ml__download=auto`):
   what loads under way will take, and `max-memory-mb` less what loaded models hold. A need estimated before a download
   is measured again from the files. Idle models are unloaded to make room; a model that still does not fit is refused
   with the numbers. System's fit mark (fits, tight, too large) is the same check.
+- **On a GPU** (plans/ML-Helper.md H-6) the weights and the working memory are the GPU's, and admission checks them
+  against the GPU's free memory less what loads under way there will take, while the host's still covers the
+  session's working memory (its script's heap, staging); idle sessions on that GPU are unloaded for room first. The
+  need there is measured from the files at the dtype the script loads them at on that device (the files' dtype rules
+  above: Qwen3-TTS at f32 on Burn's CUDA and for an f16 asked, its codec always at f32; f32 for a bf16 file on NVIDIA's
+  Vulkan). The free memory is the device's own reading on candle's CUDA (`cuMemGetInfo`, the whole GPU, other
+  processes included) and Metal (`recommendedMaxWorkingSetSize` less what is allocated; written and compiled for macOS,
+  not measured on Linux); on Burn's GPUs, whose runtime does not say it, an estimate: what nvidia-smi or amdgpu's sysfs
+  reported free when the helper started, less what CubeCL's pools have reserved since. A load past it is refused
+  naming the GPU (`does not fit on cuda:0: it needs … ; … of cuda:0's memory is free`), not left to fail in the
+  driver. A GGUF counts at its size, which is what candle's CUDA holds; Burn dequantizes a GGUF at load, which the
+  figure does not see.
 - **Load at first use, shared, unloaded when idle.** A session whose caller lets it go stays loaded for the next caller
   of the same model, script and settings, and is unloaded after `idle-unload-minutes` or when its thread or memory is
   wanted.
@@ -482,7 +496,9 @@ catalogs, and start its helper at the first call; one that does not start is log
   component's `ml/` (the framework's first), and the files are those of the store's directory of that id. A component
   built into the binary (an embedded runtime) has its `ml/` copied out to the runtime's `tmp/ml-scripts/` first. A name
   in no catalog answers `notBuiltIn`; a model asked for a mode it does not have (classify on an embedder), `invalid`.
-  The model's `api-config` is its session's options, under each call's own (a voice, a task).
+  The model's `api-config` is its session's options, under each call's own (a voice, a task). A name may be a
+  family's ([Families](#families)). A model set to a device (its row's `device`, else `ml@device` other than `auto`)
+  that does not open is refused, naming the device and the setting; it does not move to another.
 - **Calls.** Each call opens a session for its caller (the user, else `system`: the key of the fair share), makes one
   request and lets the session go, so the model stays loaded for the next one. The call's deadline bounds its wait for
   a session thread (and is the session's timeout), and a cancel ends the wait or stops the request; a first load once
@@ -530,6 +546,29 @@ catalogs, and start its helper at the first call; one that does not start is log
   false, or an engine that failed to start, with why), `NOT_IN_CATALOG` or `NOT_DOWNLOADED` (naming `moqui models
   fetch`, or with `ml@download` `never` the directory to copy into).
 
+### Families
+
+A binding may name a catalog family in place of a model (`<model id="stt" endpoint="local" name="qwen3-asr"/>`;
+plans/ML-Helper.md §2.2, H-6). Each session resolves it from what the helper says of its GPUs (its hello, the helper
+started for it when none runs, within the call's bound) and admission:
+
+1. With a GPU the engine runs on (`ml@device` `auto`, or the GPU it names; none with `cpu`), the variants meant for a
+   GPU, those for a GPU alone (`devices: ["gpu"]`) first, each on that GPU: one whose need there passes the GPU's
+   memory is passed over, and one that does not open there (admission refuses it, the device does not open, or it
+   waited past the call's bound) gives way to the next. A device that does not open skips the family's other GPU
+   variants.
+2. Then the variants meant for a CPU, on the CPU (every variant, when none is).
+
+A variant not downloaded is passed over (with `ml@download` `auto` its fetch starts); a family none of whose variants
+opens answers the last error. A fallback is logged once per model. What the family resolved to when a session last
+opened (the variant, its device, and why it fell back) is kept: the Built-in page shows it beside the variant, the
+`LlmCall` rows name the variant as `providerModel`, and a family's status, mode, voices and chat take that variant
+(before any session, the first for a CPU). `moqui models list` says what a family would open here with nothing loaded.
+A family's settings are its variants' own rows.
+
+The framework's families: `qwen3-asr` (`qwen3-asr-0.6b`) and `qwen3-tts` (`qwen3-tts-0.6b-customvoice`), each `cpu`
+and `gpu` until H-7 adds the 1.7B variants for a GPU (`devices: ["gpu"]`), which a GPU will then prefer.
+
 ### Text to speech: the `speak` binding
 
 `speak` is the text to speech feature (plans §2.6; `crates/moqui-llm/src/speak.rs`). Bound to a built-in `tts` model
@@ -571,7 +610,9 @@ transcription (each turn streamed 100 ms at a time and finished at the turn's en
 sentence by sentence; an endpoint model works too (a turn is sent whole at its end). Each leg has a session thread, a
 hearing thread and a speaking thread; no model call runs on a media thread or the service pool, and the session's end
 cancels them at their next step. A turn's stream holds one of the engine's places (`moqui_llm::local::permit`) for the
-turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default). Each sentence and turn is
+turn, as one long call; a node runs at most `calls/agent@local-legs` legs (1 by default; `auto`: on the helper's GPU
+two per 16 GB of it, and no more than its memory holds at the speech families' GPU variants, their weights once and
+each leg's working memory within 90% of it; 1 on a CPU helper or before a helper says what it has within 10 s). Each sentence and turn is
 an `LlmCall` counted against the leg's principal (the agent user, else the call's host), whose quota is checked at the
 start and before each say and turn. A say waits between sentences while more than 10 s of its audio has not played.
 The worker's turns use the level gate of captions (`rtc/voice.rs`), and its mouth shapes come from the audio's energy.
@@ -596,7 +637,7 @@ server reads them):
 
 | Command | |
 | --- | --- |
-| `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; then the store's directories no catalog lists. |
+| `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; each family with its variants' devices and what a binding of it would open here with nothing loaded (on the GPU the helper `ml@helper` chooses reports, else the CPU); then the store's directories no catalog lists. |
 | `moqui models fetch <id>` | Shows the licence, attribution and any notice, then downloads with its progress; resumes a stopped download. Refused while `ml@download` is `never`. |
 | `moqui models verify [--remove] [<id>]` | Checks the files of one model, or of every model with files here, by size and SHA-256, and reports what does not match; nothing is changed. With `--remove` a file that does not match is removed. |
 | `moqui models remove <id>` | Removes the model's directory. |
@@ -629,9 +670,12 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   need `ML_MODEL_ADMIN`: they change what is on the server's disk, or let a script brought with a model run, which
   chooses code the server runs. It is sealed (only a holder grants it) and seeded on `ADMIN_ADV`, as `CONF_EDIT` is.
   Without it the page shows Add from disk and Download disabled, saying why.
-- **The fit mark** is the engine's admission check (§2.1.4, `Engine::fit`) against this machine now: fits, tight (more
-  than 80% of what is free, or only once other models are unloaded) or too large (more than the machine or
-  `ml@max-memory-mb` has). With the engine off it is the same check with nothing loaded.
+- **The fit mark** is the engine's admission check (§2.1.4, `Engine::fit_spec`) against this machine now: fits, tight
+  (more than 80% of what is free, or only once other models are unloaded) or too large (more than the machine, the
+  GPU or `ml@max-memory-mb` has), with its budget beside it: where it would load and what it needs there at the dtype
+  it loads at, and what is free (`on cuda:0: needs 4.3 GiB, 14.9 GiB of 15.9 GiB free`, or `in memory: …`). The
+  running helper answers it; with none running it is the same check with nothing loaded, on the GPU the helper's last
+  hello named, else the host's memory. A family's variant shows its family and where its sessions last opened.
 - **Download** starts the engine's background fetch (the path `ml@download` `auto` uses), whatever `ml@download` but
   `never`; a failed one is forgotten and tried at once. Refresh the page to see its progress.
 - **Remove** unloads the model and deletes a catalog model's files (its settings stay); it is refused while the model
