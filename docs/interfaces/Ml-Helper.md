@@ -68,8 +68,8 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
 - **The version is 1.** A new device or engine name reads (kept as it came, passed over by a server that does not know
-  it); a changed message is a new version. Fields and messages added since (H-6: `ask_place`/`placed`, a device's
-  `bf16`, an admission refusal's `gpu`) are optional on both sides, so a helper and a server of version 1 from before
+  it); a changed message is a new version. Fields and messages added since (H-6: `ask_place`/`placed` and its `note`, a
+  device's `bf16`, an admission refusal's `gpu`) are optional on both sides, so a helper and a server of version 1 from before
   them still speak.
 
 ## Calls
@@ -86,8 +86,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **`close`** lets the session go: what it runs is stopped, a call it has not started answers `failed` closed, and the
   engine keeps the model loaded for the next caller.
 - **`ask_fit`** (a model, its need) answers `fit`; **`ask_place`** (a model's spec) answers `placed`: the fit on the
-  device the spec would load on, its need there at the dtype it loads at, and that memory's free and total (a helper
-  before it answers `error`, and the server asks `ask_fit`); **`unload`** (a model) answers `unloaded` with how many
+  device the spec would load on, its need there at the dtype it loads at, and that memory's free and total, with a
+  `note` of what those figures do not see on one of Burn's GPUs (an estimate blind to other programs since the helper
+  started, or no free figure at all) (a helper before it answers `error`, and the server asks `ask_fit`); **`unload`** (a model) answers `unloaded` with how many
   sessions went; **`ask_status`** answers `status` (the models loaded, the callers waiting by mode, the memory, the
   devices, each GPU's free memory measured again).
 - **A stream is bounded end to end in the helper**: a script's frames and tokens wait for its session's thread at most
@@ -111,7 +112,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 | `cancel` (`ask`) | server | the call it stops |
 | `close` | server | the session |
 | `ask_fit` → `fit` | server → helper | model, need → `fits`, `tight`, `too-large` |
-| `ask_place` → `placed` | server → helper | spec → fit, device, need, free, total |
+| `ask_place` → `placed` | server → helper | spec → fit, device, need, free, total, note |
 | `unload` → `unloaded` | server → helper | model → sessions unloaded |
 | `ask_status` → `status` | server → helper | loaded, queued, memory, devices |
 | `log` | helper | a model script's `ec.logger` line: level, model, text |

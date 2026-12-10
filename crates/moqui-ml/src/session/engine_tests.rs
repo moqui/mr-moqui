@@ -20,6 +20,13 @@ use super::*;
 const GIB: u64 = 1 << 30;
 
 fn engine_with(host_available: u64) -> Engine {
+    engine_on(host_available, &Arc::new(AtomicU64::new(0)))
+}
+
+/// An engine whose host has `host_available` free, and whose GPUs (any device it reads) have `gpu_free` of 16 GiB free
+/// as the test sets it.
+fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
+    let gpu_free = Arc::clone(gpu_free);
     let config = EngineConfig {
         max_concurrent: 4,
         threads: 2,
@@ -32,12 +39,23 @@ fn engine_with(host_available: u64) -> Engine {
             total_bytes: Some(64 * GIB),
             available_bytes: Some(host_available),
         }),
+        device_memory: Arc::new(move |_| {
+            Some(Memory {
+                total_bytes: Some(16 * GIB),
+                available_bytes: Some(gpu_free.load(Ordering::SeqCst)),
+            })
+        }),
         ..EngineHooks::default()
     };
     Engine::new(config, hooks)
 }
 
-fn on_gpu(gpu: &str, weights: u64, working: u64, free: u64) -> Placement {
+/// The device admission reads a GPU's memory of: the test's hook answers for any.
+fn any_device() -> Device {
+    device::device(crate::tensor::Engine::Candle, DeviceKind::Cpu).expect("the CPU opens")
+}
+
+fn on_gpu(gpu: &str, weights: u64, working: u64) -> Placement {
     Placement {
         gpu: Some(gpu.to_string()),
         need: Need {
@@ -45,7 +63,13 @@ fn on_gpu(gpu: &str, weights: u64, working: u64, free: u64) -> Placement {
             working_bytes: working,
             exact: true,
         },
-        free: Some(free),
+    }
+}
+
+fn on_cpu(weights: u64, working: u64) -> Placement {
+    Placement {
+        gpu: None,
+        need: need(weights, working),
     }
 }
 
@@ -89,11 +113,13 @@ fn need(weights: u64, working: u64) -> Need {
 /// the GPU is charged the whole need and the host the working memory.
 #[test]
 fn a_gpu_load_is_checked_against_the_gpus_free_memory() {
-    let engine = engine_with(60 * GIB);
+    let free = Arc::new(AtomicU64::new(2 * GIB));
+    let engine = engine_on(60 * GIB, &free);
+    let device = any_device();
     let mut st = engine.inner.lock();
     let refused = engine
         .inner
-        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB, 2 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB), &device, "tts")
         .expect_err("past the GPU's free memory");
     assert_eq!(
         refused.gpu.as_deref(),
@@ -109,9 +135,10 @@ fn a_gpu_load_is_checked_against_the_gpus_free_memory() {
     );
     assert!(text.contains("2048.0 MiB of cuda:0's memory is free"), "{text}");
     assert!(text.contains("of the host's memory is available"), "{text}");
+    free.store(8 * GIB, Ordering::SeqCst);
     let charged = engine
         .inner
-        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB, 8 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB), &device, "tts")
         .expect("fits the GPU");
     assert_eq!(
         charged,
@@ -120,11 +147,11 @@ fn a_gpu_load_is_checked_against_the_gpus_free_memory() {
     );
     // the host still covers the working memory
     drop(st);
-    let short = engine_with(GIB / 2);
+    let short = engine_on(GIB / 2, &free);
     let mut st = short.inner.lock();
     let refused = short
         .inner
-        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB, 8 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB), &device, "tts")
         .expect_err("the host is short of the working memory");
     assert_eq!(refused.available, Some(GIB / 2));
 }
@@ -133,27 +160,30 @@ fn a_gpu_load_is_checked_against_the_gpus_free_memory() {
 /// as freed there, one on another GPU is left loaded.
 #[test]
 fn loads_under_way_and_idle_sessions_on_the_gpu_count() {
-    let engine = engine_with(60 * GIB);
+    let free = Arc::new(AtomicU64::new(8 * GIB));
+    let engine = engine_on(60 * GIB, &free);
+    let device = any_device();
     let mut st = engine.inner.lock();
     st.slots.push(slot(1, "asr", Some("cuda:0"), need(4 * GIB, GIB), true));
     let refused = engine
         .inner
-        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB, 8 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB), &device, "tts")
         .expect_err("5 GiB of the 8 is the load under way's");
     assert_eq!(refused.gpu.and_then(|gpu| gpu.available), Some(3 * GIB));
     // the same load on the other GPU is not counted there
     assert!(engine
         .inner
-        .admit(&mut st, &on_gpu("cuda:1", 3 * GIB, GIB, 8 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:1", 3 * GIB, GIB), &device, "tts")
         .is_ok());
     st.slots.clear();
     st.slots
         .push(slot(2, "other-gpu", Some("cuda:1"), need(6 * GIB, GIB), false));
     st.slots
         .push(slot(3, "embed", Some("cuda:0"), need(2 * GIB, GIB), false));
+    free.store(2 * GIB, Ordering::SeqCst);
     let charged = engine
         .inner
-        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB, 2 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB), &device, "tts")
         .expect("room made on cuda:0");
     assert_eq!(charged.1, 4 * GIB);
     let left: Vec<&str> = st.slots.iter().map(|s| s.model.as_str()).collect();
@@ -163,9 +193,134 @@ fn loads_under_way_and_idle_sessions_on_the_gpu_count() {
     st.slots[1].busy = true;
     let charged = engine
         .inner
-        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB, 2 * GIB), "tts")
+        .admit(&mut st, &on_gpu("cuda:0", 3 * GIB, GIB), &device, "tts")
         .expect("its weights are there");
     assert_eq!(charged, (GIB, GIB));
+}
+
+/// The GPU's free memory is read at admission, not when the open placed the model: a load that finished while this
+/// open waited for a thread has taken what was free, and the open is refused, not admitted against memory gone.
+#[test]
+fn the_gpus_memory_is_read_at_admission_not_at_placement() {
+    let free = Arc::new(AtomicU64::new(8 * GIB));
+    let engine = engine_on(60 * GIB, &free);
+    let device = any_device();
+    let place = on_gpu("cuda:0", 3 * GIB, GIB);
+    let mut st = engine.inner.lock();
+    // another model loaded meanwhile (outside this engine, or its load finished): 1 GiB is left
+    free.store(GIB, Ordering::SeqCst);
+    let refused = engine
+        .inner
+        .admit(&mut st, &place, &device, "tts")
+        .expect_err("the memory is gone");
+    assert_eq!(refused.gpu.and_then(|gpu| gpu.available), Some(GIB));
+    assert!(st.slots.is_empty());
+    free.store(8 * GIB, Ordering::SeqCst);
+    assert!(engine.inner.admit(&mut st, &place, &device, "tts").is_ok());
+}
+
+/// An idle session is unloaded only when unloading the idle sessions makes the load fit: a load too large for the GPU
+/// even with them gone leaves them loaded (a chat model kept warm is not evicted for a variant that falls back anyway).
+#[test]
+fn idle_sessions_are_unloaded_only_when_that_makes_room() {
+    let free = Arc::new(AtomicU64::new(2 * GIB));
+    let engine = engine_on(60 * GIB, &free);
+    let device = any_device();
+    let mut st = engine.inner.lock();
+    st.slots
+        .push(slot(1, "chat", Some("cuda:0"), need(3 * GIB, GIB), false));
+    st.slots
+        .push(slot(2, "embed", Some("cuda:0"), need(GIB, GIB / 2), false));
+    // 2 GiB free and 5.5 GiB the idle sessions would free: 7.5 GiB, short of the 8 GiB asked
+    let refused = engine
+        .inner
+        .admit(&mut st, &on_gpu("cuda:0", 6 * GIB, 2 * GIB), &device, "large")
+        .expect_err("does not fit even with the idle sessions gone");
+    assert_eq!(refused.gpu.and_then(|gpu| gpu.available), Some(2 * GIB));
+    assert_eq!(st.slots.len(), 2, "nothing unloaded");
+    // 7 GiB fits once both go; the least recently used goes first, and only as many as it takes
+    if let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(60)) {
+        st.slots[0].last_used = earlier;
+    }
+    let charged = engine
+        .inner
+        .admit(&mut st, &on_gpu("cuda:0", 4 * GIB, GIB), &device, "medium")
+        .expect("fits with the chat model gone");
+    assert_eq!(charged.1, 5 * GIB);
+    let left: Vec<&str> = st.slots.iter().map(|s| s.model.as_str()).collect();
+    assert_eq!(left, ["embed"], "the embedder was not needed gone");
+    // on the host, under ml@max-memory-mb, the same
+    drop(st);
+    let capped = Engine::new(
+        EngineConfig {
+            max_memory_mb: 4 * 1024,
+            device: DeviceKind::Cpu,
+            threads: 2,
+            idle_unload_minutes: 0,
+            ..EngineConfig::default()
+        },
+        EngineHooks {
+            memory: Arc::new(|| Memory {
+                total_bytes: Some(64 * GIB),
+                available_bytes: Some(60 * GIB),
+            }),
+            ..EngineHooks::default()
+        },
+    );
+    let mut st = capped.inner.lock();
+    st.slots.push(slot(3, "idle", None, need(GIB, GIB), false));
+    assert!(capped
+        .inner
+        .admit(&mut st, &on_cpu(3 * GIB, 2 * GIB), &device, "big")
+        .is_err());
+    assert_eq!(st.slots.len(), 1, "5 GiB is past the 4 allowed with it gone too");
+    assert!(capped
+        .inner
+        .admit(&mut st, &on_cpu(2 * GIB, GIB), &device, "fits")
+        .is_ok());
+    assert!(st.slots.is_empty(), "unloaded for the 3 GiB that fits without it");
+}
+
+/// `ml@max-memory-mb` bounds the host: a GPU session's weights are the GPU's and do not count against it.
+#[test]
+fn the_memory_cap_counts_the_hosts_part_alone() {
+    let free = Arc::new(AtomicU64::new(15 * GIB));
+    let engine = Engine::new(
+        EngineConfig {
+            max_memory_mb: 3 * 1024,
+            device: DeviceKind::Cpu,
+            threads: 2,
+            idle_unload_minutes: 0,
+            ..EngineConfig::default()
+        },
+        EngineHooks {
+            memory: Arc::new(|| Memory {
+                total_bytes: Some(64 * GIB),
+                available_bytes: Some(60 * GIB),
+            }),
+            device_memory: {
+                let free = Arc::clone(&free);
+                Arc::new(move |_| {
+                    Some(Memory {
+                        total_bytes: Some(16 * GIB),
+                        available_bytes: Some(free.load(Ordering::SeqCst)),
+                    })
+                })
+            },
+            ..EngineHooks::default()
+        },
+    );
+    let device = any_device();
+    let mut st = engine.inner.lock();
+    let mut held = slot(1, "chat", Some("cuda:0"), need(6 * GIB, GIB), true);
+    held.busy = true;
+    st.slots.push(held);
+    assert_eq!(st.host_held(), GIB, "its working memory alone");
+    let charged = engine
+        .inner
+        .admit(&mut st, &on_gpu("cuda:0", 4 * GIB, GIB), &device, "tts")
+        .expect("1 + 1 GiB of the host's 3");
+    assert_eq!(charged, (GIB, 5 * GIB));
 }
 
 /// `auto` of the legs and the session threads: two legs per 16 GB of a GPU, their sessions and two more.

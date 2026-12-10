@@ -371,7 +371,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `download` | `ask`, `auto` or `never` (above). |
 | `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
-| `max-memory-mb` | What loaded models may hold in all; 0 is no limit beyond the free memory. |
+| `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
 | `engine` | The tensor engine: `candle`, the default, or `burn` ([ML-Burn-Engine](../../plans/ML-Burn-Engine.md)), in a helper built with the `burn` feature (Flex, Burn's CPU backend), and `burn-cuda`, `burn-vulkan` or `burn-metal` for its GPUs: build options of the helper, in no package, `burn-vulkan` (`moqui-ml-helper-vulkan`) the one recommended, for AMD and Intel GPUs ([A Burn build](../Build-Test.md#a-burn-build)). A helper not built with the engine named fails each session's open, saying so. One binary runs a script on either. On Burn a GGUF is dequantized at load (to bfloat16 or float16 on a GPU, float32 on the CPU): Burn has no multiply of GGUF's quantized blocks. |
 | `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default. On candle: CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else the CPU, as in the Linux packages CI builds (D19); set `cpu` to keep a Mac's models off the GPU. On Burn: CUDA in a `burn-cuda` build (its kernels compiled at run time, so not tied to the build machine's GPU; the build needs the CUDA toolkit's `nvcc` on the `PATH`), else Vulkan's discrete GPU in a `burn-vulkan` build (an integrated GPU only by name: `vulkan` is the first discrete GPU, else the integrated one), else Metal in a `burn-metal` build (macOS; CubeCL's MSL through wgpu, with float16 and bfloat16 but no float64; `metal:0` alone), else Flex, which `cpu` names there. `vulkan` is Burn's alone; `cuda:1` and `vulkan:1` name another GPU. |
@@ -388,8 +388,9 @@ environment name, `moqui_conf__ml__download=auto`):
   at the file's dtype, a tied output head at both; plus its working memory; only the working memory when the same weights at the same dtype and device are already
   loaded, since the weight cache shares them for as long as a session of them is loaded) against the free memory less
   what loads under way will take, and `max-memory-mb` less what loaded models hold. A need estimated before a download
-  is measured again from the files. Idle models are unloaded to make room; a model that still does not fit is refused
-  with the numbers. System's fit mark (fits, tight, too large) is the same check.
+  is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
+  models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
+  the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
 - **On a GPU** (plans/ML-Helper.md H-6) the weights and the working memory are the GPU's, and admission checks them
   against the GPU's free memory less what loads under way there will take, while the host's still covers the
   session's working memory (its script's heap, staging); idle sessions on that GPU are unloaded for room first. The
@@ -398,7 +399,9 @@ environment name, `moqui_conf__ml__download=auto`):
   Vulkan). The free memory is the device's own reading on candle's CUDA (`cuMemGetInfo`, the whole GPU, other
   processes included) and Metal (`recommendedMaxWorkingSetSize` less what is allocated; written and compiled for macOS,
   not measured on Linux); on Burn's GPUs, whose runtime does not say it, an estimate: what nvidia-smi or amdgpu's sysfs
-  reported free when the helper started, less what CubeCL's pools have reserved since. A load past it is refused
+  reported free when the helper started, less what CubeCL's pools have reserved since, blind to other programs' use
+  of the GPU since then (the fit mark's text says so); where the system reported none, the GPU's memory is not
+  checked, which the helper logs once and the fit mark's text says. A load past it is refused
   naming the GPU (`does not fit on cuda:0: it needs … ; … of cuda:0's memory is free`), not left to fail in the
   driver. A GGUF counts at its size, which is what candle's CUDA holds; Burn dequantizes a GGUF at load, which the
   figure does not see.

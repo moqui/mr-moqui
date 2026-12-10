@@ -55,8 +55,8 @@ use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
 use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status};
 use moqui_ml_proto::types::{
-    Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel, Mode, ModelSpec, Request, Response,
-    SessionError, TensorEngine,
+    burn_gpu_note, Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel, Mode, ModelSpec, Request,
+    Response, SessionError, TensorEngine,
 };
 use serde_json::Value as Json;
 
@@ -406,6 +406,7 @@ impl RemoteEngine {
                 need: spec.need,
                 free: memory.available_bytes,
                 total: memory.total_bytes,
+                note: None,
             };
         }
         let hello = self.hello();
@@ -421,6 +422,7 @@ impl RemoteEngine {
                 need: spec.need,
                 free: memory.available_bytes,
                 total: memory.total_bytes,
+                note: None,
             },
         }
     }
@@ -849,6 +851,7 @@ fn fit_on_gpu(config: &EngineConfig, spec: &ModelSpec, gpu: &DeviceInfo, memory:
         need,
         free: gpu.free_bytes,
         total: gpu.total_bytes,
+        note: (config.engine == TensorEngine::Burn).then(|| burn_gpu_note(gpu.free_bytes.is_some())),
     }
 }
 

@@ -92,6 +92,7 @@ impl Here {
             need,
             free: memory.available_bytes,
             total: memory.total_bytes,
+            note: None,
         })
     }
 
@@ -148,7 +149,11 @@ fn fit_fields(report: Option<&FitReport>) -> [(&'static str, Value); 4] {
             (Some(free), None) => format!(", {} free", size_text(free)),
             _ => String::new(),
         };
-        format!("{place}: needs {}{free}", size_text(report.need.total()))
+        let note = report
+            .note
+            .as_ref()
+            .map_or_else(String::new, |note| format!(" ({note})"));
+        format!("{place}: needs {}{free}{note}", size_text(report.need.total()))
     });
     let (key, label, color) = match report.map(|report| report.fit) {
         Some(Fit::Fits) => ("fits", "Fits", "positive"),

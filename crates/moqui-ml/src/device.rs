@@ -265,7 +265,15 @@ pub fn gpu_memory(device: &Device) -> Option<crate::hardware::Memory> {
             .as_burn()
             .memory_pool_usage()
             .map_or(0, |usage| usage.bytes_reserved);
-        let reported = *reported().get(&device_name(device))?;
+        let name = device_name(device);
+        let reported = reported().get(&name).copied();
+        let Some(reported) = reported.filter(|reported| reported.free.is_some()) else {
+            unknown_once(&name);
+            return reported.map(|reported| crate::hardware::Memory {
+                total_bytes: reported.total,
+                available_bytes: None,
+            });
+        };
         let free = reported
             .free
             .map(|free| free.saturating_sub(reserved.saturating_sub(reported.reserved)));
@@ -316,6 +324,23 @@ struct Reported {
     total: Option<u64>,
     free: Option<u64>,
     reserved: u64,
+}
+
+/// Logs once per GPU that its free memory is not known, so admission does not check it.
+#[cfg(feature = "burn")]
+fn unknown_once(name: &str) {
+    static SAID: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let said = SAID.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    if said
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name.to_string())
+    {
+        tracing::warn!(
+            "the free memory of {name} is not known (the system reported none when the ML helper started): a load on \
+             it is not checked against its memory, and one that does not fit fails in the driver"
+        );
+    }
 }
 
 #[cfg(feature = "burn")]

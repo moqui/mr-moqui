@@ -307,6 +307,7 @@ fn every_message_round_trips() {
             need: need(),
             free: Some(2 << 30),
             total: Some(16 << 30),
+            note: None,
         }),
         Body::Unload {
             model: "qwen3-asr-0.6b".to_string(),

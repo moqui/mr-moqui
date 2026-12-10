@@ -484,7 +484,8 @@ pub enum Fit {
 }
 
 /// How a model would fit now and where (`moqui_ml::session::FitReport`): the GPU it would load on (none for the CPU),
-/// its need there at the dtype it loads at, and that memory's free and total bytes.
+/// its need there at the dtype it loads at, and that memory's free and total bytes; and what those figures do not see
+/// ([`burn_gpu_note`]), absent from a helper before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FitReport {
     pub fit: Fit,
@@ -492,6 +493,23 @@ pub struct FitReport {
     pub need: Need,
     pub free: Option<u64>,
     pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// What a fit on one of Burn's GPUs does not see (its runtime says nothing of the device's free memory): with `known`,
+/// the free memory is an estimate, the system's figure when the helper started less what this helper reserved since,
+/// blind to other processes' use since; without, nothing is known and admission does not check the GPU's memory.
+pub fn burn_gpu_note(known: bool) -> String {
+    if known {
+        "an estimate: what the system reported free when the ML helper started, less what it has reserved since; \
+         other programs' use of the GPU since then is not seen"
+            .to_string()
+    } else {
+        "the GPU's free memory is not known (the system reported none when the ML helper started), so its memory is \
+         not checked before a load"
+            .to_string()
+    }
 }
 
 /// A model with sessions.
