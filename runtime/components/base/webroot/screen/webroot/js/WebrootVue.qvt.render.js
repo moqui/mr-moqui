@@ -8585,8 +8585,8 @@
               }, 8, ["onSubmit", "onReset"]))
             }
         } },
-        "m-form-list": { hash: "c7447357", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, renderSlot: _renderSlot, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
+        "m-form-list": { hash: "3cd3f5c9", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, renderSlot: _renderSlot, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createVNode: _createVNode, normalizeClass: _normalizeClass, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_form = _resolveComponent("m-form")
@@ -8596,6 +8596,7 @@
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_m_form_link = _resolveComponent("m-form-link")
               const _component_q_checkbox = _resolveComponent("q-checkbox")
+              const _directive_m_columns = _resolveDirective("m-columns")
 
               return (_openBlock(), _createElementBlock("div", null, [
                 (!_ctx.multi && !_ctx.skipForm)
@@ -8691,7 +8692,7 @@
                         _: 3
                       }, 8, ["name", "id", "action", "fields-initial"]))
                     : _createCommentVNode("", true),
-                  _createElementVNode("div", {
+                  _withDirectives((_openBlock(), _createElementBlock("div", {
                     role: "grid",
                     class: "table q-table",
                     "aria-multiselectable": _ctx.selection ? 'true' : null,
@@ -8795,7 +8796,9 @@
                           ]))
                         : _createCommentVNode("", true)
                     ])
-                  ], 8, ["aria-multiselectable", "id", "data-count", "data-page-index", "data-page-size"]),
+                  ], 8, ["aria-multiselectable", "id", "data-count", "data-page-index", "data-page-size"])), [
+                    [_directive_m_columns]
+                  ]),
                   (_ctx.paginate && _ctx.paginate.pageMaxIndex > 0)
                     ? (_openBlock(), _createElementBlock("div", {
                         key: 1,

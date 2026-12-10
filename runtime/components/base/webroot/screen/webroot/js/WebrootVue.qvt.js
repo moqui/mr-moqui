@@ -496,7 +496,9 @@
         },
         // the rows of a list's grid, and the cells of a row, not those of a list inside a cell nor the +n control
         rowsOf: (table) => Array.from(table.querySelectorAll(".tr")).filter((row) => row.closest(".table") === table),
-        cellsOf: (row) => Array.from(row.querySelectorAll(".td, .th")).filter((cell) => cell.closest(".tr") === row && !cell.classList.contains("m-cols-more")),
+        // (a cell by its class, or by the role listKeys.cellRoles gives an m-form-list's slot cell)
+        cellsOf: (row) => Array.from(row.querySelectorAll('.td, .th, [role="gridcell"], [role="columnheader"]'))
+            .filter((cell) => cell.closest(".tr") === row && !cell.classList.contains("m-cols-more")),
         // the head row, its cells, the selection cells before the columns, and the rows of as many cells (not a sub-row)
         layout(table) {
             const head = table.querySelector(":scope > .thead > .tr");
@@ -642,7 +644,8 @@
             tables.forEach((table) => { for (let el = table.parentElement; el; el = el.parentElement) keep(el); });
             keep(root.document.scrollingElement);
             tables.forEach((table) => table.classList.add("m-cols-probe"));
-            const rooms = tables.map((table) => listColumns.roomOf(table));
+            // a grid not laid out as a table (a page without WebrootVue.qvt.css) has no columns to fit: no room
+            const rooms = tables.map((table) => (root.getComputedStyle(table).display === "table" ? listColumns.roomOf(table) : 0));
             tables.forEach((table) => table.classList.remove("m-cols-probe"));
             const measured = tables.filter((table, index) => !table._mCols && rooms[index] > 0);
             const lays = measured.map((table) => listColumns.layout(table));
@@ -3607,6 +3610,8 @@
             savedFinds: Boolean, selectColumns: Boolean, allButton: Boolean, csvButton: Boolean, textButton: Boolean, pdfButton: Boolean,
             selection: Boolean, selectionField: String, columns: [String, Number] },
         data() { return { rowList: [], paginate: null, searchObj: {}, selected: [], loading: false }; },
+        // the directive here, so a page that registers only this component fits its columns too
+        directives: { "m-columns": qvt.columnsDirective },
         template:
             '<div>' +
                 '<template v-if="!multi && !skipForm">' +
@@ -3630,7 +3635,8 @@
                         '<slot name="headerForm" :search="formProps.fields"></slot>' +
                     '</m-form-link>' +
                     // with selection the checked rows are aria-selected and the keys' row aria-current (listKeys.mark)
-                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize">' +
+                    // v-m-columns: the columns that fit the list's width (moqui.listColumns), by the defaults (a .qvue's cells declare none)
+                    '<div role="grid" class="table q-table" :aria-multiselectable="selection ? \'true\' : null" :id="idVal+\'_table\'" :data-count="paginate && paginate.count" :data-page-index="paginate && paginate.pageIndex" :data-page-size="paginate && paginate.pageSize" v-m-columns>' +
                         '<div v-if="!skipHeader" role="rowgroup" class="thead">' +
                             '<div role="row" class="tr">' +
                                 '<div v-if="selection" role="columnheader" class="th m-sel"><q-checkbox dense size="sm" :model-value="allSelected" @update:model-value="selectAll"></q-checkbox></div>' +
