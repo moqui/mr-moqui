@@ -395,29 +395,42 @@ pub fn digest_names(content: &[u8], v: &str) -> Option<bool> {
     digest_given(v).map(|given| given.as_slice() == sha2::Sha256::digest(content).as_slice())
 }
 
-/// Whether a request with version parameter `v` for the file at `location` may be cached as versioned (a year,
-/// `immutable`): only when `v` names its content, as its [`content_version`] or its whole digest ([`digest_names`]). Any
-/// other `v` (a server's start, a digest of other bytes, a version asked before an upgrade reached this node) has the
-/// day's cache, so a URL is never kept a year with bytes it does not name. The digest is [`content_digest`]'s, kept per
-/// file.
+/// What a request's version parameter `v` says of the file it asks for ([`asked_version`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskedVersion {
+    /// No `v`: the conf's cache.
+    None,
+    /// A `v` that names the file's content (its [`content_version`] or its whole digest): kept a year, `immutable`.
+    Own,
+    /// A `v` that names no content of this file (a page of a newer node answered by an older one in a rolling deploy, a
+    /// later load carrying the client's version, a server's start): `no-cache`, so the browser asks again each time and
+    /// gets a 304 by the `ETag` while the bytes are the same, and never keeps bytes the URL does not name.
+    Other,
+}
+
+/// What `v` says of the file at `location`: [`AskedVersion`]. The digest is [`content_digest`]'s, kept per file.
 ///
 /// # Errors
 ///
 /// Returns an error when the file cannot be read.
-pub fn version_holds(factory: &ExecutionContextFactory, location: &str, v: &str) -> Result<bool, Error> {
+pub fn asked_version(factory: &ExecutionContextFactory, location: &str, v: &str) -> Result<AskedVersion, Error> {
     let v = v.trim();
+    if v.is_empty() {
+        return Ok(AskedVersion::None);
+    }
     let short = v.len() == VERSION_DIGITS && v.bytes().all(|byte| byte.is_ascii_hexdigit());
     let whole = if short { None } else { digest_given(v) };
     if !short && whole.is_none() {
-        return Ok(false);
+        return Ok(AskedVersion::Other);
     }
     let Some(digest) = content_digest(factory, location)? else {
-        return Ok(false);
+        return Ok(AskedVersion::Other);
     };
-    Ok(match whole {
+    let own = match whole {
         Some(given) => given.as_slice() == digest.as_slice(),
         None => hex(&digest[..VERSION_DIGITS / 2]).eq_ignore_ascii_case(v),
-    })
+    };
+    Ok(if own { AskedVersion::Own } else { AskedVersion::Other })
 }
 
 /// Write the response for the file at `location` into the thread's web slot.
@@ -429,7 +442,7 @@ pub fn respond(
     factory: &ExecutionContextFactory,
     request: &WebRequest,
     location: &str,
-    versioned: bool,
+    version: AskedVersion,
 ) -> Result<(), Error> {
     let Some(opened) = factory.resource().open(location)? else {
         return Err(Error::of_kind(ErrorKind::NotFound, format!("no such file: {location}")));
@@ -459,7 +472,10 @@ pub fn respond(
         headers.retain(|(key, _)| !key.eq_ignore_ascii_case("Cache-Control"));
         headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
         headers.push(("Service-Worker-Allowed".to_string(), "/".to_string()));
-    } else if versioned || name.contains(".min.") {
+    } else if version == AskedVersion::Other {
+        headers.retain(|(key, _)| !key.eq_ignore_ascii_case("Cache-Control"));
+        headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
+    } else if version == AskedVersion::Own || name.contains(".min.") {
         headers.retain(|(key, _)| !key.eq_ignore_ascii_case("Cache-Control"));
         headers.push(("Cache-Control".to_string(), LONG_CACHE.to_string()));
     }

@@ -85,8 +85,10 @@ fn a_file_under_the_screen_is_served_with_a_type_a_validator_and_a_cache_rule() 
         minified.header("Cache-Control"),
         Some("public, max-age=31536000, immutable")
     );
-    // a v that names no content (a server's start, another file's version) has the day's cache: a URL is never kept a
-    // year with bytes it does not name; the content version (sri.assetVersion: 16 hex digits of the SHA-256) has the year
+    // a v that names no content (a server's start, another file's version, a new page's answered by an older node in a
+    // rolling deploy) is no-cache with its ETag, so the browser asks again and gets a 304 while the bytes are the same: a URL
+    // is never kept with bytes it does not name; the content version (sri.assetVersion: 16 hex digits of the SHA-256) has
+    // the year
     let cache_with = |v: &str| {
         let mut asked = request("GET", "/js/app.js");
         asked.query = vec![("v".to_string(), v.to_string())];
@@ -94,10 +96,7 @@ fn a_file_under_the_screen_is_served_with_a_type_a_validator_and_a_cache_rule() 
             .header("Cache-Control")
             .map(str::to_string)
     };
-    assert_eq!(
-        cache_with("abc").as_deref(),
-        Some("max-age=86400, must-revalidate, public")
-    );
+    assert_eq!(cache_with("abc").as_deref(), Some("no-cache"));
     let own = {
         use sha2::Digest as _;
         sha2::Sha256::digest(b"var b = 2;")[..8]
@@ -106,9 +105,17 @@ fn a_file_under_the_screen_is_served_with_a_type_a_validator_and_a_cache_rule() 
             .collect::<String>()
     };
     assert_eq!(cache_with(&own).as_deref(), Some("public, max-age=31536000, immutable"));
+    assert_eq!(cache_with("0123456789abcdef").as_deref(), Some("no-cache"));
+    let mut mismatched = request("GET", "/js/app.js");
+    mismatched.query = vec![("v".to_string(), "0123456789abcdef".to_string())];
+    let mismatched = serve_at(&world.factory, mismatched, &site.root);
+    assert!(mismatched.header("ETag").is_some(), "a 304 needs the tag");
+    // a minified file asked with another version is revalidated too
+    let mut min = request("GET", "/js/app.min.js");
+    min.query = vec![("v".to_string(), "0123456789abcdef".to_string())];
     assert_eq!(
-        cache_with("0123456789abcdef").as_deref(),
-        Some("max-age=86400, must-revalidate, public")
+        serve_at(&world.factory, min, &site.root).header("Cache-Control"),
+        Some("no-cache")
     );
 
     // A version that is a digest (an integrity hash) gets the year only when it is this file's: a new hash asked for
@@ -131,10 +138,7 @@ fn a_file_under_the_screen_is_served_with_a_type_a_validator_and_a_cache_rule() 
         Some("public, max-age=31536000, immutable")
     );
     let other = with("sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=");
-    assert!(
-        other.as_deref().is_some_and(|cache| !cache.contains("immutable")),
-        "{other:?}"
-    );
+    assert!(other.as_deref() == Some("no-cache"), "{other:?}");
     assert_eq!(crate::screen::static_files::digest_names(b"x", "a1b2"), None);
     assert_eq!(
         crate::screen::static_files::digest_names(b"", &"0".repeat(64)),

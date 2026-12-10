@@ -704,15 +704,15 @@ the home's Recent then lists; the home's My finds says None yet.
 
 - A file served without a version (a screen's own `.js` or `.css` beside it, an image) is still `max-age=86400` and may
   be a day old after an upgrade; the `?v=` covers the shell's scripts and style sheets and what `loadScript` loads.
-- A file `loadScript` loads later carries the client's version, not its own, so it has the day's cache and an edit of it
-  alone (in development) shows after a reload that skips the cache.
+- A file `loadScript` loads later carries the client's version, not its own, so it is revalidated on each load (a 304)
+  rather than kept a year.
 
 **After review** (same batch).
 
 - **Content versions** (`static_files::content_version`, `sri.assetVersion`). A page's `?v=` was the server's start: every
   restart invalidated every file, nodes of a cluster disagreed, and a file edited while the server ran kept its URL. A
   link's `?v=` is now its file's content version, the first 16 hex digits of its SHA-256, kept per location while its size
-  and time hold (`DIGESTS`, which `version_holds` reads too, so a 900 KB client is not hashed on each request). Only a `v`
+  and time hold (`DIGESTS`, which `asked_version` reads too, so a 900 KB client is not hashed on each request). Only a `v`
   that names the file's content (that version or the whole digest) is kept a year `immutable`; any other has the day's
   cache. Header.html.fancy and Footer.html.fancy use `sri.assetVersion(path)`; a file missing has no `?v=`. A later
   `loadScript` takes the client's version (`moqui.pageAssetVersion`), so its URL changes with each release; the server
@@ -739,3 +739,9 @@ new link); `gate3` `static_files_are_served_...` (run alone); page specs: the en
 Required, `WebrootVue.qvt` setUrl after a `screenAgain` submit and after another answer at the same path,
 `WebrootServiceWorker` `keepableFor` and `otherVersions`, `MoquiLib` `pageAssetVersion`, the fields spec's stacked cell
 and touch tap. Typegen golden rewritten (`sri.assetVersion`).
+
+**Second review.** A `v` that names no content of the file had the conf's day: in a rolling deploy a new page's
+`?v=<new>` answered by an old node kept the old bytes a day. `static_files::asked_version` now says `None`, `Own` or
+`Other`, and an `Other` (also a file `loadScript` loads with the client's version, and a `.qvue` source) is answered
+`no-cache` with its `ETag`, so the browser asks again each time and gets a 304 while the bytes are the same. Tests:
+`screen::tests::files` (a mismatched `v`, also on a `.min.` file, is `no-cache` with an `ETag`), gate3's static test.
